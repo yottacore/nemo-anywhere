@@ -199,6 +199,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
+- Remember sorting rules per-folder.
+	- ID: 2026112811341220
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-113412
+	- Opened by: t00mietum
+	- Related IDs: 2026101613053691
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- A new option.
+		- Inherit from parent.
+	- Needs more thought:
+		- "Remember per-folder settings" and "Inherit view settings from parent" are already there. They cover a folder's whole set of view settings, sort included. Does this one keep only the sort, apart from the rest of the set?
+	- Test case: TBD
+
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
 	- ID: 2026102112223038
 	- Type: Bug
