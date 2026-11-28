@@ -310,6 +310,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- design.md "Building on Windows" and "Reproducible builds" say where an override comes from.
 	- Estimated effort: Avg
 	- Test case: dehzp and depf5, with cases for an override line, a URL line not in the overrides file, a sha256 that differs from it, and an `update` against an MSYS2 version that moved.
+	- Target version: rc.1
 
 - Windows pins: point gtk3 at our patched build.
 	- ID: 2026111011405776
@@ -377,6 +378,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- A drop that offers file contents in place of a path (`FileGroupDescriptorW` and `FileContents`) writes the files into the folder dropped on.
 	- Test case: TBD
+	- Target version: rc.1
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260
