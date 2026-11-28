@@ -512,6 +512,12 @@ field: preferences.remember-folder-settings
 	desc: "Each folder keeps its own view, zoom, sort, and columns"
 	# aliases: [per-folder view, folder view memory]
 
+field: preferences.remember-folder-sort
+	type: bool
+	default: false
+	desc: "Each folder keeps its own sort, else the sort of the nearest parent folder that has one"
+	# aliases: [per-folder sort, folder sort memory, sort order]
+
 field: preferences.rename-selects-whole-name
 	type: bool
 	default: true

@@ -336,6 +336,117 @@ main (int argc, char *argv[])
 		g_free (child_path);
 	}
 
+	/* Remember sorting per folder keeps only the sort, and a folder with none takes the nearest parent's whatever the inherit setting says. */
+	{
+		char *a_path = make_dir (dir, "sortonly");
+		char *b_path = make_dir (dir, "sortonly/kid");
+		char *c_path = make_dir (dir, "sortonly/kid/grand");
+		char *d_path = make_dir (dir, "sortold");
+		NemoFile *a = folder_for (a_path);
+		NemoFile *b = folder_for (b_path);
+		NemoFile *c = folder_for (c_path);
+		NemoFile *d = folder_for (d_path);
+		char *column, *value, *a_uri, *b_uri, *d_uri;
+
+		a_uri = nemo_file_get_uri (a);
+		b_uri = nemo_file_get_uri (b);
+		d_uri = nemo_file_get_uri (d);
+
+		check (!nemo_global_preferences_get_remember_folder_sort ());
+		set_prefs (FALSE, FALSE);
+		check (!nemo_folder_settings_sort_per_folder ());
+		nemo_folder_settings_set_sort_column (a, "size");
+		check (!nemo_metadata_store_has_any (a_uri, nemo_folder_settings_keys));
+
+		nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SORT, TRUE);
+		drain ();
+		check (nemo_global_preferences_get_remember_folder_sort ());
+		check (nemo_folder_settings_sort_per_folder ());
+		check (nemo_folder_settings_get_sort_column (c) == NULL);
+
+		nemo_folder_settings_set_sort_column (a, "size");
+		nemo_folder_settings_set_sort_reversed (a, TRUE);
+		column = nemo_folder_settings_get_sort_column (c);
+		check (g_strcmp0 (column, "size") == 0);
+		g_free (column);
+		check (nemo_folder_settings_get_sort_reversed (c, FALSE));
+
+		/* Only the sort is saved: no set marker, nothing else. */
+		value = nemo_metadata_store_get_string (a_uri, NEMO_METADATA_KEY_FOLDER_SETTINGS_SAVED);
+		check (value == NULL);
+		g_free (value);
+		check (!nemo_folder_settings_has_own (a));
+		check (view_is (a, "default"));
+
+		/* Loading writes back what is in use, which saves nothing. */
+		nemo_folder_settings_set_sort_column (b, "size");
+		nemo_folder_settings_set_sort_reversed (b, TRUE);
+		check (!nemo_metadata_store_has_any (b_uri, nemo_folder_settings_keys));
+
+		/* The default picked in a folder that inherits is kept, with the direction it had, and its children follow it. */
+		nemo_folder_settings_set_sort_column (b, "name");
+		value = nemo_metadata_store_get_string (b_uri, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN);
+		check (g_strcmp0 (value, "name") == 0);
+		g_free (value);
+		column = nemo_folder_settings_get_sort_column (c);
+		check (g_strcmp0 (column, "name") == 0);
+		g_free (column);
+		check (nemo_folder_settings_get_sort_reversed (c, FALSE));
+		nemo_folder_settings_set_sort_reversed (b, FALSE);
+		check (!nemo_folder_settings_get_sort_reversed (c, TRUE));
+		column = nemo_folder_settings_get_sort_column (a);
+		check (g_strcmp0 (column, "size") == 0);
+		g_free (column);
+		check (nemo_folder_settings_get_sort_reversed (a, FALSE));
+
+		nemo_folder_settings_forget_sort (b);
+		check (!nemo_metadata_store_has_any (b_uri, nemo_folder_settings_keys));
+		column = nemo_folder_settings_get_sort_column (c);
+		check (g_strcmp0 (column, "size") == 0);
+		g_free (column);
+
+		/* An icon view sort saved before the views shared one still reads, and moves over on the first change. */
+		nemo_metadata_store_set_string (d_uri, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY, "type");
+		column = nemo_folder_settings_get_sort_column (d);
+		check (g_strcmp0 (column, "type") == 0);
+		g_free (column);
+		nemo_folder_settings_set_sort_reversed (d, TRUE);
+		value = nemo_metadata_store_get_string (d_uri, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY);
+		check (value == NULL);
+		g_free (value);
+		column = nemo_folder_settings_get_sort_column (d);
+		check (g_strcmp0 (column, "type") == 0);
+		g_free (column);
+		check (nemo_folder_settings_get_sort_reversed (d, FALSE));
+
+		/* With every view setting remembered too, a folder's saved sort is part of its set. */
+		set_prefs (TRUE, FALSE);
+		check (nemo_folder_settings_has_own (a));
+		column = nemo_folder_settings_get_sort_column (a);
+		check (g_strcmp0 (column, "size") == 0);
+		g_free (column);
+		check (nemo_folder_settings_get_sort_column (c) == NULL);
+
+		set_prefs (FALSE, TRUE);
+		nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SORT, FALSE);
+		drain ();
+		check (nemo_folder_settings_get_sort_column (a) == NULL);
+		check (!nemo_folder_settings_sort_per_folder ());
+		set_prefs (TRUE, TRUE);
+
+		g_free (a_uri);
+		g_free (b_uri);
+		g_free (d_uri);
+		nemo_file_unref (a);
+		nemo_file_unref (b);
+		nemo_file_unref (c);
+		nemo_file_unref (d);
+		g_free (a_path);
+		g_free (b_path);
+		g_free (c_path);
+		g_free (d_path);
+	}
+
 	/* A set saved before the marker existed still counts. */
 	{
 		char *uri = nemo_file_get_uri (other);

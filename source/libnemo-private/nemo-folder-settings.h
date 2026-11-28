@@ -27,6 +27,8 @@
  *
  * Changing one value in a folder with no set of its own first copies the
  * set it was using, so the other values don't jump back to the defaults.
+ *
+ * The sort functions below also work while only the sort is remembered.
  */
 
 #ifndef NEMO_FOLDER_SETTINGS_H
@@ -83,6 +85,11 @@ void      nemo_folder_settings_forget         (NemoFile   *folder);
  * icon view sort saved before this still counts where there is no column. */
 const char *nemo_folder_settings_icon_sort_for_column (const char *column);
 const char *nemo_folder_settings_column_for_icon_sort (const char *sort_by);
+
+/* Whether the sort is kept per folder: with every view setting, or alone
+ * under "Remember sorting per folder". Alone, a folder with no sort of its
+ * own takes the nearest parent's, whatever the inherit setting says. */
+gboolean  nemo_folder_settings_sort_per_folder (void);
 
 /* the column a folder sorts by with nothing saved, and which way */
 const char *nemo_folder_settings_default_sort_column (NemoFile *folder,

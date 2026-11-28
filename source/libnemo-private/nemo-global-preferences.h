@@ -189,6 +189,7 @@ typedef enum
 
 #define NEMO_PREFERENCES_START_WITH_DUAL_PANE "start-with-dual-pane"
 #define NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS "remember-folder-settings"
+#define NEMO_PREFERENCES_REMEMBER_FOLDER_SORT "remember-folder-sort"
 #define NEMO_PREFERENCES_ZOOM_RESIZES_WINDOW "zoom-resizes-window"
 #define NEMO_PREFERENCES_SHOW_BOOKMARKS_IN_TO_MENUS "show-bookmarks-in-to-menus"
 #define NEMO_PREFERENCES_SHOW_PLACES_IN_TO_MENUS "show-places-in-to-menus"
@@ -366,6 +367,7 @@ char *nemo_global_preferences_get_default_folder_viewer_preference_as_iid (void)
 gboolean nemo_global_preferences_get_inherit_view_settings (void);
 gboolean nemo_global_preferences_get_inherit_show_thumbnails_preference (void);
 gboolean nemo_global_preferences_get_remember_folder_settings (void);
+gboolean nemo_global_preferences_get_remember_folder_sort (void);
 int nemo_global_preferences_get_size_prefix_preference (void);
 NemoSelectionModel nemo_global_preferences_get_selection_model (void);
 NemoPasteTarget nemo_global_preferences_get_paste_target (void);

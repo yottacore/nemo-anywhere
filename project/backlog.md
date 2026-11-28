@@ -33,35 +33,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
-- Settings: the Keyboard tab lists the menu's key-only actions by their code names, such as PropertiesAccel, NewTabAccel, and ZoomInAccel.
-	- ID: 2026112415464216
-	- Type: Bug
-	- Status: Waiting on UAT
-		- Left at signoff for the wording of the new names.
-	- Priority|Severity: Low
-	- Opened: 20261124-154642
-	- Opened by: work on 2026112312455787
-	- Target version: rc.1
-	- Origin: 2026112312181296 (b9a18c18). Plausible: read only. Each of these actions has its code name as its label, and the tab lists every action with a label.
-	- Sweep: every action named `*Accel` in the shell and folder view actions, and `RenameSelectAll`.
-	- Reproduced: 20261124, the accelerator check lists all 8 entries whose label is a code name: PropertiesAccel, OpenAccel and RenameSelectAll in the view's actions, and UpAccel, ZoomInAccel, ZoomInAccel2, NewTabAccel and ZoomOutAccel in the window's.
-	- Actual cause: these actions only give a menu key a second spelling, or a key with no menu entry, so nobody gave them a name. The Keyboard tab lists every action that has a label, and their label was the code name.
-	- Actual fix: each has a name now, marked for translation: "Zoom in, second key", "Zoom in, keypad", "Zoom out, keypad", "Open folders in new tabs, or a new tab", "Open, second key", "Invert selection or properties, by model" and "Rename with the whole name selected". UpAccel is gone. It had no key and no place in the menus, so a key given to it on the tab would have done nothing. The accelerator check now fails on any action table entry whose label isn't marked for translation.
-		- 20261125: the window pane still set UpAccel's sensitivity, which gave a Gtk-CRITICAL at every start and failed dd5ez and dd26k. That lookup and the macro's 2 defines are gone too. The accelerator check now also fails on an action name looked up, by a `NEMO_ACTION_` macro or a quoted name, that nothing makes, and on a macro defined twice.
-	- Decisions:
-		- Name the rows rather than hide them. A hidden row can't be changed, and a key taken by another row wouldn't clear it, so 2 actions would share one key.
-		- Ctrl+I's row has one name for both models, since the tab's list is built once and the model can change while it's open.
-		- UpAccel is removed rather than named, since nothing ever connected a key to it.
-	- Test case: the accelerator check (`cicd/utility/lint-accels.py`, run by the lint step) fails on an action whose label is a plain string. It fails on the 8 entries before the fix and passes after. dd5df, dbnfq and dfrca still pass.
-		- 20261125: the same check fails on the pane's UpAccel lookup and the second define before this fix, and passes after. dd5ez and dd26k pass again.
-	- Swept: every action table under `src/`, `libnemo-private/` and `eel/`, both sides of each `#if`, which is what the check reads. The test file's own `PropertiesAccel` entry in test-nemo-shortcuts-window.c is a stand-in and stays.
-		- 20261125: every `NEMO_ACTION_` macro used in a .c file, and every quoted name passed to `gtk_action_group_get_action`, against the tables, `gtk_*action_new` and `g_object_new` with a "name". UpAccel was the only one. No literal names go to the sidebars' and toolbar's wrappers.
-	- Verified: 20261124, the accelerator check passes, and dd5df, dbnfq and dfrca pass. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
-	- Stand-in: none (20261124). The wording of the names.
-	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix
-	- Commit: 7b27a3d3
-	- 20261125: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording settled here should cover both.
-
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -94,6 +65,63 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261127, dfw8x, dd24j and dd5df fail 6 checks with the external check and the graying taken out, and pass with them. dcy08, dfh5x, dbsx7 and dbnfq pass. Under wine dfw8x and dd24j pass, on the fixed disk branch only. The Windows cross build, gcc's and clang's analyzers on the changed files, and `--backlog-run-quick format lint` pass.
 	- Verified: 20261127, after the fix. dcz6w failed 3 of 3 in the gate's quick run before it, and passes 3 of 3 after. dd24j, dfw8x, dd5df and ddah8 pass. gcc's and clang's analyzers are clean on `nemo-thumbnails.c`, and `--backlog-run-quick format lint` passes.
 	- Verified: 20261127, dfw8x natively on b29w at dev `4e2c8fb6`. With `NEMO_TEST_EXTERNAL_DIR` on a folder on a SanDisk USB drive, D:, BusType USB and DriveType Removable (2), it passes, so that drive reads as external. With it on a folder on C:, BusType NVMe and DriveType Fixed (3), the one check that it reads as external fails and every other check passes, so the internal drive reads as not external. The bus check for a fixed USB disk didn't run, since this drive reports as removable.
+
+- Remember sorting rules per-folder.
+	- ID: 2026112811341220
+	- Type: Enhancement
+	- Status: Waiting on UAT
+		- Left at signoff for the new box's wording and its place on the Views tab.
+	- Priority|Severity: Avg
+	- Opened: 20261128-113412
+	- Opened by: t00mietum
+	- Related IDs: 2026101613053691
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- A new option.
+		- Inherit from parent.
+	- Decisions:
+		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
+		- One box, "Remember sorting per folder", under the two per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
+		- The new box is grayed while "Remember per-folder settings" is on, since that set keeps the sort already.
+		- The sort is saved in the same keys as the set's sort, so turning the whole set on later keeps each folder's sort. A folder with a saved sort then counts as having a set of its own.
+		- A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there.
+		- The Current tab stays grayed with only the sort kept. The sort is changed from the view.
+	- Done: `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
+	- Swept: every place a view reads, saves or resets the window's sort. The list view's header click, direction, load and Reset view, and the icon and compact views' load, pick and reset. Find results keep their own sort, as before. The Current tab and the other per-folder settings are left alone.
+	- Verified: dcraj passes with a new section for the sort alone: inheriting through 2 levels with the inherit setting off, the default picked in a child stopping the parent's, Reset, an old icon view sort, and the set counting the saved sort. de55s passes a third run with only the sort kept. Both fail with the sort-per-folder check forced off. dbnfq, dd5df, dd5dh, dbsx7, ddmb5, ddka3 and dfh5x still pass. The format and lint gate passes.
+	- Branch: nov28-2026112811341220
+	- Commit: 20d22177
+	- Test case: dcraj, Folder settings test, the sort-only section. de55s, List and icon views share a sort test, its sort per folder run, Linux and FreeBSD only.
+
+- Settings: the Keyboard tab lists the menu's key-only actions by their code names, such as PropertiesAccel, NewTabAccel, and ZoomInAccel.
+	- ID: 2026112415464216
+	- Type: Bug
+	- Status: Waiting on UAT
+		- Left at signoff for the wording of the new names.
+	- Priority|Severity: Low
+	- Opened: 20261124-154642
+	- Opened by: work on 2026112312455787
+	- Target version: rc.1
+	- Origin: 2026112312181296 (b9a18c18). Plausible: read only. Each of these actions has its code name as its label, and the tab lists every action with a label.
+	- Sweep: every action named `*Accel` in the shell and folder view actions, and `RenameSelectAll`.
+	- Reproduced: 20261124, the accelerator check lists all 8 entries whose label is a code name: PropertiesAccel, OpenAccel and RenameSelectAll in the view's actions, and UpAccel, ZoomInAccel, ZoomInAccel2, NewTabAccel and ZoomOutAccel in the window's.
+	- Actual cause: these actions only give a menu key a second spelling, or a key with no menu entry, so nobody gave them a name. The Keyboard tab lists every action that has a label, and their label was the code name.
+	- Actual fix: each has a name now, marked for translation: "Zoom in, second key", "Zoom in, keypad", "Zoom out, keypad", "Open folders in new tabs, or a new tab", "Open, second key", "Invert selection or properties, by model" and "Rename with the whole name selected". UpAccel is gone. It had no key and no place in the menus, so a key given to it on the tab would have done nothing. The accelerator check now fails on any action table entry whose label isn't marked for translation.
+		- 20261125: the window pane still set UpAccel's sensitivity, which gave a Gtk-CRITICAL at every start and failed dd5ez and dd26k. That lookup and the macro's 2 defines are gone too. The accelerator check now also fails on an action name looked up, by a `NEMO_ACTION_` macro or a quoted name, that nothing makes, and on a macro defined twice.
+	- Decisions:
+		- Name the rows rather than hide them. A hidden row can't be changed, and a key taken by another row wouldn't clear it, so 2 actions would share one key.
+		- Ctrl+I's row has one name for both models, since the tab's list is built once and the model can change while it's open.
+		- UpAccel is removed rather than named, since nothing ever connected a key to it.
+	- Test case: the accelerator check (`cicd/utility/lint-accels.py`, run by the lint step) fails on an action whose label is a plain string. It fails on the 8 entries before the fix and passes after. dd5df, dbnfq and dfrca still pass.
+		- 20261125: the same check fails on the pane's UpAccel lookup and the second define before this fix, and passes after. dd5ez and dd26k pass again.
+	- Swept: every action table under `src/`, `libnemo-private/` and `eel/`, both sides of each `#if`, which is what the check reads. The test file's own `PropertiesAccel` entry in test-nemo-shortcuts-window.c is a stand-in and stays.
+		- 20261125: every `NEMO_ACTION_` macro used in a .c file, and every quoted name passed to `gtk_action_group_get_action`, against the tables, `gtk_*action_new` and `g_object_new` with a "name". UpAccel was the only one. No literal names go to the sidebars' and toolbar's wrappers.
+	- Verified: 20261124, the accelerator check passes, and dd5df, dbnfq and dfrca pass. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
+	- Stand-in: none (20261124). The wording of the names.
+	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix
+	- Commit: 7b27a3d3
+	- 20261125: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording settled here should cover both.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -198,23 +226,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The comment rows stay until then. They work, and the installed schema passes with them.
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
-
-- Remember sorting rules per-folder.
-	- ID: 2026112811341220
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-113412
-	- Opened by: t00mietum
-	- Related IDs: 2026101613053691
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-		- A new option.
-		- Inherit from parent.
-	- Decisions:
-		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
-	- Test case: TBD
 
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
 	- ID: 2026102112223038

@@ -315,11 +315,13 @@ Per-folder view state, such as view mode, zoom, sort column, and column layout, 
 
 - Changing a default in Settings also applies to folders already on screen. Folders not being looked at keep their own view and zoom until visited.
 
-- Remembering per folder is off by default. While it's off nothing saved is read and nothing new is saved, and a window only keeps what was picked in it until it closes.
+- Remembering per folder is off by default. While it's off nothing saved is read and nothing new is saved, and a window only keeps what was picked in it until it closes. The sort alone can still be kept per folder, as below.
 
 - A folder's settings are kept as one set: view type, sort and reverse, folders and favorites first, the zoom of each view, text beside icons, same-width columns, folder expanders, and the list columns. With inheriting on, a folder with no set of its own uses the nearest parent's, else the defaults. A change in such a folder copies the set it was using first, so the rest doesn't jump back to the defaults. A small marker is saved with the set, so a set whose values all match the defaults still counts.
 
-- The list and icon views share one sort, kept as a list column and its direction, so switching views or opening a picture folder that turns to icons keeps it. The icon view sorts by fewer things. A list sorted by a column it lacks, such as owner, shows icons by name and keeps the column for the list. With remembering off the window keeps one sort for every folder in it, and find results keep their own.
+- "Remember sorting per folder" keeps only the sort per folder, in the same keys, while "Remember per-folder settings" is off. A folder with no sort of its own takes the nearest parent's, whatever "Inherit view settings from parent" says, else the defaults. A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there. Turning "Remember per-folder settings" on later makes a folder with a saved sort count as having a set of its own.
+
+- The list and icon views share one sort, kept as a list column and its direction, so switching views or opening a picture folder that turns to icons keeps it. The icon view sorts by fewer things. A list sorted by a column it lacks, such as owner, shows icons by name and keeps the column for the list. With both remembering boxes off the window keeps one sort for every folder in it, and find results always keep their own.
 
 - Opening a folder saves nothing. The views write their settings back as a folder loads, and a write that matches what the folder already uses is dropped.
 

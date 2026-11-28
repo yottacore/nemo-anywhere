@@ -2792,7 +2792,7 @@ sort_column_changed_callback (GtkTreeSortable *sortable,
            and never in the window, which keeps the folders' when that is off.
            Theirs is saved below, with the direction. */
         if (!nemo_file_is_in_search (file)) {
-            if (!nemo_global_preferences_get_remember_folder_settings ()) {
+            if (!nemo_folder_settings_sort_per_folder ()) {
                 nemo_window_set_ignore_meta_sort_column (nemo_view_get_nemo_window (NEMO_VIEW (view)),
                                                          g_quark_to_string (sort_attr));
             } else {
@@ -2825,7 +2825,7 @@ sort_column_changed_callback (GtkTreeSortable *sortable,
     if (nemo_file_is_in_search (file)) {
         nemo_search_sort_save (g_quark_to_string (sort_attr), reversed == GTK_SORT_DESCENDING,
                                g_quark_to_string (default_sort_attr), default_sort_reversed);
-    } else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+    } else if (!nemo_folder_settings_sort_per_folder ()) {
         nemo_window_set_ignore_meta_sort_direction (nemo_view_get_nemo_window (NEMO_VIEW (view)),
                                                     reversed ? SORT_DESCENDING : SORT_ASCENDING);
     } else {
@@ -5963,7 +5963,7 @@ set_sort_order_from_metadata_and_preferences (NemoListView *list_view)
             if (!nemo_search_sort_get (&sort_attribute, &sort_reversed)) {
                 sort_reversed = default_sort_reversed;
             }
-        } else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+        } else if (!nemo_folder_settings_sort_per_folder ()) {
             gint dir = nemo_window_get_ignore_meta_sort_direction (nemo_view_get_nemo_window (NEMO_VIEW (list_view)));
 
             sort_attribute = g_strdup (nemo_window_get_ignore_meta_sort_column (nemo_view_get_nemo_window (NEMO_VIEW (list_view))));
@@ -6649,8 +6649,12 @@ nemo_list_view_reset_to_defaults (NemoView *view)
         }
     } else if (!nemo_global_preferences_get_remember_folder_settings ()) {
         NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (view));
-        nemo_window_set_ignore_meta_sort_column (window, NULL);
-        nemo_window_set_ignore_meta_sort_direction (window, SORT_NULL);
+        if (nemo_folder_settings_sort_per_folder ()) {
+            nemo_folder_settings_forget_sort (file);
+        } else {
+            nemo_window_set_ignore_meta_sort_column (window, NULL);
+            nemo_window_set_ignore_meta_sort_direction (window, SORT_NULL);
+        }
         nemo_window_forget_ignore_meta_icon_sizes (window);
         nemo_window_set_ignore_meta_column_order (window, NULL);
         nemo_window_set_ignore_meta_visible_columns (window, NULL);
