@@ -22,7 +22,7 @@
 
 /* A list sorted by Size opened a picture folder, which switches to icons,
  * sorted by name. The icon view kept a sort of its own. The built program runs
- * with per-folder settings off and on, and test-nemo-sort-views-probe
+ * with per-folder settings off and on, then with only the sort kept per folder, and test-nemo-sort-views-probe
  * preloaded to sort, move between folders and views, and look.
  *
  * Needs the built program (argv[1]), the probe (argv[2]) and a display. Runs
@@ -100,7 +100,7 @@ fill (const char *folder, const char *name, const void *head, gsize head_size, g
 }
 
 static void
-run (const char *exe, const char *probe, gboolean remember)
+run (const char *exe, const char *probe, gboolean remember, gboolean sort_only)
 {
 	/* Size order isn't name order or type order, so each sort shows. */
 	static const struct { const char *name; gsize size; } files[] = {
@@ -115,7 +115,7 @@ run (const char *exe, const char *probe, gboolean remember)
 	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
 	char *settings = g_build_filename (config, "settings.shcl", NULL);
 	char *out = g_build_filename (root, "sort.txt", NULL);
-	const char *label = remember ? "per-folder on" : "per-folder off";
+	const char *label = sort_only ? "sort per folder" : remember ? "per-folder on" : "per-folder off";
 	char *body, *path, *text = NULL;
 	char *spawn_argv[4];
 	char **envp, **lines;
@@ -134,8 +134,9 @@ run (const char *exe, const char *probe, gboolean remember)
 	}
 	g_mkdir_with_parents (config, 0700);
 	body = g_strdup_printf ("preferences.default-folder-viewer: list-view\n"
-				"preferences.remember-folder-settings: %s\n",
-				remember ? "true" : "false");
+				"preferences.remember-folder-settings: %s\n"
+				"preferences.remember-folder-sort: %s\n",
+				remember ? "true" : "false", sort_only ? "true" : "false");
 	check (g_file_set_contents (settings, body, -1, NULL));
 	g_free (body);
 
@@ -154,7 +155,8 @@ run (const char *exe, const char *probe, gboolean remember)
 	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
 	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_SORTSW_OUT", out, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SORTSW_REMEMBER", remember ? "true" : "false", TRUE);
+	/* With only the sort kept per folder the probe looks for what it does with every setting kept. */
+	envp = g_environ_setenv (envp, "NEMO_SORTSW_REMEMBER", remember || sort_only ? "true" : "false", TRUE);
 
 	spawn_argv[0] = (char *) exe;
 	spawn_argv[1] = (char *) "--geometry=900x600";
@@ -235,8 +237,9 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	run (argv[1], argv[2], FALSE);
-	run (argv[1], argv[2], TRUE);
+	run (argv[1], argv[2], FALSE, FALSE);
+	run (argv[1], argv[2], TRUE, FALSE);
+	run (argv[1], argv[2], FALSE, TRUE);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

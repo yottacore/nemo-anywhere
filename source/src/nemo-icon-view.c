@@ -278,7 +278,7 @@ real_set_sort_criterion (NemoIconView *icon_view,
 	if (clear) {
         if (nemo_file_is_in_search (file)) {
             nemo_search_sort_forget ();
-        } else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+        } else if (!nemo_folder_settings_sort_per_folder ()) {
             NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
 
             nemo_window_set_ignore_meta_sort_column (window, NULL);
@@ -635,7 +635,7 @@ saved_sort_column (NemoIconView *icon_view, NemoFile *file, gboolean *reversed)
 
 	if (nemo_file_is_in_search (file)) {
 		nemo_search_sort_get (&column, reversed);
-	} else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+	} else if (!nemo_folder_settings_sort_per_folder ()) {
 		NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
 
 		column = g_strdup (nemo_window_get_ignore_meta_sort_column (window));
@@ -666,7 +666,7 @@ save_sort (NemoIconView *icon_view, NemoFile *file, const char *sort_by, gboolea
 	if (nemo_file_is_in_search (file)) {
 		default_column = nemo_folder_settings_default_sort_column (file, &default_reversed);
 		nemo_search_sort_save (column, reversed, default_column, default_reversed);
-	} else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+	} else if (!nemo_folder_settings_sort_per_folder ()) {
 		NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
 
 		nemo_window_set_ignore_meta_sort_column (window, column);

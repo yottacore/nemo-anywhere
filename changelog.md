@@ -21,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Settings has a "Remember sorting per folder" box on the Views tab, off by default. With it on, each folder keeps its own sort while the rest of the view stays the window's. A folder with no sort of its own takes the nearest parent folder's. The box is grayed while "Remember per-folder settings" is on, since that keeps the sort too. It's `remember-folder-sort` in the settings file.
+
 - Settings has a Blake3 checksum section on the Advanced tab, under Cache. "Save checksums onto the files" moved there from Preview, as "Persist across hosts via xattrs.", and is grayed while the new "Cache whenever files require a full-read anyway." box is off. The new box is on by default, and while it's off no checksum is written onto a file. It's `checksum-full-reads` in the settings file.
 
 - A small file copied on Linux keeps its checksum in the file cache, for the source and the copy, while "Cache whenever files require a full-read anyway." is on. With "Persist across hosts via xattrs." on too, the checksum goes onto both files, as a thumbnail's does.

@@ -54,24 +54,27 @@ const char * const nemo_folder_settings_keys[] = {
 	NULL
 };
 
-/* Returns: (transfer full): free with g_free */
-char *
-nemo_folder_settings_source_for_uri (const char *uri)
+/* What "Remember sorting per folder" keeps, the icon view's old keys included */
+static const char * const sort_keys[] = {
+	NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN,
+	NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED,
+	NEMO_METADATA_KEY_ICON_VIEW_SORT_BY,
+	NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED,
+	NULL
+};
+
+/* Returns: (transfer full) (nullable): the folder or nearest parent with any of keys */
+static char *
+nearest_with (const char *uri, const char * const *keys, gboolean inherit)
 {
 	GFile *location, *parent;
 	char *source = NULL;
 
-	g_return_val_if_fail (uri != NULL, NULL);
-
-	if (!nemo_global_preferences_get_remember_folder_settings ()) {
-		return NULL;
-	}
-
-	if (nemo_metadata_store_has_any (uri, nemo_folder_settings_keys)) {
+	if (nemo_metadata_store_has_any (uri, keys)) {
 		return g_strdup (uri);
 	}
 
-	if (!nemo_global_preferences_get_inherit_view_settings ()) {
+	if (!inherit) {
 		return NULL;
 	}
 
@@ -83,7 +86,7 @@ nemo_folder_settings_source_for_uri (const char *uri)
 		location = parent;
 
 		parent_uri = g_file_get_uri (location);
-		if (nemo_metadata_store_has_any (parent_uri, nemo_folder_settings_keys)) {
+		if (nemo_metadata_store_has_any (parent_uri, keys)) {
 			source = parent_uri;
 		} else {
 			g_free (parent_uri);
@@ -92,6 +95,19 @@ nemo_folder_settings_source_for_uri (const char *uri)
 	g_object_unref (location);
 
 	return source;
+}
+
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_folder_settings_source_for_uri (const char *uri)
+{
+	g_return_val_if_fail (uri != NULL, NULL);
+
+	if (!nemo_global_preferences_get_remember_folder_settings ()) {
+		return NULL;
+	}
+
+	return nearest_with (uri, nemo_folder_settings_keys, nemo_global_preferences_get_inherit_view_settings ());
 }
 
 /* Returns: (transfer full): free with g_free */
@@ -439,6 +455,65 @@ nemo_folder_settings_default_sort_column (NemoFile *folder, gboolean *reversed)
 	return setting >= 0 && (guint) setting < G_N_ELEMENTS (by_setting) ? by_setting[setting] : "name";
 }
 
+gboolean
+nemo_folder_settings_sort_per_folder (void)
+{
+	return nemo_global_preferences_get_remember_folder_settings () ||
+	       nemo_global_preferences_get_remember_folder_sort ();
+}
+
+/* Only the sort is remembered. It comes from the folder or the nearest parent that has one, and isn't part of a set. */
+static gboolean
+sort_only (void)
+{
+	return !nemo_global_preferences_get_remember_folder_settings () &&
+	       nemo_global_preferences_get_remember_folder_sort ();
+}
+
+/* Returns: (transfer full) (nullable): free with g_free */
+static char *
+sort_get (NemoFile *folder, const char *key)
+{
+	char *uri, *source, *value = NULL;
+
+	if (!sort_only ()) {
+		return nemo_folder_settings_get (folder, key, NULL);
+	}
+	if (folder == NULL) {
+		return NULL;
+	}
+
+	uri = nemo_file_get_metadata_store_uri (folder);
+	source = nearest_with (uri, sort_keys, TRUE);
+	if (source != NULL) {
+		value = nemo_metadata_store_get_string (source, key);
+	}
+	g_free (source);
+	g_free (uri);
+
+	return value;
+}
+
+static gboolean
+sort_has_own (NemoFile *folder)
+{
+	char *uri;
+	gboolean own;
+
+	if (!sort_only ()) {
+		return nemo_folder_settings_has_own (folder);
+	}
+	if (folder == NULL) {
+		return FALSE;
+	}
+
+	uri = nemo_file_get_metadata_store_uri (folder);
+	own = nemo_metadata_store_has_any (uri, sort_keys);
+	g_free (uri);
+
+	return own;
+}
+
 /* Whether the sort in use is the shared one, rather than an icon view sort
    saved before the views shared one. */
 static gboolean
@@ -447,8 +522,8 @@ sort_saved_as_column (NemoFile *folder)
 	char *column, *reversed;
 	gboolean saved;
 
-	column = nemo_folder_settings_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, NULL);
-	reversed = nemo_folder_settings_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED, NULL);
+	column = sort_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN);
+	reversed = sort_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED);
 	saved = column != NULL || reversed != NULL;
 	g_free (column);
 	g_free (reversed);
@@ -464,10 +539,10 @@ nemo_folder_settings_get_sort_column (NemoFile *folder)
 	const char *column;
 
 	if (sort_saved_as_column (folder)) {
-		return nemo_folder_settings_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, NULL);
+		return sort_get (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN);
 	}
 
-	sort_by = nemo_folder_settings_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY, NULL);
+	sort_by = sort_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY);
 	column = nemo_folder_settings_column_for_icon_sort (sort_by);
 	g_free (sort_by);
 
@@ -477,11 +552,58 @@ nemo_folder_settings_get_sort_column (NemoFile *folder)
 gboolean
 nemo_folder_settings_get_sort_reversed (NemoFile *folder, gboolean default_value)
 {
-	return nemo_folder_settings_get_boolean (folder,
-						 sort_saved_as_column (folder) ?
-						 NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED :
-						 NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED,
-						 default_value);
+	char *value;
+	gboolean result = default_value;
+
+	value = sort_get (folder, sort_saved_as_column (folder) ?
+			  NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED :
+			  NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED);
+	if (g_strcmp0 (value, "true") == 0) {
+		result = TRUE;
+	} else if (g_strcmp0 (value, "false") == 0) {
+		result = FALSE;
+	}
+	g_free (value);
+
+	return result;
+}
+
+/* With only the sort remembered, a folder's own sort is both keys, written even when they match the defaults, so it stops the parent's from reaching it. */
+static void
+sort_adopt (NemoFile *folder)
+{
+	char *column;
+	const char *default_column;
+	gboolean default_reversed, reversed;
+
+	if (!sort_only ()) {
+		nemo_folder_settings_adopt (folder);
+		return;
+	}
+	if (sort_has_own (folder)) {
+		return;
+	}
+
+	default_column = nemo_folder_settings_default_sort_column (folder, &default_reversed);
+	column = nemo_folder_settings_get_sort_column (folder);
+	reversed = nemo_folder_settings_get_sort_reversed (folder, default_reversed);
+	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, NULL,
+				column != NULL ? column : default_column);
+	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED, NULL,
+				reversed ? "true" : "false");
+	g_free (column);
+}
+
+static void
+sort_set (NemoFile *folder, const char *key, const char *default_value, const char *value)
+{
+	if (!sort_only ()) {
+		nemo_folder_settings_set (folder, key, default_value, value);
+		return;
+	}
+
+	sort_adopt (folder);
+	nemo_file_set_metadata (folder, key, NULL, value != NULL ? value : default_value);
 }
 
 /* The first change moves an old icon view sort to the shared keys, so it
@@ -490,21 +612,22 @@ static void
 move_icon_sort (NemoFile *folder)
 {
 	char *sort_by, *reversed;
-	const char *default_column;
+	const char *default_column, *column;
 	gboolean default_reversed;
 
 	if (sort_saved_as_column (folder)) {
 		return;
 	}
-	sort_by = nemo_folder_settings_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY, NULL);
-	reversed = nemo_folder_settings_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED, NULL);
+	sort_by = sort_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY);
+	reversed = sort_get (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED);
 	if (sort_by != NULL || reversed != NULL) {
-		nemo_folder_settings_adopt (folder);
+		sort_adopt (folder);
 		default_column = nemo_folder_settings_default_sort_column (folder, &default_reversed);
-		nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, default_column,
-					nemo_folder_settings_column_for_icon_sort (sort_by));
-		nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED,
-					default_reversed ? "true" : "false", reversed);
+		column = nemo_folder_settings_column_for_icon_sort (sort_by);
+		sort_set (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, default_column,
+			  column != NULL ? column : default_column);
+		sort_set (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED,
+			  default_reversed ? "true" : "false", reversed);
 		nemo_file_set_metadata (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY, NULL, NULL);
 		nemo_file_set_metadata (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED, NULL, NULL);
 	}
@@ -519,7 +642,7 @@ nemo_folder_settings_set_sort_column (NemoFile *folder, const char *column)
 	char *used;
 	gboolean same;
 
-	if (folder == NULL || !nemo_global_preferences_get_remember_folder_settings ()) {
+	if (folder == NULL || !nemo_folder_settings_sort_per_folder ()) {
 		return;
 	}
 
@@ -533,7 +656,7 @@ nemo_folder_settings_set_sort_column (NemoFile *folder, const char *column)
 	}
 
 	move_icon_sort (folder);
-	nemo_folder_settings_set (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, default_column, column);
+	sort_set (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, default_column, column);
 }
 
 void
@@ -541,7 +664,7 @@ nemo_folder_settings_set_sort_reversed (NemoFile *folder, gboolean reversed)
 {
 	gboolean default_reversed;
 
-	if (folder == NULL || !nemo_global_preferences_get_remember_folder_settings ()) {
+	if (folder == NULL || !nemo_folder_settings_sort_per_folder ()) {
 		return;
 	}
 
@@ -551,14 +674,14 @@ nemo_folder_settings_set_sort_reversed (NemoFile *folder, gboolean reversed)
 	}
 
 	move_icon_sort (folder);
-	nemo_folder_settings_set_boolean (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED,
-					  default_reversed, reversed);
+	sort_set (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED,
+		  default_reversed ? "true" : "false", reversed ? "true" : "false");
 }
 
 void
 nemo_folder_settings_forget_sort (NemoFile *folder)
 {
-	if (folder == NULL || !nemo_folder_settings_has_own (folder)) {
+	if (folder == NULL || !sort_has_own (folder)) {
 		return;
 	}
 

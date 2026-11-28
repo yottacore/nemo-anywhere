@@ -255,6 +255,7 @@ static const NemoConfigKey nemo_config_keys[] = {
 	{ "preferences", "mouse-use-extra-buttons", NEMO_CONFIG_BOOL, "true", NULL, NULL, "Use the extra mouse buttons for back and forward", NEMO_CONFIG_KEY_NONE },
 	{ "preferences", "never-queue-file-ops", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Start every file operation at once rather than queueing them", NEMO_CONFIG_KEY_NONE },
 	{ "preferences", "remember-folder-settings", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Each folder keeps its own view, zoom, sort, and columns", NEMO_CONFIG_KEY_NONE },
+	{ "preferences", "remember-folder-sort", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Each folder keeps its own sort, else the sort of the nearest parent folder that has one", NEMO_CONFIG_KEY_NONE },
 	{ "preferences", "rename-selects-whole-name", NEMO_CONFIG_BOOL, "true", NULL, NULL, "Renaming selects the whole name, extension included", NEMO_CONFIG_KEY_NONE },
 	{ "preferences", "rename-swap-keys", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Under Nemo Anywhere, F2 selects the whole name and Shift+F2 leaves the extension out", NEMO_CONFIG_KEY_NONE },
 	{ "preferences", "paste-target", NEMO_CONFIG_ENUM, "nemo-anywhere", NULL, enum_PasteTarget, "Where pasted and new items go", NEMO_CONFIG_KEY_NONE },

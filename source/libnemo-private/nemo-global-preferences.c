@@ -61,6 +61,7 @@ NemoDateFormat  prefs_current_date_format;
 GTimer    *nemo_startup_timer;
 
 static gboolean remember_folder_settings = FALSE;
+static gboolean remember_folder_sort = FALSE;
 static gboolean inherit_view_settings = TRUE;
 static gboolean inherit_show_thumbnails_preference = FALSE;
 static int      size_prefixes_preference = 0;
@@ -108,6 +109,12 @@ gboolean
 nemo_global_preferences_get_remember_folder_settings (void)
 {
     return remember_folder_settings;
+}
+
+gboolean
+nemo_global_preferences_get_remember_folder_sort (void)
+{
+    return remember_folder_sort;
 }
 
 #ifdef G_OS_WIN32
@@ -252,6 +259,12 @@ setup_cached_pref_keys (void)
                       G_CALLBACK (boolean_changed_cb), &remember_folder_settings);
 
     boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, &remember_folder_settings);
+
+    g_signal_connect (nemo_preferences,
+                      "changed::" NEMO_PREFERENCES_REMEMBER_FOLDER_SORT,
+                      G_CALLBACK (boolean_changed_cb), &remember_folder_sort);
+
+    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SORT, &remember_folder_sort);
 
     g_signal_connect (nemo_preferences,
                       "changed::" NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS,

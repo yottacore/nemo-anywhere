@@ -591,6 +591,10 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 	g_object_bind_property (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton"), "active",
 				gtk_builder_get_object (builder, "inherit_view_alignment"), "sensitive",
 				G_BINDING_SYNC_CREATE);
+	/* the per-folder set already keeps the sort */
+	g_object_bind_property (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton"), "active",
+				gtk_builder_get_object (builder, "remember_folder_sort_checkbutton"), "sensitive",
+				G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
 
 	g_signal_connect (tab->copy_to_current_button, "clicked", G_CALLBACK (copy_to_current_clicked), tab);
 	g_signal_connect (tab->copy_to_default_button, "clicked", G_CALLBACK (copy_to_default_clicked), tab);

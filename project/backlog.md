@@ -202,7 +202,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Remember sorting rules per-folder.
 	- ID: 2026112811341220
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Waiting on UAT
+		- Left at signoff for the new box's wording and its place on the Views tab.
 	- Priority|Severity: Avg
 	- Opened: 20261128-113412
 	- Opened by: t00mietum
@@ -214,7 +215,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Inherit from parent.
 	- Decisions:
 		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
-	- Test case: TBD
+		- One box, "Remember sorting per folder", under the two per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
+		- The new box is grayed while "Remember per-folder settings" is on, since that set keeps the sort already.
+		- The sort is saved in the same keys as the set's sort, so turning the whole set on later keeps each folder's sort. A folder with a saved sort then counts as having a set of its own.
+		- A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there.
+		- The Current tab stays grayed with only the sort kept. The sort is changed from the view.
+	- Done: `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
+	- Swept: every place a view reads, saves or resets the window's sort. The list view's header click, direction, load and Reset view, and the icon and compact views' load, pick and reset. Find results keep their own sort, as before. The Current tab and the other per-folder settings are left alone.
+	- Verified: dcraj passes with a new section for the sort alone: inheriting through 2 levels with the inherit setting off, the default picked in a child stopping the parent's, Reset, an old icon view sort, and the set counting the saved sort. de55s passes a third run with only the sort kept. Both fail with the sort-per-folder check forced off. dbnfq, dd5df, dd5dh, dbsx7, ddmb5, ddka3 and dfh5x still pass. The format and lint gate passes.
+	- Branch: nov28-2026112811341220
+	- Commit: 20d22177
+	- Test case: dcraj, Folder settings test, the sort-only section. de55s, List and icon views share a sort test, its sort per folder run, Linux and FreeBSD only.
 
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
 	- ID: 2026102112223038

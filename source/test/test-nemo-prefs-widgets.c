@@ -36,6 +36,7 @@ static const char * const widget_ids[] = {
 	"page_sidebar",
 	"remember_folder_settings_checkbutton",
 	"inherit_view_alignment",
+	"remember_folder_sort_checkbutton",
 	"zoom_resizes_window_checkbutton",
 	"list_view_row_shading_checkbutton",
 	"rename_selects_whole_name_checkbutton",

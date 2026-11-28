@@ -2073,7 +2073,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, sort_views_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it searches, picks a view and leaves from inside the program.
