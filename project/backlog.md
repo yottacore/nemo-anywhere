@@ -212,8 +212,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Before the next cut.
 		- A new option.
 		- Inherit from parent.
-	- Needs more thought:
-		- "Remember per-folder settings" and "Inherit view settings from parent" are already there. They cover a folder's whole set of view settings, sort included. Does this one keep only the sort, apart from the rest of the set?
+	- Decisions:
+		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
 	- Test case: TBD
 
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
