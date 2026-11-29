@@ -748,6 +748,8 @@ probe_reset (gpointer data)
 
 	check (!options_open (dialog));
 	check (!can_click (dialog, "reset-options"));
+	/* Reset is lined up from an idle, which a loaded box hasn't run by now. */
+	settle ();
 	check_reset_baseline (dialog);
 
 	gtk_expander_set_expanded (GTK_EXPANDER (find_type (dialog, GTK_TYPE_EXPANDER)), TRUE);
