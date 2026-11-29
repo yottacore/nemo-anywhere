@@ -82,6 +82,8 @@ typedef enum {
 typedef struct {
 	NemoFile *file;
 	char *uri;
+	/* The name shown for the .lnk or Type=Link file that led here, or NULL. */
+	char *shortcut_name;
 } LaunchLocation;
 
 typedef struct {
@@ -144,6 +146,7 @@ launch_location_free (LaunchLocation *location)
 {
 	nemo_file_unref (location->file);
 	g_free (location->uri);
+	g_free (location->shortcut_name);
 	g_free (location);
 }
 
@@ -174,7 +177,7 @@ static LaunchLocation *
 launch_location_from_file (NemoFile *file)
 {
 	LaunchLocation *location;
-	location = g_new (LaunchLocation, 1);
+	location = g_new0 (LaunchLocation, 1);
 	location->file = nemo_file_ref (file);
 	location->uri = nemo_file_get_uri (file);
 
@@ -1173,6 +1176,9 @@ confirm_multiple_windows (GtkWindow *parent_window,
 typedef struct {
     GtkWindow *parent_window;
     NemoFile *file;
+    /* Only for the question before a program reached through a shortcut. */
+    ActivationAction action;
+    char *directory;
 } ActivateParametersSpecial;
 
 static void
@@ -1182,6 +1188,7 @@ activate_parameters_special_free (ActivateParametersSpecial *parameters_special)
         g_object_remove_weak_pointer (G_OBJECT (parameters_special->parent_window), (gpointer *)&parameters_special->parent_window);
     }
     nemo_file_unref (parameters_special->file);
+    g_free (parameters_special->directory);
     g_free (parameters_special);
 }
 
@@ -1488,18 +1495,10 @@ activate_desktop_file (ActivateParameters *parameters,
 					   ),
 					 display_name);
 
-		dialog = gtk_message_dialog_new (parameters->parent_window,
-						 0,
-						 GTK_MESSAGE_WARNING,
-						 GTK_BUTTONS_NONE,
-						 NULL);
-		g_object_set (dialog,
-			      "text", primary,
-			      "secondary-text", secondary,
-			      NULL);
+		dialog = gtk_message_dialog_new (parameters->parent_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, NULL);
+		g_object_set (dialog, "text", primary, "secondary-text", secondary, NULL);
 
-		gtk_dialog_add_button (GTK_DIALOG (dialog),
-				       _("_Launch anyway"), RESPONSE_RUN);
+		gtk_dialog_add_button (GTK_DIALOG (dialog), _("_Launch anyway"), RESPONSE_RUN);
 		if (nemo_file_can_set_permissions (file)) {
 			gtk_dialog_add_button (GTK_DIALOG (dialog),
 					       _("Mark as _trusted"), RESPONSE_MARK_TRUSTED);
@@ -1524,6 +1523,84 @@ activate_desktop_file (ActivateParameters *parameters,
 	nemo_launch_desktop_file (screen, uri, NULL,
 				      parameters->parent_window);
 	g_free (uri);
+}
+
+static void
+shortcut_program_response_callback (GtkDialog *dialog, int response_id, ActivateParametersSpecial *parameters)
+{
+	GdkScreen *screen;
+	char *uri, *path, *old_working_dir;
+
+	if (response_id == RESPONSE_RUN) {
+		/* parent_window is a weak pointer, and the tab may be gone by now. */
+		screen = parameters->parent_window != NULL ? gtk_widget_get_screen (GTK_WIDGET (parameters->parent_window)) : gdk_screen_get_default ();
+
+		if (parameters->action == ACTIVATION_ACTION_LAUNCH_DESKTOP_FILE) {
+			uri = nemo_file_get_uri (parameters->file);
+			nemo_launch_desktop_file (screen, uri, NULL, parameters->parent_window);
+			g_free (uri);
+		} else {
+			uri = nemo_file_get_activation_uri (parameters->file);
+			path = g_filename_from_uri (uri, NULL, NULL);
+			old_working_dir = NULL;
+			/* Off Windows the program starts in the current folder, as in activate_files. */
+			if (path != NULL && parameters->directory != NULL) {
+				old_working_dir = g_get_current_dir ();
+				g_chdir (parameters->directory);
+			}
+			if (path != NULL) {
+				launch_executable (screen, path, parameters->directory, parameters->action == ACTIVATION_ACTION_LAUNCH_IN_TERMINAL);
+			}
+			if (old_working_dir != NULL) {
+				g_chdir (old_working_dir);
+				g_free (old_working_dir);
+			}
+			g_free (path);
+			g_free (uri);
+		}
+	}
+
+	gtk_widget_destroy (GTK_WIDGET (dialog));
+	activate_parameters_special_free (parameters);
+}
+
+/* A program reached through a .lnk or a Type=Link file asks first, whatever its own exec bit says. What was double-clicked shows the shortcut's name and icon, which can say "Invoice.pdf" for any program. A symlink needs no question, since it shows its target's type. */
+static void
+ask_before_shortcut_program (ActivateParameters *parameters, LaunchLocation *location, ActivationAction action)
+{
+	ActivateParametersSpecial *parameters_special;
+	char *primary, *secondary, *target_name, *target_path;
+	GtkWidget *dialog;
+
+	parameters_special = g_new0 (ActivateParametersSpecial, 1);
+	if (parameters->parent_window) {
+		parameters_special->parent_window = parameters->parent_window;
+		g_object_add_weak_pointer (G_OBJECT (parameters_special->parent_window), (gpointer *)&parameters_special->parent_window);
+	}
+	parameters_special->file = nemo_file_ref (location->file);
+	parameters_special->action = action;
+	parameters_special->directory = g_strdup (parameters->activation_directory);
+
+	target_name = nemo_file_get_display_name (location->file);
+	target_path = g_filename_from_uri (location->uri, NULL, NULL);
+	primary = g_strdup_printf (_("Run the program \"%s\"?"), target_name);
+	secondary = g_strdup_printf (_("\"%s\" is a shortcut to the program %s, not to a document or a folder. If you don't know where this shortcut came from, running the program may be unsafe."), location->shortcut_name, target_path != NULL ? target_path : location->uri);
+
+	dialog = gtk_message_dialog_new (parameters->parent_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, NULL);
+	g_object_set (dialog, "text", primary, "secondary-text", secondary, NULL);
+
+	gtk_dialog_add_button (GTK_DIALOG (dialog), _("_Run"), RESPONSE_RUN);
+	gtk_dialog_add_button (GTK_DIALOG (dialog), GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL);
+	/* The button that goes ahead, as in every question (2026101816495207). */
+	eel_dialog_set_default (GTK_DIALOG (dialog), RESPONSE_RUN);
+
+	g_signal_connect (dialog, "response", G_CALLBACK (shortcut_program_response_callback), parameters_special);
+	gtk_widget_show (dialog);
+
+	g_free (primary);
+	g_free (secondary);
+	g_free (target_name);
+	g_free (target_path);
 }
 
 static int
@@ -1717,12 +1794,17 @@ activate_files (ActivateParameters *parameters)
 
 		action = get_activation_action (file, launch_location_is_desktop);
 		if (action == ACTIVATION_ACTION_ASK) {
-			/* Special case for executable text files, since it might be
-			 * dangerous & unexpected to launch these.
-			 */
+			/* Special case for executable text files, since it might be dangerous & unexpected to launch these. */
 			pause_activation_timed_cancel (parameters);
 			action = get_executable_text_file_action (parameters->parent_window, file);
 			unpause_activation_timed_cancel (parameters);
+		} else if (location->shortcut_name != NULL &&
+			   (action == ACTIVATION_ACTION_LAUNCH ||
+			    action == ACTIVATION_ACTION_LAUNCH_IN_TERMINAL ||
+			    (action == ACTIVATION_ACTION_LAUNCH_DESKTOP_FILE && nemo_file_is_trusted_link (file)))) {
+			/* The executable text question above names the program already, and so does the untrusted launcher one. */
+			ask_before_shortcut_program (parameters, location, action);
+			continue;
 		}
 
 		switch (action) {
@@ -2152,6 +2234,11 @@ activate_activation_uris_ready_callback (G_GNUC_UNUSED GList *files_ignore,
 		 */
 		uri = nemo_file_get_activation_uri (location->file);
 		if (uri != NULL) {
+			/* A Type=Link file is a shortcut too, and what it leads to is judged by ask_before_shortcut_program. */
+			if (location->shortcut_name == NULL && nemo_file_is_nemo_link (location->file) &&
+			    !nemo_file_is_launcher (location->file) && strcmp (uri, location->uri) != 0) {
+				location->shortcut_name = nemo_file_get_display_name (location->file);
+			}
 			launch_location_update_from_uri (location, uri);
 		}
 		g_free (uri);
@@ -2442,7 +2529,8 @@ static void activate_files_in (GtkWindow *parent_window,
 			       const char *launch_directory,
 			       gboolean apps_start_in_directory,
 			       NemoWindowOpenFlags flags,
-			       gboolean user_confirmation);
+			       gboolean user_confirmation,
+			       const char *shortcut_name);
 
 #ifndef G_OS_WIN32
 /* A Windows shortcut, with no shell here to ask. A folder opens in place of
@@ -2469,7 +2557,7 @@ resolve_lnk_shortcuts (GtkWindow *parent_window,
 	for (l = files; l != NULL; l = l->next) {
 		NemoFile *file = NEMO_FILE (l->data);
 		char *path = nemo_file_get_path (file);
-		char *uri, *target_path;
+		char *uri, *target_path, *name;
 		NemoFile *target;
 		NemoLnk lnk;
 
@@ -2483,9 +2571,9 @@ resolve_lnk_shortcuts (GtkWindow *parent_window,
 
 		*handled = TRUE;
 		uri = nemo_lnk_follow (path, &lnk);
+		name = nemo_file_get_display_name (file);
 
 		if (uri == NULL) {
-			char *name = nemo_file_get_display_name (file);
 			char *shown = nemo_lnk_display_target (&lnk);
 			char *primary = g_strdup_printf (_("Couldn't open the shortcut \"%s\"."), name);
 			char *secondary;
@@ -2521,12 +2609,13 @@ resolve_lnk_shortcuts (GtkWindow *parent_window,
 				start = g_path_get_dirname (target_path);
 			}
 			activate_files_in (parent_window, slot, one, start, start != NULL,
-					   flags, user_confirmation);
+					   flags, user_confirmation, name);
 
 			g_free (start);
 			nemo_file_list_free (one);
 		}
 
+		g_free (name);
 		g_free (target_path);
 		g_free (uri);
 		nemo_lnk_clear (&lnk);
@@ -2555,7 +2644,7 @@ nemo_mime_activate_files (GtkWindow *parent_window,
 			      gboolean user_confirmation)
 {
 	activate_files_in (parent_window, slot, files, launch_directory, FALSE,
-			   flags, user_confirmation);
+			   flags, user_confirmation, NULL);
 }
 
 static void
@@ -2565,7 +2654,8 @@ activate_files_in (GtkWindow *parent_window,
 		   const char *launch_directory,
 		   gboolean apps_start_in_directory,
 		   NemoWindowOpenFlags flags,
-		   gboolean user_confirmation)
+		   gboolean user_confirmation,
+		   const char *shortcut_name)
 {
 	ActivateParameters *parameters;
 	char *file_name;
@@ -2589,7 +2679,8 @@ activate_files_in (GtkWindow *parent_window,
 		if (handled) {
 			if (resolved != NULL) {
 				activate_files_in (parent_window, slot, resolved, launch_directory,
-						   apps_start_in_directory, flags, user_confirmation);
+						   apps_start_in_directory, flags, user_confirmation,
+						   shortcut_name);
 			}
 			nemo_file_list_free (resolved);
 			return;
@@ -2607,7 +2698,8 @@ activate_files_in (GtkWindow *parent_window,
 		if (handled) {
 			if (resolved != NULL) {
 				activate_files_in (parent_window, slot, resolved, launch_directory,
-						   apps_start_in_directory, flags, user_confirmation);
+						   apps_start_in_directory, flags, user_confirmation,
+						   shortcut_name);
 			}
 			nemo_file_list_free (resolved);
 			return;
@@ -2629,6 +2721,10 @@ activate_files_in (GtkWindow *parent_window,
 	parameters->activation_directory = g_strdup (launch_directory);
 	parameters->apps_start_in_directory = apps_start_in_directory;
 	parameters->locations = launch_locations_from_file_list (files);
+	for (l = parameters->locations; l != NULL && shortcut_name != NULL; l = l->next) {
+		location = l->data;
+		location->shortcut_name = g_strdup (shortcut_name);
+	}
 	parameters->flags = flags;
 	parameters->user_confirmation = user_confirmation;
 

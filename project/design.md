@@ -646,6 +646,8 @@ What comes from outside that account is treated as hostile:
 
 - The parsers that read text from outside are fuzzed. They read the settings file, drag data from other programs, and the command lines in the config. See [Testing](#testing).
 
+- A launcher or a shortcut doesn't get to run a program unasked. A `.desktop` launcher that isn't executable asks first, unless it's in a system data folder, matched by whole folder names. A program that a `.lnk` or a `Type=Link` file leads to always asks first, since what was clicked shows the shortcut's own name and icon.
+
 - A share isn't trusted to respond quickly. The per-file questions that would wait on one are skipped for files on a share, so a host that has stopped responding doesn't hold up a listing.
 
 What it doesn't do:

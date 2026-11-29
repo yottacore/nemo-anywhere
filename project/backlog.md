@@ -33,6 +33,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- A copy or move to a folder beside the home folder whose name starts the same way names it wrong in the progress text.
+	- ID: 2026112821595371
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-215953
+	- Opened by: work on 2026112815520011
+	- Related IDs: 2026112815520011
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.2
+	- Steps to reproduce: with home `/home/ann`, copy a file to `/home/annex/in`.
+	- Incorrect behavior: the progress text names the folder `~ex/in`.
+	- Expected behavior: `/home/annex/in`.
+	- Reproduced: no. Read only.
+	- Possible cause: `get_best_name` in nemo-file-operations.c shortens any path that starts with the home folder's text, not only one under it.
+	- Test case: none yet.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -502,7 +519,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 11. A downloaded .desktop launcher that isn't executable runs on double-click without the "untrusted launcher" question when XDG_DATA_DIRS has an empty entry.
 	- ID: 2026112815520011
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -516,12 +533,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the system folder test is a plain prefix match on each data folder, and an empty entry matches every path. A data folder `/x/share` also matches `/x/share-extracted`.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: the "Mark as trusted" offer and the directory loader use the same test.
-	- Test case: none yet.
+	- Test case: dfybm, Launcher trust by folder test. It sets `XDG_DATA_DIRS` with a trailing separator and a data folder with a trailing slash, then checks the path test on launchers inside, outside and beside each data folder and `~/.gnome2`, and the trust the folder loader gives a mode 644 launcher in Downloads, in `share-extracted`, and in a data folder.
+	- Decisions: an empty or relative data folder entry names no place, as the XDG base directory spec says. A data folder counts as in itself. The test is by whole path components, so a sibling that only starts the same way is outside.
+	- Actual fix: the system folder test compares whole path components, and skips empty and relative entries. The same test covers `~/.gnome2`, which had the same prefix match.
+	- Swept: `nemo_is_in_system_dir` is the one test, and both callers go through it: the folder loader's launcher trust (`is_link_trusted`) and the copy to the desktop that marks a launcher trusted (`is_trusted_desktop_file`). `prepend_env_dir` still keeps an empty entry in the list it sets, which is left, since the test ignores it now. Other bare prefix tests on paths: the search skip list is item 47, and the `~` shown for the home folder in job messages is filed as its own Low bug. `path_under` in the .lnk code and `nemo_uri_is_at_or_under` already compare whole names.
+	- Verified: dfybm fails on the old test, 8 checks including the trailing separator and `share-extracted` cases, and passes with the fix, on Linux.
+	- Branch: rc1a-2026112815520011
+	- Acceptance signoff: Self-closed: reproduced by dfybm, which fails before the fix and passes after, and Swept answers Sweep.
+	- Closed: 20261128-215935
+	- Commit: 26c4badc
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -534,7 +559,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, for both.
 	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
 	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
+	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
+	- Needs hand testing: the question's wording and buttons.
+	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. See the Check entry.
+	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
+	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
+	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Branch: rc1a-2026112815520011
+	- Commit: aa4a5938
 
 - Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
 	- ID: 2026112815520013

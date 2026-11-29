@@ -2037,14 +2037,30 @@ nemo_uninhibit_power_manager (gint cookie)
 	g_variant_unref (result);
 }
 
-/* Returns TRUE if the file is in XDG_DATA_DIRS or
-   in "~/.gnome2/". This is used for deciding
-   if a desktop file is "trusted" based on the path */
+/* Whether file is dir or under it, by whole components. A relative or empty dir names no place: GLib keeps "" for an empty XDG_DATA_DIRS entry, and a bare prefix test let that match every path, and /x/share match /x/share-extracted. */
+static gboolean
+file_is_at_or_under_dir (GFile *file, const char *dir)
+{
+	GFile *root;
+	gboolean res;
+
+	if (dir == NULL || !g_path_is_absolute (dir)) {
+		return FALSE;
+	}
+
+	root = g_file_new_for_path (dir);
+	res = g_file_equal (file, root) || g_file_has_prefix (file, root);
+	g_object_unref (root);
+
+	return res;
+}
+
+/* Returns TRUE if the file is in XDG_DATA_DIRS or in "~/.gnome2/". This is used for deciding if a desktop file is "trusted" based on the path */
 gboolean
 nemo_is_in_system_dir (GFile *file)
 {
-	const char * const * data_dirs;
-	char *path, *gnome2;
+	const char * const *data_dirs;
+	char *gnome2;
 	int i;
 	gboolean res;
 
@@ -2052,28 +2068,19 @@ nemo_is_in_system_dir (GFile *file)
 		return FALSE;
 	}
 
-	path = g_file_get_path (file);
-
 	res = FALSE;
 
-	data_dirs = g_get_system_data_dirs ();
-	for (i = 0; path != NULL && data_dirs[i] != NULL; i++) {
-		if (g_str_has_prefix (path, data_dirs[i])) {
-			res = TRUE;
-			break;
-		}
-
+	data_dirs = nemo_get_system_data_dirs ();
+	for (i = 0; data_dirs != NULL && data_dirs[i] != NULL && !res; i++) {
+		res = file_is_at_or_under_dir (file, data_dirs[i]);
 	}
 
 	if (!res) {
 		/* Panel desktop files are here, trust them */
 		gnome2 = g_build_filename (g_get_home_dir (), ".gnome2", NULL);
-		if (g_str_has_prefix (path, gnome2)) {
-			res = TRUE;
-		}
+		res = file_is_at_or_under_dir (file, gnome2);
 		g_free (gnome2);
 	}
-	g_free (path);
 
 	return res;
 }

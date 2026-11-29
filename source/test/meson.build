@@ -2031,6 +2031,25 @@ if not is_windows
     timeout: 120
   )
 
+  # Preloaded too; it opens a shortcut and answers the question.
+  shortcut_run_probe = shared_module('test-nemo-shortcut-run-probe',
+    [ 'test-nemo-shortcut-run-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  shortcut_run_payload = executable('test-nemo-shortcut-run-payload',
+    [ 'test-nemo-shortcut-run-payload.c' ],
+    dependencies: [ test_fence ],
+  )
+  test('dfybn Shortcut to a program asks first test',
+    executable('test-nemo-shortcut-run',
+      [ 'test-nemo-shortcut-run.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
+    timeout: 240
+  )
+
   # Preloaded too; it closes a tab while one of its dialogs is up.
   dialog_tab_close_probe = shared_module('test-nemo-dialog-tab-close-probe',
     [ 'test-nemo-dialog-tab-close-probe.c' ],
@@ -2308,6 +2327,15 @@ test('dd5cc Uri under another test',
     [ 'test-nemo-uri-under.c' ],
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_fence ],
+  ),
+  args: []
+)
+
+test('dfybm Launcher trust by folder test',
+  executable('test-nemo-system-dir',
+    [ 'test-nemo-system-dir.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: []
 )
