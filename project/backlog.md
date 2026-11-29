@@ -11677,7 +11677,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Fix: `test_scratch_tmp_environ` and `test_scratch_point_tmp_at` in test-scratch.c give the started app a temp dir inside the test's scratch dir, which the exit cleanup removes. The 6 tests use them.
 	- Verified: 20261104. With a thumbnail helper that waits 20 s, ddzyz left 5 files in its temp dir before the fix and none after. The 8 tests from those 6 files pass in the plain and sanitizer suites.
 	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and the suite's leftover check tests it.
-	- Test case: ddgt8 and the suite's leftover check, over ddzyz, ddwjw, ddzzq, ddg79, ddyv6, de025, de55s, and ddc84.
+	- Test case: ddgt8 and the suite's leftover check, over ddzyz, ddwjw, ddzzq, ddg79, ddyv6, de025, de55s, ddc84, and dfpqj.
+		- 20261129: dfpqj, added later, left 5 of these in a full run. It uses the same temp dir now.
 
 - de025, ddyv6, and ddc84 still fail in the sanitizer lane on a loaded box.
 	- ID: 2026102411433800

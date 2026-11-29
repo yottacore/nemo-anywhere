@@ -128,6 +128,8 @@ run (const char *exe, const char *probe, gboolean images)
 	path = g_build_filename (root, "cache", NULL);
 	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
 	g_free (path);
+	/* A thumbnail helper's output file outlives the stopped app. */
+	envp = test_scratch_tmp_environ (envp, root);
 	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
 	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_VIEWKEYS_OUT", out, TRUE);
