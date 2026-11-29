@@ -1940,6 +1940,7 @@ along with .  If not, see <http://www.gnu.org/licenses/>.
                                                 <property name="visible">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">False</property>
+                                                <property name="tooltip-text" translatable="yes">A folder opens in a new window, rather than in the window it was opened from</property>
                                                 <property name="use-underline">True</property>
                                                 <property name="xalign">0</property>
                                                 <property name="draw-indicator">True</property>

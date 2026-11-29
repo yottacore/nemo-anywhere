@@ -51,6 +51,7 @@
 #include "nemo-prefs-checksum.h"
 #include "nemo-prefs-file-cache.h"
 #include "nemo-prefs-keyboard.h"
+#include "nemo-settings-revert.h"
 #include "nemo-settings-search.h"
 #include "nemo-template-config-widget.h"
 #include "nemo-actions.h"
@@ -489,6 +490,102 @@ update_icon_captions_from_settings (GtkBuilder *builder)
 	g_strfreev (captions);
 }
 
+/* The text of a dropdown's row, from its first column. */
+static char *
+combo_row_text (GtkComboBox *combo, int row)
+{
+	GtkTreeModel *model = gtk_combo_box_get_model (combo);
+	GtkTreeIter iter;
+	char *text = NULL;
+
+	if (model != NULL && gtk_tree_model_iter_nth_child (model, &iter, NULL, row)) {
+		gtk_tree_model_get (model, &iter, 0, &text, -1);
+	}
+	return text;
+}
+
+/* Each caption line is one item of the list, so its arrow puts back that
+   item alone. A short list leaves the rest of the lines at none. */
+static const char *
+nth_caption (char **captions, int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (captions[i] == NULL) {
+			return "none";
+		}
+	}
+	return captions[n] != NULL ? captions[n] : "none";
+}
+
+static int
+caption_line (GtkWidget *combo)
+{
+	return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (combo), "caption-line"));
+}
+
+static gboolean
+caption_is_default (GtkWidget *combo)
+{
+	char **now = nemo_config_get_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	char **def = nemo_config_get_default_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	gboolean same = g_strcmp0 (nth_caption (now, caption_line (combo)),
+				   nth_caption (def, caption_line (combo))) == 0;
+
+	g_strfreev (now);
+	g_strfreev (def);
+	return same;
+}
+
+static void
+caption_reset (GtkWidget *combo)
+{
+	char **now = nemo_config_get_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	char **def = nemo_config_get_default_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	const char *lines[G_N_ELEMENTS (icon_captions_components)];
+	int i;
+
+	for (i = 0; icon_captions_components[i] != NULL; i++) {
+		lines[i] = nth_caption (i == caption_line (combo) ? def : now, i);
+	}
+	lines[i] = NULL;
+	nemo_config_set_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS, lines);
+
+	g_strfreev (now);
+	g_strfreev (def);
+}
+
+static char *
+caption_default_text (GtkWidget *combo)
+{
+	char **def = nemo_config_get_default_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	GPtrArray *names = g_object_get_data (G_OBJECT (combo), "column_names");
+	const char *want = nth_caption (def, caption_line (combo));
+	char *text = NULL;
+	guint i;
+
+	for (i = 0; names != NULL && i < names->len && text == NULL; i++) {
+		if (strcmp (g_ptr_array_index (names, i), want) == 0) {
+			text = combo_row_text (GTK_COMBO_BOX (combo), (int) i);
+		}
+	}
+	g_strfreev (def);
+	return text;
+}
+
+static const NemoSettingsRevertHooks caption_revert = {
+	caption_is_default, caption_reset, caption_default_text
+};
+
+static void
+icon_captions_setting_changed (G_GNUC_UNUSED NemoConfigGroup *group,
+			       G_GNUC_UNUSED const char      *key,
+			       GtkBuilder                    *builder)
+{
+	update_icon_captions_from_settings (builder);
+}
+
 static void
 nemo_file_management_properties_dialog_setup_icon_caption_page (GtkBuilder *builder)
 {
@@ -510,11 +607,21 @@ nemo_file_management_properties_dialog_setup_icon_caption_page (GtkBuilder *buil
 		g_signal_connect (combo_box, "changed",
 				  G_CALLBACK (icon_captions_changed_callback),
 				  builder);
+
+		g_object_set_data (G_OBJECT (combo_box), "caption-line", GINT_TO_POINTER (i));
+		nemo_config_mark_control (combo_box, nemo_icon_view_preferences,
+					  NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+		nemo_settings_revert_set_hooks (combo_box, &caption_revert);
 	}
 
 	nemo_column_list_free (columns);
 
 	update_icon_captions_from_settings (builder);
+
+	/* Follows the file, as a bound control does. Goes with the dialog. */
+	g_signal_connect_object (nemo_icon_view_preferences,
+				 "changed::" NEMO_PREFERENCES_ICON_VIEW_CAPTIONS,
+				 G_CALLBACK (icon_captions_setting_changed), builder, 0);
 }
 
 static void
@@ -552,6 +659,7 @@ nemo_file_management_properties_dialog_setup_templates_page (GtkBuilder *builder
 
 #define APPEARANCE_ROW_NAMES	"nemo-appearance-row-names"
 #define APPEARANCE_KEY		"nemo-appearance-key"
+#define APPEARANCE_WRITING	"nemo-appearance-writing"
 
 static void fill_appearance_combo (GtkComboBoxText *combo,
 				   NemoThemeKind    kind,
@@ -601,11 +709,13 @@ appearance_combo_changed (GtkComboBox *combo, gpointer user_data)
 	}
 
 	chosen = g_ptr_array_index (names, active);
+	g_object_set_data (G_OBJECT (combo), APPEARANCE_WRITING, GINT_TO_POINTER (1));
 	nemo_config_set_string (nemo_appearance_preferences, key, chosen);
 
 	if (g_strcmp0 (key, NEMO_PREFERENCES_APPEARANCE_GTK_THEME) == 0) {
 		match_icons_to_style (GTK_BUILDER (user_data), chosen);
 	}
+	g_object_set_data (G_OBJECT (combo), APPEARANCE_WRITING, NULL);
 }
 
 static void
@@ -674,6 +784,39 @@ appearance_mode_changed (G_GNUC_UNUSED NemoConfigGroup *group,
 	fill_appearance_combo (GTK_COMBO_BOX_TEXT (gtk_builder_get_object (builder, "appearance_icon_combobox")),
 			       NEMO_THEME_KIND_ICON, NEMO_PREFERENCES_APPEARANCE_ICON_THEME);
 }
+
+/* A change from outside the combos, such as a revert or a hand edit. One the
+   combos made themselves already shows. */
+static void
+appearance_theme_changed (G_GNUC_UNUSED NemoConfigGroup *group,
+			  const char                    *key,
+			  GtkBuilder                    *builder)
+{
+	GObject *style = gtk_builder_get_object (builder, "appearance_style_combobox");
+	GObject *icon = gtk_builder_get_object (builder, "appearance_icon_combobox");
+
+	if (g_object_get_data (style, APPEARANCE_WRITING) != NULL ||
+	    g_object_get_data (icon, APPEARANCE_WRITING) != NULL) {
+		return;
+	}
+
+	if (g_strcmp0 (key, NEMO_PREFERENCES_APPEARANCE_GTK_THEME) == 0) {
+		fill_appearance_combo (GTK_COMBO_BOX_TEXT (style), NEMO_THEME_KIND_WIDGET, key);
+	} else {
+		fill_appearance_combo (GTK_COMBO_BOX_TEXT (icon), NEMO_THEME_KIND_ICON, key);
+	}
+}
+
+/* Row 0 is the empty name, the platform's own. */
+static char *
+appearance_default_text (GtkWidget *combo)
+{
+	return combo_row_text (GTK_COMBO_BOX (combo), 0);
+}
+
+static const NemoSettingsRevertHooks appearance_revert = {
+	NULL, NULL, appearance_default_text
+};
 
 static void
 create_date_format_menu (GtkBuilder *builder)
@@ -1307,6 +1450,14 @@ nemo_file_management_properties_dialog_setup_appearance_page (GtkBuilder *builde
 				  NEMO_PREFERENCES_APPEARANCE_ICON_THEME);
 	g_signal_connect (style_combo, "changed", G_CALLBACK (appearance_combo_changed), builder);
 	g_signal_connect (icon_combo, "changed", G_CALLBACK (appearance_combo_changed), builder);
+	nemo_settings_revert_set_hooks (style_combo, &appearance_revert);
+	nemo_settings_revert_set_hooks (icon_combo, &appearance_revert);
+	g_signal_connect_object (nemo_appearance_preferences,
+				 "changed::" NEMO_PREFERENCES_APPEARANCE_GTK_THEME,
+				 G_CALLBACK (appearance_theme_changed), builder, 0);
+	g_signal_connect_object (nemo_appearance_preferences,
+				 "changed::" NEMO_PREFERENCES_APPEARANCE_ICON_THEME,
+				 G_CALLBACK (appearance_theme_changed), builder, 0);
 
 	/* Refilter as the mode changes - including a change made outside the
 	 * dialog. Tied to the builder so it goes when the dialog does. */
@@ -1944,6 +2095,7 @@ nemo_file_management_properties_dialog_setup (GtkBuilder  *builder,
 	}
 
 	nemo_prefs_current_folder_setup (builder, dialog, window);
+	nemo_settings_revert_setup (GTK_WIDGET (gtk_builder_get_object (builder, "page_stack")));
 	nemo_settings_search_setup (builder);
 
 	show_scrollbars_when_needed (dialog, NULL);

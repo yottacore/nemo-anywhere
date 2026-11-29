@@ -388,6 +388,77 @@ test_enum_bind_by_nick (NemoConfigGroup *prefs)
 
 /* Setting a comment appends a line rather than replacing one, so re-applying
  * it on every write grew the same comment without bound. */
+/* What Settings' revert arrows read. A key written out at its default still
+ * counts as the default, and a control's default goes through its own
+ * binding, so an inverted box gives what the box shows. */
+static void
+test_is_default (NemoConfigGroup *prefs, NemoConfigGroup *list_view)
+{
+	GtkWidget       *inverted = gtk_check_button_new ();
+	GtkWidget       *mapped = gtk_check_button_new ();
+	GtkWidget       *unbound = gtk_check_button_new ();
+	GValue           value = G_VALUE_INIT;
+	NemoConfigGroup *group = NULL;
+	const char      *key = NULL;
+	const char      *one[] = { "name", NULL };
+	char           **def;
+
+	g_object_ref_sink (inverted);
+	g_object_ref_sink (mapped);
+	g_object_ref_sink (unbound);
+
+	nemo_config_reset (prefs, "always-use-browser");
+	check (nemo_config_is_default (prefs, "always-use-browser"));
+	nemo_config_set_boolean (prefs, "always-use-browser", FALSE);
+	check (!nemo_config_is_default (prefs, "always-use-browser"));
+	nemo_config_flush ();
+
+	/* Written out in full by hand. */
+	rewrite_and_wait (prefs, "always-use-browser", "preferences:\n\talways-use-browser: true\n");
+	check (nemo_config_is_set (prefs, "always-use-browser"));
+	check (nemo_config_is_default (prefs, "always-use-browser"));
+
+	nemo_config_set_enum (prefs, "click-policy", 0);
+	check (!nemo_config_is_default (prefs, "click-policy"));
+	nemo_config_reset (prefs, "click-policy");
+	check (nemo_config_is_default (prefs, "click-policy"));
+
+	def = nemo_config_get_default_strv (list_view, "default-visible-columns");
+	check (def[0] != NULL);
+	nemo_config_set_strv (list_view, "default-visible-columns", one);
+	check (!nemo_config_is_default (list_view, "default-visible-columns"));
+	nemo_config_set_strv (list_view, "default-visible-columns", (const char *const *) def);
+	check (nemo_config_is_default (list_view, "default-visible-columns"));
+	g_strfreev (def);
+
+	check (nemo_config_get_summary (prefs, "always-use-browser") != NULL);
+
+	nemo_config_bind (prefs, "always-use-browser", inverted, "active",
+	                  NEMO_CONFIG_BIND_INVERT_BOOLEAN);
+	check (nemo_config_control_key (inverted, &group, &key));
+	check (group == prefs && g_strcmp0 (key, "always-use-browser") == 0);
+	check (nemo_config_control_default (inverted, &value));
+	check (G_VALUE_HOLDS_BOOLEAN (&value) && !g_value_get_boolean (&value));
+	g_value_unset (&value);
+
+	nemo_config_bind_with_mapping (prefs, "default-folder-viewer", mapped, "active",
+	                               NEMO_CONFIG_BIND_DEFAULT,
+	                               viewer_get_mapping, viewer_set_mapping, NULL, NULL);
+	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (mapped), TRUE);
+	check (!nemo_config_is_default (prefs, "default-folder-viewer"));
+	check (nemo_config_control_default (mapped, &value));
+	check (G_VALUE_HOLDS_BOOLEAN (&value) && !g_value_get_boolean (&value));
+	g_value_unset (&value);
+	nemo_config_reset (prefs, "default-folder-viewer");
+
+	check (!nemo_config_control_key (unbound, NULL, NULL));
+	check (!nemo_config_control_default (unbound, &value));
+
+	g_object_unref (unbound);
+	g_object_unref (mapped);
+	g_object_unref (inverted);
+}
+
 static void
 test_comment_written_once (NemoConfigGroup *prefs)
 {
@@ -1123,6 +1194,7 @@ main (int argc, char *argv[])
 	test_changed_signal (prefs);
 	test_bind (prefs);
 	test_enum_bind_by_nick (prefs);
+	test_is_default (prefs, list_view);
 	test_comment_written_once (prefs);
 	test_persistence ();
 	test_external_edit (prefs);

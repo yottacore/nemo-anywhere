@@ -31,8 +31,10 @@
  * lit. List columns has a sub-tab for each list. No page needs a scrollbar at
  * the size the window opens. The search field sits over the pages, and goes
  * to the setting picked. The Keyboard tab lists the shortcuts, and changes,
- * turns off, and resets each one. The pages that build their own widgets are
- * left empty here. */
+ * turns off, and resets each one. Every control with a settings key has a
+ * revert arrow right after it, live only while the value differs, and a
+ * tooltip with the default in it then. The pages that build their own widgets
+ * are left empty here. */
 
 #include <config.h>
 
@@ -52,6 +54,7 @@
 
 #include "nemo-file-management-properties.h"
 #include "nemo-settings-aliases.h"
+#include "nemo-settings-revert.h"
 #include "nemo-settings-search.h"
 #include "nemo-plugin-manager.h"
 #include "nemo-prefs-current-folder.h"
@@ -266,6 +269,7 @@ test_per_folder_line (GtkWidget *dialog)
 	}
 	check (GTK_IS_SEPARATOR (line));
 	check (gtk_widget_get_visible (line));
+	remember = nemo_settings_revert_placed (remember);
 	check (gtk_widget_get_parent (line) == gtk_widget_get_parent (remember));
 	check (gtk_widget_get_parent (line) == gtk_widget_get_parent (stack));
 	if (GTK_IS_BOX (gtk_widget_get_parent (line))) {
@@ -952,7 +956,8 @@ test_rename_boxes_by_model (GtkWidget *dialog)
 		return;
 	}
 	check (g_strcmp0 (gtk_button_get_label (GTK_BUTTON (swap)), "Swap behavior of F2 and Shift+F2") == 0);
-	check (gtk_widget_get_parent (swap) == gtk_widget_get_parent (check_button));
+	check (gtk_widget_get_parent (nemo_settings_revert_placed (swap)) ==
+	       gtk_widget_get_parent (nemo_settings_revert_placed (check_button)));
 
 	/* Nemo Anywhere is the default. */
 	check (!gtk_widget_get_visible (check_button));
@@ -1233,6 +1238,512 @@ test_search_aliases (GtkWidget *dialog)
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "");
 	settle ();
+}
+
+/* Changes reach the controls at once, so only what's queued needs to run. */
+static void
+drain (void)
+{
+	while (gtk_events_pending ()) {
+		gtk_main_iteration ();
+	}
+}
+
+static void
+collect_bound (GtkWidget *widget, GPtrArray *found)
+{
+	GList *children, *l;
+
+	if (g_object_get_data (G_OBJECT (widget), NEMO_CONFIG_BOUND_KEY) != NULL) {
+		g_ptr_array_add (found, widget);
+		return;
+	}
+	if (!GTK_IS_CONTAINER (widget)) {
+		return;
+	}
+	children = gtk_container_get_children (GTK_CONTAINER (widget));
+	for (l = children; l != NULL; l = l->next) {
+		collect_bound (l->data, found);
+	}
+	g_list_free (children);
+}
+
+/* In the control's row, with at most its unit or name between them. */
+static gboolean
+arrow_right_after (GtkWidget *control, GtkWidget *arrow)
+{
+	GList *children, *l;
+	gboolean seen = FALSE, found = FALSE;
+
+	if (gtk_widget_get_parent (arrow) != gtk_widget_get_parent (control)) {
+		return FALSE;
+	}
+	children = gtk_container_get_children (GTK_CONTAINER (gtk_widget_get_parent (arrow)));
+	for (l = children; l != NULL; l = l->next) {
+		if (l->data == control) {
+			seen = TRUE;
+		} else if (seen && l->data == arrow) {
+			found = TRUE;
+			break;
+		} else if (seen && !GTK_IS_IMAGE (l->data) &&
+			   !(GTK_IS_LABEL (l->data) && gtk_label_get_mnemonic_widget (l->data) == NULL)) {
+			break;
+		}
+	}
+	g_list_free (children);
+
+	return found;
+}
+
+static int
+combo_rows (GtkComboBox *combo)
+{
+	GtkTreeModel *model = gtk_combo_box_get_model (combo);
+
+	return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
+}
+
+/* Text as the control shows it now, the way a tooltip's default line does. */
+static char *
+shown_now (GtkWidget *control, GPtrArray *radios)
+{
+	guint i;
+
+	if (radios != NULL) {
+		for (i = 0; i < radios->len; i++) {
+			if (gtk_toggle_button_get_active (radios->pdata[i])) {
+				return g_strdup (gtk_label_get_text (GTK_LABEL (gtk_bin_get_child (radios->pdata[i]))));
+			}
+		}
+		return NULL;
+	}
+	if (GTK_IS_TOGGLE_BUTTON (control)) {
+		return g_strdup (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (control)) ? "On" : "Off");
+	}
+	if (GTK_IS_COMBO_BOX (control)) {
+		GtkTreeIter iter;
+		char *text = NULL;
+
+		if (gtk_combo_box_get_active_iter (GTK_COMBO_BOX (control), &iter)) {
+			gtk_tree_model_get (gtk_combo_box_get_model (GTK_COMBO_BOX (control)), &iter, 0, &text, -1);
+		}
+		return text;
+	}
+	if (GTK_IS_SPIN_BUTTON (control)) {
+		return g_strdup_printf ("%.*f", (int) gtk_spin_button_get_digits (GTK_SPIN_BUTTON (control)),
+					gtk_spin_button_get_value (GTK_SPIN_BUTTON (control)));
+	}
+	if (GTK_IS_ENTRY (control)) {
+		const char *text = gtk_entry_get_text (GTK_ENTRY (control));
+
+		return g_strdup (*text != '\0' ? text : "empty");
+	}
+	return NULL;
+}
+
+/* Moves the control off what it shows, as a person would. FALSE when it has
+   nothing else to show. */
+static gboolean
+change (GtkWidget *control, GPtrArray *radios)
+{
+	guint i;
+
+	if (radios != NULL) {
+		for (i = 0; i < radios->len; i++) {
+			if (!gtk_toggle_button_get_active (radios->pdata[i])) {
+				gtk_toggle_button_set_active (radios->pdata[i], TRUE);
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+	if (GTK_IS_TOGGLE_BUTTON (control)) {
+		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (control),
+					      !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (control)));
+		return TRUE;
+	}
+	if (GTK_IS_COMBO_BOX (control)) {
+		int rows = combo_rows (GTK_COMBO_BOX (control));
+
+		if (rows < 2) {
+			return FALSE;
+		}
+		gtk_combo_box_set_active (GTK_COMBO_BOX (control),
+					  (gtk_combo_box_get_active (GTK_COMBO_BOX (control)) + 1) % rows);
+		return TRUE;
+	}
+	if (GTK_IS_SPIN_BUTTON (control)) {
+		gtk_spin_button_spin (GTK_SPIN_BUTTON (control), GTK_SPIN_STEP_FORWARD, 0);
+		return TRUE;
+	}
+	if (GTK_IS_ENTRY (control)) {
+		gtk_entry_set_text (GTK_ENTRY (control), "revert-test-tool");
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static gboolean
+key_is_default (GtkWidget *control)
+{
+	NemoConfigGroup *group;
+	const char *key;
+
+	return nemo_config_control_key (control, &group, &key) && nemo_config_is_default (group, key);
+}
+
+/* One arrow per control, or per radio group after its last button. Every
+   arrow is dim at the default, live after a change, and a press puts the
+   default back, which the control then shows. While it differs, the
+   control's tooltip ends with the default as the control shows it. */
+static void
+test_revert_arrows (GtkWidget *dialog)
+{
+	GtkWidget *stack = find_named (dialog, "page_stack");
+	GPtrArray *controls = g_ptr_array_new ();
+	GHashTable *radio_groups = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
+							  (GDestroyNotify) g_ptr_array_unref);
+	GHashTable *arrows = g_hash_table_new (NULL, NULL);
+	guint i, tried = 0, untried = 0;
+
+	check (stack != NULL);
+	if (stack == NULL) {
+		return;
+	}
+	collect_bound (stack, controls);
+	check (controls->len > 50);
+
+	for (i = 0; i < controls->len; i++) {
+		GtkWidget *control = controls->pdata[i];
+		GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
+		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
+
+		if (arrow == NULL) {
+			g_print ("FAIL: %s has no revert arrow\n", key);
+			failures++;
+			continue;
+		}
+		check (nemo_settings_revert_is_arrow (arrow));
+		check (key_is_default (control));
+		if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
+			g_print ("FAIL: %s's arrow is live at the start\n", key);
+			failures++;
+		}
+		if (GTK_IS_RADIO_BUTTON (control)) {
+			GPtrArray *group = g_hash_table_lookup (radio_groups, key);
+
+			if (group == NULL) {
+				group = g_ptr_array_new ();
+				g_hash_table_insert (radio_groups, (gpointer) key, group);
+			}
+			g_ptr_array_add (group, control);
+		} else {
+			if (g_hash_table_contains (arrows, arrow)) {
+				g_print ("FAIL: %s shares its arrow\n", key);
+				failures++;
+			}
+			g_hash_table_add (arrows, arrow);
+			if (!arrow_right_after (control, arrow)) {
+				g_print ("FAIL: %s's arrow isn't right after it\n", key);
+				failures++;
+			}
+		}
+	}
+
+	/* Radio groups: one arrow, after the last button. */
+	for (i = 0; i < controls->len; i++) {
+		GtkWidget *control = controls->pdata[i];
+		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
+		GPtrArray *group = g_hash_table_lookup (radio_groups, key);
+		GtkWidget *last;
+		guint j;
+
+		if (group == NULL || g_hash_table_contains (arrows, nemo_settings_revert_arrow_for (control))) {
+			continue;
+		}
+		last = group->pdata[group->len - 1];
+		for (j = 0; j < group->len; j++) {
+			check (nemo_settings_revert_arrow_for (group->pdata[j]) == nemo_settings_revert_arrow_for (last));
+		}
+		g_hash_table_add (arrows, nemo_settings_revert_arrow_for (last));
+		if (!arrow_right_after (last, nemo_settings_revert_arrow_for (last))) {
+			g_print ("FAIL: %s's arrow isn't right after its last button\n", key);
+			failures++;
+		}
+	}
+
+	for (i = 0; i < controls->len; i++) {
+		GtkWidget *control = controls->pdata[i];
+		GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
+		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
+		GPtrArray *radios = GTK_IS_RADIO_BUTTON (control) ? g_hash_table_lookup (radio_groups, key) : NULL;
+		char *was, *tip, *line, *escaped, *gap;
+
+		if (arrow == NULL || (radios != NULL && control != radios->pdata[0])) {
+			continue;
+		}
+
+		tip = nemo_settings_revert_tooltip (control);
+		check (tip == NULL || strstr (tip, "Default value:") == NULL);
+		g_free (tip);
+
+		was = shown_now (control, radios);
+		if (!change (control, radios)) {
+			g_print ("untried: %s has nothing else to show\n", key);
+			untried++;
+			g_free (was);
+			continue;
+		}
+		drain ();
+		tried++;
+
+		if (key_is_default (control)) {
+			g_print ("FAIL: changing %s's control left the key at its default\n", key);
+			failures++;
+		}
+		if (gtk_widget_get_sensitive (arrow) != gtk_widget_get_sensitive (radios != NULL ? radios->pdata[radios->len - 1] : control)) {
+			g_print ("FAIL: %s's arrow is %s after a change\n", key, gtk_widget_get_sensitive (arrow) ? "live" : "dim");
+			failures++;
+		}
+
+		line = g_strdup_printf ("Default value: %s", was != NULL ? was : "");
+		escaped = g_markup_escape_text (line, -1);
+		tip = nemo_settings_revert_tooltip (control);
+		gap = g_strconcat ("\n\n", escaped, NULL);
+		if (was == NULL || tip == NULL || !g_str_has_suffix (tip, escaped) ||
+		    (strcmp (tip, escaped) != 0 && !g_str_has_suffix (tip, gap))) {
+			g_print ("FAIL: %s's tooltip is \"%s\", which doesn't end with \"%s\" after a blank line\n",
+				 key, tip != NULL ? tip : "", escaped);
+			failures++;
+		}
+		g_free (gap);
+		g_free (tip);
+		g_free (line);
+		g_free (escaped);
+
+		gtk_button_clicked (GTK_BUTTON (arrow));
+		drain ();
+		if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
+			g_print ("FAIL: %s's arrow didn't put the default back\n", key);
+			failures++;
+		}
+		tip = shown_now (control, radios);
+		if (g_strcmp0 (tip, was) != 0) {
+			g_print ("FAIL: %s shows %s after a revert, not %s\n", key, tip, was);
+			failures++;
+		}
+		g_free (tip);
+		g_free (was);
+	}
+	g_print ("revert arrows: %u tried, %u with nothing else to show\n", tried, untried);
+	check (tried > 50);
+
+	nemo_config_reset_all ();
+	settle ();
+
+	g_hash_table_destroy (arrows);
+	g_hash_table_destroy (radio_groups);
+	g_ptr_array_free (controls, TRUE);
+}
+
+/* A button pressed from the keyboard clicks a moment later, or on the key's
+   release, which nothing sends here. */
+static void
+wait_for_dim (GtkWidget *arrow)
+{
+	int i;
+
+	for (i = 0; i < 100 && gtk_widget_get_sensitive (arrow); i++) {
+		g_usleep (10000);
+		drain ();
+	}
+}
+
+/* Space or Enter on a live arrow puts the default back and the focus on its
+   control, since a dim arrow can't keep it. A dim one is no Tab stop. */
+static void
+test_revert_by_key (GtkWidget *dialog)
+{
+	GtkWidget *control = find_named (dialog, "sort_folders_first_checkbutton");
+	GtkWidget *arrow = control != NULL ? nemo_settings_revert_arrow_for (control) : NULL;
+	AtkObject *accessible;
+	const char *icon = NULL;
+	GtkIconSize size = GTK_ICON_SIZE_INVALID;
+	gboolean was;
+
+	check (control != NULL && arrow != NULL);
+	if (arrow == NULL) {
+		return;
+	}
+	accessible = gtk_widget_get_accessible (arrow);
+	check (g_strcmp0 (atk_object_get_name (accessible), "Revert Sort folders before files") == 0);
+	check (g_strcmp0 (gtk_widget_get_tooltip_text (arrow), "Back to the default.") == 0);
+	gtk_image_get_icon_name (GTK_IMAGE (gtk_button_get_image (GTK_BUTTON (arrow))), &icon, &size);
+	check (g_strcmp0 (icon, "edit-undo-symbolic") == 0 && size == GTK_ICON_SIZE_MENU);
+
+	was = gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (control));
+	gtk_widget_grab_focus (arrow);
+	check (!gtk_widget_is_focus (arrow));
+
+	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (control), !was);
+	check (gtk_widget_get_sensitive (arrow));
+	if (!take_keyboard (dialog)) {
+		g_print ("SKIP: Space on an arrow, since the dialog never got the keyboard\n");
+		nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
+		return;
+	}
+	gtk_widget_grab_focus (arrow);
+	check (gtk_widget_is_focus (arrow));
+	if (!send_key (dialog, GDK_KEY_space, 0)) {
+		g_print ("SKIP: Space on an arrow, since the key has no keycode\n");
+		nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
+		return;
+	}
+	wait_for_dim (arrow);
+	check (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (control)) == was);
+	check (!gtk_widget_get_sensitive (arrow));
+	check (gtk_widget_is_focus (control));
+
+	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (control), !was);
+	gtk_widget_grab_focus (arrow);
+	send_key (dialog, GDK_KEY_Return, 0);
+	wait_for_dim (arrow);
+	check (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (control)) == was);
+	check (gtk_widget_is_focus (control));
+}
+
+/* Lines with more than one control: each caption line is one item of a list,
+   and its arrow puts back that item alone. The Toolbar tab's buttons sit
+   several to a line, each with its own arrow. */
+static void
+test_revert_per_control (GtkWidget *dialog)
+{
+	GtkWidget *first = find_named (dialog, "captions_0_combobox");
+	GtkWidget *second = find_named (dialog, "captions_1_combobox");
+	GtkWidget *up = find_named (dialog, "show_up_icon_toolbar_togglebutton");
+	GtkWidget *reload = find_named (dialog, "show_reload_icon_toolbar_togglebutton");
+	GtkWidget *style;
+	int first_was, second_was;
+	char *tip;
+
+	check (first != NULL && second != NULL && up != NULL && reload != NULL);
+	if (first == NULL || second == NULL || up == NULL || reload == NULL) {
+		return;
+	}
+	check (nemo_settings_revert_arrow_for (first) != NULL);
+	check (nemo_settings_revert_arrow_for (first) != nemo_settings_revert_arrow_for (second));
+	check (nemo_settings_revert_arrow_for (up) != nemo_settings_revert_arrow_for (reload));
+	check (g_strcmp0 (atk_object_get_name (gtk_widget_get_accessible (nemo_settings_revert_arrow_for (up))),
+			  "Revert Up") == 0);
+
+	first_was = gtk_combo_box_get_active (GTK_COMBO_BOX (first));
+	second_was = gtk_combo_box_get_active (GTK_COMBO_BOX (second));
+	gtk_combo_box_set_active (GTK_COMBO_BOX (first), first_was == 0 ? 1 : 0);
+	gtk_combo_box_set_active (GTK_COMBO_BOX (second), second_was == 0 ? 1 : 0);
+	check (gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (first)));
+	check (gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (second)));
+
+	gtk_button_clicked (GTK_BUTTON (nemo_settings_revert_arrow_for (first)));
+	check (gtk_combo_box_get_active (GTK_COMBO_BOX (first)) == first_was);
+	check (gtk_combo_box_get_active (GTK_COMBO_BOX (second)) != second_was);
+	check (!gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (first)));
+	check (gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (second)));
+
+	gtk_button_clicked (GTK_BUTTON (nemo_settings_revert_arrow_for (second)));
+	check (gtk_combo_box_get_active (GTK_COMBO_BOX (second)) == second_was);
+	check (!nemo_config_is_set (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS));
+
+	/* The theme dropdowns write their key by hand. A theme this box doesn't
+	   have still differs from the default, which is the platform's own. */
+	style = find_named (dialog, "appearance_style_combobox");
+	check (style != NULL && nemo_settings_revert_arrow_for (style) != NULL);
+	if (style == NULL || nemo_settings_revert_arrow_for (style) == NULL) {
+		return;
+	}
+	nemo_config_set_string (nemo_appearance_preferences, NEMO_PREFERENCES_APPEARANCE_GTK_THEME, "revert-test-theme");
+	check (gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (style)));
+	tip = nemo_settings_revert_tooltip (style);
+	check (tip != NULL && g_str_has_suffix (tip, "\n\nDefault value: Nemo Anywhere"));
+	g_free (tip);
+	gtk_button_clicked (GTK_BUTTON (nemo_settings_revert_arrow_for (style)));
+	check (nemo_config_is_default (nemo_appearance_preferences, NEMO_PREFERENCES_APPEARANCE_GTK_THEME));
+	check (!gtk_widget_get_sensitive (nemo_settings_revert_arrow_for (style)));
+	check (gtk_combo_box_get_active (GTK_COMBO_BOX (style)) == 0);
+}
+
+/* Arrows have no words, and the search never lists one. */
+static void
+test_revert_not_searched (GtkWidget *dialog)
+{
+	GtkWidget *stack = find_named (dialog, "page_stack");
+	GPtrArray *entries;
+	guint i;
+
+	check (stack != NULL);
+	if (stack == NULL) {
+		return;
+	}
+	entries = nemo_settings_search_collect (stack);
+	check (entries->len > 50);
+	for (i = 0; i < entries->len; i++) {
+		NemoSettingsEntry *entry = entries->pdata[i];
+		GtkWidget *target = entry->target;
+
+		if (nemo_settings_revert_is_arrow (target) ||
+		    (gtk_widget_get_ancestor (target, GTK_TYPE_BUTTON) != NULL &&
+		     nemo_settings_revert_is_arrow (gtk_widget_get_ancestor (target, GTK_TYPE_BUTTON)))) {
+			g_print ("FAIL: search lists an arrow as \"%s\"\n", entry->label);
+			failures++;
+		}
+	}
+	g_ptr_array_free (entries, TRUE);
+}
+
+/* Every control with a key that has a desc shows it, unless the layout or the
+   code gave it a tooltip of its own, which stays. */
+static void
+test_revert_tooltips (GtkWidget *dialog)
+{
+	GtkWidget *stack = find_named (dialog, "page_stack");
+	GtkWidget *date = find_named (dialog, "date_format_combobox");
+	GtkWidget *terminal = find_named (dialog, "terminal_exec_entry");
+	GPtrArray *controls = g_ptr_array_new ();
+	char *tip;
+	guint i, bare = 0;
+
+	check (stack != NULL && date != NULL && terminal != NULL);
+	if (stack == NULL || date == NULL || terminal == NULL) {
+		g_ptr_array_free (controls, TRUE);
+		return;
+	}
+
+	tip = gtk_widget_get_tooltip_text (date);
+	check (nemo_config_get_summary (nemo_preferences, NEMO_PREFERENCES_DATE_FORMAT) != NULL);
+	check (g_strcmp0 (tip, nemo_config_get_summary (nemo_preferences, NEMO_PREFERENCES_DATE_FORMAT)) == 0);
+	g_free (tip);
+	tip = gtk_widget_get_tooltip_text (terminal);
+	check (g_strcmp0 (tip, "If empty, uses your default terminal.") == 0);
+	g_free (tip);
+
+	collect_bound (stack, controls);
+	for (i = 0; i < controls->len; i++) {
+		NemoConfigGroup *group;
+		const char *key;
+
+		tip = gtk_widget_get_tooltip_text (controls->pdata[i]);
+		if (!nemo_config_control_key (controls->pdata[i], &group, &key)) {
+			g_free (tip);
+			continue;
+		}
+		check (nemo_config_get_summary (group, key) != NULL);
+		if (tip == NULL || *tip == '\0') {
+			g_print ("FAIL: %s has no tooltip\n", key);
+			bare++;
+		}
+		g_free (tip);
+	}
+	check (bare == 0);
+	g_ptr_array_free (controls, TRUE);
 }
 
 static void
@@ -1594,6 +2105,10 @@ main (int argc, char *argv[])
 	check (dialog != NULL);
 	if (dialog != NULL) {
 		test_widgets (dialog);
+		test_revert_arrows (dialog);
+		test_revert_per_control (dialog);
+		test_revert_tooltips (dialog);
+		test_revert_not_searched (dialog);
 		test_per_folder_line (dialog);
 		test_tabs_take_no_focus (dialog);
 		test_sub_tabs (dialog);
@@ -1606,6 +2121,7 @@ main (int argc, char *argv[])
 		test_checksum_section (dialog);
 		test_search (dialog);
 		test_search_aliases (dialog);
+		test_revert_by_key (dialog);
 		test_keyboard (dialog);
 		test_escape_closes (dialog);
 	}

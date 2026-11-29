@@ -1084,13 +1084,14 @@ test('dd5df Settings dialog test',
   executable('test-nemo-prefs-dialog',
     [ 'test-nemo-prefs-dialog.c', '../src/nemo-file-management-properties.c',
       '../src/nemo-settings-search.c', '../src/nemo-prefs-keyboard.c', '../src/nemo-prefs-checksum.c',
-      settingsAliases ] + gresources,
+      '../src/nemo-settings-revert.c', settingsAliases ] + gresources,
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
   args: [],
   is_parallel: not is_windows,
+  timeout: 60,         # an arrow tried on every control
 )
 
 test('dfh5x Settings search matching test',

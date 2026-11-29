@@ -2978,6 +2978,97 @@ nemo_config_is_set (NemoConfigGroup *group, const char *key)
 	return key_is_stored (k);
 }
 
+static const NemoConfigKey *
+lookup_key (NemoConfigGroup *group, const char *key)
+{
+	const NemoConfigKey *k;
+
+	if (group == NULL) {
+		g_critical ("nemo-config: '%s' read before the config store was opened", key);
+		return NULL;
+	}
+	k = find_key (group->name, key);
+	if (k == NULL)
+		g_critical ("nemo-config: no such key '%s' in group '%s'",
+		            key, group->name);
+	return k;
+}
+
+static gint
+enum_value_of (const NemoConfigKey *k, const char *nick)
+{
+	const NemoConfigEnumValue *v;
+
+	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
+		if (g_strcmp0 (v->nick, nick) == 0)
+			return v->value;
+	}
+	return 0;
+}
+
+/* Compared as read, so a hand edit that writes the default out in full still
+ * counts as the default. */
+gboolean
+nemo_config_is_default (NemoConfigGroup *group, const char *key)
+{
+	const NemoConfigKey *k = lookup_key (group, key);
+	gboolean             same = TRUE;
+
+	if (k == NULL || !key_is_stored (k))
+		return TRUE;
+
+	switch (k->type) {
+	case NEMO_CONFIG_BOOL:
+		same = nemo_config_get_boolean (group, key) == (g_strcmp0 (k->def, "true") == 0);
+		break;
+	case NEMO_CONFIG_INT:
+		same = nemo_config_get_int64 (group, key) == (k->def ? g_ascii_strtoll (k->def, NULL, 10) : 0);
+		break;
+	case NEMO_CONFIG_FLOAT:
+		same = nemo_config_get_double (group, key) == (k->def ? g_ascii_strtod (k->def, NULL) : 0.0);
+		break;
+	case NEMO_CONFIG_STRING: {
+		char *now = nemo_config_get_string (group, key);
+
+		same = g_strcmp0 (now, default_text (k) != NULL ? default_text (k) : "") == 0;
+		g_free (now);
+		break;
+	}
+	case NEMO_CONFIG_ENUM:
+		same = nemo_config_get_enum (group, key) == enum_value_of (k, k->def);
+		break;
+	case NEMO_CONFIG_STRING_LIST: {
+		char **now = nemo_config_get_strv (group, key);
+		char  *none[] = { NULL };
+
+		same = g_strv_equal ((const char *const *) now,
+		                     k->def_list != NULL ? k->def_list : (const char *const *) none);
+		g_strfreev (now);
+		break;
+	}
+	}
+	return same;
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_config_get_default_strv (NemoConfigGroup *group, const char *key)
+{
+	const NemoConfigKey *k = lookup_key (group, key);
+
+	if (k == NULL || k->type != NEMO_CONFIG_STRING_LIST || k->def_list == NULL)
+		return g_new0 (char *, 1);
+	return g_strdupv ((char **) k->def_list);
+}
+
+const char *
+nemo_config_get_summary (NemoConfigGroup *group, const char *key)
+{
+	const NemoConfigKey *k = lookup_key (group, key);
+
+	return k != NULL ? k->summary : NULL;
+}
+
 void
 nemo_config_reset_all (void)
 {
@@ -3160,6 +3251,78 @@ write_config_value (ConfigBinding *b, const NemoConfigValue *cv)
 	}
 }
 
+/* The key's declared default, as read_config_value would give it. */
+static void
+default_config_value (const NemoConfigKey *k, NemoConfigValue *cv)
+{
+	memset (cv, 0, sizeof (*cv));
+	cv->type = k->type;
+	switch (k->type) {
+	case NEMO_CONFIG_BOOL:
+		cv->b = g_strcmp0 (k->def, "true") == 0;
+		break;
+	case NEMO_CONFIG_INT:
+		cv->i = k->def ? g_ascii_strtoll (k->def, NULL, 10) : 0;
+		break;
+	case NEMO_CONFIG_FLOAT:
+		cv->d = k->def ? g_ascii_strtod (k->def, NULL) : 0.0;
+		break;
+	case NEMO_CONFIG_STRING:
+		cv->s = g_strdup (default_text (k) != NULL ? default_text (k) : "");
+		break;
+	case NEMO_CONFIG_STRING_LIST:
+		cv->sv = k->def_list ? g_strdupv ((char **) k->def_list) : g_new0 (char *, 1);
+		break;
+	case NEMO_CONFIG_ENUM:
+		cv->i = enum_value_of (k, k->def);
+		cv->s = g_strdup (k->def);
+		break;
+	}
+}
+
+/* config value -> property value. @value is left unset on FALSE. */
+static gboolean
+binding_map_to_property (ConfigBinding *b, GParamSpec *pspec,
+                         const NemoConfigValue *cv, GValue *value)
+{
+	g_value_init (value, pspec->value_type);
+
+	if (b->get_mapping != NULL) {
+		if (!b->get_mapping (value, cv, b->user_data)) {
+			g_value_unset (value);
+			return FALSE;
+		}
+		return TRUE;
+	}
+
+	switch (cv->type) {
+	case NEMO_CONFIG_BOOL: {
+		gboolean v = cv->b;
+		if (b->flags & NEMO_CONFIG_BIND_INVERT_BOOLEAN)
+			v = !v;
+		g_value_set_boolean (value, v);
+		break;
+	}
+	case NEMO_CONFIG_INT:
+	case NEMO_CONFIG_ENUM:
+		if (pspec->value_type == G_TYPE_UINT)
+			g_value_set_uint (value, (guint) cv->i);
+		else
+			g_value_set_int (value, (gint) cv->i);
+		break;
+	case NEMO_CONFIG_FLOAT:
+		g_value_set_double (value, cv->d);
+		break;
+	case NEMO_CONFIG_STRING:
+		g_value_set_string (value, cv->s);
+		break;
+	case NEMO_CONFIG_STRING_LIST:
+		g_value_unset (value);
+		return FALSE;
+	}
+	return TRUE;
+}
+
 /* config -> property */
 static void
 binding_sync_to_object (ConfigBinding *b)
@@ -3177,41 +3340,9 @@ binding_sync_to_object (ConfigBinding *b)
 		return;
 
 	read_config_value (b, &cv);
-	g_value_init (&value, pspec->value_type);
-
-	if (b->get_mapping != NULL) {
-		if (!b->get_mapping (&value, &cv, b->user_data)) {
-			g_value_unset (&value);
-			config_value_clear (&cv);
-			return;
-		}
-	} else {
-		switch (cv.type) {
-		case NEMO_CONFIG_BOOL: {
-			gboolean v = cv.b;
-			if (b->flags & NEMO_CONFIG_BIND_INVERT_BOOLEAN)
-				v = !v;
-			g_value_set_boolean (&value, v);
-			break;
-		}
-		case NEMO_CONFIG_INT:
-		case NEMO_CONFIG_ENUM:
-			if (pspec->value_type == G_TYPE_UINT)
-				g_value_set_uint (&value, (guint) cv.i);
-			else
-				g_value_set_int (&value, (gint) cv.i);
-			break;
-		case NEMO_CONFIG_FLOAT:
-			g_value_set_double (&value, cv.d);
-			break;
-		case NEMO_CONFIG_STRING:
-			g_value_set_string (&value, cv.s);
-			break;
-		case NEMO_CONFIG_STRING_LIST:
-			g_value_unset (&value);
-			config_value_clear (&cv);
-			return;
-		}
+	if (!binding_map_to_property (b, pspec, &cv, &value)) {
+		config_value_clear (&cv);
+		return;
 	}
 
 	b->syncing = TRUE;
@@ -3323,6 +3454,11 @@ binding_object_gone (gpointer data, G_GNUC_UNUSED GObject *where_the_object_was)
 	binding_free (b);
 }
 
+/* Beside NEMO_CONFIG_BOUND_KEY, for nemo_config_control_key and _default. */
+#define BOUND_GROUP   "nemo-config-bound-group"
+#define BOUND_NAME    "nemo-config-bound-name"
+#define BOUND_BINDING "nemo-config-bound-binding"
+
 void
 nemo_config_mark_control (gpointer object, NemoConfigGroup *group, const char *key)
 {
@@ -3336,6 +3472,53 @@ nemo_config_mark_control (gpointer object, NemoConfigGroup *group, const char *k
 	                        ? g_strdup_printf ("%s.%s", group->name, key)
 	                        : g_strdup (key),
 	                        g_free);
+	/* Groups live as long as the process. */
+	g_object_set_data (object, BOUND_GROUP, group);
+	g_object_set_data_full (object, BOUND_NAME, g_strdup (key), g_free);
+}
+
+gboolean
+nemo_config_control_key (gpointer object, NemoConfigGroup **group, const char **key)
+{
+	NemoConfigGroup *g;
+	const char      *name;
+
+	g_return_val_if_fail (G_IS_OBJECT (object), FALSE);
+
+	g = g_object_get_data (object, BOUND_GROUP);
+	name = g_object_get_data (object, BOUND_NAME);
+	if (g == NULL || name == NULL)
+		return FALSE;
+	if (group != NULL)
+		*group = g;
+	if (key != NULL)
+		*key = name;
+	return TRUE;
+}
+
+gboolean
+nemo_config_control_default (gpointer object, GValue *value)
+{
+	ConfigBinding       *b;
+	const NemoConfigKey *k;
+	GParamSpec          *pspec;
+	NemoConfigValue      cv;
+	gboolean             ok;
+
+	g_return_val_if_fail (G_IS_OBJECT (object), FALSE);
+
+	b = g_object_get_data (object, BOUND_BINDING);
+	if (b == NULL)
+		return FALSE;
+	k = find_key (b->group->name, b->key);
+	pspec = g_object_class_find_property (G_OBJECT_GET_CLASS (object), b->property);
+	if (k == NULL || pspec == NULL)
+		return FALSE;
+
+	default_config_value (k, &cv);
+	ok = binding_map_to_property (b, pspec, &cv, value);
+	config_value_clear (&cv);
+	return ok;
 }
 
 void
@@ -3387,8 +3570,11 @@ nemo_config_bind_with_mapping (NemoConfigGroup      *group,
 
 	/* A get-only binding is a side effect, such as sensitivity, not what the
 	   control edits. */
-	if (do_set)
+	if (do_set && g_object_get_data (object, NEMO_CONFIG_BOUND_KEY) == NULL) {
 		nemo_config_mark_control (object, group, key);
+		/* Freed with the object, so it can't outlive the data. */
+		g_object_set_data (object, BOUND_BINDING, b);
+	}
 
 	if (do_get)
 		binding_sync_to_object (b);

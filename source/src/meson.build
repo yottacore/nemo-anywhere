@@ -40,6 +40,7 @@ nemoCommon_sources = [
   'nemo-prefs-keyboard.c',
   'nemo-shortcuts-window.c',
   'nemo-settings-search.c',
+  'nemo-settings-revert.c',
   'nemo-floating-bar.c',
   'nemo-freedesktop-dbus.c',
   'nemo-icon-view-container.c',

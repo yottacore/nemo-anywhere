@@ -143,6 +143,12 @@ void       nemo_config_set_enum    (NemoConfigGroup *group, const char *key, gin
 void       nemo_config_reset       (NemoConfigGroup *group, const char *key);
 /* TRUE when the file has the key, so a read gives its value, not the default. */
 gboolean   nemo_config_is_set      (NemoConfigGroup *group, const char *key);
+/* TRUE when the key reads as its default, whether the file has it or not. */
+gboolean   nemo_config_is_default  (NemoConfigGroup *group, const char *key);
+/* A list key's declared default. Free with g_strfreev. */
+char     **nemo_config_get_default_strv (NemoConfigGroup *group, const char *key);
+/* The key's description, the schema's desc:, or NULL. */
+const char *nemo_config_get_summary (NemoConfigGroup *group, const char *key);
 /* Drop every stored key - what --reset does. */
 void       nemo_config_reset_all   (void);
 /* Drop stored values naming a POSIX absolute path. Windows only, and only for
@@ -173,6 +179,15 @@ void       nemo_config_take_shared    (GVariant *changes);
 void nemo_config_mark_control      (gpointer              object,
                                     NemoConfigGroup      *group,
                                     const char           *key);
+
+/* The group and key a control writes, from its first binding or mark. */
+gboolean nemo_config_control_key     (gpointer              object,
+                                      NemoConfigGroup     **group,
+                                      const char          **key);
+/* The control's bound property as it is at the key's default, through the
+   binding's own mapping. FALSE with no binding, or no value for it. */
+gboolean nemo_config_control_default (gpointer              object,
+                                      GValue               *value);
 
 void nemo_config_bind              (NemoConfigGroup      *group,
                                     const char           *key,

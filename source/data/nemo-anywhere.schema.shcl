@@ -27,6 +27,7 @@ field: appearance.mode
 	type: string
 	allowed: [system, light, dark]
 	default: system
+	desc: "Light or dark, or whichever the system uses"
 	# aliases: [dark mode, light mode, night mode, color scheme]
 
 field: archive.create-with-7z
@@ -129,6 +130,7 @@ field: archive.last-symlinks
 field: compact-view.all-columns-have-same-width
 	type: bool
 	default: false
+	desc: "Every column in compact view is as wide as the widest one"
 
 field: compact-view.default-icon-size
 	type: int
@@ -201,12 +203,13 @@ field: interface.clock-use-24h
 field: media-handling.automount
 	type: bool
 	default: false
+	desc: "Mount removable media when it's plugged in, and at startup"
 	# aliases: [auto mount, usb, removable drives, autoplay]
 
 field: media-handling.automount-open
 	type: bool
 	default: false
-	desc: Open a window on media as soon as it is mounted
+	desc: Open a window on media as soon as it's mounted
 
 field: performance.clone-min-kib
 	type: int
@@ -260,7 +263,7 @@ field: icon-view.default-icon-size
 field: icon-view.default-image-icon-size
 	type: int
 	default: 500
-	desc: "Icon size for a folder that is mostly images, as a percent of the standard 64 pixels"
+	desc: "Icon size for a folder that's mostly images, as a percent of the standard 64 pixels"
 
 field: icon-view.image-folder-min-images
 	type: int
@@ -280,6 +283,7 @@ field: icon-view.image-folder-switch
 field: icon-view.labels-beside-icons
 	type: bool
 	default: false
+	desc: "Put each name beside its icon, rather than under it"
 
 field: icon-view.text-ellipsis-limit
 	type: string-array
@@ -312,7 +316,7 @@ field: list-view.default-icon-size
 field: list-view.enable-folder-expansion
 	type: bool
 	default: true
-	desc: Let a folder be expanded in place to show what is in it
+	desc: Let a folder be expanded in place to show what's in it
 	# aliases: [tree view, expanders, disclosure triangles]
 
 field: list-view.row-hover-color
@@ -345,7 +349,7 @@ field: plugins.disabled-scripts
 field: preferences.always-show-tabs
 	type: bool
 	default: false
-	desc: Show the tab strip even with only one tab
+	desc: Show the tab strip even with only 1 tab
 	# aliases: [tab bar]
 
 field: preferences.always-use-browser
@@ -389,6 +393,7 @@ field: preferences.confirm-drag-move
 field: preferences.confirm-move-to-trash
 	type: bool
 	default: true
+	desc: "Ask each time files are about to go to the Trash"
 	# aliases: [recycle bin, delete confirmation, are you sure]
 
 field: preferences.confirm-trash
@@ -406,23 +411,27 @@ field: preferences.date-format
 	type: string
 	allowed: [locale, iso, informal]
 	default: iso
+	desc: "How dates are written in the views and the Properties window"
 	# aliases: [time format, timestamp]
 
 field: preferences.default-folder-viewer
 	type: string
 	allowed: [icon-view, compact-view, list-view, image-view]
 	default: list-view
+	desc: "The view a folder opens in when it has no view of its own"
 	# aliases: [view mode, layout, default view]
 
 field: preferences.default-sort-in-reverse-order
 	type: bool
 	default: false
+	desc: "Sort from last to first, for a folder with no sort of its own"
 	# aliases: [descending, sort direction]
 
 field: preferences.default-sort-order
 	type: string
 	allowed: [manually, name, size, type, detailed_type, mtime, atime, trash-time]
 	default: name
+	desc: "What a folder is sorted by when it has no sort of its own"
 	# aliases: [arrange by, order by]
 
 field: preferences.deferred-attribute-preload-limit
@@ -540,7 +549,7 @@ field: preferences.paste-target
 field: preferences.quick-renames-with-pause-in-between
 	type: bool
 	default: false
-	desc: Two slow clicks on a name start a rename
+	desc: 2 slow clicks on a name start a rename
 
 field: preferences.selection-model
 	type: string
@@ -552,6 +561,7 @@ field: preferences.selection-model
 field: preferences.show-advanced-permissions
 	type: bool
 	default: false
+	desc: "Show permissions in the Properties window as Unix-style boxes, with the rarer options too"
 	# aliases: [chmod, rwx, octal]
 
 field: preferences.show-bookmarks-in-to-menus
@@ -562,10 +572,12 @@ field: preferences.show-bookmarks-in-to-menus
 field: preferences.show-compact-view-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Compact view button on the toolbar"
 
 field: preferences.show-computer-icon-toolbar
 	type: bool
 	default: false
+	desc: "Show the Computer button on the toolbar"
 
 field: preferences.show-directory-item-counts
 	type: string
@@ -588,15 +600,18 @@ field: preferences.show-full-path-titles
 field: preferences.show-hidden-files
 	type: bool
 	default: false
+	desc: "Show hidden files and folders"
 	# aliases: [dot files, dotfiles, hidden items, invisible files]
 
 field: preferences.show-home-icon-toolbar
 	type: bool
 	default: false
+	desc: "Show the Home button on the toolbar"
 
 field: preferences.show-icon-view-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Icon view button on the toolbar"
 
 field: preferences.show-image-thumbnails
 	type: string
@@ -608,10 +623,12 @@ field: preferences.show-image-thumbnails
 field: preferences.show-image-view-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Image thumbnail view button on the toolbar"
 
 field: preferences.show-list-view-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Detailed view button on the toolbar"
 
 field: preferences.show-location-entry
 	type: bool
@@ -621,14 +638,17 @@ field: preferences.show-location-entry
 field: preferences.show-new-folder-icon-toolbar
 	type: bool
 	default: false
+	desc: "Show the New folder button on the toolbar"
 
 field: preferences.show-next-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Next button on the toolbar"
 
 field: preferences.show-open-in-terminal-toolbar
 	type: bool
 	default: false
+	desc: "Show the Open in terminal button on the toolbar"
 
 field: preferences.show-places-in-to-menus
 	type: bool
@@ -638,10 +658,12 @@ field: preferences.show-places-in-to-menus
 field: preferences.show-previous-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Previous button on the toolbar"
 
 field: preferences.show-reload-icon-toolbar
 	type: bool
 	default: false
+	desc: "Show the Refresh button on the toolbar"
 
 field: preferences.show-root-warning
 	type: bool
@@ -651,6 +673,7 @@ field: preferences.show-root-warning
 field: preferences.show-search-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Search button on the toolbar"
 
 field: preferences.show-shortcut-extension
 	type: bool
@@ -660,14 +683,17 @@ field: preferences.show-shortcut-extension
 field: preferences.show-show-thumbnails-toolbar
 	type: bool
 	default: false
+	desc: "Show the Show thumbnails button on the toolbar"
 
 field: preferences.show-toggle-extra-pane-toolbar
 	type: bool
 	default: false
+	desc: "Show the Extra pane button on the toolbar"
 
 field: preferences.show-up-icon-toolbar
 	type: bool
 	default: true
+	desc: "Show the Up button on the toolbar"
 
 field: preferences.size-prefixes
 	type: string
@@ -679,15 +705,18 @@ field: preferences.size-prefixes
 field: preferences.sort-directories-first
 	type: bool
 	default: true
+	desc: "List folders before files, whatever the sort"
 	# aliases: [folders on top, folders before files, group folders]
 
 field: preferences.sort-favorites-first
 	type: bool
 	default: true
+	desc: "List favorites before other files, whatever the sort"
 
 field: preferences.start-with-dual-pane
 	type: bool
 	default: false
+	desc: "Open each new window with 2 panes side by side"
 	# aliases: [split view, dual pane, two panes, commander]
 
 field: preferences.swap-trash-delete
@@ -726,15 +755,18 @@ field: preferences.thumbnail-threads
 field: preferences.tooltips-in-icon-view
 	type: bool
 	default: false
+	desc: "Show a tooltip when the pointer rests on an item in icon and compact view"
 	# aliases: [hover, info tips, flyover]
 
 field: preferences.tooltips-in-list-view
 	type: bool
 	default: false
+	desc: "Show a tooltip when the pointer rests on an item in detailed view"
 
 field: preferences.tooltips-show-access-date
 	type: bool
 	default: false
+	desc: "Show the accessed date in a tooltip"
 
 field: preferences.tooltips-show-birth-date
 	type: bool
@@ -744,14 +776,17 @@ field: preferences.tooltips-show-birth-date
 field: preferences.tooltips-show-file-type
 	type: bool
 	default: false
+	desc: "Show the detailed file type in a tooltip"
 
 field: preferences.tooltips-show-mod-date
 	type: bool
 	default: false
+	desc: "Show the modified date in a tooltip"
 
 field: preferences.tooltips-show-path
 	type: bool
 	default: false
+	desc: "Show the item's location in a tooltip"
 
 field: preferences.treat-root-as-normal
 	type: bool
@@ -772,130 +807,162 @@ field: preferences.zoom-resizes-window
 field: preferences.menu-config.background-menu-compress
 	type: bool
 	default: true
+	desc: "Show Compress when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-copy-path
 	type: bool
 	default: true
+	desc: "Show Copy path when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-create-new-folder
 	type: bool
 	default: true
+	desc: "Show Create new folder when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-open-as-root
 	type: bool
 	default: true
+	desc: "Show Open as root when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-open-in-terminal
 	type: bool
 	default: true
+	desc: "Show Open in terminal when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-paste
 	type: bool
 	default: true
+	desc: "Show Paste when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-properties
 	type: bool
 	default: true
+	desc: "Show Properties when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-scripts
 	type: bool
 	default: true
+	desc: "Show Scripts when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-show-hidden-files
 	type: bool
 	default: true
+	desc: "Show Show hidden files when right-clicking empty space"
 
 field: preferences.menu-config.iconview-menu-arrange-items
 	type: bool
 	default: true
+	desc: "Show Arrange items when right-clicking empty space in icon view"
 
 field: preferences.menu-config.iconview-menu-organize-by-name
 	type: bool
 	default: true
+	desc: "Show Organize by name when right-clicking empty space in icon view"
 
 field: preferences.menu-config.selection-menu-compress
 	type: bool
 	default: true
+	desc: "Show Compress when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-copy
 	type: bool
 	default: true
+	desc: "Show Copy when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-copy-to
 	type: bool
 	default: false
+	desc: "Show Copy to when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-copy-path
 	type: bool
 	default: true
+	desc: "Show Copy path when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-cut
 	type: bool
 	default: true
+	desc: "Show Cut when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-duplicate
 	type: bool
 	default: false
+	desc: "Show Duplicate when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-extract
 	type: bool
 	default: true
+	desc: "Show Extract when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-favorite
 	type: bool
 	default: true
+	desc: "Show Favorite when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-make-link
 	type: bool
 	default: true
+	desc: "Show Make symlink or shortcut when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-move-to
 	type: bool
 	default: false
+	desc: "Show Move to when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-move-to-trash
 	type: bool
 	default: true
+	desc: "Show Move to Trash when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open
 	type: bool
 	default: true
+	desc: "Show Open when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-as-root
 	type: bool
 	default: true
+	desc: "Show Open as root when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-new-tab
 	type: bool
 	default: true
+	desc: "Show Open in new tab when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-new-window
 	type: bool
 	default: true
+	desc: "Show Open in new window when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-terminal
 	type: bool
 	default: true
+	desc: "Show Open in terminal when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-paste
 	type: bool
 	default: true
+	desc: "Show Paste when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-pin
 	type: bool
 	default: true
+	desc: "Show Pin when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-properties
 	type: bool
 	default: true
+	desc: "Show Properties when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-rename
 	type: bool
 	default: true
+	desc: "Show Rename when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-scripts
 	type: bool
 	default: true
+	desc: "Show Scripts when right-clicking selected items"
 
 field: search.disabled-search-helpers
 	type: string-array
