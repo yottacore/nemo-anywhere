@@ -2358,6 +2358,16 @@ test('ddmrp Link file type test',
   args: []
 )
 
+test('dfyb0 Launcher edit in Properties test',
+  executable('test-nemo-ditem-edit',
+    [ 'test-nemo-ditem-edit.c', '../src/nemo-desktop-item-properties.c' ],
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 test('dbjkh Command template test',
   executable('test-nemo-command-template',
     [ 'test-nemo-command-template.c' ],

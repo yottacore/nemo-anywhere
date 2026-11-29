@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include <eel/eel-glib-extensions.h>
+#include <eel/eel-stock-dialogs.h>
 #include <gtk/gtk.h>
 #include <glib/gi18n.h>
 #include <libnemo-extension/nemo-extension-types.h>
@@ -41,7 +42,8 @@
 typedef struct ItemEntry {
 	const char *field;
 	const char *description;
-	char *current_value;
+	char *current_value; /* what the file has */
+	char *failed_value; /* last text that couldn't be saved, told once */
 	gboolean localized;
 	gboolean filename;
 } ItemEntry;
@@ -153,6 +155,7 @@ static void
 item_entry_free (ItemEntry *entry)
 {
 	g_free (entry->current_value);
+	g_free (entry->failed_value);
 	g_free (entry);
 }
 
@@ -255,13 +258,16 @@ nemo_desktop_item_properties_exec_drag_data_received (G_GNUC_UNUSED GtkWidget *w
 	g_strfreev (uris);
 }
 
+/* Every line the user wrote has to survive a save, other languages and comments included. */
+#define KEEP_ALL (G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS)
+
 static void
-save_entry (GtkEntry *entry, GKeyFile *key_file, const char *uri)
+save_entry (GtkEntry *entry, const char *uri, gboolean told_by_enter)
 {
-	GError *error;
+	GError *error = NULL;
 	ItemEntry *item_entry;
+	GKeyFile *key_file;
 	const char *val;
-	gchar **languages;
 
 	item_entry = g_object_get_data (G_OBJECT (entry), "item_entry");
 	val = gtk_entry_get_text (entry);
@@ -270,34 +276,44 @@ save_entry (GtkEntry *entry, GKeyFile *key_file, const char *uri)
 		return; /* No actual change, don't update file */
 	}
 
-	g_free (item_entry->current_value);
-	item_entry->current_value = g_strdup (val);
-	
-	if (item_entry->localized) {
-		languages = (gchar **) g_get_language_names ();
-		nemo_user_text_set_locale_string (key_file, MAIN_GROUP, item_entry->field, languages[0], val);
-	} else {
-		nemo_user_text_set_string (key_file, MAIN_GROUP, item_entry->field, val);
+	/* Read again so a change made since the page opened isn't written over. */
+	key_file = _g_key_file_new_from_uri (uri, KEEP_ALL, &error);
+	if (key_file != NULL) {
+		if (item_entry->localized) {
+			g_autofree char *locale = nemo_user_text_edit_locale (key_file, MAIN_GROUP, item_entry->field);
+
+			nemo_user_text_set_locale_string (key_file, MAIN_GROUP, item_entry->field, locale, val);
+		} else {
+			nemo_user_text_set_string (key_file, MAIN_GROUP, item_entry->field, val);
+		}
+		_g_key_file_save_to_uri (key_file, uri, &error);
+		g_key_file_free (key_file);
 	}
 
-	error = NULL;
-
-	if (!_g_key_file_save_to_uri (key_file, uri, &error)) {
-		g_warning ("%s", error->message);
-		g_error_free (error);
+	if (error == NULL) {
+		g_free (item_entry->current_value);
+		item_entry->current_value = g_strdup (val);
+		g_clear_pointer (&item_entry->failed_value, g_free);
+		return;
 	}
+
+	/* current_value stays, so leaving the field tries again. The dialog takes the focus, and that focus-out mustn't open a second one for the same text. */
+	if (told_by_enter || g_strcmp0 (val, item_entry->failed_value) != 0) {
+		GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (entry));
+		g_autofree char *primary = g_strdup_printf (_("The change to \"%s\" wasn't saved."), item_entry->description);
+
+		g_free (item_entry->failed_value);
+		item_entry->failed_value = g_strdup (val);
+		eel_show_error_dialog (primary, error->message, GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL);
+	}
+	g_error_free (error);
 }
 
 static void
 entry_activate_cb (GtkWidget *entry,
 		   GtkWidget *container)
 {
-	const char *uri;
-	GKeyFile *key_file;
-	
-	uri = g_object_get_data (G_OBJECT (container), "uri");
-	key_file = g_object_get_data (G_OBJECT (container), "keyfile");
-	save_entry (GTK_ENTRY (entry), key_file, uri);
+	save_entry (GTK_ENTRY (entry), g_object_get_data (G_OBJECT (container), "uri"), TRUE);
 }
 
 static gboolean
@@ -305,12 +321,7 @@ entry_focus_out_cb (GtkWidget *entry,
 		    G_GNUC_UNUSED GdkEventFocus *event,
 		    GtkWidget *container)
 {
-	const char *uri;
-	GKeyFile *key_file;
-	
-	uri = g_object_get_data (G_OBJECT (container), "uri");
-	key_file = g_object_get_data (G_OBJECT (container), "keyfile");
-	save_entry (GTK_ENTRY (entry), key_file, uri);
+	save_entry (GTK_ENTRY (entry), g_object_get_data (G_OBJECT (container), "uri"), FALSE);
 	return FALSE;
 }
 
@@ -318,7 +329,8 @@ static GtkWidget *
 build_grid (GtkWidget *container,
             GKeyFile *key_file,
             GtkSizeGroup *label_size_group,
-            GList *entries)
+            GList *entries,
+            gboolean writable)
 {
 	GtkWidget *grid;
 	GtkWidget *label;
@@ -344,6 +356,7 @@ build_grid (GtkWidget *container,
 
 		entry = gtk_entry_new ();
                 gtk_widget_set_hexpand (entry, TRUE);
+		gtk_widget_set_name (entry, item_entry->field);
 
 		if (item_entry->localized) {
 			val = nemo_user_text_get_locale_string (key_file,
@@ -375,7 +388,10 @@ build_grid (GtkWidget *container,
 		g_object_set_data_full (G_OBJECT (entry), "item_entry", item_entry,
 					(GDestroyNotify)item_entry_free);
 
-		if (item_entry->filename) {
+		/* Grayed rather than taking an edit that can't be kept. */
+		if (!writable) {
+			gtk_widget_set_sensitive (entry, FALSE);
+		} else if (item_entry->filename) {
 			gtk_drag_dest_set (GTK_WIDGET (entry),
 					   GTK_DEST_DEFAULT_MOTION | GTK_DEST_DEFAULT_HIGHLIGHT | GTK_DEST_DEFAULT_DROP,
 					   target_table, G_N_ELEMENTS (target_table),
@@ -394,6 +410,13 @@ build_grid (GtkWidget *container,
 					  G_CALLBACK (nemo_desktop_item_properties_exec_drag_data_received),
 					  entry);
 		}
+	}
+
+	if (!writable && entries != NULL) {
+		label = gtk_label_new (_("This file is read-only."));
+		gtk_widget_set_name (label, "read-only-note");
+		gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
+		gtk_grid_attach (GTK_GRID (grid), label, 0, (gint) g_list_length (entries), 2, 1);
 	}
 
 	/* append dummy row */
@@ -449,7 +472,8 @@ create_page (GKeyFile *key_file, GtkWidget *box)
 build_table:
 	label_size_group = g_object_get_data (G_OBJECT (box), "label-size-group");
 
-	grid = build_grid (box, key_file, label_size_group, entries);
+	grid = build_grid (box, key_file, label_size_group, entries,
+			   GPOINTER_TO_INT (g_object_get_data (G_OBJECT (box), "writable")));
 	g_list_free (entries);
 	
 	gtk_box_pack_start (GTK_BOX (box), grid, FALSE, TRUE, 0);
@@ -474,10 +498,10 @@ ditem_read_cb (GObject *source_object,
 					 &file_contents, &file_size,
 					 NULL, NULL)) {
 		key_file = g_key_file_new ();
-		g_object_set_data_full (G_OBJECT (box), "keyfile", key_file, (GDestroyNotify)g_key_file_free);
 		if (g_key_file_load_from_data (key_file, file_contents, file_size, 0, NULL)) {
 			create_page (key_file, box);
 		}
+		g_key_file_free (key_file);
 		g_free (file_contents);
 		
 	}
@@ -512,6 +536,9 @@ nemo_desktop_item_properties_make_box (GtkSizeGroup *label_size_group,
 				label_size_group, (GDestroyNotify) g_object_unref);
 
 	info = NEMO_FILE_INFO (files->data);
+
+	g_object_set_data (G_OBJECT (box), "writable",
+			   GINT_TO_POINTER (!NEMO_IS_FILE (info) || nemo_file_can_write (NEMO_FILE (info))));
 
 	uri = nemo_file_info_get_uri (info);
 	nemo_desktop_item_properties_create_begin (uri, box);

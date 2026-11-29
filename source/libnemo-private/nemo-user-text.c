@@ -256,15 +256,20 @@ nemo_user_text_get_string (GKeyFile     *key_file,
 #endif
 }
 
-/* Returns: (transfer full): free with g_free */
-gchar *
-nemo_user_text_get_locale_string (GKeyFile     *key_file,
-				  const gchar  *group,
-				  const gchar  *key,
-				  GError      **error)
+/* The walk both readers share. @locale gets the language the value came from, NULL for the plain value. */
+static gchar *
+locale_walk (GKeyFile     *key_file,
+	     const gchar  *group,
+	     const gchar  *key,
+	     gchar       **locale,
+	     GError      **error)
 {
 	const gchar * const *languages = g_get_language_names ();
 	guint i;
+
+	if (locale != NULL) {
+		*locale = NULL;
+	}
 
 	/* C is the plain value, as GLib reads it since 2.84. Older GLib takes a
 	   key[C] line, so the walk is ours on every version and platform. */
@@ -274,11 +279,52 @@ nemo_user_text_get_locale_string (GKeyFile     *key_file,
 
 		g_free (full);
 		if (value != NULL) {
+			if (locale != NULL) {
+				*locale = g_strdup (languages[i]);
+			}
 			return value;
 		}
 	}
 
 	return nemo_user_text_get_string (key_file, group, key, error);
+}
+
+/* Returns: (transfer full): free with g_free */
+gchar *
+nemo_user_text_get_locale_string (GKeyFile     *key_file,
+				  const gchar  *group,
+				  const gchar  *key,
+				  GError      **error)
+{
+	return locale_walk (key_file, group, key, NULL, error);
+}
+
+/* Returns: (transfer full): free with g_free */
+gchar *
+nemo_user_text_edit_locale (GKeyFile    *key_file,
+			    const gchar *group,
+			    const gchar *key)
+{
+	const gchar *first = g_get_language_names ()[0];
+	gchar *found = NULL;
+	gchar *value = locale_walk (key_file, group, key, &found, NULL);
+	const gchar *dot, *at;
+
+	g_free (value);
+	if (found != NULL) {
+		return found;
+	}
+	if (strcmp (first, "C") == 0 || strcmp (first, "POSIX") == 0) {
+		return g_strdup ("C");
+	}
+
+	/* The spec's lang_COUNTRY.ENCODING@MODIFIER, and a reader ignores the encoding. */
+	dot = strchr (first, '.');
+	if (dot == NULL) {
+		return g_strdup (first);
+	}
+	at = strchr (dot, '@');
+	return g_strdup_printf ("%.*s%s", (int) (dot - first), first, at != NULL ? at : "");
 }
 
 /* Returns: (transfer full): free with g_strfreev */

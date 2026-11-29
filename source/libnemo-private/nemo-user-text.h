@@ -50,6 +50,14 @@ gchar   *nemo_user_text_get_locale_string (GKeyFile     *key_file,
 					   const gchar  *key,
 					   GError      **error);
 
+/* The locale an edit of @key goes in: the one the value above came from, else
+ * the first language without its encoding. "C" stands for the plain value, as
+ * nemo_user_text_set_locale_string takes it.
+ * Returns: (transfer full): free with g_free */
+gchar   *nemo_user_text_edit_locale       (GKeyFile     *key_file,
+					   const gchar  *group,
+					   const gchar  *key);
+
 /* A list split on semicolons. On Windows a semicolon always splits.
  * Returns: (transfer full): free with g_strfreev */
 gchar  **nemo_user_text_get_string_list   (GKeyFile     *key_file,

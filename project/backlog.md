@@ -456,7 +456,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 9. Editing one field of a .desktop launcher in Properties deletes the file's translations and comments.
 	- ID: 2026112815520009
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -468,7 +469,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, under 2 locales.
 	- Actual cause: the file is loaded without keeping comments and translations, then written back whole.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- An edit goes under the key the field showed. When it showed `Comment[de]`, that line changes, rather than a new `Comment[de_DE]` going in beside it.
+		- With no translation shown, the new text goes under the first language without its encoding, such as `Comment[de_DE]`, rather than over the plain value every other language reads. Under C it is the plain key.
+		- The file is read again at each save, so a change another program made while Properties was open isn't written over.
+	- Actual fix: each save reads the file again with comments and every language kept, and changes only the edited key. The language rule is `nemo_user_text_edit_locale`. Renaming a link file had the same whole-file write and the same language bug, and uses the same fix.
+	- Swept: every key file written back in the tree. The Properties launcher box and `nemo_link_local_set_key` in nemo-link.c, which renames a link and sets its icon, are both fixed. nemo-bookmark-list.c writes only its own file. The other key file loads only read.
+	- Test case: dfyb0 `test-nemo-ditem-edit`. It failed 14 checks on the old code, and passes after.
+	- Branch: rc1a-2026112815520009
+	- Commit: ea328d37
+	- Acceptance signoff: Self-closed: dfyb0 failed before the fix and passes after.
+	- Closed: 20261128-212832
 
 - Code review 20261128 item 10. Renaming a folder in the tree can rename a different folder when a new folder shows up above it while the name is open.
 	- ID: 2026112815520010
@@ -1417,7 +1428,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
 	- ID: 2026112815520058
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on UAT
+		- For the wording of the error dialog, and of the "This file is read-only." line under the grayed fields. The behavior is pinned by dfyb0.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1429,7 +1441,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
+		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
+		- The same failed text is told once on leaving the field, since the dialog taking the focus is itself a leave. Enter tells again.
+	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
+	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
+	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
+	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
+	- Branch: rc1a-2026112815520009
+	- Commit: ea328d37
 
 - Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
 	- ID: 2026112815520059
