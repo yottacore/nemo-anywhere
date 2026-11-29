@@ -9294,7 +9294,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual effort: Avg
 	- Progress log:
 		- 20261108: real runs grew 57 to 192 KB from round 12 to 24, and 74 KB from round 30 to 60, so the growth is caches filling, not a leak per round.
+		- 20261129: on a busy box the count read inside the program swung by a megabyte, -500 KB to 2 MB with nothing planted, and failed both runs. What's left at exit stayed within 140 KB at any load. The step now compares that after 12 rounds and after 24, each its own run, and takes about 4 min. The probe also sends Ctrl+T again when the first one makes no tab.
 	- Decisions:
+		- Changed my mind 20261129: the pass or fail comes from what heaptrack finds left at exit after N rounds and after 2N.
 		- The pass or fail comes from glibc's heap count, read inside the program after round N and 2N, each the least of 6 readings half a second apart. heaptrack's data has no round marks to read the heap at, so it gives the report of where the memory went.
 		- N is 12 and the margin 384 KB, about twice the most a real run grew. A smaller leak per round is left for the leak cases to find. The step takes about 2.3 min, the planted run included.
 		- The planted run keeps 96 KB a round, and has to go over the margin before the real run counts.
