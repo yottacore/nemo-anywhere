@@ -76,6 +76,7 @@ item_of (GtkWidget *control)
 	return arrow != NULL ? g_object_get_data (G_OBJECT (arrow), NEMO_SETTINGS_REVERT_ITEM) : NULL;
 }
 
+/* Returns: (transfer none) */
 GtkWidget *
 nemo_settings_revert_arrow_for (GtkWidget *control)
 {
@@ -88,6 +89,7 @@ nemo_settings_revert_is_arrow (GtkWidget *widget)
 	return g_object_get_data (G_OBJECT (widget), NEMO_SETTINGS_REVERT_ITEM) != NULL;
 }
 
+/* Returns: (transfer none) */
 GtkWidget *
 nemo_settings_revert_placed (GtkWidget *control)
 {
@@ -296,6 +298,7 @@ default_text (Item *item)
 	return text;
 }
 
+/* Returns: (transfer full) */
 char *
 nemo_settings_revert_tooltip (GtkWidget *control)
 {

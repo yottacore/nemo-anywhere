@@ -3061,6 +3061,7 @@ nemo_config_get_default_strv (NemoConfigGroup *group, const char *key)
 	return g_strdupv ((char **) k->def_list);
 }
 
+/* Returns: (transfer none) */
 const char *
 nemo_config_get_summary (NemoConfigGroup *group, const char *key)
 {

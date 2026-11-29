@@ -1569,6 +1569,7 @@ test_revert_by_key (GtkWidget *dialog)
 	AtkObject *accessible;
 	const char *icon = NULL;
 	GtkIconSize size = GTK_ICON_SIZE_INVALID;
+	char *tip;
 	gboolean was;
 
 	check (control != NULL && arrow != NULL);
@@ -1577,7 +1578,9 @@ test_revert_by_key (GtkWidget *dialog)
 	}
 	accessible = gtk_widget_get_accessible (arrow);
 	check (g_strcmp0 (atk_object_get_name (accessible), "Revert Sort folders before files") == 0);
-	check (g_strcmp0 (gtk_widget_get_tooltip_text (arrow), "Back to the default.") == 0);
+	tip = gtk_widget_get_tooltip_text (arrow);
+	check (g_strcmp0 (tip, "Back to the default.") == 0);
+	g_free (tip);
 	gtk_image_get_icon_name (GTK_IMAGE (gtk_button_get_image (GTK_BUTTON (arrow))), &icon, &size);
 	check (g_strcmp0 (icon, "edit-undo-symbolic") == 0 && size == GTK_ICON_SIZE_MENU);
 
