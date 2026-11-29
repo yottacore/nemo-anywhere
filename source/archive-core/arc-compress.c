@@ -1514,6 +1514,34 @@ note_volume (GFile    *file,
 	}
 }
 
+/* The same archive file, on a drive that ignores case too. */
+static gboolean
+same_destination (GFile *a,
+		  GFile *b)
+{
+	GFile *parent_a, *parent_b;
+	gboolean same = g_file_equal (a, b);
+
+	parent_a = same ? NULL : g_file_get_parent (a);
+	parent_b = same ? NULL : g_file_get_parent (b);
+	if (parent_a != NULL && parent_b != NULL && g_file_equal (parent_a, parent_b)) {
+		char *name_a = g_file_get_basename (a);
+		char *name_b = g_file_get_basename (b);
+		char *key_a = arc_name_fold (name_a);
+		char *key_b = arc_name_fold (name_b);
+
+		same = strcmp (key_a, key_b) == 0;
+		g_free (key_b);
+		g_free (key_a);
+		g_free (name_b);
+		g_free (name_a);
+	}
+	g_clear_object (&parent_b);
+	g_clear_object (&parent_a);
+
+	return same;
+}
+
 /* Refused before anything is written. An archive written over a file it reads would end up holding the old copy of itself, and one inside a folder it reads goes in with it, or out with it when the originals are deleted. Replace is only asked about the name typed, and older volumes can't be replaced without knowing how many there were, so they stay too. Returns: (transfer full): NULL when there's nothing in the way */
 static char *
 destination_trouble (ArcCompress *job)
@@ -1537,6 +1565,18 @@ destination_trouble (ArcCompress *job)
 			trouble = g_file_equal (job->destination, source)
 				? g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name)
 				: g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);
+			g_free (name);
+		}
+	}
+
+	/* A later archive of the same name would replace an earlier one after its check passed, and the earlier one's originals would still go (2026112815520004). */
+	for (u = 0; u < job->units->len && trouble == NULL; u++) {
+		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
+
+		if (u != job->unit_index && same_destination (unit->destination, job->destination)) {
+			char *name = g_file_get_basename (job->destination);
+
+			trouble = g_strdup_printf (_("Another archive in this job is also named \"%s\", so one would replace the other."), name);
 			g_free (name);
 		}
 	}

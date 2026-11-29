@@ -10,6 +10,7 @@
 
 #include <libnemo-private/nemo-archive.h>
 #include <libnemo-private/nemo-archive-commands.h>
+#include <libnemo-private/nemo-archive-host.h>
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-dir-enum.h>
@@ -318,6 +319,97 @@ check_each_nothing_to_name (const char *out_dir,
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
 	g_object_unref (out);
+}
+
+static guint core_trashed;
+static guint core_errors;
+
+static void
+core_trash (G_GNUC_UNUSED gpointer data,
+	    GList   *files)
+{
+	core_trashed += g_list_length (files);
+}
+
+static void
+core_error (G_GNUC_UNUSED gpointer data,
+	    G_GNUC_UNUSED const char *primary,
+	    G_GNUC_UNUSED const char *details)
+{
+	core_errors++;
+}
+
+/* Item 4, Code review 20261128: 2 archives of one job under one name, case aside, as a caller that doesn't number them would ask for. Neither is written, and no original goes, where the second would have replaced the first after its check passed. */
+static void
+check_same_destination_refused (const char *tmp)
+{
+	static const char * const archives[] = { "report.txt.zip", "REPORT.txt.zip" };
+	char *dir = g_build_filename (tmp, "same-name", NULL);
+	char *a = g_build_filename (dir, "a", NULL);
+	char *b = g_build_filename (dir, "b", NULL);
+	char *out = g_build_filename (dir, "out", NULL);
+	ArcSettings settings = { { NULL }, 1 };
+	ArcOptions options;
+	ArcCompress *job;
+	ArcHost host;
+	GFile *out_file;
+	guint i;
+
+	g_mkdir_with_parents (a, 0700);
+	g_mkdir_with_parents (b, 0700);
+	g_mkdir_with_parents (out, 0700);
+	write_file (a, "report.txt", "from folder a");
+	write_file (b, "report.txt", "from folder b");
+	out_file = g_file_new_for_path (out);
+
+	for (i = 0; i < G_N_ELEMENTS (archives); i++) {
+		GList *from_a = sources_in (a, (const char * const[]) { "report.txt", NULL });
+		GList *from_b = sources_in (b, (const char * const[]) { "report.txt", NULL });
+		GFile *first = g_file_get_child (out_file, "report.txt.zip");
+		GFile *second = g_file_get_child (out_file, archives[i]);
+
+		nemo_archive_host_init (&host);
+		host.deletes.trash_by_user = core_trash;
+		host.ask.error = core_error;
+		arc_options_init (&options);
+		options.format = ARC_FORMAT_ZIP;
+		options.delete_sources = TRUE;
+		core_trashed = 0;
+		core_errors = 0;
+
+		job = arc_compress_new (&host, &settings, &options, NULL, out_file);
+		arc_compress_add (job, from_a, first);
+		arc_compress_add (job, from_b, second);
+		check (arc_compress_can_start (job));
+		arc_compress_run (job);
+		check (!arc_compress_succeeded (job));
+		arc_compress_finish (job);
+		arc_compress_free (job);
+
+		check (core_trashed == 0);
+		check (core_errors == 1);
+		/* Not even the first, nor a hidden name from either. */
+		{
+			GDir *listing = g_dir_open (out, 0, NULL);
+
+			check (listing != NULL && g_dir_read_name (listing) == NULL);
+			if (listing != NULL) {
+				g_dir_close (listing);
+			}
+		}
+
+		arc_options_clear (&options);
+		g_object_unref (second);
+		g_object_unref (first);
+		g_list_free_full (from_b, g_object_unref);
+		g_list_free_full (from_a, g_object_unref);
+	}
+
+	g_object_unref (out_file);
+	g_free (out);
+	g_free (b);
+	g_free (a);
+	g_free (dir);
 }
 
 /* Whether the originals may go is decided by reading the archive back, so that
@@ -1747,6 +1839,7 @@ main (int argc, char *argv[])
 	check_each_archive (source_dir, each_dir, names, window);
 	check_archive_of_archive (each_dir, window);
 	check_each_nothing_to_name (each_dir, window);
+	check_same_destination_refused (tmp);
 	check_verify (tmp, window);
 	check_verify_followed (tmp, window);
 	check_reasons (tmp, window);

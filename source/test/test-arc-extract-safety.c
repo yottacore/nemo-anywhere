@@ -624,6 +624,57 @@ check_failed_replace_keeps_old (void)
 	g_free (zip);
 }
 
+/* Item 24, Code review 20261128: libarchive reports a 7z's bad CRC as a warning, with the damaged data, and that's a failed entry like a zip's. */
+static void
+check_damaged_7z (void)
+{
+	static const Answer replace[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+	};
+	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
+	const char *old = "the only copy of the old file";
+	char *sz = at ("damaged.7z");
+	char *good = at ("good.7z");
+	const char *paths[] = { good, sz };
+	struct archive *a;
+	gboolean ok;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (paths); i++) {
+		a = archive_write_new ();
+		archive_write_set_format_7zip (a);
+		check (archive_write_set_options (a, "7zip:compression=copy") == ARCHIVE_OK);
+		check (archive_write_open_filename (a, paths[i]) == ARCHIVE_OK);
+		add_file (a, "data.txt", text);
+		archive_done (a);
+	}
+	damage (sz, "IMPORTANT");
+
+	make_dir ("dest14");
+	ok = run_extract (sz, at ("dest14"), replace);
+	check (!ok);
+	check (errors_shown == 1);
+	check (lists ("dest14", ""));
+
+	make_dir ("dest15");
+	put ("dest15/data.txt", old);
+	ok = run_extract (sz, at ("dest15"), replace);
+	check (!ok);
+	check (holds ("dest15/data.txt", old));
+	check (lists ("dest15", "data.txt"));
+
+	/* The same 7z undamaged still comes out. */
+	make_dir ("dest16");
+	ok = run_extract (good, at ("dest16"), replace);
+	check (ok);
+	check (errors_shown == 0);
+	check (holds ("dest16/data.txt", text));
+
+	g_free (good);
+	g_free (sz);
+}
+
 #ifndef G_OS_WIN32
 
 /* Feeds a tar through a pipe, so the job can be canceled while an entry is
@@ -859,6 +910,7 @@ main (int    argc,
 	check_hard_link_through_replaced_folder ();
 #endif
 	check_failed_replace_keeps_old ();
+	check_damaged_7z ();
 	check_staged_replace ();
 #ifndef G_OS_WIN32
 	check_cancel_midway ("dest10", FALSE);

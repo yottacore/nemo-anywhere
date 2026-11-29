@@ -175,6 +175,89 @@ check_each_names (void)
 	check (nemo_archive_each_name ("photos/holiday.jpg", NEMO_ARCHIVE_FORMAT_ZIP) == NULL);
 }
 
+/* The name each archive of one job is written under, for its source. */
+static char *
+each_destination (GPtrArray *destinations,
+		  guint      index)
+{
+	GFile *file = g_ptr_array_index (destinations, index);
+
+	return file != NULL ? g_file_get_basename (file) : NULL;
+}
+
+static gboolean
+each_destination_is (GPtrArray  *destinations,
+		     guint       index,
+		     const char *wanted)
+{
+	char *name = each_destination (destinations, index);
+	gboolean same = g_strcmp0 (name, wanted) == 0;
+
+	if (!same) {
+		g_printerr ("  archive %u is \"%s\", not \"%s\"\n", index, name != NULL ? name : "(none)", wanted != NULL ? wanted : "(none)");
+	}
+	g_free (name);
+	return same;
+}
+
+/* Item 4, Code review 20261128: 2 items of one name, from 2 folders or in 2 cases, get 2 archives, so neither is written over the other. A number never takes the name another item has of its own. */
+static void
+check_each_destinations (void)
+{
+	static const char * const paths[] = {
+		"/a/report.txt", "/b/report.txt", "/c/report.txt (1)", "/d/Report.txt", "/", "/e/notes", NULL,
+	};
+	GFile *folder = g_file_new_for_path ("/out");
+	GList *sources = NULL;
+	GPtrArray *destinations;
+	guint i;
+
+	for (i = 0; paths[i] != NULL; i++) {
+		sources = g_list_append (sources, g_file_new_for_path (paths[i]));
+	}
+
+	destinations = nemo_archive_each_destinations (sources, folder, NEMO_ARCHIVE_FORMAT_ZIP);
+	check (destinations->len == 6);
+	check (each_destination_is (destinations, 0, "report.txt.zip"));
+	check (each_destination_is (destinations, 1, "report.txt (2).zip"));
+	check (each_destination_is (destinations, 2, "report.txt (1).zip"));
+	check (each_destination_is (destinations, 3, "Report.txt (3).zip"));
+	check (each_destination_is (destinations, 4, NULL));
+	check (each_destination_is (destinations, 5, "notes.zip"));
+	for (i = 0; i < destinations->len; i++) {
+		GFile *file = g_ptr_array_index (destinations, i);
+		GFile *parent = file != NULL ? g_file_get_parent (file) : NULL;
+
+		check (file == NULL || g_file_equal (parent, folder));
+		g_clear_object (&parent);
+	}
+	g_ptr_array_unref (destinations);
+
+	/* The number goes before the whole extension, which stays as the format has it. */
+	destinations = nemo_archive_each_destinations (sources->next->next->next->next->next, folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
+	check (each_destination_is (destinations, 0, "notes.tar.gz"));
+	g_ptr_array_unref (destinations);
+	sources = g_list_append (sources, g_file_new_for_path ("/f/notes"));
+	destinations = nemo_archive_each_destinations (sources->next->next->next->next->next, folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
+	check (destinations->len == 2);
+	check (each_destination_is (destinations, 0, "notes.tar.gz"));
+	check (each_destination_is (destinations, 1, "notes (1).tar.gz"));
+	g_ptr_array_unref (destinations);
+
+	/* What tells 2 names apart. */
+	{
+		char *upper = nemo_archive_name_fold ("REPORT.TXT.ZIP");
+		char *lower = nemo_archive_name_fold ("report.txt.zip");
+
+		check (g_strcmp0 (upper, lower) == 0);
+		g_free (lower);
+		g_free (upper);
+	}
+
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (folder);
+}
+
 static void
 check_sizes (void)
 {
@@ -1321,6 +1404,7 @@ main (void)
 	check_extensions ();
 	check_names ();
 	check_each_names ();
+	check_each_destinations ();
 	check_sizes ();
 	check_volume_presets ();
 	check_typed_sizes ();

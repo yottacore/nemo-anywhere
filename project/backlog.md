@@ -319,7 +319,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 4. "Compress each item separately" with 2 items of the same name keeps 1 archive and trashes both originals.
 	- ID: 2026112815520004
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -332,7 +332,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: destinations aren't made unique, and a later unit spoils an earlier unit's check.
 	- Origin: b8a78be9 20260821 (compress each), with the delete check from 20260917. Not seen by an earlier round. Confirmed.
 	- Sweep: `Report.txt` and `report.txt` from one Linux folder, written to a drive that ignores case.
-	- Test case: none yet.
+	- Test case: dd42v, Archive option combinations: 2 `report.txt` from 2 folders and a `Report.txt` and `report.txt` pair, compressed separately to zip and 7z with the originals deleted, each come out in an archive of their own. dbj83, Archive job test: 2 archives of one name in one job, also in other case, are refused, with nothing written or trashed. dbhae, Archive options test: the names given.
+	- Closed reason: Done
+	- Decisions:
+		- The first item keeps its plain name. Each later one of the same name gets " (1)", " (2)" and on before the format's extension, as `report.txt (1).zip` or `photos (1).tar.gz`, the same numbering Keep both uses when extracting. A number never takes a name another item in the selection has of its own.
+		- Names that differ only in case count as the same on every drive, not only where the folder's drive ignores case. Telling the drives apart isn't reliable, and the names then don't change with the drive. So on a drive that keeps case, `Report.txt` then `report.txt` give `Report.txt.zip` and `report.txt (1).zip`.
+		- Names are made unique within the job only. A numbered name that's already in the folder is asked about with the rest, so running the same compress again asks to replace the same archives.
+	- Actual fix: the dialog and the job get the archive names from one call, which numbers a name already used in the job. The job also refuses 2 archives under one name, case aside, before it writes either, so a caller that doesn't number them can't lose an original either.
+	- Swept: a single archive has one name, and one 7z of both is refused by 7-Zip, as before. Extract has no delete of the originals. The source-over-archive check in the job still compares with case, so on a drive that ignores case, `a` and `A.ZIP` compressed separately into their own folder put `a.zip` over `A.ZIP` after the Replace question. Left alone, since the question names the file.
+	- Verified: 20261128. On the old job code dd42v's same-name check fails, with 2 archives for the 4 items and all 4 originals trashed, and dbj83's refusal check fails, with an archive written and the originals trashed. With the numbering's hold on other items' names turned off, dbhae fails. All 3 pass after, with dfy75, ddn29, dbj6x, dbj6w, ddx67, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520004
+	- Commit: ce858882
+	- Acceptance signoff: Self-closed: each test fails before its part of the fix and passes after.
+	- Closed: 20261128-201800
 
 - Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
 	- ID: 2026112815520005
@@ -736,7 +748,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 24. A damaged 7z extracts with no error, and the damaged file is kept as if whole.
 	- ID: 2026112815520024
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -748,7 +760,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, with libarchive 3.7.4. Zip is caught.
 	- Actual cause: libarchive reports a bad 7z CRC as a warning, and a warning is taken as success.
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dfy75, Extract safety test: a 7z with a damaged data byte fails with one error, leaves nothing under the name, and keeps an old file it was to replace. The same 7z undamaged still comes out.
+	- Closed reason: Done
+	- Actual fix: a warning from a file's data now fails the entry, as an error does. The entry's own file is removed, and an old file under its name stays, as for a damaged zip.
+	- Swept: every libarchive data read. Extracting had the only one that let a warning through. The Office text reader stops on any negative result, and the check before a delete reads names only. A header's warning, such as a name in another code page, is still read through, since it says nothing about the data.
+	- Verified: 20261128, dfy75 fails on the old check, with the damaged 7z extracted and no error, and passes after. dbj6x, dbj6w, ddx67 and the format and lint gates pass.
+	- Branch: rc1a-2026112815520004
+	- Commit: 290eacc6
+	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
+	- Closed: 20261128-201800
 
 - Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
 	- ID: 2026112815520025

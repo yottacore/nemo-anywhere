@@ -1232,36 +1232,25 @@ confirm_overwrite (ArchiveDialog *self,
 }
 
 /* The archives separate mode would write. Worked out here as well as in the
-   job so that what is already there can be asked about before it starts. */
+   job, by the same call, so that what is already there can be asked about
+   before it starts. */
 static GList *
 each_destinations (ArchiveDialog     *self,
 		   GFile             *folder,
 		   NemoArchiveFormat  format)
 {
+	GPtrArray *all = nemo_archive_each_destinations (self->files, folder, format);
 	GList *destinations = NULL;
-	GList *l;
+	guint i;
 
-	for (l = self->files; l != NULL; l = l->next) {
-		GFile *destination;
-		char *basename;
-		char *name;
+	for (i = 0; i < all->len; i++) {
+		GFile *destination = g_ptr_array_index (all, i);
 
-		basename = g_file_get_basename (G_FILE (l->data));
-		name = nemo_archive_each_name (basename, format);
-		g_free (basename);
-
-		if (name == NULL) {
-			continue;
+		if (destination != NULL) {
+			destinations = g_list_prepend (destinations, g_object_ref (destination));
 		}
-
-		destination = g_file_get_child_for_display_name (folder, name, NULL);
-		if (destination == NULL) {
-			destination = g_file_get_child (folder, name);
-		}
-		g_free (name);
-
-		destinations = g_list_prepend (destinations, destination);
 	}
+	g_ptr_array_unref (all);
 
 	return g_list_reverse (destinations);
 }

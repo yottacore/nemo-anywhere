@@ -769,7 +769,8 @@ write_entry_data (ExtractJob     *job,
 		if (result == ARCHIVE_EOF) {
 			break;
 		}
-		if (result < ARCHIVE_WARN) {
+		/* A warning too: 7z and lha report a bad CRC as one, with the damaged last block (2026112815520024). */
+		if (result != ARCHIVE_OK) {
 			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 					     archive_error_string (a));
 			ok = FALSE;
