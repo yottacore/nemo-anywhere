@@ -28,14 +28,40 @@
 
 #include <libnemo-private/nemo-global-preferences.h>
 
-/* The external drives row only counts while both boxes above it are on. */
+#include "nemo-settings-revert.h"
+
+static void
+set_why_turn_on (GtkWidget *widget, GtkWidget *gate)
+{
+	char *label = nemo_settings_revert_label_of (gate);
+	char *why = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
+
+	nemo_settings_revert_set_why (widget, why);
+	g_free (why);
+	g_free (label);
+}
+
+/* The external drives row only counts while both boxes above it are on. Its
+   parts gray, not the row, so the revert arrow after them stays live. The tip
+   names the higher box that's off. */
 static void
 update_external_row (GtkWidget *row)
 {
 	GtkToggleButton *full_reads = g_object_get_data (G_OBJECT (row), "full-reads");
 	GtkToggleButton *checksum = g_object_get_data (G_OBJECT (row), "checksum");
+	gboolean usable = gtk_toggle_button_get_active (full_reads) && gtk_toggle_button_get_active (checksum);
+	GtkWidget *gate = GTK_WIDGET (gtk_toggle_button_get_active (full_reads) ? checksum : full_reads);
+	GList *parts, *l;
 
-	gtk_widget_set_sensitive (row, gtk_toggle_button_get_active (full_reads) && gtk_toggle_button_get_active (checksum));
+	parts = gtk_container_get_children (GTK_CONTAINER (row));
+	for (l = parts; l != NULL; l = l->next) {
+		if (nemo_settings_revert_is_arrow (l->data)) {
+			continue;
+		}
+		gtk_widget_set_sensitive (l->data, usable);
+		set_why_turn_on (l->data, gate);
+	}
+	g_list_free (parts);
 }
 
 static void
@@ -63,6 +89,7 @@ nemo_prefs_checksum_setup (GtkBuilder *builder)
 			  "active", NEMO_CONFIG_BIND_DEFAULT);
 	/* Only grayed here. nemo_thumbnail_saves_checksum is what ignores it. */
 	g_object_bind_property (full_reads, "active", checksum, "sensitive", G_BINDING_SYNC_CREATE);
+	set_why_turn_on (checksum, full_reads);
 #ifdef G_OS_WIN32
 	gtk_button_set_label (GTK_BUTTON (checksum), _("_Persist across hosts via alternate data streams."));
 	gtk_widget_set_tooltip_text (checksum,
@@ -87,7 +114,6 @@ nemo_prefs_checksum_setup (GtkBuilder *builder)
 	g_object_set_data (G_OBJECT (external_row), "checksum", checksum);
 	g_signal_connect_object (full_reads, "toggled", G_CALLBACK (on_checksum_box_toggled), external_row, 0);
 	g_signal_connect_object (checksum, "toggled", G_CALLBACK (on_checksum_box_toggled), external_row, 0);
-	update_external_row (external_row);
 #ifdef G_OS_WIN32
 	external_tip = _("Not recommended. A USB stick, a USB disk, or an SD card often goes to other machines, "
 			 "and their tools don't expect alternate data streams there.\n\n"
@@ -99,4 +125,5 @@ nemo_prefs_checksum_setup (GtkBuilder *builder)
 #endif
 	gtk_widget_set_tooltip_text (external, external_tip);
 	gtk_widget_set_tooltip_text (warning, external_tip);
+	update_external_row (external_row);
 }

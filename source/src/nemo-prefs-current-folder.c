@@ -32,6 +32,7 @@
 #include <libnemo-private/nemo-metadata.h>
 #include <libnemo-private/nemo-tab-list.h>
 
+#include "nemo-settings-revert.h"
 #include "nemo-window.h"
 #include "nemo-window-slot.h"
 
@@ -111,6 +112,7 @@ typedef struct {
 	gulong          loading_id;
 	NemoFile       *folder;
 	gboolean        syncing;
+	char           *why_off;
 } CurrentTab;
 
 static gboolean
@@ -299,6 +301,18 @@ update_buttons (CurrentTab *tab)
 	gtk_widget_set_sensitive (tab->copy_to_current_button, usable);
 	gtk_widget_set_sensitive (tab->copy_to_default_button, usable);
 	gtk_widget_set_sensitive (tab->forget_button, usable && nemo_folder_settings_has_own (tab->folder));
+	/* Grayed with the page, the page says why. */
+	nemo_settings_revert_set_why (tab->forget_button, usable ? _("This folder has no settings of its own.") : NULL);
+}
+
+/* Why the tab is grayed, or NULL. */
+static const char *
+why_grayed (CurrentTab *tab)
+{
+	if (!remembering ()) {
+		return tab->why_off;
+	}
+	return tab->folder == NULL ? _("No folder window is open.") : NULL;
 }
 
 static void
@@ -321,8 +335,10 @@ refresh (CurrentTab *tab)
 	   turned off rather than a blank pane. */
 	if (tab->current_tab_label != NULL) {
 		gtk_widget_set_sensitive (tab->current_tab_label, remembering ());
+		nemo_settings_revert_set_why (tab->current_tab_label, tab->why_off);
 	}
 	gtk_widget_set_sensitive (tab->current_page, remembering () && tab->folder != NULL);
+	nemo_settings_revert_set_why (tab->current_page, why_grayed (tab));
 
 	tab->syncing = TRUE;
 	for (field = 0; field < N_FIELDS; field++) {
@@ -555,6 +571,7 @@ dialog_destroyed (G_GNUC_UNUSED GtkWidget *dialog, CurrentTab *tab)
 	/* The stack picks another page as its pages go, after this. */
 	g_signal_handlers_disconnect_by_data (tab->views_stack, tab);
 	g_clear_pointer (&tab->folder, nemo_file_unref);
+	g_free (tab->why_off);
 	g_free (tab);
 }
 
@@ -564,6 +581,7 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 				 GtkWindow  *parent)
 {
 	CurrentTab *tab;
+	char *label;
 	int field;
 
 	tab = g_new0 (CurrentTab, 1);
@@ -576,6 +594,9 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 	tab->copy_to_current_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_current_button"));
 	tab->copy_to_default_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_default_button"));
 	tab->forget_button = GTK_WIDGET (gtk_builder_get_object (builder, "forget_folder_settings_button"));
+	label = nemo_settings_revert_label_of (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton")));
+	tab->why_off = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
+	g_free (label);
 
 	for (field = 0; field < N_FIELDS; field++) {
 		char *name = g_strconcat (field_widgets[field], "_current", NULL);
@@ -587,14 +608,6 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 		g_signal_connect (tab->current[field], change_signal (tab->current[field]),
 				  G_CALLBACK (current_field_changed), tab);
 	}
-
-	g_object_bind_property (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton"), "active",
-				gtk_builder_get_object (builder, "inherit_view_alignment"), "sensitive",
-				G_BINDING_SYNC_CREATE);
-	/* the per-folder set already keeps the sort */
-	g_object_bind_property (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton"), "active",
-				gtk_builder_get_object (builder, "remember_folder_sort_checkbutton"), "sensitive",
-				G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
 
 	g_signal_connect (tab->copy_to_current_button, "clicked", G_CALLBACK (copy_to_current_clicked), tab);
 	g_signal_connect (tab->copy_to_default_button, "clicked", G_CALLBACK (copy_to_default_clicked), tab);

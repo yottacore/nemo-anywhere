@@ -22,18 +22,21 @@
 
 /* With per-folder settings off the Current tab still opens, and shows its
  * controls grayed out, so it is plain what is turned off. Its label is grayed
- * too. Turning the setting off while the tab is up leaves it up, grayed.
+ * too. Turning the setting off while the tab is up leaves it up, grayed. The
+ * tips of the grayed label and page say why.
  * Built from the real dialog resource, with no window to follow. */
 
 #include <config.h>
 
 #include <stdlib.h>
+#include <string.h>
 #include <gtk/gtk.h>
 
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-tab-list.h>
 
 #include "nemo-prefs-current-folder.h"
+#include "nemo-settings-revert.h"
 #include "nemo-window.h"
 #include "nemo-window-slot.h"
 
@@ -77,6 +80,25 @@ static void
 set_remembering (gboolean on)
 {
 	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, on);
+}
+
+#define REMEMBER_WHY "Turn on Remember per-folder settings to use this."
+
+/* The tip starts with why, or has no why at all for NULL. */
+static gboolean
+tip_starts (GtkWidget *widget, const char *why)
+{
+	char *tip = nemo_settings_revert_tooltip (widget);
+	gboolean ok = why != NULL
+		? tip != NULL && g_str_has_prefix (tip, why)
+		: tip == NULL || (strstr (tip, REMEMBER_WHY) == NULL && strstr (tip, "No folder window") == NULL);
+
+	if (!ok) {
+		g_print ("FAIL: %s's tip is \"%s\"\n", gtk_buildable_get_name (GTK_BUILDABLE (widget)), tip != NULL ? tip : "");
+	}
+	g_free (tip);
+
+	return ok;
 }
 
 int
@@ -129,17 +151,24 @@ main (int argc, char *argv[])
 	   pane; 2026101009150768 went back to opening it.
 	check (gtk_notebook_get_current_page (notebook) == 0); */
 	check (!gtk_widget_get_sensitive (current_tab));
+	check (tip_starts (current_tab, REMEMBER_WHY));
 	gtk_stack_set_visible_child (views, current_page);
 	check (gtk_stack_get_visible_child (views) == current_page);
 	check (gtk_widget_get_visible (current_page));
 	check (!gtk_widget_is_sensitive (current_page));
+	check (tip_starts (current_page, REMEMBER_WHY));
+	check (tip_starts (GTK_WIDGET (gtk_builder_get_object (builder, "forget_folder_settings_button")), REMEMBER_WHY));
 	/* The switch that turns it back on stays live above it. */
 	check (gtk_widget_is_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton"))));
 	gtk_stack_set_visible_child (views, default_page);
 
-	/* On: the tab opens. */
+	/* On: the tab opens. With no folder window to follow, its page stays
+	   grayed, for that reason. */
 	set_remembering (TRUE);
 	check (gtk_widget_get_sensitive (current_tab));
+	check (tip_starts (current_tab, NULL));
+	check (!gtk_widget_is_sensitive (current_page));
+	check (tip_starts (current_page, "No folder window is open."));
 	gtk_stack_set_visible_child (views, current_page);
 	check (gtk_stack_get_visible_child (views) == current_page);
 
@@ -150,6 +179,7 @@ main (int argc, char *argv[])
 	check (gtk_stack_get_visible_child (views) == current_page);
 	check (!gtk_widget_is_sensitive (current_page));
 	check (!gtk_widget_get_sensitive (current_tab));
+	check (tip_starts (current_page, REMEMBER_WHY));
 
 	gtk_widget_destroy (dialog);
 	g_object_unref (builder);

@@ -32,6 +32,10 @@ G_BEGIN_DECLS
 
 void nemo_file_management_properties_dialog_show (GtkWindow *window, const gchar *initial_page);
 
+/* For tests: the clock the 1 minute reopen window is read by. NULL puts the
+   real one back. */
+void nemo_file_management_properties_set_clock_for_test (gint64 (*now) (void));
+
 G_END_DECLS
 
 #endif /* NEMO_FILE_MANAGEMENT_PROPERTIES_H */

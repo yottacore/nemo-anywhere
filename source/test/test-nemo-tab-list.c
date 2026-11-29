@@ -24,8 +24,9 @@
  * step further per level. Every row on the way to the page showing is lit,
  * so a parent always has one sub-tab lit with it. Stepping goes through the
  * pages with nothing under them, in list order, wrapping, and skips what is
- * hidden. Rows follow pages added, hidden and retitled later, and either end
- * can go first without the other tripping on it. */
+ * hidden. The page showing is the innermost one. Rows follow pages added,
+ * hidden and retitled later, and either end can go first without the other
+ * tripping on it. */
 
 #include <config.h>
 
@@ -234,6 +235,13 @@ main (int argc, char *argv[])
 	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), c) ==
 	       gtk_bin_get_child (GTK_BIN (row_for (list, "C"))));
 	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), window) == NULL);
+
+	/* The page showing is the innermost one, sub-tabs followed down. */
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == b2a);
+	click (list, "C");
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == c);
+	click (list, "B");
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == b2a);
 
 	/* Retitled, added and removed later. */
 	gtk_container_child_set (GTK_CONTAINER (root), c, "title", "See", NULL);

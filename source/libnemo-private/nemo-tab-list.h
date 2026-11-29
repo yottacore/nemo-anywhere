@@ -57,6 +57,10 @@ void       nemo_tab_list_show_page (NemoTabList *list,
 gboolean   nemo_tab_list_step      (NemoTabList *list,
 				    int          step);
 
+/* The innermost page showing, sub-tabs followed down, or NULL.
+   Returns: (transfer none) */
+GtkWidget *nemo_tab_list_get_page  (NemoTabList *list);
+
 /* The label of the row for the innermost page holding widget, or NULL.
    Returns: (transfer none) */
 GtkWidget *nemo_tab_list_get_label (NemoTabList *list,

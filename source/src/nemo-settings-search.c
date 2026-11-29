@@ -31,6 +31,7 @@
 #include <libnemo-private/nemo-tab-list.h>
 
 #include "nemo-settings-aliases.h"
+#include "nemo-settings-revert.h"
 
 /* U+23F5, the arrow the settings design doc shows between levels. */
 #define PATH_ARROW " \xe2\x8f\xb5 "
@@ -547,7 +548,9 @@ walk_children (GtkContainer *container, GPtrArray *entries, const char *path)
 static void
 walk (GtkWidget *widget, GPtrArray *entries, const char *path)
 {
-	if (GTK_IS_LABEL (widget)) {
+	if (g_object_get_data (G_OBJECT (widget), NEMO_SETTINGS_REVERT_ITEM) != NULL) {
+		return;
+	} else if (GTK_IS_LABEL (widget)) {
 		add_label (GTK_LABEL (widget), entries, path);
 	} else if (GTK_IS_TREE_VIEW (widget) || GTK_IS_COMBO_BOX (widget) || GTK_IS_ENTRY (widget)) {
 		return;
