@@ -501,7 +501,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 10. Renaming a folder in the tree can rename a different folder when a new folder shows up above it while the name is open.
 	- ID: 2026112815520010
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -511,10 +512,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: show the tree on a folder with `beta`, `delta` and `photos`. Press F2 on `photos`. While the name is open, another program makes `archive` in the same folder. Type `holiday` and press Enter.
 	- Incorrect behavior: `delta` is renamed to `holiday`, and `photos` stays.
 	- Expected behavior: 2026102018234903, "F2 in the tree renames its selected folder in place."
-	- Reproduced: yes, 20261128, Linux, for the tree's model and editor. The real tree wasn't driven.
+	- Reproduced: yes, 20261128, Linux, in the program, by df066's new checks. With beta's name open, a folder made above it moved the row down, and Enter renamed a folder above it instead.
 	- Actual cause: the folder is found from the row's place when editing started. A row added above it keeps the edit open but shifts the place.
 	- Origin: 8e95ab02 20261119 (tree rename). New ground. Confirmed.
-	- Test case: none yet.
+	- Actual fix: the tree keeps the folder it started editing, and Enter renames that one. The row's place is no longer looked up when the edit ends.
+	- Swept: the tree's rename is the only edit there that looks up its row at the end. The list view holds its updates while a name is open, so no row comes in above it. Places rebuilds its whole list on a change, which ends the edit, and reads the bookmark from the row. Those 2 were read only, not tested.
+	- Branch: rc1a-2026112815520010
+	- Commit: c13903fa
+	- Test case: df066, Tree keys and selection test: a folder made above the row while its name is open leaves the name open, Enter renames that folder, and the folders above it keep their names.
+		- 20261128: df066's result count went from 25 to 27.
+	- Verified: 20261128, df066 fails on the old code, with 6 checks failing, and passes with the fix. df06r, dd8dp and de8bd pass. The format and lint gate passes, and neither analyzer reports anything on the 3 changed files.
+	- Acceptance signoff: Self-closed: df066.
+	- Closed: 20261128-221736
 
 - Code review 20261128 item 11. A downloaded .desktop launcher that isn't executable runs on double-click without the "untrusted launcher" question when XDG_DATA_DIRS has an empty entry.
 	- ID: 2026112815520011
