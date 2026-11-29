@@ -2046,6 +2046,32 @@ if not is_windows
     timeout: 120
   )
 
+  # Preloaded too; each changes the selection under a command, and the runner
+  # takes the case that says which.
+  acts_on_runner = executable('test-nemo-acts-on-files',
+    [ 'test-nemo-acts-on-files.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  search_group_select_probe = shared_module('test-nemo-search-group-select-probe',
+    [ 'test-nemo-search-group-select-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dfyap Grouped search selection test',
+    acts_on_runner,
+    args: [ nemo, search_group_select_probe, 'group' ],
+    timeout: 120
+  )
+  chooser_takes_files_probe = shared_module('test-nemo-chooser-takes-files-probe',
+    [ 'test-nemo-chooser-takes-files-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dfyaq Move to and Copy to take their files on open test',
+    acts_on_runner,
+    args: [ nemo, chooser_takes_files_probe, 'chooser' ],
+    timeout: 120
+  )
+
   # Preloaded too; it reads the View menu and toolbar, and presses the view keys.
   view_keys_probe = shared_module('test-nemo-view-keys-probe',
     [ 'test-nemo-view-keys-probe.c' ],

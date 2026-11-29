@@ -126,6 +126,8 @@ gboolean          nemo_list_model_search_group_is_empty (NemoListModel *model,
 							 NemoDirectory *directory);
 void              nemo_list_model_remove_search_group   (NemoListModel *model,
 							 NemoDirectory *directory);
+gboolean          nemo_list_model_iter_is_search_group  (NemoListModel *model,
+							 GtkTreeIter   *iter);
 
 void              nemo_list_model_set_drag_view (NemoListModel *model,
 						     GtkTreeView *view,

@@ -5589,31 +5589,41 @@ reset_open_with_menu (NemoView *view, GList *selection, gboolean filter_default)
 	}
 }
 
-static void
-move_copy_selection_to_location (NemoView *view,
-                 int copy_action,
-                 char *target_uri)
+/* Returns: (transfer full): URIs of what a move or copy acts on, or NULL */
+static GList *
+transfer_uris (NemoView *view)
 {
     GList *selection, *uris, *l;
 
     selection = view_acted_on_for_transfer (view);
-    if (selection == NULL) {
-        return;
-    }
 
     uris = NULL;
     for (l = selection; l != NULL; l = l->next) {
         uris = g_list_prepend (uris,
                        nemo_file_get_uri ((NemoFile *) l->data));
     }
-    uris = g_list_reverse (uris);
+    nemo_file_list_free (selection);
+
+    return g_list_reverse (uris);
+}
+
+static void
+move_copy_selection_to_location (NemoView *view,
+                 int copy_action,
+                 char *target_uri)
+{
+    GList *uris;
+
+    uris = transfer_uris (view);
+    if (uris == NULL) {
+        return;
+    }
 
     nemo_view_move_copy_items (view, uris, NULL, target_uri,
                        copy_action,
                        0, 0);
 
     g_list_free_full (uris, g_free);
-    nemo_file_list_free (selection);
 }
 
 static void
@@ -8047,41 +8057,42 @@ action_move_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callb
 }
 
 static void
-browse_move_to_response_cb (GtkDialog *dialog, gint response, NemoView *view)
+transfer_uris_free (gpointer data)
 {
+    g_list_free_full (data, g_free);
+}
+
+/* The files were taken when the chooser opened, not now: it isn't modal, so
+   the selection can have moved on. The view is still wanted, to select what
+   the move or copy made and to record the undo. */
+static void
+browse_move_copy_to_response (GtkDialog *dialog, gint response, NemoView *view, int copy_action)
+{
+    GList *uris;
     gchar *uri;
 
-    switch (response) {
-        case GTK_RESPONSE_OK:
-            uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
-            move_copy_selection_to_location (view, GDK_ACTION_MOVE, uri);
-            g_free (uri);
-            break;
-        case GTK_RESPONSE_CANCEL:
-        default:
-            break;
+    if (response == GTK_RESPONSE_OK) {
+        uris = g_object_get_data (G_OBJECT (dialog), "nemo-transfer-uris");
+        uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
+        if (uris != NULL && uri != NULL) {
+            nemo_view_move_copy_items (view, uris, NULL, uri, copy_action, 0, 0);
+        }
+        g_free (uri);
     }
 
     gtk_widget_destroy (GTK_WIDGET (dialog));
 }
 
 static void
+browse_move_to_response_cb (GtkDialog *dialog, gint response, NemoView *view)
+{
+    browse_move_copy_to_response (dialog, response, view, GDK_ACTION_MOVE);
+}
+
+static void
 browse_copy_to_response_cb (GtkDialog *dialog, gint response, NemoView *view)
 {
-    gchar *uri;
-
-    switch (response) {
-        case GTK_RESPONSE_OK:
-            uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
-            move_copy_selection_to_location (view, GDK_ACTION_COPY, uri);
-            g_free (uri);
-            break;
-        case GTK_RESPONSE_CANCEL:
-        default:
-            break;
-    }
-
-    gtk_widget_destroy (GTK_WIDGET (dialog));
+    browse_move_copy_to_response (dialog, response, view, GDK_ACTION_COPY);
 }
 
 static void
@@ -8100,6 +8111,9 @@ action_browse_for_move_to_folder_callback (G_GNUC_UNUSED GtkAction *action, gpoi
                                           NULL);
 
     gtk_file_chooser_set_local_only (GTK_FILE_CHOOSER (dialog), FALSE);
+
+    g_object_set_data_full (G_OBJECT (dialog), "nemo-transfer-uris",
+                            transfer_uris (view), transfer_uris_free);
 
     g_signal_connect (dialog, "response",
                       G_CALLBACK (browse_move_to_response_cb), view);
@@ -8124,6 +8138,9 @@ action_browse_for_copy_to_folder_callback (G_GNUC_UNUSED GtkAction *action, gpoi
                                           NULL);
 
     gtk_file_chooser_set_local_only (GTK_FILE_CHOOSER (dialog), FALSE);
+
+    g_object_set_data_full (G_OBJECT (dialog), "nemo-transfer-uris",
+                            transfer_uris (view), transfer_uris_free);
 
     g_signal_connect (dialog, "response",
                       G_CALLBACK (browse_copy_to_response_cb), view);

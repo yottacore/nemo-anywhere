@@ -1643,6 +1643,25 @@ nemo_list_model_search_group_is_empty (NemoListModel *model,
 	return file_entry->search_group && g_sequence_get_length (file_entry->files) == 0;
 }
 
+/* A group row is a heading, not a result: its file is the folder, which holds
+   files that didn't match too. */
+gboolean
+nemo_list_model_iter_is_search_group (NemoListModel *model, GtkTreeIter *iter)
+{
+	FileEntry *file_entry;
+
+	g_return_val_if_fail (NEMO_IS_LIST_MODEL (model), FALSE);
+	g_return_val_if_fail (iter == NULL || iter->stamp == model->details->stamp, FALSE);
+
+	if (iter == NULL || g_sequence_iter_is_end (iter->user_data)) {
+		return FALSE;
+	}
+
+	file_entry = g_sequence_get (iter->user_data);
+
+	return file_entry->search_group;
+}
+
 void
 nemo_list_model_remove_search_group (NemoListModel *model,
 				     NemoDirectory *directory)

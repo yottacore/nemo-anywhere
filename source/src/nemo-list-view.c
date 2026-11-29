@@ -401,6 +401,21 @@ search_group_label (GFile *root, GFile *folder)
 	return g_file_get_parse_name (folder);
 }
 
+/* Group rows can't be selected, so Select All, ranges, bands and Invert take the
+   matches alone, as in flat results. A selected group row took the whole
+   folder, files that didn't match included, into a delete, copy or drag. */
+static gboolean
+row_selectable (G_GNUC_UNUSED GtkTreeSelection *selection, GtkTreeModel *model,
+		GtkTreePath *path, gboolean path_currently_selected,
+		G_GNUC_UNUSED gpointer data)
+{
+	GtkTreeIter iter;
+
+	return path_currently_selected ||
+	       !gtk_tree_model_get_iter (model, &iter, path) ||
+	       !nemo_list_model_iter_is_search_group (NEMO_LIST_MODEL (model), &iter);
+}
+
 static void
 expand_search_group (NemoListView *view, NemoFile *dir_file)
 {
@@ -808,6 +823,52 @@ activate_selected_items_alternate (NemoListView *view,
 
 }
 
+/* A group row opens its folder when activated, though it can't be selected.
+   Returns TRUE when @path was one. */
+static gboolean
+activate_search_group (NemoListView *view, GtkTreePath *path, gboolean in_tab)
+{
+	GtkTreeIter iter;
+	NemoFile *file;
+	GList *files;
+
+	if (path == NULL ||
+	    !gtk_tree_model_get_iter (GTK_TREE_MODEL (view->details->model), &iter, path) ||
+	    !nemo_list_model_iter_is_search_group (view->details->model, &iter)) {
+		return FALSE;
+	}
+
+	file = nemo_list_model_file_for_path (view->details->model, path);
+	if (file == NULL) {
+		return TRUE;
+	}
+
+	if (in_tab) {
+		activate_selected_items_alternate (view, file, TRUE, FALSE);
+	} else {
+		files = g_list_prepend (NULL, nemo_file_ref (file));
+		nemo_view_activate_files (NEMO_VIEW (view), files, 0, TRUE);
+		nemo_file_list_free (files);
+	}
+	nemo_file_unref (file);
+
+	return TRUE;
+}
+
+/* The cursor can rest on a group row with nothing selected. */
+static gboolean
+activate_search_group_at_cursor (NemoListView *view, gboolean in_tab)
+{
+	GtkTreePath *path;
+	gboolean was;
+
+	gtk_tree_view_get_cursor (view->details->tree_view, &path, NULL);
+	was = activate_search_group (view, path, in_tab);
+	gtk_tree_path_free (path);
+
+	return was;
+}
+
 static gboolean
 button_event_modifies_selection (GdkEventButton *event)
 {
@@ -877,7 +938,10 @@ nemo_list_view_did_not_drag (NemoListView *view,
 
 		if ((click_policy == NEMO_CLICK_POLICY_SINGLE)
 		    && !button_event_modifies_selection(event)) {
-			if (event->button == 1) {
+			if ((event->button == 1 || event->button == 2) &&
+			    activate_search_group (view, path, event->button == 2)) {
+				/* opened its folder */
+			} else if (event->button == 1) {
 				activate_selected_items (view);
 			} else if (event->button == 2) {
 				activate_selected_items_alternate (view, NULL, TRUE, FALSE);
@@ -2036,6 +2100,10 @@ handle_icon_double_click (NemoListView *view, GtkTreePath *path, GdkEventButton 
         !on_expander) {
         /* NOTE: Activation can actually destroy the view if we're switching */
         if (!button_event_modifies_selection (event)) {
+            if ((event->button == 1 || event->button == 2) &&
+                activate_search_group (view, path, event->button == 2)) {
+                return TRUE;
+            }
             if (event->button == 1) {
                 activate_selected_items (view);
             } else if (event->button == 2) {
@@ -2675,7 +2743,10 @@ key_press_callback (GtkWidget *widget, GdkEventKey *event, gpointer callback_dat
 		break;
 	case GDK_KEY_Return:
 	case GDK_KEY_KP_Enter:
-		if ((event->state & GDK_SHIFT_MASK) != 0) {
+		if (nemo_view_get_selection_count (view) == 0 &&
+		    activate_search_group_at_cursor (NEMO_LIST_VIEW (view), (event->state & GDK_SHIFT_MASK) != 0)) {
+			/* opened its folder */
+		} else if ((event->state & GDK_SHIFT_MASK) != 0) {
 			activate_selected_items_alternate (NEMO_LIST_VIEW (view), NULL, TRUE, TRUE);
 		} else {
 			activate_items (NEMO_LIST_VIEW (view), TRUE);
@@ -5557,6 +5628,8 @@ create_and_set_up_tree_view (NemoListView *view)
                  G_CALLBACK (get_icon_scale_callback), view, 0);
 
 	gtk_tree_selection_set_mode (gtk_tree_view_get_selection (view->details->tree_view), GTK_SELECTION_MULTIPLE);
+	gtk_tree_selection_set_select_function (gtk_tree_view_get_selection (view->details->tree_view),
+						row_selectable, NULL, NULL);
 
 	/* No column-id: it isn't one of the user's columns. */
 	view->details->checkmark_cell = gtk_cell_renderer_text_new ();

@@ -378,7 +378,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 6. Select All and Delete in search results grouped by folder deletes whole folders, files that didn't match included.
 	- ID: 2026112815520006
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -391,12 +392,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: each heading row is the real folder, so the selection takes it like any result.
 	- Origin: a4a3bc51 20260903 (group search results by folder). Not seen by an earlier round. Confirmed.
 	- Sweep: Invert, Shift ranges, and bands go through the same selection. Read only.
-	- Test case: none yet.
+	- Decisions:
+		- A heading row can't be selected at all, rather than being left out of what commands take, so what shows selected is what a command acts on.
+		- A click on a heading clears the selection, as a click on empty space does. Double-click, middle click, a click under the single-click setting, and Enter with nothing selected still open its folder, as they did when it could be selected.
+	- Actual fix: the list view refuses a heading row in its selection, so every way of selecting skips it. Activating one opens its folder.
+	- Swept: Select All, Invert, Shift ranges, bands, Ctrl+click and the cursor all select through the one tree selection, which asks the list view before taking a row. The transfer list no longer drops the matches under a heading, since a heading is never selected. The icon and compact views don't group.
+	- Not covered by a test yet: double-click and middle click on a heading, the single-click setting, Shift ranges and bands.
+	- Verified: 20261128. On the old code dfyap fails 2 of its checks: Select All takes both headings, and Delete takes keep1.txt and keep2.txt. With the Enter change taken out, its Enter check fails. It passes after, with dc56n, dec8v, dec8w, de8bd, de8dm, dfh4e, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520006
+	- Commit: a751275a
+	- Test case: dfyap, Grouped search selection test: Select All takes the 2 matches and no heading, Invert of everything selects nothing, Select All and Shift+Delete leave the files that didn't match, the cursor on a heading selects nothing, and Enter there opens its folder.
+	- Acceptance signoff: Self-closed: dfyap fails before the fix and passes after.
+	- Closed: 20261128-211230
 
 - Code review 20261128 item 7. Move to and Copy to act on whatever is selected when the chooser is answered, not on the files it was opened for.
 	- ID: 2026112815520007
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -409,7 +422,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the selection is read when the chooser is answered.
 	- Origin: inherited from upstream 6.6.4. 2026112309242601 fixed the freed view in the same handlers and left this. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- The files are what the command acts on when the chooser opens, the same pick a menu entry's move or copy takes.
+		- The answer still goes through the view, to select what it made and record the undo, and the chooser still closes with its tab, per 2026112309242601.
+	- Actual fix: Move to and Copy to take the files when the chooser opens and keep them on it, as Extract to does.
+	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Open with and Extract to already take their files when they open, and Select items matching and Connect to server don't take any. Only these 2 read the selection on the answer.
+	- Verified: 20261128. On the old code dfyaq fails both checks, with b.txt moved and d.txt copied. It passes after, with dftx0, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520006
+	- Commit: be353bcf
+	- Test case: dfyaq, Move to and Copy to take their files on open test: each selects one file, opens the chooser, selects another, and answers. The first one is moved or copied, and the other stays.
+	- Acceptance signoff: Self-closed: dfyaq fails before the fix and passes after.
+	- Closed: 20261128-211230
 
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
