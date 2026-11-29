@@ -5,7 +5,7 @@
  * On Windows a device name like "CON" or "nul.txt", and a name ending in a dot
  * or a space, are refused the same way. Covers the check itself, a rename, a
  * nested new folder, the shortcut editor, the Rename button in both conflict
- * dialogs, and a copy's name fixed for a FAT drive. */
+ * dialogs, and a copy's name fixed for a FAT drive. A name typed for one file in a folder also refuses "." and "..", which name the folder and its parent (2026112815520005). */
 
 #include <config.h>
 
@@ -94,6 +94,38 @@ check_messages (void)
 		check (names_char (colon, ":"));
 	}
 #endif
+}
+
+/* "." and ".." only where the name is for one file in a folder. A rename and a new folder's path keep their own messages for them. */
+static void
+check_dot_names (void)
+{
+	static const char * const fine[] = { "...", ".a", "a.", "..a", "fine.txt", NULL };
+
+	for (int i = 0; i < 2; i++) {
+		const char *name = i == 0 ? "." : "..";
+		g_autofree char *typed = nemo_file_name_typed_message (name);
+		g_autofree char *chars = nemo_file_name_bad_char_message (name);
+		g_autofree char *quoted = g_strdup_printf ("\"%s\"", name);
+
+		check (typed != NULL && strstr (typed, quoted) != NULL);
+		check (chars == NULL);
+	}
+	for (int i = 0; fine[i] != NULL; i++) {
+		g_autofree char *typed = nemo_file_name_typed_message (fine[i]);
+		g_autofree char *chars = nemo_file_name_bad_char_message (fine[i]);
+
+		if (g_strcmp0 (typed, chars) != 0) {
+			g_printerr ("FAIL: \"%s\" typed in a dialog gets \"%s\"\n", fine[i], typed);
+			failures++;
+		}
+	}
+	{
+		g_autofree char *typed = nemo_file_name_typed_message (BAD_NAME);
+		g_autofree char *chars = nemo_file_name_bad_char_message (BAD_NAME);
+
+		check (typed != NULL && g_strcmp0 (typed, chars) == 0);
+	}
 }
 
 /* Once a drive refuses a copy's name, only what it can't take changes. A
@@ -377,7 +409,7 @@ check_rename_button (GtkWidget *dialog, const char *bad_name)
 {
 	GtkWidget *entry = find_entry (dialog);
 	GtkWidget *rename = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog), CONFLICT_RESPONSE_RENAME);
-	g_autofree char *message = nemo_file_name_bad_char_message (bad_name);
+	g_autofree char *message = nemo_file_name_typed_message (bad_name);
 	GtkWidget *hint;
 
 	check (entry != NULL && rename != NULL);
@@ -432,6 +464,8 @@ check_dialogs (const char *root)
 	dialog = nemo_file_conflict_dialog_new (NULL, src, dest, dest_dir);
 	wait_for_name (NEMO_FILE_CONFLICT_DIALOG (dialog));
 	check_rename_button (dialog, BAD_NAME);
+	check_rename_button (dialog, ".");
+	check_rename_button (dialog, "..");
 #ifdef G_OS_WIN32
 	check_rename_button (dialog, "NUL");
 	check_rename_button (dialog, "a.txt.");
@@ -440,6 +474,8 @@ check_dialogs (const char *root)
 
 	dialog = nemo_extract_conflict_dialog_new (NULL, "photos.zip", "a.txt", FALSE, 3, 0, dest, dest_dir);
 	check_rename_button (dialog, BAD_NAME);
+	check_rename_button (dialog, ".");
+	check_rename_button (dialog, "..");
 #ifdef G_OS_WIN32
 	check_rename_button (dialog, "con.txt");
 #endif
@@ -463,6 +499,7 @@ main (int argc, char **argv)
 
 	check_table ();
 	check_messages ();
+	check_dot_names ();
 	check_windows_names ();
 	check_fs_fix ();
 	check_rename (root);

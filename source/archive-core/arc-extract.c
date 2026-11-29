@@ -227,6 +227,26 @@ ask_password (ExtractJob *job)
  * Placing things on disk
  */
 
+/* Whether a typed name is one file in dir, rather than dir, its parent, or something under another folder. */
+static gboolean
+names_child (GFile      *dir,
+	     const char *name)
+{
+	GFile *child;
+	GFile *parent;
+	gboolean ok;
+
+	if (strcmp (name, ".") == 0 || strcmp (name, "..") == 0) {
+		return FALSE;
+	}
+	child = g_file_get_child (dir, name);
+	parent = g_file_get_parent (child);
+	ok = parent != NULL && g_file_equal (parent, dir);
+	g_clear_object (&parent);
+	g_object_unref (child);
+	return ok;
+}
+
 /* Picks the file an entry should be written to, asking about anything already
    there. Returns NULL when the entry is to be skipped, or when the job was
    canceled - job_aborted tells the two apart. */
@@ -314,6 +334,11 @@ resolve_target (ExtractJob *job,
 
 		if (response == ARC_CONFLICT_RENAME && answer.new_name != NULL &&
 		    answer.new_name[0] != '\0') {
+			/* g_file_get_child resolves ".." and separators, and a Replace on the parent would remove it. The dialog grays Rename for those; one that gets past it is asked about again. */
+			if (!names_child (dir, answer.new_name)) {
+				g_free (answer.new_name);
+				continue;
+			}
 			g_free (candidate);
 			candidate = answer.new_name;
 			answer.new_name = NULL;

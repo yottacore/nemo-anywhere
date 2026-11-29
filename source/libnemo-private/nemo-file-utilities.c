@@ -3410,6 +3410,19 @@ nemo_file_name_make_valid (const gchar *name)
     return fixed;
 }
 
+/* Returns: (transfer full): free with g_free */
+gchar *
+nemo_file_name_typed_message (const gchar *name)
+{
+    /* GIO resolves these as paths, and a Replace there removes the folder. */
+    if (g_strcmp0 (name, ".") == 0 || g_strcmp0 (name, "..") == 0) {
+        return g_strdup_printf (_("The name \"%s\" isn't valid. "
+                                  "Please use a different name."),
+                                name);
+    }
+    return nemo_file_name_bad_char_message (name);
+}
+
 gboolean
 nemo_file_name_check_chars (const gchar *name, GError **error)
 {
@@ -3438,7 +3451,7 @@ nemo_name_hint_new (void)
 gboolean
 nemo_name_hint_update (GtkWidget *hint, const gchar *name)
 {
-    g_autofree gchar *message = nemo_file_name_bad_char_message (name);
+    g_autofree gchar *message = nemo_file_name_typed_message (name);
 
     gtk_label_set_text (GTK_LABEL (hint), message != NULL ? message : "");
     gtk_widget_set_visible (hint, message != NULL);

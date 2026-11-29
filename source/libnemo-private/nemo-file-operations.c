@@ -4872,20 +4872,79 @@ conflict_response_data_free (ConflictResponseData *data)
 	g_free (data);
 }
 
+/* NULL unless name is one file in dir. GIO resolves "..", "." and separators as a path, and a Replace on the parent removed it whole. */
 static GFile *
 get_target_file_for_display_name (GFile *dir,
 				  const gchar *name)
 {
 	GFile *dest;
+	GFile *parent;
+	gboolean in_dir;
 
-	dest = NULL;
+	if (name == NULL || name[0] == '\0' ||
+	    strcmp (name, ".") == 0 || strcmp (name, "..") == 0) {
+		return NULL;
+	}
+
 	dest = g_file_get_child_for_display_name (dir, name, NULL);
 
 	if (dest == NULL) {
 		dest = g_file_get_child (dir, name);
 	}
 
+	parent = g_file_get_parent (dest);
+	in_dir = parent != NULL && g_file_equal (parent, dir);
+	g_clear_object (&parent);
+	if (!in_dir) {
+		g_object_unref (dest);
+		return NULL;
+	}
+
 	return dest;
+}
+
+/* dest is src or a folder src is in. Says so, and the caller skips the file. */
+static gboolean
+refuse_over_source (CommonJob *job,
+		    gboolean is_move,
+		    GFile *src,
+		    GFile *dest,
+		    gboolean more_left)
+{
+	char *primary, *secondary;
+	int response;
+
+	if (!test_dir_is_parent (src, dest)) {
+		return FALSE;
+	}
+	if (job->skip_all_error) {
+		return TRUE;
+	}
+
+	/*  the run_warning() frees all strings passed in automatically  */
+	primary = is_move ? g_strdup (_("You can't move a file over itself."))
+			  : g_strdup (_("You can't copy a file over itself."));
+	secondary = g_strdup (_("The source file would be overwritten by the destination."));
+
+	response = run_warning (job,
+				primary,
+				secondary,
+				NULL,
+				more_left,
+				GTK_STOCK_CANCEL, SKIP_ALL, SKIP,
+				NULL);
+
+	if (response == 0 || response == GTK_RESPONSE_DELETE_EVENT) {
+		abort_job (job);
+	} else if (response == 1) { /* skip all */
+		job->skip_all_error = TRUE;
+	} else if (response == 2) { /* skip */
+		/* do nothing */
+	} else {
+		g_assert_not_reached ();
+	}
+
+	return TRUE;
 }
 
 /* Whether this source is a link, and if it is, what should stand in for it at
@@ -5145,34 +5204,8 @@ copy_move_file (CopyMoveJob *copy_job,
 
 	/* Don't allow copying over the source or one of the parents of the source.
 	 */
-	if (test_dir_is_parent (src, dest)) {
-		if (job->skip_all_error) {
-			goto out;
-		}
-
-		/*  the run_warning() frees all strings passed in automatically  */
-		primary = copy_job->is_move ? g_strdup (_("You can't move a file over itself."))
-					    : g_strdup (_("You can't copy a file over itself."));
-		secondary = g_strdup (_("The source file would be overwritten by the destination."));
-
-		response = run_warning (job,
-					primary,
-					secondary,
-					NULL,
-					(source_info->num_files - transfer_info->num_files) > 1,
-					GTK_STOCK_CANCEL, SKIP_ALL, SKIP,
-					NULL);
-
-		if (response == 0 || response == GTK_RESPONSE_DELETE_EVENT) {
-			abort_job (job);
-		} else if (response == 1) { /* skip all */
-			job->skip_all_error = TRUE;
-		} else if (response == 2) { /* skip */
-			/* do nothing */
-		} else {
-			g_assert_not_reached ();
-		}
-
+	if (refuse_over_source (job, copy_job->is_move, src, dest,
+				(source_info->num_files - transfer_info->num_files) > 1)) {
 		goto out;
 	}
 
@@ -5394,10 +5427,18 @@ copy_move_file (CopyMoveJob *copy_job,
 			conflict_response_data_free (resp);
 			goto retry;
 		} else if (resp->id == CONFLICT_RESPONSE_RENAME) {
-			g_object_unref (dest);
-			dest = get_target_file_for_display_name (dest_dir,
-								 resp->new_name);
+			GFile *renamed = get_target_file_for_display_name (dest_dir, resp->new_name);
+
 			conflict_response_data_free (resp);
+			/* The dialog grays Rename for a name that isn't a file in dest_dir; one that gets past it is asked about again. retry is past the checks at the top, so the one a new name can fail is run here. */
+			if (renamed != NULL) {
+				g_object_unref (dest);
+				dest = renamed;
+				if (refuse_over_source (job, copy_job->is_move, src, dest,
+							(source_info->num_files - transfer_info->num_files) > 1)) {
+					goto out;
+				}
+			}
 			goto retry;
 		} else if (resp->id == CONFLICT_RESPONSE_AUTO_RENAME) {
 			if (resp->apply_to_all) {
@@ -6103,10 +6144,17 @@ move_file_prepare (CopyMoveJob *move_job,
 			conflict_response_data_free (resp);
 			goto retry;
 		} else if (resp->id == CONFLICT_RESPONSE_RENAME) {
-			g_object_unref (dest);
-			dest = get_target_file_for_display_name (dest_dir,
-								 resp->new_name);
+			GFile *renamed = get_target_file_for_display_name (dest_dir, resp->new_name);
+
 			conflict_response_data_free (resp);
+			/* As in copy_move_file. */
+			if (renamed != NULL) {
+				g_object_unref (dest);
+				dest = renamed;
+				if (refuse_over_source (job, move_job->is_move, src, dest, files_left > 1)) {
+					goto out;
+				}
+			}
 			goto retry;
 		} else if (resp->id == CONFLICT_RESPONSE_AUTO_RENAME) {
 			if (resp->apply_to_all) {

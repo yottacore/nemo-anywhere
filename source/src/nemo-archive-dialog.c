@@ -1612,7 +1612,7 @@ nemo_archive_dialog_show (GtkWindow *parent_window,
 			continue;
 		}
 		if (!each) {
-			g_autofree char *bad = nemo_file_name_bad_char_message (name);
+			g_autofree char *bad = nemo_file_name_typed_message (name);
 
 			if (bad != NULL) {
 				eel_show_error_dialog (_("The archive couldn't be made."), bad,

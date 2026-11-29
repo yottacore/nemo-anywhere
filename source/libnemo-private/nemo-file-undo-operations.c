@@ -1757,3 +1757,20 @@ nemo_file_undo_info_ownership_new (NemoFileUndoOp  op_type,
 
 	return NEMO_FILE_UNDO_INFO (retval);
 }
+
+gboolean
+nemo_file_undo_info_is_empty (NemoFileUndoInfo *self)
+{
+	if (NEMO_IS_FILE_UNDO_INFO_EXT (self)) {
+		return g_queue_is_empty (NEMO_FILE_UNDO_INFO_EXT (self)->priv->destinations);
+	}
+	if (NEMO_IS_FILE_UNDO_INFO_CREATE (self)) {
+		NemoFileUndoInfoCreate *create = NEMO_FILE_UNDO_INFO_CREATE (self);
+
+		return create->priv->target_file == NULL && create->priv->made == NULL;
+	}
+	if (NEMO_IS_FILE_UNDO_INFO_TRASH (self)) {
+		return g_hash_table_size (NEMO_FILE_UNDO_INFO_TRASH (self)->priv->trashed) == 0;
+	}
+	return FALSE;
+}

@@ -15,12 +15,15 @@
  * With "guard" as its argument, the delete test guard is on and only Replace
  * runs, as a move. The rename and the copy it falls back to each asked the
  * guard about the overwrite (2026101512522482), and once is right.
+ *
+ * A typed "." or ".." named the folder or its parent, and Replace removed it whole (2026112815520005). A job whose one file was skipped left an undo that crashed (2026112815520019).
  */
 
 #include "test.h"
 
 #include <libnemo-private/nemo-file-conflict-dialog.h>
 #include <libnemo-private/nemo-file-operations.h>
+#include <libnemo-private/nemo-file-undo-manager.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
@@ -52,6 +55,8 @@ static const char *case_name;
 static gboolean job_finished;
 static gboolean guard_mode;
 static int overwrite_asks;
+static const char *warning_expected;	/* answered with Skip */
+static int warnings_seen;
 
 static void
 job_done (G_GNUC_UNUSED GHashTable *debuting_uris,
@@ -134,6 +139,18 @@ answer_conflict (GtkWidget *dialog)
 	}
 
 	set_entry_and_toggle (dialog, next->new_name, next->all);
+	/* Rename grays out for "." and "..", and is pressed anyway, so the job's own check runs. */
+	if (next->response == CONFLICT_RESPONSE_RENAME) {
+		GtkWidget *rename = gtk_dialog_get_widget_for_response (GTK_DIALOG (dialog), CONFLICT_RESPONSE_RENAME);
+		gboolean grayed = rename != NULL && !gtk_widget_get_sensitive (rename);
+		gboolean refused = g_strcmp0 (next->new_name, ".") == 0 || g_strcmp0 (next->new_name, "..") == 0;
+
+		if (grayed != refused) {
+			g_printerr ("FAIL %s: Rename to \"%s\" is %s\n", case_name, next->new_name,
+				    grayed ? "grayed" : "not grayed");
+			failures++;
+		}
+	}
 	gtk_dialog_response (GTK_DIALOG (dialog), next->response);
 }
 
@@ -172,11 +189,17 @@ answer_dialogs (G_GNUC_UNUSED gpointer data)
 			if (GTK_IS_MESSAGE_DIALOG (dialog)) {
 				g_object_get (dialog, "text", &text, NULL);
 			}
+			g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
+			if (warning_expected != NULL && g_strcmp0 (text, warning_expected) == 0) {
+				warnings_seen++;
+				g_free (text);
+				gtk_dialog_response (GTK_DIALOG (dialog), 2);	/* Skip */
+				continue;
+			}
 			g_printerr ("FAIL %s: unexpected dialog: %s\n", case_name,
 				    text != NULL ? text : "(no text)");
 			g_free (text);
 			failures++;
-			g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
 			gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_DELETE_EVENT);
 		}
 	}
@@ -557,6 +580,143 @@ case_link_renamed (const Run *run)
 	check (there (from, "l") == !run->is_move);
 }
 
+/* "." and ".." are refused by the dialog, and by the job when pressed anyway. Then asked again, and skipped. The folder that holds both from and to stays. */
+static void
+case_rename_dot_names (const Run *run)
+{
+	static const char * const names[] = { "a.txt", NULL };
+	static const Answer answers[] = {
+		{ "a.txt", CONFLICT_RESPONSE_RENAME, "..", FALSE },
+		{ "a.txt", CONFLICT_RESPONSE_RENAME, ".", FALSE },
+		{ "a.txt", CONFLICT_RESPONSE_SKIP, NULL, FALSE },
+		END
+	};
+	g_autofree char *from = NULL, *to = NULL, *up = NULL;
+
+	begin (run, "rename to . and ..");
+	case_dirs (run, "rd", &from, &to);
+	up = g_path_get_dirname (to);
+	put (from, "a.txt", "new");
+	put (to, "a.txt", "old a");
+	put (to, "b.txt", "old b");
+	put (up, "keep.txt", "keep");
+
+	run_job (run->window, run->is_move, from, names, to, answers);
+
+	check (holds (up, "keep.txt", "keep"));
+	check (holds (to, "a.txt", "old a"));
+	check (holds (to, "b.txt", "old b"));
+	check (count_entries (to) == 2);
+	check (holds (from, "a.txt", "new"));
+}
+
+/* Renamed to the folder the source is in, which Replace would remove with the source inside. */
+static void
+case_rename_onto_source_folder (const Run *run)
+{
+	static const char * const names[] = { "a.txt", NULL };
+	static const Answer answers[] = {
+		{ "a.txt", CONFLICT_RESPONSE_RENAME, "sub", FALSE },
+		END
+	};
+	g_autofree char *dir = NULL, *to = NULL, *sub = NULL;
+
+	begin (run, "rename onto the source's folder");
+	case_dirs (run, "rs", &dir, &to);
+	sub = g_build_filename (to, "sub", NULL);
+	put (sub, "a.txt", "new");
+	put (to, "a.txt", "old a");
+
+	warning_expected = run->is_move ? "You can't move a file over itself." : "You can't copy a file over itself.";
+	warnings_seen = 0;
+	run_job (run->window, run->is_move, sub, names, to, answers);
+	warning_expected = NULL;
+
+	check (warnings_seen == 1);
+	check (holds (sub, "a.txt", "new"));
+	check (holds (to, "a.txt", "old a"));
+	check (count_entries (to) == 2);
+}
+
+/* Skip leaves nothing to undo, and the last undo stays as it was. */
+static void
+case_skip_leaves_no_undo (const Run *run)
+{
+	static const char * const names[] = { "a.txt", NULL };
+	static const Answer answers[] = {
+		{ "a.txt", CONFLICT_RESPONSE_SKIP, NULL, FALSE },
+		END
+	};
+	g_autofree char *from = NULL, *to = NULL;
+
+	begin (run, "skip leaves no undo");
+	case_dirs (run, "su", &from, &to);
+	put (from, "a.txt", "new");
+	put (to, "a.txt", "old a");
+
+	nemo_file_undo_manager_set_action (NULL);
+	run_job (run->window, run->is_move, from, names, to, answers);
+
+	if (nemo_file_undo_manager_get_state () != NEMO_FILE_UNDO_MANAGER_STATE_NONE) {
+		g_printerr ("FAIL %s: undo offered for a job that did nothing\n", case_name);
+		failures++;
+		nemo_file_undo_manager_set_action (NULL);
+	}
+	check (holds (to, "a.txt", "old a"));
+	check (holds (from, "a.txt", "new"));
+}
+
+/* Every kind of record a job hands in, with nothing in it, is turned away. */
+static void
+check_empty_records (void)
+{
+	static const NemoFileUndoOp ops[] = {
+		NEMO_FILE_UNDO_OP_MOVE,
+		NEMO_FILE_UNDO_OP_RESTORE_FROM_TRASH,
+		NEMO_FILE_UNDO_OP_COPY,
+		NEMO_FILE_UNDO_OP_DUPLICATE,
+		NEMO_FILE_UNDO_OP_CREATE_LINK,
+	};
+	static const NemoFileUndoOp creates[] = {
+		NEMO_FILE_UNDO_OP_CREATE_EMPTY_FILE,
+		NEMO_FILE_UNDO_OP_CREATE_FILE_FROM_TEMPLATE,
+		NEMO_FILE_UNDO_OP_CREATE_FOLDER,
+	};
+	g_autoptr (GFile) here = g_file_new_for_path (g_get_tmp_dir ());
+	g_autoptr (GFile) origin = g_file_get_child (here, "a.txt");
+	g_autoptr (GFile) target = g_file_get_child (here, "b.txt");
+	GPtrArray *empty = g_ptr_array_new_with_free_func (g_object_unref);
+	NemoFileUndoInfo *full;
+
+	case_name = "empty undo records";
+	for (guint i = 0; i < G_N_ELEMENTS (ops); i++) {
+		g_ptr_array_add (empty, nemo_file_undo_info_ext_new (ops[i], 1, here, here));
+	}
+	for (guint i = 0; i < G_N_ELEMENTS (creates); i++) {
+		g_ptr_array_add (empty, nemo_file_undo_info_create_new (creates[i]));
+	}
+	g_ptr_array_add (empty, nemo_file_undo_info_trash_new (1));
+
+	full = nemo_file_undo_info_ext_new (NEMO_FILE_UNDO_OP_COPY, 1, here, here);
+	nemo_file_undo_info_ext_add_origin_target_pair (NEMO_FILE_UNDO_INFO_EXT (full), origin, target);
+	check (!nemo_file_undo_info_is_empty (full));
+
+	for (guint i = 0; i < empty->len; i++) {
+		NemoFileUndoInfo *info = g_ptr_array_index (empty, i);
+
+		nemo_file_undo_manager_set_action (full);
+		check (nemo_file_undo_info_is_empty (info));
+		nemo_file_undo_manager_set_action (info);
+		if (nemo_file_undo_manager_get_action () != full) {
+			g_printerr ("FAIL %s: record %u replaced the last undo\n", case_name, i);
+			failures++;
+		}
+	}
+	nemo_file_undo_manager_set_action (NULL);
+	g_object_unref (full);
+	g_ptr_array_free (empty, TRUE);
+}
+
 static void
 run_all (Run *run)
 {
@@ -570,6 +730,9 @@ run_all (Run *run)
 		case_keep_both (run);
 		case_rename_then_merge (run);
 		case_link_renamed (run);
+		case_rename_dot_names (run);
+		case_rename_onto_source_folder (run);
+		case_skip_leaves_no_undo (run);
 	}
 }
 
@@ -651,6 +814,10 @@ main (int argc, char *argv[])
 
 	run.window = test_window_new ("move conflict test", 5);
 	gtk_widget_show (run.window);
+
+	if (!guard_mode) {
+		check_empty_records ();
+	}
 
 	if (guard_mode) {
 		run.is_move = TRUE;

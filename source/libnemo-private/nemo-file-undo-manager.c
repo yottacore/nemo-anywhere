@@ -236,6 +236,11 @@ nemo_file_undo_manager_set_action (NemoFileUndoInfo *info)
 
 	DEBUG ("Setting undo information %p", info);
 
+	/* A job whose files were all skipped still hands its record in, since Skip doesn't clear it as Cancel does. Its undo started a job over an empty list, which crashed. The last real action stays. */
+	if (info != NULL && nemo_file_undo_info_is_empty (info)) {
+		return;
+	}
+
 	file_undo_manager_clear (self);
 
 	if (info != NULL) {

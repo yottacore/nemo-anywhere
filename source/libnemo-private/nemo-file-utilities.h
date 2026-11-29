@@ -244,6 +244,8 @@ gboolean nemo_path_input_is_allowed (const gchar *text);
 const gchar *nemo_file_name_find_bad_char (const gchar *name);
 gchar       *nemo_file_name_bad_char_message (const gchar *name);
 gboolean     nemo_file_name_check_chars (const gchar *name, GError **error);
+/* The same for a name typed for one file in a known folder, as in a conflict dialog, where "." and ".." would name the folder or its parent instead. */
+gchar       *nemo_file_name_typed_message (const gchar *name);
 /* How long the Windows device name at the start of name is, 0 for none. The
    same on every platform. */
 gsize        nemo_file_name_windows_device (const gchar *name);
@@ -257,8 +259,7 @@ gchar       *nemo_file_name_make_valid (const gchar *name);
    Windows refuses becomes "_" and trailing spaces go. TRUE if it changed. */
 gboolean     nemo_file_name_make_valid_for_fs (char *filename, const char *dest_fs_type);
 
-/* A line to put under a name entry, saying why the name won't do. Hidden while
-   it will. update returns whether the name is good. */
+/* A line to put under a name entry, saying why the name won't do, from nemo_file_name_typed_message. Hidden while it will. update returns whether the name is good. */
 GtkWidget *nemo_name_hint_new (void);
 gboolean   nemo_name_hint_update (GtkWidget *hint, const gchar *name);
 

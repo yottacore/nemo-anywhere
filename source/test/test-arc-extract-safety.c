@@ -32,6 +32,7 @@ typedef struct {
 	ArcConflictResponse  response;
 	gboolean             apply_to_all;
 	gboolean             cancel;	/* cancel the job as the answer goes back */
+	const char          *new_name;	/* for Rename, which then answers only once */
 } Answer;
 
 static const Answer *answers;
@@ -39,6 +40,7 @@ static GCancellable *job_cancellable;
 static const char *password_given;
 static guint conflicts_asked;
 static guint errors_shown;
+static guint renames_used;	/* a bit per script row */
 
 static gboolean
 host_remove_tree (gpointer      data,
@@ -85,6 +87,9 @@ host_conflict (gpointer           data,
 	conflicts_asked++;
 
 	for (a = answers; a != NULL && a->response != ARC_CONFLICT_CANCEL; a++) {
+		if (a->new_name != NULL && (renames_used & (1u << (a - answers))) != 0) {
+			continue;
+		}
 		if (a->name == NULL || strcmp (a->name, question->entry_name) == 0) {
 			break;
 		}
@@ -98,6 +103,10 @@ host_conflict (gpointer           data,
 
 	answer->response = a->response;
 	answer->apply_to_all = a->apply_to_all;
+	if (a->new_name != NULL) {
+		renames_used |= 1u << (a - answers);
+		answer->new_name = g_strdup (a->new_name);
+	}
 	if (a->cancel) {
 		g_cancellable_cancel (job_cancellable);
 	}
@@ -157,6 +166,7 @@ run_extract (const char   *archive,
 	answers = script;
 	conflicts_asked = 0;
 	errors_shown = 0;
+	renames_used = 0;
 	job_cancellable = g_cancellable_new ();
 
 	job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
@@ -212,6 +222,8 @@ holds (const char *rel,
 	return same;
 }
 
+#ifndef G_OS_WIN32
+/* Only the link cases use it. */
 static gboolean
 is_real_dir (const char *rel)
 {
@@ -220,6 +232,15 @@ is_real_dir (const char *rel)
 
 	g_free (path);
 	return dir;
+}
+#endif
+
+/* g_ptr_array_sort hands over pointers to the elements. */
+static int
+compare_names (gconstpointer a,
+	       gconstpointer b)
+{
+	return g_strcmp0 (*(const char * const *) a, *(const char * const *) b);
 }
 
 /* What a folder has in it, sorted, joined by spaces. */
@@ -238,7 +259,7 @@ listing (const char *rel)
 	if (dir != NULL) {
 		g_dir_close (dir);
 	}
-	g_ptr_array_sort (names, (GCompareFunc) g_strcmp0);
+	g_ptr_array_sort (names, compare_names);
 	g_ptr_array_add (names, NULL);
 	joined = g_strjoinv (" ", (char **) names->pdata);
 
@@ -414,8 +435,8 @@ static void
 check_link_over_made_folder (void)
 {
 	static const Answer replace_all[] = {
-		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	char *outside = at ("outside1");
 	char *tar = at ("link-over-folder.tar");
@@ -454,8 +475,8 @@ static void
 check_link_over_folder_other_case (void)
 {
 	static const Answer replace_all[] = {
-		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	char *outside = at ("outside3");
 	char *tar = at ("link-other-case.tar");
@@ -489,9 +510,9 @@ static void
 check_hard_link_through_replaced_folder (void)
 {
 	static const Answer script[] = {
-		{ "f", ARC_CONFLICT_AUTO_RENAME, FALSE, FALSE },
-		{ "a", ARC_CONFLICT_REPLACE, FALSE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "f", ARC_CONFLICT_AUTO_RENAME, FALSE, FALSE, NULL },
+		{ "a", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	char *outside = at ("outside2");
 	char *tar = at ("hard-link-through.tar");
@@ -527,6 +548,41 @@ check_hard_link_through_replaced_folder (void)
 
 #endif
 
+/* Item 5, Code review 20261128: a typed "..", ".", or a name with a separator named the parent, the folder itself, or a folder under it, and Replace there removed it whole. Each is asked about again, then skipped. */
+static void
+check_rename_out_of_folder (void)
+{
+	static const Answer script[] = {
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, ".." },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "." },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "../y.txt" },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "sub/y.txt" },
+		{ "x.txt", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *tar = at ("rename-out.tar");
+	struct archive *a;
+
+	make_dir ("rename-out/dest/sub");
+	put ("rename-out/keep.txt", "keep");
+	put ("rename-out/dest/x.txt", "the old file");
+
+	a = tar_open (tar);
+	add_file (a, "x.txt", "from the archive");
+	archive_done (a);
+
+	run_extract (tar, at ("rename-out/dest"), script);
+
+	check (conflicts_asked == 5);
+	check (holds ("rename-out/keep.txt", "keep"));
+	check (holds ("rename-out/dest/x.txt", "the old file"));
+	check (lists ("rename-out", "dest keep.txt"));
+	check (lists ("rename-out/dest", "sub x.txt"));
+	check (lists ("rename-out/dest/sub", ""));
+
+	g_free (tar);
+}
+
 /* Item 23, Code review 20261128: an entry that fails after Replace was
    answered leaves the old file as it was, and one that fails with nothing in
    the way leaves nothing under its name. Neither leaves a part file. */
@@ -534,12 +590,12 @@ static void
 check_failed_replace_keeps_old (void)
 {
 	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	static const Answer replace_then_cancel[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, TRUE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, TRUE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
 	const char *old = "the only copy of the old file";
@@ -629,8 +685,8 @@ static void
 check_damaged_7z (void)
 {
 	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
 	const char *old = "the only copy of the old file";
@@ -738,8 +794,8 @@ check_cancel_midway (const char *dest_rel,
 		     gboolean    with_old)
 {
 	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	const char *old = "the only copy of the old file";
 	char *tar = at ("midway.tar");
@@ -832,8 +888,8 @@ static void
 check_staged_replace (void)
 {
 	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE },
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
 	char *seven = find_seven_zip ();
 	char *src = at ("split-src");
@@ -909,6 +965,7 @@ main (int    argc,
 	check_link_over_folder_other_case ();
 	check_hard_link_through_replaced_folder ();
 #endif
+	check_rename_out_of_folder ();
 	check_failed_replace_keeps_old ();
 	check_damaged_7z ();
 	check_staged_replace ();

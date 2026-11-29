@@ -349,7 +349,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
 	- ID: 2026112815520005
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -363,7 +363,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the new name is resolved as a path, so `..` gives the parent. The name check refuses only bad characters, and the checks for copying a folder into itself are skipped after a rename.
 	- Origin: the rename path is inherited from upstream 6.6.4. The name hint is from 1f580d22 20261014. Not seen by an earlier round. Confirmed.
 	- Sweep: the extract conflict dialog uses the same name check, and its Replace removes the parent the same way. Read only.
-	- Test case: none yet.
+	- Needs external testing: ddzwv, ddymm and dfy75 natively on b29w. They pass under wine.
+	- Decisions:
+		- A name typed for one file in a folder refuses `.` and `..` with the usual "isn't valid" message: both conflict dialogs, where Rename grays out, a template's rename, and Compress's name box. A plain rename and a new folder's path keep the messages they had for them (2026101416533917, 2026101009150766).
+		- The copy and move job takes a typed name only when it names one file in the destination folder. Any other name that gets past the dialog asks the same question again. Extract does the same.
+		- A typed name for the folder the source is in gets "You can't copy a file over itself", the same as that target gets without a rename.
+	- Actual fix: the name hint refuses `.` and `..`. The job and the archive core check that a typed name is one file in the folder, and the job runs its check against the source's own folders again after a rename.
+	- Swept: the rename answer in a copy, a move, and a move's copy to another drive, which takes the picked target. The extract conflict's rename. Every user of the name hint: both conflict dialogs and the template rename. Compress's name box, which had the same check on its own. Keep both, duplicate, and link names are made from the source's name and were left alone. The one copy call that takes a custom name has no callers.
+	- Verified: 20261128. On the old code ddzwv's new cases fail: Rename to `..` isn't grayed and the next question is about the folder above, and a rename onto the source's own folder asks to replace it. ddymm's checks of `.` and `..` in both dialogs fail with Rename lit, and dfy75's rename case fails. All 3 pass after, with ddamm, ddwn7, ddwn8, ddwn9, de7aj, dbj6w, dbj6x, dd5dm, the format and lint gates, and gcc's and clang's analyzers on the changed files. Under wine ddymm and dfy75 pass, and ddzwv passes its one-drive cases.
+	- Branch: rc1a-2026112815520005
+	- Commit: e1e12f59
+	- Test case: ddzwv, Move conflict answers test: Rename to `..` and `.` grays out, and pressed anyway asks again with nothing touched, and a rename onto the source's own folder is refused, each as a move and a copy on 2 drives and on 1. ddymm, Bad name characters test: `.` and `..` in both conflict dialogs, and the typed-name check. dfy75, Extract safety test: a rename to `..`, `.`, `../y.txt` and `sub/y.txt` asks again and writes nothing.
 
 - Code review 20261128 item 6. Select All and Delete in search results grouped by folder deletes whole folders, files that didn't match included.
 	- ID: 2026112815520006
@@ -610,7 +620,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 19. Undo after a copy or move whose only file was skipped crashes the program.
 	- ID: 2026112815520019
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -623,7 +633,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the undo entry is kept when the job did nothing, and undo then starts a job with an empty file list, which the job queue reads without a check.
 	- Origin: inherited from upstream 6.6.4. 1e7a8caf 20261122 fixed only the first read of an empty list. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Closed reason: Done
+	- Decisions:
+		- The undo manager turns away a record with nothing in it, of any kind, and the last undo with something in it stays offered. That covers copy, move, duplicate, make link, restore from the trash, the 3 kinds of create, and trash.
+		- The job queue still reads a job's first file without a check. Guarding that read alone left the next read of an empty list, in the delete and copy jobs, to crash, and nothing hands the queue an empty list now.
+		- The undo text for a record with no first target name (2026112418311521) stays as it is, though a job no longer hands one in.
+	- Actual fix: a record with nothing to take back is never kept, in the undo manager itself rather than at each job.
+	- Swept: every place a record is handed in: the jobs' shared finish, and the rename, permissions, and owner changes, which always have their one file.
+	- Verified: 20261128. On the old code ddzwv's skip-then-undo case fails, with undo offered for a job that did nothing, as a move and a copy on 2 drives and on 1, and its empty record check fails for every kind. Both pass after, with dfsfq, de1ba, dd42s, dd42t, dd8e1, dd29z, dd2a1, dd2qg, ddwn7, dcrvs, dcvpy, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520005
+	- Commit: 64247401
+	- Test case: ddzwv, Move conflict answers test: Skip of a job's one file leaves undo as it was, as a move and a copy on 2 drives and on 1, and a record with nothing in it, of every kind, is turned away.
+	- Acceptance signoff: Self-closed: ddzwv fails before the fix and passes after.
+	- Closed: 20261128-205200
 
 - Code review 20261128 item 20. Leaving or reloading a big folder in the list view freezes the window, for about 90 s at 100,000 files.
 	- ID: 2026112815520020
