@@ -33,38 +33,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
-- A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
-	- ID: 2026112822435908
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261128-224359
-	- Opened by:
-	- Target OS: Windows
-	- Target version: rc.2
-	- Steps to reproduce: cicd/win/win-run.bash with a build set up as --buildtype=release -Db_lto=false -Dwerror=true, then ninja.
-	- Incorrect behavior: the build stops on -Wmaybe-uninitialized warnings in source/eel/eel-canvas.c, in code from before rc1a.
-	- Expected behavior: every build type the meson options allow builds with warnings as errors, or the lane that can't is named in building.md.
-	- Reproduced: yes, 20261128, in the Windows cross build container. The LTO lane build doesn't hit it.
-	- Test case: none yet.
-
-- A copy or move to a folder beside the home folder whose name starts the same way names it wrong in the progress text.
-	- ID: 2026112821595371
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261128-215953
-	- Opened by: work on 2026112815520011
-	- Related IDs: 2026112815520011
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.2
-	- Steps to reproduce: with home `/home/ann`, copy a file to `/home/annex/in`.
-	- Incorrect behavior: the progress text names the folder `~ex/in`.
-	- Expected behavior: `/home/annex/in`.
-	- Reproduced: no. Read only.
-	- Possible cause: `get_best_name` in nemo-file-operations.c shortens any path that starts with the home folder's text, not only one under it.
-	- Test case: none yet.
-
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -97,6 +65,35 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261127, dfw8x, dd24j and dd5df fail 6 checks with the external check and the graying taken out, and pass with them. dcy08, dfh5x, dbsx7 and dbnfq pass. Under wine dfw8x and dd24j pass, on the fixed disk branch only. The Windows cross build, gcc's and clang's analyzers on the changed files, and `--backlog-run-quick format lint` pass.
 	- Verified: 20261127, after the fix. dcz6w failed 3 of 3 in the gate's quick run before it, and passes 3 of 3 after. dd24j, dfw8x, dd5df and ddah8 pass. gcc's and clang's analyzers are clean on `nemo-thumbnails.c`, and `--backlog-run-quick format lint` passes.
 	- Verified: 20261127, dfw8x natively on b29w at dev `4e2c8fb6`. With `NEMO_TEST_EXTERNAL_DIR` on a folder on a SanDisk USB drive, D:, BusType USB and DriveType Removable (2), it passes, so that drive reads as external. With it on a folder on C:, BusType NVMe and DriveType Fixed (3), the one check that it reads as external fails and every other check passes, so the internal drive reads as not external. The bus check for a fixed USB disk didn't run, since this drive reports as removable.
+
+- Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
+	- ID: 2026112815520058
+	- Type: Bug
+	- Status: Waiting on UAT
+		- For the wording of the error dialog, and of the "This file is read-only." line under the grayed fields. The behavior is pinned by dfyb0.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: as a normal user, open Properties on a read-only .desktop file, change Comment, press Enter.
+	- Incorrect behavior: the field keeps the new text, and only a log line says the save failed. Leaving the field again doesn't retry.
+	- Expected behavior: say the change wasn't saved, or show the fields read-only.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Decisions:
+		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
+		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
+		- The same failed text is told once on leaving the field, since the dialog taking the focus is itself a leave. Enter tells again.
+	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
+	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
+	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
+	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
+	- Branch: rc1a-2026112815520009
+	- Commit: ea328d37
+	- Needs hand testing: the wording of the error dialog and of the read-only line.
+	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
 
 - Remember sorting rules per-folder.
 	- ID: 2026112811341220
@@ -156,6 +153,212 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix
 	- Commit: 7b27a3d3
 	- 20261125: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording settled here should cover both.
+
+- Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
+	- ID: 2026112815520001
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Needs external testing: dfy75 on the macOS box, where the file system folds case, so the check with the link under another case of the folder's name has the link take the folder's place. On Linux the link sits beside the folder.
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a tar with `decoy.txt` twice, a folder `a/`, a symlink `a` to a folder outside, and then `a/pwned.txt`. Extract it and answer the first conflict with Replace and "Apply this action to all files".
+	- Incorrect behavior: `pwned.txt` is written in the outside folder, and the job reports success.
+	- Expected behavior: README, "Nothing in an archive can be written outside the folder it's extracted into."
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the extract remembers each folder it made by name. A later Replace puts a link where that folder was, and the remembered folder is used for the next entry under it without a new check.
+	- Origin: 855a49c7 20260821 (extract menus), moved by f180fe41 20261013. New ground. Not seen by an earlier round. Confirmed.
+	- Sweep: the move of a staged tree from the 7z and rar backends, and the hard link source lookup, go through the same remembered folders.
+	- Decisions:
+		- A remembered folder is checked again only after a Replace removed something, since that's the only way one can stop being a real folder. An extract with no Replace costs nothing more.
+		- What took a remembered folder's place is asked about like anything else in the way, rather than failing the entry. With Replace for all it becomes a folder again, and the entry goes in it.
+		- A hard link's renamed source is found by the name it went in under, in its folder as it is now.
+	- Actual fix: after a Replace removes something, each remembered folder is checked before it's used again, its parents first. It has to be in the same parent, and a real folder rather than a link. One that isn't is asked about again.
+	- Swept: entry writes, links, hard links, the hard link source lookup, renamed or not, the folder Extract to folder makes, and the staged tree's move from 7z and rar all get their folder from the one lookup that checks. Item 74, a hard link to a link copying what the link points at, is left to its own item.
+	- Verified: 20261129, dfy75 fails before the fix, with 2 files written in the outside folder and an outside file copied in through hard links, and passes after. With the removal count's bump taken out it fails again on those checks. dbj6x, dbj6w, ddeqn, ddn29, ddx67, ddx6z, dbj83, dd42v, dbhae and ddymm pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1a-2026112815520001
+	- Commit: 9848a090
+	- Test case: dfy75, Extract safety test: a link over a folder the archive made, with entries 1 and 2 folders under it, the same link under another case of the folder's name, and hard links, plain and renamed, whose source folder became a link.
+
+- Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
+	- ID: 2026112815520002
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
+	- Needs external testing: dbj83 natively on b29w. A finished archive now goes onto an existing one by a rename over it, which Windows does its own way.
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: select `x.7z`, pick 7z, keep the suggested name `x.7z`, then Compress and Replace.
+	- Incorrect behavior: `x.7z` is deleted, not trashed. 7-Zip then can't find its source, the job fails, and nothing is left. rar does the same with `x.rar`.
+	- Expected behavior: the "Compress each" rule, "Swapping the suffix would put the new archive on top of the file being read." A failed job shouldn't leave less than it found.
+	- Reproduced: yes, 20261128, Linux, with 7-Zip 25.01 and RAR 7.20.
+	- Actual cause: both tools add to an existing archive, so the job deletes the destination before it starts. For a single archive the suggested name is the source itself.
+	- Origin: 6c2418f8 20260820 (compress). The single-archive twin of the each-name rule, closed 20260820. Not seen by an earlier round. Confirmed.
+	- Sweep: the same early delete hits any failure after it, and the failure cleanup removes an existing destination after early refusals that wrote nothing. The library formats commit their temp file over the old archive on a failed or canceled run.
+	- Decisions:
+		- Every writer, the library and both tools, writes under a hidden name beside the archive, and it's moved onto the name asked for only once the run passed. A failed, refused or stopped run removes only that hidden name and its volumes. An old archive under the name stays whole until then.
+		- An archive whose name is one of the files being compressed, or that would go inside a folder being compressed, is refused before anything is touched. Written anyway, it would hold the old copy of itself, and Delete originals would then check it against itself.
+		- One archive already in the format picked is offered under its whole name, so `x.7z` as 7z is `x.7z.7z`, as Compress each does. In another format the suffix is still swapped, so `x.7z` as zip is `x.zip`.
+		- A split that replaces a plain file under the name removes that file once the volumes are in, as the old early delete did, since Replace was said about it.
+	- Actual fix: `arc-compress.c` writes each archive to a hidden name in the same folder and renames it into place on success. The early delete and the failure cleanup of the destination are gone. The name check runs first for every unit. `arc_suggest_name` keeps the whole name when the suffix swap would give the file's own name.
+	- Swept: every place the compress core wrote, removed or checked the destination: the library writer's open, the tools' archive path, the check that a tool wrote something, the single-volume rename, and the failure cleanup. The suggested name and the Compress each name are the only 2 names the dialog offers. Extract's own replace of a file, `arc-extract.c`, is item 23's.
+	- Verified: 20261129, before the fix dbj83 fails on all 4 new cases and dbhae on the suggested names, and both pass after. The 4 cases are an old archive under the name kept through a stop of a zip and of a 7z split, and through a 7z line that's refused, and the one archive compressed over itself in zip, 7z and rar. A Replace in zip, 7z, a 7z split and rar still replaces and leaves nothing else. dbhae, dbj83, dd42v, ddeqt, ddav1, ddn29, dd5dm, dcwjb and ddeqn pass. gcc's and clang's analyzers find nothing in the changed files.
+	- Branch: rc1a-2026112815520002
+	- Commit: aa364ce8
+	- Test case: dbj83, Archive job test: check_over_itself, check_replaced, check_cancel and check_edited_line with an old archive under the name. dbhae, Archive options test, check_names: `x.7z` as 7z and `x.tar.gz` as tar.gz keep their whole names.
+
+- Code review 20261128 item 3. A split compress deletes an older set of volumes with the same name, without asking.
+	- ID: 2026112815520003
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
+	- Needs external testing: dbj83 natively on b29w, with 2026112815520002, whose fix this one shares.
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: keep `backup.7z.001` to `.003` from an earlier split, then compress anything to `backup.7z` with Split into volumes.
+	- Incorrect behavior: nothing asks, since `backup.7z` doesn't exist. 7-Zip fails, and the cleanup deletes `.001` to `.003`, which this job never wrote. A rar job refused before it starts deletes the older `.partN.rar` files the same way.
+	- Expected behavior: Replace is only asked about the typed name, so only what this job wrote should go.
+	- Reproduced: yes, 20261128, Linux, for 7-Zip and rar.
+	- Actual cause: the cleanup removes every file that matches a volume name, with no record of what was there before the run.
+	- Origin: 1e73d424 20260917 (archive tweaks). Not seen by an earlier round. Confirmed.
+	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. Not reproduced.
+	- Decisions:
+		- A split is refused before anything is written when a first volume of the name is already there, at any digit count, and the error names it. Replace is asked only about the typed name, and neither tool can update a set of volumes. Options for later: ask about the older set in the Compress dialog, and remove all of it once the new one is in.
+		- The cleanup after a failed run removes only the hidden name's volumes, from 2026112815520002, so it never reaches a volume it didn't write.
+		- Volumes are moved into place without overwriting. One that turns up under a final name during the run fails the job, and the volumes this run already moved are removed.
+	- Actual fix: the volume check in `destination_trouble` in `arc-compress.c`, and the cleanup and move of the hidden name's volumes from 2026112815520002.
+	- Swept: the stale `.002` of the Note can't be misread now. A new single volume is renamed to the plain name, and a new `.002` can't move over the old one. A stale volume past the new set's last, such as a `.004` with no `.001`, still reads as part of it, and isn't checked.
+	- Verified: 20261129, before the fix dbj83 fails for 7z, with `.001` to `.003` deleted, and for rar, whose job reported success beside the old parts. Both pass after, with the 3 old volumes as they were and the error naming the first.
+	- Branch: rc1a-2026112815520002
+	- Commit: aa364ce8
+	- Test case: dbj83, Archive job test, check_older_volumes, for 7z and rar.
+
+- Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
+	- ID: 2026112815520005
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101009150766
+	- Target version: rc.1
+	- Steps to reproduce: copy or move `x.txt` into folder D, which already has one. In the conflict dialog type `..` as the new name and press Rename. A second dialog asks to replace the parent folder, with Replace as the default. Press it.
+	- Incorrect behavior: D's parent is deleted with everything in it, D and its siblings included, and the file is written in its place. With `.` the second dialog comes up blank and D goes.
+	- Expected behavior: a typed name stays inside the destination folder. The nested New folder decision already refuses `.` and `..`, and the own-folder extract got the same fix on 20261126.
+	- Reproduced: yes, 20261128, Linux, for copy, move, and `.`.
+	- Actual cause: the new name is resolved as a path, so `..` gives the parent. The name check refuses only bad characters, and the checks for copying a folder into itself are skipped after a rename.
+	- Origin: the rename path is inherited from upstream 6.6.4. The name hint is from 1f580d22 20261014. Not seen by an earlier round. Confirmed.
+	- Sweep: the extract conflict dialog uses the same name check, and its Replace removes the parent the same way. Read only.
+	- Needs external testing: ddzwv, ddymm and dfy75 natively on b29w. They pass under wine.
+	- Decisions:
+		- A name typed for one file in a folder refuses `.` and `..` with the usual "isn't valid" message: both conflict dialogs, where Rename grays out, a template's rename, and Compress's name box. A plain rename and a new folder's path keep the messages they had for them (2026101416533917, 2026101009150766).
+		- The copy and move job takes a typed name only when it names one file in the destination folder. Any other name that gets past the dialog asks the same question again. Extract does the same.
+		- A typed name for the folder the source is in gets "You can't copy a file over itself", the same as that target gets without a rename.
+	- Actual fix: the name hint refuses `.` and `..`. The job and the archive core check that a typed name is one file in the folder, and the job runs its check against the source's own folders again after a rename.
+	- Swept: the rename answer in a copy, a move, and a move's copy to another drive, which takes the picked target. The extract conflict's rename. Every user of the name hint: both conflict dialogs and the template rename. Compress's name box, which had the same check on its own. Keep both, duplicate, and link names are made from the source's name and were left alone. The one copy call that takes a custom name has no callers.
+	- Verified: 20261128. On the old code ddzwv's new cases fail: Rename to `..` isn't grayed and the next question is about the folder above, and a rename onto the source's own folder asks to replace it. ddymm's checks of `.` and `..` in both dialogs fail with Rename lit, and dfy75's rename case fails. All 3 pass after, with ddamm, ddwn7, ddwn8, ddwn9, de7aj, dbj6w, dbj6x, dd5dm, the format and lint gates, and gcc's and clang's analyzers on the changed files. Under wine ddymm and dfy75 pass, and ddzwv passes its one-drive cases.
+	- Branch: rc1a-2026112815520005
+	- Commit: e1e12f59
+	- Test case: ddzwv, Move conflict answers test: Rename to `..` and `.` grays out, and pressed anyway asks again with nothing touched, and a rename onto the source's own folder is refused, each as a move and a copy on 2 drives and on 1. ddymm, Bad name characters test: `.` and `..` in both conflict dialogs, and the typed-name check. dfy75, Extract safety test: a rename to `..`, `.`, `../y.txt` and `sub/y.txt` asks again and writes nothing.
+
+- Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
+	- ID: 2026112815520012
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a folder, such as one from a zip or a USB stick, has `.payload`, a program with its exec bit, and `Invoice.pdf.lnk` pointing at it. Double-click "Invoice.pdf". A `Type=Link` .desktop file named `Invoice.pdf` with a PDF icon does the same.
+	- Incorrect behavior: the program runs at once.
+	- Expected behavior: the item for .lnk support on macOS and Linux says a .lnk is treated the way a symlink is. A symlink named `Invoice.pdf` to the same program opens as a PDF and runs nothing.
+	- Reproduced: yes, 20261128, Linux, for both.
+	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
+	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
+	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
+	- Needs hand testing: the question's wording and buttons.
+	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. See the Check entry.
+	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
+	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
+	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Branch: rc1a-2026112815520011
+	- Commit: aa4a5938
+	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
+
+- Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
+	- ID: 2026112815520013
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. dfyd2, ddqm2 and dc7jy pass under wine.
+	- Needs external testing: dfyd2 and ddqm2 in the native suite on b29w. Then on b29w with 2 accounts, as one plant an action with an exec condition and a thumbnailer for PNGs under Public Documents and under `C:\ProgramData`, as in the details file. As the other, right-click a file and browse PNGs, and neither runs.
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: as user A, put `x.nemo_action` with an exec condition under `C:\Users\Public\Documents\nemo-anywhere\actions\`. User B starts the program and right-clicks a file.
+	- Incorrect behavior: the condition runs as B. Thumbnailers under `thumbnailers\` there run while B browses, with no click.
+	- Expected behavior: data folders are the install's own and the user's own. design.md, data lookups "resolve wherever the folder was installed".
+	- Reproduced: 20261128, in part, under wine. Against the unfixed code, dfyd2 found `C:\ProgramData` and Public Documents at the front of the data list and `C:\ProgramData` as the whole config list. A planted file wasn't tried with 2 accounts.
+	- Possible cause: the released program never sets XDG_DATA_DIRS, so GLib's Windows default list puts `C:\ProgramData` and Public Documents first. Any user can make folders in both.
+	- Origin: f74f3467 20260905 (dedupe data dirs), plus the Windows port. Not seen by an earlier round. Plausible.
+	- Actual cause: as in Possible cause. GLib's default config list there is `C:\ProgramData` too, and GTK reads `gtk-3.0\settings.ini` from it, which can name a GTK module to load.
+	- Decisions:
+		- The data list is the exe's own share folder, then the rest of GLib's default list without those 2. The exe's goes first, as it did for the app's own scans.
+		- The config list is the install's own `etc\xdg`. It's the same class of hole, so it's in this fix.
+		- A list the user set is kept as it is. A program the user starts gets the lists as they were, and a helper gets the app's, as in 2026100916102200.
+	- Actual fix: on Windows, startup sets both lists for the app itself when they aren't set, before anything reads them. design.md says so under Security.
+	- Sweep: thumbnailers, search helpers, actions, and themes read the same list.
+	- Swept: every reader goes through `nemo_get_system_data_dirs`: actions, the action layout list in Settings, thumbnailers, search helpers, both theme scans, and the system folder check for launchers. GTK's icon and CSS themes and GSettings schemas read the list through GLib, after startup sets it. Nothing in the app reads the config list. GTK's settings.ini does. A grep for `g_get_system_data_dirs` and `g_get_system_config_dirs` finds no other caller.
+	- Test case: dfyd2 `test-nemo-data-dirs-win32`.
+	- Verified: under wine, dfyd2 fails on the unfixed code, with 6 failures, and passes after. ddqm2 and dc7jy pass. The quick format and lint run passes.
+	- Branch: rc1a-2026112815520013
+	- Commit: 61a5cfde
+
+- Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
+	- ID: 2026112815520023
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Needs external testing: dfy75 natively on b29w, for the move of a whole new file over the old one on Windows. Its cancel midway checks are POSIX only, since they feed the archive through a pipe.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: have `data.txt` in the folder. Extract a zip whose `data.txt` is damaged, answer Replace, and give a wrong password or cancel midway.
+	- Incorrect behavior: the old file is gone, and `data.txt` has damaged bytes, or nothing after a wrong password. A cancel leaves a half-written file under its real name, with no error.
+	- Expected behavior: nothing lost on a failure. The copy job keeps the old file until the new one is whole.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: Replace removes the old file first, and a failed or canceled entry's output is never removed.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
+	- Note: the 20260928 decision about a small copy's partial file covers the small copy only, where the old file isn't removed first.
+	- Sweep: the hard link copy and the staged move go through the same remove-first step.
+	- Decisions:
+		- A file over a file is written under a hidden name of its own beside the old one, `.nemo-extract-part-` and 8 hex digits, and moved over it once whole. A folder, a link, or anything over a folder still clears the place first.
+		- An entry that fails or is canceled with nothing in its way leaves nothing under its name. The 20260928 decision covers a small copy only, so this doesn't reverse it.
+		- A file system that can't make a file exclusively is written over in place, as before.
+	- Actual fix: Replace of a file by a file no longer removes the old one. The new data goes in beside it and is moved over it once whole. A failed or canceled entry's own file is removed, whether it was the part file or a new file under its real name.
+	- Swept: written data, a hard link's copy, and the staged move from 7z and rar. The staged move is a rename on the one file system, so the old file goes only as the new one arrives. Item 24, a 7z bad CRC read as a pass, is left to its own item.
+	- Verified: 20261129, dfy75 fails before the fix and passes after, for a bad CRC and a cut-off tar, each over an old file and with nothing there, a wrong password over an old file, and a cancel midway both ways. A Replace canceled as it's answered keeps the old file before and after. Replace through the staged move from a split 7z still replaces, with nothing left beside it.
+	- Branch: rc1a-2026112815520001
+	- Commit: 9848a090
+	- Test case: dfy75, Extract safety test: a damaged zip, a cut-off tar, a wrong zip password, and a cancel midway through an entry, each leaving the old file as it was and no part file, plus a Replace that works, directly and through the staged move.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -261,213 +464,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
-- Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
-	- ID: 2026112815520001
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
-	- Needs external testing: dfy75 on the macOS box, where the file system folds case, so the check with the link under another case of the folder's name has the link take the folder's place. On Linux the link sits beside the folder.
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: a tar with `decoy.txt` twice, a folder `a/`, a symlink `a` to a folder outside, and then `a/pwned.txt`. Extract it and answer the first conflict with Replace and "Apply this action to all files".
-	- Incorrect behavior: `pwned.txt` is written in the outside folder, and the job reports success.
-	- Expected behavior: README, "Nothing in an archive can be written outside the folder it's extracted into."
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the extract remembers each folder it made by name. A later Replace puts a link where that folder was, and the remembered folder is used for the next entry under it without a new check.
-	- Origin: 855a49c7 20260821 (extract menus), moved by f180fe41 20261013. New ground. Not seen by an earlier round. Confirmed.
-	- Sweep: the move of a staged tree from the 7z and rar backends, and the hard link source lookup, go through the same remembered folders.
-	- Decisions:
-		- A remembered folder is checked again only after a Replace removed something, since that's the only way one can stop being a real folder. An extract with no Replace costs nothing more.
-		- What took a remembered folder's place is asked about like anything else in the way, rather than failing the entry. With Replace for all it becomes a folder again, and the entry goes in it.
-		- A hard link's renamed source is found by the name it went in under, in its folder as it is now.
-	- Actual fix: after a Replace removes something, each remembered folder is checked before it's used again, its parents first. It has to be in the same parent, and a real folder rather than a link. One that isn't is asked about again.
-	- Swept: entry writes, links, hard links, the hard link source lookup, renamed or not, the folder Extract to folder makes, and the staged tree's move from 7z and rar all get their folder from the one lookup that checks. Item 74, a hard link to a link copying what the link points at, is left to its own item.
-	- Verified: 20261129, dfy75 fails before the fix, with 2 files written in the outside folder and an outside file copied in through hard links, and passes after. With the removal count's bump taken out it fails again on those checks. dbj6x, dbj6w, ddeqn, ddn29, ddx67, ddx6z, dbj83, dd42v, dbhae and ddymm pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Branch: rc1a-2026112815520001
-	- Commit: 9848a090
-	- Test case: dfy75, Extract safety test: a link over a folder the archive made, with entries 1 and 2 folders under it, the same link under another case of the folder's name, and hard links, plain and renamed, whose source folder became a link.
-
-- Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
-	- ID: 2026112815520002
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
-	- Needs external testing: dbj83 natively on b29w. A finished archive now goes onto an existing one by a rename over it, which Windows does its own way.
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: select `x.7z`, pick 7z, keep the suggested name `x.7z`, then Compress and Replace.
-	- Incorrect behavior: `x.7z` is deleted, not trashed. 7-Zip then can't find its source, the job fails, and nothing is left. rar does the same with `x.rar`.
-	- Expected behavior: the "Compress each" rule, "Swapping the suffix would put the new archive on top of the file being read." A failed job shouldn't leave less than it found.
-	- Reproduced: yes, 20261128, Linux, with 7-Zip 25.01 and RAR 7.20.
-	- Actual cause: both tools add to an existing archive, so the job deletes the destination before it starts. For a single archive the suggested name is the source itself.
-	- Origin: 6c2418f8 20260820 (compress). The single-archive twin of the each-name rule, closed 20260820. Not seen by an earlier round. Confirmed.
-	- Sweep: the same early delete hits any failure after it, and the failure cleanup removes an existing destination after early refusals that wrote nothing. The library formats commit their temp file over the old archive on a failed or canceled run.
-	- Decisions:
-		- Every writer, the library and both tools, writes under a hidden name beside the archive, and it's moved onto the name asked for only once the run passed. A failed, refused or stopped run removes only that hidden name and its volumes. An old archive under the name stays whole until then.
-		- An archive whose name is one of the files being compressed, or that would go inside a folder being compressed, is refused before anything is touched. Written anyway, it would hold the old copy of itself, and Delete originals would then check it against itself.
-		- One archive already in the format picked is offered under its whole name, so `x.7z` as 7z is `x.7z.7z`, as Compress each does. In another format the suffix is still swapped, so `x.7z` as zip is `x.zip`.
-		- A split that replaces a plain file under the name removes that file once the volumes are in, as the old early delete did, since Replace was said about it.
-	- Actual fix: `arc-compress.c` writes each archive to a hidden name in the same folder and renames it into place on success. The early delete and the failure cleanup of the destination are gone. The name check runs first for every unit. `arc_suggest_name` keeps the whole name when the suffix swap would give the file's own name.
-	- Swept: every place the compress core wrote, removed or checked the destination: the library writer's open, the tools' archive path, the check that a tool wrote something, the single-volume rename, and the failure cleanup. The suggested name and the Compress each name are the only 2 names the dialog offers. Extract's own replace of a file, `arc-extract.c`, is item 23's.
-	- Verified: 20261129, before the fix dbj83 fails on all 4 new cases and dbhae on the suggested names, and both pass after. The 4 cases are an old archive under the name kept through a stop of a zip and of a 7z split, and through a 7z line that's refused, and the one archive compressed over itself in zip, 7z and rar. A Replace in zip, 7z, a 7z split and rar still replaces and leaves nothing else. dbhae, dbj83, dd42v, ddeqt, ddav1, ddn29, dd5dm, dcwjb and ddeqn pass. gcc's and clang's analyzers find nothing in the changed files.
-	- Branch: rc1a-2026112815520002
-	- Commit: aa364ce8
-	- Test case: dbj83, Archive job test: check_over_itself, check_replaced, check_cancel and check_edited_line with an old archive under the name. dbhae, Archive options test, check_names: `x.7z` as 7z and `x.tar.gz` as tar.gz keep their whole names.
-
-- Code review 20261128 item 3. A split compress deletes an older set of volumes with the same name, without asking.
-	- ID: 2026112815520003
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
-	- Needs external testing: dbj83 natively on b29w, with 2026112815520002, whose fix this one shares.
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: keep `backup.7z.001` to `.003` from an earlier split, then compress anything to `backup.7z` with Split into volumes.
-	- Incorrect behavior: nothing asks, since `backup.7z` doesn't exist. 7-Zip fails, and the cleanup deletes `.001` to `.003`, which this job never wrote. A rar job refused before it starts deletes the older `.partN.rar` files the same way.
-	- Expected behavior: Replace is only asked about the typed name, so only what this job wrote should go.
-	- Reproduced: yes, 20261128, Linux, for 7-Zip and rar.
-	- Actual cause: the cleanup removes every file that matches a volume name, with no record of what was there before the run.
-	- Origin: 1e73d424 20260917 (archive tweaks). Not seen by an earlier round. Confirmed.
-	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. Not reproduced.
-	- Decisions:
-		- A split is refused before anything is written when a first volume of the name is already there, at any digit count, and the error names it. Replace is asked only about the typed name, and neither tool can update a set of volumes. Options for later: ask about the older set in the Compress dialog, and remove all of it once the new one is in.
-		- The cleanup after a failed run removes only the hidden name's volumes, from 2026112815520002, so it never reaches a volume it didn't write.
-		- Volumes are moved into place without overwriting. One that turns up under a final name during the run fails the job, and the volumes this run already moved are removed.
-	- Actual fix: the volume check in `destination_trouble` in `arc-compress.c`, and the cleanup and move of the hidden name's volumes from 2026112815520002.
-	- Swept: the stale `.002` of the Note can't be misread now. A new single volume is renamed to the plain name, and a new `.002` can't move over the old one. A stale volume past the new set's last, such as a `.004` with no `.001`, still reads as part of it, and isn't checked.
-	- Verified: 20261129, before the fix dbj83 fails for 7z, with `.001` to `.003` deleted, and for rar, whose job reported success beside the old parts. Both pass after, with the 3 old volumes as they were and the error naming the first.
-	- Branch: rc1a-2026112815520002
-	- Commit: aa364ce8
-	- Test case: dbj83, Archive job test, check_older_volumes, for 7z and rar.
-
-- Code review 20261128 item 4. "Compress each item separately" with 2 items of the same name keeps 1 archive and trashes both originals.
-	- ID: 2026112815520004
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: in search results, select `a/report.txt` and `b/report.txt`. Tick Compress each item separately and Delete originals after verification, then Compress.
-	- Incorrect behavior: both write `report.txt.zip` in one folder, and the second overwrites the first. Each check passed at its own time, so both originals go to the trash, and the archive has only b's file.
-	- Expected behavior: the compression design, "every file that should be in there has to be there".
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: destinations aren't made unique, and a later unit spoils an earlier unit's check.
-	- Origin: b8a78be9 20260821 (compress each), with the delete check from 20260917. Not seen by an earlier round. Confirmed.
-	- Sweep: `Report.txt` and `report.txt` from one Linux folder, written to a drive that ignores case.
-	- Test case: dd42v, Archive option combinations: 2 `report.txt` from 2 folders and a `Report.txt` and `report.txt` pair, compressed separately to zip and 7z with the originals deleted, each come out in an archive of their own. dbj83, Archive job test: 2 archives of one name in one job, also in other case, are refused, with nothing written or trashed. dbhae, Archive options test: the names given.
-	- Closed reason: Done
-	- Decisions:
-		- The first item keeps its plain name. Each later one of the same name gets " (1)", " (2)" and on before the format's extension, as `report.txt (1).zip` or `photos (1).tar.gz`, the same numbering Keep both uses when extracting. A number never takes a name another item in the selection has of its own.
-		- Names that differ only in case count as the same on every drive, not only where the folder's drive ignores case. Telling the drives apart isn't reliable, and the names then don't change with the drive. So on a drive that keeps case, `Report.txt` then `report.txt` give `Report.txt.zip` and `report.txt (1).zip`.
-		- Names are made unique within the job only. A numbered name that's already in the folder is asked about with the rest, so running the same compress again asks to replace the same archives.
-	- Actual fix: the dialog and the job get the archive names from one call, which numbers a name already used in the job. The job also refuses 2 archives under one name, case aside, before it writes either, so a caller that doesn't number them can't lose an original either.
-	- Swept: a single archive has one name, and one 7z of both is refused by 7-Zip, as before. Extract has no delete of the originals. The source-over-archive check in the job still compares with case, so on a drive that ignores case, `a` and `A.ZIP` compressed separately into their own folder put `a.zip` over `A.ZIP` after the Replace question. Left alone, since the question names the file.
-	- Verified: 20261128. On the old job code dd42v's same-name check fails, with 2 archives for the 4 items and all 4 originals trashed, and dbj83's refusal check fails, with an archive written and the originals trashed. With the numbering's hold on other items' names turned off, dbhae fails. All 3 pass after, with dfy75, ddn29, dbj6x, dbj6w, ddx67, the format and lint gates, and gcc's and clang's analyzers on the changed files.
-	- Branch: rc1a-2026112815520004
-	- Commit: ce858882
-	- Acceptance signoff: Self-closed: each test fails before its part of the fix and passes after.
-	- Closed: 20261128-201800
-
-- Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
-	- ID: 2026112815520005
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026101009150766
-	- Target version: rc.1
-	- Steps to reproduce: copy or move `x.txt` into folder D, which already has one. In the conflict dialog type `..` as the new name and press Rename. A second dialog asks to replace the parent folder, with Replace as the default. Press it.
-	- Incorrect behavior: D's parent is deleted with everything in it, D and its siblings included, and the file is written in its place. With `.` the second dialog comes up blank and D goes.
-	- Expected behavior: a typed name stays inside the destination folder. The nested New folder decision already refuses `.` and `..`, and the own-folder extract got the same fix on 20261126.
-	- Reproduced: yes, 20261128, Linux, for copy, move, and `.`.
-	- Actual cause: the new name is resolved as a path, so `..` gives the parent. The name check refuses only bad characters, and the checks for copying a folder into itself are skipped after a rename.
-	- Origin: the rename path is inherited from upstream 6.6.4. The name hint is from 1f580d22 20261014. Not seen by an earlier round. Confirmed.
-	- Sweep: the extract conflict dialog uses the same name check, and its Replace removes the parent the same way. Read only.
-	- Needs external testing: ddzwv, ddymm and dfy75 natively on b29w. They pass under wine.
-	- Decisions:
-		- A name typed for one file in a folder refuses `.` and `..` with the usual "isn't valid" message: both conflict dialogs, where Rename grays out, a template's rename, and Compress's name box. A plain rename and a new folder's path keep the messages they had for them (2026101416533917, 2026101009150766).
-		- The copy and move job takes a typed name only when it names one file in the destination folder. Any other name that gets past the dialog asks the same question again. Extract does the same.
-		- A typed name for the folder the source is in gets "You can't copy a file over itself", the same as that target gets without a rename.
-	- Actual fix: the name hint refuses `.` and `..`. The job and the archive core check that a typed name is one file in the folder, and the job runs its check against the source's own folders again after a rename.
-	- Swept: the rename answer in a copy, a move, and a move's copy to another drive, which takes the picked target. The extract conflict's rename. Every user of the name hint: both conflict dialogs and the template rename. Compress's name box, which had the same check on its own. Keep both, duplicate, and link names are made from the source's name and were left alone. The one copy call that takes a custom name has no callers.
-	- Verified: 20261128. On the old code ddzwv's new cases fail: Rename to `..` isn't grayed and the next question is about the folder above, and a rename onto the source's own folder asks to replace it. ddymm's checks of `.` and `..` in both dialogs fail with Rename lit, and dfy75's rename case fails. All 3 pass after, with ddamm, ddwn7, ddwn8, ddwn9, de7aj, dbj6w, dbj6x, dd5dm, the format and lint gates, and gcc's and clang's analyzers on the changed files. Under wine ddymm and dfy75 pass, and ddzwv passes its one-drive cases.
-	- Branch: rc1a-2026112815520005
-	- Commit: e1e12f59
-	- Test case: ddzwv, Move conflict answers test: Rename to `..` and `.` grays out, and pressed anyway asks again with nothing touched, and a rename onto the source's own folder is refused, each as a move and a copy on 2 drives and on 1. ddymm, Bad name characters test: `.` and `..` in both conflict dialogs, and the typed-name check. dfy75, Extract safety test: a rename to `..`, `.`, `../y.txt` and `sub/y.txt` asks again and writes nothing.
-
-- Code review 20261128 item 6. Select All and Delete in search results grouped by folder deletes whole folders, files that didn't match included.
-	- ID: 2026112815520006
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: a folder with `sub1/x_match.txt`, `sub1/keep1.txt`, `sub2/y_match.txt` and `sub2/keep2.txt`. Turn on grouping by folder, search for "match", press Ctrl+A, then Shift+Delete and confirm.
-	- Incorrect behavior: `sub1` and `sub2` are deleted whole, with `keep1.txt` and `keep2.txt`. Plain Delete trashes the same. Copy, Cut and drag take the whole folders too.
-	- Expected behavior: design.md says grouping is a display mode, with a heading row per folder that has a match. Select All and Delete act on the matches, as they do in flat results.
-	- Reproduced: yes, 20261128, Linux. Flat results delete only the 2 matches.
-	- Actual cause: each heading row is the real folder, so the selection takes it like any result.
-	- Origin: a4a3bc51 20260903 (group search results by folder). Not seen by an earlier round. Confirmed.
-	- Sweep: Invert, Shift ranges, and bands go through the same selection. Read only.
-	- Decisions:
-		- A heading row can't be selected at all, rather than being left out of what commands take, so what shows selected is what a command acts on.
-		- A click on a heading clears the selection, as a click on empty space does. Double-click, middle click, a click under the single-click setting, and Enter with nothing selected still open its folder, as they did when it could be selected.
-	- Actual fix: the list view refuses a heading row in its selection, so every way of selecting skips it. Activating one opens its folder.
-	- Swept: Select All, Invert, Shift ranges, bands, Ctrl+click and the cursor all select through the one tree selection, which asks the list view before taking a row. The transfer list no longer drops the matches under a heading, since a heading is never selected. The icon and compact views don't group.
-	- Not covered by a test yet: double-click and middle click on a heading, the single-click setting, Shift ranges and bands.
-	- Verified: 20261128. On the old code dfyap fails 2 of its checks: Select All takes both headings, and Delete takes keep1.txt and keep2.txt. With the Enter change taken out, its Enter check fails. It passes after, with dc56n, dec8v, dec8w, de8bd, de8dm, dfh4e, the format and lint gates, and gcc's and clang's analyzers on the changed files.
-	- Branch: rc1a-2026112815520006
-	- Commit: a751275a
-	- Test case: dfyap, Grouped search selection test: Select All takes the 2 matches and no heading, Invert of everything selects nothing, Select All and Shift+Delete leave the files that didn't match, the cursor on a heading selects nothing, and Enter there opens its folder.
-	- Acceptance signoff: Self-closed: dfyap fails before the fix and passes after.
-	- Closed: 20261128-211230
-
-- Code review 20261128 item 7. Move to and Copy to act on whatever is selected when the chooser is answered, not on the files it was opened for.
-	- ID: 2026112815520007
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026112309242601
-	- Target version: rc.1
-	- Steps to reproduce: select `a.txt`, open Move to and Other location, then click `b.txt` in the window. Pick a folder in the chooser and press Open.
-	- Incorrect behavior: `b.txt` moves, and `a.txt` stays.
-	- Expected behavior: what Extract to already does: the files are taken when the chooser opens, since the chooser isn't modal.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the selection is read when the chooser is answered.
-	- Origin: inherited from upstream 6.6.4. 2026112309242601 fixed the freed view in the same handlers and left this. Not seen by an earlier round. Confirmed.
-	- Decisions:
-		- The files are what the command acts on when the chooser opens, the same pick a menu entry's move or copy takes.
-		- The answer still goes through the view, to select what it made and record the undo, and the chooser still closes with its tab, per 2026112309242601.
-	- Actual fix: Move to and Copy to take the files when the chooser opens and keep them on it, as Extract to does.
-	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Open with and Extract to already take their files when they open, and Select items matching and Connect to server don't take any. Only these 2 read the selection on the answer.
-	- Verified: 20261128. On the old code dfyaq fails both checks, with b.txt moved and d.txt copied. It passes after, with dftx0, the format and lint gates, and gcc's and clang's analyzers on the changed files.
-	- Branch: rc1a-2026112815520006
-	- Commit: be353bcf
-	- Test case: dfyaq, Move to and Copy to take their files on open test: each selects one file, opens the chooser, selects another, and answers. The first one is moved or copied, and the other stays.
-	- Acceptance signoff: Self-closed: dfyaq fails before the fix and passes after.
-	- Closed: 20261128-211230
-
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
@@ -486,146 +482,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
 	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
 	- Test case: none yet.
-
-- Code review 20261128 item 9. Editing one field of a .desktop launcher in Properties deletes the file's translations and comments.
-	- ID: 2026112815520009
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: a .desktop file with `Name[de]`, `Name[fr]`, `Comment[de]` and some comment lines. Change Comment in Properties and press Enter.
-	- Incorrect behavior: every comment line and every translation not for the current locale is gone. Under a German locale the new value is written as `GenericName[de_DE.UTF-8]`.
-	- Expected behavior: only the edited key changes. design.md, "Make it hard to lose a file by accident."
-	- Reproduced: yes, 20261128, Linux, under 2 locales.
-	- Actual cause: the file is loaded without keeping comments and translations, then written back whole.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Decisions:
-		- An edit goes under the key the field showed. When it showed `Comment[de]`, that line changes, rather than a new `Comment[de_DE]` going in beside it.
-		- With no translation shown, the new text goes under the first language without its encoding, such as `Comment[de_DE]`, rather than over the plain value every other language reads. Under C it is the plain key.
-		- The file is read again at each save, so a change another program made while Properties was open isn't written over.
-	- Actual fix: each save reads the file again with comments and every language kept, and changes only the edited key. The language rule is `nemo_user_text_edit_locale`. Renaming a link file had the same whole-file write and the same language bug, and uses the same fix.
-	- Swept: every key file written back in the tree. The Properties launcher box and `nemo_link_local_set_key` in nemo-link.c, which renames a link and sets its icon, are both fixed. nemo-bookmark-list.c writes only its own file. The other key file loads only read.
-	- Test case: dfyb0 `test-nemo-ditem-edit`. It failed 14 checks on the old code, and passes after.
-	- Branch: rc1a-2026112815520009
-	- Commit: ea328d37
-	- Acceptance signoff: Self-closed: dfyb0 failed before the fix and passes after.
-	- Closed: 20261128-212832
-
-- Code review 20261128 item 10. Renaming a folder in the tree can rename a different folder when a new folder shows up above it while the name is open.
-	- ID: 2026112815520010
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026102018234903
-	- Target version: rc.1
-	- Steps to reproduce: show the tree on a folder with `beta`, `delta` and `photos`. Press F2 on `photos`. While the name is open, another program makes `archive` in the same folder. Type `holiday` and press Enter.
-	- Incorrect behavior: `delta` is renamed to `holiday`, and `photos` stays.
-	- Expected behavior: 2026102018234903, "F2 in the tree renames its selected folder in place."
-	- Reproduced: yes, 20261128, Linux, in the program, by df066's new checks. With beta's name open, a folder made above it moved the row down, and Enter renamed a folder above it instead.
-	- Actual cause: the folder is found from the row's place when editing started. A row added above it keeps the edit open but shifts the place.
-	- Origin: 8e95ab02 20261119 (tree rename). New ground. Confirmed.
-	- Actual fix: the tree keeps the folder it started editing, and Enter renames that one. The row's place is no longer looked up when the edit ends.
-	- Swept: the tree's rename is the only edit there that looks up its row at the end. The list view holds its updates while a name is open, so no row comes in above it. Places rebuilds its whole list on a change, which ends the edit, and reads the bookmark from the row. Those 2 were read only, not tested.
-	- Branch: rc1a-2026112815520010
-	- Commit: c13903fa
-	- Test case: df066, Tree keys and selection test: a folder made above the row while its name is open leaves the name open, Enter renames that folder, and the folders above it keep their names.
-		- 20261128: df066's result count went from 25 to 27.
-	- Verified: 20261128, df066 fails on the old code, with 6 checks failing, and passes with the fix. df06r, dd8dp and de8bd pass. The format and lint gate passes, and neither analyzer reports anything on the 3 changed files.
-	- Acceptance signoff: Self-closed: df066.
-	- Closed: 20261128-221736
-
-- Code review 20261128 item 11. A downloaded .desktop launcher that isn't executable runs on double-click without the "untrusted launcher" question when XDG_DATA_DIRS has an empty entry.
-	- ID: 2026112815520011
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: start with `XDG_DATA_DIRS=/usr/local/share:/usr/share:`, with its trailing colon. Save a mode 644 `Report.pdf.desktop` with `Type=Application` in Downloads, then double-click it.
-	- Incorrect behavior: it counts as trusted and runs its Exec line.
-	- Expected behavior: design.md "Security": what comes from outside the account is treated as hostile. An untrusted launcher asks first.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the system folder test is a plain prefix match on each data folder, and an empty entry matches every path. A data folder `/x/share` also matches `/x/share-extracted`.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Sweep: the "Mark as trusted" offer and the directory loader use the same test.
-	- Test case: dfybm, Launcher trust by folder test. It sets `XDG_DATA_DIRS` with a trailing separator and a data folder with a trailing slash, then checks the path test on launchers inside, outside and beside each data folder and `~/.gnome2`, and the trust the folder loader gives a mode 644 launcher in Downloads, in `share-extracted`, and in a data folder.
-	- Decisions: an empty or relative data folder entry names no place, as the XDG base directory spec says. A data folder counts as in itself. The test is by whole path components, so a sibling that only starts the same way is outside.
-	- Actual fix: the system folder test compares whole path components, and skips empty and relative entries. The same test covers `~/.gnome2`, which had the same prefix match.
-	- Swept: `nemo_is_in_system_dir` is the one test, and both callers go through it: the folder loader's launcher trust (`is_link_trusted`) and the copy to the desktop that marks a launcher trusted (`is_trusted_desktop_file`). `prepend_env_dir` still keeps an empty entry in the list it sets, which is left, since the test ignores it now. Other bare prefix tests on paths: the search skip list is item 47, and the `~` shown for the home folder in job messages is filed as its own Low bug. `path_under` in the .lnk code and `nemo_uri_is_at_or_under` already compare whole names.
-	- Verified: dfybm fails on the old test, 8 checks including the trailing separator and `share-extracted` cases, and passes with the fix, on Linux.
-	- Branch: rc1a-2026112815520011
-	- Acceptance signoff: Self-closed: reproduced by dfybm, which fails before the fix and passes after, and Swept answers Sweep.
-	- Closed: 20261128-215935
-	- Commit: 26c4badc
-
-- Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
-	- ID: 2026112815520012
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: a folder, such as one from a zip or a USB stick, has `.payload`, a program with its exec bit, and `Invoice.pdf.lnk` pointing at it. Double-click "Invoice.pdf". A `Type=Link` .desktop file named `Invoice.pdf` with a PDF icon does the same.
-	- Incorrect behavior: the program runs at once.
-	- Expected behavior: the item for .lnk support on macOS and Linux says a .lnk is treated the way a symlink is. A symlink named `Invoice.pdf` to the same program opens as a PDF and runs nothing.
-	- Reproduced: yes, 20261128, Linux, for both.
-	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
-	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
-	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
-	- Needs hand testing: the question's wording and buttons.
-	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. See the Check entry.
-	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
-	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
-	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
-	- Branch: rc1a-2026112815520011
-	- Commit: aa4a5938
-	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
-
-- Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
-	- ID: 2026112815520013
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: no. dfyd2, ddqm2 and dc7jy pass under wine.
-	- Needs external testing: dfyd2 and ddqm2 in the native suite on b29w. Then on b29w with 2 accounts, as one plant an action with an exec condition and a thumbnailer for PNGs under Public Documents and under `C:\ProgramData`, as in the details file. As the other, right-click a file and browse PNGs, and neither runs.
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: as user A, put `x.nemo_action` with an exec condition under `C:\Users\Public\Documents\nemo-anywhere\actions\`. User B starts the program and right-clicks a file.
-	- Incorrect behavior: the condition runs as B. Thumbnailers under `thumbnailers\` there run while B browses, with no click.
-	- Expected behavior: data folders are the install's own and the user's own. design.md, data lookups "resolve wherever the folder was installed".
-	- Reproduced: 20261128, in part, under wine. Against the unfixed code, dfyd2 found `C:\ProgramData` and Public Documents at the front of the data list and `C:\ProgramData` as the whole config list. A planted file wasn't tried with 2 accounts.
-	- Possible cause: the released program never sets XDG_DATA_DIRS, so GLib's Windows default list puts `C:\ProgramData` and Public Documents first. Any user can make folders in both.
-	- Origin: f74f3467 20260905 (dedupe data dirs), plus the Windows port. Not seen by an earlier round. Plausible.
-	- Actual cause: as in Possible cause. GLib's default config list there is `C:\ProgramData` too, and GTK reads `gtk-3.0\settings.ini` from it, which can name a GTK module to load.
-	- Decisions:
-		- The data list is the exe's own share folder, then the rest of GLib's default list without those 2. The exe's goes first, as it did for the app's own scans.
-		- The config list is the install's own `etc\xdg`. It's the same class of hole, so it's in this fix.
-		- A list the user set is kept as it is. A program the user starts gets the lists as they were, and a helper gets the app's, as in 2026100916102200.
-	- Actual fix: on Windows, startup sets both lists for the app itself when they aren't set, before anything reads them. design.md says so under Security.
-	- Sweep: thumbnailers, search helpers, actions, and themes read the same list.
-	- Swept: every reader goes through `nemo_get_system_data_dirs`: actions, the action layout list in Settings, thumbnailers, search helpers, both theme scans, and the system folder check for launchers. GTK's icon and CSS themes and GSettings schemas read the list through GLib, after startup sets it. Nothing in the app reads the config list. GTK's settings.ini does. A grep for `g_get_system_data_dirs` and `g_get_system_config_dirs` finds no other caller.
-	- Test case: dfyd2 `test-nemo-data-dirs-win32`.
-	- Verified: under wine, dfyd2 fails on the unfixed code, with 6 failures, and passes after. ddqm2 and dc7jy pass. The quick format and lint run passes.
-	- Branch: rc1a-2026112815520013
-	- Commit: 61a5cfde
 
 - Code review 20261128 item 14. A picture with the same size and time as another gets the other's thumbnail and checksum, the checksum is written onto it, and a zoom overwrites the other's thumbnail.
 	- ID: 2026112815520014
@@ -723,36 +579,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: the drop rule has needed workarounds before, in folder settings and the sort. A fix should check every caller at once.
 	- Test case: none yet.
 
-- Code review 20261128 item 19. Undo after a copy or move whose only file was skipped crashes the program.
-	- ID: 2026112815520019
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026112418311521
-	- Target version: rc.1
-	- Steps to reproduce: paste a file into a folder that has one of the same name, choose Skip, then Edit and Undo.
-	- Incorrect behavior: the program crashes. Move, duplicate, and make link do the same.
-	- Expected behavior: no crash, and no undo offered for a job that did nothing.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the undo entry is kept when the job did nothing, and undo then starts a job with an empty file list, which the job queue reads without a check.
-	- Origin: inherited from upstream 6.6.4. 1e7a8caf 20261122 fixed only the first read of an empty list. Not seen by an earlier round. Confirmed.
-	- Closed reason: Done
-	- Decisions:
-		- The undo manager turns away a record with nothing in it, of any kind, and the last undo with something in it stays offered. That covers copy, move, duplicate, make link, restore from the trash, the 3 kinds of create, and trash.
-		- The job queue still reads a job's first file without a check. Guarding that read alone left the next read of an empty list, in the delete and copy jobs, to crash, and nothing hands the queue an empty list now.
-		- The undo text for a record with no first target name (2026112418311521) stays as it is, though a job no longer hands one in.
-	- Actual fix: a record with nothing to take back is never kept, in the undo manager itself rather than at each job.
-	- Swept: every place a record is handed in: the jobs' shared finish, and the rename, permissions, and owner changes, which always have their one file.
-	- Verified: 20261128. On the old code ddzwv's skip-then-undo case fails, with undo offered for a job that did nothing, as a move and a copy on 2 drives and on 1, and its empty record check fails for every kind. Both pass after, with dfsfq, de1ba, dd42s, dd42t, dd8e1, dd29z, dd2a1, dd2qg, ddwn7, dcrvs, dcvpy, the format and lint gates, and gcc's and clang's analyzers on the changed files.
-	- Branch: rc1a-2026112815520005
-	- Commit: 64247401
-	- Test case: ddzwv, Move conflict answers test: Skip of a job's one file leaves undo as it was, as a move and a copy on 2 drives and on 1, and a record with nothing in it, of every kind, is turned away.
-	- Acceptance signoff: Self-closed: ddzwv fails before the fix and passes after.
-	- Closed: 20261128-205200
-
 - Code review 20261128 item 20. Leaving or reloading a big folder in the list view freezes the window, for about 90 s at 100,000 files.
 	- ID: 2026112815520020
 	- Type: Bug
@@ -842,61 +668,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, SHCL rough edges that already warn: CR-only and UTF-16 files, a format line with tabs, and a set's cost with many kept bad lines.
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
-
-- Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
-	- ID: 2026112815520023
-	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
-	- Needs external testing: dfy75 natively on b29w, for the move of a whole new file over the old one on Windows. Its cancel midway checks are POSIX only, since they feed the archive through a pipe.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: have `data.txt` in the folder. Extract a zip whose `data.txt` is damaged, answer Replace, and give a wrong password or cancel midway.
-	- Incorrect behavior: the old file is gone, and `data.txt` has damaged bytes, or nothing after a wrong password. A cancel leaves a half-written file under its real name, with no error.
-	- Expected behavior: nothing lost on a failure. The copy job keeps the old file until the new one is whole.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: Replace removes the old file first, and a failed or canceled entry's output is never removed.
-	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
-	- Note: the 20260928 decision about a small copy's partial file covers the small copy only, where the old file isn't removed first.
-	- Sweep: the hard link copy and the staged move go through the same remove-first step.
-	- Decisions:
-		- A file over a file is written under a hidden name of its own beside the old one, `.nemo-extract-part-` and 8 hex digits, and moved over it once whole. A folder, a link, or anything over a folder still clears the place first.
-		- An entry that fails or is canceled with nothing in its way leaves nothing under its name. The 20260928 decision covers a small copy only, so this doesn't reverse it.
-		- A file system that can't make a file exclusively is written over in place, as before.
-	- Actual fix: Replace of a file by a file no longer removes the old one. The new data goes in beside it and is moved over it once whole. A failed or canceled entry's own file is removed, whether it was the part file or a new file under its real name.
-	- Swept: written data, a hard link's copy, and the staged move from 7z and rar. The staged move is a rename on the one file system, so the old file goes only as the new one arrives. Item 24, a 7z bad CRC read as a pass, is left to its own item.
-	- Verified: 20261129, dfy75 fails before the fix and passes after, for a bad CRC and a cut-off tar, each over an old file and with nothing there, a wrong password over an old file, and a cancel midway both ways. A Replace canceled as it's answered keeps the old file before and after. Replace through the staged move from a split 7z still replaces, with nothing left beside it.
-	- Branch: rc1a-2026112815520001
-	- Commit: 9848a090
-	- Test case: dfy75, Extract safety test: a damaged zip, a cut-off tar, a wrong zip password, and a cancel midway through an entry, each leaving the old file as it was and no part file, plus a Replace that works, directly and through the staged move.
-
-- Code review 20261128 item 24. A damaged 7z extracts with no error, and the damaged file is kept as if whole.
-	- ID: 2026112815520024
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: change a data byte inside a 7z, then Extract.
-	- Incorrect behavior: success, no message, and the file has the damaged bytes. `7z t` says "CRC Failed".
-	- Expected behavior: a failed check is reported, as 7-Zip and bsdtar do.
-	- Reproduced: yes, 20261128, Linux, with libarchive 3.7.4. Zip is caught.
-	- Actual cause: libarchive reports a bad 7z CRC as a warning, and a warning is taken as success.
-	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
-	- Test case: dfy75, Extract safety test: a 7z with a damaged data byte fails with one error, leaves nothing under the name, and keeps an old file it was to replace. The same 7z undamaged still comes out.
-	- Closed reason: Done
-	- Actual fix: a warning from a file's data now fails the entry, as an error does. The entry's own file is removed, and an old file under its name stays, as for a damaged zip.
-	- Swept: every libarchive data read. Extracting had the only one that let a warning through. The Office text reader stops on any negative result, and the check before a delete reads names only. A header's warning, such as a name in another code page, is still read through, since it says nothing about the data.
-	- Verified: 20261128, dfy75 fails on the old check, with the damaged 7z extracted and no error, and passes after. dbj6x, dbj6w, ddx67 and the format and lint gates pass.
-	- Branch: rc1a-2026112815520004
-	- Commit: 290eacc6
-	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
-	- Closed: 20261128-201800
 
 - Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
 	- ID: 2026112815520025
@@ -1497,35 +1268,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed in part.
 	- Test case: none yet.
 
-- Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
-	- ID: 2026112815520058
-	- Type: Bug
-	- Status: Waiting on UAT
-		- For the wording of the error dialog, and of the "This file is read-only." line under the grayed fields. The behavior is pinned by dfyb0.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: as a normal user, open Properties on a read-only .desktop file, change Comment, press Enter.
-	- Incorrect behavior: the field keeps the new text, and only a log line says the save failed. Leaving the field again doesn't retry.
-	- Expected behavior: say the change wasn't saved, or show the fields read-only.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Decisions:
-		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
-		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
-		- The same failed text is told once on leaving the field, since the dialog taking the focus is itself a leave. Enter tells again.
-	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
-	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
-	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
-	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
-	- Branch: rc1a-2026112815520009
-	- Commit: ea328d37
-	- Needs hand testing: the wording of the error dialog and of the read-only line.
-	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
-
 - Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
 	- ID: 2026112815520059
 	- Type: Bug
@@ -1821,6 +1563,38 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- A collapse, or leaving a folder with a subfolder open, measures only when the closed rows set a widest value.
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
+	- Test case: none yet.
+
+- A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
+	- ID: 2026112822435908
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-224359
+	- Opened by:
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: cicd/win/win-run.bash with a build set up as --buildtype=release -Db_lto=false -Dwerror=true, then ninja.
+	- Incorrect behavior: the build stops on -Wmaybe-uninitialized warnings in source/eel/eel-canvas.c, in code from before rc1a.
+	- Expected behavior: every build type the meson options allow builds with warnings as errors, or the lane that can't is named in building.md.
+	- Reproduced: yes, 20261128, in the Windows cross build container. The LTO lane build doesn't hit it.
+	- Test case: none yet.
+
+- A copy or move to a folder beside the home folder whose name starts the same way names it wrong in the progress text.
+	- ID: 2026112821595371
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-215953
+	- Opened by: work on 2026112815520011
+	- Related IDs: 2026112815520011
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.2
+	- Steps to reproduce: with home `/home/ann`, copy a file to `/home/annex/in`.
+	- Incorrect behavior: the progress text names the folder `~ex/in`.
+	- Expected behavior: `/home/annex/in`.
+	- Reproduced: no. Read only.
+	- Possible cause: `get_best_name` in nemo-file-operations.c shortens any path that starts with the home folder's text, not only one under it.
 	- Test case: none yet.
 
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
@@ -3084,6 +2858,179 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddytk, Share folder with a local path lists test. A folder that isn't on this machine but has a path, whose listing refuses that call the way gvfs's does, lists all 3 entries with its link followed, and one file there is looked at once, following links. dbee2, Network win32 test, test_smb_addresses: smb addresses taken as typed, parsed, as a uri and as an argument go to the UNC path, the server's share list or the network, with spaces, escapes, a user, domain and port, an IPv6 address, and upper case where typed. ddzxz, Connect to Server address scheme test: ssh and sftp addresses in any case lose the scheme with SSH chosen, other schemes and plain names are kept, and every alias gvfs's mount files declare is checked where gvfs is installed.
 	- Acceptance signoff: Self-closed: ssh is now a full alias for sftp everywhere, Connect to Server included, and the error seen was there (ddzxz). ddytk pins the smb and sftp listings, and dbee2 the Windows smb addresses, checked natively on vm925w with Connect to Server too. Asking only for server and share on Windows is how Windows connects, as the session.
 	- Closed: 20261025-155000
+
+- Code review 20261128 item 4. "Compress each item separately" with 2 items of the same name keeps 1 archive and trashes both originals.
+	- ID: 2026112815520004
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in search results, select `a/report.txt` and `b/report.txt`. Tick Compress each item separately and Delete originals after verification, then Compress.
+	- Incorrect behavior: both write `report.txt.zip` in one folder, and the second overwrites the first. Each check passed at its own time, so both originals go to the trash, and the archive has only b's file.
+	- Expected behavior: the compression design, "every file that should be in there has to be there".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: destinations aren't made unique, and a later unit spoils an earlier unit's check.
+	- Origin: b8a78be9 20260821 (compress each), with the delete check from 20260917. Not seen by an earlier round. Confirmed.
+	- Sweep: `Report.txt` and `report.txt` from one Linux folder, written to a drive that ignores case.
+	- Test case: dd42v, Archive option combinations: 2 `report.txt` from 2 folders and a `Report.txt` and `report.txt` pair, compressed separately to zip and 7z with the originals deleted, each come out in an archive of their own. dbj83, Archive job test: 2 archives of one name in one job, also in other case, are refused, with nothing written or trashed. dbhae, Archive options test: the names given.
+	- Closed reason: Done
+	- Decisions:
+		- The first item keeps its plain name. Each later one of the same name gets " (1)", " (2)" and on before the format's extension, as `report.txt (1).zip` or `photos (1).tar.gz`, the same numbering Keep both uses when extracting. A number never takes a name another item in the selection has of its own.
+		- Names that differ only in case count as the same on every drive, not only where the folder's drive ignores case. Telling the drives apart isn't reliable, and the names then don't change with the drive. So on a drive that keeps case, `Report.txt` then `report.txt` give `Report.txt.zip` and `report.txt (1).zip`.
+		- Names are made unique within the job only. A numbered name that's already in the folder is asked about with the rest, so running the same compress again asks to replace the same archives.
+	- Actual fix: the dialog and the job get the archive names from one call, which numbers a name already used in the job. The job also refuses 2 archives under one name, case aside, before it writes either, so a caller that doesn't number them can't lose an original either.
+	- Swept: a single archive has one name, and one 7z of both is refused by 7-Zip, as before. Extract has no delete of the originals. The source-over-archive check in the job still compares with case, so on a drive that ignores case, `a` and `A.ZIP` compressed separately into their own folder put `a.zip` over `A.ZIP` after the Replace question. Left alone, since the question names the file.
+	- Verified: 20261128. On the old job code dd42v's same-name check fails, with 2 archives for the 4 items and all 4 originals trashed, and dbj83's refusal check fails, with an archive written and the originals trashed. With the numbering's hold on other items' names turned off, dbhae fails. All 3 pass after, with dfy75, ddn29, dbj6x, dbj6w, ddx67, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520004
+	- Commit: ce858882
+	- Acceptance signoff: Self-closed: each test fails before its part of the fix and passes after.
+	- Closed: 20261128-201800
+
+- Code review 20261128 item 6. Select All and Delete in search results grouped by folder deletes whole folders, files that didn't match included.
+	- ID: 2026112815520006
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a folder with `sub1/x_match.txt`, `sub1/keep1.txt`, `sub2/y_match.txt` and `sub2/keep2.txt`. Turn on grouping by folder, search for "match", press Ctrl+A, then Shift+Delete and confirm.
+	- Incorrect behavior: `sub1` and `sub2` are deleted whole, with `keep1.txt` and `keep2.txt`. Plain Delete trashes the same. Copy, Cut and drag take the whole folders too.
+	- Expected behavior: design.md says grouping is a display mode, with a heading row per folder that has a match. Select All and Delete act on the matches, as they do in flat results.
+	- Reproduced: yes, 20261128, Linux. Flat results delete only the 2 matches.
+	- Actual cause: each heading row is the real folder, so the selection takes it like any result.
+	- Origin: a4a3bc51 20260903 (group search results by folder). Not seen by an earlier round. Confirmed.
+	- Sweep: Invert, Shift ranges, and bands go through the same selection. Read only.
+	- Decisions:
+		- A heading row can't be selected at all, rather than being left out of what commands take, so what shows selected is what a command acts on.
+		- A click on a heading clears the selection, as a click on empty space does. Double-click, middle click, a click under the single-click setting, and Enter with nothing selected still open its folder, as they did when it could be selected.
+	- Actual fix: the list view refuses a heading row in its selection, so every way of selecting skips it. Activating one opens its folder.
+	- Swept: Select All, Invert, Shift ranges, bands, Ctrl+click and the cursor all select through the one tree selection, which asks the list view before taking a row. The transfer list no longer drops the matches under a heading, since a heading is never selected. The icon and compact views don't group.
+	- Not covered by a test yet: double-click and middle click on a heading, the single-click setting, Shift ranges and bands.
+	- Verified: 20261128. On the old code dfyap fails 2 of its checks: Select All takes both headings, and Delete takes keep1.txt and keep2.txt. With the Enter change taken out, its Enter check fails. It passes after, with dc56n, dec8v, dec8w, de8bd, de8dm, dfh4e, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520006
+	- Commit: a751275a
+	- Test case: dfyap, Grouped search selection test: Select All takes the 2 matches and no heading, Invert of everything selects nothing, Select All and Shift+Delete leave the files that didn't match, the cursor on a heading selects nothing, and Enter there opens its folder.
+	- Acceptance signoff: Self-closed: dfyap fails before the fix and passes after.
+	- Closed: 20261128-211230
+
+- Code review 20261128 item 7. Move to and Copy to act on whatever is selected when the chooser is answered, not on the files it was opened for.
+	- ID: 2026112815520007
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112309242601
+	- Target version: rc.1
+	- Steps to reproduce: select `a.txt`, open Move to and Other location, then click `b.txt` in the window. Pick a folder in the chooser and press Open.
+	- Incorrect behavior: `b.txt` moves, and `a.txt` stays.
+	- Expected behavior: what Extract to already does: the files are taken when the chooser opens, since the chooser isn't modal.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the selection is read when the chooser is answered.
+	- Origin: inherited from upstream 6.6.4. 2026112309242601 fixed the freed view in the same handlers and left this. Not seen by an earlier round. Confirmed.
+	- Decisions:
+		- The files are what the command acts on when the chooser opens, the same pick a menu entry's move or copy takes.
+		- The answer still goes through the view, to select what it made and record the undo, and the chooser still closes with its tab, per 2026112309242601.
+	- Actual fix: Move to and Copy to take the files when the chooser opens and keep them on it, as Extract to does.
+	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Open with and Extract to already take their files when they open, and Select items matching and Connect to server don't take any. Only these 2 read the selection on the answer.
+	- Verified: 20261128. On the old code dfyaq fails both checks, with b.txt moved and d.txt copied. It passes after, with dftx0, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520006
+	- Commit: be353bcf
+	- Test case: dfyaq, Move to and Copy to take their files on open test: each selects one file, opens the chooser, selects another, and answers. The first one is moved or copied, and the other stays.
+	- Acceptance signoff: Self-closed: dfyaq fails before the fix and passes after.
+	- Closed: 20261128-211230
+
+- Code review 20261128 item 10. Renaming a folder in the tree can rename a different folder when a new folder shows up above it while the name is open.
+	- ID: 2026112815520010
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026102018234903
+	- Target version: rc.1
+	- Steps to reproduce: show the tree on a folder with `beta`, `delta` and `photos`. Press F2 on `photos`. While the name is open, another program makes `archive` in the same folder. Type `holiday` and press Enter.
+	- Incorrect behavior: `delta` is renamed to `holiday`, and `photos` stays.
+	- Expected behavior: 2026102018234903, "F2 in the tree renames its selected folder in place."
+	- Reproduced: yes, 20261128, Linux, in the program, by df066's new checks. With beta's name open, a folder made above it moved the row down, and Enter renamed a folder above it instead.
+	- Actual cause: the folder is found from the row's place when editing started. A row added above it keeps the edit open but shifts the place.
+	- Origin: 8e95ab02 20261119 (tree rename). New ground. Confirmed.
+	- Actual fix: the tree keeps the folder it started editing, and Enter renames that one. The row's place is no longer looked up when the edit ends.
+	- Swept: the tree's rename is the only edit there that looks up its row at the end. The list view holds its updates while a name is open, so no row comes in above it. Places rebuilds its whole list on a change, which ends the edit, and reads the bookmark from the row. Those 2 were read only, not tested.
+	- Branch: rc1a-2026112815520010
+	- Commit: c13903fa
+	- Test case: df066, Tree keys and selection test: a folder made above the row while its name is open leaves the name open, Enter renames that folder, and the folders above it keep their names.
+		- 20261128: df066's result count went from 25 to 27.
+	- Verified: 20261128, df066 fails on the old code, with 6 checks failing, and passes with the fix. df06r, dd8dp and de8bd pass. The format and lint gate passes, and neither analyzer reports anything on the 3 changed files.
+	- Acceptance signoff: Self-closed: df066.
+	- Closed: 20261128-221736
+
+- Code review 20261128 item 11. A downloaded .desktop launcher that isn't executable runs on double-click without the "untrusted launcher" question when XDG_DATA_DIRS has an empty entry.
+	- ID: 2026112815520011
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: start with `XDG_DATA_DIRS=/usr/local/share:/usr/share:`, with its trailing colon. Save a mode 644 `Report.pdf.desktop` with `Type=Application` in Downloads, then double-click it.
+	- Incorrect behavior: it counts as trusted and runs its Exec line.
+	- Expected behavior: design.md "Security": what comes from outside the account is treated as hostile. An untrusted launcher asks first.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the system folder test is a plain prefix match on each data folder, and an empty entry matches every path. A data folder `/x/share` also matches `/x/share-extracted`.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: the "Mark as trusted" offer and the directory loader use the same test.
+	- Test case: dfybm, Launcher trust by folder test. It sets `XDG_DATA_DIRS` with a trailing separator and a data folder with a trailing slash, then checks the path test on launchers inside, outside and beside each data folder and `~/.gnome2`, and the trust the folder loader gives a mode 644 launcher in Downloads, in `share-extracted`, and in a data folder.
+	- Decisions: an empty or relative data folder entry names no place, as the XDG base directory spec says. A data folder counts as in itself. The test is by whole path components, so a sibling that only starts the same way is outside.
+	- Actual fix: the system folder test compares whole path components, and skips empty and relative entries. The same test covers `~/.gnome2`, which had the same prefix match.
+	- Swept: `nemo_is_in_system_dir` is the one test, and both callers go through it: the folder loader's launcher trust (`is_link_trusted`) and the copy to the desktop that marks a launcher trusted (`is_trusted_desktop_file`). `prepend_env_dir` still keeps an empty entry in the list it sets, which is left, since the test ignores it now. Other bare prefix tests on paths: the search skip list is item 47, and the `~` shown for the home folder in job messages is filed as its own Low bug. `path_under` in the .lnk code and `nemo_uri_is_at_or_under` already compare whole names.
+	- Verified: dfybm fails on the old test, 8 checks including the trailing separator and `share-extracted` cases, and passes with the fix, on Linux.
+	- Branch: rc1a-2026112815520011
+	- Acceptance signoff: Self-closed: reproduced by dfybm, which fails before the fix and passes after, and Swept answers Sweep.
+	- Closed: 20261128-215935
+	- Commit: 26c4badc
+
+- Code review 20261128 item 19. Undo after a copy or move whose only file was skipped crashes the program.
+	- ID: 2026112815520019
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112418311521
+	- Target version: rc.1
+	- Steps to reproduce: paste a file into a folder that has one of the same name, choose Skip, then Edit and Undo.
+	- Incorrect behavior: the program crashes. Move, duplicate, and make link do the same.
+	- Expected behavior: no crash, and no undo offered for a job that did nothing.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the undo entry is kept when the job did nothing, and undo then starts a job with an empty file list, which the job queue reads without a check.
+	- Origin: inherited from upstream 6.6.4. 1e7a8caf 20261122 fixed only the first read of an empty list. Not seen by an earlier round. Confirmed.
+	- Closed reason: Done
+	- Decisions:
+		- The undo manager turns away a record with nothing in it, of any kind, and the last undo with something in it stays offered. That covers copy, move, duplicate, make link, restore from the trash, the 3 kinds of create, and trash.
+		- The job queue still reads a job's first file without a check. Guarding that read alone left the next read of an empty list, in the delete and copy jobs, to crash, and nothing hands the queue an empty list now.
+		- The undo text for a record with no first target name (2026112418311521) stays as it is, though a job no longer hands one in.
+	- Actual fix: a record with nothing to take back is never kept, in the undo manager itself rather than at each job.
+	- Swept: every place a record is handed in: the jobs' shared finish, and the rename, permissions, and owner changes, which always have their one file.
+	- Verified: 20261128. On the old code ddzwv's skip-then-undo case fails, with undo offered for a job that did nothing, as a move and a copy on 2 drives and on 1, and its empty record check fails for every kind. Both pass after, with dfsfq, de1ba, dd42s, dd42t, dd8e1, dd29z, dd2a1, dd2qg, ddwn7, dcrvs, dcvpy, the format and lint gates, and gcc's and clang's analyzers on the changed files.
+	- Branch: rc1a-2026112815520005
+	- Commit: 64247401
+	- Test case: ddzwv, Move conflict answers test: Skip of a job's one file leaves undo as it was, as a move and a copy on 2 drives and on 1, and a record with nothing in it, of every kind, is turned away.
+	- Acceptance signoff: Self-closed: ddzwv fails before the fix and passes after.
+	- Closed: 20261128-205200
 
 - A copy of many small files is about 30 times slower with the small-copy checksum on, the default.
 	- ID: 2026112513133832
@@ -5921,6 +5868,31 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261022, round1022, the full Linux suite had 231 OK. The FreeBSD lane as `bsdtest` had 212 OK and 20 skipped, de8dm, de8ec, de8bd, ddy5f and dd5df among them.
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
+
+- Code review 20261128 item 24. A damaged 7z extracts with no error, and the damaged file is kept as if whole.
+	- ID: 2026112815520024
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: change a data byte inside a 7z, then Extract.
+	- Incorrect behavior: success, no message, and the file has the damaged bytes. `7z t` says "CRC Failed".
+	- Expected behavior: a failed check is reported, as 7-Zip and bsdtar do.
+	- Reproduced: yes, 20261128, Linux, with libarchive 3.7.4. Zip is caught.
+	- Actual cause: libarchive reports a bad 7z CRC as a warning, and a warning is taken as success.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
+	- Test case: dfy75, Extract safety test: a 7z with a damaged data byte fails with one error, leaves nothing under the name, and keeps an old file it was to replace. The same 7z undamaged still comes out.
+	- Closed reason: Done
+	- Actual fix: a warning from a file's data now fails the entry, as an error does. The entry's own file is removed, and an old file under its name stays, as for a damaged zip.
+	- Swept: every libarchive data read. Extracting had the only one that let a warning through. The Office text reader stops on any negative result, and the check before a delete reads names only. A header's warning, such as a name in another code page, is still read through, since it says nothing about the data.
+	- Verified: 20261128, dfy75 fails on the old check, with the damaged 7z extracted and no error, and passes after. dbj6x, dbj6w, ddx67 and the format and lint gates pass.
+	- Branch: rc1a-2026112815520004
+	- Commit: 290eacc6
+	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
+	- Closed: 20261128-201800
 
 - Any valid drag mode with Ctrl held (or Cmd on macOS) is not in "add to selection" mode. It should be.
 	- ID: 2026111707591589
@@ -16261,6 +16233,34 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, since it's a code review.
 	- Acceptance signoff: Self-closed: all 45 items under it are Done.
 	- Closed: 20261006-165500
+
+- Code review 20261128 item 9. Editing one field of a .desktop launcher in Properties deletes the file's translations and comments.
+	- ID: 2026112815520009
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a .desktop file with `Name[de]`, `Name[fr]`, `Comment[de]` and some comment lines. Change Comment in Properties and press Enter.
+	- Incorrect behavior: every comment line and every translation not for the current locale is gone. Under a German locale the new value is written as `GenericName[de_DE.UTF-8]`.
+	- Expected behavior: only the edited key changes. design.md, "Make it hard to lose a file by accident."
+	- Reproduced: yes, 20261128, Linux, under 2 locales.
+	- Actual cause: the file is loaded without keeping comments and translations, then written back whole.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Decisions:
+		- An edit goes under the key the field showed. When it showed `Comment[de]`, that line changes, rather than a new `Comment[de_DE]` going in beside it.
+		- With no translation shown, the new text goes under the first language without its encoding, such as `Comment[de_DE]`, rather than over the plain value every other language reads. Under C it is the plain key.
+		- The file is read again at each save, so a change another program made while Properties was open isn't written over.
+	- Actual fix: each save reads the file again with comments and every language kept, and changes only the edited key. The language rule is `nemo_user_text_edit_locale`. Renaming a link file had the same whole-file write and the same language bug, and uses the same fix.
+	- Swept: every key file written back in the tree. The Properties launcher box and `nemo_link_local_set_key` in nemo-link.c, which renames a link and sets its icon, are both fixed. nemo-bookmark-list.c writes only its own file. The other key file loads only read.
+	- Test case: dfyb0 `test-nemo-ditem-edit`. It failed 14 checks on the old code, and passes after.
+	- Branch: rc1a-2026112815520009
+	- Commit: ea328d37
+	- Acceptance signoff: Self-closed: dfyb0 failed before the fix and passes after.
+	- Closed: 20261128-212832
 
 - When a file-selection drag from the checkmark column crosses into other columns, don't turn it into a regular drag. Keep it a file-selection drag.
 	- ID: 2026112610132091
