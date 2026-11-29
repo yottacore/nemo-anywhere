@@ -2780,11 +2780,12 @@ test_enter_closes (void)
 		nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")), terminal);
 		settle ();
 		gtk_widget_grab_focus (terminal);
-		if (!send_key (dialog, GDK_KEY_KP_Enter, 0) && dialog != NULL) {
-			/* Windows' keymap gives keypad Enter no keycode of its own. */
-			g_print ("untried: keypad Enter, which has no keycode here\n");
-			send_key (dialog, GDK_KEY_Return, 0);
-		}
+#ifdef G_OS_WIN32
+		/* GDK's win32 keymap turns VK_RETURN into Return only, so a made-up KP_Enter matches no binding. */
+		send_key (dialog, GDK_KEY_Return, 0);
+#else
+		send_key (dialog, GDK_KEY_KP_Enter, 0);
+#endif
 		wait_for_close (&dialog);
 	}
 	check (dialog == NULL);
