@@ -125,6 +125,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: nov28-2026112811341220
 	- Commit: 20d22177
 	- Test case: dcraj, Folder settings test, the sort-only section. de55s, List and icon views share a sort test, its sort per folder run, Linux and FreeBSD only.
+	- Needs hand testing: the new box's wording and its place on the Views tab.
+	- Stand-in: none (20261128). Turns on how the box reads and where it sits. dcraj and de55s already check what it does.
 
 - Settings: the Keyboard tab lists the menu's key-only actions by their code names, such as PropertiesAccel, NewTabAccel, and ZoomInAccel.
 	- ID: 2026112415464216
@@ -592,6 +594,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
 	- Branch: rc1a-2026112815520011
 	- Commit: aa4a5938
+	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
 
 - Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
 	- ID: 2026112815520013
@@ -1520,6 +1523,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
 	- Branch: rc1a-2026112815520009
 	- Commit: ea328d37
+	- Needs hand testing: the wording of the error dialog and of the read-only line.
+	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
 
 - Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
 	- ID: 2026112815520059
