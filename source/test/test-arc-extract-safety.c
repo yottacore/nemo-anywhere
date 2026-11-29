@@ -409,9 +409,7 @@ truncate_by (const char *path,
 
 #ifndef G_OS_WIN32
 
-/* Item 1, Code review 20261128: a folder the archive made, then a link of the
-   same name in its place, then entries under the name. Each has to land in the
-   destination or not at all, never in the folder the link points at. */
+/* Item 1, Code review 20261128: a folder the archive made, then a link of the same name in its place, then entries under the name. Each one ends up in the destination or nowhere, never in the folder the link points at. */
 static void
 check_link_over_made_folder (void)
 {
