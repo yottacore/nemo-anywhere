@@ -33,6 +33,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
+	- ID: 2026112822435908
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-224359
+	- Opened by:
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: cicd/win/win-run.bash with a build set up as --buildtype=release -Db_lto=false -Dwerror=true, then ninja.
+	- Incorrect behavior: the build stops on -Wmaybe-uninitialized warnings in source/eel/eel-canvas.c, in code from before rc1a.
+	- Expected behavior: every build type the meson options allow builds with warnings as errors, or the lane that can't is named in building.md.
+	- Reproduced: yes, 20261128, in the Windows cross build container. The LTO lane build doesn't hit it.
+	- Test case: none yet.
+
 - A copy or move to a folder beside the home folder whose name starts the same way names it wrong in the progress text.
 	- ID: 2026112821595371
 	- Type: Bug
