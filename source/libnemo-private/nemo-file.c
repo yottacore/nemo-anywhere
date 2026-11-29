@@ -4680,7 +4680,9 @@ nemo_file_get_boolean_metadata (NemoFile *file,
 	} else if (g_ascii_strcasecmp (result_as_string, "false") == 0) {
 		result = FALSE;
 	} else {
+		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
 		g_error ("boolean metadata with value other than true or false");
+		EEL_ANALYZER_END
 		result = default_metadata;
 	}
 

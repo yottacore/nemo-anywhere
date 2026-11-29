@@ -371,7 +371,9 @@ test_scratch_config_home (const char *tmpl)
 	/* Most callers don't check, and going on would run the test against
 	   the real config. */
 	if (dir == NULL) {
+		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
 		g_error ("scratch: no config home: %s", error->message);
+		EEL_ANALYZER_END
 	}
 
 	test_scratch_point_config_at (dir);
