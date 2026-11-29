@@ -3070,6 +3070,15 @@ if is_windows
     timeout: 120
   )
 
+  test('dfyd2 Data dirs win32 test',
+    executable('test-nemo-data-dirs-win32',
+      [ 'test-nemo-data-dirs-win32.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_fence ],
+    ),
+    args: []
+  )
+
   test('ddqn8 New window start win32 test',
     executable('test-nemo-new-copy-win32',
       [ 'test-nemo-new-copy-win32.c', '../src/nemo-new-process.c' ],

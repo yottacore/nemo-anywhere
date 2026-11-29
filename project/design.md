@@ -648,6 +648,8 @@ What comes from outside that account is treated as hostile:
 
 - A launcher or a shortcut doesn't get to run a program unasked. A `.desktop` launcher that isn't executable asks first, unless it's in a system data folder, matched by whole folder names. A program that a `.lnk` or a `Type=Link` file leads to always asks first, since what was clicked shows the shortcut's own name and icon.
 
+- Another account on the same Windows PC doesn't get a say in what runs. GLib's default data and config folders there include `C:\ProgramData` and Public Documents, which any user can write to, so the program sets its own lists at startup. Actions, thumbnailers, search helpers, themes and GTK's settings are read from the install's own folders and the user's, or from a list the user set.
+
 - A share isn't trusted to respond quickly. The per-file questions that would wait on one are skipped for files on a share, so a host that has stopped responding doesn't hold up a listing.
 
 What it doesn't do:
@@ -908,7 +910,7 @@ Linux is a thin relocatable prefix of a couple of MB that uses the distro's own 
 
 - The arm64 tarball is built the same way, on an arm64 Linux box with docker, from the same image file, so it has the same floor and the same library versions. Nothing here cross-builds GTK. `cicd/linux/release-arm64.bash` sends the working tree to that box, runs the same release script there, and brings the tarball back. The release script names it `arm64`, the name the installers ask for, where the kernel says `aarch64`. On an emulated box a build takes about an hour and a half, so only `--long`, `--slow` or `--include-arm` brings it in. Its `.deb` and `.rpm` come with it, and only then.
 
-- It's relocatable because the program works out where it is and points `XDG_DATA_DIRS` and `PATH` at the folder it's in, at startup, before anything reads them. The extension API is inside the program, so there's no `lib/` folder to find. Everything looked up through the XDG data dirs, such as actions, search helpers, icons, and mime info, then resolves wherever the folder was installed. There used to be a shell wrapper in `bin/` that did that, with the real binary hidden in `libexec/`. That was 2 files where one would do, so it was removed.
+- It's relocatable because the program works out where it is and points `XDG_DATA_DIRS` and `PATH` at the folder it's in, at startup, before anything reads them. On Windows it sets `XDG_DATA_DIRS` too, to keep out the shared folders GLib adds there, as [Security](#security) says. The extension API is inside the program, so there's no `lib/` folder to find. Everything looked up through the XDG data dirs, such as actions, search helpers, icons, and mime info, then resolves wherever the folder was installed. There used to be a shell wrapper in `bin/` that did that, with the real binary hidden in `libexec/`. That was 2 files where one would do, so it was removed.
 	- Those folders are for the program itself. A program it starts for the user, such as an Open With choice, an action, a terminal, or a link, gets the lists as they were before it started. Its own helpers keep them, and a new window starts from the user's lists and adds the folders again. The install's own menu entry names the program bare, so opening something with it runs this copy by its full path.
 
 - The D-Bus activation file is written at startup rather than installed, into the user's own service directory. It has to name an absolute path, and a portable copy doesn't have one until it runs.

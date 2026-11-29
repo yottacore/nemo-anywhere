@@ -581,7 +581,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
 	- ID: 2026112815520013
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. dfyd2, ddqm2 and dc7jy pass under wine.
+	- Needs external testing: dfyd2 and ddqm2 in the native suite on b29w. Then on b29w with 2 accounts, as one plant an action with an exec condition and a thumbnailer for PNGs under Public Documents and under `C:\ProgramData`, as in the details file. As the other, right-click a file and browse PNGs, and neither runs.
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -591,11 +593,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: as user A, put `x.nemo_action` with an exec condition under `C:\Users\Public\Documents\nemo-anywhere\actions\`. User B starts the program and right-clicks a file.
 	- Incorrect behavior: the condition runs as B. Thumbnailers under `thumbnailers\` there run while B browses, with no click.
 	- Expected behavior: data folders are the install's own and the user's own. design.md, data lookups "resolve wherever the folder was installed".
-	- Reproduced: no. Read only. The folder list was shown under wine.
+	- Reproduced: 20261128, in part, under wine. Against the unfixed code, dfyd2 found `C:\ProgramData` and Public Documents at the front of the data list and `C:\ProgramData` as the whole config list. A planted file wasn't tried with 2 accounts.
 	- Possible cause: the released program never sets XDG_DATA_DIRS, so GLib's Windows default list puts `C:\ProgramData` and Public Documents first. Any user can make folders in both.
 	- Origin: f74f3467 20260905 (dedupe data dirs), plus the Windows port. Not seen by an earlier round. Plausible.
+	- Actual cause: as in Possible cause. GLib's default config list there is `C:\ProgramData` too, and GTK reads `gtk-3.0\settings.ini` from it, which can name a GTK module to load.
+	- Decisions:
+		- The data list is the exe's own share folder, then the rest of GLib's default list without those 2. The exe's goes first, as it did for the app's own scans.
+		- The config list is the install's own `etc\xdg`. It's the same class of hole, so it's in this fix.
+		- A list the user set is kept as it is. A program the user starts gets the lists as they were, and a helper gets the app's, as in 2026100916102200.
+	- Actual fix: on Windows, startup sets both lists for the app itself when they aren't set, before anything reads them. design.md says so under Security.
 	- Sweep: thumbnailers, search helpers, actions, and themes read the same list.
-	- Test case: none yet.
+	- Swept: every reader goes through `nemo_get_system_data_dirs`: actions, the action layout list in Settings, thumbnailers, search helpers, both theme scans, and the system folder check for launchers. GTK's icon and CSS themes and GSettings schemas read the list through GLib, after startup sets it. Nothing in the app reads the config list. GTK's settings.ini does. A grep for `g_get_system_data_dirs` and `g_get_system_config_dirs` finds no other caller.
+	- Test case: dfyd2 `test-nemo-data-dirs-win32`.
+	- Verified: under wine, dfyd2 fails on the unfixed code, with 6 failures, and passes after. ddqm2 and dc7jy pass. The quick format and lint run passes.
+	- Branch: rc1a-2026112815520013
+	- Commit: 61a5cfde
 
 - Code review 20261128 item 14. A picture with the same size and time as another gets the other's thumbnail and checksum, the checksum is written onto it, and a zoom overwrites the other's thumbnail.
 	- ID: 2026112815520014
