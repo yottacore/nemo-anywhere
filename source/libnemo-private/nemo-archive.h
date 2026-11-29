@@ -96,6 +96,8 @@ typedef ArcOptions NemoArchiveOptions;
 #define nemo_archive_apply_extension      arc_apply_extension
 #define nemo_archive_suggest_name         arc_suggest_name
 #define nemo_archive_each_name            arc_each_name
+#define nemo_archive_each_destinations    arc_each_destinations
+#define nemo_archive_name_fold            arc_name_fold
 #define nemo_archive_add_run_switches     arc_add_run_switches
 #define nemo_archive_only_skipped_links   arc_only_skipped_links
 #define nemo_archive_volume_name          arc_volume_name

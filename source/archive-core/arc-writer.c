@@ -742,6 +742,11 @@ arc_suggest_name (GList    *files,
 	}
 
 	result = arc_apply_extension (base, format);
+	/* "x.7z" as a 7z would be the file being read, as with arc_each_name. */
+	if (files->next == NULL && strcmp (result, base) == 0) {
+		g_free (result);
+		result = g_strconcat (base, formats[format].extension, NULL);
+	}
 	g_free (base);
 
 	return result;
@@ -766,4 +771,111 @@ arc_each_name (const char *item_name,
 	}
 
 	return g_strconcat (item_name, formats[format].extension, NULL);
+}
+
+/* Returns: (transfer full): free with g_free */
+char *
+arc_name_fold (const char *name)
+{
+	char *normal;
+	char *folded;
+
+	g_return_val_if_fail (name != NULL, NULL);
+
+	/* Not text, so there's no case to fold. */
+	if (!g_utf8_validate (name, -1, NULL)) {
+		return g_strdup (name);
+	}
+	normal = g_utf8_normalize (name, -1, G_NORMALIZE_DEFAULT);
+	folded = g_utf8_casefold (normal, -1);
+	g_free (normal);
+
+	return folded;
+}
+
+static void
+unref_unless_null (gpointer object)
+{
+	if (object != NULL) {
+		g_object_unref (object);
+	}
+}
+
+static GFile *
+child_named (GFile      *folder,
+	     const char *name)
+{
+	GFile *child = g_file_get_child_for_display_name (folder, name, NULL);
+
+	return child != NULL ? child : g_file_get_child (folder, name);
+}
+
+/* Case counts as the same on every drive: the folder may be on one that ignores it, and the names then don't change with the drive. Every item's own name is held back for it, so a number never takes a name a later item would have had. Returns: (transfer full): free with g_ptr_array_unref */
+GPtrArray *
+arc_each_destinations (GList     *sources,
+		       GFile     *folder,
+		       ArcFormat  format)
+{
+	GPtrArray *destinations;
+	GPtrArray *names;
+	GHashTable *own;
+	GHashTable *taken;
+	GList *l;
+	guint i;
+
+	g_return_val_if_fail (G_IS_FILE (folder), NULL);
+	g_return_val_if_fail (format_is_valid (format), NULL);
+
+	destinations = g_ptr_array_new_with_free_func (unref_unless_null);
+	names = g_ptr_array_new_with_free_func (g_free);
+	own = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	taken = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+
+	for (l = sources; l != NULL; l = l->next) {
+		char *basename = g_file_get_basename (G_FILE (l->data));
+		char *name = arc_each_name (basename, format);
+
+		if (name != NULL) {
+			g_hash_table_add (own, arc_name_fold (name));
+		}
+		g_ptr_array_add (names, name);
+		g_ptr_array_add (destinations, NULL);
+		g_free (basename);
+	}
+
+	for (l = sources, i = 0; l != NULL; l = l->next, i++) {
+		const char *name = g_ptr_array_index (names, i);
+		char *chosen;
+		char *key;
+		guint attempt;
+
+		if (name == NULL) {
+			continue;
+		}
+
+		chosen = g_strdup (name);
+		key = arc_name_fold (chosen);
+		for (attempt = 0; g_hash_table_contains (taken, key) ||
+				  (attempt > 0 && g_hash_table_contains (own, key)); ) {
+			char *basename = g_file_get_basename (G_FILE (l->data));
+			char *numbered = g_strdup_printf ("%s (%u)", basename, ++attempt);
+
+			g_free (chosen);
+			g_free (key);
+			chosen = arc_each_name (numbered, format);
+			key = arc_name_fold (chosen);
+			g_free (numbered);
+			g_free (basename);
+		}
+
+		g_hash_table_add (taken, key);
+		g_ptr_array_index (destinations, i) = child_named (folder, chosen);
+		g_free (chosen);
+	}
+
+	g_hash_table_unref (taken);
+	g_hash_table_unref (own);
+	g_ptr_array_unref (names);
+
+	return destinations;
 }

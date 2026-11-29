@@ -275,22 +275,6 @@ nemo_link_local_create (const char     *directory_uri,
 	return TRUE;
 }
 
-static const char *
-get_language (void)
-{
-	const char * const *langs_pointer;
-	int i;
-
-	langs_pointer = g_get_language_names ();
-	for (i = 0; langs_pointer[i] != NULL; i++) {
-		/* find first without encoding */
-		if (strchr (langs_pointer[i], '.') == NULL) {
-		return langs_pointer[i];
-		}
-	}
-	return NULL;
-} 
-
 static gboolean
 nemo_link_local_set_key (const char *uri,
 			     const char *key,
@@ -303,17 +287,16 @@ nemo_link_local_set_key (const char *uri,
 	
 	file = g_file_new_for_uri (uri);
 	key_file = g_key_file_new ();
-	if (!_g_key_file_load_from_gfile (key_file, file, G_KEY_FILE_KEEP_COMMENTS, NULL)) {
+	/* Written back whole, so every line the user had has to come along. */
+	if (!_g_key_file_load_from_gfile (key_file, file, G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS, NULL)) {
 		g_key_file_free (key_file);
 		g_object_unref (file);
 		return FALSE;
 	}
 	if (localize) {
-		nemo_user_text_set_locale_string (key_file,
-						  MAIN_GROUP,
-						  key,
-						  get_language (),
-						  value);
+		g_autofree char *locale = nemo_user_text_edit_locale (key_file, MAIN_GROUP, key);
+
+		nemo_user_text_set_locale_string (key_file, MAIN_GROUP, key, locale, value);
 	} else {
 		nemo_user_text_set_string (key_file, MAIN_GROUP, key, value);
 	}

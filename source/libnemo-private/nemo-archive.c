@@ -245,59 +245,40 @@ nemo_archive_create_each (GList                    *sources,
 			  NemoArchiveCallback       done_callback,
 			  gpointer                  done_callback_data)
 {
-	GList *chosen = NULL;		/* GFile *, borrowed */
-	GList *destinations = NULL;	/* GFile *, owned */
-	ArchiveJob *job;
-	GList *l, *d;
+	GPtrArray *destinations;
+	ArchiveJob *job = NULL;
+	GList *l;
+	guint i;
 
 	g_return_if_fail (sources != NULL);
 	g_return_if_fail (G_IS_FILE (destination_dir));
 	g_return_if_fail (options != NULL);
 
-	for (l = sources; l != NULL; l = l->next) {
-		GFile *source = G_FILE (l->data);
-		GFile *destination;
-		char *basename;
-		char *name;
+	/* The dialog asked about these same names before it called. */
+	destinations = nemo_archive_each_destinations (sources, destination_dir, options->format);
 
-		basename = g_file_get_basename (source);
-		name = nemo_archive_each_name (basename, options->format);
-		g_free (basename);
+	for (l = sources, i = 0; l != NULL; l = l->next, i++) {
+		GFile *destination = g_ptr_array_index (destinations, i);
+		GList one = { l->data, NULL, NULL };
 
 		/* Nothing worth naming an archive after - a root, say. */
-		if (name == NULL) {
+		if (destination == NULL) {
 			continue;
 		}
-
-		destination = g_file_get_child_for_display_name (destination_dir, name, NULL);
-		if (destination == NULL) {
-			destination = g_file_get_child (destination_dir, name);
+		if (job == NULL) {
+			job = archive_job_new (destination_dir, options, parent_window, done_callback, done_callback_data);
 		}
-		g_free (name);
-
-		chosen = g_list_prepend (chosen, source);
-		destinations = g_list_prepend (destinations, destination);
+		arc_compress_add (job->work, &one, destination);
 	}
+	g_ptr_array_unref (destinations);
 
 	/* Still answers, or a caller waiting on the callback waits for good. */
-	if (chosen == NULL) {
+	if (job == NULL) {
 		if (done_callback != NULL) {
 			done_callback (NULL, FALSE, done_callback_data);
 		}
 		return;
 	}
-
-	chosen = g_list_reverse (chosen);
-	destinations = g_list_reverse (destinations);
-
-	job = archive_job_new (destination_dir, options, parent_window, done_callback, done_callback_data);
-	for (l = chosen, d = destinations; l != NULL; l = l->next, d = d->next) {
-		GList one = { l->data, NULL, NULL };
-
-		arc_compress_add (job->work, &one, G_FILE (d->data));
-	}
-	g_list_free (chosen);
-	g_list_free_full (destinations, g_object_unref);
 
 	start_job (job);
 }

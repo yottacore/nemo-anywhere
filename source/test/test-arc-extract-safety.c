@@ -1,0 +1,984 @@
+/* What an extract may and may not do to the folder it unpacks into: nothing written outside it through a link the archive put where one of its own folders was, and nothing lost when a replacing entry fails or is canceled. */
+/* Runs the archive core with the app's host for programs and walks, and answers its questions from a script. */
+
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <archive.h>
+#include <archive_entry.h>
+#include <gio/gio.h>
+#include <glib/gstdio.h>
+
+#ifndef G_OS_WIN32
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
+
+#include "arc-extract.h"
+#include <libnemo-private/nemo-archive-commands.h>
+#include <libnemo-private/nemo-archive-host.h>
+#include "test-check.h"
+#include "test-scratch.h"
+
+static char *root;
+
+/* The host */
+
+typedef struct {
+	const char          *name;	/* entry name the answer is for, NULL for any */
+	ArcConflictResponse  response;
+	gboolean             apply_to_all;
+	gboolean             cancel;	/* cancel the job as the answer goes back */
+	const char          *new_name;	/* for Rename, which then answers only once */
+} Answer;
+
+static const Answer *answers;
+static GCancellable *job_cancellable;
+static const char *password_given;
+static guint conflicts_asked;
+static guint errors_shown;
+static guint renames_used;	/* a bit per script row */
+
+static gboolean
+host_remove_tree (gpointer      data,
+		  GFile        *file,
+		  GCancellable *cancellable)
+{
+	GFileInfo *info;
+	gboolean dir;
+	gboolean ok;
+
+	(void) data;
+	info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, NULL);
+	dir = info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
+	g_clear_object (&info);
+
+	if (dir) {
+		char *path = g_file_get_path (file);
+
+		ok = test_scratch_remove_tree (path);
+		g_free (path);
+	} else {
+		ok = g_file_delete (file, cancellable, NULL);
+	}
+
+	return ok;
+}
+
+static gboolean
+host_remove_own (gpointer data,
+		 GFile   *file)
+{
+	(void) data;
+	return g_file_delete (file, NULL, NULL);
+}
+
+static void
+host_conflict (gpointer           data,
+	       const ArcConflict *question,
+	       ArcConflictAnswer *answer)
+{
+	const Answer *a;
+
+	(void) data;
+	conflicts_asked++;
+
+	for (a = answers; a != NULL && a->response != ARC_CONFLICT_CANCEL; a++) {
+		if (a->new_name != NULL && (renames_used & (1u << (a - answers))) != 0) {
+			continue;
+		}
+		if (a->name == NULL || strcmp (a->name, question->entry_name) == 0) {
+			break;
+		}
+	}
+	if (a == NULL || a->response == ARC_CONFLICT_CANCEL) {
+		g_printerr ("unexpected question about %s\n", question->entry_name);
+		failures++;
+		answer->response = ARC_CONFLICT_SKIP;
+		return;
+	}
+
+	answer->response = a->response;
+	answer->apply_to_all = a->apply_to_all;
+	if (a->new_name != NULL) {
+		renames_used |= 1u << (a - answers);
+		answer->new_name = g_strdup (a->new_name);
+	}
+	if (a->cancel) {
+		g_cancellable_cancel (job_cancellable);
+	}
+}
+
+static char *
+host_password (gpointer    data,
+	       const char *name)
+{
+	(void) data;
+	(void) name;
+	return g_strdup (password_given);
+}
+
+static void
+host_error (gpointer    data,
+	    const char *primary,
+	    const char *details)
+{
+	(void) data;
+	(void) primary;
+	(void) details;
+	errors_shown++;
+}
+
+static void
+host_setup (ArcHost     *host,
+	    ArcSettings *settings)
+{
+	nemo_archive_host_init (host);
+	host->deletes.remove_tree = host_remove_tree;
+	host->deletes.remove_own = host_remove_own;
+	host->ask.conflict = host_conflict;
+	host->ask.password = host_password;
+	host->ask.error = host_error;
+
+	memset (settings, 0, sizeof *settings);
+	settings->lines[ARC_LINE_EXTRACT_7Z] = (char *) NEMO_EXTRACT_COMMAND_7Z_DEFAULT;
+	settings->lines[ARC_LINE_EXTRACT_RAR] = (char *) NEMO_EXTRACT_COMMAND_RAR_DEFAULT;
+	settings->threads = 1;
+}
+
+static gboolean
+run_extract (const char   *archive,
+	     const char   *dest,
+	     const Answer *script)
+{
+	ArcHost host;
+	ArcSettings settings;
+	GList *list = g_list_prepend (NULL, g_file_new_for_path (archive));
+	GFile *dest_file = g_file_new_for_path (dest);
+	ArcExtract *job;
+	gboolean ok;
+
+	host_setup (&host, &settings);
+
+	answers = script;
+	conflicts_asked = 0;
+	errors_shown = 0;
+	renames_used = 0;
+	job_cancellable = g_cancellable_new ();
+
+	job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
+	arc_extract_run (job);
+	arc_extract_finish (job);
+	ok = arc_extract_succeeded (job);
+	arc_extract_free (job);
+
+	g_clear_object (&job_cancellable);
+	g_list_free_full (list, g_object_unref);
+	g_object_unref (dest_file);
+
+	return ok;
+}
+
+/* Paths and files */
+
+static char *
+at (const char *rel)
+{
+	return g_build_filename (root, rel, NULL);
+}
+
+static void
+make_dir (const char *rel)
+{
+	char *path = at (rel);
+
+	check (g_mkdir_with_parents (path, 0700) == 0);
+	g_free (path);
+}
+
+static void
+put (const char *rel,
+     const char *contents)
+{
+	char *path = at (rel);
+
+	check (g_file_set_contents (path, contents, -1, NULL));
+	g_free (path);
+}
+
+static gboolean
+holds (const char *rel,
+       const char *contents)
+{
+	char *path = at (rel);
+	char *got = NULL;
+	gboolean same = g_file_get_contents (path, &got, NULL, NULL) && strcmp (got, contents) == 0;
+
+	g_free (got);
+	g_free (path);
+	return same;
+}
+
+#ifndef G_OS_WIN32
+/* Only the link cases use it. */
+static gboolean
+is_real_dir (const char *rel)
+{
+	char *path = at (rel);
+	gboolean dir = g_file_test (path, G_FILE_TEST_IS_DIR) && !g_file_test (path, G_FILE_TEST_IS_SYMLINK);
+
+	g_free (path);
+	return dir;
+}
+#endif
+
+/* g_ptr_array_sort hands over pointers to the elements. */
+static int
+compare_names (gconstpointer a,
+	       gconstpointer b)
+{
+	return g_strcmp0 (*(const char * const *) a, *(const char * const *) b);
+}
+
+/* What a folder has in it, sorted, joined by spaces. */
+static char *
+listing (const char *rel)
+{
+	char *path = at (rel);
+	GDir *dir = g_dir_open (path, 0, NULL);
+	GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
+	const char *name;
+	char *joined;
+
+	while (dir != NULL && (name = g_dir_read_name (dir)) != NULL) {
+		g_ptr_array_add (names, g_strdup (name));
+	}
+	if (dir != NULL) {
+		g_dir_close (dir);
+	}
+	g_ptr_array_sort (names, compare_names);
+	g_ptr_array_add (names, NULL);
+	joined = g_strjoinv (" ", (char **) names->pdata);
+
+	g_ptr_array_unref (names);
+	g_free (path);
+	return joined;
+}
+
+static gboolean
+lists (const char *rel,
+       const char *expected)
+{
+	char *got = listing (rel);
+	gboolean same = strcmp (got, expected) == 0;
+
+	if (!same) {
+		g_printerr ("  %s has \"%s\", expected \"%s\"\n", rel, got, expected);
+	}
+	g_free (got);
+	return same;
+}
+
+/* Writing archives */
+
+static void
+add_file (struct archive *a,
+	  const char     *path,
+	  const char     *contents)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_size (e, (la_int64_t) strlen (contents));
+	archive_entry_set_filetype (e, AE_IFREG);
+	archive_entry_set_perm (e, 0644);
+	archive_write_header (a, e);
+	archive_write_data (a, contents, strlen (contents));
+	archive_entry_free (e);
+}
+
+#ifndef G_OS_WIN32
+static void
+add_dir (struct archive *a,
+	 const char     *path)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_filetype (e, AE_IFDIR);
+	archive_entry_set_perm (e, 0755);
+	archive_write_header (a, e);
+	archive_entry_free (e);
+}
+
+static void
+add_link (struct archive *a,
+	  const char     *path,
+	  const char     *target)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_filetype (e, AE_IFLNK);
+	archive_entry_set_symlink (e, target);
+	archive_entry_set_perm (e, 0777);
+	archive_write_header (a, e);
+	archive_entry_free (e);
+}
+
+static void
+add_hard_link (struct archive *a,
+	       const char     *path,
+	       const char     *target)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_hardlink (e, target);
+	archive_entry_set_filetype (e, AE_IFREG);
+	archive_entry_set_perm (e, 0644);
+	archive_entry_set_size (e, 0);
+	archive_write_header (a, e);
+	archive_entry_free (e);
+}
+#endif
+
+static struct archive *
+tar_open (const char *path)
+{
+	struct archive *a = archive_write_new ();
+
+	archive_write_set_format_pax_restricted (a);
+	check (archive_write_open_filename (a, path) == ARCHIVE_OK);
+	return a;
+}
+
+static void
+archive_done (struct archive *a)
+{
+	archive_write_close (a);
+	archive_write_free (a);
+}
+
+/* A one-entry zip. Returns FALSE when this libarchive can't write the options
+   asked for, such as an encryption it was built without. */
+static gboolean
+write_zip (const char *path,
+	   const char *options,
+	   const char *passphrase,
+	   const char *name,
+	   const char *contents)
+{
+	struct archive *a = archive_write_new ();
+
+	archive_write_set_format_zip (a);
+	archive_write_set_bytes_per_block (a, 0);
+	if (archive_write_set_options (a, options) != ARCHIVE_OK) {
+		archive_write_free (a);
+		return FALSE;
+	}
+	if (passphrase != NULL && archive_write_set_passphrase (a, passphrase) != ARCHIVE_OK) {
+		archive_write_free (a);
+		return FALSE;
+	}
+	check (archive_write_open_filename (a, path) == ARCHIVE_OK);
+	add_file (a, name, contents);
+	archive_done (a);
+	return TRUE;
+}
+
+/* Flips a bit in the stored text, so the entry's CRC no longer matches. */
+static void
+damage (const char *path,
+	const char *needle)
+{
+	char *buf = NULL;
+	gsize len = 0;
+	gsize i;
+	gsize n = strlen (needle);
+	gboolean done = FALSE;
+
+	check (g_file_get_contents (path, &buf, &len, NULL));
+	for (i = 0; buf != NULL && i + n <= len; i++) {
+		if (memcmp (buf + i, needle, n) == 0) {
+			buf[i + 3] ^= 0x01;
+			done = TRUE;
+			break;
+		}
+	}
+	check (done);
+	check (g_file_set_contents (path, buf, (gssize) len, NULL));
+	g_free (buf);
+}
+
+/* Cuts the file off len bytes from its end. */
+static void
+truncate_by (const char *path,
+	     gsize       len)
+{
+	char *buf = NULL;
+	gsize size = 0;
+
+	check (g_file_get_contents (path, &buf, &size, NULL));
+	check (size > len);
+	check (g_file_set_contents (path, buf, (gssize) (size - len), NULL));
+	g_free (buf);
+}
+
+#ifndef G_OS_WIN32
+
+/* Item 1, Code review 20261128: a folder the archive made, then a link of the same name in its place, then entries under the name. Each one ends up in the destination or nowhere, never in the folder the link points at. */
+static void
+check_link_over_made_folder (void)
+{
+	static const Answer replace_all[] = {
+		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *outside = at ("outside1");
+	char *tar = at ("link-over-folder.tar");
+	struct archive *a;
+
+	make_dir ("dest1");
+	make_dir ("outside1/b");
+
+	a = tar_open (tar);
+	add_file (a, "decoy.txt", "one");
+	add_file (a, "decoy.txt", "two");	/* the conflict that sets Replace for all */
+	add_dir (a, "a/");
+	add_dir (a, "a/b/");
+	add_link (a, "a", outside);
+	add_file (a, "a/pwned.txt", "written through the link");
+	add_file (a, "a/b/deep.txt", "written through the link, 2 down");
+	archive_done (a);
+
+	run_extract (tar, at ("dest1"), replace_all);
+
+	check (lists ("outside1", "b"));
+	check (lists ("outside1/b", ""));
+	/* What took the folder's place was asked about like anything else in
+	   the way, and Replace made it a folder again. */
+	check (is_real_dir ("dest1/a"));
+	check (holds ("dest1/a/pwned.txt", "written through the link"));
+	check (holds ("dest1/a/b/deep.txt", "written through the link, 2 down"));
+	check (holds ("dest1/decoy.txt", "two"));
+
+	g_free (tar);
+	g_free (outside);
+}
+
+/* The link under another case of the folder's name. On a file system that folds case it takes the folder's place; on one that doesn't it is a link of its own beside it. Neither writes outside. */
+static void
+check_link_over_folder_other_case (void)
+{
+	static const Answer replace_all[] = {
+		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *outside = at ("outside3");
+	char *tar = at ("link-other-case.tar");
+	struct archive *a;
+
+	make_dir ("dest13");
+	make_dir ("outside3");
+
+	a = tar_open (tar);
+	add_file (a, "decoy.txt", "one");
+	add_file (a, "decoy.txt", "two");
+	add_dir (a, "a/");
+	add_link (a, "A", outside);
+	add_file (a, "a/pwned.txt", "written through the link");
+	archive_done (a);
+
+	run_extract (tar, at ("dest13"), replace_all);
+
+	check (lists ("outside3", ""));
+	check (is_real_dir ("dest13/a"));
+	check (holds ("dest13/a/pwned.txt", "written through the link"));
+
+	g_free (tar);
+	g_free (outside);
+}
+
+/* The same through a hard link: its source is found through the folders the
+   archive made, and one of them is a link now. A renamed source goes the same
+   way, through the name it went in under. */
+static void
+check_hard_link_through_replaced_folder (void)
+{
+	static const Answer script[] = {
+		{ "f", ARC_CONFLICT_AUTO_RENAME, FALSE, FALSE, NULL },
+		{ "a", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *outside = at ("outside2");
+	char *tar = at ("hard-link-through.tar");
+	struct archive *a;
+
+	make_dir ("dest2");
+	make_dir ("outside2");
+	put ("outside2/f", "secret outside data");
+	put ("outside2/f (1)", "secret outside data");
+	put ("outside2/g", "secret outside data");
+
+	a = tar_open (tar);
+	add_dir (a, "a/");
+	add_file (a, "a/f", "first");
+	add_file (a, "a/f", "second");	/* goes in as "f (1)" */
+	add_file (a, "a/g", "third");
+	add_link (a, "a", outside);
+	add_hard_link (a, "h", "a/f");
+	add_hard_link (a, "i", "a/g");
+	archive_done (a);
+
+	run_extract (tar, at ("dest2"), script);
+
+	check (!holds ("dest2/h", "secret outside data"));
+	check (!holds ("dest2/i", "secret outside data"));
+	check (holds ("outside2/f", "secret outside data"));
+	check (holds ("outside2/g", "secret outside data"));
+	check (is_real_dir ("dest2/a"));
+
+	g_free (tar);
+	g_free (outside);
+}
+
+#endif
+
+/* Item 5, Code review 20261128: a typed "..", ".", or a name with a separator named the parent, the folder itself, or a folder under it, and Replace there removed it whole. Each is asked about again, then skipped. */
+static void
+check_rename_out_of_folder (void)
+{
+	static const Answer script[] = {
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, ".." },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "." },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "../y.txt" },
+		{ "x.txt", ARC_CONFLICT_RENAME, FALSE, FALSE, "sub/y.txt" },
+		{ "x.txt", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *tar = at ("rename-out.tar");
+	struct archive *a;
+
+	make_dir ("rename-out/dest/sub");
+	put ("rename-out/keep.txt", "keep");
+	put ("rename-out/dest/x.txt", "the old file");
+
+	a = tar_open (tar);
+	add_file (a, "x.txt", "from the archive");
+	archive_done (a);
+
+	run_extract (tar, at ("rename-out/dest"), script);
+
+	check (conflicts_asked == 5);
+	check (holds ("rename-out/keep.txt", "keep"));
+	check (holds ("rename-out/dest/x.txt", "the old file"));
+	check (lists ("rename-out", "dest keep.txt"));
+	check (lists ("rename-out/dest", "sub x.txt"));
+	check (lists ("rename-out/dest/sub", ""));
+
+	g_free (tar);
+}
+
+/* Item 23, Code review 20261128: an entry that fails after Replace was
+   answered leaves the old file as it was, and one that fails with nothing in
+   the way leaves nothing under its name. Neither leaves a part file. */
+static void
+check_failed_replace_keeps_old (void)
+{
+	static const Answer replace[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	static const Answer replace_then_cancel[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, TRUE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
+	const char *old = "the only copy of the old file";
+	char *zip = at ("damaged.zip");
+	char *cut = at ("cut.tar");
+	char *good = at ("good.zip");
+	char *locked = at ("locked.zip");
+	struct archive *a;
+	gboolean ok;
+
+	check (write_zip (zip, "zip:compression=store", NULL, "data.txt", text));
+	damage (zip, "IMPORTANT");
+
+	/* A bad CRC, found once all of the data is out. */
+	make_dir ("dest3");
+	put ("dest3/data.txt", old);
+	ok = run_extract (zip, at ("dest3"), replace);
+	check (!ok);
+	check (conflicts_asked == 1);
+	check (holds ("dest3/data.txt", old));
+	check (lists ("dest3", "data.txt"));
+
+	make_dir ("dest4");
+	ok = run_extract (zip, at ("dest4"), replace);
+	check (!ok);
+	check (lists ("dest4", ""));
+
+	/* Cut off partway through the data. */
+	{
+		char *big = g_strnfill (256 * 1024, 'x');
+
+		a = tar_open (cut);
+		add_file (a, "data.txt", big);
+		archive_done (a);
+		truncate_by (cut, 128 * 1024 + 2048);
+		g_free (big);
+	}
+	make_dir ("dest5");
+	put ("dest5/data.txt", old);
+	ok = run_extract (cut, at ("dest5"), replace);
+	check (!ok);
+	check (holds ("dest5/data.txt", old));
+	check (lists ("dest5", "data.txt"));
+
+	make_dir ("dest6");
+	ok = run_extract (cut, at ("dest6"), replace);
+	check (!ok);
+	check (lists ("dest6", ""));
+
+	/* A wrong password. */
+	if (write_zip (locked, "zip:encryption=zipcrypt", "right", "data.txt", text)) {
+		make_dir ("dest7");
+		put ("dest7/data.txt", old);
+		password_given = "wrong";
+		run_extract (locked, at ("dest7"), replace);
+		password_given = NULL;
+		check (holds ("dest7/data.txt", old));
+		check (lists ("dest7", "data.txt"));
+	} else {
+		g_print ("# no zipcrypt in this libarchive, wrong password case skipped\n");
+	}
+
+	/* Canceled as Replace was answered. */
+	check (write_zip (good, "zip:compression=store", NULL, "data.txt", text));
+	make_dir ("dest8");
+	put ("dest8/data.txt", old);
+	run_extract (good, at ("dest8"), replace_then_cancel);
+	check (holds ("dest8/data.txt", old));
+	check (lists ("dest8", "data.txt"));
+
+	/* And the control: Replace that works still replaces. */
+	make_dir ("dest9");
+	put ("dest9/data.txt", old);
+	ok = run_extract (good, at ("dest9"), replace);
+	check (ok);
+	check (holds ("dest9/data.txt", text));
+	check (lists ("dest9", "data.txt"));
+
+	g_free (locked);
+	g_free (good);
+	g_free (cut);
+	g_free (zip);
+}
+
+/* Item 24, Code review 20261128: libarchive reports a 7z's bad CRC as a warning, with the damaged data, and that's a failed entry like a zip's. */
+static void
+check_damaged_7z (void)
+{
+	static const Answer replace[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
+	const char *old = "the only copy of the old file";
+	char *sz = at ("damaged.7z");
+	char *good = at ("good.7z");
+	const char *paths[] = { good, sz };
+	struct archive *a;
+	gboolean ok;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (paths); i++) {
+		a = archive_write_new ();
+		archive_write_set_format_7zip (a);
+		check (archive_write_set_options (a, "7zip:compression=copy") == ARCHIVE_OK);
+		check (archive_write_open_filename (a, paths[i]) == ARCHIVE_OK);
+		add_file (a, "data.txt", text);
+		archive_done (a);
+	}
+	damage (sz, "IMPORTANT");
+
+	make_dir ("dest14");
+	ok = run_extract (sz, at ("dest14"), replace);
+	check (!ok);
+	check (errors_shown == 1);
+	check (lists ("dest14", ""));
+
+	make_dir ("dest15");
+	put ("dest15/data.txt", old);
+	ok = run_extract (sz, at ("dest15"), replace);
+	check (!ok);
+	check (holds ("dest15/data.txt", old));
+	check (lists ("dest15", "data.txt"));
+
+	/* The same 7z undamaged still comes out. */
+	make_dir ("dest16");
+	ok = run_extract (good, at ("dest16"), replace);
+	check (ok);
+	check (errors_shown == 0);
+	check (holds ("dest16/data.txt", text));
+
+	g_free (good);
+	g_free (sz);
+}
+
+#ifndef G_OS_WIN32
+
+/* Feeds a tar through a pipe, so the job can be canceled while an entry is
+   half written. */
+typedef struct {
+	char   *fifo;
+	char   *bytes;
+	gsize   len;
+	char   *watch_dir;
+} Feed;
+
+static gboolean
+written_yet (const Feed *feed)
+{
+	GDir *dir = g_dir_open (feed->watch_dir, 0, NULL);
+	const char *name;
+	gboolean seen = FALSE;
+
+	/* Whatever name the entry is going in under, a file bigger than the old
+	   one means its data has started. */
+	while (dir != NULL && !seen && (name = g_dir_read_name (dir)) != NULL) {
+		char *path = g_build_filename (feed->watch_dir, name, NULL);
+		GStatBuf st;
+
+		seen = g_lstat (path, &st) == 0 && S_ISREG (st.st_mode) && st.st_size > 1024;
+		g_free (path);
+	}
+	if (dir != NULL) {
+		g_dir_close (dir);
+	}
+	return seen;
+}
+
+static gpointer
+feed_thread (gpointer data)
+{
+	Feed *feed = data;
+	FILE *out = fopen (feed->fifo, "wb");
+	gsize half = feed->len / 2;
+	gint64 until = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+
+	if (out == NULL) {
+		return NULL;
+	}
+	setvbuf (out, NULL, _IONBF, 0);
+	fwrite (feed->bytes, 1, half, out);
+
+	while (!written_yet (feed) && g_get_monotonic_time () < until) {
+		g_usleep (10 * 1000);
+	}
+	g_cancellable_cancel (job_cancellable);
+
+	/* The rest, so the job's next write is the one that sees the cancel. */
+	fwrite (feed->bytes + half, 1, feed->len - half, out);
+	fclose (out);
+	return NULL;
+}
+
+static void
+check_cancel_midway (const char *dest_rel,
+		     gboolean    with_old)
+{
+	static const Answer replace[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	const char *old = "the only copy of the old file";
+	char *tar = at ("midway.tar");
+	Feed feed = { 0 };
+	GThread *thread;
+	char *data_rel = g_build_filename (dest_rel, "data.txt", NULL);
+	struct archive *a;
+
+	{
+		char *big = g_strnfill (4 * 1024 * 1024, 'y');
+
+		a = tar_open (tar);
+		add_file (a, "data.txt", big);
+		archive_done (a);
+		g_free (big);
+	}
+
+	feed.fifo = at ("midway.fifo");
+	check (mkfifo (feed.fifo, 0600) == 0);
+	check (g_file_get_contents (tar, &feed.bytes, &feed.len, NULL));
+	feed.watch_dir = at (dest_rel);
+
+	make_dir (dest_rel);
+	if (with_old) {
+		put (data_rel, old);
+	}
+
+	job_cancellable = NULL;
+	{
+		ArcHost host;
+		ArcSettings settings;
+		GList *list = g_list_prepend (NULL, g_file_new_for_path (feed.fifo));
+		GFile *dest_file = g_file_new_for_path (feed.watch_dir);
+		ArcExtract *job;
+
+		host_setup (&host, &settings);
+		answers = replace;
+		errors_shown = 0;
+		job_cancellable = g_cancellable_new ();
+
+		thread = g_thread_new ("feed", feed_thread, &feed);
+		job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
+		arc_extract_run (job);
+		arc_extract_finish (job);
+		check (!arc_extract_succeeded (job));
+		arc_extract_free (job);
+		g_thread_join (thread);
+
+		check (g_cancellable_is_cancelled (job_cancellable));
+		g_clear_object (&job_cancellable);
+		g_list_free_full (list, g_object_unref);
+		g_object_unref (dest_file);
+	}
+
+	if (with_old) {
+		check (holds (data_rel, old));
+		check (lists (dest_rel, "data.txt"));
+	} else {
+		check (lists (dest_rel, ""));
+	}
+
+	g_unlink (feed.fifo);
+	g_free (feed.fifo);
+	g_free (feed.bytes);
+	g_free (feed.watch_dir);
+	g_free (data_rel);
+	g_free (tar);
+}
+
+#endif
+
+static char *
+find_seven_zip (void)
+{
+	static const char *const names[] = { "7z", "7zz", "7za", NULL };
+	guint i;
+
+	for (i = 0; names[i] != NULL; i++) {
+		char *found = g_find_program_in_path (names[i]);
+
+		if (found != NULL) {
+			return found;
+		}
+	}
+	return NULL;
+}
+
+/* The staged move from a command's own folder: Replace over an old file still replaces, and leaves nothing of its own behind. libarchive can't read a split 7z, so 7z unpacks it. */
+static void
+check_staged_replace (void)
+{
+	static const Answer replace[] = {
+		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *seven = find_seven_zip ();
+	char *src = at ("split-src");
+	char *first = at ("split-src/split.7z.001");
+	char *contents;
+	GRand *rand;
+	gsize i;
+	gboolean ok;
+
+	if (seven == NULL) {
+		g_print ("# no 7z command here, the staged move isn't checked\n");
+		g_free (first);
+		g_free (src);
+		return;
+	}
+
+	/* Noise, so stored it still spans 3 volumes. */
+	rand = g_rand_new_with_seed (23);
+	contents = g_malloc (120 * 1024 + 1);
+	for (i = 0; i < 120 * 1024; i++) {
+		contents[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
+	}
+	contents[120 * 1024] = '\0';
+	g_rand_free (rand);
+
+	make_dir ("split-src");
+	put ("split-src/data.txt", contents);
+	{
+		char *argv[] = { seven, (char *) "a", (char *) "-mx0", (char *) "-v50k", (char *) "split.7z", (char *) "data.txt", NULL };
+		int status = -1;
+
+		check (g_spawn_sync (src, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
+		check (status == 0);
+	}
+
+	make_dir ("dest12");
+	put ("dest12/data.txt", "the only copy of the old file");
+	ok = run_extract (first, at ("dest12"), replace);
+	check (ok);
+	check (conflicts_asked == 1);
+	check (holds ("dest12/data.txt", contents));
+	check (lists ("dest12", "data.txt"));
+
+	g_free (contents);
+	g_free (first);
+	g_free (src);
+	g_free (seven);
+}
+
+int
+main (int    argc,
+      char **argv)
+{
+	GError *error = NULL;
+	char *made;
+
+	(void) argc;
+	(void) argv;
+
+	made = test_scratch_dir ("arc-extract-safety-XXXXXX", &error);
+	if (made == NULL) {
+		g_printerr ("no scratch folder: %s\n", error->message);
+		return 77;
+	}
+	root = made;
+#ifndef G_OS_WIN32
+	/* The feed's writes after the job has closed the pipe. */
+	signal (SIGPIPE, SIG_IGN);
+#endif
+
+#ifndef G_OS_WIN32
+	check_link_over_made_folder ();
+	check_link_over_folder_other_case ();
+	check_hard_link_through_replaced_folder ();
+#endif
+	check_rename_out_of_folder ();
+	check_failed_replace_keeps_old ();
+	check_damaged_7z ();
+	check_staged_replace ();
+#ifndef G_OS_WIN32
+	check_cancel_midway ("dest10", FALSE);
+	check_cancel_midway ("dest11", TRUE);
+#endif
+
+	g_free (root);
+
+	if (failures > 0) {
+		g_printerr ("%d failed\n", failures);
+		return EXIT_FAILURE;
+	}
+	return EXIT_SUCCESS;
+}

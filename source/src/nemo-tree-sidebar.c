@@ -84,6 +84,8 @@ struct FMTreeViewDetails {
 	/* The name's entry while a rename is open. */
 	GtkCellEditable *rename_entry;
 	char *rename_from;
+	/* The folder being renamed. A row added above it moves its path, and the edit stays open. */
+	NemoFile *rename_file;
 	/* Moving the cursor to a row for its rename doesn't pick it. */
 	gboolean selection_pinned;
 	/* Nemo Anywhere's dim checkmarks. Column 0 under that model, and out
@@ -1586,18 +1588,20 @@ rename_editing_started (G_GNUC_UNUSED GtkCellRenderer *cell,
 	view->details->rename_entry = editable;
 	g_free (view->details->rename_from);
 	view->details->rename_from = NULL;
+	nemo_file_unref (view->details->rename_file);
+	view->details->rename_file = file;
 	if (file != NULL && GTK_IS_ENTRY (editable)) {
 		view->details->rename_from = nemo_file_get_rename_name (file);
 		// codeql[cpp/use-after-free] rename_from was set again just above
 		gtk_entry_set_text (GTK_ENTRY (editable), view->details->rename_from);
 	}
-	nemo_file_unref (file);
 }
 
 static void
 rename_editing_over (FMTreeView *view)
 {
 	view->details->rename_entry = NULL;
+	g_clear_pointer (&view->details->rename_file, nemo_file_unref);
 	g_object_set (view->details->name_cell, "editable", FALSE, NULL);
 }
 
@@ -1609,14 +1613,13 @@ rename_editing_canceled (G_GNUC_UNUSED GtkCellRenderer *cell, FMTreeView *view)
 
 static void
 rename_edited (G_GNUC_UNUSED GtkCellRendererText *cell,
-	       const char *path_str,
+	       G_GNUC_UNUSED const char *path_str,
 	       const char *new_text,
 	       FMTreeView *view)
 {
-	GtkTreePath *path = gtk_tree_path_new_from_string (path_str);
-	NemoFile *file = path != NULL ? sort_model_path_to_file (view, path) : NULL;
+	/* Not path_str: it's the row's place when the edit started, and a row added above since then moves the folder down. */
+	NemoFile *file = g_steal_pointer (&view->details->rename_file);
 
-	gtk_tree_path_free (path);
 	rename_editing_over (view);
 	/* An empty name goes back to the old one, as in the content view. */
 	if (file != NULL && new_text[0] != '\0' && g_strcmp0 (new_text, view->details->rename_from) != 0) {
@@ -2734,6 +2737,7 @@ fm_tree_view_dispose (GObject *object)
 	}
 	g_clear_pointer (&view->details->popup_row, gtk_tree_row_reference_free);
 	g_clear_pointer (&view->details->rename_from, g_free);
+	g_clear_pointer (&view->details->rename_file, nemo_file_unref);
 
 	if (view->details->selection_location != NULL) {
 		g_free (view->details->selection_location);

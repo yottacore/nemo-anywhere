@@ -52,6 +52,7 @@
 
 #ifdef G_OS_WIN32
 #include <windows.h>
+#include <shlobj.h>
 #endif
 #ifdef __APPLE__
 #include <limits.h>
@@ -1509,22 +1510,106 @@ nemo_restore_own_environ (char **saved)
 	g_strfreev (saved);
 }
 
-/* A relocatable prefix used to be entered through a shell wrapper that set this
- * up, which meant 2 files where one would do. The program does it for itself
- * now. Everything scanned per data dir - actions, search helpers, icons, mime -
- * comes off XDG_DATA_DIRS, and GLib caches that list the first time anything
- * asks for it, so this has to run before anything else does.
- *
- * On Windows the layout is flat and GLib there already reads the share dir
- * beside the exe. What it does need is to be told there is no session bus.
- * The copies talk over named pipes there, and GLib starts a bus of its own
- * (gdbus.exe) the first time anything asks for one, GApplication's
- * registration included. "disabled:" is no transport, so every ask fails at
- * once instead. */
+#ifdef G_OS_WIN32
+/* A known folder as GLib looks it up, so a lookup that fails here failed for GLib too and the folder isn't on its list. */
+static char *
+known_folder_path (REFKNOWNFOLDERID id)
+{
+	wchar_t *wide = NULL;
+	char *path = NULL;
+
+	if (SUCCEEDED (SHGetKnownFolderPath (id, 0, NULL, &wide))) {
+		path = g_utf16_to_utf8 (wide, -1, NULL, NULL, NULL);
+	}
+	CoTaskMemFree (wide);
+
+	return path;
+}
+
+static char *
+folded_dir (const char *dir)
+{
+	char *canon = g_canonicalize_filename (dir, NULL);
+	char *folded = g_utf8_casefold (canon, -1);
+
+	g_free (canon);
+	return folded;
+}
+
+/* GLib's default data folders on Windows start with C:\ProgramData and Public Documents, and its config folder is C:\ProgramData. Any user of the PC can make folders in both, so an action, thumbnailer or search helper planted there ran in everyone's session, and so did a GTK module named in a planted gtk-3.0\settings.ini. */
+/* The data list becomes the exe's own share folder, then the rest of GLib's own with those 2 taken out, and the config list the install's own etc\xdg. A list the user set is kept as it is. */
+/* The exe's share folder goes first, as on GLib's list for a caller in the exe, so a file there still wins over one of the same name in GLib's own install. */
+static void
+setup_win32_own_dirs (void)
+{
+	const char *data_dirs = g_getenv ("XDG_DATA_DIRS");
+	char *root = g_win32_get_package_installation_directory_of_module (NULL);
+
+	if (data_dirs == NULL || *data_dirs == '\0') {
+		REFKNOWNFOLDERID shared_ids[] = { &FOLDERID_ProgramData, &FOLDERID_PublicDocuments };
+		GPtrArray *skip = g_ptr_array_new_with_free_func (g_free);
+		GPtrArray *kept = g_ptr_array_new_with_free_func (g_free);
+		/* With XDG_DATA_DIRS unset this is GLib's default list, built fresh and not cached; GLib keeps it, so it isn't freed here. */
+		const char * const *sys = g_win32_get_system_data_dirs_for_module (NULL);
+		char *own_share = g_build_filename (root, "share", NULL);
+		char *joined;
+		guint i, j;
+
+		for (i = 0; i < G_N_ELEMENTS (shared_ids); i++) {
+			char *path = known_folder_path (shared_ids[i]);
+
+			if (path != NULL) {
+				g_ptr_array_add (skip, folded_dir (path));
+				g_free (path);
+			}
+		}
+		g_ptr_array_add (kept, g_strdup (own_share));
+		g_ptr_array_add (skip, folded_dir (own_share));
+		for (i = 0; sys != NULL && sys[i] != NULL; i++) {
+			char *key;
+			gboolean skipped = FALSE;
+
+			if (sys[i][0] == '\0') {
+				continue;
+			}
+			key = folded_dir (sys[i]);
+			for (j = 0; j < skip->len && !skipped; j++) {
+				skipped = strcmp (key, skip->pdata[j]) == 0;
+			}
+			g_free (key);
+			if (!skipped) {
+				g_ptr_array_add (kept, g_strdup (sys[i]));
+			}
+		}
+		g_ptr_array_add (kept, NULL);
+		joined = g_strjoinv (G_SEARCHPATH_SEPARATOR_S, (char **) kept->pdata);
+		nemo_setenv_own ("XDG_DATA_DIRS", joined, TRUE);
+		g_free (joined);
+		g_ptr_array_free (kept, TRUE);
+		g_ptr_array_free (skip, TRUE);
+		g_free (own_share);
+	}
+
+	/* Set but empty is an empty list to GLib on Windows, so only an unset one is replaced. */
+	if (g_getenv ("XDG_CONFIG_DIRS") == NULL) {
+		char *etc = g_build_filename (root, "etc", "xdg", NULL);
+
+		nemo_setenv_own ("XDG_CONFIG_DIRS", etc, TRUE);
+		g_free (etc);
+	}
+	g_free (root);
+}
+#endif
+
+/* A relocatable prefix used to be entered through a shell wrapper that set this up, which meant 2 files where one would do. The program does it for itself now. */
+/* Everything scanned per data dir - actions, search helpers, icons, mime - comes off XDG_DATA_DIRS, and GLib caches that list and the config list the first time anything asks for them, so this has to run before anything else does. */
+/* On Windows the layout is flat and GLib there already reads the share dir beside the exe, but its defaults add folders every user can write to, which setup_win32_own_dirs takes out. */
+/* Windows also needs to be told there is no session bus. The copies talk over named pipes there, and GLib starts a bus of its own (gdbus.exe) the first time anything asks for one, GApplication's registration included. "disabled:" is no transport, so every ask fails at once instead. */
 void
 nemo_setup_runtime_environment (void)
 {
 #ifdef G_OS_WIN32
+	setup_win32_own_dirs ();
 	nemo_setenv_own ("DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
 #else
 	char *exe;
@@ -2037,14 +2122,30 @@ nemo_uninhibit_power_manager (gint cookie)
 	g_variant_unref (result);
 }
 
-/* Returns TRUE if the file is in XDG_DATA_DIRS or
-   in "~/.gnome2/". This is used for deciding
-   if a desktop file is "trusted" based on the path */
+/* Whether file is dir or under it, by whole components. A relative or empty dir names no place: GLib keeps "" for an empty XDG_DATA_DIRS entry, and a bare prefix test let that match every path, and /x/share match /x/share-extracted. */
+static gboolean
+file_is_at_or_under_dir (GFile *file, const char *dir)
+{
+	GFile *root;
+	gboolean res;
+
+	if (dir == NULL || !g_path_is_absolute (dir)) {
+		return FALSE;
+	}
+
+	root = g_file_new_for_path (dir);
+	res = g_file_equal (file, root) || g_file_has_prefix (file, root);
+	g_object_unref (root);
+
+	return res;
+}
+
+/* Returns TRUE if the file is in XDG_DATA_DIRS or in "~/.gnome2/". This is used for deciding if a desktop file is "trusted" based on the path */
 gboolean
 nemo_is_in_system_dir (GFile *file)
 {
-	const char * const * data_dirs;
-	char *path, *gnome2;
+	const char * const *data_dirs;
+	char *gnome2;
 	int i;
 	gboolean res;
 
@@ -2052,28 +2153,19 @@ nemo_is_in_system_dir (GFile *file)
 		return FALSE;
 	}
 
-	path = g_file_get_path (file);
-
 	res = FALSE;
 
-	data_dirs = g_get_system_data_dirs ();
-	for (i = 0; path != NULL && data_dirs[i] != NULL; i++) {
-		if (g_str_has_prefix (path, data_dirs[i])) {
-			res = TRUE;
-			break;
-		}
-
+	data_dirs = nemo_get_system_data_dirs ();
+	for (i = 0; data_dirs != NULL && data_dirs[i] != NULL && !res; i++) {
+		res = file_is_at_or_under_dir (file, data_dirs[i]);
 	}
 
 	if (!res) {
 		/* Panel desktop files are here, trust them */
 		gnome2 = g_build_filename (g_get_home_dir (), ".gnome2", NULL);
-		if (g_str_has_prefix (path, gnome2)) {
-			res = TRUE;
-		}
+		res = file_is_at_or_under_dir (file, gnome2);
 		g_free (gnome2);
 	}
-	g_free (path);
 
 	return res;
 }
@@ -3410,6 +3502,19 @@ nemo_file_name_make_valid (const gchar *name)
     return fixed;
 }
 
+/* Returns: (transfer full): free with g_free */
+gchar *
+nemo_file_name_typed_message (const gchar *name)
+{
+    /* GIO resolves these as paths, and a Replace there removes the folder. */
+    if (g_strcmp0 (name, ".") == 0 || g_strcmp0 (name, "..") == 0) {
+        return g_strdup_printf (_("The name \"%s\" isn't valid. "
+                                  "Please use a different name."),
+                                name);
+    }
+    return nemo_file_name_bad_char_message (name);
+}
+
 gboolean
 nemo_file_name_check_chars (const gchar *name, GError **error)
 {
@@ -3438,7 +3543,7 @@ nemo_name_hint_new (void)
 gboolean
 nemo_name_hint_update (GtkWidget *hint, const gchar *name)
 {
-    g_autofree gchar *message = nemo_file_name_bad_char_message (name);
+    g_autofree gchar *message = nemo_file_name_typed_message (name);
 
     gtk_label_set_text (GTK_LABEL (hint), message != NULL ? message : "");
     gtk_widget_set_visible (hint, message != NULL);

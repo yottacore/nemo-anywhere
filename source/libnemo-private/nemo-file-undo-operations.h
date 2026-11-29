@@ -100,6 +100,9 @@ void nemo_file_undo_info_get_strings (NemoFileUndoInfo *self,
 					  gchar **redo_label,
 					  gchar **redo_description);
 
+/* TRUE when the job left nothing for undo to take back, such as a copy whose one file was skipped. */
+gboolean nemo_file_undo_info_is_empty (NemoFileUndoInfo *self);
+
 /* copy/move/duplicate/link/restore from trash */
 #define NEMO_TYPE_FILE_UNDO_INFO_EXT         (nemo_file_undo_info_ext_get_type ())
 #define NEMO_FILE_UNDO_INFO_EXT(o)           (G_TYPE_CHECK_INSTANCE_CAST ((o), NEMO_TYPE_FILE_UNDO_INFO_EXT, NemoFileUndoInfoExt))

@@ -79,7 +79,7 @@ stop (GPid pid)
 	g_spawn_close_pid (pid);
 }
 
-#define RESULTS 25
+#define RESULTS 27
 
 static void
 run (const char *exe, const char *probe)
@@ -142,8 +142,8 @@ run (const char *exe, const char *probe)
 		goto out;
 	}
 
-	/* The probe gives each step 10 seconds, and there are 19. */
-	for (i = 0; i < 1300 && alive (pid) && !done; i++) {
+	/* The probe gives each step 10 seconds, and there are 20. */
+	for (i = 0; i < 1400 && alive (pid) && !done; i++) {
 		g_usleep (100 * 1000);
 		g_free (text);
 		text = NULL;

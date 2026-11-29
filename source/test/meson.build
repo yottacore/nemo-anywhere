@@ -2040,6 +2040,25 @@ if not is_windows
     timeout: 120
   )
 
+  # Preloaded too; it opens a shortcut and answers the question.
+  shortcut_run_probe = shared_module('test-nemo-shortcut-run-probe',
+    [ 'test-nemo-shortcut-run-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  shortcut_run_payload = executable('test-nemo-shortcut-run-payload',
+    [ 'test-nemo-shortcut-run-payload.c' ],
+    dependencies: [ test_fence ],
+  )
+  test('dfybn Shortcut to a program asks first test',
+    executable('test-nemo-shortcut-run',
+      [ 'test-nemo-shortcut-run.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
+    timeout: 240
+  )
+
   # Preloaded too; it closes a tab while one of its dialogs is up.
   dialog_tab_close_probe = shared_module('test-nemo-dialog-tab-close-probe',
     [ 'test-nemo-dialog-tab-close-probe.c' ],
@@ -2052,6 +2071,32 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, dialog_tab_close_probe ],
+    timeout: 120
+  )
+
+  # Preloaded too; each changes the selection under a command, and the runner
+  # takes the case that says which.
+  acts_on_runner = executable('test-nemo-acts-on-files',
+    [ 'test-nemo-acts-on-files.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  search_group_select_probe = shared_module('test-nemo-search-group-select-probe',
+    [ 'test-nemo-search-group-select-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dfyap Grouped search selection test',
+    acts_on_runner,
+    args: [ nemo, search_group_select_probe, 'group' ],
+    timeout: 120
+  )
+  chooser_takes_files_probe = shared_module('test-nemo-chooser-takes-files-probe',
+    [ 'test-nemo-chooser-takes-files-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dfyaq Move to and Copy to take their files on open test',
+    acts_on_runner,
+    args: [ nemo, chooser_takes_files_probe, 'chooser' ],
     timeout: 120
   )
 
@@ -2295,6 +2340,15 @@ test('dd5cc Uri under another test',
   args: []
 )
 
+test('dfybm Launcher trust by folder test',
+  executable('test-nemo-system-dir',
+    [ 'test-nemo-system-dir.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 test('dct70 Path forms test',
   executable('test-nemo-path-forms',
     [ 'test-nemo-path-forms.c' ],
@@ -2334,6 +2388,16 @@ test('ddkn3 Windows paths in user text test',
 test('ddmrp Link file type test',
   executable('test-nemo-link-type',
     [ 'test-nemo-link-type.c', '../src/nemo-desktop-item-properties.c' ],
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
+test('dfyb0 Launcher edit in Properties test',
+  executable('test-nemo-ditem-edit',
+    [ 'test-nemo-ditem-edit.c', '../src/nemo-desktop-item-properties.c' ],
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
@@ -2495,6 +2559,17 @@ test('ddn4x Archive scan test',
     [ 'test-arc-scan.c' ],
     include_directories: [ rootInclude, ],
     dependencies: [ arc_core, gtk, nemo_private, test_scratch ],
+  ),
+  env: [ 'DISPLAY=', 'WAYLAND_DISPLAY=' ],
+  args: []
+)
+
+# Extract through the core, with the app's host for programs and walks: nothing written outside the folder through a link the archive put in place of its own folder, and nothing lost when a replacing entry fails or is canceled. Writes its archives with libarchive, and a split one with 7z where there is one.
+test('dfy75 Extract safety test',
+  executable('test-arc-extract-safety',
+    [ 'test-arc-extract-safety.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ arc_core, archive, gtk, nemo_private, test_scratch ],
   ),
   env: [ 'DISPLAY=', 'WAYLAND_DISPLAY=' ],
   args: []
@@ -3002,6 +3077,15 @@ if is_windows
     ),
     args: [ env_dump ],
     timeout: 120
+  )
+
+  test('dfyd2 Data dirs win32 test',
+    executable('test-nemo-data-dirs-win32',
+      [ 'test-nemo-data-dirs-win32.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_fence ],
+    ),
+    args: []
   )
 
   test('ddqn8 New window start win32 test',

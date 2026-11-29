@@ -2202,6 +2202,142 @@ purge_recycled (const char *home)
 #endif
 }
 
+/* The text of the one file in an archive, and its name. NULL when it won't read. */
+static char *
+only_file_text (const char *path, char **name_out)
+{
+	struct archive *a = archive_read_new ();
+	struct archive_entry *entry;
+	GString *text = NULL;
+	char buffer[8192];
+	la_ssize_t got;
+
+	*name_out = NULL;
+	archive_read_support_format_all (a);
+	archive_read_support_filter_all (a);
+	if (archive_read_open_filename (a, path, 16384) == ARCHIVE_OK &&
+	    archive_read_next_header (a, &entry) == ARCHIVE_OK) {
+		*name_out = g_strdup (archive_entry_pathname (entry));
+		text = g_string_new (NULL);
+		while ((got = archive_read_data (a, buffer, sizeof buffer)) > 0) {
+			g_string_append_len (text, buffer, got);
+		}
+		if (got < 0 || archive_read_next_header (a, &entry) != ARCHIVE_EOF) {
+			g_string_free (text, TRUE);
+			text = NULL;
+		}
+	}
+	archive_read_free (a);
+
+	return text != NULL ? g_string_free (text, FALSE) : NULL;
+}
+
+/* Item 4, Code review 20261128: compressed separately with the originals deleted, 2 items of one name from 2 folders, as search results can show them, and 2 that differ only in case from one folder. Each gets an archive of its own that holds it, so every original that goes is in one. */
+static void
+check_same_names (const char *tmp, NemoArchiveFormat format,
+		  GtkWidget *window, NemoProgressInfoManager *manager)
+{
+	static const struct {
+		const char *dir;
+		const char *name;
+		const char *text;
+		const char *archive;
+	} items[] = {
+		{ "a", "report.txt", "from folder a", "report.txt" },
+		{ "b", "report.txt", "from folder b", "report.txt (1)" },
+		{ "c", "Report.txt", "upper case, folder c", "Report.txt (2)" },
+		{ "c", "report.txt", "lower case, folder c", "report.txt (3)" },
+	};
+	char *label = g_strdup_printf ("same-names-%s", nemo_archive_format_id (format));
+	char *root = g_build_filename (tmp, label, NULL);
+	char *out = g_build_filename (root, "out", NULL);
+	GFile *out_file = g_file_new_for_path (out);
+	NemoArchiveOptions options;
+	GString *said = g_string_new (NULL);
+	GList *sources = NULL;
+	gboolean case_pair;
+	int warnings, errors, asked;
+	int before = failures;
+	guint count, i;
+	guint timeout_id;
+
+	g_mkdir_with_parents (out, 0700);
+	for (i = 0; i < G_N_ELEMENTS (items); i++) {
+		char *dir = g_build_filename (root, items[i].dir, NULL);
+
+		g_mkdir_with_parents (dir, 0700);
+		write_bytes (dir, items[i].name, items[i].text, strlen (items[i].text));
+		g_free (dir);
+	}
+	/* A drive that folds case made one file of the last 2. */
+	{
+		char *path = g_build_filename (root, "c", "Report.txt", NULL);
+		char *text = NULL;
+
+		case_pair = g_file_get_contents (path, &text, NULL, NULL) && g_strcmp0 (text, items[2].text) == 0;
+		g_free (text);
+		g_free (path);
+	}
+	count = case_pair ? G_N_ELEMENTS (items) : 2;
+	for (i = 0; i < count; i++) {
+		char *path = g_build_filename (root, items[i].dir, items[i].name, NULL);
+
+		sources = g_list_append (sources, g_file_new_for_path (path));
+		g_free (path);
+	}
+
+	options_for (format, &options);
+	options.delete_sources = TRUE;
+
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_archive_create_each (sources, out_file, &options, GTK_WINDOW (window), archive_done, NULL);
+	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
+	gtk_main ();
+	if (job_finished) {
+		g_source_remove (timeout_id);
+	} else {
+		g_printerr ("FAIL: compressing did not finish within %u seconds\n", job_timeout);
+		failures++;
+	}
+	asked = wait_for_jobs (manager);
+	take_dialogs (&warnings, &errors, said);
+
+	check (job_succeeded);
+	check (errors == 0);
+	check (warnings == 0);
+	check (asked == 1);
+	check (count_files (out) == (int) count);
+	for (i = 0; i < count; i++) {
+		char *dir = g_build_filename (root, items[i].dir, NULL);
+		char *base = g_strconcat (items[i].archive, nemo_archive_format_extension (format), NULL);
+		char *path = g_build_filename (out, base, NULL);
+		char *entry = NULL;
+		char *text = only_file_text (path, &entry);
+
+		check (g_strcmp0 (text, items[i].text) == 0);
+		check (g_strcmp0 (entry, items[i].name) == 0);
+		check (!exists (dir, items[i].name));
+		g_free (entry);
+		g_free (text);
+		g_free (path);
+		g_free (base);
+		g_free (dir);
+	}
+
+	if (failures > before) {
+		g_printerr ("  in %s\n%s", label, said->str);
+	}
+
+	g_string_free (said, TRUE);
+	nemo_archive_options_clear (&options);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (out_file);
+	g_free (out);
+	g_free (root);
+	g_free (label);
+}
+
 /* Every row for one format, then the rows for links. again is a second go
    at a format with 7-Zip hidden, which takes only what the library does
    differently: the crossed rows and each link choice. Returns the next case
@@ -2426,6 +2562,12 @@ main (int argc, char *argv[])
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
 	}
 	number += check_edited_lines (tmp, outside, window, manager);
+	check_same_names (tmp, NEMO_ARCHIVE_FORMAT_ZIP, window, manager);
+	number++;
+	if (nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_7Z)) {
+		check_same_names (tmp, NEMO_ARCHIVE_FORMAT_7Z, window, manager);
+		number++;
+	}
 #ifndef G_OS_WIN32
 	if (with_links && nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_RAR)) {
 		number += check_links_run_fails (tmp, window, manager);

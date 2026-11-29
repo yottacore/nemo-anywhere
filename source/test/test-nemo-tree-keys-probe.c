@@ -30,7 +30,8 @@
  * everything selected. Then it opens the folder again and its row, and moves
  * the tree's focus with Ctrl+Up and Ctrl+Down, Escape, Ctrl+Space, Up, Ctrl+End
  * and Ctrl+Home, with a Ctrl+C after a Ctrl move. Last it opens beta and
- * renames it with F2, then alpha from the tree's menu. One "ok" or "FAIL" line per
+ * renames it with F2, with a folder made above it while the name is open,
+ * then alpha from the tree's menu. One "ok" or "FAIL" line per
  * check goes to $NEMO_TREE_KEYS_OUT, and "done" at the end. */
 
 #include <stdio.h>
@@ -38,6 +39,7 @@
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
+#include <glib/gstdio.h>
 
 static FILE       *out;
 static const char *folder_name;
@@ -680,11 +682,30 @@ steps (void)
 			g_file_test (old_path, G_FILE_TEST_IS_DIR),
 			"Delete there edits the name and leaves the folder alone");
 		g_free (old_path);
+		/* Sorts above beta, so beta's row moves down while its name is open. */
+		old_path = g_build_filename (g_get_home_dir (), folder_name, "aardvark", NULL);
+		g_mkdir (old_path, 0700);
+		g_free (old_path);
+		break;
+	}
+	case 15: {
+		GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
+
+		path = tree_row ("aardvark");
+		if (path == NULL && waited < 60) {
+			return FALSE;
+		}
+		report (path != NULL && GTK_IS_ENTRY (focus) && gtk_widget_is_ancestor (focus, GTK_WIDGET (tree)),
+			"a folder made above it while the name is open leaves the name open");
+		gtk_tree_path_free (path);
+		if (!GTK_IS_ENTRY (focus)) {
+			return TRUE;
+		}
 		gtk_entry_set_text (GTK_ENTRY (focus), "gamma");
 		key (GDK_KEY_Return, 0);
 		break;
 	}
-	case 15: {
+	case 16: {
 		char *old_path = g_build_filename (g_get_home_dir (), folder_name, "beta", NULL);
 		char *new_path = g_build_filename (g_get_home_dir (), folder_name, "gamma", NULL);
 		gboolean renamed = g_file_test (new_path, G_FILE_TEST_IS_DIR) && !g_file_test (old_path, G_FILE_TEST_EXISTS);
@@ -696,6 +717,12 @@ steps (void)
 		}
 		report (renamed && g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "gamma"),
 			"Enter renames it, and the window follows");
+		old_path = g_build_filename (g_get_home_dir (), folder_name, "alpha", NULL);
+		new_path = g_build_filename (g_get_home_dir (), folder_name, "aardvark", NULL);
+		report (g_file_test (old_path, G_FILE_TEST_IS_DIR) && g_file_test (new_path, G_FILE_TEST_IS_DIR),
+			"and the folders above it keep their names");
+		g_free (old_path);
+		g_free (new_path);
 		/* The menu on alpha, which isn't selected. */
 		alpha = tree_row ("alpha");
 		gtk_tree_view_collapse_row (tree, alpha);
@@ -708,7 +735,7 @@ steps (void)
 		key (GDK_KEY_F10, GDK_SHIFT_MASK);
 		break;
 	}
-	case 16: {
+	case 17: {
 		GtkWidget *item = menu_item ("Rename");
 		GtkWidget *focus;
 
@@ -725,7 +752,7 @@ steps (void)
 			"the tree's menu has Rename, which edits that row's name");
 		break;
 	}
-	case 17: {
+	case 18: {
 		/* Past the wait before a tree pick opens the folder. */
 		GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
 
@@ -743,7 +770,7 @@ steps (void)
 		}
 		break;
 	}
-	case 18: {
+	case 19: {
 		char *old_path = g_build_filename (g_get_home_dir (), folder_name, "alpha", "inner", NULL);
 		char *new_path = g_build_filename (g_get_home_dir (), folder_name, "delta", "inner", NULL);
 		gboolean renamed = g_file_test (new_path, G_FILE_TEST_IS_DIR) && !g_file_test (old_path, G_FILE_TEST_EXISTS);
@@ -775,7 +802,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	if (!steps ()) {
 		return G_SOURCE_CONTINUE;
 	}
-	if (step == 18) {
+	if (step == 19) {
 		finish ();
 		return G_SOURCE_REMOVE;
 	}
