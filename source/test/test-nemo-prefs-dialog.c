@@ -1847,7 +1847,11 @@ test_grayed_rows (GtkWidget *dialog)
 	const char *tips_why = "Turn on Show tooltips in icon and compact views or Show tooltips in list views to use this.";
 	const char *rename_why = "Pick Double click to open items to use this.";
 	const char *reads_why = "Turn on Cache whenever files require a full-read anyway to use this.";
+#ifdef G_OS_WIN32
+	const char *persist_why = "Turn on Persist across hosts via alternate data streams to use this.";
+#else
 	const char *persist_why = "Turn on Persist across hosts via xattrs to use this.";
+#endif
 	GtkWidget *stack = find_named (dialog, "page_stack");
 	GtkWidget *inherit = find_named (dialog, "inherit_view_checkbox");
 	GtkWidget *sort = find_named (dialog, "remember_folder_sort_checkbutton");
@@ -2776,7 +2780,11 @@ test_enter_closes (void)
 		nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")), terminal);
 		settle ();
 		gtk_widget_grab_focus (terminal);
-		send_key (dialog, GDK_KEY_KP_Enter, 0);
+		if (!send_key (dialog, GDK_KEY_KP_Enter, 0) && dialog != NULL) {
+			/* Windows' keymap gives keypad Enter no keycode of its own. */
+			g_print ("untried: keypad Enter, which has no keycode here\n");
+			send_key (dialog, GDK_KEY_Return, 0);
+		}
 		wait_for_close (&dialog);
 	}
 	check (dialog == NULL);
