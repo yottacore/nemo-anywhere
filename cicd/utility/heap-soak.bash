@@ -15,6 +15,9 @@
 ##	  SOAK_PLANT (default 98304). The real run grew 74 to 192 KB from round
 ##	  12 to 24, and 74 KB from 30 to 60, so that is caches filling, not a
 ##	  leak a round. A leak smaller than the margin is the leak cases' to find.
+##	- Under load the real run swings more, from -40 to 478 KB on 2026-11-29 at load
+##	  5 to 27, while the heap left at exit grew only 3 KB a round from 8 rounds to
+##	  40. So a real run over the margin runs once more, and only a second miss fails.
 ##	- --planted-only runs only the planted run, and --soak-only only the real
 ##	  one, for a look by hand.
 ##	- Syntax: cicd/utility/heap-soak.bash [--planted-only|--soak-only]
@@ -135,7 +138,11 @@ fi
 if [[ "${1:-}" != "--planted-only" ]] && ((! failed)); then
 	fSection "Heap soak: ${rounds} rounds, then ${rounds} more"
 	if grew="$(fRun soak 0)"; then
-		((grew <= margin)) || { fEcho "FAILED: the heap grew ${grew} bytes, over the margin of ${margin}"; failed=1; }
+		if ((grew > margin)); then
+			fEcho_Clean "over the margin, so once more"
+			grew="$(fRun soak 0)" || failed=1
+		fi
+		((failed || grew <= margin)) || { fEcho "FAILED: the heap grew ${grew} bytes, over the margin of ${margin}"; failed=1; }
 		stamp="$(date +%Y%m%d-%H%M%S)"
 		cp -f "${last}/soak/report.txt" "${out}/report_${stamp}.txt" 2>/dev/null || true
 		# shellcheck source=include/gfs-rotate.bash
