@@ -227,6 +227,1394 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
+- Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
+	- ID: 2026112815520001
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a tar with `decoy.txt` twice, a folder `a/`, a symlink `a` to a folder outside, and then `a/pwned.txt`. Extract it and answer the first conflict with Replace and "Apply this action to all files".
+	- Incorrect behavior: `pwned.txt` is written in the outside folder, and the job reports success.
+	- Expected behavior: README, "Nothing in an archive can be written outside the folder it's extracted into."
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the extract remembers each folder it made by name. A later Replace puts a link where that folder was, and the remembered folder is used for the next entry under it without a new check.
+	- Origin: 855a49c7 20260821 (extract menus), moved by f180fe41 20261013. New ground. Not seen by an earlier round. Confirmed.
+	- Sweep: the move of a staged tree from the 7z and rar backends, and the hard link source lookup, go through the same remembered folders.
+	- Test case: none yet.
+
+- Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
+	- ID: 2026112815520002
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: select `x.7z`, pick 7z, keep the suggested name `x.7z`, then Compress and Replace.
+	- Incorrect behavior: `x.7z` is deleted, not trashed. 7-Zip then can't find its source, the job fails, and nothing is left. rar does the same with `x.rar`.
+	- Expected behavior: the "Compress each" rule, "Swapping the suffix would put the new archive on top of the file being read." A failed job shouldn't leave less than it found.
+	- Reproduced: yes, 20261128, Linux, with 7-Zip 25.01 and RAR 7.20.
+	- Actual cause: both tools add to an existing archive, so the job deletes the destination before it starts. For a single archive the suggested name is the source itself.
+	- Origin: 6c2418f8 20260820 (compress). The single-archive twin of the each-name rule, closed 20260820. Not seen by an earlier round. Confirmed.
+	- Sweep: the same early delete hits any failure after it, and the failure cleanup removes an existing destination after early refusals that wrote nothing. The library formats commit their temp file over the old archive on a failed or canceled run.
+	- Test case: none yet.
+
+- Code review 20261128 item 3. A split compress deletes an older set of volumes with the same name, without asking.
+	- ID: 2026112815520003
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: keep `backup.7z.001` to `.003` from an earlier split, then compress anything to `backup.7z` with Split into volumes.
+	- Incorrect behavior: nothing asks, since `backup.7z` doesn't exist. 7-Zip fails, and the cleanup deletes `.001` to `.003`, which this job never wrote. A rar job refused before it starts deletes the older `.partN.rar` files the same way.
+	- Expected behavior: Replace is only asked about the typed name, so only what this job wrote should go.
+	- Reproduced: yes, 20261128, Linux, for 7-Zip and rar.
+	- Actual cause: the cleanup removes every file that matches a volume name, with no record of what was there before the run.
+	- Origin: 1e73d424 20260917 (archive tweaks). Not seen by an earlier round. Confirmed.
+	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. Not reproduced.
+	- Test case: none yet.
+
+- Code review 20261128 item 4. "Compress each item separately" with 2 items of the same name keeps 1 archive and trashes both originals.
+	- ID: 2026112815520004
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in search results, select `a/report.txt` and `b/report.txt`. Tick Compress each item separately and Delete originals after verification, then Compress.
+	- Incorrect behavior: both write `report.txt.zip` in one folder, and the second overwrites the first. Each check passed at its own time, so both originals go to the trash, and the archive has only b's file.
+	- Expected behavior: the compression design, "every file that should be in there has to be there".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: destinations aren't made unique, and a later unit spoils an earlier unit's check.
+	- Origin: b8a78be9 20260821 (compress each), with the delete check from 20260917. Not seen by an earlier round. Confirmed.
+	- Sweep: `Report.txt` and `report.txt` from one Linux folder, written to a drive that ignores case.
+	- Test case: none yet.
+
+- Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
+	- ID: 2026112815520005
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101009150766
+	- Target version: rc.1
+	- Steps to reproduce: copy or move `x.txt` into folder D, which already has one. In the conflict dialog type `..` as the new name and press Rename. A second dialog asks to replace the parent folder, with Replace as the default. Press it.
+	- Incorrect behavior: D's parent is deleted with everything in it, D and its siblings included, and the file is written in its place. With `.` the second dialog comes up blank and D goes.
+	- Expected behavior: a typed name stays inside the destination folder. The nested New folder decision already refuses `.` and `..`, and the own-folder extract got the same fix on 20261126.
+	- Reproduced: yes, 20261128, Linux, for copy, move, and `.`.
+	- Actual cause: the new name is resolved as a path, so `..` gives the parent. The name check refuses only bad characters, and the checks for copying a folder into itself are skipped after a rename.
+	- Origin: the rename path is inherited from upstream 6.6.4. The name hint is from 1f580d22 20261014. Not seen by an earlier round. Confirmed.
+	- Sweep: the extract conflict dialog uses the same name check, and its Replace removes the parent the same way. Read only.
+	- Test case: none yet.
+
+- Code review 20261128 item 6. Select All and Delete in search results grouped by folder deletes whole folders, files that didn't match included.
+	- ID: 2026112815520006
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a folder with `sub1/x_match.txt`, `sub1/keep1.txt`, `sub2/y_match.txt` and `sub2/keep2.txt`. Turn on grouping by folder, search for "match", press Ctrl+A, then Shift+Delete and confirm.
+	- Incorrect behavior: `sub1` and `sub2` are deleted whole, with `keep1.txt` and `keep2.txt`. Plain Delete trashes the same. Copy, Cut and drag take the whole folders too.
+	- Expected behavior: design.md says grouping is a display mode, with a heading row per folder that has a match. Select All and Delete act on the matches, as they do in flat results.
+	- Reproduced: yes, 20261128, Linux. Flat results delete only the 2 matches.
+	- Actual cause: each heading row is the real folder, so the selection takes it like any result.
+	- Origin: a4a3bc51 20260903 (group search results by folder). Not seen by an earlier round. Confirmed.
+	- Sweep: Invert, Shift ranges, and bands go through the same selection. Read only.
+	- Test case: none yet.
+
+- Code review 20261128 item 7. Move to and Copy to act on whatever is selected when the chooser is answered, not on the files it was opened for.
+	- ID: 2026112815520007
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112309242601
+	- Target version: rc.1
+	- Steps to reproduce: select `a.txt`, open Move to and Other location, then click `b.txt` in the window. Pick a folder in the chooser and press Open.
+	- Incorrect behavior: `b.txt` moves, and `a.txt` stays.
+	- Expected behavior: what Extract to already does: the files are taken when the chooser opens, since the chooser isn't modal.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the selection is read when the chooser is answered.
+	- Origin: inherited from upstream 6.6.4. 2026112309242601 fixed the freed view in the same handlers and left this. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
+	- ID: 2026112815520008
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open 2 windows, which are 2 processes. Add a note to a file in window A. Then change any metadata in window B.
+	- Incorrect behavior: B's save writes its whole copy of `metadata.json` over the file, and A's note is gone. B also keeps showing A's folders with their old settings.
+	- Expected behavior: design.md, "One process per window": the copies stay in step. Settings already do.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each process reads the file once and writes its whole copy back on every save, with no re-read, merge, or lock.
+	- Origin: 5d96d9b4 20260722 (metadata store). Made worse by the one-process-per-window default. Not seen by an earlier round. Confirmed.
+	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
+	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
+	- Test case: none yet.
+
+- Code review 20261128 item 9. Editing one field of a .desktop launcher in Properties deletes the file's translations and comments.
+	- ID: 2026112815520009
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a .desktop file with `Name[de]`, `Name[fr]`, `Comment[de]` and some comment lines. Change Comment in Properties and press Enter.
+	- Incorrect behavior: every comment line and every translation not for the current locale is gone. Under a German locale the new value is written as `GenericName[de_DE.UTF-8]`.
+	- Expected behavior: only the edited key changes. design.md, "Make it hard to lose a file by accident."
+	- Reproduced: yes, 20261128, Linux, under 2 locales.
+	- Actual cause: the file is loaded without keeping comments and translations, then written back whole.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 10. Renaming a folder in the tree can rename a different folder when a new folder shows up above it while the name is open.
+	- ID: 2026112815520010
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026102018234903
+	- Target version: rc.1
+	- Steps to reproduce: show the tree on a folder with `beta`, `delta` and `photos`. Press F2 on `photos`. While the name is open, another program makes `archive` in the same folder. Type `holiday` and press Enter.
+	- Incorrect behavior: `delta` is renamed to `holiday`, and `photos` stays.
+	- Expected behavior: 2026102018234903, "F2 in the tree renames its selected folder in place."
+	- Reproduced: yes, 20261128, Linux, for the tree's model and editor. The real tree wasn't driven.
+	- Actual cause: the folder is found from the row's place when editing started. A row added above it keeps the edit open but shifts the place.
+	- Origin: 8e95ab02 20261119 (tree rename). New ground. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 11. A downloaded .desktop launcher that isn't executable runs on double-click without the "untrusted launcher" question when XDG_DATA_DIRS has an empty entry.
+	- ID: 2026112815520011
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: start with `XDG_DATA_DIRS=/usr/local/share:/usr/share:`, with its trailing colon. Save a mode 644 `Report.pdf.desktop` with `Type=Application` in Downloads, then double-click it.
+	- Incorrect behavior: it counts as trusted and runs its Exec line.
+	- Expected behavior: design.md "Security": what comes from outside the account is treated as hostile. An untrusted launcher asks first.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the system folder test is a plain prefix match on each data folder, and an empty entry matches every path. A data folder `/x/share` also matches `/x/share-extracted`.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: the "Mark as trusted" offer and the directory loader use the same test.
+	- Test case: none yet.
+
+- Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
+	- ID: 2026112815520012
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a folder, such as one from a zip or a USB stick, has `.payload`, a program with its exec bit, and `Invoice.pdf.lnk` pointing at it. Double-click "Invoice.pdf". A `Type=Link` .desktop file named `Invoice.pdf` with a PDF icon does the same.
+	- Incorrect behavior: the program runs at once.
+	- Expected behavior: the item for .lnk support on macOS and Linux says a .lnk is treated the way a symlink is. A symlink named `Invoice.pdf` to the same program opens as a PDF and runs nothing.
+	- Reproduced: yes, 20261128, Linux, for both.
+	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
+	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
+	- ID: 2026112815520013
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: as user A, put `x.nemo_action` with an exec condition under `C:\Users\Public\Documents\nemo-anywhere\actions\`. User B starts the program and right-clicks a file.
+	- Incorrect behavior: the condition runs as B. Thumbnailers under `thumbnailers\` there run while B browses, with no click.
+	- Expected behavior: data folders are the install's own and the user's own. design.md, data lookups "resolve wherever the folder was installed".
+	- Reproduced: no. Read only. The folder list was shown under wine.
+	- Possible cause: the released program never sets XDG_DATA_DIRS, so GLib's Windows default list puts `C:\ProgramData` and Public Documents first. Any user can make folders in both.
+	- Origin: f74f3467 20260905 (dedupe data dirs), plus the Windows port. Not seen by an earlier round. Plausible.
+	- Sweep: thumbnailers, search helpers, actions, and themes read the same list.
+	- Test case: none yet.
+
+- Code review 20261128 item 14. A picture with the same size and time as another gets the other's thumbnail and checksum, the checksum is written onto it, and a zoom overwrites the other's thumbnail.
+	- ID: 2026112815520014
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112709525243
+	- Target version: rc.1
+	- Steps to reproduce: 2 BMPs with different pixels, the same size, and the same time. Show A and let it be stored, then show B in a folder that isn't mostly pictures. Zoom in. Turn on writing checksums onto files to see the attribute.
+	- Incorrect behavior: B shows A's picture even after it is drawn from its own pixels. A's checksum is written onto B. After the zoom, A shows B's picture.
+	- Expected behavior: the file cache design, "A record is found by its checksum alone." A checksum written onto a file is that file's own. The 20261127 twin fix meant twins get their own thumbnails.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a lookup by size and time alone links B's name to A's record for good, and later reads trust that link.
+	- Origin: 6d52b4b1 20260921 (file cache), with the checksum read-back from 9291987e 20260922. The 20260928 round decided only the display of a twin. This is new ground, and it undoes the 20261127 fix. Confirmed.
+	- Sweep: the store and the small copy's checksum write go through the same link. Reload's forget by name deletes A's thumbnail through B.
+	- Note: the twin class has been changed 4 times, each time at when the checksum is taken. None removed the guessed link.
+	- Test case: none yet.
+
+- Code review 20261128 item 15. When another program removes one file of a selection, the selection jumps to a file next to it that nobody picked.
+	- ID: 2026112815520015
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101613053690
+	- Target version: rc.1
+	- Steps to reproduce: in a folder of 12 files, select file 3, then Ctrl+click 6 and 9. Remove file 6 from a terminal.
+	- Incorrect behavior: only file 5 is selected, and the view scrolls to it. Delete next trashes file 5. The icon view and the list view do the same.
+	- Expected behavior: the behavior models doc lists the only selections the program makes on its own, and a removal by another program isn't one of them. The neighbor rule in 2026101613053690 is for the user's own delete.
+	- Reproduced: yes, 20261128, Linux, in both views.
+	- Actual cause: every removal of a selected item hands the selection to a neighbor, whatever caused it.
+	- Origin: icon view, ca8dfd8e 20261107 (paste key, delete selection), a change from upstream. List view, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: a hidden-files toggle and moves by other programs take the same path.
+	- Note: the fix has to keep 2026101613053690's case, the user's own delete.
+	- Test case: none yet.
+
+- Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
+	- ID: 2026112815520016
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101405543076
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: run a script on `100%done.txt` and `My%20Report.pdf`. Or choose Run on `run%fme.sh` with `runme.sh` beside it.
+	- Incorrect behavior: the script gets `100one.txt` and `My0Report.pdf`. Run starts `runme.sh`.
+	- Expected behavior: programs get the names as they are. The bulk renamer already doubles `%` for the same call.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the command line goes through desktop-entry field code expansion before it is split.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: Run and Run in Terminal, Scripts, the tree, a drop onto an archive, actions run in a terminal, and Open in terminal.
+	- Test case: none yet.
+
+- Code review 20261128 item 17. A content search for an accented word, such as "café", misses the files that have it.
+	- ID: 2026112815520017
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a text file with "le café noir" in the usual spelling. Search its folder for the content "café".
+	- Incorrect behavior: no hit. Only a file with the decomposed spelling is found.
+	- Expected behavior: README advertises content search, and nothing limits it to ASCII.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the search text is normalized to the decomposed form, and the file text isn't normalized at all. Name search normalizes both sides and works.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 18. Pin File does nothing.
+	- ID: 2026112815520018
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: right-click a file and choose Pin File.
+	- Incorrect behavior: nothing is stored, the file doesn't move to the top, and the menu still offers Pin.
+	- Expected behavior: its tooltip, "Pin the selected file so it always appears at the top of this location's file list".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the pin is saved with a default of true, and the metadata writer drops a value equal to its default. The cached pin state is also never updated.
+	- Origin: c25c1a3b 20260725 (view defaults apply live), which added the drop rule, and 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
+	- Sweep: every boolean metadata write with a default was checked against its reader. Show thumbnails is the other mismatch, item 48.
+	- Note: the drop rule has needed workarounds before, in folder settings and the sort. A fix should check every caller at once.
+	- Test case: none yet.
+
+- Code review 20261128 item 19. Undo after a copy or move whose only file was skipped crashes the program.
+	- ID: 2026112815520019
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112418311521
+	- Target version: rc.1
+	- Steps to reproduce: paste a file into a folder that has one of the same name, choose Skip, then Edit and Undo.
+	- Incorrect behavior: the program crashes. Move, duplicate, and make link do the same.
+	- Expected behavior: no crash, and no undo offered for a job that did nothing.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the undo entry is kept when the job did nothing, and undo then starts a job with an empty file list, which the job queue reads without a check.
+	- Origin: inherited from upstream 6.6.4. 1e7a8caf 20261122 fixed only the first read of an empty list. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 20. Leaving or reloading a big folder in the list view freezes the window, for about 90 s at 100,000 files.
+	- ID: 2026112815520020
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open a folder of 100,000 files in the list view, with the cursor on the first row. Go up, or reload.
+	- Incorrect behavior: the window stops for 0.4 s at 10,000 files, 2.6 s at 30,000, and 88 s at 100,000.
+	- Expected behavior: design.md "Speed, memory and size" lists big folders as a measured case, and the window still responds while it loads.
+	- Reproduced: yes, 20261128, Linux. With the cursor on the last row, 30,000 files took 0.3 s.
+	- Actual cause: rows are removed one at a time from the top. Each time the cursor's row goes, GTK moves the cursor and clears the selection over every row left.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: closing a subfolder in the list removes its rows the same way.
+	- Test case: none yet.
+
+- Code review 20261128 item 21. Zooming keeps every icon it ever drew in memory until the window closes.
+	- ID: 2026112815520021
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: zoom an icon view across its range, then wait a minute. Or show 100 thumbnails with emblems and redraw them a few times.
+	- Incorrect behavior: memory went from 68 MB to 385 MB and stayed there. Emblemed thumbnails added about 60 MB per redraw.
+	- Expected behavior: the icon cache lets an icon go 30 s after the last view drops it, which is what its own cleanup is for.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the cache keeps a second reference, so its cleanup never runs. Its clock also wraps after 72 minutes of uptime. Emblemed thumbnails get a new key on every draw.
+	- Origin: inherited from upstream 6.6.4. The fork's free zoom sizes make every size a new key, where upstream had 7. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
+	- ID: 2026112815520022
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101405542891
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: icon view. Select 3 files, then right-click one of them without moving. Then the same in single-click mode.
+	- Incorrect behavior: the menu acts on 1 file. Ctrl+right-click takes the clicked icon out. In single-click mode the file opens before the menu shows.
+	- Expected behavior: the behavior models doc, "Mouse": on a selected object, the menu is for the selection.
+	- Reproduced: no. Read only.
+	- Possible cause: since the Windows right press starts a possible drag, a release with no drag goes through the left-click path. Only one branch of it checks the button.
+	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128.
+	- ID: 2026112815520000
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Target version: rc.1
+	- Requirements:
+		- Every line that goes into the program, forked and vendored code included: the archive core, the private library, the program itself, eel, the extension library, the vendored SHCL and BLAKE3, and the build, data, and helper files installed with it.
+		- Items 1 to 134 below have this ID as their parent.
+	- Progress log:
+		- 20261128-155200: Filed 122 defects and 12 enhancements. Of the defects, 31 are regressions or missed twins of an earlier fix, and the rest are new ground. 81 were reproduced, some only in part. The others were only read, and each says so.
+	- Decisions:
+		- It's not release-ready. Items 1 to 10 lose data or write outside the folder picked, and items 11 to 13 run programs nobody chose.
+		- Handlers and pointers that outlive their view came back again, in items 63, 64, 66, 81, 104, 113, and 121. The table in design.md and the lint don't reach a stored pointer, an idle, or a file call's callback.
+		- The metadata writer drops a value equal to the default it's given, and that rule broke 2 more callers, items 18 and 48. Fix every caller at once, not one site at a time.
+		- Same-size-and-time twins have been changed 4 times, each time at when the checksum is taken. Item 14 is the guessed link that all 4 left in place.
+		- The search skip list's link resolve has flipped twice. Fix it together with item 43 so it doesn't flip again.
+		- Decided against, already decided: delete and launch questions starting on the button that goes ahead (2026101816495207), a small copy's partial file and a twin's picture on the draw path (20260928), external disks with no block device of their own reading as internal (2026112709525243), the cache size box capped at 1024 (2026112309242604), a file with no format line reading backslashes the 2.x way (2026100314515200), a pasted line break in a rename off Windows (2026101319265113), the right-button band on Linux, the connecting cover blocking tab switches, and the D-Bus activation file written on each start.
+		- Decided against, by design: a bare list in a format 3 file read as a dev build's, SHCL lines it can't keep dropped with a warning, note lines in the info block, `--reset` keeping `metadata.json`, 2 versions at once wiping each other's cache, a merge into a junction already in the destination as Explorer does, a tab move reporting success before the target opens it, the tab menu's wait per copy, the checkmark stubs doing nothing while the switch is off, the symlink test made once in TEMP, an internal second volume under `/Volumes` counting as external on macOS, and the Cinnamon actions that can't show, which are off by default.
+		- Decided against, same-user threat model: any served method callable by another process of the same user, a squatted pipe or slot name blocking a copy or `--reset`, and FileManager1 starting one process per item with no cap.
+		- Decided against, upstream behavior kept: Places eject and unmount details, a blank bookmark name from an empty rename, the label written to GTK's shared bookmarks, a volume tooltip that can say "(null)", paste of a cut clearing the clipboard before the move ends, copying an empty selection in the menu update gap, the icon view's zoom reset on a view switch with per-folder settings off, names hidden below 32 px in the compact view, the trashed-on and permission date formats, disabled extensions still loading, a missing gsettings schema in a condition, and a recursive search following links out of its folder.
+		- Decided against, small leaks and slips on error or rare paths: a failed child in the recursive remove, compare by type on a file with no info, a duplicate search hit's reference, `--reset` given locations, the rename field's copy and cut text, a raw drop's file object, the Open with dialog after its window is gone, `%D` on a file with no mount, a recent file with no command line, the counted trash message's singular, the surrounding text mismatch for input methods, the format helper on a bad translated string, and content text of only spaces matching every file.
+		- Decided against, unreachable today: copy or move with no target folder, a canceled launcher drop proxy, the child count of a row with no children, a close-behind in a fresh slot, a canceled worker's search helper at exit, the search start and stop test's operator, the action manager's read after unref, the Properties COM uninit, the search hits-subtracted reference, the stored icon position's errno, and the monitor work area on a bad index.
+		- Decided against, too narrow: a settings save racing a worker thread's set, 2 copies setting keys across a stalled save delay, 2 copies saving shortcuts within milliseconds, the bin's name test with a junction inside a trashed folder, a case-only first part of a nested New folder, the Windows folder check's duplicate query, 2 copies opening tab menus at once, a splash hidden before its thread starts, the crash path's loader lock, a dropped startup id, the Wayland app id, and a launcher written through a dangling link of the same name.
+		- Decided against, checked and cheap enough: Windows batch arguments with line breaks, OLE blocks with no zero fill, the drag image's target device, default verbs for `%I` and `%V`, a drive root in a command template, the external drive test per checksum, a path over 260 characters reading as internal, the Places stats on each rebuild, Ctrl+A and lookups at 40,000 icons, canvas list walks, a Ctrl band reselecting kept rows, a stat per motion on a failed drag, the owner load in the compact view, the tree view realize handler, the search bar's key handlers, a modal dialog with its parent destroyed, and casefold matching in activation.
+		- Decided against, on a user action or from trusted input: a .desktop drop target read during a drag, the image folder look-ahead into an autofs mount, the command line asking a share it was given, the volume chart and XMP read in Properties, extension descriptions shown as markup, and a share suffix with `..` in a shortcut, which could name any path anyway.
+		- Decided against, cosmetic or trivial: an emptied settings group leaving its header, a server folder titled "Connecting to the network...", a log line with upstream's bug tracker address, the untranslated Rename template title, an older `.bad` copy overwritten by a newer one, line ends in a hand-edited bookmarks file, a wrong comment in the settings load, the small copy's checksum wait past its comment's 1 s, the ps2ascii helper's MIME type and priority, the hardlink question's default, and a New folder whose first rename was canceled keeping its fresh flag.
+		- Decided against, for later if it's ever asked for: a startup sweep of extract staging folders left by a crash, hard links kept in tar archives, a warning when a file changes size during a library compress, which the delete check already catches, zeroing passwords after use, and the hidden attribute on an indexed hit's parent folders, since the index switch is off by default.
+		- Decided against, SHCL rough edges that already warn: CR-only and UTF-16 files, a format line with tabs, and a set's cost with many kept bad lines.
+	- Test case: none, since it's a code review.
+
+- Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
+	- ID: 2026112815520023
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: have `data.txt` in the folder. Extract a zip whose `data.txt` is damaged, answer Replace, and give a wrong password or cancel midway.
+	- Incorrect behavior: the old file is gone, and `data.txt` has damaged bytes, or nothing after a wrong password. A cancel leaves a half-written file under its real name, with no error.
+	- Expected behavior: nothing lost on a failure. The copy job keeps the old file until the new one is whole.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: Replace removes the old file first, and a failed or canceled entry's output is never removed.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
+	- Note: the 20260928 decision about a small copy's partial file covers the small copy only, where the old file isn't removed first.
+	- Sweep: the hard link copy and the staged move go through the same remove-first step.
+	- Test case: none yet.
+
+- Code review 20261128 item 24. A damaged 7z extracts with no error, and the damaged file is kept as if whole.
+	- ID: 2026112815520024
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: change a data byte inside a 7z, then Extract.
+	- Incorrect behavior: success, no message, and the file has the damaged bytes. `7z t` says "CRC Failed".
+	- Expected behavior: a failed check is reported, as 7-Zip and bsdtar do.
+	- Reproduced: yes, 20261128, Linux, with libarchive 3.7.4. Zip is caught.
+	- Actual cause: libarchive reports a bad 7z CRC as a warning, and a warning is taken as success.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
+	- ID: 2026112815520025
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101009150766
+	- Target version: rc.1
+	- Steps to reproduce: make `a/b` through New folder. Outside the program, replace folder `b` with a file named `b`. Undo.
+	- Incorrect behavior: the file `b` is deleted without a question, and then `a` is removed.
+	- Expected behavior: 2026101009150766, "Undo takes away every folder the path made ... and stops at the first one that isn't empty any more." A file isn't a folder.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the undo removes each name without checking it is still a folder.
+	- Origin: bcdd7166 20261013 (nestdir). Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
+	- ID: 2026112815520026
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: add a note and an emblem to `report.txt`, delete it in the program, then make a new `report.txt`.
+	- Incorrect behavior: the new file shows the old note and emblem. The metadata file also grows with every deleted name.
+	- Expected behavior: design.md calls it the per-file metadata store, and it follows a file when it moves.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: nothing removes a file's entry when the program deletes or trashes it.
+	- Origin: 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
+	- Note: an editor that saves by rename must keep its file's metadata, so only the program's own deletes should drop it.
+	- Test case: none yet.
+
+- Code review 20261128 item 27. A shortcut change saved on a full disk cuts the shortcuts file short, and a linked shortcuts file becomes a plain file.
+	- ID: 2026112815520027
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112312455741
+	- Target version: rc.1
+	- Steps to reproduce: have 200 custom shortcuts. Change one when the disk can't take the whole file. Separately, make `accels` a symlink into a dotfiles folder and change one shortcut.
+	- Incorrect behavior: the cut-off file replaces `accels` with no warning, 200 custom lines down to 48. The symlink is replaced by a plain file, and the dotfiles copy never changes.
+	- Expected behavior: 2026112312455741, a save writes a new file beside `accels` and renames it into place, so a failed write leaves the old one. The settings writer follows a link.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: GTK's map save returns no error, so a short write isn't seen. The temp file is made beside the link, not its target.
+	- Origin: edaf0561 20261123 (accels shared, keyboard search). New ground. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
+	- ID: 2026112815520028
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: hand edit `settings.shcl` in a Latin-1 editor so a quoted value has `é` before an escaped quote. Change any setting so the file is saved.
+	- Incorrect behavior: the quote is written unescaped, the line no longer reads, and the key silently goes back to its default. Other bad bytes turn an escaped tab or newline into a different character.
+	- Expected behavior: a save writes what was read. SHCL's own file reader refuses text that isn't UTF-8, and the program bypasses it.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the program reads the file itself and hands it to the parser with no UTF-8 check. The parser's decoder assumes valid input, so a bad lead byte swallows the next bytes.
+	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
+	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
+	- Test case: none yet.
+
+- Code review 20261128 item 29. Adding a template with a name already in use replaces the old template without asking.
+	- ID: 2026112815520029
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: have `Templates/Report.txt`, then add or drag in another `Report.txt` on the Templates page.
+	- Incorrect behavior: the old content is gone, with no question and no message.
+	- Expected behavior: ask first, as Remove does since it moved to the trash.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the copy overwrites.
+	- Origin: inherited from upstream 6.6.4. The twin left alone when Remove was made safe. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
+	- ID: 2026112815520030
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
+	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
+	- Expected behavior: the contents change, or the dialog says what wasn't changed.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Note: the direct permission boxes follow links, so the 2 paths disagree.
+	- Test case: none yet.
+
+- Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
+	- ID: 2026112815520031
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: compress to 7z with password `pa"ss`, with Delete originals ticked.
+	- Incorrect behavior: the tool gets `pa\ss`. The delete check reads only headers, so it passes, and the originals go to the trash. The archive won't open with the typed password.
+	- Expected behavior: the compression design, "A password is handed over as a value." It arrives as typed.
+	- Reproduced: no. Read only.
+	- Possible cause: arguments are quoted by the C runtime's rules, and 7-Zip and rar parse their own command lines by other rules.
+	- Origin: 801ed014 20260821, with the quoting from 5bb4c8f1 20261006. Not seen by an earlier round. Plausible.
+	- Sweep: the extract lines pass the password the same way.
+	- Test case: none yet.
+
+- Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
+	- ID: 2026112815520032
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: an archive the library can't open, such as an encrypted 7z, that has a junction, extracted with a tool that restores it.
+	- Incorrect behavior: the move from staging goes into the junction and moves its target's files into the destination.
+	- Expected behavior: README, never outside the folder. A link is placed as a link or left out.
+	- Reproduced: no. Read only.
+	- Possible cause: GLib reports a junction as a folder, and only the folder type decides whether to go in.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
+	- ID: 2026112815520033
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a shortcut to Recycle Bin or a Control Panel page, or on one made off Windows. Change only the Comment and Tab away.
+	- Incorrect behavior: the shortcut's target is cleared. A shortcut with `%VAR%` in its path may be saved with the variable expanded.
+	- Expected behavior: the closed item for editing a .lnk's target, "A shortcut without a file target still opens for editing." Editing the Comment leaves the target alone.
+	- Reproduced: no. Read only. The native test already shows that saving an empty target clears it.
+	- Possible cause: every save rewrites the target from what was shown, and these targets show as empty.
+	- Origin: 7d29c122 20260829 (lnk editing). Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
+	- ID: 2026112815520034
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026092813381414
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a folder with a shortcut `STRASSE` and a separate file `Straße`. Edit link on `STRASSE`, set the name to `Straße`, Save.
+	- Incorrect behavior: the other file is replaced.
+	- Expected behavior: a taken name is refused unless it's the same file. design.md, "Make it hard to lose a file by accident."
+	- Reproduced: no. Read only.
+	- Possible cause: the same-file test folds case the full Unicode way, which matches "ss" to "ß", and NTFS doesn't.
+	- Origin: 1866e564 20260925. The POSIX twin was fixed in 20260928 item 14 by comparing the files themselves. Plausible.
+	- Sweep: the relative path builder in Make link compares parts the same way.
+	- Test case: none yet.
+
+- Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
+	- ID: 2026112815520035
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a beta2 profile with `settings.shcl`, `actions\`, `scripts\` and `search-helpers\` under `%LOCALAPPDATA%\nemo-anywhere`. Start rc.1.
+	- Incorrect behavior: the whole folder moves to `%APPDATA%\nemo-anywhere`. Actions, scripts, and helpers are still read from `%LOCALAPPDATA%`, so they drop out of the menus with no message.
+	- Expected behavior: changelog, "An existing settings folder is moved to the new place on first run, so nothing is lost."
+	- Reproduced: no. Read only.
+	- Possible cause: the settings file triggers the move, and then the whole shared folder is moved.
+	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
+	- ID: 2026112815520036
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
+	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
+	- Reproduced: no. Read only.
+	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
+	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
+	- ID: 2026112815520037
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
+	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
+	- Expected behavior: a declined delete counts as a skip. The recycle code says the shell's warning is asked back, which means one question.
+	- Reproduced: no. Read only.
+	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
+	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
+	- ID: 2026112815520038
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: on a PC not set to UTC, trash a file and press Undo.
+	- Incorrect behavior: nothing comes back, and the undo counts as done.
+	- Expected behavior: undo restores the file.
+	- Reproduced: no. Read only. The native test checks only the date's form.
+	- Possible cause: the deletion date is written with no time zone and read back as local time. If the shell's date is UTC, it misses the 2 s match.
+	- Origin: predates 0eee709. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.
+	- ID: 2026112815520039
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: mount a VHD into an empty NTFS folder. Open its parent, double-click the folder, then copy it keeping links.
+	- Incorrect behavior: it reads as a broken link, and Enter on the next question moves it to the trash. The link copy is reported done and points at a path that doesn't exist.
+	- Expected behavior: a mounted volume opens as a folder. The link ends notes say a target that can't be placed, such as a volume path, isn't called broken.
+	- Reproduced: no. Read only.
+	- Possible cause: the volume path's prefix is cut off, and what's left is read as a name under the parent.
+	- Origin: 57918546 20260902 (copying links), with the walk from eea8dfbe 20261004. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 40. Dropping files onto an untrusted .desktop launcher runs it, with no question.
+	- ID: 2026112815520040
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100702343600
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a mode 644 `Drop photos here.desktop` with `Type=Application` in a downloaded folder. Drag a file onto it.
+	- Incorrect behavior: its Exec line runs with the dropped file.
+	- Expected behavior: the "Untrusted application launcher" question a double-click gets.
+	- Reproduced: yes, 20261128, Linux, for the drop target and the run. The drag itself was only read.
+	- Actual cause: the trust check is only in activation.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
+	- ID: 2026112815520041
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493389
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a .lnk whose icon path is `\\.\UNC\srv\share\x.ico` or `\??\UNC\...`, or one whose icon comes from its environment block. Open its folder.
+	- Incorrect behavior: the share test says no, so the shell is asked for the icon and goes to the share. A dead host stalls, and a crafted file makes an outbound SMB connection.
+	- Expected behavior: 2026093010493389, "the share is never visited for an icon".
+	- Reproduced: yes for the share test's answer, 20261128, Linux. The fetch was only read.
+	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
+	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
+	- Sweep: the list of share spellings is kept in 3 places.
+	- Test case: none yet.
+
+- Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
+	- ID: 2026112815520042
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493450
+	- Target version: rc.1
+	- Steps to reproduce: a local folder has a symlink onto a mounted share. Rename it.
+	- Incorrect behavior: after the rename, its info is read again through the link, which waits on the share, about 20 s if it's dead. The link then shows as an opened folder.
+	- Expected behavior: design.md "Speed, memory and size", a link onto a share is listed as the link until someone opens it.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the rename and the set attributes callbacks were missed when the other info reads moved to the share-aware read.
+	- Origin: inherited query lines, left behind by cbd35596 20261005 (share follow-ups). A missed twin of 2026093010493450. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 43. A recursive search walks into network shares, through a link to one or into one mounted inside the folder.
+	- ID: 2026112815520043
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in `~/work`, put a link `nas` to a mounted share. Search `~/work` recursively for any name.
+	- Incorrect behavior: the whole share is walked and its files come back as hits. A share that doesn't answer stalls the search for each call.
+	- Expected behavior: design.md, the program never goes to a share on its own.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the walk follows links and never asks whether a folder is on a share.
+	- Origin: inherited walk. The resolve of every child came back in the 20261122 code fixup. Not seen by an earlier round. Confirmed.
+	- Note: the skip list's link resolve went from upstream's to GLib's and back on 20261122, to catch links into `/proc`. Fix it with this item so the 2 don't flip again.
+	- Test case: none yet.
+
+- Code review 20261128 item 44. Every window looks up each favorite's file when it starts, and again whenever another window changes the favorites, even favorites on a share.
+	- ID: 2026112815520044
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493450
+	- Target version: rc.1
+	- Steps to reproduce: add a file on a mounted share to Favorites, make the share unreachable, then open a new window.
+	- Incorrect behavior: each favorite on the share is queried with no user action. On a dead mount each query ties up a worker thread for good, and each reload adds more.
+	- Expected behavior: the program never visits a share on its own. The sweep of 2026093010493450 says the favorites check is an in-memory list.
+	- Reproduced: yes, 20261128, Linux, with a stand-in share.
+	- Actual cause: each load looks up every favorite's display name.
+	- Origin: 00d91350 20260719 (own favorites), the port of libxapp 2.8.8. Missed by the sweep of 2026093010493450. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
+	- ID: 2026112815520045
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026103116284963
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: turn on the Permissions source column, off by default, and open a folder on a share, or one with a link to a dead share.
+	- Incorrect behavior: each row's first draw waits on the share, about 20 s per dead target, with the window frozen.
+	- Expected behavior: 2026103116284963, a file on a share doesn't get an owner lookup. The Owner column already skips shares.
+	- Reproduced: no. Read only.
+	- Possible cause: the share check went into the Owner column and not into its twin beside it.
+	- Origin: 3a454750 20260822 (columns and properties wording). The Owner check came in f533e0fc 20260918. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
+	- ID: 2026112815520046
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: start the program with a downloads folder as its working folder, with a `7z.exe` or `pdftotext.bat` in it. Compress to 7z, or content search a PDF.
+	- Incorrect behavior: the planted program runs. Its presence also passes an action's or a helper's TryExec.
+	- Expected behavior: tools come from the program's folder, Program Files, or PATH.
+	- Reproduced: no for a real run. The lookup took a program from the current folder under wine.
+	- Possible cause: GLib's program lookup on Windows checks the current folder second, and takes `.bat` and `.cmd`.
+	- Origin: 6436ac6a 20261013 for the archive tools, 8be20bad 20260829 for helpers. Not seen by an earlier round. Plausible.
+	- Sweep: the archive tools, search helpers, action Exec and Dependencies, exec conditions, and the launcher's 3 lookups.
+	- Test case: none yet.
+
+- Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
+	- ID: 2026112815520047
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: add `proj/build` to the search's skip folders, put `needle.txt` in `proj/build-tools`, and search `proj` for it.
+	- Incorrect behavior: no hit. The default `/dev` entry also skips `/devel` and `/devices`.
+	- Expected behavior: the setting, "Paths or folder names a search never enters". It names folders.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a plain string prefix test, with no check for a separator after it.
+	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
+	- Sweep: on Windows the walk also compares case and slash direction exactly, so `c:/work/BUILD` never matches.
+	- Test case: none yet.
+
+- Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
+	- ID: 2026112815520048
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: with per-folder settings on and thumbnails for local files, untick Show thumbnails in a local folder. Then, with remembering off and thumbnails Never, tick it.
+	- Incorrect behavior: the first keeps showing thumbnails. The second writes a value nothing reads and changes nothing.
+	- Expected behavior: the choice applies. design.md "Per-folder view state", the window keeps what was picked in it until it closes.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the same default mismatch as item 18, and with remembering off there's no window-held state for it.
+	- Origin: c25c1a3b 20260725, and the per-folder settings work of 20260917. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 49. The action layout editor shows switched-off actions as on once the list of them is long.
+	- ID: 2026112815520049
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026110911301888
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: switch any action on or off in Settings, then open the layout editor.
+	- Incorrect behavior: the editor reads an empty list, and every action shows as on.
+	- Expected behavior: the editor shows the list the program reads.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the editor's own reader knows only a list on one line. Since 20261125 a long list is written one item per line.
+	- Origin: regression from 2026110911301888, f728bca6 20261125. Its sweep covered only the program's own save. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 50. A bookmark added in one window can vanish when another window saves its bookmarks at about the same time.
+	- ID: 2026112815520050
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: 2 windows. Add a bookmark in window A while window B adds one and saves. Then change any bookmark in A.
+	- Incorrect behavior: A never sees B's bookmark, and A's next save drops it from the file.
+	- Expected behavior: a change in one window doesn't erase another window's.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the file watch is off during a save and comes back on without checking what is on disk. A change made while a load is in flight is lost the same way.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
+	- ID: 2026112815520051
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: an action with `Exec=dump.sh %U` on "John's report.txt", and one with `%N` on "plain one.txt".
+	- Incorrect behavior: the first never runs, and only a debug line is written. On 2 such files it gets one merged argument. `%N` gives 2 arguments.
+	- Expected behavior: the sample action, "%U - insert URI list of selection", with an unquoted `%U` in its own Exec line.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: only paths are escaped. URIs keep their apostrophes, and names go in raw.
+	- Origin: inherited from upstream 6.6.4. The Windows paths sweep covered paths only. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
+	- ID: 2026112815520052
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101613053690
+	- Target version: rc.1
+	- Steps to reproduce: list view, files `a` to `h`. Select `b` and `f`, then Shift+Delete.
+	- Incorrect behavior: `e` is selected.
+	- Expected behavior: 2026101613053690, "the object before the first deleted one is selected", in every view.
+	- Reproduced: yes, 20261128, Linux. The icon view is right.
+	- Actual cause: each removal overwrites the row to select, so the last one wins.
+	- Origin: inherited, with the change to "before" from ca8dfd8e 20261107. Its tests cover a single delete only. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 53. A plain click on an item that's already selected leaves the focus behind, so Shift+arrow and Ctrl+Space act from the old place.
+	- ID: 2026112815520053
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: list view. Click f01, press Shift+Down twice, click f01 again, then press Shift+Down. Or Ctrl+Space after that click.
+	- Incorrect behavior: Shift+Down selects f01 to f04. Ctrl+Space toggles f03.
+	- Expected behavior: the behavior models doc, a plain click on an object selects it alone, and the focus and anchor move there.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the release moves the selection but not the cursor.
+	- Origin: inherited lines. A missed twin of 65d0964d 20261110, which fixed the Ctrl branch of the same function. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 54. In the icon views, arrow keys after a Ctrl+click or a Shift+click start from the far end of the selection, not from the icon clicked.
+	- ID: 2026112815520054
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026102412041969
+	- Target version: rc.1
+	- Steps to reproduce: 20 files at 8 a row. Click 17, Shift+click 1, then Shift+Down. Or click 1, Ctrl+click 17, Ctrl+click 2, then Ctrl+Shift+Down.
+	- Incorrect behavior: the first collapses to file 17 alone. The second selects 1 to 17, adding 11 icons nobody touched.
+	- Expected behavior: the behavior models doc, Ctrl+click and Shift+click move the focus to the clicked object, and Shift runs go from the anchor to the new focus.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a click clears the focus, and nothing sets it again.
+	- Origin: inherited start point. e0c59af7 20261109 didn't cover clicks. Not seen by an earlier round. Confirmed.
+	- Note: 2026102412041969 has clicks clear the focus so no outline shows. A fix needs a focus that isn't drawn.
+	- Sweep: Page Up and Page Down start from the same place. The list view has a similar fault after a Ctrl+click.
+	- Test case: none yet.
+
+- Code review 20261128 item 55. When another program removes any file, the focus outline shows on the file next to it, and the next arrow key jumps from there.
+	- ID: 2026112815520055
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: icon view. Click file 1, remove file 15 from outside, then press Down.
+	- Incorrect behavior: the outline shows on file 14, and Down selects file 19.
+	- Expected behavior: the behavior models doc, no outline except after a Ctrl+arrow, and plain arrows count from the selection's ends.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the focus is handed to the neighbor when there was none.
+	- Origin: an inherited line that became wrong with e0c59af7 20261109. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
+	- ID: 2026112815520056
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a home with no Desktop and no `user-dirs.dirs`. Open a window. On Windows, use a profile whose Desktop is in OneDrive.
+	- Incorrect behavior: `~/Desktop` is made. On Windows an empty `%USERPROFILE%\Desktop` is made, and the sidebar's Desktop and the path bar point at it.
+	- Expected behavior: design.md goals, belong to no desktop, and fit each platform natively. The sidebar and bookmarks agree on one Desktop.
+	- Reproduced: yes on Linux, 20261128. Windows was only read.
+	- Actual cause: the path bar calls the Desktop lookup that makes the folder. On Windows that lookup reads only the XDG file.
+	- Origin: inherited from upstream 6.6.4. The Windows half is the fork's. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 57. After a display scale change, icons already seen come back at the old scale.
+	- ID: 2026112815520057
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows, Linux on Wayland
+	- Target version: rc.1
+	- Steps to reproduce: show a folder at 100%, then move the window to a 200% monitor.
+	- Incorrect behavior: icons already drawn come back half size or blurry.
+	- Expected behavior: design.md "Scaling and startup", moving to a monitor at another scale redraws rather than restretches.
+	- Reproduced: yes for the cache, 20261128, Linux. The window was only read.
+	- Actual cause: the icon cache's key has no scale.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed in part.
+	- Test case: none yet.
+
+- Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
+	- ID: 2026112815520058
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: as a normal user, open Properties on a read-only .desktop file, change Comment, press Enter.
+	- Incorrect behavior: the field keeps the new text, and only a log line says the save failed. Leaving the field again doesn't retry.
+	- Expected behavior: say the change wasn't saved, or show the fields read-only.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
+	- ID: 2026112815520059
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Open With, browse, and pick `C:\Program Files\Viewer\viewer.exe`.
+	- Incorrect behavior: the box gets the path in single quotes, the stop icon shows, and OK stays off.
+	- Expected behavior: the box's own tip, a path with spaces goes in double quotes. The browse button fills it that way.
+	- Reproduced: no for the dialog. The split of a single-quoted path was shown on Linux, 20261128.
+	- Possible cause: the browse result is quoted the POSIX way.
+	- Origin: the quote is upstream's. It became a fault with the Windows paths work. A missed twin of that sweep. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 60. Run in Terminal on a program whose path has a space passes a stray backslash to most terminals, so it fails.
+	- ID: 2026112815520060
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: an executable script at `~/My Scripts/run.sh`. Choose Run in Terminal with alacritty, konsole, xterm, or tilix.
+	- Incorrect behavior: the terminal gets `My\ Scripts/run.sh` as the path, which doesn't exist. Nothing reports it.
+	- Expected behavior: the script runs, as it does with gnome-terminal and kitty.
+	- Reproduced: yes, 20261128, Linux, with a stand-in terminal.
+	- Actual cause: spaces are escaped with a backslash inside a line that is already quoted.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: 16 of the 20 terminals on the known list are marked for the escape. Actions run in a terminal go the same way.
+	- Test case: none yet.
+
+- Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
+	- ID: 2026112815520061
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: install the .deb, .rpm, or tarball, choose Open as Root, and authenticate.
+	- Incorrect behavior: the root copy starts with no display and no window appears.
+	- Expected behavior: design.md, "Hide or gray out what a platform can't do, rather than failing at it."
+	- Reproduced: no. Read only.
+	- Possible cause: pkexec keeps the display only for an action whose policy allows a GUI, and that policy is installed only by a build into `/usr`.
+	- Origin: db7a551b 20260908 (trim the drop). Open as Root is inherited. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
+	- ID: 2026112815520062
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: FreeBSD, macOS
+	- Target version: rc.1
+	- Steps to reproduce: on FreeBSD install the pkg and PyGObject as its message says, then press Layout editor in Settings.
+	- Incorrect behavior: nothing opens. FreeBSD has no `/usr/bin/python3`, and on macOS that one has no PyGObject.
+	- Expected behavior: it runs, as the FreeBSD pkg message promises.
+	- Reproduced: no. Read only, from the released FreeBSD tarball.
+	- Possible cause: the script's first line names `/usr/bin/python3`.
+	- Origin: inherited from upstream 6.6.4. The pkg message is from 6f96777c 20261007. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 63. After a switch of view type, the folder bars still use the old view, so "More info" in the scripts or actions folder crashes and Restore in the trash does nothing.
+	- ID: 2026112815520063
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open the scripts folder in the icon view, press Ctrl+1, and click More info. Or open the trash, Ctrl+A, Ctrl+1, then Restore.
+	- Incorrect behavior: the first crashes. The second logs a critical and restores nothing.
+	- Expected behavior: no crash, and Restore restores the selection.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the bars are made again only when the location changes. A view type switch replaces the view and keeps the location, so the bars keep a pointer to the freed view.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: the thumbnail problem bar has the same pattern.
+	- Note: handlers and pointers that outlive their view have now come back 5 times: 20260919 items 3 and 10, 20260928 item 22, 2026112309242601, and this round's items 63, 64, 66, 81, 104, and 113.
+	- Test case: none yet.
+
+- Code review 20261128 item 64. Settings crashes on Enter in the search box when the Actions, Extensions, or Templates list was rebuilt after the results came up.
+	- ID: 2026112815520064
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026111912460963
+	- Target version: rc.1
+	- Steps to reproduce: open Settings and type part of an action's name. While the results show, a file in an actions folder changes. Press Enter.
+	- Incorrect behavior: Enter reads a freed widget. It usually works by luck and crashes when the memory is reused.
+	- Expected behavior: Enter goes to the setting, or does nothing.
+	- Reproduced: yes, 20261128, Linux, with freed memory filled.
+	- Actual cause: each result keeps a bare pointer to its widget, and those lists free their rows on every refresh.
+	- Origin: 507bd996 20261119 (settings search). New ground. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
+	- ID: 2026112815520065
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in the Bookmarks window, press Delete twice quickly on a long list, or drag a bookmark to a new place.
+	- Incorrect behavior: the save thread reads bookmarks the window has freed.
+	- Expected behavior: no crash, and a save writes a whole list.
+	- Reproduced: yes with a widened window, 20261128, Linux.
+	- Actual cause: the save thread walks the live list with no lock and no copy.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
+	- ID: 2026112815520066
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open Properties on an image on a slow disk, then close it before the Image tab fills.
+	- Incorrect behavior: the load finishes on the freed page.
+	- Expected behavior: closing cancels the load safely.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the page's file calls keep no reference to it, and a canceled call still calls back.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
+	- ID: 2026112815520067
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100617051745
+	- Target version: rc.1
+	- Steps to reproduce: content search a folder of PDFs where the converter stalls on one.
+	- Incorrect behavior: the search never finishes. After Stop the helper keeps running, and a worker thread stays blocked on it.
+	- Expected behavior: Stop ends the search's own work, as Escape does.
+	- Reproduced: yes, 20261128, Linux, with a stand-in helper.
+	- Actual cause: the read is canceled but the wait for the helper isn't, and nothing ends the helper.
+	- Origin: inherited from upstream 6.6.4. The current line is from 00770f3f 20261006. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 68. The list view rebuilds every visible icon on every redraw, since its row cache never serves.
+	- ID: 2026112815520068
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open a folder in the list view and redraw it, by hovering or scrolling.
+	- Incorrect behavior: 5 redraws of 10 rows made 100 new icon images, and none came from the cache.
+	- Expected behavior: closed item 53 of code review 20260815, "the rendered row is cached and reused across draws".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the cache serves only when no drag is set up, and the view sets one up when it's built and on every press.
+	- Origin: 71af3b1d 20260817. A fix for 20260815 item 53 that never worked. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 69. Properties on a few thousand selected files freezes the program for seconds to minutes.
+	- ID: 2026112815520069
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: Ctrl+A in a folder of 4,000 files, then Properties.
+	- Incorrect behavior: one update of the contents line takes 0.5 s at 1,000 files, 9 s at 4,000, and 39 s at 8,000, on the window's thread.
+	- Expected behavior: about linear.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: every pair of files is compared to see if one is inside the other.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 70. Counting a big folder's size in Properties gets slower with the square of its file count.
+	- ID: 2026112815520070
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: open Properties on a folder tree with a few hundred thousand files.
+	- Incorrect behavior: window-thread time was 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
+	- Expected behavior: about linear.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each file is looked up in a plain array of every file seen so far, to catch hard links.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 71. A folder of 40,000 files that aren't pictures keeps the window's thread busy for about 47 s after it lists.
+	- ID: 2026112815520071
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open a folder of 40,000 empty text files in the icon view.
+	- Incorrect behavior: low-priority work waits under 0.25 s at 10,000 files, 2.6 s at 20,000, and about 47 s at 40,000. Places updates, the tree, and the cache prune wait that long, and one core stays busy.
+	- Expected behavior: per-file work stays linear.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each file's finished check walks the whole low-priority queue looking for a file that wants a thumbnail.
+	- Origin: 35a49896 20261020 (queue order). Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 72. Reading a stored thumbnail back by its checksum writes to the file cache every time.
+	- ID: 2026112815520072
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: store 2,000 thumbnails with checksums, then look each one up by name and checksum.
+	- Incorrect behavior: every lookup is a write. 2,000 took 0.95 s and wrote 4.1 MB, against 0.04 s and no writes by name only. Draws then queue behind other windows' writes.
+	- Expected behavior: a read stays a read. The file cache design says a write per draw would buy nothing.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a hit by checksum is treated as a hit under another name, even when the name already points at that record.
+	- Origin: 42adbdfd 20260921 (files table). Not seen by an earlier round. Confirmed.
+	- Note: item 14's fix touches the same lines.
+	- Test case: none yet.
+
+- Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
+	- ID: 2026112815520073
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100512334934
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
+	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
+	- Expected behavior: the trash fix, an empty card reader can't bring up the shell's insert-disk prompt.
+	- Reproduced: no. Read only.
+	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
+	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
+	- ID: 2026112815520122
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Read every entry's data and check it before any original goes.
+		- A failed check, a warning included, keeps the originals and names the file.
+	- Note: today a writer fault or a bad write passes the check. WinRAR and 7-Zip test with checksums before they delete. The compression design asks only for names and sizes, so this is an enhancement. Item 24 is the same read on the extract side.
+	- Test case: none yet.
+
+- Code review 20261128 item 123. Collapsing a subfolder in a big list view should not measure every row again.
+	- ID: 2026112815520123
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- A collapse, or leaving a folder with a subfolder open, measures only when the closed rows set a widest value.
+	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
+	- Test case: none yet.
+
 - With OLE drag on, a GTK drag on Windows may keep its whole drag window.
 	- ID: 2026102112223038
 	- Type: Bug
@@ -270,6 +1658,864 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: in 2026111011410487. The pinned GTK has to free a drag canceled in the turn it began.
 	- Verified: under wine, GTK 3.24.52, with OLE on, a begin and cancel in one turn keeps the context at 1 ref and its window at 4, every round. A cancel 300 ms in frees both, as does OLE off either way. It was the same on Windows 11 on 20261022. With the patch, on Windows 11 on 20261022, a cancel in the same turn releases the source, and the context and window are freed every round. The timed cancel and GTK's own protocol are unchanged.
 	- Swept: the app's own OLE drag source in `nemo-dnd-win32.c` calls `DoDragDrop` and releases in one call, without any pending state. GDK's drag drop has the same hole before `DoDragDrop`, noted with the patch.
+
+- Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
+	- ID: 2026112815520134
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: with checksums written onto files, write one onto an NTFS file, change the file, and let a new checksum be written.
+	- Incorrect behavior: the file's modified time may move on the second write.
+	- Expected behavior: writing a checksum onto a file never changes its contents or its modified time.
+	- Reproduced: no. Read only. The tests check only a first write.
+	- Possible cause: the stream is opened to replace an existing one before the file's time is frozen.
+	- Origin: the Windows stream writer. Not seen by an earlier round. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 74. A hard link to a symlink in a tar is extracted as a copy of whatever the link points at, files outside included.
+	- ID: 2026112815520074
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a tar with `s` linked to a private file outside, and a hard link `h` to `s`. Extract it.
+	- Incorrect behavior: `h` is a plain file with the outside file's contents. tar makes `h` another link.
+	- Expected behavior: matches tar, and never reads outside the folder on the archive's say-so.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the copy follows the source link.
+	- Origin: copy flags from 855a49c7 20260821. Reachable since b9328564 20261122, the tar hard link fix. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 75. Folder permissions aren't put back on extract, so a 0700 folder comes back 0755.
+	- ID: 2026112815520075
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: compress a folder with a 0700 subfolder in zip, tar.gz, 7z, or rar, then extract it.
+	- Incorrect behavior: the subfolder is 0755 in all 5 ways tried. File modes and symlinks come back right.
+	- Expected behavior: folder modes and dates come back, as tar does.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a folder entry's mode and date are never applied.
+	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 76. A file whose name has a backslash is extracted as a folder and a file.
+	- ID: 2026112815520076
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: compress `back\slash.txt` and extract it.
+	- Incorrect behavior: it comes back as `back/slash.txt`, in all 5 ways tried. The program's own archives don't round-trip.
+	- Expected behavior: the name comes back as it went in.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: every backslash is taken as a separator. Its comment says a backslash isn't a name character on either platform, which isn't so off Windows.
+	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 77. A wrong archive password takes about 6 s, ends with "Too many incorrect passphrases", and can't be typed again.
+	- ID: 2026112815520077
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: extract an encrypted zip and type the wrong password.
+	- Incorrect behavior: about 6 s, libarchive's own message, and no second prompt.
+	- Expected behavior: "wrong password", and ask again.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the password callback gives the same password every time it is asked, and libarchive asks 10,000 times.
+	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 78. After undoing a copy, a new folder, a duplicate, or a link, the next operation can't be undone, and the menu offers Redo of the old one.
+	- ID: 2026112815520078
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: copy `x` into a folder, Undo and confirm the delete, then copy `y` into it.
+	- Incorrect behavior: the copy of `y` has no undo, and Edit still offers "Redo copy" for `x`.
+	- Expected behavior: the latest operation is the one offered for undo.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the undo-in-progress flag is cleared only on the trash path, so an undo that deletes leaves it set for the next job.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 79. Saving Edit link on a shortcut named `Doc.LNK` renames it to `Doc.lnk`.
+	- ID: 2026112815520079
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026102220565281
+	- Target version: rc.1
+	- Steps to reproduce: Edit link on `Doc.LNK`, leave the name, Save.
+	- Incorrect behavior: the file is renamed to `Doc.lnk`.
+	- Expected behavior: 2026102220565281, "a name already ending in .lnk in any case is kept".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the shown name drops the extension, and a lower-case one is put back.
+	- Origin: 1866e564 20260925. A missed site of 2026102220565281's sweep. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 80. Make link with Shortcut, on a file whose name isn't valid UTF-8, writes a shortcut that leads nowhere and reports success.
+	- ID: 2026112815520080
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a file named `café.txt` in Latin-1. Make link, Shortcut.
+	- Incorrect behavior: the shortcut has no path, and the job says it worked.
+	- Expected behavior: Make link refuses a target it can't record.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a failed conversion to UTF-16 writes an empty string and isn't checked.
+	- Origin: ea5f73c7 20260924. 745ac2a6 20261004 removed the check for a shortcut with no path. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 81. Restore from Trash can use a closed window.
+	- ID: 2026112815520081
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: restore an item whose folder is on a slow or sleeping disk, and close the window before the folder check finishes.
+	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
+	- Expected behavior: no use of a freed window.
+	- Reproduced: no. Read only.
+	- Possible cause: no reference or weak pointer on the window.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 82. On Linux with gvfs, removing a custom icon or a note that another file manager set doesn't stick.
+	- ID: 2026112815520082
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a folder with a custom icon set by Nautilus or upstream Nemo. Reset the icon here, then reload.
+	- Incorrect behavior: the gvfs icon shows again.
+	- Expected behavior: design.md, a gvfs metadata daemon may supply the same keys, but ours wins.
+	- Reproduced: no. Read only.
+	- Possible cause: a removed key leaves nothing behind to win.
+	- Origin: 5d96d9b4 20260722 (metadata store). Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 83. The thumbnail problem bar asks for admin rights to fix a folder the program no longer writes, and its Fix runs upstream's `nemo`.
+	- ID: 2026112815520083
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: leave a root-owned file under `~/.cache/thumbnails`, open a folder with thumbnails on, and press Fix.
+	- Incorrect behavior: the bar says the thumbnail cache needs admin rights. Fix runs `pkexec nemo --fix-cache`, which is upstream's program or nothing, and the window freezes until the prompt is answered.
+	- Expected behavior: the thumbnails design says nothing is written back to that folder, so there's nothing to fix.
+	- Reproduced: no. Read only.
+	- Possible cause: inherited code left after the file cache took over the writes.
+	- Origin: inherited from upstream 6.6.4. The thumbdb notes named it as a candidate for an item, and it was never filed. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 84. When the file cache can't be opened, the cleanup tries again and logs a warning every minute, for good.
+	- ID: 2026112815520084
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: make the cache file or its folder unwritable, and leave the program idle.
+	- Incorrect behavior: the cache is opened again and a warning is logged each minute.
+	- Expected behavior: a failed pass waits the minimum gap, the code's own rule for other failures.
+	- Reproduced: no. Read only.
+	- Possible cause: an open failure returns before the next due time is set.
+	- Origin: the prune from 20260921. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 85. A cache size or thumbnail memory setting put back to its default stays in the settings file.
+	- ID: 2026112815520085
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: set the cache size to 3 in Settings, then back to 2, the default.
+	- Incorrect behavior: `max-size-gib: 2` stays in the file, so a later change to the default never reaches this user.
+	- Expected behavior: the settings design, "A value equal to its default is dropped."
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the setter for decimal values never drops a default. The others do.
+	- Origin: fa8f6530 20260804 (shcl config layer). Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 86. `terminal.exec-arg` is in the settings file and the schema, but nothing reads it.
+	- ID: 2026112815520086
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: set `terminal.exec-arg` in `settings.shcl`, then use Open in Terminal.
+	- Incorrect behavior: nothing changes.
+	- Expected behavior: a listed key does what its summary says, or isn't listed.
+	- Reproduced: no. A search for readers outside the tests finds none.
+	- Possible cause: the key came over from Cinnamon's schema, and upstream never read it either.
+	- Origin: 3d1c55c6 20260827, with its row from 459d24cf 20261005. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 87. Settings pages and the Edit menu use some mnemonic letters twice, so Alt and the letter moves between 2 items instead of acting.
+	- ID: 2026112815520087
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026102218380003
+	- Target version: rc.1
+	- Steps to reproduce: Settings, Windows page, Alt+S or Alt+I. Views, Default tab, Alt+C. With an archive selected, Alt+E then N.
+	- Incorrect behavior: focus moves between the 2 items with the letter.
+	- Expected behavior: 2026102218380003, GTK steps between 2 items that share a letter rather than opening one.
+	- Reproduced: yes for the clashes, 20261128, from the UI files.
+	- Actual cause: labels added in different rounds.
+	- Origin: 76cf8fa3 20260901 and 37b82535 20260917 for Settings, d7b5b37e 20261110 for Select none against Mount archive. The 20260928 round noted the S and I pair for the next round and didn't file it. Confirmed.
+	- Sweep: Sort folders and Sort favorites share F on both Views tabs. Pin and Unpin share I with Invert selection.
+	- Test case: none yet.
+
+- Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
+	- ID: 2026112815520088
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a program whose command is `cmd.exe /c start "" "%1"`, from the registry or saved as the default.
+	- Incorrect behavior: every `""` in the line is removed, so `start` takes the file's path as its window title and opens a console.
+	- Expected behavior: only the empty argument a dropped `%2` leaves behind is removed.
+	- Reproduced: yes for the command it builds, 20261128, Linux.
+	- Actual cause: a search and erase over the whole finished line.
+	- Origin: 82d19eca 20260829 (file associations). Not seen by an earlier round. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 89. On a domain-joined Windows PC away from its network, owner names can stall the window, though the code says it never asks a domain controller.
+	- ID: 2026112815520089
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: show Owner for files owned by a domain account the PC hasn't cached, with the network off.
+	- Incorrect behavior: the first lookup for each account waits on the domain controller, on the window's thread.
+	- Expected behavior: its comment, "Only the local account database is asked."
+	- Reproduced: no. Read only.
+	- Possible cause: the account lookup with no system name asks the primary domain and trusted domains too.
+	- Origin: f533e0fc 20260918 (owner names on windows). Left by the 20260928 round for a Windows box. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 90. On Windows, a share listed under a server reports the wrong parent, so going Back doesn't select it.
+	- ID: 2026112815520090
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: open a server in Network, open one of its shares, then press Back.
+	- Incorrect behavior: the share's parent reads as Network itself, with the name `SRV/share`, so it isn't found under its server.
+	- Expected behavior: a share comes out under its server.
+	- Reproduced: no. Read only.
+	- Possible cause: the 2-level layout was added to the path resolve but not to the parent and name.
+	- Origin: d6d73a27 20260722 (win network backend). 20260804 item 12 fixed only the separator. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 91. On Linux, Open in Terminal does nothing when the terminal setting has a quoted word or a path with a space.
+	- ID: 2026112815520091
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: set the terminal to `"/opt/My Term/term"`, then Open in Terminal.
+	- Incorrect behavior: the start fails with no message.
+	- Expected behavior: the terminal preference item, splitting follows 3 rules: a quoted first word, then a string that names a program on its own, then the first space. Windows already does.
+	- Reproduced: no. Read only.
+	- Possible cause: the line is split at every space with the quotes kept.
+	- Origin: inherited split. The fallback around it is from 60d1b786 20260817. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 92. On Windows, a script in a folder with a long path can get file names relative to the wrong folder.
+	- ID: 2026112815520092
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: with long paths off, run a script on a file in a folder whose path is over 260 characters.
+	- Incorrect behavior: the script gets `file.txt` relative to the program's own working folder.
+	- Expected behavior: the script acts on the selected files.
+	- Reproduced: no. Read only.
+	- Possible cause: the change into the viewed folder can fail, and that isn't checked before relative names are passed.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 93. Copying tens of thousands of files freezes the window each time another program reads the clipboard as text.
+	- ID: 2026112815520093
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: Ctrl+C on 50,000 files with a clipboard manager running.
+	- Incorrect behavior: the text form is built by walking the list once per item.
+	- Expected behavior: one walk.
+	- Reproduced: no. Read only.
+	- Possible cause: the list length is counted inside the loop.
+	- Origin: inherited from upstream 6.6.4. The 20261122 fixup fixed the clipboard file but not the monitor. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 94. Each folder visit adds another column-reorder handler, so a column drag saves the order once per folder seen.
+	- ID: 2026112815520094
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: go into a subfolder and back 5 times, then drag a column header.
+	- Incorrect behavior: there were 11 handlers instead of 1, and each one saves the column order.
+	- Expected behavior: 1 handler per view.
+	- Reproduced: yes, 20261128, Linux, for the handler count.
+	- Actual cause: the handler is connected each time a folder starts loading.
+	- Origin: inherited from upstream 6.6.4. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 95. The icon view's keyboard reveal timer isn't reset when it's removed, so a later arrow key can log a GLib critical.
+	- ID: 2026112815520095
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: an icon removed within 10 ms of an arrow key, then another arrow key.
+	- Incorrect behavior: "Source ID not found", and the timer keeps a pointer to the freed icon.
+	- Expected behavior: the timer and its icon are cleared once it is removed.
+	- Reproduced: no. Read only.
+	- Possible cause: the remove call leaves the id and the icon as they were.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 96. Changing the compact view's default size resets the zoom of the icon view in front.
+	- ID: 2026112815520096
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: with per-folder settings off, zoom an icon view to 256, then change the compact view's default size.
+	- Incorrect behavior: the icon view jumps back to its default. Each of the 3 icon-type defaults resets the other 2.
+	- Expected behavior: its comment, "A new default is about the folder in front." design.md, the window keeps the same pair while it's open.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: one handler for all 3 keys, which clears every view's held size.
+	- Origin: 15434f49 20260917 (per-folder settings), widened by 0dd6c0aa 20260921. A missed axis of the 20260815 fix for open tabs. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 97. "Sort folders first" in Settings writes GTK's file chooser setting into dconf, or the Windows registry.
+	- ID: 2026112815520097
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: toggle Sort folders first, then read GSettings.
+	- Incorrect behavior: `org.gtk.Settings.FileChooser sort-directories-first` is written, which changes every GTK program's file chooser.
+	- Expected behavior: README, "There's no registry, no dconf". design.md, "Read the system's settings, don't rewrite them."
+	- Reproduced: yes, 20261128, Linux, with a file backend. The registry write was only read.
+	- Actual cause: upstream's push to the GTK file chooser was kept when GSettings went away.
+	- Origin: 0514abfb 20260804 (settings on shcl) moved upstream's write. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 98. In the icon view, Arrange by name right after Manually isn't saved, so the old sort comes back.
+	- ID: 2026112815520098
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: an icon view sorted by size, then Arrange Manually, then Arrange By name, then reload.
+	- Incorrect behavior: the shared sort stays size, so the list view and the reloaded icon view sort by size.
+	- Expected behavior: design.md "Views and list columns", the views share one sort, and the user's pick is the sort.
+	- Reproduced: no. Read only.
+	- Possible cause: leaving manual layout sets name without saving it, and the pick returns early as unchanged.
+	- Origin: inherited from upstream. Shows across views since 423455c4 20261019. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 99. A program on the session bus that asks a copy to open an empty list of files crashes that copy.
+	- ID: 2026112815520099
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: call `org.gtk.Application.Open` on a running copy with an empty file list.
+	- Incorrect behavior: the copy aborts and writes a crash report.
+	- Expected behavior: an empty list is ignored, or opens the default folder as its comment says.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the open handler passes a missing location on to the window.
+	- Origin: inherited from upstream 6.6.4. A sibling of 20260804 item 19. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 100. design.md's Security section says other programs can reach only the freedesktop interface, but each copy serves 5 more.
+	- ID: 2026112815520100
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: list the interfaces a running copy serves on the session bus.
+	- Incorrect behavior: the doc lists only FileManager1. Each copy also serves GTK's application and actions interfaces and the program's own settings and tabs interfaces, which can open any location in a window or set settings in every copy.
+	- Expected behavior: design.md says what the bus can reach. Nothing on the bus can copy, move, trash, or delete, which is still true.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the paragraph predates sharing settings and moving tabs.
+	- Origin: the paragraph is from 20260917. Tab moves came 20260924, and shared settings in 0113cc13 20261009. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 101. A name with `$NAME` or `%NAME%` typed into the location bar opens under the folder the program started in, not the folder in view.
+	- ID: 2026112815520101
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in `/data/docs`, type `report-$USER` in the location bar and press Enter.
+	- Incorrect behavior: it opens `report-alice` under the program's start folder, or says not found.
+	- Expected behavior: design.md, the literal path is tried first, which for a relative name means the folder in view.
+	- Reproduced: yes for the path it builds, 20261128, Linux.
+	- Actual cause: a name that expands skips the join with the current folder.
+	- Origin: 8655e36b 20260828, widened by 2f5aa48d 20261123. Confirmed in part.
+	- Test case: none yet.
+
+- Code review 20261128 item 102. A bookmark name with a line break in it comes back as 2 bookmarks.
+	- ID: 2026112815520102
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: rename a bookmark by pasting 2 lines, the second `file:///etc lines`.
+	- Incorrect behavior: after the next load there are 2 bookmarks, and one opens `/etc`. GTK file choosers show it too.
+	- Expected behavior: one bookmark.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the label is written as is, and the file is one bookmark per line.
+	- Origin: inherited from upstream 6.6.4. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 103. A tooltip shows nothing, or the wrong file's text, when a name or matched text has `&` or `<`.
+	- ID: 2026112815520103
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: bookmark `~/Projects/R&D` and hover over it in Places. Or, with list view tooltips on, content search for `needle <i` and hover the hit.
+	- Incorrect behavior: the Places tooltip is empty, and a drive label with markup changes the tooltip's look. The search tooltip shows the last row's tooltip.
+	- Expected behavior: the text shows as plain text, as the file views' own tooltips do.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: plain text is set as markup. In search, the matched text is the one part of the snippet left unescaped.
+	- Origin: inherited from upstream 6.6.4. The Windows drive label tooltip is from 20c90891 20260818. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 104. Closing the tree pane, or its window, while the clipboard is slow to answer can crash.
+	- ID: 2026112815520104
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: right-click a writable folder in the tree, then close the window before the clipboard owner replies.
+	- Incorrect behavior: the reply uses the tree's freed menu actions.
+	- Expected behavior: a reply after the pane is gone does nothing.
+	- Reproduced: no. Read only.
+	- Possible cause: the actions pointer isn't cleared when the pane is torn down, and the reply doesn't check it.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 105. Each time Places is hidden and shown again, its whole list of rows leaks.
+	- ID: 2026112815520105
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: toggle Places off and on.
+	- Incorrect behavior: the old rows are never freed.
+	- Expected behavior: they go with the sidebar.
+	- Reproduced: no. Read only.
+	- Possible cause: the filter model's first reference is never dropped.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 106. Moving a bookmark leaks a little memory each time.
+	- ID: 2026112815520106
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: drag bookmarks around in Places or the Bookmarks window.
+	- Incorrect behavior: one list node is lost per move.
+	- Expected behavior: no leak.
+	- Reproduced: no. Read only.
+	- Possible cause: the node taken out of the list is never freed.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 107. Closing Properties within 300 ms of picking an owner or a group leaks the whole window.
+	- ID: 2026112815520107
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: pick another group and press Escape at once.
+	- Incorrect behavior: the closed window is never freed. The change is dropped, as meant.
+	- Expected behavior: 20260815 item 117, pending changes are canceled when the window closes, with nothing left behind.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: only the timer is removed, not the references the pending change took.
+	- Origin: 60d1b786 20260817, the fix for 20260815 item 117, which closed with no test. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 108. On Linux, Run, Scripts, and terminal starts that fail say nothing.
+	- ID: 2026112815520108
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: run a script whose interpreter is missing.
+	- Incorrect behavior: no message.
+	- Expected behavior: "The program couldn't be started.", as Windows shows on these same paths and Open With shows on Linux.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the start's error isn't asked for.
+	- Origin: inherited from upstream 6.6.4. On the 20261122 fixup's list for a later run, never filed. Confirmed.
+	- Sweep: Run, Scripts, the tree, a drop onto an archive, actions, and the terminal.
+	- Test case: none yet.
+
+- Code review 20261128 item 109. On Linux, an action condition that hangs freezes the window with no limit, where Windows gives up after 10 s.
+	- ID: 2026112815520109
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: an action with `Conditions=exec sleep 3;`, then open the menu.
+	- Incorrect behavior: the menu waits 3 s, on the window's thread.
+	- Expected behavior: the rule at the top of the action code, "one that hangs must not keep it".
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: only the Windows branch got the time limit.
+	- Origin: inherited from upstream 6.6.4. A missed twin of the Windows fix in efc89d0e. Confirmed.
+	- Note: accelerated actions run their conditions on every selection change.
+	- Test case: none yet.
+
+- Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
+	- ID: 2026112815520110
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
+	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
+	- Expected behavior: no leak and no criticals.
+	- Reproduced: no. Read only.
+	- Possible cause: the strings aren't freed, and the default isn't checked for none.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 111. A regex content search keeps the whole matched text of every hit, and hovering a long one stalls the window.
+	- ID: 2026112815520111
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: regex content search `require\(.*` over minified one-line files.
+	- Incorrect behavior: a 2 MB line gave a 2 MB snippet, kept for the life of the search, tooltips off or on. Showing it took 1.7 s.
+	- Expected behavior: a snippet of about 100 characters either side, as its own size limit means.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: only the context is cut to size, not the match.
+	- Origin: inherited from upstream 6.6.4. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 112. A content search whose pattern can't be compiled returns every file as a hit.
+	- ID: 2026112815520112
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: with regex on, type `needle(` in the content box and click the search icon at once.
+	- Incorrect behavior: every file that matches the name is listed as a content hit. Only a log line says why.
+	- Expected behavior: no results, or the error the box shows once its check runs.
+	- Reproduced: yes for the search, 20261128, Linux. The click race was only read.
+	- Actual cause: a pattern that failed to compile reads as no content filter.
+	- Origin: inherited from upstream 6.6.4. Confirmed in part.
+	- Test case: none yet.
+
+- Code review 20261128 item 113. Typing in the rename field and closing the window before the next idle can crash.
+	- ID: 2026112815520113
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100412230310
+	- Target version: rc.1
+	- Steps to reproduce: start a rename, type, and close the window in the same moment.
+	- Incorrect behavior: an idle runs on the field's freed accessibility object.
+	- Expected behavior: no crash.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: one idle per insert, with no reference and never removed.
+	- Origin: the idle is inherited. 58e96c5a 20261004 made the object real, which made the idle live. Confirmed.
+	- Test case: none yet.
+
+- Code review 20261128 item 114. On Windows, typing a path on a mapped drive whose server doesn't answer freezes the window for 2 share timeouts.
+	- ID: 2026112815520114
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: type `Q:\x` in the location bar, with Q: mapped to a host that's off.
+	- Incorrect behavior: about 40 s of frozen window.
+	- Expected behavior: design.md counts a mapped drive as a share, and its comment already skips this check for UNC paths.
+	- Reproduced: no. Read only.
+	- Possible cause: every Windows path has a backslash, so it's checked, and then checked again with forward slashes, which is the same path there.
+	- Origin: 75f6a8c7 20260722, and 34bf46c7 20260817, the UNC fix. A missed twin of that fix. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 115. While an input method composes in the rename field with text selected, the highlight covers the wrong range.
+	- ID: 2026112815520115
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: F2 on a file, then type with a Korean or Japanese input method.
+	- Incorrect behavior: the highlight runs too far, and with a short name the drawing reads past the text.
+	- Expected behavior: the highlight covers the selection.
+	- Reproduced: no. Read only.
+	- Possible cause: a length in bytes is used as a count of characters.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 116. On Windows, Search Index results follow Show hidden for dot-files, while a walked search follows the dot-file switch.
+	- ID: 2026112815520116
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Show hidden on, dot-files off, Windows Search on. Search a folder that has `.env`.
+	- Incorrect behavior: the index lists `.env`, and the walk doesn't.
+	- Expected behavior: both apply the same rules, as the search code says.
+	- Reproduced: no. Read only.
+	- Possible cause: the index checks dot-files only when hidden files are off.
+	- Origin: 8be20bad 20260829 (content search). Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 117. The action layout editor uses the wrong folder on macOS, can't start from an install path with a space, and can leave an empty layout file.
+	- ID: 2026112815520117
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: on macOS, arrange actions in the editor and save. Install the tarball under `~/My Apps/` and press Layout editor. Save while the disk is full.
+	- Incorrect behavior: on macOS the layout goes to `~/.config`, where the program doesn't read. Under `My Apps` only a warning is logged. A failed save leaves an empty or partial `actions-tree.json`.
+	- Expected behavior: one config folder, the editor opens, and the old layout stays until the new one is whole.
+	- Reproduced: yes for the space, 20261128, Linux. The rest was only read.
+	- Actual cause: the editor asks GLib for the config folder, the button starts a command line that isn't quoted, and the save opens the file for writing first.
+	- Origin: 7e75b866 20260819 moved the program's folder and not the editor's. 20491731 20260818 for the button. The save is inherited. Confirmed in part.
+	- Test case: none yet.
+
+- Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
+	- ID: 2026112815520118
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
+	- Incorrect behavior: the link reads as dangling.
+	- Expected behavior: a link that leads somewhere is treated as one.
+	- Reproduced: no. Read only.
+	- Possible cause: the target is opened by its plain path, not the long form.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 119. A very large .psb file can show a wrong thumbnail.
+	- ID: 2026112815520119
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: show a .psb large enough that a cell's sum passes 4 GB.
+	- Incorrect behavior: the 32-bit sums wrap, so the scaled picture is wrong.
+	- Expected behavior: a right thumbnail, or none.
+	- Reproduced: no. Read only.
+	- Possible cause: 32-bit sums per cell.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 120. Each search adds to a list that is never trimmed.
+	- ID: 2026112815520120
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: run many searches in one window.
+	- Incorrect behavior: the search folder's list of past queries grows with each one.
+	- Expected behavior: memory doesn't grow per search.
+	- Reproduced: no. Read only.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 121. Closing Properties while its image chooser is open can use the freed window.
+	- ID: 2026112815520121
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in Properties, open the custom icon chooser, then close the Properties window from the window manager.
+	- Incorrect behavior: the chooser's answer is applied to the freed window.
+	- Expected behavior: no use of a freed window.
+	- Reproduced: no. Read only.
+	- Possible cause: the window is destroyed while the chooser's dialog runs.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none yet.
 
 - Windows: build MSYS2's gtk3 with the OLE drag abort fix in `t00mietum/nemo-anywhere-deps`, as a pinned release file.
 	- ID: 2026111011404145
@@ -379,6 +2625,160 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A drop that offers file contents in place of a path (`FileGroupDescriptorW` and `FileContents`) writes the files into the folder dropped on.
 	- Test case: TBD
 	- Target version: rc.1
+
+- Code review 20261128 item 124. Extract keeps every entry's path in memory for a fallback only rar needs.
+	- ID: 2026112815520124
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Keep the set only for rar5.
+	- Note: about 100 bytes an entry, so about 100 MB for a million entries.
+	- Test case: none yet.
+
+- Code review 20261128 item 125. Editing a shortcut's paths should keep the file's attributes, permissions, streams, and hard links.
+	- ID: 2026112815520125
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026092813381403
+	- Target version: rc.1
+	- Requirements:
+		- On Windows, keep the hidden attribute, the permissions, and named streams, as the settings writer does.
+		- On POSIX, keep the owner, extended attributes, and hard links.
+	- Note: today the file is written new and renamed over the old one, and only its mode is put back.
+	- Test case: none yet.
+
+- Code review 20261128 item 126. On Windows, limit where DLLs are loaded from.
+	- ID: 2026112815520126
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Requirements:
+		- Set the default DLL folders to the system's at startup, before anything loads.
+	- Note: while a script or program starts, the process sits in the folder in view, such as Downloads, which is then on the DLL search path. No reachable case was found.
+	- Test case: none yet.
+
+- Code review 20261128 item 127. A name search resolves the real path of every file, though only folders and content reads use it.
+	- ID: 2026112815520127
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Resolve only folders, links, and files whose content is read.
+	- Note: not measured. Item 43 changes the same lines.
+	- Test case: none yet.
+
+- Code review 20261128 item 128. Turn on the usual hardening flags for every platform, and check them in the pipeline.
+	- ID: 2026112815520128
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- FreeBSD: position independent, stack protector, and full RELRO.
+		- Linux: set them in the build rather than leaning on the compiler's defaults.
+		- A check beside the Windows build flags check.
+	- Note: the beta2 FreeBSD binary has none of them. Linux has them only from jammy's gcc defaults. The Windows exe has them.
+	- Test case: none yet.
+
+- Code review 20261128 item 129. Release builds use -O3, where the C performance directive says -O2 unless a measurement shows otherwise.
+	- ID: 2026112815520129
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Measure size and speed at -O2 and -Os against -O3, then pick.
+	- Note: from the directives. Executable size is a top-2 priority there.
+	- Test case: none yet.
+
+- Code review 20261128 item 130. Take out code that can't run.
+	- ID: 2026112815520130
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- 7 helpers in the file utilities with no callers, one of them making names under a fixed `/tmp`.
+		- The symlink target table, which feeds an empty function on every file update.
+		- About 400 lines that wrote into the shared freedesktop thumbnail folder, used only by tests now.
+		- The list and icon views' cached selection and selection count.
+		- The tree model's highlighted files, which nothing draws, and the tree's launch branch, since the tree shows folders only.
+		- A branch of the window's mount-removed handler that can't run.
+		- The FileManager1 OpenLocations list, which nothing sets.
+		- 2 query functions declared and defined nowhere.
+		- Build pieces: a D-Bus service file never configured, the extension GIR built and never installed, and 2 empty install folders.
+		- Bookmark pieces: the missing-bookmark prompt that never shows, the bookmark emblem copy nothing shows, and an icon handler that listens for a property that doesn't exist.
+	- Note: the bookmark icon handler is also why a bookmark's menu icon doesn't update until the menu is rebuilt.
+	- Test case: none yet.
+
+- Code review 20261128 item 131. Settings search lowers the case of the search text once per entry on every keystroke.
+	- ID: 2026112815520131
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Lower it once per keystroke.
+	- Note: noted by the 20261122 code fixup for a later run, never filed.
+	- Test case: none yet.
+
+- Code review 20261128 item 132. Use unsigned or size types for counts and lengths in the program's own interfaces.
+	- ID: 2026112815520132
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- The column layout, the window at the pointer, and the drag selection list builder first.
+	- Note: noted by the 20261122 code fixup for a later run, never filed.
+	- Test case: none yet.
+
+- Code review 20261128 item 133. Measure the allocations left on hot paths, and cut the ones that show.
+	- ID: 2026112815520133
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- New icons revealed, checkmark layouts per draw, the uri list parsed per drag motion, a setting read under 2 locks per render, row widths per column, tab width clamping, and the display-at-once check.
+	- Note: noted by the 20261122 code fixup for a later run, never filed.
+	- Test case: none yet.
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260
@@ -14771,6 +17171,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20260917-191500
 	- Note: the desktop itself went long ago, but the icon view still has a desktop mode, desktop orphans, and desktop sort order, and `--no-desktop` is still accepted and ignored. None of it runs, and none of it deletes anything.
 	- Note: removing it touches about 20 files, mostly the icon view, so it wants its own pass and a look on screen after.
+	- Note: code review 20261128 found the icon view's grid container and the centered placement grid can't run either, about 2,000 lines between them.
 	- Test case: none yet, not started.
 
 ### Done
