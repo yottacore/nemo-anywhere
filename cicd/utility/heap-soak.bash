@@ -111,7 +111,7 @@ fRun(){
 		"bash /src/cicd/utility/heap-soak.bash --inner ${plantBytes} ${rounds}" | tar -C "${dir}" -xf - \
 		|| { fEcho "FAILED: ${name}: the soak run itself failed" >&2; return 2; }
 	grep -q '^done$' "${dir}/soak.txt" 2>/dev/null \
-		|| { fEcho "FAILED: ${name}: the probe didn't finish; last lines of the app:" >&2; tail -5 "${dir}/app.log" >&2; return 2; }
+		|| { fEcho "FAILED: ${name}: the probe didn't finish; last lines of the app:" >&2; grep '^FAIL' "${dir}/soak.txt" >&2; tail -5 "${dir}/app.log" >&2; return 2; }
 	n="$(awk -v r="${rounds}" '$1 == "heap" && $2 == r { print $3 }' "${dir}/soak.txt")"
 	a="$(awk -v r="$((2 * rounds))" '$1 == "heap" && $2 == r { print $3 }' "${dir}/soak.txt")"
 	[[ -n "${n}" && -n "${a}" ]] || { fEcho "FAILED: ${name}: no heap readings" >&2; return 2; }
