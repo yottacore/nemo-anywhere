@@ -230,7 +230,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
 	- ID: 2026112815520001
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Needs external testing: dfy75 on the macOS box, where the file system folds case, so the check with the link under another case of the folder's name has the link take the folder's place. On Linux the link sits beside the folder.
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -244,7 +246,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the extract remembers each folder it made by name. A later Replace puts a link where that folder was, and the remembered folder is used for the next entry under it without a new check.
 	- Origin: 855a49c7 20260821 (extract menus), moved by f180fe41 20261013. New ground. Not seen by an earlier round. Confirmed.
 	- Sweep: the move of a staged tree from the 7z and rar backends, and the hard link source lookup, go through the same remembered folders.
-	- Test case: none yet.
+	- Decisions:
+		- A remembered folder is checked again only after a Replace removed something, since that's the only way one can stop being a real folder. An extract with no Replace costs nothing more.
+		- What took a remembered folder's place is asked about like anything else in the way, rather than failing the entry. With Replace for all it becomes a folder again, and the entry goes in it.
+		- A hard link's renamed source is found by the name it went in under, in its folder as it is now.
+	- Actual fix: after a Replace removes something, each remembered folder is checked before it's used again, its parents first. It has to be in the same parent, and a real folder rather than a link. One that isn't is asked about again.
+	- Swept: entry writes, links, hard links, the hard link source lookup, renamed or not, the folder Extract to folder makes, and the staged tree's move from 7z and rar all get their folder from the one lookup that checks. Item 74, a hard link to a link copying what the link points at, is left to its own item.
+	- Verified: 20261129, dfy75 fails before the fix, with 2 files written in the outside folder and an outside file copied in through hard links, and passes after. With the removal count's bump taken out it fails again on those checks. dbj6x, dbj6w, ddeqn, ddn29, ddx67, ddx6z, dbj83, dd42v, dbhae and ddymm pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1a-2026112815520001
+	- Commit: 9848a090
+	- Test case: dfy75, Extract safety test: a link over a folder the archive made, with entries 1 and 2 folders under it, the same link under another case of the folder's name, and hard links, plain and renamed, whose source folder became a link.
 
 - Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
 	- ID: 2026112815520002
@@ -672,7 +683,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
 	- ID: 2026112815520023
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Needs external testing: dfy75 natively on b29w, for the move of a whole new file over the old one on Windows. Its cancel midway checks are POSIX only, since they feed the archive through a pipe.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -686,7 +699,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
 	- Note: the 20260928 decision about a small copy's partial file covers the small copy only, where the old file isn't removed first.
 	- Sweep: the hard link copy and the staged move go through the same remove-first step.
-	- Test case: none yet.
+	- Decisions:
+		- A file over a file is written under a hidden name of its own beside the old one, `.nemo-extract-part-` and 8 hex digits, and moved over it once whole. A folder, a link, or anything over a folder still clears the place first.
+		- An entry that fails or is canceled with nothing in its way leaves nothing under its name. The 20260928 decision covers a small copy only, so this doesn't reverse it.
+		- A file system that can't make a file exclusively is written over in place, as before.
+	- Actual fix: Replace of a file by a file no longer removes the old one. The new data goes in beside it and is moved over it once whole. A failed or canceled entry's own file is removed, whether it was the part file or a new file under its real name.
+	- Swept: written data, a hard link's copy, and the staged move from 7z and rar. The staged move is a rename on the one file system, so the old file goes only as the new one arrives. Item 24, a 7z bad CRC read as a pass, is left to its own item.
+	- Verified: 20261129, dfy75 fails before the fix and passes after, for a bad CRC and a cut-off tar, each over an old file and with nothing there, a wrong password over an old file, and a cancel midway both ways. A Replace canceled as it's answered keeps the old file before and after. Replace through the staged move from a split 7z still replaces, with nothing left beside it.
+	- Branch: rc1a-2026112815520001
+	- Commit: 9848a090
+	- Test case: dfy75, Extract safety test: a damaged zip, a cut-off tar, a wrong zip password, and a cancel midway through an entry, each leaving the old file as it was and no part file, plus a Replace that works, directly and through the staged move.
 
 - Code review 20261128 item 24. A damaged 7z extracts with no error, and the damaged file is kept as if whole.
 	- ID: 2026112815520024

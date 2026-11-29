@@ -2491,6 +2491,17 @@ test('ddn4x Archive scan test',
   args: []
 )
 
+# Extract through the core, with the app's host for programs and walks: nothing written outside the folder through a link the archive put in place of its own folder, and nothing lost when a replacing entry fails or is canceled. Writes its archives with libarchive, and a split one with 7z where there is one.
+test('dfy75 Extract safety test',
+  executable('test-arc-extract-safety',
+    [ 'test-arc-extract-safety.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ arc_core, archive, gtk, nemo_private, test_scratch ],
+  ),
+  env: [ 'DISPLAY=', 'WAYLAND_DISPLAY=' ],
+  args: []
+)
+
 test('dc7jy Data dirs test',
   executable('test-nemo-data-dirs',
     [ 'test-nemo-data-dirs.c' ],

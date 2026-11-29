@@ -36,11 +36,18 @@
 
 #define READ_BUFFER_SIZE (64 * 1024)
 
-/* Stands for "this folder was skipped" in the folder cache, where a plain NULL
-   can't be told apart from a miss. Its own address, so it can never collide
-   with a real GFile and needs no cast from a number. */
-static const char skipped_marker;
-#define SKIPPED ((gpointer) &skipped_marker)
+/* One of dir_map's folders. dir is NULL for a skipped one. checked is the job's removals count when dir was last seen to be a real folder in its place. */
+typedef struct {
+	GFile *dir;
+	guint  checked;
+} MadeDir;
+
+/* What an entry puts on disk, which decides what Replace has to clear first. */
+typedef enum {
+	ENTRY_DIR,
+	ENTRY_FILE,	/* written whole under a name of its own, then moved over an old file */
+	ENTRY_OTHER	/* a link, which needs the place empty */
+} EntryKind;
 
 typedef enum {
 	EXTRACT_OK,
@@ -61,10 +68,11 @@ struct _ArcExtract {
 	   turned into once names were resolved. Keyed on the path the archive
 	   uses, so a renamed folder takes its children with it. */
 	GFile              *current_base;
-	GHashTable         *dir_map;		/* char * -> GFile * or SKIPPED */
-	/* Files that went in under another name than their own, by their
-	   path in the archive, for a hard link to find. */
-	GHashTable         *file_map;		/* char * -> GFile * */
+	GHashTable         *dir_map;		/* char * -> MadeDir * */
+	/* Files that went in under another name than their own, by their path in the archive, for a hard link to find. */
+	GHashTable         *file_map;		/* char * -> char *, the name it went in under */
+	/* Counts every Replace that cleared a place, the only way a folder in dir_map can stop being one. dir_for_rel checks a folder again once this has moved on since it last did (2026112815520001). */
+	guint               removals;
 	char               *current_name;	/* the archive being read */
 
 	/* An answer the user asked to have applied to every conflict. */
@@ -226,7 +234,7 @@ static GFile *
 resolve_target (ExtractJob *job,
 		GFile      *dir,
 		const char *name,
-		gboolean    entry_is_dir,
+		EntryKind   kind,
 		guint64     entry_size,
 		gint64      entry_mtime)
 {
@@ -236,6 +244,7 @@ resolve_target (ExtractJob *job,
 	for (;;) {
 		GFile *target;
 		GFileInfo *info;
+		GFileType existing;
 		ArcConflictAnswer answer = { 0 };
 		ArcConflictResponse response;
 
@@ -253,15 +262,14 @@ resolve_target (ExtractJob *job,
 			return target;
 		}
 
-		/* A folder arriving on a folder is a merge, which is what every
-		   archive with a shared top-level folder expects. */
-		if (entry_is_dir && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
-			g_object_unref (info);
+		existing = g_file_info_get_file_type (info);
+		g_object_unref (info);
+
+		/* A folder arriving on a folder is a merge, which is what every archive with a shared top-level folder expects. */
+		if (kind == ENTRY_DIR && existing == G_FILE_TYPE_DIRECTORY) {
 			g_free (candidate);
 			return target;
 		}
-
-		g_object_unref (info);
 
 		if (job->have_default) {
 			response = job->default_response;
@@ -269,7 +277,7 @@ resolve_target (ExtractJob *job,
 			ArcConflict question = {
 				.archive_name = job->current_name,
 				.entry_name = candidate,
-				.entry_is_dir = entry_is_dir,
+				.entry_is_dir = kind == ENTRY_DIR,
 				.entry_size = entry_size,
 				.entry_mtime = entry_mtime,
 				.destination = target,
@@ -286,7 +294,11 @@ resolve_target (ExtractJob *job,
 		}
 
 		if (response == ARC_CONFLICT_REPLACE) {
-			arc_remove_tree (&job->host, target, job->cancellable);
+			/* A file over a file keeps the old one until the new one is whole, which open_output and finish_output see to (2026112815520023). Anything else has to clear the place first. */
+			if (kind != ENTRY_FILE || existing != G_FILE_TYPE_REGULAR) {
+				arc_remove_tree (&job->host, target, job->cancellable);
+				job->removals++;
+			}
 			g_free (candidate);
 			g_free (answer.new_name);
 			return target;
@@ -351,7 +363,7 @@ make_child_dir (ExtractJob *job,
 	GFile *target;
 	GError *error = NULL;
 
-	target = resolve_target (job, parent, name, TRUE, 0, 0);
+	target = resolve_target (job, parent, name, ENTRY_DIR, 0, 0);
 	if (target == NULL) {
 		return NULL;
 	}
@@ -370,14 +382,35 @@ make_child_dir (ExtractJob *job,
 	return target;
 }
 
-/* The real folder an archive's folder path turned into, created on the way.
-   The answer is remembered, so a folder renamed once keeps every later entry
-   underneath it without any path rewriting at the call sites. */
+/* Whether a folder dir_map holds is still a real folder in parent, rather than a link or anything else that took its place since. */
+static gboolean
+still_in_place (ExtractJob *job,
+		GFile      *parent,
+		GFile      *dir)
+{
+	GFile *dir_parent = g_file_get_parent (dir);
+	GFileInfo *info;
+	gboolean in_place;
+
+	in_place = dir_parent != NULL && g_file_equal (dir_parent, parent);
+	g_clear_object (&dir_parent);
+	if (!in_place) {
+		return FALSE;
+	}
+
+	info = g_file_query_info (dir, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, job->cancellable, NULL);
+	in_place = info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
+	g_clear_object (&info);
+
+	return in_place;
+}
+
+/* The real folder an archive's folder path turned into, created on the way. The answer is remembered, so a folder renamed once keeps every later entry underneath it without any path rewriting at the call sites. After a Replace cleared a place, a remembered folder is checked again, its parents first, since the archive may have put a link where it was. One that isn't a real folder in place any more is asked about like anything else in the way (2026112815520001). */
 static GFile *
 dir_for_rel (ExtractJob *job,
 	     const char *rel_dir)
 {
-	gpointer cached;
+	MadeDir *made;
 	const char *name;
 	char *parent_rel;
 	char *slash;
@@ -388,9 +421,9 @@ dir_for_rel (ExtractJob *job,
 		return job->current_base;
 	}
 
-	cached = g_hash_table_lookup (job->dir_map, rel_dir);
-	if (cached != NULL) {
-		return cached == SKIPPED ? NULL : cached;
+	made = g_hash_table_lookup (job->dir_map, rel_dir);
+	if (made != NULL && (made->dir == NULL || made->checked == job->removals)) {
+		return made->dir;
 	}
 
 	slash = strrchr (rel_dir, '/');
@@ -405,9 +438,19 @@ dir_for_rel (ExtractJob *job,
 	parent_dir = dir_for_rel (job, parent_rel);
 	g_free (parent_rel);
 
+	/* Looked up again, since checking the parents can change the table. */
+	made = g_hash_table_lookup (job->dir_map, rel_dir);
+	if (made != NULL && made->dir != NULL && parent_dir != NULL && still_in_place (job, parent_dir, made->dir)) {
+		made->checked = job->removals;
+		return made->dir;
+	}
+
 	dir = parent_dir != NULL ? make_child_dir (job, parent_dir, name) : NULL;
 
-	g_hash_table_insert (job->dir_map, g_strdup (rel_dir), dir != NULL ? dir : SKIPPED);
+	made = g_new0 (MadeDir, 1);
+	made->dir = dir;
+	made->checked = job->removals;
+	g_hash_table_insert (job->dir_map, g_strdup (rel_dir), made);
 
 	return dir;
 }
@@ -417,7 +460,7 @@ dir_for_rel (ExtractJob *job,
 static GFile *
 target_for_entry (ExtractJob  *job,
 		  const char  *rel_path,
-		  gboolean     is_dir,
+		  EntryKind    kind,
 		  guint64      size,
 		  gint64       mtime)
 {
@@ -426,7 +469,7 @@ target_for_entry (ExtractJob  *job,
 	GFile *dir;
 	GFile *target;
 
-	if (is_dir) {
+	if (kind == ENTRY_DIR) {
 		dir = dir_for_rel (job, rel_path);
 
 		return dir != NULL ? g_object_ref (dir) : NULL;
@@ -442,7 +485,7 @@ target_for_entry (ExtractJob  *job,
 		return NULL;
 	}
 
-	target = resolve_target (job, dir, slash != NULL ? slash + 1 : rel_path, FALSE, size, mtime);
+	target = resolve_target (job, dir, slash != NULL ? slash + 1 : rel_path, kind, size, mtime);
 
 	return target;
 }
@@ -458,36 +501,33 @@ note_placed (ExtractJob *job,
 	char *name = g_file_get_basename (target);
 
 	if (g_strcmp0 (name, slash != NULL ? slash + 1 : rel_path) != 0) {
-		g_hash_table_insert (job->file_map, g_strdup (rel_path), g_object_ref (target));
+		g_hash_table_insert (job->file_map, g_strdup (rel_path), name);
 	} else {
 		/* The same path again later in the archive, under its own name. */
 		g_hash_table_remove (job->file_map, rel_path);
+		g_free (name);
 	}
-	g_free (name);
 }
 
-/* Where an entry already unpacked went. Not through resolve_target, which
-   would ask about it as if it were in the way. One that wasn't written, such
-   as a skipped one, is looked for under its own name. */
+/* Where an entry already unpacked went. Not through resolve_target, which would ask about it as if it were in the way. One that wasn't written, such as a skipped one, is looked for under its own name. It goes by the name it went in under, in the folder dir_for_rel gives now, so a folder replaced since is checked again (2026112815520001). */
 static GFile *
 placed_file (ExtractJob *job,
 	     const char *rel_path)
 {
-	GFile *placed = g_hash_table_lookup (job->file_map, rel_path);
+	const char *placed = g_hash_table_lookup (job->file_map, rel_path);
 	const char *slash;
 	char *rel_dir;
 	GFile *dir;
-
-	if (placed != NULL) {
-		return g_object_ref (placed);
-	}
 
 	slash = strrchr (rel_path, '/');
 	rel_dir = slash != NULL ? g_strndup (rel_path, (gsize) (slash - rel_path)) : g_strdup ("");
 	dir = dir_for_rel (job, rel_dir);
 
 	g_free (rel_dir);
-	return dir != NULL ? g_file_get_child (dir, slash != NULL ? slash + 1 : rel_path) : NULL;
+	if (dir == NULL) {
+		return NULL;
+	}
+	return g_file_get_child (dir, placed != NULL ? placed : slash != NULL ? slash + 1 : rel_path);
 }
 
 static void
@@ -593,6 +633,115 @@ passphrase_cb (struct archive *a,
 	return job->password;
 }
 
+/* A new file beside target, under a name nothing has, so it is this job's own to remove. */
+static GFileOutputStream *
+create_part (ExtractJob *job,
+	     GFile      *target,
+	     GFile     **part,
+	     GError    **error)
+{
+	GFile *dir = g_file_get_parent (target);
+	guint attempt;
+
+	for (attempt = 0; dir != NULL && attempt < 100; attempt++) {
+		char *name = g_strdup_printf (".nemo-extract-part-%08x", g_random_int ());
+		GFile *candidate = g_file_get_child (dir, name);
+		GError *local = NULL;
+		GFileOutputStream *out = g_file_create (candidate, G_FILE_CREATE_NONE, job->cancellable, &local);
+
+		g_free (name);
+		if (out != NULL) {
+			*part = candidate;
+			g_object_unref (dir);
+			return out;
+		}
+		g_object_unref (candidate);
+		if (!g_error_matches (local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
+			g_propagate_error (error, local);
+			g_object_unref (dir);
+			return NULL;
+		}
+		g_error_free (local);
+	}
+
+	g_clear_object (&dir);
+	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("A temporary file couldn't be created."));
+	return NULL;
+}
+
+/* Opens where an entry's data goes, and says in *written what was opened. With nothing at target that is target, made here. With an old file there, which Replace kept, it is a part file beside it, which finish_output moves over the old one once whole (2026112815520023). Either way *written is this job's own, so a failure can remove it. NULL means a file system with no way to make a file exclusively, written over in place as before. */
+static GFileOutputStream *
+open_output (ExtractJob *job,
+	     GFile      *target,
+	     GFile     **written,
+	     GError    **error)
+{
+	GError *local = NULL;
+	GFileOutputStream *out = g_file_create (target, G_FILE_CREATE_NONE, job->cancellable, &local);
+
+	*written = NULL;
+	if (out != NULL) {
+		*written = g_object_ref (target);
+		return out;
+	}
+	if (g_error_matches (local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
+		g_error_free (local);
+		return create_part (job, target, written, error);
+	}
+	if (g_error_matches (local, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
+		g_error_free (local);
+		return g_file_replace (target, NULL, FALSE, G_FILE_CREATE_REPLACE_DESTINATION, job->cancellable, error);
+	}
+
+	g_propagate_error (error, local);
+	return NULL;
+}
+
+/* Puts what open_output opened in place when ok, or removes it on a failure or a cancel, so neither leaves a part file nor a half-written one under the entry's name. */
+static gboolean
+finish_output (ExtractJob *job,
+	       GFile      *written,
+	       GFile      *target,
+	       gboolean    ok,
+	       GError    **error)
+{
+	if (written == NULL) {
+		return ok;
+	}
+
+	if (ok && !g_file_equal (written, target)) {
+		ok = g_file_move (written, target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS, job->cancellable, NULL, NULL, error);
+	}
+	if (!ok) {
+		arc_remove_own (&job->host, written);
+	}
+
+	return ok;
+}
+
+/* A hard link's copy, kept to the same rule as written data. */
+static gboolean
+copy_into_place (ExtractJob *job,
+		 GFile      *source,
+		 GFile      *target)
+{
+	GFile *written = NULL;
+	GFileOutputStream *out = open_output (job, target, &written, NULL);
+	gboolean ok;
+
+	if (out == NULL) {
+		return FALSE;
+	}
+	g_output_stream_close (G_OUTPUT_STREAM (out), NULL, NULL);
+	g_object_unref (out);
+
+	ok = g_file_copy (source, written != NULL ? written : target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_ALL_METADATA, job->cancellable, NULL, NULL, NULL);
+	ok = finish_output (job, written, target, ok, NULL);
+
+	g_clear_object (&written);
+	return ok;
+}
+
 static gboolean
 write_entry_data (ExtractJob     *job,
 		  struct archive *a,
@@ -600,11 +749,11 @@ write_entry_data (ExtractJob     *job,
 		  GError        **error)
 {
 	GFileOutputStream *out;
+	GFile *output_file = NULL;
 	guint64 written = 0;
 	gboolean ok = TRUE;
 
-	out = g_file_replace (target, NULL, FALSE, G_FILE_CREATE_REPLACE_DESTINATION,
-			      job->cancellable, error);
+	out = open_output (job, target, &output_file, error);
 	if (out == NULL) {
 		return FALSE;
 	}
@@ -668,6 +817,9 @@ write_entry_data (ExtractJob     *job,
 	}
 
 	g_object_unref (out);
+
+	ok = finish_output (job, output_file, target, ok, ok ? error : NULL);
+	g_clear_object (&output_file);
 
 	return ok;
 }
@@ -830,7 +982,7 @@ extract_with_libarchive (ExtractJob *job,
 		}
 
 		if (filetype == AE_IFDIR) {
-			target = target_for_entry (job, rel, TRUE, 0, mtime);
+			target = target_for_entry (job, rel, ENTRY_DIR, 0, mtime);
 			g_clear_object (&target);
 			g_free (rel);
 			continue;
@@ -849,7 +1001,7 @@ extract_with_libarchive (ExtractJob *job,
 				link_target = archive_entry_symlink (entry);
 			}
 
-			target = link_target != NULL ? target_for_entry (job, rel, FALSE, 0, mtime) : NULL;
+			target = link_target != NULL ? target_for_entry (job, rel, ENTRY_OTHER, 0, mtime) : NULL;
 			if (target != NULL) {
 				if (g_file_make_symbolic_link (target, link_target, job->cancellable, NULL)) {
 					note_created (job, target);
@@ -871,7 +1023,7 @@ extract_with_libarchive (ExtractJob *job,
 			continue;
 		}
 
-		target = target_for_entry (job, rel, FALSE, size, mtime);
+		target = target_for_entry (job, rel, ENTRY_FILE, size, mtime);
 		if (target == NULL) {
 			g_free (rel);
 			if (job_aborted (job)) {
@@ -888,8 +1040,7 @@ extract_with_libarchive (ExtractJob *job,
 			GFile *source = link_rel != NULL ? placed_file (job, link_rel) : NULL;
 
 			if (source != NULL) {
-				if (g_file_copy (source, target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_ALL_METADATA,
-						 job->cancellable, NULL, NULL, NULL)) {
+				if (copy_into_place (job, source, target)) {
 					note_created (job, target);
 					note_placed (job, rel, target);
 					job->placed++;
@@ -999,7 +1150,8 @@ place_staged_tree (ExtractJob *job,
 				place_staged_tree (job, child, rel);
 			}
 		} else if (!handled_before_stop (job, rel)) {
-			GFile *target = target_for_entry (job, rel, FALSE,
+			/* A move over a kept old file is a rename on the one file system, so the old one goes only as the new one arrives. */
+			GFile *target = target_for_entry (job, rel, g_file_info_get_file_type (info) == G_FILE_TYPE_REGULAR ? ENTRY_FILE : ENTRY_OTHER,
 							  (guint64) g_file_info_get_size (info),
 							  (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED));
 
@@ -1237,11 +1389,12 @@ extract_with_command (ExtractJob         *job,
  */
 
 static void
-dir_map_value_free (gpointer value)
+made_dir_free (gpointer value)
 {
-	if (value != NULL && value != SKIPPED) {
-		g_object_unref (value);
-	}
+	MadeDir *made = value;
+
+	g_clear_object (&made->dir);
+	g_free (made);
 }
 
 static gboolean
@@ -1402,8 +1555,8 @@ arc_extract_new (const ArcHost     *host,
 
 	job->destination_dir = g_object_ref (destination_dir);
 	job->layout = layout;
-	job->dir_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, dir_map_value_free);
-	job->file_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_object_unref);
+	job->dir_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, made_dir_free);
+	job->file_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
 	job->handled = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
 	return job;

@@ -127,14 +127,8 @@ typedef struct {
 			       const ArcCommandToken *tokens);
 } ArcCommands;
 
-/* The core never deletes anything on its own. remove_own is for a file this
-   job wrote, such as a half-written archive, one of its volumes or a list of
-   names it handed a program, and remove_tree for a folder it extracted into
-   or a file the person chose to replace, which goes through the app's
-   delete guard; both on the job's thread.
-   trash_by_user is for the originals once the archive checked out, on the
-   main thread, and goes through the app's ordinary trash or delete, which
-   asks. Fallback: nothing removed, and the two removes answer FALSE. */
+/* The core never deletes anything on its own. remove_own is for a file this job wrote, such as a half-written archive, one of its volumes, a list of names it handed a program, or an extracted entry's file that failed or was canceled, and remove_tree for a folder it extracted into or a file the person chose to replace, which goes through the app's delete guard; both on the job's thread. */
+/* trash_by_user is for the originals once the archive checked out, on the main thread, and goes through the app's ordinary trash or delete, which asks. Fallback: nothing removed, and the two removes answer FALSE. */
 typedef struct {
 	gboolean (*remove_own)    (gpointer data, GFile *file);
 	gboolean (*remove_tree)   (gpointer data, GFile *dir, GCancellable *cancellable);
