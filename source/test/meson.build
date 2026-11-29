@@ -1079,19 +1079,27 @@ test('de7aj Template rename and add errors test',
   args: []
 )
 
+prefsDialogTest = executable('test-nemo-prefs-dialog',
+  [ 'test-nemo-prefs-dialog.c', '../src/nemo-file-management-properties.c',
+    '../src/nemo-settings-search.c', '../src/nemo-prefs-keyboard.c', '../src/nemo-prefs-checksum.c',
+    '../src/nemo-settings-revert.c', '../src/nemo-settings-fields.c', settingsAliases ] + gresources,
+  include_directories: [ rootInclude, include_directories('../src') ],
+  dependencies: [ gtk, nemo_private, test_scratch ],
+  c_args: nemo_definitions,
+)
+
 # Brings its dialog to the front, so alone on Windows too.
-test('dd5df Settings dialog test',
-  executable('test-nemo-prefs-dialog',
-    [ 'test-nemo-prefs-dialog.c', '../src/nemo-file-management-properties.c',
-      '../src/nemo-settings-search.c', '../src/nemo-prefs-keyboard.c', '../src/nemo-prefs-checksum.c',
-      '../src/nemo-settings-revert.c', '../src/nemo-settings-fields.c', settingsAliases ] + gresources,
-    include_directories: [ rootInclude, include_directories('../src') ],
-    dependencies: [ gtk, nemo_private, test_scratch ],
-    c_args: nemo_definitions,
-  ),
+test('dd5df Settings dialog test', prefsDialogTest,
   args: [],
   is_parallel: not is_windows,
-  timeout: 120,        # an arrow tried on every control, and tips and clicks waited for
+  timeout: 120,        # an arrow tried on every control, and clicks waited for
+)
+
+# Moves the real pointer, so alone everywhere.
+test('dfy6k Settings grayed tip on screen test', prefsDialogTest,
+  args: [ '--tip-on-screen' ],
+  is_parallel: false,
+  timeout: 60,
 )
 
 test('dfh5x Settings search matching test',

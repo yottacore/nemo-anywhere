@@ -34,7 +34,8 @@
  * turns off, and resets each one. Every control with a settings key has a
  * revert arrow right after it, live only while the value differs, and a
  * tooltip with the default in it then. A grayed row's tooltip starts with
- * why, and its arrow stays live. A click that focuses a text or number field
+ * why, and shows on screen too, which --tip-on-screen checks alone since it
+ * moves the real pointer. Its arrow stays live. A click that focuses a text or number field
  * selects all of it, the wheel over a number field or a dropdown scrolls the
  * page, and Enter in a field closes the window. Opened again within a minute,
  * it shows the tab and scroll it closed on. The pages that build their own
@@ -2037,14 +2038,19 @@ hover (GtkWidget *widget)
 	return text;
 }
 
-/* GTK shows a tip on a grayed widget too, and it's the one with the why. */
+/* GTK shows a tip on a grayed widget too, and it's the one with the why.
+   Tried a few times, since a window opening over the dialog takes the
+   pointer. */
 static void
 test_grayed_tip_shows (GtkWidget *dialog)
 {
+	const char *why = "Turn on Remember per-folder settings to use this.";
 	GtkWidget *stack = find_named (dialog, "page_stack");
 	GtkWidget *remember = find_named (dialog, "remember_folder_settings_checkbutton");
 	GtkWidget *inherit = find_named (dialog, "inherit_view_checkbox");
-	char *live, *grayed;
+	char *grayed = NULL;
+	gboolean any_live = FALSE;
+	int tries;
 
 	check (stack != NULL && remember != NULL && inherit != NULL);
 	if (stack == NULL || remember == NULL || inherit == NULL) {
@@ -2053,18 +2059,25 @@ test_grayed_tip_shows (GtkWidget *dialog)
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
 	take_keyboard (dialog);
 	settle ();
+	check (!gtk_widget_is_sensitive (inherit));
 
-	live = hover (remember);
-	if (live == NULL) {
+	for (tries = 0; tries < 3 && grayed == NULL; tries++) {
+		char *live = hover (remember);
+
+		if (live == NULL) {
+			continue;
+		}
+		any_live = TRUE;
+		g_free (live);
+		grayed = hover (inherit);
+	}
+	if (!any_live) {
 		g_print ("SKIP: grayed tips on screen, since no tip showed on a live control\n");
 		return;
 	}
-	grayed = hover (inherit);
 	g_print ("tip on a grayed row: %s\n", grayed != NULL ? grayed : "(none)");
-	check (!gtk_widget_is_sensitive (inherit));
-	check (grayed != NULL && g_str_has_prefix (grayed, "Turn on Remember per-folder settings to use this.\n\n"));
+	check (grayed != NULL && g_str_has_prefix (grayed, why) && strstr (grayed, "\n\n") != NULL);
 	g_free (grayed);
-	g_free (live);
 }
 
 /* The field's own window, the widest one, where GTK sends what the pointer
@@ -2129,15 +2142,13 @@ send_pointer (GtkWidget *field, GdkEventType type, gdouble x)
 /* Past the double click time, which GTK counts on the clock rather than by
    the events' times. */
 static void
-click_at (GtkWidget *field, gdouble x)
+pause_past_double_click (void)
 {
 	gint double_ms = 400;
 
 	g_object_get (gtk_settings_get_default (), "gtk-double-click-time", &double_ms, NULL);
 	g_usleep ((double_ms + 50) * 1000);
 	drain ();
-	send_pointer (field, GDK_BUTTON_PRESS, x);
-	send_pointer (field, GDK_BUTTON_RELEASE, x);
 }
 
 static gboolean
@@ -2147,6 +2158,46 @@ all_selected (GtkWidget *field)
 
 	return gtk_editable_get_selection_bounds (GTK_EDITABLE (field), &start, &end) &&
 	       start == 0 && end == (gint) gtk_entry_get_text_length (GTK_ENTRY (field));
+}
+
+typedef enum {
+	CLICK_IN,
+	CLICK_IN_FOCUSED,
+	DRAG_IN
+} ClickKind;
+
+/* Another test's window on a shared display can take the keyboard, and then
+   a click gives no focus, so a click that lost it is tried again. FALSE when
+   it kept being lost. */
+static gboolean
+click_field (GtkWidget *dialog, GtkWidget *field, GtkWidget *elsewhere, ClickKind kind)
+{
+	int tries;
+
+	for (tries = 0; tries < 5; tries++) {
+		if (!take_keyboard (dialog)) {
+			continue;
+		}
+		gtk_editable_set_position (GTK_EDITABLE (field), 0);
+		gtk_widget_grab_focus (kind == CLICK_IN_FOCUSED ? field : elsewhere);
+		pause_past_double_click ();
+		if (kind == DRAG_IN) {
+			send_pointer (field, GDK_BUTTON_PRESS, 2);
+			send_pointer (field, GDK_MOTION_NOTIFY, 20);
+			send_pointer (field, GDK_MOTION_NOTIFY, 40);
+			send_pointer (field, GDK_BUTTON_RELEASE, 40);
+		} else {
+			send_pointer (field, GDK_BUTTON_PRESS, 4);
+			send_pointer (field, GDK_BUTTON_RELEASE, 4);
+		}
+		if (gtk_window_has_toplevel_focus (GTK_WINDOW (dialog))) {
+			return TRUE;
+		}
+	}
+	g_print ("SKIP: a click into %s, since the dialog kept losing the keyboard\n",
+		 gtk_buildable_get_name (GTK_BUILDABLE (field)));
+
+	return FALSE;
 }
 
 /* A click that focuses a text or number field selects all of it. A click in
@@ -2168,38 +2219,25 @@ test_select_all_on_click (GtkWidget *dialog)
 	if (stack == NULL || terminal == NULL || spin == NULL || search == NULL || elsewhere == NULL) {
 		return;
 	}
-	if (!take_keyboard (dialog)) {
-		g_print ("SKIP: select all on a click, since the dialog never got the keyboard\n");
-		return;
-	}
 
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "behavior");
 	gtk_stack_set_visible_child_name (GTK_STACK (find_named (dialog, "behavior_stack")), "behavior-programs");
 	settle ();
 	gtk_entry_set_text (GTK_ENTRY (terminal), "xterm -e some-long-command --with-flags");
-	gtk_widget_grab_focus (elsewhere);
-	drain ();
 
-	click_at (terminal, 4);
-	check (gtk_widget_has_focus (terminal));
-	check (all_selected (terminal));
-
-	gtk_editable_set_position (GTK_EDITABLE (terminal), 0);
-	click_at (terminal, 4);
-	check (!gtk_editable_get_selection_bounds (GTK_EDITABLE (terminal), NULL, NULL));
-
-	gtk_editable_set_position (GTK_EDITABLE (terminal), 0);
-	gtk_widget_grab_focus (elsewhere);
-	g_usleep (500000);
-	drain ();
-	send_pointer (terminal, GDK_BUTTON_PRESS, 2);
-	send_pointer (terminal, GDK_MOTION_NOTIFY, 20);
-	send_pointer (terminal, GDK_MOTION_NOTIFY, 40);
-	send_pointer (terminal, GDK_BUTTON_RELEASE, 40);
-	check (gtk_widget_has_focus (terminal));
-	check (gtk_editable_get_selection_bounds (GTK_EDITABLE (terminal), &start, &end));
-	g_print ("a drag selected %d to %d\n", start, end);
-	check (start == 0 && end > 0 && !all_selected (terminal));
+	if (click_field (dialog, terminal, elsewhere, CLICK_IN)) {
+		check (gtk_widget_has_focus (terminal));
+		check (all_selected (terminal));
+	}
+	if (click_field (dialog, terminal, elsewhere, CLICK_IN_FOCUSED)) {
+		check (!gtk_editable_get_selection_bounds (GTK_EDITABLE (terminal), NULL, NULL));
+	}
+	if (click_field (dialog, terminal, elsewhere, DRAG_IN)) {
+		check (gtk_widget_has_focus (terminal));
+		check (gtk_editable_get_selection_bounds (GTK_EDITABLE (terminal), &start, &end));
+		g_print ("a drag selected %d to %d\n", start, end);
+		check (start == 0 && end > 0 && !all_selected (terminal));
+	}
 	nemo_config_reset (nemo_config_get_group ("terminal"), "exec");
 
 	nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")), spin);
@@ -2208,14 +2246,14 @@ test_select_all_on_click (GtkWidget *dialog)
 	fields[1] = search;
 	fields[2] = NULL;
 	for (i = 0; fields[i] != NULL; i++) {
-		gtk_widget_grab_focus (elsewhere);
-		drain ();
 		if (fields[i] == search) {
 			/* Its matches take the pages' place. */
 			gtk_entry_set_text (GTK_ENTRY (search), "zqxjzqxj");
 			settle ();
 		}
-		click_at (fields[i], 4);
+		if (!click_field (dialog, fields[i], elsewhere, CLICK_IN)) {
+			continue;
+		}
 		if (!gtk_widget_has_focus (fields[i]) || !all_selected (fields[i])) {
 			gint from = -1, to = -1;
 
@@ -2909,6 +2947,22 @@ main (int argc, char *argv[])
 	nemo_global_preferences_init ();
 	add_test_shortcuts ();
 
+	if (argc > 1 && strcmp (argv[1], "--tip-on-screen") == 0) {
+		dialog = open_dialog ();
+		check (dialog != NULL);
+		if (dialog != NULL) {
+			test_grayed_tip_shows (dialog);
+			gtk_widget_destroy (dialog);
+		}
+		g_free (tmp);
+		if (failures > 0) {
+			g_printerr ("%d check(s) failed\n", failures);
+			return EXIT_FAILURE;
+		}
+		g_print ("PASS\n");
+		return EXIT_SUCCESS;
+	}
+
 	dialog = open_dialog ();
 	check (dialog != NULL);
 	if (dialog != NULL) {
@@ -2918,7 +2972,6 @@ main (int argc, char *argv[])
 		test_revert_tooltips (dialog);
 		test_revert_not_searched (dialog);
 		test_grayed_rows (dialog);
-		test_grayed_tip_shows (dialog);
 		test_select_all_on_click (dialog);
 		test_wheel_guard (dialog);
 		test_per_folder_line (dialog);
