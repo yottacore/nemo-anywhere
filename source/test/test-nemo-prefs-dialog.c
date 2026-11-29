@@ -2013,7 +2013,7 @@ hover (GtkWidget *widget)
 	GdkWindow *window = gtk_widget_get_window (widget);
 	GtkAllocation at;
 	gint x = 0, y = 0, i;
-	char *text = NULL;
+	char *text = NULL, *still = NULL;
 
 	gtk_widget_get_allocation (widget, &at);
 	gdk_window_get_origin (window, &x, &y);
@@ -2030,10 +2030,12 @@ hover (GtkWidget *widget)
 	gdk_device_warp (test_pointer (), gdk_screen_get_default (),
 			 gdk_screen_get_width (gdk_screen_get_default ()) - 1,
 			 gdk_screen_get_height (gdk_screen_get_default ()) - 1);
-	for (i = 0; i < 100 && tooltip_shown () != NULL; i++) {
+	for (i = 0; i < 100 && (still = tooltip_shown ()) != NULL; i++) {
+		g_clear_pointer (&still, g_free);
 		g_usleep (10000);
 		drain ();
 	}
+	g_free (still);
 
 	return text;
 }

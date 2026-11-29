@@ -97,8 +97,11 @@ static void
 append_bookmark (NemoBookmarkList *bookmarks, const char *name)
 {
 	GFile *location = g_file_new_for_path (g_get_tmp_dir ());
+	NemoBookmark *bookmark = nemo_bookmark_new (location, name, NULL, NULL);
 
-	nemo_bookmark_list_append (bookmarks, nemo_bookmark_new (location, name, NULL, NULL));
+	/* The list takes a copy. */
+	nemo_bookmark_list_append (bookmarks, bookmark);
+	g_object_unref (bookmark);
 	g_object_unref (location);
 	wait_for_ops (bookmarks);
 }
@@ -154,7 +157,7 @@ main (int argc, char **argv)
 	g_autofree char *tmpdir = NULL;
 	gboolean aside_fails, unreadable;
 	NemoBookmarkList *bookmarks;
-	GFile *file, *parent, *location;
+	GFile *file, *parent;
 	char *dir, *path, *uri, *line, *metadata, *aside, *blocker, *text;
 
 	if (argc < 2 || (strcmp (argv[1], "aside") != 0 && strcmp (argv[1], "aside-fails") != 0 &&
@@ -217,10 +220,7 @@ main (int argc, char **argv)
 	check (nemo_bookmark_list_length (bookmarks) == 1);
 
 	/* Any change saves the bookmarks, and the metadata file with them. */
-	location = g_file_new_for_path (g_get_tmp_dir ());
-	nemo_bookmark_list_append (bookmarks, nemo_bookmark_new (location, "Added", NULL, NULL));
-	g_object_unref (location);
-	wait_for_ops (bookmarks);
+	append_bookmark (bookmarks, "Added");
 	check (nemo_bookmark_list_length (bookmarks) == 2);
 
 	if (aside_fails) {
