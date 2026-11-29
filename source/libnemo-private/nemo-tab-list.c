@@ -327,6 +327,29 @@ nemo_tab_list_step (NemoTabList *list, int step)
 
 /* Returns: (transfer none) */
 GtkWidget *
+nemo_tab_list_get_page (NemoTabList *list)
+{
+	GtkWidget *page = NULL, *under;
+
+	g_return_val_if_fail (NEMO_IS_TAB_LIST (list), NULL);
+
+	if (!alive (list)) {
+		return NULL;
+	}
+	for (under = GTK_WIDGET (list->stack); under != NULL; under = sub_tabs (page)) {
+		GtkWidget *showing = gtk_stack_get_visible_child (GTK_STACK (under));
+
+		if (showing == NULL) {
+			break;
+		}
+		page = showing;
+	}
+
+	return page;
+}
+
+/* Returns: (transfer none) */
+GtkWidget *
 nemo_tab_list_get_label (NemoTabList *list, GtkWidget *widget)
 {
 	GList *rows, *l;

@@ -35,6 +35,8 @@
 #define ARROW_KEY "nemo-settings-revert-arrow"
 #define HOOKS_KEY "nemo-settings-revert-hooks"
 #define ROW_KEY   "nemo-settings-revert-row"
+#define WHY_KEY   "nemo-settings-revert-why"
+#define TIP_KEY   "nemo-settings-revert-tip"
 
 /* One arrow. A radio group shares one, after its last button. */
 typedef struct {
@@ -184,6 +186,18 @@ label_text (GtkWidget *widget)
 	return text;
 }
 
+/* Returns: (transfer full) */
+char *
+nemo_settings_revert_label_of (GtkWidget *control)
+{
+	char *text = label_text (control);
+
+	if (text != NULL && g_str_has_suffix (text, ".")) {
+		text[strlen (text) - 1] = '\0';
+	}
+	return text;
+}
+
 /* The bold heading over a widget, for a radio group, whose buttons each name
    only one choice. */
 static char *
@@ -298,6 +312,42 @@ default_text (Item *item)
 	return text;
 }
 
+/* The widget that grayed this one is the one that knows why. */
+static const char *
+grayed_why (GtkWidget *widget)
+{
+	GtkWidget *w;
+
+	if (gtk_widget_is_sensitive (widget)) {
+		return NULL;
+	}
+	for (w = widget; w != NULL; w = gtk_widget_get_parent (w)) {
+		const char *why = g_object_get_data (G_OBJECT (w), WHY_KEY);
+
+		if (why != NULL && !gtk_widget_get_sensitive (w)) {
+			return why;
+		}
+	}
+	return NULL;
+}
+
+static char *
+add_why (GtkWidget *widget, char *tip)
+{
+	const char *why = grayed_why (widget);
+	char *escaped, *out;
+
+	if (why == NULL) {
+		return tip;
+	}
+	escaped = g_markup_escape_text (why, -1);
+	out = tip != NULL && *tip != '\0' ? g_strconcat (escaped, "\n\n", tip, NULL) : g_strdup (escaped);
+	g_free (escaped);
+	g_free (tip);
+
+	return out;
+}
+
 /* Returns: (transfer full) */
 char *
 nemo_settings_revert_tooltip (GtkWidget *control)
@@ -307,11 +357,11 @@ nemo_settings_revert_tooltip (GtkWidget *control)
 	char *shown, *line, *escaped, *out;
 
 	if (item == NULL || item_is_default (item)) {
-		return base;
+		return add_why (control, base);
 	}
 	shown = default_text (item);
 	if (shown == NULL) {
-		return base;
+		return add_why (control, base);
 	}
 
 	line = g_strdup_printf (_("Default value: %s"), shown);
@@ -323,7 +373,7 @@ nemo_settings_revert_tooltip (GtkWidget *control)
 	g_free (escaped);
 	g_free (base);
 
-	return out;
+	return add_why (control, out);
 }
 
 /* Run first, so the tip a control has, set in the layout or changed in code
@@ -349,21 +399,51 @@ query_tooltip (GtkWidget  *control,
 }
 
 static void
+hook_tooltip (GtkWidget *widget)
+{
+	if (g_object_get_data (G_OBJECT (widget), TIP_KEY) != NULL) {
+		return;
+	}
+	g_object_set_data (G_OBJECT (widget), TIP_KEY, GINT_TO_POINTER (TRUE));
+	gtk_widget_set_has_tooltip (widget, TRUE);
+	g_signal_connect (widget, "query-tooltip", G_CALLBACK (query_tooltip), NULL);
+}
+
+static void
+hook_tipped (GtkWidget *widget, G_GNUC_UNUSED gpointer unused)
+{
+	if (gtk_widget_get_has_tooltip (widget)) {
+		hook_tooltip (widget);
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		gtk_container_foreach (GTK_CONTAINER (widget), hook_tipped, NULL);
+	}
+}
+
+void
+nemo_settings_revert_set_why (GtkWidget *widget, const char *why)
+{
+	g_object_set_data_full (G_OBJECT (widget), WHY_KEY, g_strdup (why), g_free);
+	if (why == NULL || g_object_get_data (G_OBJECT (widget), TIP_KEY) != NULL) {
+		return;
+	}
+	/* What's in it with a tip of its own shows that, so it needs the why
+	   too. The rest falls through to the widget's. */
+	hook_tipped (widget, NULL);
+	hook_tooltip (widget);
+}
+
+static void
 update_arrow (GtkWidget *arrow)
 {
 	Item *item = g_object_get_data (G_OBJECT (arrow), NEMO_SETTINGS_REVERT_ITEM);
 
-	gtk_widget_set_sensitive (arrow, gtk_widget_get_sensitive (item->anchor) && !item_is_default (item));
+	/* Live by the value alone, so a grayed control can still be put back. */
+	gtk_widget_set_sensitive (arrow, !item_is_default (item));
 }
 
 static void
 key_changed (GtkWidget *arrow, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer group)
-{
-	update_arrow (arrow);
-}
-
-static void
-anchor_sensitive_changed (GtkWidget *arrow, G_GNUC_UNUSED GParamSpec *pspec, G_GNUC_UNUSED gpointer anchor)
 {
 	update_arrow (arrow);
 }
@@ -514,12 +594,14 @@ static void
 add_tooltip (GtkWidget *control, NemoConfigGroup *group, const char *key)
 {
 	const char *summary = nemo_config_get_summary (group, key);
+	char *own = gtk_widget_get_tooltip_markup (control);
 
-	if (!gtk_widget_get_has_tooltip (control) && summary != NULL) {
+	/* A why can have hooked it already, so has-tooltip says nothing. */
+	if ((own == NULL || *own == '\0') && summary != NULL) {
 		gtk_widget_set_tooltip_text (control, summary);
 	}
-	gtk_widget_set_has_tooltip (control, TRUE);
-	g_signal_connect (control, "query-tooltip", G_CALLBACK (query_tooltip), NULL);
+	g_free (own);
+	hook_tooltip (control);
 }
 
 void
@@ -582,8 +664,6 @@ nemo_settings_revert_setup (GtkWidget *pages)
 		}
 
 		g_signal_connect_object (item->group, detailed, G_CALLBACK (key_changed), arrow, G_CONNECT_SWAPPED);
-		g_signal_connect_object (item->anchor, "notify::sensitive", G_CALLBACK (anchor_sensitive_changed),
-					 arrow, G_CONNECT_SWAPPED);
 		g_signal_connect (arrow, "clicked", G_CALLBACK (arrow_clicked), item);
 		g_free (detailed);
 

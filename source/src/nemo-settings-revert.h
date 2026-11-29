@@ -54,7 +54,17 @@ gboolean    nemo_settings_revert_is_arrow  (GtkWidget *widget);
 GtkWidget  *nemo_settings_revert_placed    (GtkWidget *control);
 
 /* The tooltip shown now, as markup, with the default after it while the value
-   differs. Returns: (transfer full) or NULL */
+   differs, and why it's grayed before it while it is. Returns: (transfer full)
+   or NULL */
 char       *nemo_settings_revert_tooltip   (GtkWidget *control);
+
+/* Why the widget can't be used, put first in its tooltip and in those of what's
+   in it while the widget itself is grayed. Copied. NULL takes it off. */
+void        nemo_settings_revert_set_why   (GtkWidget  *widget,
+					    const char *why);
+
+/* The control's label as shown, with no mnemonic, colon or ending period.
+   Returns: (transfer full) or NULL */
+char       *nemo_settings_revert_label_of  (GtkWidget *control);
 
 #endif /* NEMO_SETTINGS_REVERT_H */

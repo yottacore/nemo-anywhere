@@ -1084,14 +1084,14 @@ test('dd5df Settings dialog test',
   executable('test-nemo-prefs-dialog',
     [ 'test-nemo-prefs-dialog.c', '../src/nemo-file-management-properties.c',
       '../src/nemo-settings-search.c', '../src/nemo-prefs-keyboard.c', '../src/nemo-prefs-checksum.c',
-      '../src/nemo-settings-revert.c', settingsAliases ] + gresources,
+      '../src/nemo-settings-revert.c', '../src/nemo-settings-fields.c', settingsAliases ] + gresources,
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
   args: [],
   is_parallel: not is_windows,
-  timeout: 60,         # an arrow tried on every control
+  timeout: 120,        # an arrow tried on every control, and tips and clicks waited for
 )
 
 test('dfh5x Settings search matching test',
@@ -1125,7 +1125,7 @@ test('ddwqt Settings tab list test',
 
 test('dd5dh Settings Current tab test',
   executable('test-nemo-prefs-current',
-    [ 'test-nemo-prefs-current.c', '../src/nemo-prefs-current-folder.c' ] + gresources,
+    [ 'test-nemo-prefs-current.c', '../src/nemo-prefs-current-folder.c', '../src/nemo-settings-revert.c' ] + gresources,
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
