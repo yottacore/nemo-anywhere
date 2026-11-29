@@ -643,27 +643,30 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Requirements:
 		- Every line that goes into the program, forked and vendored code included: the archive core, the private library, the program itself, eel, the extension library, the vendored SHCL and BLAKE3, and the build, data, and helper files installed with it.
-		- Items 1 to 134 below have this ID as their parent.
+		- Items 1 to 135 below have this ID as their parent.
 	- Progress log:
 		- 20261128-155200: Filed 122 defects and 12 enhancements. Of the defects, 31 are regressions or missed twins of an earlier fix, and the rest are new ground. 81 were reproduced, some only in part. The others were only read, and each says so.
+		- 20261128-182007: Filed item 135, which had been a Decided against line. Moved 33 items to rc.2. Filed the 2 code fixup leftovers that still apply, 2026112818200701 and 2026112818200702.
 	- Decisions:
 		- It's not release-ready. Items 1 to 10 lose data or write outside the folder picked, and items 11 to 13 run programs nobody chose.
 		- Handlers and pointers that outlive their view came back again, in items 63, 64, 66, 81, 104, 113, and 121. The table in design.md and the lint don't reach a stored pointer, an idle, or a file call's callback.
 		- The metadata writer drops a value equal to the default it's given, and that rule broke 2 more callers, items 18 and 48. Fix every caller at once, not one site at a time.
+		- High bugs, and bugs that can crash, lose data, or do what a user wouldn't expect, hold rc.1. The rest target rc.2: items 57, 68, 70, 72, 79, 84 to 86, 90, 94, 95, 100, 105 to 107, 110, 111, 114, 116, 118 to 120, and every enhancement but 122, since Delete originals after verification relies on its check.
 		- Same-size-and-time twins have been changed 4 times, each time at when the checksum is taken. Item 14 is the guessed link that all 4 left in place.
 		- The search skip list's link resolve has flipped twice. Fix it together with item 43 so it doesn't flip again.
-		- Decided against, already decided: delete and launch questions starting on the button that goes ahead (2026101816495207), a small copy's partial file and a twin's picture on the draw path (20260928), external disks with no block device of their own reading as internal (2026112709525243), the cache size box capped at 1024 (2026112309242604), a file with no format line reading backslashes the 2.x way (2026100314515200), a pasted line break in a rename off Windows (2026101319265113), the right-button band on Linux, the connecting cover blocking tab switches, and the D-Bus activation file written on each start.
+		- Decided against, already decided: delete and launch questions starting on the button that goes ahead (2026101816495207), a small copy's partial file and a twin's picture on the draw path (20260928), external disks with no block device of their own reading as internal (2026112709525243), the cache size box capped at 1024 (2026112309242604), a file with no format line reading backslashes the 2.x way (2026100314515200), a pasted line break in a rename off Windows (2026101319265113), the image folder look-ahead into an autofs mount, since autofs isn't counted as a share (2026093010493450), the right-button band on Linux, the connecting cover blocking tab switches, and the D-Bus activation file written on each start.
 		- Decided against, by design: a bare list in a format 3 file read as a dev build's, SHCL lines it can't keep dropped with a warning, note lines in the info block, `--reset` keeping `metadata.json`, 2 versions at once wiping each other's cache, a merge into a junction already in the destination as Explorer does, a tab move reporting success before the target opens it, the tab menu's wait per copy, the checkmark stubs doing nothing while the switch is off, the symlink test made once in TEMP, an internal second volume under `/Volumes` counting as external on macOS, and the Cinnamon actions that can't show, which are off by default.
-		- Decided against, same-user threat model: any served method callable by another process of the same user, a squatted pipe or slot name blocking a copy or `--reset`, and FileManager1 starting one process per item with no cap.
+		- Decided against, same-user threat model: any served method callable by another process of the same user, and a squatted pipe or slot name blocking a copy or `--reset`.
 		- Decided against, upstream behavior kept: Places eject and unmount details, a blank bookmark name from an empty rename, the label written to GTK's shared bookmarks, a volume tooltip that can say "(null)", paste of a cut clearing the clipboard before the move ends, copying an empty selection in the menu update gap, the icon view's zoom reset on a view switch with per-folder settings off, names hidden below 32 px in the compact view, the trashed-on and permission date formats, disabled extensions still loading, a missing gsettings schema in a condition, and a recursive search following links out of its folder.
 		- Decided against, small leaks and slips on error or rare paths: a failed child in the recursive remove, compare by type on a file with no info, a duplicate search hit's reference, `--reset` given locations, the rename field's copy and cut text, a raw drop's file object, the Open with dialog after its window is gone, `%D` on a file with no mount, a recent file with no command line, the counted trash message's singular, the surrounding text mismatch for input methods, the format helper on a bad translated string, and content text of only spaces matching every file.
 		- Decided against, unreachable today: copy or move with no target folder, a canceled launcher drop proxy, the child count of a row with no children, a close-behind in a fresh slot, a canceled worker's search helper at exit, the search start and stop test's operator, the action manager's read after unref, the Properties COM uninit, the search hits-subtracted reference, the stored icon position's errno, and the monitor work area on a bad index.
 		- Decided against, too narrow: a settings save racing a worker thread's set, 2 copies setting keys across a stalled save delay, 2 copies saving shortcuts within milliseconds, the bin's name test with a junction inside a trashed folder, a case-only first part of a nested New folder, the Windows folder check's duplicate query, 2 copies opening tab menus at once, a splash hidden before its thread starts, the crash path's loader lock, a dropped startup id, the Wayland app id, and a launcher written through a dangling link of the same name.
 		- Decided against, checked and cheap enough: Windows batch arguments with line breaks, OLE blocks with no zero fill, the drag image's target device, default verbs for `%I` and `%V`, a drive root in a command template, the external drive test per checksum, a path over 260 characters reading as internal, the Places stats on each rebuild, Ctrl+A and lookups at 40,000 icons, canvas list walks, a Ctrl band reselecting kept rows, a stat per motion on a failed drag, the owner load in the compact view, the tree view realize handler, the search bar's key handlers, a modal dialog with its parent destroyed, and casefold matching in activation.
-		- Decided against, on a user action or from trusted input: a .desktop drop target read during a drag, the image folder look-ahead into an autofs mount, the command line asking a share it was given, the volume chart and XMP read in Properties, extension descriptions shown as markup, and a share suffix with `..` in a shortcut, which could name any path anyway.
+		- Decided against, on a user action or from trusted input: a .desktop drop target read during a drag, the command line asking a share it was given, the volume chart and XMP read in Properties, extension descriptions shown as markup, and a share suffix with `..` in a shortcut, which could name any path anyway.
 		- Decided against, cosmetic or trivial: an emptied settings group leaving its header, a server folder titled "Connecting to the network...", a log line with upstream's bug tracker address, the untranslated Rename template title, an older `.bad` copy overwritten by a newer one, line ends in a hand-edited bookmarks file, a wrong comment in the settings load, the small copy's checksum wait past its comment's 1 s, the ps2ascii helper's MIME type and priority, the hardlink question's default, and a New folder whose first rename was canceled keeping its fresh flag.
 		- Decided against, for later if it's ever asked for: a startup sweep of extract staging folders left by a crash, hard links kept in tar archives, a warning when a file changes size during a library compress, which the delete check already catches, zeroing passwords after use, and the hidden attribute on an indexed hit's parent folders, since the index switch is off by default.
 		- Decided against, SHCL rough edges that already warn: CR-only and UTF-16 files, a format line with tabs, and a set's cost with many kept bad lines.
+		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
 - Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
@@ -1292,7 +1295,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows, Linux on Wayland
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: show a folder at 100%, then move the window to a 200% monitor.
 	- Incorrect behavior: icons already drawn come back half size or blurry.
 	- Expected behavior: design.md "Scaling and startup", moving to a monitor at another scale redraws rather than restretches.
@@ -1488,7 +1491,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: open a folder in the list view and redraw it, by hovering or scrolling.
 	- Incorrect behavior: 5 redraws of 10 rows made 100 new icon images, and none came from the cache.
 	- Expected behavior: closed item 53 of code review 20260815, "the rendered row is cached and reused across draws".
@@ -1523,7 +1526,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: open Properties on a folder tree with a few hundred thousand files.
 	- Incorrect behavior: window-thread time was 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
 	- Expected behavior: about linear.
@@ -1557,7 +1560,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: store 2,000 thumbnails with checksums, then look each one up by name and checksum.
 	- Incorrect behavior: every lookup is a write. 2,000 took 0.95 s and wrote 4.1 MB, against 0.04 s and no writes by name only. Draws then queue behind other windows' writes.
 	- Expected behavior: a read stays a read. The file cache design says a write per draw would buy nothing.
@@ -1609,7 +1612,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- A collapse, or leaving a folder with a subfolder open, measures only when the closed rows set a widest value.
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
@@ -1774,7 +1777,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Related IDs: 2026102220565281
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: Edit link on `Doc.LNK`, leave the name, Save.
 	- Incorrect behavior: the file is renamed to `Doc.lnk`.
 	- Expected behavior: 2026102220565281, "a name already ending in .lnk in any case is kept".
@@ -1862,7 +1865,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: make the cache file or its folder unwritable, and leave the program idle.
 	- Incorrect behavior: the cache is opened again and a warning is logged each minute.
 	- Expected behavior: a failed pass waits the minimum gap, the code's own rule for other failures.
@@ -1879,7 +1882,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: set the cache size to 3 in Settings, then back to 2, the default.
 	- Incorrect behavior: `max-size-gib: 2` stays in the file, so a later change to the default never reaches this user.
 	- Expected behavior: the settings design, "A value equal to its default is dropped."
@@ -1896,7 +1899,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: set `terminal.exec-arg` in `settings.shcl`, then use Open in Terminal.
 	- Incorrect behavior: nothing changes.
 	- Expected behavior: a listed key does what its summary says, or isn't listed.
@@ -1969,7 +1972,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: open a server in Network, open one of its shares, then press Back.
 	- Incorrect behavior: the share's parent reads as Network itself, with the name `SRV/share`, so it isn't found under its server.
 	- Expected behavior: a share comes out under its server.
@@ -2039,7 +2042,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: go into a subfolder and back 5 times, then drag a column header.
 	- Incorrect behavior: there were 11 handlers instead of 1, and each one saves the column order.
 	- Expected behavior: 1 handler per view.
@@ -2056,7 +2059,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: an icon removed within 10 ms of an arrow key, then another arrow key.
 	- Incorrect behavior: "Source ID not found", and the timer keeps a pointer to the freed icon.
 	- Expected behavior: the timer and its icon are cleared once it is removed.
@@ -2142,7 +2145,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: list the interfaces a running copy serves on the session bus.
 	- Incorrect behavior: the doc lists only FileManager1. Each copy also serves GTK's application and actions interfaces and the program's own settings and tabs interfaces, which can open any location in a window or set settings in every copy.
 	- Expected behavior: design.md says what the bus can reach. Nothing on the bus can copy, move, trash, or delete, which is still true.
@@ -2227,7 +2230,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: toggle Places off and on.
 	- Incorrect behavior: the old rows are never freed.
 	- Expected behavior: they go with the sidebar.
@@ -2244,7 +2247,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: drag bookmarks around in Places or the Bookmarks window.
 	- Incorrect behavior: one list node is lost per move.
 	- Expected behavior: no leak.
@@ -2262,7 +2265,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: pick another group and press Escape at once.
 	- Incorrect behavior: the closed window is never freed. The change is dropped, as meant.
 	- Expected behavior: 20260815 item 117, pending changes are canceled when the window closes, with nothing left behind.
@@ -2317,7 +2320,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
 	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
 	- Expected behavior: no leak and no criticals.
@@ -2334,7 +2337,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: regex content search `require\(.*` over minified one-line files.
 	- Incorrect behavior: a 2 MB line gave a 2 MB snippet, kept for the life of the search, tooltips off or on. Showing it took 1.7 s.
 	- Expected behavior: a snippet of about 100 characters either side, as its own size limit means.
@@ -2387,7 +2390,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: type `Q:\x` in the location bar, with Q: mapped to a host that's off.
 	- Incorrect behavior: about 40 s of frozen window.
 	- Expected behavior: design.md counts a mapped drive as a share, and its comment already skips this check for UNC paths.
@@ -2422,7 +2425,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: Show hidden on, dot-files off, Windows Search on. Search a folder that has `.env`.
 	- Incorrect behavior: the index lists `.env`, and the walk doesn't.
 	- Expected behavior: both apply the same rules, as the search code says.
@@ -2458,7 +2461,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
 	- Incorrect behavior: the link reads as dangling.
 	- Expected behavior: a link that leads somewhere is treated as one.
@@ -2475,7 +2478,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: show a .psb large enough that a cell's sum passes 4 GB.
 	- Incorrect behavior: the 32-bit sums wrap, so the scaled picture is wrong.
 	- Expected behavior: a right thumbnail, or none.
@@ -2492,7 +2495,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Steps to reproduce: run many searches in one window.
 	- Incorrect behavior: the search folder's list of past queries grows with each one.
 	- Expected behavior: memory doesn't grow per search.
@@ -2515,6 +2518,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: the window is destroyed while the chooser's dialog runs.
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none yet.
+
+- Code review 20261128 item 135. Showing several files of one folder from another program opens one window per file.
+	- ID: 2026112815520135
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce: from another program, ask to show 5 files of one folder, through FileManager1's ShowItems or `--select`.
+	- Incorrect behavior: 5 windows open, each a copy of its own with one file selected. A long list opens as many copies, with no cap.
+	- Expected behavior: one window per folder, with all of that folder's files selected, as Explorer, Finder, and Dolphin do.
+	- Reproduced: no. Read only.
+	- Actual cause: ShowItems opens a location per file, and `--select` opens a window per file.
+	- Origin: a1489086 20260905, one process per window. Upstream opened a location per file too. Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
 
 - Windows: build MSYS2's gtk3 with the OLE drag abort fix in `t00mietum/nemo-anywhere-deps`, as a pinned release file.
@@ -2634,7 +2655,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- Keep the set only for rar5.
 	- Note: about 100 bytes an entry, so about 100 MB for a million entries.
@@ -2649,7 +2670,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Related IDs: 2026092813381403
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- On Windows, keep the hidden attribute, the permissions, and named streams, as the settings writer does.
 		- On POSIX, keep the owner, extended attributes, and hard links.
@@ -2665,7 +2686,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- Set the default DLL folders to the system's at startup, before anything loads.
 	- Note: while a script or program starts, the process sits in the folder in view, such as Downloads, which is then on the DLL search path. No reachable case was found.
@@ -2679,7 +2700,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- Resolve only folders, links, and files whose content is read.
 	- Note: not measured. Item 43 changes the same lines.
@@ -2693,7 +2714,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- FreeBSD: position independent, stack protector, and full RELRO.
 		- Linux: set them in the build rather than leaning on the compiler's defaults.
@@ -2709,7 +2730,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- Measure size and speed at -O2 and -Os against -O3, then pick.
 	- Note: from the directives. Executable size is a top-2 priority there.
@@ -2723,7 +2744,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- 7 helpers in the file utilities with no callers, one of them making names under a fixed `/tmp`.
 		- The symlink target table, which feeds an empty function on every file update.
@@ -2746,7 +2767,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- Lower it once per keystroke.
 	- Note: noted by the 20261122 code fixup for a later run, never filed.
@@ -2760,7 +2781,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- The column layout, the window at the pointer, and the drag selection list builder first.
 	- Note: noted by the 20261122 code fixup for a later run, never filed.
@@ -2774,11 +2795,39 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Target version: rc.1
+	- Target version: rc.2
 	- Requirements:
 		- New icons revealed, checkmark layouts per draw, the uri list parsed per drag motion, a setting read under 2 locks per render, row widths per column, tab width clamping, and the display-at-once check.
 	- Note: noted by the 20261122 code fixup for a later run, never filed.
 	- Test case: none yet.
+
+- The test helpers `alive`, `stop`, and `tick` are copied into 38 test files, and each selection rules test waits about 55 s on a 100 ms tick.
+	- ID: 2026112818200701
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-182007
+	- Opened by: code fixup 20261122
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- One shared copy of the helpers for every test that uses them.
+		- The selection rules tests wait on events, or on a shorter tick, and still pass with the cores loaded.
+	- Test case: the tests themselves. The gate's test step time shows the gain.
+
+- PowerShell scripts pass `Join-Path` and `Split-Path` arguments by position, where the house rule wants full parameter names.
+	- ID: 2026112818200702
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261128-182007
+	- Opened by: code fixup 20261122
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- Name every parameter of `Join-Path` and `Split-Path` in committed scripts, about 158 lines under `cicd/win/` and `utility/`.
+		- Lint fails on a positional one. PSScriptAnalyzer's own positional rule only flags 3 or more.
+	- Test case: the lint step, with a positional `Join-Path` added to a script.
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260
