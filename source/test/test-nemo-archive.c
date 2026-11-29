@@ -78,6 +78,8 @@ check_names (void)
 		"file:///tmp/photos/one.jpg", "file:///tmp/photos/two.jpg", NULL
 	};
 	static const char * const root[] = { "file:///", NULL };
+	static const char * const one_archive[] = { "file:///tmp/photos/x.7z", NULL };
+	static const char * const one_tarball[] = { "file:///tmp/photos/x.tar.gz", NULL };
 	GList *files;
 	char *text;
 
@@ -94,6 +96,21 @@ check_names (void)
 	files = files_for_uris (one_folder);
 	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ);
 	check (g_strcmp0 (text, "photos.tar.gz") == 0);
+	g_free (text);
+	g_list_free_full (files, g_object_unref);
+
+	/* An archive already in the format asked for keeps its whole name, or the name offered is the file being read. 2026112815520002 */
+	files = files_for_uris (one_archive);
+	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_7Z);
+	check (g_strcmp0 (text, "x.7z.7z") == 0);
+	g_free (text);
+	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
+	check (g_strcmp0 (text, "x.zip") == 0);
+	g_free (text);
+	g_list_free_full (files, g_object_unref);
+	files = files_for_uris (one_tarball);
+	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ);
+	check (g_strcmp0 (text, "x.tar.gz.tar.gz") == 0);
 	g_free (text);
 	g_list_free_full (files, g_object_unref);
 

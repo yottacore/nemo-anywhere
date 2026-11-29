@@ -260,7 +260,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
 	- ID: 2026112815520002
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
+	- Needs external testing: dbj83 natively on b29w. A finished archive now goes onto an existing one by a rename over it, which Windows does its own way.
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -273,12 +275,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: both tools add to an existing archive, so the job deletes the destination before it starts. For a single archive the suggested name is the source itself.
 	- Origin: 6c2418f8 20260820 (compress). The single-archive twin of the each-name rule, closed 20260820. Not seen by an earlier round. Confirmed.
 	- Sweep: the same early delete hits any failure after it, and the failure cleanup removes an existing destination after early refusals that wrote nothing. The library formats commit their temp file over the old archive on a failed or canceled run.
-	- Test case: none yet.
+	- Decisions:
+		- Every writer, the library and both tools, writes under a hidden name beside the archive, and it's moved onto the name asked for only once the run passed. A failed, refused or stopped run removes only that hidden name and its volumes. An old archive under the name stays whole until then.
+		- An archive whose name is one of the files being compressed, or that would go inside a folder being compressed, is refused before anything is touched. Written anyway, it would hold the old copy of itself, and Delete originals would then check it against itself.
+		- One archive already in the format picked is offered under its whole name, so `x.7z` as 7z is `x.7z.7z`, as Compress each does. In another format the suffix is still swapped, so `x.7z` as zip is `x.zip`.
+		- A split that replaces a plain file under the name removes that file once the volumes are in, as the old early delete did, since Replace was said about it.
+	- Actual fix: `arc-compress.c` writes each archive to a hidden name in the same folder and renames it into place on success. The early delete and the failure cleanup of the destination are gone. The name check runs first for every unit. `arc_suggest_name` keeps the whole name when the suffix swap would give the file's own name.
+	- Swept: every place the compress core wrote, removed or checked the destination: the library writer's open, the tools' archive path, the check that a tool wrote something, the single-volume rename, and the failure cleanup. The suggested name and the Compress each name are the only 2 names the dialog offers. Extract's own replace of a file, `arc-extract.c`, is item 23's.
+	- Verified: 20261129, before the fix dbj83 fails on all 4 new cases and dbhae on the suggested names, and both pass after. The 4 cases are an old archive under the name kept through a stop of a zip and of a 7z split, and through a 7z line that's refused, and the one archive compressed over itself in zip, 7z and rar. A Replace in zip, 7z, a 7z split and rar still replaces and leaves nothing else. dbhae, dbj83, dd42v, ddeqt, ddav1, ddn29, dd5dm, dcwjb and ddeqn pass. gcc's and clang's analyzers find nothing in the changed files.
+	- Branch: rc1a-2026112815520002
+	- Commit: aa364ce8
+	- Test case: dbj83, Archive job test: check_over_itself, check_replaced, check_cancel and check_edited_line with an old archive under the name. dbhae, Archive options test, check_names: `x.7z` as 7z and `x.tar.gz` as tar.gz keep their whole names.
 
 - Code review 20261128 item 3. A split compress deletes an older set of volumes with the same name, without asking.
 	- ID: 2026112815520003
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
+	- Needs external testing: dbj83 natively on b29w, with 2026112815520002, whose fix this one shares.
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -291,7 +305,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the cleanup removes every file that matches a volume name, with no record of what was there before the run.
 	- Origin: 1e73d424 20260917 (archive tweaks). Not seen by an earlier round. Confirmed.
 	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. Not reproduced.
-	- Test case: none yet.
+	- Decisions:
+		- A split is refused before anything is written when a first volume of the name is already there, at any digit count, and the error names it. Replace is asked only about the typed name, and neither tool can update a set of volumes. Options for later: ask about the older set in the Compress dialog, and remove all of it once the new one is in.
+		- The cleanup after a failed run removes only the hidden name's volumes, from 2026112815520002, so it never reaches a volume it didn't write.
+		- Volumes are moved into place without overwriting. One that turns up under a final name during the run fails the job, and the volumes this run already moved are removed.
+	- Actual fix: the volume check in `destination_trouble` in `arc-compress.c`, and the cleanup and move of the hidden name's volumes from 2026112815520002.
+	- Swept: the stale `.002` of the Note can't be misread now. A new single volume is renamed to the plain name, and a new `.002` can't move over the old one. A stale volume past the new set's last, such as a `.004` with no `.001`, still reads as part of it, and isn't checked.
+	- Verified: 20261129, before the fix dbj83 fails for 7z, with `.001` to `.003` deleted, and for rar, whose job reported success beside the old parts. Both pass after, with the 3 old volumes as they were and the error naming the first.
+	- Branch: rc1a-2026112815520002
+	- Commit: aa364ce8
+	- Test case: dbj83, Archive job test, check_older_volumes, for 7z and rar.
 
 - Code review 20261128 item 4. "Compress each item separately" with 2 items of the same name keeps 1 archive and trashes both originals.
 	- ID: 2026112815520004

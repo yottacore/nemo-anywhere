@@ -54,6 +54,7 @@ struct _ArcCompress {
 	/* The unit in hand. sources and destination are borrowed from it. */
 	GList              *sources;		/* GFile * */
 	GFile              *destination;
+	GFile              *writing;		/* owned, the name beside it the run writes */
 	GFile              *base_dir;
 
 	ArcOptions          options;
@@ -545,8 +546,7 @@ run_libarchive (ArcCompress *job)
 		return job->unit_empty;
 	}
 
-	out = g_file_replace (job->destination, NULL, FALSE,
-			      G_FILE_CREATE_REPLACE_DESTINATION, job->cancellable, &error);
+	out = g_file_create (job->writing, G_FILE_CREATE_NONE, job->cancellable, &error);
 	if (out == NULL) {
 		job_fail_from_error (job, error);
 		g_clear_error (&error);
@@ -750,7 +750,7 @@ archive_written (ArcCompress *job)
 {
 	guint digits;
 
-	if (g_file_query_exists (job->destination, NULL)) {
+	if (g_file_query_exists (job->writing, NULL)) {
 		return TRUE;
 	}
 	if (job->options.split_size == 0) {
@@ -758,7 +758,7 @@ archive_written (ArcCompress *job)
 	}
 
 	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (job->destination, job->backend, 1, digits);
+		GFile *first = arc_volume_file (job->writing, job->backend, 1, digits);
 		gboolean there = first != NULL && g_file_query_exists (first, NULL);
 
 		g_clear_object (&first);
@@ -1243,7 +1243,7 @@ run_command (ArcCompress *job)
 	gboolean any = FALSE;
 
 	base_path = g_file_get_path (job->base_dir);
-	archive_path = g_file_get_path (job->destination);
+	archive_path = g_file_get_path (job->writing);
 
 	if (program == NULL || base_path == NULL || archive_path == NULL) {
 		job_fail (job, _("The archive couldn't be created."),
@@ -1271,12 +1271,7 @@ run_command (ArcCompress *job)
 		goto out;
 	}
 
-	/* Both tools ADD to an archive that is already there rather than
-	   replacing it, so an overwrite has to be a delete first. */
-	if (g_file_query_exists (job->destination, NULL)) {
-		arc_remove_own (&job->host, job->destination);
-	}
-
+	/* Both tools ADD to an archive that is already there. The name they get is a new one, so there is nothing to add to, and an old archive being replaced stays whole until this one is done. */
 	set_unit_status (job, g_strdup_printf (_("Compressing with %s"),
 					       job->backend == ARC_BACKEND_RAR ? "rar" : "7z"));
 
@@ -1458,8 +1453,206 @@ arc_compress_free (ArcCompress *job)
 	g_free (job);
 }
 
-/* Per-archive state, taken up and put down around each unit so nothing from
-   one archive is still standing when the next starts. */
+/* A hidden name in the same folder, so the move onto the real one is a rename. The last suffix stays last: rar adds ".rar" to a name without it. Returns: (transfer full): NULL for a root */
+static GFile *
+writing_name (GFile     *destination,
+	      ArcBackend backend)
+{
+	static const char letters[] = "0123456789abcdefghjkmnpqrstvwxyz";
+	GFile *parent = g_file_get_parent (destination);
+	char *base;
+	const char *dot;
+	GFile *file = NULL;
+	guint tries;
+
+	if (parent == NULL) {
+		return NULL;
+	}
+
+	base = g_file_get_basename (destination);
+	dot = strrchr (base, '.');
+	if (dot == base) {
+		dot = NULL;
+	}
+
+	for (tries = 0; tries < 100 && file == NULL; tries++) {
+		char tag[7];
+		char *name;
+		GFile *first;
+		guint i;
+
+		for (i = 0; i < 6; i++) {
+			tag[i] = letters[g_random_int_range (0, (gint32) sizeof letters - 1)];
+		}
+		tag[6] = '\0';
+
+		name = g_strdup_printf (".%.*s.partial-%s%s", dot != NULL ? (int) (dot - base) : (int) strlen (base),
+					base, tag, dot != NULL ? dot : "");
+		file = g_file_get_child (parent, name);
+		first = arc_volume_file (file, backend, 1, 3);
+		if (g_file_query_exists (file, NULL) || (first != NULL && g_file_query_exists (first, NULL))) {
+			g_clear_object (&file);
+		}
+		g_clear_object (&first);
+		g_free (name);
+	}
+
+	g_free (base);
+	g_object_unref (parent);
+
+	return file;
+}
+
+static void
+note_volume (GFile    *file,
+	     gpointer  data)
+{
+	GFile **found = data;
+
+	if (*found == NULL) {
+		*found = g_object_ref (file);
+	}
+}
+
+/* Refused before anything is written. An archive written over a file it reads would end up holding the old copy of itself, and one inside a folder it reads goes in with it, or out with it when the originals are deleted. Replace is only asked about the name typed, and older volumes can't be replaced without knowing how many there were, so they stay too. Returns: (transfer full): NULL when there's nothing in the way */
+static char *
+destination_trouble (ArcCompress *job)
+{
+	GFile *volume = NULL;
+	char *trouble = NULL;
+	guint u;
+
+	for (u = 0; u < job->units->len && trouble == NULL; u++) {
+		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
+		GList *l;
+
+		for (l = unit->sources; l != NULL && trouble == NULL; l = l->next) {
+			GFile *source = G_FILE (l->data);
+			char *name;
+
+			if (!g_file_equal (job->destination, source) && !g_file_has_prefix (job->destination, source)) {
+				continue;
+			}
+			name = g_file_get_basename (source);
+			trouble = g_file_equal (job->destination, source)
+				? g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name)
+				: g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);
+			g_free (name);
+		}
+	}
+
+	if (trouble == NULL && job->options.split_size > 0) {
+		arc_for_each_volume (job->destination, job->backend, note_volume, &volume);
+		if (volume != NULL) {
+			char *name = g_file_get_basename (volume);
+
+			trouble = g_strdup_printf (_("\"%s\" is already there, from an earlier split. Older volumes aren't replaced. Choose another name, or move them first."), name);
+			g_free (name);
+			g_object_unref (volume);
+		}
+	}
+
+	return trouble;
+}
+
+/* Only what this run wrote, under its own name. The destination and anything else already there stay as they were. */
+static void
+remove_writing (ArcCompress *job)
+{
+	if (job->writing == NULL) {
+		return;
+	}
+	if (g_file_query_exists (job->writing, NULL)) {
+		arc_remove_own (&job->host, job->writing);
+	}
+	if (job->options.split_size > 0) {
+		arc_for_each_volume (job->writing, job->backend, delete_one, job);
+	}
+}
+
+/* The digit count rar chose, from volume 1, or 0 when there is none. */
+static guint
+volume_digits (GFile     *destination,
+	       ArcBackend backend)
+{
+	guint digits;
+
+	for (digits = 1; digits <= 3; digits++) {
+		GFile *first = arc_volume_file (destination, backend, 1, digits);
+		gboolean there = first != NULL && g_file_query_exists (first, NULL);
+
+		g_clear_object (&first);
+		if (there) {
+			return digits;
+		}
+	}
+	return 0;
+}
+
+/* Moves a finished run onto the name asked for. A lone file replaces what is there, which was asked about. Volumes never do, destination_trouble saw to that, and a plain file under the name goes once they're in. Returns: (transfer full): the file the result is in, NULL on failure */
+static GFile *
+put_in_place (ArcCompress *job)
+{
+	GError *error = NULL;
+	GFile *lone;
+	GPtrArray *moved;
+	guint digits;
+	guint v;
+
+	lone = job->options.split_size > 0
+		? arc_collapse_volume (job->writing, job->backend)
+		: g_object_ref (job->writing);
+
+	if (g_file_equal (lone, job->writing)) {
+		g_object_unref (lone);
+		if (!g_file_move (job->writing, job->destination, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS,
+				  NULL, NULL, NULL, &error)) {
+			job_fail_from_error (job, error);
+			g_clear_error (&error);
+			return NULL;
+		}
+		return g_object_ref (job->destination);
+	}
+	g_object_unref (lone);
+
+	digits = volume_digits (job->writing, job->backend);
+	moved = g_ptr_array_new_with_free_func (g_object_unref);
+	for (v = 1; digits > 0 && v < 1000 && error == NULL; v++) {
+		GFile *from = arc_volume_file (job->writing, job->backend, v, digits);
+		GFile *to;
+
+		if (!g_file_query_exists (from, NULL)) {
+			g_object_unref (from);
+			break;
+		}
+		to = arc_volume_file (job->destination, job->backend, v, digits);
+		if (g_file_move (from, to, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &error)) {
+			g_ptr_array_add (moved, to);
+		} else {
+			g_object_unref (to);
+		}
+		g_object_unref (from);
+	}
+
+	if (error != NULL || moved->len == 0) {
+		job_fail_from_error (job, error);
+		g_clear_error (&error);
+		for (v = 0; v < moved->len; v++) {
+			arc_remove_own (&job->host, g_ptr_array_index (moved, v));
+		}
+		g_ptr_array_unref (moved);
+		return NULL;
+	}
+
+	g_ptr_array_unref (moved);
+	if (g_file_query_exists (job->destination, NULL)) {
+		arc_remove_own (&job->host, job->destination);
+	}
+
+	return arc_volume_file (job->destination, job->backend, 1, digits);
+}
+
+/* Per-archive state, taken up and put down around each unit so nothing from one archive is still standing when the next starts. */
 static void
 start_unit (ArcCompress *job,
 	    ArchiveUnit *unit)
@@ -1468,6 +1661,7 @@ start_unit (ArcCompress *job,
 
 	job->sources = unit->sources;
 	job->destination = unit->destination;
+	job->writing = writing_name (unit->destination, job->backend);
 	job->base_dir = unit->sources != NULL ?
 		g_file_get_parent (G_FILE (unit->sources->data)) : NULL;
 
@@ -1491,6 +1685,7 @@ finish_unit (ArcCompress *job)
 	job->unit_empty = FALSE;
 
 	g_clear_object (&job->base_dir);
+	g_clear_object (&job->writing);
 	job->sources = NULL;
 	job->destination = NULL;
 }
@@ -1504,10 +1699,16 @@ arc_compress_run (ArcCompress *job)
 
 	for (job->unit_index = 0; job->unit_index < job->units->len && !job_aborted (job); job->unit_index++) {
 		gboolean ok;
+		char *trouble;
 
 		start_unit (job, g_ptr_array_index (job->units, job->unit_index));
+		trouble = destination_trouble (job);
 
-		if (job->base_dir == NULL) {
+		if (trouble != NULL) {
+			job_fail (job, _("The archive couldn't be created."), trouble);
+			g_free (trouble);
+			ok = FALSE;
+		} else if (job->base_dir == NULL || job->writing == NULL) {
 			job_fail (job, _("The archive couldn't be created."),
 				  _("The selection has no folder above it to compress from."));
 			ok = FALSE;
@@ -1518,8 +1719,8 @@ arc_compress_run (ArcCompress *job)
 		}
 
 		if (ok && job->unit_empty) {
-			/* Nothing was written, so there is nothing to check, and
-			   the item stays where it is. */
+			/* Nothing was written, so there is nothing to check, and the item stays where it is. */
+			remove_writing (job);
 			if (job->options.delete_sources && job->verify_trouble == NULL) {
 				char *name = g_file_get_basename (G_FILE (job->sources->data));
 
@@ -1532,36 +1733,33 @@ arc_compress_run (ArcCompress *job)
 			continue;
 		}
 
-		/* A half-written archive is worse than none: it looks like a
-		   result. Splitting means clearing the volumes, not the name. */
+		/* A half-written archive is worse than none: it looks like a result. Only the run's own name goes, so a failed run leaves what it found. */
+		if (ok) {
+			GFile *written = put_in_place (job);
+
+			ok = written != NULL;
+			if (ok && job->options.split_size > 0) {
+				arc_file_added (&job->host, written);
+				arc_for_each_volume (job->destination, job->backend, queue_one, job);
+
+				/* One unit means the callback's file is this one, and a collapsed volume is under a different name than asked. */
+				if (job->units->len == 1) {
+					g_set_object (&job->result_file, written);
+				}
+			} else if (ok) {
+				arc_file_added (&job->host, job->destination);
+			}
+			g_clear_object (&written);
+		}
 		if (!ok) {
-			arc_remove_own (&job->host, job->destination);
-			if (job->options.split_size > 0) {
-				arc_for_each_volume (job->destination, job->backend, delete_one, job);
-			}
-		} else if (job->options.split_size > 0) {
-			GFile *written = arc_collapse_volume (job->destination,
-							      job->backend);
-
-			arc_file_added (&job->host, written);
-			arc_for_each_volume (job->destination, job->backend, queue_one, job);
-
-			/* One unit means the callback's file is this one, and a
-			   collapsed volume is under a different name than asked. */
-			if (job->units->len == 1) {
-				g_set_object (&job->result_file, written);
-			}
-			g_object_unref (written);
-		} else {
-			arc_file_added (&job->host, job->destination);
+			remove_writing (job);
 		}
 
 		if (ok && job->options.delete_sources) {
 			verify_unit (job);
 		}
 
-		/* One archive failing doesn't take the rest of them with it -
-		   the first thing that went wrong is what gets reported. */
+		/* One archive failing doesn't take the rest of them with it - the first thing that went wrong is what gets reported. */
 		job->success = job->success && ok;
 
 		finish_unit (job);

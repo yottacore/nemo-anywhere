@@ -346,8 +346,7 @@ arc_collapse_volume (GFile     *destination,
 		}
 		g_clear_object (&second);
 
-		/* No overwrite flag: run_command clears the name before it starts,
-		   and the tool wrote the volume instead of it. */
+		/* No overwrite flag: the job writes under a name nothing had, and the tool wrote the volume instead of it. */
 		if (g_file_move (first, destination, G_FILE_COPY_NONE,
 				 NULL, NULL, NULL, NULL)) {
 			g_object_unref (first);

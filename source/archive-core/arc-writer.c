@@ -742,6 +742,11 @@ arc_suggest_name (GList    *files,
 	}
 
 	result = arc_apply_extension (base, format);
+	/* "x.7z" as a 7z would be the file being read, as with arc_each_name. */
+	if (files->next == NULL && strcmp (result, base) == 0) {
+		g_free (result);
+		result = g_strconcat (base, formats[format].extension, NULL);
+	}
 	g_free (base);
 
 	return result;
