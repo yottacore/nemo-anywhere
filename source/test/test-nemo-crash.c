@@ -272,8 +272,10 @@ run_crashing_child (const char *self, const char *config_root, const char *how,
 				       &output, &result.stderr_text, &result.status,
 				       &error);
 
+	/* every case below sits under if (spawned), so count it here or it passes */
 	if (!result.spawned) {
-		g_printerr ("could not start the child: %s\n", error->message);
+		g_printerr ("FAIL could not start the child: %s\n", error->message);
+		failures++;
 		return result;
 	}
 

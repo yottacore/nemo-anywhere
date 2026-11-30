@@ -426,7 +426,11 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-command-template-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display, the settings half not checked\n");
+		g_free (tmp);
+		return failures > 0 ? EXIT_FAILURE : 77;
+	}
 	nemo_config_init ();
 
 	check_from_config ();

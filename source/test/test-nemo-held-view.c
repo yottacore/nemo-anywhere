@@ -300,9 +300,9 @@ report_lost (const char *path, const char *viewer)
 	return lost;
 }
 
-/* Waits for the count to stop moving, so a move after a change is the change. */
+/* Waits for the count to stop moving, so a move after a change is the change. calm is FALSE when it never did, and then a move proves nothing. */
 static gint64
-settled (const char *path, const char *name)
+settled (const char *path, const char *name, gboolean *calm)
 {
 	gint64 last = -2, now;
 	int i, still = 0;
@@ -314,6 +314,7 @@ settled (const char *path, const char *name)
 		last = now;
 	}
 
+	*calm = still >= 10;
 	return last;
 }
 
@@ -408,8 +409,14 @@ change_setting (const char *viewer, const char *settings, GString *lines, const 
 		return;
 	}
 	for (tries = 0; tries < 3 && !reached; tries++) {
-		gint64 before = settled (out, count);
+		gboolean calm;
+		gint64 before = settled (out, count, &calm);
 
+		if (!calm) {
+			g_printerr ("%s view: %s never stopped moving, so a change can't be told from it\n", viewer, count);
+			failures++;
+			break;
+		}
 		check (g_file_set_contents (settings, lines->str, -1, NULL));
 		reached = moved (out, count, before, pid);
 		if (!reached) {
@@ -593,7 +600,7 @@ main (int argc, char *argv[])
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <hooks module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	test_own_display (argc, argv, "1280x900x24");

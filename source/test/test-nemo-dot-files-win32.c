@@ -108,7 +108,10 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-dot-files-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 
 	nemo_global_preferences_init ();
 

@@ -48,7 +48,7 @@ static const char schema_xml[] =
 	"  </schema>\n"
 	"</schemalist>\n";
 
-/* FALSE when the compiler isn't there to make the stand-in. */
+/* FALSE when the compiler isn't there to make the stand-in. One that's there and fails is a failed check, since the schema is the test's own. */
 static gboolean
 compile_schema (const char *dir)
 {
@@ -56,17 +56,16 @@ compile_schema (const char *dir)
 	char *xml = g_build_filename (dir, DESKTOP_SCHEMA ".gschema.xml", NULL);
 	char *argv[] = { compiler, (char *) dir, NULL };
 	int status = -1;
-	gboolean ok = FALSE;
+	gboolean found = compiler != NULL;
 
-	if (compiler != NULL && g_file_set_contents (xml, schema_xml, -1, NULL)) {
-		ok = g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-				   NULL, NULL, &status, NULL) &&
-		     g_spawn_check_wait_status (status, NULL);
+	if (found) {
+		check (g_file_set_contents (xml, schema_xml, -1, NULL));
+		check (g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, NULL) && g_spawn_check_wait_status (status, NULL));
 	}
 
 	g_free (xml);
 	g_free (compiler);
-	return ok;
+	return found;
 }
 
 static void
@@ -95,11 +94,11 @@ main (void)
 	schemas = g_build_filename (tmp, "schemas", NULL);
 	check (g_mkdir_with_parents (schemas, 0755) == 0);
 
-	if (!compile_schema (schemas)) {
-		g_print ("SKIP: cannot compile a settings schema here\n");
+	if (!compile_schema (schemas) || failures > 0) {
+		g_print (failures > 0 ? "FAIL: the stand-in schema didn't compile\n" : "SKIP: no glib-compile-schemas here\n");
 		g_free (schemas);
 		g_free (tmp);
-		return 77;
+		return failures > 0 ? 1 : 77;
 	}
 
 	/* Before anything opens GSettings: the stand-in schema only, kept in

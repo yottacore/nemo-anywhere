@@ -127,8 +127,14 @@ read_schema (const char *path)
 		}
 
 		if (g_str_has_prefix (line, "field: ")) {
+			const char *name = line + strlen ("field: ");
+
+			/* the second would replace the first and be checked alone */
+			if (g_hash_table_contains (fields, name)) {
+				fail ("%s is in the schema twice", name);
+			}
 			current = g_new0 (SchemaField, 1);
-			g_hash_table_insert (fields, g_strdup (line + strlen ("field: ")), current);
+			g_hash_table_insert (fields, g_strdup (name), current);
 		} else if (current != NULL && g_str_has_prefix (line, "\ttype: ")) {
 			current->type = g_strdup (line + strlen ("\ttype: "));
 		} else if (current != NULL && g_str_has_prefix (line, "\tallowed: ")) {

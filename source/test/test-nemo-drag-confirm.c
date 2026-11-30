@@ -59,7 +59,10 @@ main (int argc, char *argv[])
 	   the setting, and it is read once, so it goes before anything asks. */
 	g_unsetenv (NEMO_TESTGUARD_ENV_VAR);
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 	nemo_global_preferences_init ();
 	set_guard (FALSE);
 

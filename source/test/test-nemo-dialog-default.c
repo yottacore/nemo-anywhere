@@ -196,8 +196,8 @@ check_eel (void)
 	probe_end (&probe, id);
 }
 
-/* The labels are filled in once the files are ready; the entry is last. */
-static void
+/* The labels are filled in once the files are ready; the entry is last. FALSE when it never was. */
+static gboolean
 wait_for_conflict (GtkWidget *dialog)
 {
 	int spins;
@@ -208,11 +208,12 @@ wait_for_conflict (GtkWidget *dialog)
 
 		g_free (name);
 		if (ready) {
-			return;
+			return TRUE;
 		}
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
+	return FALSE;
 }
 
 static void
@@ -233,7 +234,7 @@ check_conflicts (const char *root)
 	check (g_file_set_contents (dest_path, "old one", -1, NULL));
 
 	dialog = nemo_file_conflict_dialog_new (NULL, src, dest, dest_dir);
-	wait_for_conflict (dialog);
+	check (wait_for_conflict (dialog));
 	check_starts_on (dialog, CONFLICT_RESPONSE_REPLACE, "file conflict");
 	gtk_widget_destroy (dialog);
 
@@ -308,14 +309,15 @@ main (int argc, char *argv[])
 	/* Read once, so before anything asks. */
 	g_setenv (NEMO_TESTGUARD_ENV_VAR, "1", TRUE);
 
+	config = test_scratch_config_home ("nemo-dialog-default-home-XXXXXX");
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
+		g_free (config);
 		return 77;
 	}
 
-	config = test_scratch_config_home ("nemo-dialog-default-home-XXXXXX");
 	root = test_scratch_dir ("nemo-dialog-default-XXXXXX", NULL);
-	if (config == NULL || root == NULL) {
+	if (root == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}

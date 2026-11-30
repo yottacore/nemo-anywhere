@@ -246,7 +246,8 @@ release (GdkWindow *window_for, guint button, guint modifiers, double x, double 
 
 /* The same drag through the X server, a step per tick, for what only real
    input shows: GDK's own grab and crossing events (#2026112610132091).
-   FALSE until it's done, and TRUE at once without XTest, with no drag made. */
+   FALSE until it's done, and TRUE at once without XTest, with no drag made,
+   which is a failure said once, or the steps after it pass on nothing. */
 static gboolean
 x_drag (guint button, double x0, double y0, double x1, double y1)
 {
@@ -266,6 +267,12 @@ x_drag (guint button, double x0, double y0, double x1, double y1)
 		}
 	}
 	if (fake_motion == NULL || fake_button == NULL) {
+		static gboolean said;
+
+		if (!said) {
+			report (FALSE, "XTest is there for the real-input drags");
+			said = TRUE;
+		}
 		drag_part = 0;
 		return TRUE;
 	}

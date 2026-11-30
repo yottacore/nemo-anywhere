@@ -296,7 +296,7 @@ main (int argc, char *argv[])
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <test-fake-tool.exe>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	/* One spelling everywhere. Mixed slashes made the tool name its report
 	 * after part of the folder. */

@@ -251,28 +251,30 @@ compare_names (gconstpointer a,
 	return g_strcmp0 (*(const char * const *) a, *(const char * const *) b);
 }
 
-/* What a folder has in it, sorted, joined by spaces. */
+/* What a folder has in it, sorted, joined by spaces. NULL when the folder is gone, so a removed folder never reads as empty. Caller frees. */
 static char *
 listing (const char *rel)
 {
 	char *path = at (rel);
 	GDir *dir = g_dir_open (path, 0, NULL);
-	GPtrArray *names = g_ptr_array_new_with_free_func (g_free);
+	GPtrArray *names;
 	const char *name;
 	char *joined;
 
-	while (dir != NULL && (name = g_dir_read_name (dir)) != NULL) {
+	g_free (path);
+	if (dir == NULL) {
+		return NULL;
+	}
+	names = g_ptr_array_new_with_free_func (g_free);
+	while ((name = g_dir_read_name (dir)) != NULL) {
 		g_ptr_array_add (names, g_strdup (name));
 	}
-	if (dir != NULL) {
-		g_dir_close (dir);
-	}
+	g_dir_close (dir);
 	g_ptr_array_sort (names, compare_names);
 	g_ptr_array_add (names, NULL);
 	joined = g_strjoinv (" ", (char **) names->pdata);
 
 	g_ptr_array_unref (names);
-	g_free (path);
 	return joined;
 }
 
@@ -281,9 +283,11 @@ lists (const char *rel,
        const char *expected)
 {
 	char *got = listing (rel);
-	gboolean same = strcmp (got, expected) == 0;
+	gboolean same = got != NULL && strcmp (got, expected) == 0;
 
-	if (!same) {
+	if (got == NULL) {
+		g_printerr ("  %s is gone, expected \"%s\"\n", rel, expected);
+	} else if (!same) {
 		g_printerr ("  %s has \"%s\", expected \"%s\"\n", rel, got, expected);
 	}
 	g_free (got);
@@ -748,6 +752,7 @@ typedef struct {
 	char   *bytes;
 	gsize   len;
 	char   *watch_dir;
+	gboolean started;
 } Feed;
 
 static gboolean
@@ -786,7 +791,7 @@ feed_thread (gpointer data)
 	setvbuf (out, NULL, _IONBF, 0);
 	fwrite (feed->bytes, 1, half, out);
 
-	while (!written_yet (feed) && g_get_monotonic_time () < until) {
+	while (!(feed->started = written_yet (feed)) && g_get_monotonic_time () < until) {
 		g_usleep (10 * 1000);
 	}
 	g_cancellable_cancel (job_cancellable);
@@ -852,6 +857,8 @@ check_cancel_midway (const char *dest_rel,
 		arc_extract_free (job);
 		g_thread_join (thread);
 
+		/* else the cancel came after a stall, not midway */
+		check (feed.started);
 		check (g_cancellable_is_cancelled (job_cancellable));
 		g_clear_object (&job_cancellable);
 		g_list_free_full (list, g_object_unref);
