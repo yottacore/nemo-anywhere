@@ -869,6 +869,58 @@ check_forget (NemoCacheDb *db)
 	check (nemo_cache_db_lookup_digest (db, "file:///refresh.png", 888, SOURCE_MTIME, digest));
 }
 
+/* Changes another connection has committed, as sqlite counts them for this one. */
+static gint64
+data_version (sqlite3 *handle)
+{
+	sqlite3_stmt *stmt = NULL;
+	gint64        version = -1;
+
+	if (sqlite3_prepare_v2 (handle, "PRAGMA data_version", -1, &stmt, NULL) == SQLITE_OK && sqlite3_step (stmt) == SQLITE_ROW)
+		version = sqlite3_column_int64 (stmt, 0);
+	sqlite3_finalize (stmt);
+
+	return version;
+}
+
+/* A lookup by checksum under the name it was stored under is a read. Under a
+ * new name it points the name at the record, once. */
+static void
+check_digest_lookup_reads (NemoCacheDb *db)
+{
+	guint8 digest[NEMO_CACHE_DIGEST_LEN];
+	NemoFileId id;
+	NemoThumbnailRecord in = record_for (128);
+	NemoThumbnailRecord out = { 0 };
+	g_autoptr (GBytes) image = fake_image ('h', 48);
+	sqlite3 *other;
+	gint64 before;
+	int i;
+
+	memset (digest, 0x3c, sizeof (digest));
+	id = id_for (4321, SOURCE_MTIME, digest);
+
+	check (nemo_cache_db_thumbnail_store (db, "file:///reads/a.jpg", &id, &in, image));
+
+	other = nemo_cache_db_open_another ();
+	check (other != NULL);
+	if (other == NULL)
+		return;
+
+	before = data_version (other);
+	for (i = 0; i < 20; i++)
+		check (nemo_cache_db_thumbnail_lookup (db, "file:///reads/a.jpg", &id, &out, NULL));
+	check (data_version (other) == before);
+
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///reads/b.jpg", &id, &out, NULL));
+	check (data_version (other) != before);
+	before = data_version (other);
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///reads/b.jpg", &id, &out, NULL));
+	check (data_version (other) == before);
+
+	sqlite3_close (other);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -904,6 +956,7 @@ main (int argc, char *argv[])
 	check_note_render (db);
 	check_failure_record (db);
 	check_forget (db);
+	check_digest_lookup_reads (db);
 	check_window_never_waits (db);
 	check_draws_written_off_window (db);
 	check_forget_later_in_order (db);

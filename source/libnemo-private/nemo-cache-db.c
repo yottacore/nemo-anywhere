@@ -33,6 +33,7 @@
 
 #ifdef G_OS_WIN32
 #include <process.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -1436,9 +1437,12 @@ nemo_cache_db_thumbnail_lookup (NemoCacheDb         *db,
 	if (forget_queued (uri))
 		goto out;
 
+	/* A hit by checksum is usually this very name, which is a read, not a
+	 * write to point it there again. */
 	fid = file_by_digest (db, id);
-	known_path = FALSE;
-	if (fid == 0) {
+	if (fid != 0) {
+		known_path = file_by_uri (db, uri, id) == fid;
+	} else {
 		fid = file_by_uri (db, uri, id);
 		known_path = (fid != 0);
 	}
@@ -2015,7 +2019,7 @@ local_file_is_gone (const char *uri, GHashTable *folders)
  * the next step, once nothing points at it. The files are asked about with no
  * transaction open, since that part can be slow. */
 static gboolean
-drop_missing_paths (NemoCacheDb *db, GCancellable *cancellable)
+drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 {
 	static const char list_sql[] =
 		"SELECT rowid, uri FROM paths WHERE rowid > ? ORDER BY rowid LIMIT "
@@ -2095,6 +2099,23 @@ drop_missing_paths (NemoCacheDb *db, GCancellable *cancellable)
 	}
 
 	return TRUE;
+}
+
+static gboolean
+drop_missing_paths (NemoCacheDb *db, GCancellable *cancellable)
+{
+	gboolean ok;
+#ifdef G_OS_WIN32
+	DWORD    old_mode = 0;
+
+	/* An empty card reader must not bring up the insert-disk prompt. */
+	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old_mode);
+#endif
+	ok = drop_missing_walk (db, cancellable);
+#ifdef G_OS_WIN32
+	SetThreadErrorMode (old_mode, NULL);
+#endif
+	return ok;
 }
 
 /* Forgets names whose file has no thumbnail left, once nothing has stored one
@@ -2461,8 +2482,13 @@ nemo_cache_db_prune (const NemoCachePruneRules *rules,
 	if (due_out != NULL)
 		*due_out = 0;
 
-	if (path == NULL)
+	/* A store that can't be opened waits the least gap too, or the timer opens
+	 * it again and warns every minute. */
+	if (path == NULL) {
+		if (due_out != NULL)
+			*due_out = rules->now + MAX (rules->gap_min_secs, 0);
 		return NEMO_CACHE_PRUNE_FAILED;
+	}
 
 	if (cancellable == NULL) {
 		own_cancellable = g_cancellable_new ();
@@ -2474,9 +2500,13 @@ nemo_cache_db_prune (const NemoCachePruneRules *rules,
 	 * locking, the same as 2 processes do. */
 	pruner.handle = open_at (path, &rebuild);
 	if (pruner.handle == NULL) {
-		if (rebuild)
+		if (rebuild) {
 			mark_damaged ();
-		return rebuild ? NEMO_CACHE_PRUNE_DAMAGED : NEMO_CACHE_PRUNE_FAILED;
+			return NEMO_CACHE_PRUNE_DAMAGED;
+		}
+		if (due_out != NULL)
+			*due_out = rules->now + MAX (rules->gap_min_secs, 0);
+		return NEMO_CACHE_PRUNE_FAILED;
 	}
 
 	switch (claim_pass (&pruner, rules, &due)) {
@@ -2493,7 +2523,7 @@ nemo_cache_db_prune (const NemoCachePruneRules *rules,
 		goto out;
 	case CLAIM_ERROR:
 	default:
-		due = 0;
+		due = pruner.broken ? 0 : rules->now + MAX (rules->gap_min_secs, 0);
 		result = pruner.broken ? NEMO_CACHE_PRUNE_DAMAGED : NEMO_CACHE_PRUNE_FAILED;
 		goto out;
 	}

@@ -26,8 +26,7 @@ typedef struct
 
 struct _NemoFavoriteVfsFileMonitor
 {
-    GObject parent_instance;
-    NemoFavoriteVfsFileMonitorPrivate *priv;
+    GFileMonitor parent_instance;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE(NemoFavoriteVfsFileMonitor, \

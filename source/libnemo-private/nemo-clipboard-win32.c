@@ -462,7 +462,7 @@ nemo_clipboard_win32_get_files (gboolean *cut)
 	/* Explorer writes copy as COPY|LINK, so read the move bit rather than
 	 * comparing the whole value. */
 	effect_block = GetClipboardData (drop_effect_format ());
-	if (effect_block != NULL && cut != NULL) {
+	if (effect_block != NULL && cut != NULL && GlobalSize (effect_block) >= sizeof (DWORD)) {
 		DWORD *effect = GlobalLock (effect_block);
 
 		if (effect != NULL) {

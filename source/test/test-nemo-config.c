@@ -292,6 +292,24 @@ test_default_not_stored (NemoConfigGroup *prefs)
 	/* reset drops it again */
 	nemo_config_reset (prefs, "always-use-browser");
 	check (nemo_config_get_boolean (prefs, "always-use-browser") == TRUE);
+
+	/* A decimal one put back to its default goes too. */
+	{
+		NemoConfigGroup *cache = nemo_config_get_group ("file-cache");
+
+		nemo_config_set_double (cache, "max-size-gib", 3.0);
+		nemo_config_flush ();
+		text = read_settings ();
+		check (strstr (text, "max-size-gib") != NULL);
+		g_free (text);
+
+		nemo_config_set_double (cache, "max-size-gib", 2.0);
+		nemo_config_flush ();
+		text = read_settings ();
+		check (strstr (text, "max-size-gib") == NULL);
+		g_free (text);
+		check (!nemo_config_is_set (cache, "max-size-gib"));
+	}
 }
 
 static void
