@@ -149,6 +149,13 @@ host_setup (ArcHost     *host,
 	settings->threads = 1;
 }
 
+static char *
+at (const char *rel)
+{
+	return g_build_filename (root, rel, NULL);
+}
+
+/* dest is relative to root. */
 static gboolean
 run_extract (const char   *archive,
 	     const char   *dest,
@@ -157,7 +164,8 @@ run_extract (const char   *archive,
 	ArcHost host;
 	ArcSettings settings;
 	GList *list = g_list_prepend (NULL, g_file_new_for_path (archive));
-	GFile *dest_file = g_file_new_for_path (dest);
+	g_autofree char *dest_path = at (dest);
+	GFile *dest_file = g_file_new_for_path (dest_path);
 	ArcExtract *job;
 	gboolean ok;
 
@@ -183,12 +191,6 @@ run_extract (const char   *archive,
 }
 
 /* Paths and files */
-
-static char *
-at (const char *rel)
-{
-	return g_build_filename (root, rel, NULL);
-}
 
 static void
 make_dir (const char *rel)
@@ -455,7 +457,7 @@ check_link_over_made_folder (void)
 	add_file (a, "a/b/deep.txt", "written through the link, 2 down");
 	archive_done (a);
 
-	run_extract (tar, at ("dest1"), replace_all);
+	run_extract (tar, "dest1", replace_all);
 
 	check (lists ("outside1", "b"));
 	check (lists ("outside1/b", ""));
@@ -493,7 +495,7 @@ check_link_over_folder_other_case (void)
 	add_file (a, "a/pwned.txt", "written through the link");
 	archive_done (a);
 
-	run_extract (tar, at ("dest13"), replace_all);
+	run_extract (tar, "dest13", replace_all);
 
 	check (lists ("outside3", ""));
 	check (is_real_dir ("dest13/a"));
@@ -534,7 +536,7 @@ check_hard_link_through_replaced_folder (void)
 	add_hard_link (a, "i", "a/g");
 	archive_done (a);
 
-	run_extract (tar, at ("dest2"), script);
+	run_extract (tar, "dest2", script);
 
 	check (!holds ("dest2/h", "secret outside data"));
 	check (!holds ("dest2/i", "secret outside data"));
@@ -571,7 +573,7 @@ check_rename_out_of_folder (void)
 	add_file (a, "x.txt", "from the archive");
 	archive_done (a);
 
-	run_extract (tar, at ("rename-out/dest"), script);
+	run_extract (tar, "rename-out/dest", script);
 
 	check (conflicts_asked == 5);
 	check (holds ("rename-out/keep.txt", "keep"));
@@ -612,14 +614,14 @@ check_failed_replace_keeps_old (void)
 	/* A bad CRC, found once all of the data is out. */
 	make_dir ("dest3");
 	put ("dest3/data.txt", old);
-	ok = run_extract (zip, at ("dest3"), replace);
+	ok = run_extract (zip, "dest3", replace);
 	check (!ok);
 	check (conflicts_asked == 1);
 	check (holds ("dest3/data.txt", old));
 	check (lists ("dest3", "data.txt"));
 
 	make_dir ("dest4");
-	ok = run_extract (zip, at ("dest4"), replace);
+	ok = run_extract (zip, "dest4", replace);
 	check (!ok);
 	check (lists ("dest4", ""));
 
@@ -635,13 +637,13 @@ check_failed_replace_keeps_old (void)
 	}
 	make_dir ("dest5");
 	put ("dest5/data.txt", old);
-	ok = run_extract (cut, at ("dest5"), replace);
+	ok = run_extract (cut, "dest5", replace);
 	check (!ok);
 	check (holds ("dest5/data.txt", old));
 	check (lists ("dest5", "data.txt"));
 
 	make_dir ("dest6");
-	ok = run_extract (cut, at ("dest6"), replace);
+	ok = run_extract (cut, "dest6", replace);
 	check (!ok);
 	check (lists ("dest6", ""));
 
@@ -650,7 +652,7 @@ check_failed_replace_keeps_old (void)
 		make_dir ("dest7");
 		put ("dest7/data.txt", old);
 		password_given = "wrong";
-		run_extract (locked, at ("dest7"), replace);
+		run_extract (locked, "dest7", replace);
 		password_given = NULL;
 		check (holds ("dest7/data.txt", old));
 		check (lists ("dest7", "data.txt"));
@@ -662,14 +664,14 @@ check_failed_replace_keeps_old (void)
 	check (write_zip (good, "zip:compression=store", NULL, "data.txt", text));
 	make_dir ("dest8");
 	put ("dest8/data.txt", old);
-	run_extract (good, at ("dest8"), replace_then_cancel);
+	run_extract (good, "dest8", replace_then_cancel);
 	check (holds ("dest8/data.txt", old));
 	check (lists ("dest8", "data.txt"));
 
 	/* And the control: Replace that works still replaces. */
 	make_dir ("dest9");
 	put ("dest9/data.txt", old);
-	ok = run_extract (good, at ("dest9"), replace);
+	ok = run_extract (good, "dest9", replace);
 	check (ok);
 	check (holds ("dest9/data.txt", text));
 	check (lists ("dest9", "data.txt"));
@@ -708,21 +710,21 @@ check_damaged_7z (void)
 	damage (sz, "IMPORTANT");
 
 	make_dir ("dest14");
-	ok = run_extract (sz, at ("dest14"), replace);
+	ok = run_extract (sz, "dest14", replace);
 	check (!ok);
 	check (errors_shown == 1);
 	check (lists ("dest14", ""));
 
 	make_dir ("dest15");
 	put ("dest15/data.txt", old);
-	ok = run_extract (sz, at ("dest15"), replace);
+	ok = run_extract (sz, "dest15", replace);
 	check (!ok);
 	check (holds ("dest15/data.txt", old));
 	check (lists ("dest15", "data.txt"));
 
 	/* The same 7z undamaged still comes out. */
 	make_dir ("dest16");
-	ok = run_extract (good, at ("dest16"), replace);
+	ok = run_extract (good, "dest16", replace);
 	check (ok);
 	check (errors_shown == 0);
 	check (holds ("dest16/data.txt", text));
@@ -927,7 +929,7 @@ check_staged_replace (void)
 
 	make_dir ("dest12");
 	put ("dest12/data.txt", "the only copy of the old file");
-	ok = run_extract (first, at ("dest12"), replace);
+	ok = run_extract (first, "dest12", replace);
 	check (ok);
 	check (conflicts_asked == 1);
 	check (holds ("dest12/data.txt", contents));

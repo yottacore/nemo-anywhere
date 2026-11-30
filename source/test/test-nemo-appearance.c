@@ -714,7 +714,24 @@ test_bundled_icons_resolve (void)
 	}
 }
 
-/* Whether a bundled set draws a folder of its own, at any size. */
+/* GTK skips an SVG icon when gdk-pixbuf has no SVG loader. */
+static gboolean
+svg_loads (void)
+{
+	GSList  *formats = gdk_pixbuf_get_formats (), *l;
+	gboolean found = FALSE;
+
+	for (l = formats; l != NULL && !found; l = l->next) {
+		g_autofree char *name = gdk_pixbuf_format_get_name (l->data);
+
+		found = g_strcmp0 (name, "svg") == 0;
+	}
+	g_slist_free (formats);
+
+	return found;
+}
+
+/* Whether a bundled set draws a folder of its own, at any size, that GTK can read here. */
 static gboolean
 bundled_set_has_folder (const char *name)
 {
@@ -727,7 +744,7 @@ bundled_set_has_folder (const char *name)
 		char *svg = g_strconcat (top, sizes[i], "places/folder.svg", NULL);
 		char *png = g_strconcat (top, sizes[i], "places/folder.png", NULL);
 
-		found = g_resources_get_info (svg, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL) ||
+		found = (svg_loads () && g_resources_get_info (svg, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL)) ||
 			g_resources_get_info (png, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL);
 		g_free (svg);
 		g_free (png);
@@ -761,6 +778,9 @@ test_bundled_icons_beat_disk_adwaita (const char *tmp)
 
 	set_mode ("light");
 	themes = nemo_appearance_list_themes (NEMO_THEME_KIND_ICON, NEMO_THEME_FITS_BOTH);
+	if (!svg_loads ()) {
+		g_print ("untried: SVG folders, since gdk-pixbuf has no SVG loader here\n");
+	}
 
 	for (node = themes; node != NULL; node = node->next) {
 		NemoThemeInfo *info = node->data;

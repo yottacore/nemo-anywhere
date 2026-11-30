@@ -19,6 +19,7 @@
 #endif
 
 #include "test-heap.h"
+#include <eel/eel-analyzer.h>
 
 /* A freed block in a thread's cache still counts as in use, and a
    thread with its own arena isn't counted at all. With both off, in use
@@ -101,7 +102,9 @@ heap_in_use (void)
 		return -1;
 	}
 	if (count > G_N_ELEMENTS (heaps)) {
+		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
 		g_error ("%lu heaps, more than can be read", (unsigned long) count);
+		EEL_ANALYZER_END
 	}
 	for (i = 0; i < count; i++) {
 		PROCESS_HEAP_ENTRY entry = { 0 };

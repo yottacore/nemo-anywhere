@@ -1565,6 +1565,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
 	- Test case: none yet.
 
+- On macOS the settings file stops being watched once its path was a folder for a moment.
+	- ID: 2026112917021400
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261129-170214
+	- Opened by: t00mietum
+	- Target OS: macOS
+	- Target version: rc.2
+	- Steps to reproduce: dav3s with its unreadable-file case before the cases that edit the file from outside, on b26.
+	- Incorrect behavior: no later outside edit is seen, so every case after it waits out its time and fails.
+	- Expected behavior: outside edits are seen again once the path is a file again, as on Linux and Windows.
+	- Note: dav3s runs that case last since 20261129, so the suite passes. A fix wants the watch set up again when the path changes kind.
+	- Test case: none yet. A case of its own that runs on macOS.
+
 - A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
 	- ID: 2026112822435908
 	- Type: Bug
@@ -9294,7 +9309,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual effort: Avg
 	- Progress log:
 		- 20261108: real runs grew 57 to 192 KB from round 12 to 24, and 74 KB from round 30 to 60, so the growth is caches filling, not a leak per round.
+		- 20261129: on a busy box the count read inside the program swung by a megabyte, -500 KB to 2 MB with nothing planted, and failed both runs. What's left at exit stayed within 140 KB at any load. The step now compares that after 12 rounds and after 24, each its own run, and takes about 4 min. The probe also sends Ctrl+T again when the first one makes no tab.
 	- Decisions:
+		- Changed my mind 20261129: the pass or fail comes from what heaptrack finds left at exit after N rounds and after 2N.
 		- The pass or fail comes from glibc's heap count, read inside the program after round N and 2N, each the least of 6 readings half a second apart. heaptrack's data has no round marks to read the heap at, so it gives the report of where the memory went.
 		- N is 12 and the margin 384 KB, about twice the most a real run grew. A smaller leak per round is left for the leak cases to find. The step takes about 2.3 min, the planted run included.
 		- The planted run keeps 96 KB a round, and has to go over the margin before the real run counts.
@@ -11677,7 +11694,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Fix: `test_scratch_tmp_environ` and `test_scratch_point_tmp_at` in test-scratch.c give the started app a temp dir inside the test's scratch dir, which the exit cleanup removes. The 6 tests use them.
 	- Verified: 20261104. With a thumbnail helper that waits 20 s, ddzyz left 5 files in its temp dir before the fix and none after. The 8 tests from those 6 files pass in the plain and sanitizer suites.
 	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and the suite's leftover check tests it.
-	- Test case: ddgt8 and the suite's leftover check, over ddzyz, ddwjw, ddzzq, ddg79, ddyv6, de025, de55s, and ddc84.
+	- Test case: ddgt8 and the suite's leftover check, over ddzyz, ddwjw, ddzzq, ddg79, ddyv6, de025, de55s, ddc84, and dfpqj.
+		- 20261129: dfpqj, added later, left 5 of these in a full run. It uses the same temp dir now.
 
 - de025, ddyv6, and ddc84 still fail in the sanitizer lane on a loaded box.
 	- ID: 2026102411433800

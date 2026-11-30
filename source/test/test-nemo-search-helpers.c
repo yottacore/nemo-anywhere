@@ -182,7 +182,9 @@ write_ole (const char *name, const char *const names[], GByteArray *const bodies
 
 	file = test_ole2_write (entries, n, &lay);
 	if (!g_file_set_contents (path, g_bytes_get_data (file, NULL), (gssize) g_bytes_get_size (file), NULL)) {
+		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
 		g_error ("could not write %s", path);
+		EEL_ANALYZER_END
 	}
 
 	g_bytes_unref (file);

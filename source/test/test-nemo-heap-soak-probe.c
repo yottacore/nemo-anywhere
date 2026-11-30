@@ -46,6 +46,8 @@
 #define SAMPLES 6
 #define SAMPLE_MS 500
 #define START_TIMEOUT_MS 60000
+/* Ctrl+T tries a round, one a step. */
+#define TAB_TRIES 20
 
 static FILE      *out;
 static GtkWidget *window;
@@ -55,6 +57,7 @@ static int        step;
 static gsize      plant;
 static GSList    *planted;
 static guint32    stamp;
+static int        tab_tries;
 
 static void
 send_key_event (GdkEventType type, guint keyval, guint modifiers)
@@ -101,6 +104,46 @@ static const struct {
 	{ GDK_KEY_r,    GDK_CONTROL_MASK },	/* reload */
 	{ GDK_KEY_w,    GDK_CONTROL_MASK },	/* close the tab */
 };
+
+static GtkWidget *
+find_notebook (GtkWidget *widget)
+{
+	GList *children, *l;
+	GtkWidget *found = NULL;
+
+	if (GTK_IS_NOTEBOOK (widget)) {
+		return widget;
+	}
+	if (!GTK_IS_CONTAINER (widget)) {
+		return NULL;
+	}
+	children = gtk_container_get_children (GTK_CONTAINER (widget));
+	for (l = children; l != NULL && found == NULL; l = l->next) {
+		found = find_notebook (l->data);
+	}
+	g_list_free (children);
+
+	return found;
+}
+
+static int
+tab_count (void)
+{
+	GtkWidget *notebook = find_notebook (window);
+
+	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : 0;
+}
+
+static gboolean
+give_up (const char *why)
+{
+	fprintf (out, "FAIL %s in round %d\n", why, round_no + 1);
+	fflush (out);
+	if (window != NULL) {
+		gtk_window_close (GTK_WINDOW (window));
+	}
+	return G_SOURCE_REMOVE;
+}
 
 static gint64
 heap_in_use (void)
@@ -156,10 +199,28 @@ start_reading (G_GNUC_UNUSED gpointer data)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
+	int tabs;
+
+	if (window == NULL) {
+		return give_up ("the window closed");
+	}
 	if (step < 0) {
 		return G_SOURCE_CONTINUE;
 	}
+	tabs = tab_count ();
+	if (round_keys[step].keyval == GDK_KEY_w && tabs < 2) {
+		return give_up ("one tab left before Ctrl+W");
+	}
 	key (round_keys[step].keyval, round_keys[step].modifiers);
+	/* Keys run before key() returns. A Ctrl+T that did nothing at startup let the round's Ctrl+W close the window. */
+	if (step == 0 && tab_count () <= tabs) {
+		return ++tab_tries < TAB_TRIES ? G_SOURCE_CONTINUE : give_up ("no new tab");
+	}
+	if (step == 0 && tab_tries > 0) {
+		fprintf (out, "note Ctrl+T took %d tries in round %d\n", tab_tries + 1, round_no + 1);
+		fflush (out);
+	}
+	tab_tries = 0;
 	if (++step < (int) G_N_ELEMENTS (round_keys)) {
 		return G_SOURCE_CONTINUE;
 	}
@@ -205,6 +266,7 @@ wait_for_window (G_GNUC_UNUSED gpointer data)
 		}
 		return G_SOURCE_CONTINUE;
 	}
+	g_signal_connect (window, "destroy", G_CALLBACK (gtk_widget_destroyed), &window);
 	fprintf (out, "start %d\n", (int) getpid ());
 	fflush (out);
 	g_timeout_add (STEP_MS, tick, NULL);
