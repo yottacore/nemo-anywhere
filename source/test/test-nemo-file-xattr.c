@@ -130,6 +130,12 @@ check_write_keeps_file_time (const char *scratch)
 	check (g_stat (path, &after) == 0);
 	check (after.st_mtime == before.st_mtime);
 	check (after.st_mtime == 1600000000);
+
+	/* A second write replaces what the first left, which on Windows is the case that once moved the time. */
+	nemo_file_digest_bytes ("world", 5, digest);
+	check (nemo_file_digest_write_attr (file, 5, (gint64) before.st_mtime * G_USEC_PER_SEC, digest));
+	check (g_stat (path, &after) == 0);
+	check (after.st_mtime == 1600000000);
 }
 
 /* Each of the 3 attributes is written on its own, so a process that dies

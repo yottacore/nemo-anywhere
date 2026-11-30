@@ -38,6 +38,8 @@
 #define PSD_MAX_SIDE  30000
 #define PSB_MAX_SIDE  300000
 #define MAX_CHANNELS  56
+/* A cell's sum of 8-bit samples fits 32 bits up to this many pixels a side: 4104^2 * 255 < 2^32. */
+#define FACTOR_MAX    4104u
 
 typedef struct {
 	GInputStream *in;
@@ -362,7 +364,8 @@ load (Reader *r, int size)
 	s.width = width;
 	s.height = height;
 	s.depth_bytes = depth / 8;
-	s.factor = MAX (1, MAX (width, height) / size);
+	/* Only a tiny size wants more, and the scale at the end does the rest. */
+	s.factor = CLAMP (MAX (width, height) / (guint) size, 1, FACTOR_MAX);
 	s.cells_w = (width + s.factor - 1) / s.factor;
 	s.cells_h = (height + s.factor - 1) / s.factor;
 	s.nearest = mode == MODE_INDEXED;

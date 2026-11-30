@@ -432,14 +432,25 @@ test_real_bin_roundtrip (void)
 		}
 
 		/* Formatted from a 64-bit shell timestamp; a truncated one falls
-		 * outside this century rather than merely being wrong. */
+		 * outside this century rather than merely being wrong. Read back the way undo reads it, it is within minutes of now, or undo's match misses it. */
 		date = g_file_info_get_attribute_string (info, "trash::deletion-date");
 		check (date != NULL);
 		if (date != NULL) {
-			check (strlen (date) == strlen ("2026-01-01T00:00:00"));
+			gint64 off = G_MAXINT32;
+
 			check (g_str_has_prefix (date, "20"));
-			if (!g_str_has_prefix (date, "20")) {
-				g_printerr ("  deletion-date: %s\n", date);
+			G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+			{
+				GTimeVal when = { 0, 0 };
+
+				if (g_time_val_from_iso8601 (date, &when)) {
+					off = (gint64) when.tv_sec - g_get_real_time () / G_USEC_PER_SEC;
+				}
+			}
+			G_GNUC_END_IGNORE_DEPRECATIONS
+			check (off > -600 && off < 600);
+			if (!g_str_has_prefix (date, "20") || off <= -600 || off >= 600) {
+				g_printerr ("  deletion-date: %s, %" G_GINT64_FORMAT " s from now\n", date, off);
 			}
 		}
 

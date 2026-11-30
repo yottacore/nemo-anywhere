@@ -441,6 +441,16 @@ test_short_rows (void)
 	}
 }
 
+/* All white, asked for at 1 px: one cell of 4224 by 4224 sums past 32 bits, and a wrapped sum came out near black. */
+static void
+test_big_cell (void)
+{
+	g_autoptr (GBytes) white = build_rows (1, 4224, 66, 255);
+	g_autoptr (GdkPixbuf) read = read_bytes (white, 1);
+
+	check (pixel_is (read, 0, 0, 255, 255, 255, -1));
+}
+
 /* A memory stream never looks at the cancel, so this is the reader's own
  * check between rows. A thumbnail nothing wants any more stops there. */
 static void
@@ -517,6 +527,7 @@ main (void)
 	test_shrink ();
 	test_truncated ();
 	test_short_rows ();
+	test_big_cell ();
 	test_cancelled ();
 	test_types ();
 	test_factory (home);

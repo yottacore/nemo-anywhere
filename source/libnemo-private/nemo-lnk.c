@@ -63,11 +63,14 @@
 #define FLAG_FORCE_NO_LINK_INFO 0x0100
 #define FLAG_HAS_EXP_STRING     0x0200
 #define FLAG_HAS_DARWIN_ID      0x1000
+#define FLAG_HAS_EXP_ICON       0x4000
 
 /* EnvironmentVariableDataBlock: a fixed 260 character path, ANSI then UTF-16. */
 #define ENV_BLOCK_SIGNATURE 0xA0000001
 #define ENV_BLOCK_SIZE      0x314
 #define ENV_PATH_CHARS      260
+/* IconEnvironmentDataBlock: the icon's file, laid out the same way. */
+#define ICON_BLOCK_SIGNATURE 0xA0000007
 
 #define INFO_VOLUME_AND_PATH 0x1
 #define INFO_NETWORK         0x2
@@ -265,6 +268,23 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 	g_free (suffix);
 }
 
+/* The path in an environment variable or icon block, or NULL when it's empty. block holds ENV_BLOCK_SIZE bytes. */
+static char *
+env_block_path (const guint8 *block)
+{
+	char *path = utf16_in_block (block, ENV_BLOCK_SIZE, 8 + ENV_PATH_CHARS);
+
+	if (path == NULL || path[0] == '\0') {
+		g_free (path);
+		path = ansi_in_block (block, 8 + ENV_PATH_CHARS, 8);
+	}
+	if (path != NULL && path[0] == '\0') {
+		g_clear_pointer (&path, g_free);
+	}
+
+	return path;
+}
+
 static gboolean
 read_string (const guint8 *bytes, gsize length, gsize *pos,
 	     gboolean unicode, char **out)
@@ -357,25 +377,19 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 		return TRUE;
 	}
 
-	/* Windows reads the block only when the flag says to, and so does this. */
-	while ((flags & FLAG_HAS_EXP_STRING) && pos + 8 <= length) {
+	/* Windows reads each block only when its flag says to, and so does this. */
+	while ((flags & (FLAG_HAS_EXP_STRING | FLAG_HAS_EXP_ICON)) && pos + 8 <= length) {
 		guint32 size = get_u32 (bytes + pos);
+		guint32 signature;
 
 		if (size < 8 || size > length - pos) {
 			break;
 		}
-		if (get_u32 (bytes + pos + 4) == ENV_BLOCK_SIGNATURE && size >= ENV_BLOCK_SIZE) {
-			const guint8 *block = bytes + pos;
-
-			lnk->env_path = utf16_in_block (block, ENV_BLOCK_SIZE, 8 + ENV_PATH_CHARS);
-			if (lnk->env_path == NULL || lnk->env_path[0] == '\0') {
-				g_free (lnk->env_path);
-				lnk->env_path = ansi_in_block (block, 8 + ENV_PATH_CHARS, 8);
-			}
-			if (lnk->env_path != NULL && lnk->env_path[0] == '\0') {
-				g_clear_pointer (&lnk->env_path, g_free);
-			}
-			break;
+		signature = get_u32 (bytes + pos + 4);
+		if (size >= ENV_BLOCK_SIZE && signature == ENV_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_STRING) && lnk->env_path == NULL) {
+			lnk->env_path = env_block_path (bytes + pos);
+		} else if (size >= ENV_BLOCK_SIZE && signature == ICON_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_ICON) && lnk->icon_env_path == NULL) {
+			lnk->icon_env_path = env_block_path (bytes + pos);
 		}
 		pos += size;
 	}
@@ -447,6 +461,7 @@ nemo_lnk_clear (NemoLnk *lnk)
 	g_free (lnk->arguments);
 	g_free (lnk->description);
 	g_free (lnk->icon_location);
+	g_free (lnk->icon_env_path);
 	memset (lnk, 0, sizeof *lnk);
 }
 
@@ -473,7 +488,7 @@ nemo_lnk_display_target (const NemoLnk *lnk)
 	return g_strdup (lnk->relative_path);
 }
 
-/* \\server\share, in either slash and in the long form, but not \\?\C:\ or a
+/* \\server\share, in either slash and in each long form, but not \\?\C:\ or a
    device. */
 static gboolean
 is_share_path (const char *path)
@@ -487,9 +502,10 @@ is_share_path (const char *path)
 
 	spelled = g_strdup (path);
 	g_strdelimit (spelled, "/", '\\');
-	if (g_ascii_strncasecmp (spelled, "\\\\?\\UNC\\", 8) == 0) {
+	if (g_ascii_strncasecmp (spelled, "\\\\?\\UNC\\", 8) == 0 || g_ascii_strncasecmp (spelled, "\\\\.\\UNC\\", 8) == 0 ||
+	    g_ascii_strncasecmp (spelled, "\\??\\UNC\\", 8) == 0) {
 		share = TRUE;
-	} else if (g_str_has_prefix (spelled, "\\\\?\\") || g_str_has_prefix (spelled, "\\\\.\\")) {
+	} else if (g_str_has_prefix (spelled, "\\\\?\\") || g_str_has_prefix (spelled, "\\\\.\\") || g_str_has_prefix (spelled, "\\??\\")) {
 		share = FALSE;
 	} else {
 		share = spelled[0] == '\\' && spelled[1] == '\\';
@@ -526,7 +542,8 @@ nemo_lnk_points_at_share (const NemoLnk *lnk)
 	return (lnk->net_share != NULL && lnk->local_path == NULL) ||
 	       is_share_path (lnk->local_path) ||
 	       expands_to_share (lnk->env_path) ||
-	       expands_to_share (lnk->icon_location);
+	       expands_to_share (lnk->icon_location) ||
+	       expands_to_share (lnk->icon_env_path);
 }
 
 /* Casefolded, since Windows names don't keep case. */
@@ -1618,7 +1635,8 @@ put_ansi (GByteArray *out, const char *text)
 	g_byte_array_append (out, (const guint8 *) "", 1);
 }
 
-static void
+/* FALSE when text isn't UTF-8, and then only the terminator goes in. */
+static gboolean
 put_utf16 (GByteArray *out, const char *text, gboolean terminate)
 {
 	glong units = 0;
@@ -1632,6 +1650,8 @@ put_utf16 (GByteArray *out, const char *text, gboolean terminate)
 		put_u16 (out, 0);
 	}
 	g_free (wide);
+
+	return wide != NULL;
 }
 
 static glong
@@ -1648,11 +1668,12 @@ utf16_length (const char *text)
 }
 
 /* LinkInfo with only the network part, and the UTF-16 copies Windows reads
-   first. [MS-SHLLINK] 2.3 and 2.3.2. */
-static void
+   first. [MS-SHLLINK] 2.3 and 2.3.2. FALSE when a part isn't UTF-8. */
+static gboolean
 put_network_link_info (GByteArray *out, const char *unc, const char *suffix)
 {
 	gsize start = out->len, net_start, suffix_at, suffix_unicode_at;
+	gboolean ok;
 
 	put_u32 (out, 0);                 /* size, set below */
 	put_u32 (out, 0x24);              /* header size with the UTF-16 offsets */
@@ -1674,27 +1695,30 @@ put_network_link_info (GByteArray *out, const char *unc, const char *suffix)
 	put_u32 (out, 0);                 /* no DeviceNameUnicode */
 	put_ansi (out, unc);
 	set_u32 (out, net_start + 20, out->len - net_start);
-	put_utf16 (out, unc, TRUE);
+	ok = put_utf16 (out, unc, TRUE);
 	set_u32 (out, net_start, out->len - net_start);
 
 	suffix_at = out->len - start;
 	put_ansi (out, suffix);
 	suffix_unicode_at = out->len - start;
-	put_utf16 (out, suffix, TRUE);
+	ok = put_utf16 (out, suffix, TRUE) && ok;
 
 	set_u32 (out, start + 24, suffix_at);
 	set_u32 (out, start + 32, suffix_unicode_at);
 	set_u32 (out, start, out->len - start);
+
+	return ok;
 }
 
 /* LinkInfo with only the local part: the whole path as the base, an empty
    suffix, and a VolumeID with no serial. Off Windows the path is spelled from
    the root with backslashes, \\home\\me\\file, on no Windows drive, and the
-   reader here turns it back. */
-static void
+   reader here turns it back. FALSE when path isn't UTF-8. */
+static gboolean
 put_local_link_info (GByteArray *out, const char *path, guint32 serial)
 {
 	gsize start = out->len, base_at, suffix_at, base_unicode_at, suffix_unicode_at;
+	gboolean ok;
 
 	put_u32 (out, 0);                 /* size, set below */
 	put_u32 (out, 0x24);              /* header size with the UTF-16 offsets */
@@ -1717,7 +1741,7 @@ put_local_link_info (GByteArray *out, const char *path, guint32 serial)
 	suffix_at = out->len - start;
 	put_ansi (out, "");
 	base_unicode_at = out->len - start;
-	put_utf16 (out, path, TRUE);
+	ok = put_utf16 (out, path, TRUE);
 	suffix_unicode_at = out->len - start;
 	put_utf16 (out, "", TRUE);
 
@@ -1726,6 +1750,8 @@ put_local_link_info (GByteArray *out, const char *path, guint32 serial)
 	set_u32 (out, start + 28, base_unicode_at);
 	set_u32 (out, start + 32, suffix_unicode_at);
 	set_u32 (out, start, out->len - start);
+
+	return ok;
 }
 
 /* Zeros out to size bytes past start. */
@@ -1866,30 +1892,34 @@ nemo_lnk_write (const char  *lnk_path,
 	put_u32 (out, 0);
 	put_u32 (out, 0);
 
-	if (unc != NULL) {
-		put_network_link_info (out, unc, suffix);
-	} else {
-		put_local_link_info (out, absolute, 0);
-	}
-	if (flags & FLAG_HAS_RELATIVE_PATH) {
-		put_u16 (out, (guint16) utf16_length (relative_windows));
-		put_utf16 (out, relative_windows, FALSE);
-	}
-	if (flags & FLAG_HAS_EXP_STRING) {
-		put_env_block (out, portable);
-	}
-	put_u32 (out, 0);                 /* end of extra data */
+	/* A name that isn't UTF-8 has no UTF-16 spelling, and the shortcut would lead nowhere. */
+	ok = unc != NULL ? put_network_link_info (out, unc, suffix) : put_local_link_info (out, absolute, 0);
+	if (!ok) {
+		char *shown = g_filename_display_name (target_path);
 
-	file = g_file_new_for_path (lnk_path);
-	stream = g_file_create (file, G_FILE_CREATE_NONE, NULL, error);
-	/* A write that fails part way is left as it is and reported. Nothing
-	   here deletes, so the delete guard has one less place to cover, and a
-	   short file reads as an ordinary one rather than a shortcut. */
-	ok = stream != NULL &&
-	     g_output_stream_write_all (G_OUTPUT_STREAM (stream), out->data, out->len, NULL, NULL, error) &&
-	     g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error);
-	g_clear_object (&stream);
-	g_object_unref (file);
+		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("A shortcut can't hold the name of \"%s\"."), shown);
+		g_free (shown);
+	} else {
+		if (flags & FLAG_HAS_RELATIVE_PATH) {
+			put_u16 (out, (guint16) utf16_length (relative_windows));
+			put_utf16 (out, relative_windows, FALSE);
+		}
+		if (flags & FLAG_HAS_EXP_STRING) {
+			put_env_block (out, portable);
+		}
+		put_u32 (out, 0);                 /* end of extra data */
+
+		file = g_file_new_for_path (lnk_path);
+		stream = g_file_create (file, G_FILE_CREATE_NONE, NULL, error);
+		/* A write that fails part way is left as it is and reported. Nothing
+		   here deletes, so the delete guard has one less place to cover, and a
+		   short file reads as an ordinary one rather than a shortcut. */
+		ok = stream != NULL &&
+		     g_output_stream_write_all (G_OUTPUT_STREAM (stream), out->data, out->len, NULL, NULL, error) &&
+		     g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error);
+		g_clear_object (&stream);
+		g_object_unref (file);
+	}
 
 	g_byte_array_unref (out);
 	g_free (relative_windows);
@@ -2125,6 +2155,7 @@ nemo_lnk_set_paths (const char  *lnk_path,
 
 	if (absolute != NULL) {
 		char *server, *share, *rest;
+		gboolean written;
 
 		if ((absolute[0] == '\\' || absolute[0] == '/') &&
 		    (absolute[1] == '\\' || absolute[1] == '/') &&
@@ -2132,7 +2163,7 @@ nemo_lnk_set_paths (const char  *lnk_path,
 			char *unc = g_strconcat ("\\\\", server, "\\", share, NULL);
 			char *suffix = to_backslashes (rest);
 
-			put_network_link_info (out, unc, suffix);
+			written = put_network_link_info (out, unc, suffix);
 			g_free (unc);
 			g_free (suffix);
 			g_free (server);
@@ -2146,8 +2177,12 @@ nemo_lnk_set_paths (const char  *lnk_path,
 			guint32 serial = old.has_serial && drive != 0 && drive == drive_letter (old.local_path)
 				? old.drive_serial : 0;
 
-			put_local_link_info (out, local, serial);
+			written = put_local_link_info (out, local, serial);
 			g_free (local);
+		}
+		if (!written) {
+			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The absolute path isn't text a shortcut can hold."));
+			goto out;
 		}
 	}
 

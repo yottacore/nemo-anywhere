@@ -557,7 +557,7 @@ network_file_query_info (GFile *file, G_GNUC_UNUSED const char *attributes,
 			g_free (server);
 			return NULL;
 		}
-		g_list_free_full (shares, (GDestroyNotify) net_item_free);
+		g_list_free_full (shares, net_item_free);
 
 		g_file_info_set_name (info, self->uri + strlen (ROOT_URI));
 		g_file_info_set_display_name (info, server);
@@ -873,6 +873,7 @@ nemo_network_win32_file_for_smb_uri (const char *uri)
 	const char *slash;
 	char *host;
 	char *path;
+	gsize path_len;
 	GFile *file;
 
 	if (uri == NULL || g_ascii_strncasecmp (uri, "smb:", 4) != 0) {
@@ -909,8 +910,9 @@ nemo_network_win32_file_for_smb_uri (const char *uri)
 	g_assert (path != NULL);
 	g_strdelimit (path, "/", '\\');
 	g_strstrip (path);
-	while (path[0] != '\0' && path[strlen (path) - 1] == '\\') {
-		path[strlen (path) - 1] = '\0';
+	path_len = strlen (path);
+	while (path_len > 0 && path[path_len - 1] == '\\') {
+		path[--path_len] = '\0';
 	}
 
 	if (path[0] == '\0') {

@@ -24,7 +24,7 @@
 
 #include <string.h>
 
-#include <glib/gstdio.h>
+#include "shcl.h"
 
 /* path -> NemoShortcut, for the life of the process. */
 static GHashTable *shortcuts = NULL;
@@ -493,17 +493,13 @@ read_quoted (const char *p, char **out)
 	return p + 1;
 }
 
-/* Only lines GTK wrote as changed. A commented one is still at its default. */
+/* Only lines GTK wrote as changed. A commented one is still at its default.
+   Returns: (transfer full): path -> accel name */
 static GHashTable *
-read_file (const char *filename)
+read_text (const char *contents)
 {
 	GHashTable *found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
-	char *contents = NULL;
 	char **lines, **line;
-
-	if (!g_file_get_contents (filename, &contents, NULL, NULL)) {
-		return found;
-	}
 
 	lines = g_strsplit (contents, "\n", -1);
 	for (line = lines; *line != NULL; line++) {
@@ -532,6 +528,21 @@ read_file (const char *filename)
 		}
 	}
 	g_strfreev (lines);
+
+	return found;
+}
+
+/* Returns: (transfer full): empty when the file won't read */
+static GHashTable *
+read_file (const char *filename)
+{
+	char *contents = NULL;
+	GHashTable *found;
+
+	if (!g_file_get_contents (filename, &contents, NULL, NULL)) {
+		return read_text ("");
+	}
+	found = read_text (contents);
 	g_free (contents);
 
 	return found;
@@ -645,14 +656,28 @@ nemo_shortcuts_file_watch (const char *filename)
 	}
 }
 
-/* Written whole and renamed into place, so another window never reads half
-   of it. */
+/* One line the way GTK's own save writes it, so gtk_accel_map_load and read_text both take it. A line still at its default goes in commented. */
+static void
+print_entry (gpointer data, const gchar *accel_path, guint accel_key, GdkModifierType accel_mods, gboolean changed)
+{
+	GString *text = data;
+	char *name = gtk_accelerator_name (accel_key, accel_mods);
+	char *path_escaped = g_strescape (accel_path, NULL);
+	char *name_escaped = g_strescape (name, NULL);
+
+	g_string_append_printf (text, "%s(gtk_accel_path \"%s\" \"%s\")\n", changed ? "" : "; ", path_escaped, name_escaped);
+	g_free (name_escaped);
+	g_free (path_escaped);
+	g_free (name);
+}
+
+/* Built here rather than by gtk_accel_map_save, which says nothing of a short write. Written whole beside the file a link leads to, synced, then renamed into place, so another window never reads half of it and a full disk leaves the old one. */
 void
 nemo_shortcuts_file_save (void)
 {
-	GHashTable *written;
-	char *tmp;
-	int fd;
+	const char *program = g_get_prgname ();
+	shcl_write_status why = SHCL_WRITE_OK;
+	GString *text;
 
 	if (file_name == NULL) {
 		return;
@@ -660,28 +685,19 @@ nemo_shortcuts_file_save (void)
 
 	nemo_shortcuts_file_reread ();
 
-	tmp = g_strconcat (file_name, ".XXXXXX", NULL);
-	fd = g_mkstemp (tmp);
-	if (fd < 0) {
-		g_free (tmp);
-		gtk_accel_map_save (file_name);
-		written = read_file (file_name);
+	text = g_string_new (NULL);
+	g_string_append_printf (text, "; %s GtkAccelMap rc-file         -*- scheme -*-\n; this file is an automated accelerator map dump\n;\n", program != NULL ? program : "nemo");
+	gtk_accel_map_foreach_unfiltered (text, print_entry);
+
+	if (shcl_write_file_atomic (file_name, text->str, text->len, &why)) {
+		GHashTable *written = read_text (text->str);
+
 		know (written);
 		g_hash_table_destroy (written);
-		return;
+	} else {
+		g_warning ("Couldn't save the keyboard shortcuts in %s: %s", file_name, shcl_write_status_name (why));
 	}
-	gtk_accel_map_save_fd (fd);
-	g_close (fd, NULL);
-	written = read_file (tmp);
-
-	if (g_rename (tmp, file_name) != 0) {
-		/* Windows can refuse it while another window reads the file. */
-		g_unlink (tmp);
-		gtk_accel_map_save (file_name);
-	}
-	know (written);
-	g_hash_table_destroy (written);
-	g_free (tmp);
+	g_string_free (text, TRUE);
 }
 
 gboolean

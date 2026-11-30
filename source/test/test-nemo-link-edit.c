@@ -41,6 +41,23 @@ reads_as (const char *path, const char *want)
 	return same;
 }
 
+/* Exact spelling, which a stat on a case-blind file system can't tell. */
+static gboolean
+has_entry (const char *dir, const char *name)
+{
+	GDir *listing = g_dir_open (dir, 0, NULL);
+	const char *found;
+	gboolean seen = FALSE;
+
+	while (listing != NULL && !seen && (found = g_dir_read_name (listing)) != NULL) {
+		seen = strcmp (found, name) == 0;
+	}
+	if (listing != NULL) {
+		g_dir_close (listing);
+	}
+	return seen;
+}
+
 static void
 check_file_links (const char *dir)
 {
@@ -198,6 +215,17 @@ check_shortcut (const char *dir)
 		check (g_stat (renamed, &info) == 0 && (info.st_mode & 0777) == 0604);
 	}
 #endif
+
+	/* The name is shown without its extension; saving it back keeps the extension's case. */
+	{
+		char *upper = g_build_filename (dir, "Doc.LNK", NULL);
+
+		check (nemo_lnk_write (upper, target, TRUE, NULL));
+		check (nemo_link_edit_shortcut (upper, "Doc", FALSE, NULL, NULL, NULL, NULL));
+		check (has_entry (dir, "Doc.LNK"));
+		check (!has_entry (dir, "Doc.lnk"));
+		g_free (upper);
+	}
 
 	g_free (target);
 	g_free (lnk);

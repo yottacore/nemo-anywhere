@@ -56,6 +56,8 @@ typedef struct {
 	const char *icon;
 	const char *env;              /* the environment variable block */
 	gboolean    env_unflagged;    /* the block, without the flag that says to read it */
+	const char *icon_env;         /* the icon environment block */
+	gboolean    icon_env_unflagged;
 	gboolean    ansi_strings;
 } Spec;
 
@@ -121,6 +123,24 @@ put_string (GByteArray *out, const char *text, gboolean ansi)
 	}
 }
 
+/* An environment variable or icon block: 260 ANSI characters, then 260 UTF-16 ones. */
+static void
+put_env_block (GByteArray *out, guint32 signature, const char *text)
+{
+	guint start;
+
+	put32 (out, 0x314);
+	put32 (out, signature);
+	start = out->len;
+	put_ansi (out, text);
+	g_byte_array_set_size (out, start + 260);
+	memset (out->data + start + strlen (text) + 1, 0, 260 - strlen (text) - 1);
+	start = out->len;
+	put_wide (out, text, TRUE);
+	g_byte_array_set_size (out, start + 520);
+	memset (out->data + start + 2 * g_utf8_strlen (text, -1) + 2, 0, 520 - 2 * g_utf8_strlen (text, -1) - 2);
+}
+
 static GByteArray *
 build (const Spec *spec)
 {
@@ -141,6 +161,7 @@ build (const Spec *spec)
 	if (spec->icon)                            flags |= 0x40;
 	if (!spec->ansi_strings)                   flags |= 0x80;
 	if (spec->env && !spec->env_unflagged)     flags |= 0x200;
+	if (spec->icon_env && !spec->icon_env_unflagged) flags |= 0x4000;
 
 	put32 (out, 0x4c);
 	g_byte_array_append (out, clsid, 16);
@@ -228,20 +249,11 @@ build (const Spec *spec)
 	put32 (out, 0xA0000005);
 	put32 (out, 0);
 	put32 (out, 0);
+	if (spec->icon_env) {
+		put_env_block (out, 0xA0000007, spec->icon_env);
+	}
 	if (spec->env) {
-		guint start;
-
-		put32 (out, 0x314);
-		put32 (out, 0xA0000001);
-		start = out->len;
-		put_ansi (out, spec->env);
-		g_byte_array_set_size (out, start + 260);
-		memset (out->data + start + strlen (spec->env) + 1, 0, 260 - strlen (spec->env) - 1);
-		start = out->len;
-		put_wide (out, spec->env, TRUE);
-		g_byte_array_set_size (out, start + 520);
-		memset (out->data + start + 2 * g_utf8_strlen (spec->env, -1) + 2, 0,
-			520 - 2 * g_utf8_strlen (spec->env, -1) - 2);
+		put_env_block (out, 0xA0000001, spec->env);
 	}
 	put32 (out, 0);                    /* end of extra data */
 
@@ -975,6 +987,20 @@ test_write (void)
 	g_free (lnk_path);
 	g_free (target);
 
+	/* A name that isn't UTF-8 can't be written as UTF-16, so it's refused rather than written as a shortcut to nothing. Some file systems refuse the name first. */
+	target = g_build_filename (root, "caf\xe9.txt", NULL);
+	if (g_file_set_contents (target, "x", -1, NULL)) {
+		lnk_path = g_build_filename (root, "latin1.lnk", NULL);
+		check (!nemo_lnk_write (lnk_path, target, TRUE, &error));
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME));
+		g_clear_error (&error);
+		check (!g_file_test (lnk_path, G_FILE_TEST_EXISTS));
+		g_free (lnk_path);
+	} else {
+		g_printerr ("note: this file system takes only UTF-8 names, so the Latin-1 check is skipped\n");
+	}
+	g_free (target);
+
 	/* Nothing to point at. */
 	lnk_path = g_build_filename (root, "gone.lnk", NULL);
 	target = g_build_filename (root, "gone.txt", NULL);
@@ -1280,6 +1306,14 @@ test_share (void)
 	Spec env_unset = { .env = "%NEMO_TEST_UNSET%\\app.exe" };
 	Spec icon_share = { .local_base = "C:\\Tools\\app.exe", .icon = "\\\\srv\\Share\\app.ico" };
 	Spec icon_var = { .local_base = "C:\\Tools\\app.exe", .icon = "%NEMO_TEST_SHARE%\\app.ico" };
+	/* Each long UNC form, and an icon path with variables in the block Windows reads first. */
+	Spec dot_unc = { .local_base = "\\\\.\\UNC\\srv\\Share\\app.exe" };
+	Spec nt_unc = { .local_base = "\\??\\UNC\\srv\\Share\\app.exe" };
+	Spec nt_local = { .local_base = "\\??\\C:\\Tools\\app.exe" };
+	Spec icon_env_share = { .local_base = "C:\\Tools\\app.exe", .icon = "C:\\Tools\\app.ico", .icon_env = "%NEMO_TEST_SHARE%\\app.ico" };
+	Spec icon_env_local = { .local_base = "C:\\Tools\\app.exe", .icon_env = "%SystemRoot%\\system32\\shell32.dll" };
+	Spec icon_env_unflagged = { .local_base = "C:\\Tools\\app.exe", .icon_env = "\\\\srv\\Share\\app.ico", .icon_env_unflagged = TRUE };
+	Spec both_blocks = { .local_base = "C:\\Tools\\app.exe", .env = "%USERPROFILE%\\app.exe", .icon_env = "%SystemRoot%\\app.ico" };
 	NemoLnk lnk;
 
 	g_setenv ("NEMO_TEST_SHARE", "\\\\srv\\Share", TRUE);
@@ -1312,6 +1346,19 @@ test_share (void)
 	check (spec_on_share (&env_var));
 	check (spec_on_share (&icon_share));
 	check (spec_on_share (&icon_var));
+
+	check (spec_on_share (&dot_unc));
+	check (spec_on_share (&nt_unc));
+	check (!spec_on_share (&nt_local));
+	check (spec_on_share (&icon_env_share));
+	check (!spec_on_share (&icon_env_local));
+	check (!spec_on_share (&icon_env_unflagged));
+
+	/* Both blocks read, whichever comes first. */
+	check (parse (&both_blocks, &lnk));
+	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\app.exe") == 0);
+	check (g_strcmp0 (lnk.icon_env_path, "%SystemRoot%\\app.ico") == 0);
+	nemo_lnk_clear (&lnk);
 
 	g_unsetenv ("NEMO_TEST_SHARE");
 }

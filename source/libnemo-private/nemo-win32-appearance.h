@@ -14,7 +14,7 @@ typedef void (*NemoWin32DarkChanged) (gboolean dark, gpointer user_data);
 /* TRUE if Windows is set to a dark app theme (AppsUseLightTheme == 0). */
 gboolean nemo_win32_prefers_dark (void);
 
-/* Start watching the setting; @cb fires on the main loop whenever it changes.
+/* Start watching the setting; @cb fires on the main loop whenever it moves between light and dark.
    Call once. Reads the current value with nemo_win32_prefers_dark () yourself
    for the initial state. */
 void nemo_win32_watch_dark (NemoWin32DarkChanged cb, gpointer user_data);

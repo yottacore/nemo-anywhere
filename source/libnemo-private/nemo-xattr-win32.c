@@ -119,10 +119,9 @@ nemo_xattr_win32_set (const char *path, const char *name, const char *value)
 	if (wide == NULL)
 		return FALSE;
 
-	/* CREATE_ALWAYS truncates, so a shorter value doesn't leave the tail of
-	 * a longer one behind it. */
+	/* Opened without truncating: a truncate at open comes before the times can be frozen, so a second write moved the file's modified time. The old tail goes with SetEndOfFile once the times are held. */
 	handle = CreateFileW (wide, GENERIC_WRITE, FILE_SHARE_READ,
-			      NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+			      NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (handle == INVALID_HANDLE_VALUE)
 		return FALSE;
 
@@ -132,7 +131,7 @@ nemo_xattr_win32_set (const char *path, const char *name, const char *value)
 	SetFileTime (handle, NULL, &keep, &keep);
 
 	len = (DWORD) strlen (value);
-	ok = WriteFile (handle, value, len, &written, NULL);
+	ok = WriteFile (handle, value, len, &written, NULL) && SetEndOfFile (handle);
 
 	CloseHandle (handle);
 

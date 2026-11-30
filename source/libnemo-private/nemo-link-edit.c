@@ -283,7 +283,8 @@ nemo_link_edit_shortcut (const char  *lnk_path,
                          GError     **error)
 {
 	GFile *file;
-	char *full_name, *new_path;
+	char *old_name, *full_name, *new_path;
+	const char *extension = ".lnk";
 	gboolean ok;
 
 	/* Written through a symlink, the save would replace the symlink with a
@@ -297,8 +298,14 @@ nemo_link_edit_shortcut (const char  *lnk_path,
 		return FALSE;
 	}
 
+	/* The dialog shows the name without its extension, so it goes back on as the old name had it: Doc.LNK stays Doc.LNK. */
+	old_name = g_path_get_basename (lnk_path);
+	if (nemo_lnk_has_extension (old_name)) {
+		extension = old_name + strlen (old_name) - 4;
+	}
 	full_name = new_name != NULL && new_name[0] != '\0' && !nemo_lnk_has_extension (new_name)
-		? g_strconcat (new_name, ".lnk", NULL) : g_strdup (new_name);
+		? g_strconcat (new_name, extension, NULL) : g_strdup (new_name);
+	g_free (old_name);
 	new_path = renamed_path (lnk_path, full_name, error);
 	g_free (full_name);
 	if (new_path == NULL) {

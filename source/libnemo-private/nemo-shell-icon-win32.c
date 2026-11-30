@@ -232,7 +232,8 @@ shortcut_icon (const char *path, gint pixel_size)
 		   nemo_win32_drive_is_remote (lnk.local_path) ||
 		   drive_is_elsewhere (&lnk) ||
 		   expands_to_remote_drive (lnk.env_path) ||
-		   expands_to_remote_drive (lnk.icon_location);
+		   expands_to_remote_drive (lnk.icon_location) ||
+		   expands_to_remote_drive (lnk.icon_env_path);
 
 	if (on_share) {
 		char *target = nemo_lnk_display_target (&lnk);
