@@ -386,10 +386,9 @@ test_read_only (const char *dir)
 
 	/* And a writable one has neither. */
 	page_open (&page, path);
-	if (nemo_file_can_write (page.file)) {
-		check (gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
-		check (find_named (page.box, "read-only-note") == NULL);
-	}
+	check (nemo_file_can_write (page.file));
+	check (gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
+	check (find_named (page.box, "read-only-note") == NULL);
 	page_close (&page);
 }
 
@@ -447,7 +446,10 @@ main (int argc, char **argv)
 	char *tmp;
 
 	tmp = test_scratch_config_home ("nemo-ditem-edit-test-XXXXXX");
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 	nemo_global_preferences_init ();
 
 	dir = g_build_filename (tmp, "here", NULL);

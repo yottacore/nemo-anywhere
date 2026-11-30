@@ -131,7 +131,7 @@ chmod 755 "${out}/${name}/bin/nemo-anywhere"
 printf 'a\n' > "${out}/${name}/share/a/f"
 printf 'b\n' > "${out}/${name}/share/b/f"
 touch -d "@$(( $(date +%s) - RANDOM ))" "${out}/${name}/share/a/f"
-printf 'pkg\n' > "${out}/${name}.pkg"
+[[ -n "${FAKE_NO_PKG:-}" ]] || printf 'pkg\n' > "${out}/${name}.pkg"
 EOF
 ## FAKE_SSH_DOWN=N: the first N connections time out, as on a box still booting.
 cat > "${shim}/ssh" <<EOF
@@ -407,6 +407,22 @@ for f in "${name}.tar.gz" "${name}.pkg"; do
 	grep -q -F "  ${f}" "${sumsFile}" 2>/dev/null || fFail "no sums line for ${f}"
 done
 if (cd "${art}" && sha256sum -c --quiet "${sumsFile##*/}"); then fEcho "OK: sums file verifies"; else fFail "sums file doesn't verify"; fi
+
+## A release build that left no pkg: says so.
+if FAKE_NO_PKG=1 fLane --release; then fFail "--release passed with no pkg made"
+elif ! grep -q -F 'no nemo-anywhere-9.9.9-rc1-bsd-*.pkg on bsdtest@vmFreeBSD' "${scratch}/lane.log"; then fFail "no reason given for a missing pkg: $(tail -3 "${scratch}/lane.log")"
+else fEcho "OK: a missing pkg is named"
+fi
+fNoneLeft "after a release with no pkg"
+
+## No version to read: says so, rather than stopping with no reason.
+cp "${repo}/source/meson.build" "${scratch}/meson.build.keep"
+printf "project('nemo-anywhere', 'c')\n" > "${repo}/source/meson.build"
+if fLane --release; then fFail "--release passed with no version"
+elif ! grep -q -F 'no version in source/meson.build' "${scratch}/lane.log"; then fFail "no reason given for a missing version: $(tail -3 "${scratch}/lane.log")"
+else fEcho "OK: a missing version is named"
+fi
+cp "${scratch}/meson.build.keep" "${repo}/source/meson.build"
 
 if ((failures)); then fEcho "${failures} FreeBSD lane check(s) failed"; exit 1; fi
 fEcho "FreeBSD lane checks passed"

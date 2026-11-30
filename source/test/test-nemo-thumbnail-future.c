@@ -100,6 +100,7 @@ main (int argc, char **argv)
 	NemoDirectory *directory;
 	NemoFile *ahead_file, *fresh_file;
 	NemoCacheDb *db;
+	gint64 saved_at;
 	int client, i;
 
 	tmp = test_scratch_config_home ("nemo-thumbnail-future-XXXXXX");
@@ -120,6 +121,9 @@ main (int argc, char **argv)
 	check (save_picture (ahead, 0x336699ff));
 	check (save_picture (fresh, 0x993366ff));
 	check (set_mtime (ahead, 365 * 24 * 3600));
+	/* a second ahead, so it stays new 3 s rather than 2 */
+	check (set_mtime (fresh, 1));
+	saved_at = g_get_monotonic_time ();
 
 	dir_uri = g_filename_to_uri (dir, NULL, NULL);
 	directory = nemo_directory_get_by_uri (dir_uri);
@@ -143,10 +147,17 @@ main (int argc, char **argv)
 	if (db != NULL) {
 		/* Fresh goes first, so by the time next year's is stored the
 		   thread has already passed it over. */
+		/* Seconds are whole, so past 1.5 s it may no longer count as new. */
+		gboolean still_new = g_get_monotonic_time () - saved_at < 3 * G_USEC_PER_SEC / 2;
+
 		nemo_create_thumbnail (fresh_file, 128);
 		nemo_create_thumbnail (ahead_file, 128);
 		check (wait_until_stored (db, ahead_uri, 20000));
-		check (!nemo_cache_db_thumbnail_stats (db, fresh_uri, NULL, NULL));
+		if (still_new) {
+			check (!nemo_cache_db_thumbnail_stats (db, fresh_uri, NULL, NULL));
+		} else {
+			g_print ("SKIP: the folder took too long to load to tell a new picture from an old one\n");
+		}
 	}
 
 	nemo_file_unref (fresh_file);

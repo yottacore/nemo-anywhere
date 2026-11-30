@@ -413,7 +413,8 @@ setup_extract (ExtractCase *extract, const char *tmp)
 	char *source = g_build_filename (tmp, "packed.txt", NULL);
 	char *archive = g_build_filename (tmp, "packed.zip", NULL);
 	char *out = g_build_filename (tmp, "out", NULL);
-	ZipCase zip = { 0 };
+	/* static: a job that outlived give_up still calls back into it */
+	static ZipCase zip;
 	guint timeout_id;
 
 	check (g_file_set_contents (source, "packed", -1, NULL));
@@ -1352,12 +1353,13 @@ main (int argc, char *argv[])
 	g_object_unref (manager);
 	g_free (tmp);
 
-	if (skipped != 0) {
-		return skipped;
-	}
+	/* A setup check that failed before the skip still fails. */
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);
 		return EXIT_FAILURE;
+	}
+	if (skipped != 0) {
+		return skipped;
 	}
 
 	g_print ("OK\n");

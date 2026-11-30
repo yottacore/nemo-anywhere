@@ -47,6 +47,7 @@
 static char *dir;
 static char *self_name;
 
+/* Returns: (transfer full) */
 static char *
 report_of (const char *tool)
 {
@@ -83,7 +84,8 @@ wait_for_report (const char *tool, const char *last)
 static gboolean
 started_by (const char *tool, const char *parent)
 {
-	g_autofree char *text = g_ascii_strdown (report_of (tool), -1);
+	g_autofree char *report = report_of (tool);
+	g_autofree char *text = g_ascii_strdown (report, -1);
 	g_autofree char *line = g_ascii_strdown (parent, -1);
 	g_autofree char *wanted = g_strdup_printf ("\nparent=%s\n", line);
 
@@ -120,7 +122,8 @@ take_messages (void)
 static gboolean
 started_by_broker (const char *tool)
 {
-	g_autofree char *text = g_ascii_strdown (report_of (tool), -1);
+	g_autofree char *report = report_of (tool);
+	g_autofree char *text = g_ascii_strdown (report, -1);
 
 	return strstr (text, "\nparent=explorer.exe\n") != NULL ||
 	       strstr (text, "\nparent=wmiprvse.exe\n") != NULL;

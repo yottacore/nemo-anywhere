@@ -50,7 +50,7 @@ case "${1:-}" in
 	*) fDie "unknown option: $1 (try --help)" ;;
 esac
 
-ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1)"
+ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1 || true)"
 [[ -n "${ver}" ]] || fDie "no version in source/meson.build"
 
 ## Every timestamp the build and the archive would otherwise take from the clock.

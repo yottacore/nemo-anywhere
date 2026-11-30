@@ -76,7 +76,7 @@ main (int argc, char *argv[])
 	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
 
 	query = nemo_query_new ();
-	uri = g_strdup_printf ("file://%s", dir);
+	uri = g_filename_to_uri (dir, NULL, NULL);
 	nemo_query_set_location (query, uri);
 	g_free (uri);
 	nemo_query_set_use_file_regex (query, TRUE);
@@ -88,7 +88,7 @@ main (int argc, char *argv[])
 	nemo_search_engine_start (engine);
 
 	/* pump the loop until the worker thread reports done (bounded) */
-	while (!done && spins++ < 500) {
+	while (!done && spins++ < 500 * test_slowness ()) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10000);
 	}

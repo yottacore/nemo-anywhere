@@ -170,12 +170,12 @@ write_and_wait (const char *text, NemoConfigGroup *group, const char *key)
 	char   *path   = nemo_config_get_path ();
 	char   *detail = g_strdup_printf ("changed::%s", key);
 	gulong  id     = g_signal_connect (group, detail, G_CALLBACK (on_changed), NULL);
-	int     spins  = 0;
+	gint64  until  = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
 
 	changed_count = 0;
 	check (g_file_set_contents (path, text, -1, NULL));
 
-	while (changed_count == 0 && spins++ < 200) {
+	while (changed_count == 0 && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10000);
 	}

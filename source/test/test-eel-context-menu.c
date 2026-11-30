@@ -173,6 +173,7 @@ check_destroy_on_close (GtkWidget *view, gboolean pick)
 }
 
 static gpointer drop_menu;
+static gboolean drop_menu_seen;
 
 /* Closes the drop menu as Escape would, once it is open. */
 static gboolean
@@ -186,6 +187,7 @@ close_drop_menu (G_GNUC_UNUSED gpointer data)
 
 		if (child != NULL && GTK_IS_MENU (child) && gtk_widget_get_mapped (child)) {
 			drop_menu = child;
+			drop_menu_seen = TRUE;
 			g_object_add_weak_pointer (G_OBJECT (child), &drop_menu);
 			gtk_menu_shell_cancel (GTK_MENU_SHELL (child));
 			break;
@@ -193,7 +195,7 @@ close_drop_menu (G_GNUC_UNUSED gpointer data)
 	}
 	g_list_free (toplevels);
 
-	return drop_menu == NULL ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+	return drop_menu_seen ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
 }
 
 /* The menu a drop asks with is made for that drop, and goes with it. */
@@ -204,8 +206,10 @@ check_drop_menu_freed (GtkWidget *view)
 
 	check (nemo_drag_drop_action_ask (view, GDK_ACTION_COPY | GDK_ACTION_MOVE) == 0);
 	settle ();
+	/* never seen open would pass the NULL check without testing the free */
+	check (drop_menu_seen);
 	check (drop_menu == NULL);
-	if (drop_menu != NULL) {
+	if (!drop_menu_seen) {
 		g_source_remove (timeout_id);
 	}
 }

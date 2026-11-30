@@ -252,7 +252,7 @@ main (int argc, char **argv)
 
 	if (sheet == NULL || !wait_focus (GTK_WINDOW (window), FALSE)) {
 		g_printerr ("SKIP: the other thread's window never got the focus\n");
-		return 77;
+		return failures > 0 ? 1 : 77;
 	}
 
 	/* Past the second the focus-out itself would cover. */
@@ -273,7 +273,8 @@ main (int argc, char **argv)
 		press_delete (window);
 		check (too_soon);
 	} else {
-		g_printerr ("SKIP: focus never went to the other program and back\n");
+		/* the rest ran, so this part alone goes unchecked; say so where the log reader looks */
+		g_printerr ("note: focus never went to the other program and back, that round not checked\n");
 	}
 
 	gtk_widget_destroy (window);

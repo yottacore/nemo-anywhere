@@ -91,10 +91,7 @@ def _clean(element: ET.Element) -> None:
         element.tail = None
 
 
-# ---------------------------------------------------------------------------
-# The numeric pass.
-#
-# Only path geometry is rounded. Transform matrices, gradient vectors and the
+# The numeric pass. Only path geometry is rounded. Transform matrices, gradient vectors and the
 # rest keep their digits, because a number there is a multiplier: rounding a
 # scale of .38956 to .39 moves a gradient that runs from 445 to 200 user units
 # by a fifth of a unit in a box seventeen units wide, which is visible. Path

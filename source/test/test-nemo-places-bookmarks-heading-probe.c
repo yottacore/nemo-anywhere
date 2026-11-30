@@ -189,5 +189,8 @@ probe_start (void)
 	if (out == NULL) {
 		return;
 	}
+	/* a helper the program starts would load this again and empty the file */
+	g_unsetenv ("NEMO_BMHEAD_OUT");
+	g_unsetenv ("LD_PRELOAD");
 	g_timeout_add (100, tick, NULL);
 }

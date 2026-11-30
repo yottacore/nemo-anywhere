@@ -356,8 +356,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		report (TRUE, "b.txt left the view");
 		break;
 	case 6:
-		/* A moment for the view to finish the change. */
-		if (waited - step_at < 5) {
+		/* A moment for the view to finish the change, longer if it's slow to. */
+		if (waited - step_at < 5 || (!(is_selected (1) && selected_count () == 1) && waited - step_at < 50)) {
 			return G_SOURCE_CONTINUE;
 		}
 		report (is_selected (1) && selected_count () == 1,

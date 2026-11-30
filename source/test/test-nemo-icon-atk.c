@@ -139,8 +139,8 @@ run_view (const char *exe, const char *probe, const char *view, int files, gbool
 		goto out;
 	}
 
-	/* The probe waits up to 10 seconds; the program takes a few to start. */
-	for (i = 0; i < 300 && alive (pid) && !done; i++) {
+	/* The preloaded side waits up to 30 seconds for the icons and 5 for the removal. */
+	for (i = 0; i < 400 && alive (pid) && !done; i++) {
 		g_usleep (100 * 1000);
 		g_free (text);
 		text = NULL;
@@ -195,7 +195,7 @@ main (int argc, char *argv[])
 #else
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	test_own_display (argc, argv, "1280x900x24");

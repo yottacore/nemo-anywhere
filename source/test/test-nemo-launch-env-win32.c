@@ -187,7 +187,7 @@ main (int argc, char *argv[])
 
 	if (argc != 2) {
 		g_printerr ("usage: %s <test-env-dump.exe>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	scratch = test_scratch_dir ("nemo-launch-env-XXXXXX", NULL);

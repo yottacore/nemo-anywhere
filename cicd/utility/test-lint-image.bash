@@ -105,7 +105,7 @@ git -C "${scratch}/main" worktree add -q --detach "${scratch}/wt"
 for r in main wt; do
 	: >"${log}"
 	PATH="${scratch}/bin:${PATH}" STUB_LOG="${log}" fLintRun "${scratch}/${r}" img:x true
-	seen="$(grep -o -- "-v [^ ]*" "${log}" | tr '\n' ' ')"
+	seen="$(grep -o -- "-v [^ ]*" "${log}" | tr '\n' ' ' || true)"
 	case "${r}" in
 		main) want_m="-v ${scratch}/main:${scratch}/main " ;;
 		wt) want_m="-v ${scratch}/wt:${scratch}/wt -v ${scratch}/main/.git:${scratch}/main/.git " ;;

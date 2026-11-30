@@ -32,6 +32,7 @@
 #     https://mit-license.org/
 # SPDX-License-Identifier: MIT
 
+import functools
 import html
 import re
 import sys
@@ -70,29 +71,23 @@ MODS = {"control": "control", "ctrl": "control", "primary": "primary", "shift": 
         "alt": "alt", "mod1": "alt", "super": "super", "meta": "meta", "hyper": "hyper"}
 
 
+# One regex pass; walking a char at a time was most of the run. A char literal
+# is a token of its own, so '"' doesn't open a string.
+COMMENT_OR_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"?|\'(?:\\.|[^\'\\\n])*\'?|/\*.*?(?:\*/|\Z)|//[^\n]*', re.DOTALL)
+
+
 def strip_comments(text: str) -> str:
-    out = []
-    i = 0
-    n = len(text)
-    while i < n:
-        if text[i] == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            out.append("\n" * text.count("\n", i, j))
-            i = j
-        elif text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        else:
-            out.append(text[i])
-            i += 1
-    return "".join(out)
+    def keep(match: re.Match[str]) -> str:
+        piece = match.group(0)
+        if piece.startswith("/*"):
+            return "\n" * piece.count("\n")
+        return "" if piece.startswith("//") else piece
+    return COMMENT_OR_LITERAL.sub(keep, text)
+
+
+@functools.cache
+def stripped(path: Path) -> str:
+    return strip_comments(path.read_text(encoding="utf-8", errors="replace"))
 
 
 def configurations(text: str) -> Iterator[str]:
@@ -224,7 +219,7 @@ def orphan_lookups(root: Path) -> list[tuple[Path | str, int, str]]:
     code = {}
     for path in sorted(p for d in CODE_DIRS for p in (root / d).rglob("*") if p.suffix in (".c", ".h")):
         rel = path.relative_to(root.parent)
-        text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+        text = stripped(path)
         for match in ACTION_MACRO.finditer(text):
             # Only the same value twice; 2 values can be the 2 sides of an #if.
             if macros.get(match.group(1)) == match.group(2):
@@ -283,7 +278,7 @@ def check(root: Path) -> list[tuple[Path | str, int, str]]:
 
     for path in sorted(p for d in CODE_DIRS for p in (root / d).rglob("*.c")):
         rel = path.relative_to(root.parent)
-        text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+        text = stripped(path)
 
         for match in re.finditer(r'"((?:<\w+>)+[^"<>\s]*)"', text):
             problem = control_problem(match.group(1))

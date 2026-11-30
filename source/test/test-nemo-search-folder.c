@@ -162,6 +162,9 @@ main (int argc, char *argv[])
 	g_object_add_weak_pointer (G_OBJECT (gone), &gone);
 	nemo_directory_unref (directory);
 	check (gone == NULL);
+	if (gone != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (gone), &gone);
+	}
 
 	/* Back and Forward bring a search page back after its folder object went,
 	   and it searches what it did before. */

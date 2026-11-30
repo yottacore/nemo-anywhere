@@ -40,7 +40,7 @@ void nemo_metadata_store_set_stringv   (const char *uri,
 					const char *key,
 					char      **values);
 
-/* copies; NULL when unset. A list entry reads as NULL through get_string
+/* copies, caller frees; NULL when unset. A list entry reads as NULL through get_string
  * and a string entry as NULL through get_stringv. */
 char    *nemo_metadata_store_get_string  (const char *uri,
 					  const char *key);
@@ -51,11 +51,11 @@ char   **nemo_metadata_store_get_stringv (const char *uri,
 gboolean nemo_metadata_store_has_any     (const char         *uri,
 					  const char * const *keys);
 
-/* overlay stored values onto a queried GFileInfo as metadata:: attributes */
 /* TRUE when nothing at all is stored, without taking the lock. Lets the
  * per-file info update skip the uri build entirely on a fresh install. */
 gboolean nemo_metadata_store_is_empty  (void);
 
+/* overlay stored values onto a queried GFileInfo as metadata:: attributes */
 void nemo_metadata_store_apply_to_info (const char *uri,
 					GFileInfo  *info);
 

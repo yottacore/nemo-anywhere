@@ -251,7 +251,16 @@ nemo_associations_win32_command_for_file (const gchar *command,
 				continue;
 			}
 
+			/* A dropped "%2" takes its quotes and the space before it along. Only
+			 * here, since a "" the command had of its own is an argument. */
 			if (g_ascii_isdigit (c)) {
+				if (p > command && p[-1] == '"' && p[2] == '"' && out->len > 0) {
+					g_string_truncate (out, out->len - 1);
+					if (out->len > 0 && out->str[out->len - 1] == ' ') {
+						g_string_truncate (out, out->len - 1);
+					}
+					p++;
+				}
 				p++;
 				continue;
 			}
@@ -268,16 +277,6 @@ nemo_associations_win32_command_for_file (const gchar *command,
 
 	if (!placed) {
 		g_string_append_printf (out, " \"%s\"", path);
-	}
-
-	/* a dropped "%2" leaves an empty quoted argument behind */
-	while (TRUE) {
-		gchar *empty = strstr (out->str, " \"\"");
-
-		if (empty == NULL) {
-			break;
-		}
-		g_string_erase (out, empty - out->str, 3);
 	}
 
 	return g_string_free (out, FALSE);

@@ -133,7 +133,7 @@ main (int argc, char *argv[])
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module> [list-view|icon-view] [paste target]\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	view = argc > 3 ? argv[3] : "list-view";
 	list_mode = g_strcmp0 (view, "icon-view") != 0;

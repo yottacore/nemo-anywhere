@@ -658,6 +658,269 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Plausible.
 	- Test case: none yet.
 
+- Code fixup 20261130.
+	- ID: 2026113013150000
+	- Type: Task
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Requirements:
+		- Every first-party file, the code added since the fork. Forked and vendored code left out.
+		- The items below with this ID as their parent are what it left.
+	- Progress log:
+		- 20261130-131500: Read 711 files. Fixed code review 20261128 items 27, 44, 64, 72, 74 to 77, 79, 80, 84, 85, 119 and 131. Items 38, 41, 73, 88, 118 and 134 are fixed and wait on native Windows, and item 37 is half done. Fixed about 120 test files: checks that couldn't fail, usage errors and broken setup read as SKIP, late callbacks into gone stack frames, and fixed sleeps. The scratch helper's remove could follow a link out of the scratch folder, and the test fence let an overlong path through. A few cicd scripts died with no message on a missing version or pkg, and Ctrl+C with the run log on exited 141.
+	- Decisions:
+		- Decided against, too small to matter: `sscanf %d` in nemo-folder-settings.c, whose callers clamp; `hdrop_block` written twice in the clipboard and drag win32 files; the appearance module's static list not freed at exit; Settings search walking the dialog on each keystroke, with no measured cost; `names_skipped` in arc-command.c on short lists; `10#` in pack-setup.bash on our own version; an unquoted word list in the Windows lane, checked word by word right after; `sed | head` in result-line.bash; `test_init` exiting 1 with no display, which the suite always has; a dead `#if 0` block in test-nemo-lnk.c.
+		- Decided against, covered elsewhere: a same-size edit within a second keeping its checksum is item 14 of code review 20261128. install.ps1's `#----` section rules stay, since PowerShell files keep their own form.
+	- Branch: fixup3
+	- Test case: not applicable, a sweep. Each fix names its own test.
+
+- Archive password: asking again doesn't say the last password was wrong.
+	- ID: 2026113013150001
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Related IDs: 2026112815520077
+	- Target version: rc.2
+	- Requirements:
+		- The second and third asks say the last password was wrong.
+		- Needs the app's password host to take a hint from the archive core.
+	- Test case: none yet.
+
+- Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
+	- ID: 2026113013150002
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Expected behavior: the helper ends the test on failure, the way `test_scratch_config_home` does.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- Tests: under the sanitizer, `test_heap_growth` returns before running the operation, so the leak test never checks move, zip, extract or drag in that lane.
+	- ID: 2026113013150003
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Incorrect behavior: a test that can't fail there. Also, in test-heap.c one grown reading among settled ones still counts as a leak, and test-nemo-leaks.c fails on "unsettled" too.
+	- Expected behavior: the sanitizer lane runs each operation and lets LeakSanitizer judge it.
+	- Reproduced: no. Read only.
+	- Test case: none yet. Needs a sanitizer lane run.
+
+- Tests: without a session bus, test-nemo-cache-quit's `--quit` part passes without checking anything.
+	- ID: 2026113013150004
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Expected behavior: SKIP for that part.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- Tests: fixed waits that can lose the race under load.
+	- ID: 2026113013150005
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Incorrect behavior: test-nemo-config's unreadable and oversized cases check a value didn't change after a fixed 1 s, which passes even when the monitor never delivered. test-nemo-delete-after-dialog-probe's key can come after its 1 s grace. test-nemo-chooser-takes-files-probe waits a fixed 1.5 s before OK, the selection rules test's step 40 a fixed 1.5 s, and test-nemo-alt-open-probe a fixed 2 s.
+	- Expected behavior: each waits on the event it means, or a deadline scaled by `test_slowness ()`.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- Tests: some failure paths hang until meson's timeout instead of failing.
+	- ID: 2026113013150006
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Requirements:
+		- The FIFO open in test-arc-extract-safety.c, late callbacks in test-archive-job.c and the extract tests, test-nemo-archive-dialog.c near line 1438, and the blocking dialogs in test-nemo-dialog-default.c fail on their own deadline.
+	- Test case: none yet.
+
+- Tests: test-nemo-lnk-sort points the config home at scratch only after GTK starts.
+	- ID: 2026113013150007
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Expected behavior: `test_scratch_config_home` before `gtk_init_check`, as the other tests now do.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- Installers replace whatever is at `~/.local/bin/nemo-anywhere` with a link, and the plan doesn't say so.
+	- ID: 2026113013150008
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.1
+	- Steps to reproduce: put a script of your own at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
+	- Incorrect behavior: `ln -sfn` (install.bash near line 552, and the same in install.ps1) replaces the file with no word.
+	- Expected behavior: the plan names a file that isn't ours, and the installer asks or stops.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- A path with `&` or `|` breaks install.bash's prefix substitution and the Windows sandbox's .wsb file.
+	- ID: 2026113013150009
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Incorrect behavior: install.bash near line 321 puts the prefix into a `sed` replacement as is. cicd/win/sandbox.ps1 near line 201 puts the share path into the .wsb XML unescaped.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- cicd/win/sandbox-agent.ps1 can write its log in 2 encodings under Windows PowerShell 5.1.
+	- ID: 2026113013150010
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target OS: Windows
+	- Target version: rc.2
+	- Incorrect behavior: the log is started with `>`, which is UTF-16 under 5.1, then appended with `Add-Content`, which may write ANSI.
+	- Reproduced: no. Read only. Needs a Windows box.
+	- Test case: none yet.
+
+- On Windows, `nemo_splash_note` can enter the lock right after `nemo_splash_hide` deleted it.
+	- ID: 2026113013150011
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target OS: Windows
+	- Target version: rc.2
+	- Possible cause: the check that the splash is up and the enter aren't one step.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- On Windows, a favorite of a drive root is named from its path, such as "C:", not with the shell's name for the drive.
+	- ID: 2026113013150012
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: work on 2026112815520044
+	- Parent ID: 2026113013150000
+	- Related IDs: 2026112815520044
+	- Target OS: Windows
+	- Target version: rc.2
+	- Possible cause: item 44's fix names a local favorite from its path, with no file lookup.
+	- Reproduced: no. Read only. Needs a Windows box.
+	- Test case: none yet.
+
+- eel-gtk-extensions.c keys the tab window by a raw toplevel pointer, so a reused address can skip the connect.
+	- ID: 2026113013150013
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Possible cause: near line 930, a window freed and a new one made at the same address reads as already set up.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- cicd/utility/theme-sheet.py renames ids to `<id>_<n>`, which can collide with an id already in the sheet.
+	- ID: 2026113013150014
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- demo-video.py and icon-gallery.py make temp folders with `mkdtemp` under `TMPDIR`, not under the run temp folder layout.
+	- ID: 2026113013150015
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Requirements:
+		- `${HOST_TEMP}/nemo-anywhere/<stamp>_<NNN>`, as the bash steps do, removed through the safe removal guard.
+	- Test case: none yet.
+
+- Tests: the scratch helper's walk and exit cleanup have gaps.
+	- ID: 2026113013150016
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Incorrect behavior: the remove walk checks for a link and then opens the folder in 2 steps, and test-scratch-guard has no Windows junction case. The exit cleanup closes the file cache while a thumbnail worker may still be using it (test-scratch.c near line 230), not confirmed.
+	- Expected behavior: an `openat` walk, a junction case, and the cache closed after the workers stop.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
+- Tests: test-nemo-thumbnail's hung thumbnailer case always waits out the 30 s timeout.
+	- ID: 2026113013150017
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Requirements:
+		- A test-only timeout in nemo-desktop-thumbnail.c, and a tighter bar than 120 s.
+	- Test case: none yet.
+
+- Tests: test-nemo-startup-clean and test-nemo-tab-move, run by hand, join the real session bus when one is reachable.
+	- ID: 2026113013150018
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.2
+	- Expected behavior: `ensure_session_bus` starts a private bus, as it does under meson.
+	- Reproduced: no. Read only.
+	- Test case: none yet.
+
 - Code review 20261128.
 	- ID: 2026112815520000
 	- Type: Task
@@ -733,7 +996,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 27. A shortcut change saved on a full disk cuts the shortcuts file short, and a linked shortcuts file becomes a plain file.
 	- ID: 2026112815520027
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -746,7 +1010,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: GTK's map save returns no error, so a short write isn't seen. The temp file is made beside the link, not its target.
 	- Origin: edaf0561 20261123 (accels shared, keyboard search). New ground. Confirmed.
-	- Test case: none yet.
+	- Test case: dfpt0, Shortcut file shared between windows test: a full disk keeps the old file, and a linked file stays a link.
+	- Actual fix: the shortcuts file is built in full and written through the settings writer, which writes beside the target and renames, follows a link, and syncs.
+	- Verified: 20261130, both new dfpt0 checks fail on the old code and pass after.
+	- Branch: fixup3
+	- Commit: 93cfc33f
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
 	- ID: 2026112815520028
@@ -930,11 +1200,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
 	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
 	- Test case: none yet.
+	- 20261130: Recycle now reports a declined warning as canceled (fa574390). Left: the trash job in nemo-file-operations.c still offers Delete on it, rather than counting a skip.
 
 - Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
 	- ID: 2026112815520038
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -947,7 +1218,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only. The native test checks only the date's form.
 	- Possible cause: the deletion date is written with no time zone and read back as local time. If the shell's date is UTC, it misses the 2 s match.
 	- Origin: predates 0eee709. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Test case: da8rb, Trash win32 test, with a new within 10 minutes check on the date.
+	- Actual fix: the deletion date is read as UTC.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: fa574390
+	- Needs external testing: da8rb on b29w. If the shell's date is local time after all, the new check fails.
 
 - Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.
 	- ID: 2026112815520039
@@ -989,7 +1265,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
 	- ID: 2026112815520041
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1004,7 +1280,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
 	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
 	- Sweep: the list of share spellings is kept in 3 places.
-	- Test case: none yet.
+	- Test case: none. Needs a share.
+	- Actual fix: COM init and uninit are balanced, and the shell's icon lookup skips a shortcut whose icon is on a share.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 93cfc33f
+	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access.
 
 - Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
 	- ID: 2026112815520042
@@ -1045,7 +1326,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 44. Every window looks up each favorite's file when it starts, and again whenever another window changes the favorites, even favorites on a share.
 	- ID: 2026112815520044
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1058,7 +1340,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, with a stand-in share.
 	- Actual cause: each load looks up every favorite's display name.
 	- Origin: 00d91350 20260719 (own favorites), the port of libxapp 2.8.8. Missed by the sweep of 2026093010493450. Confirmed.
-	- Test case: none yet.
+	- Test case: db9wp, test_name_lookups, through a test-only lookup count.
+	- Actual fix: only a favorite that's neither local nor on a share has its file looked up. A local one is named from its path.
+	- Verified: 20261130, db9wp's 3 new checks fail on the old code and pass after.
+	- Branch: fixup3
+	- Commit: 7080ff7b
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
 	- ID: 2026112815520045
@@ -1388,7 +1676,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 64. Settings crashes on Enter in the search box when the Actions, Extensions, or Templates list was rebuilt after the results came up.
 	- ID: 2026112815520064
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1401,7 +1690,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, with freed memory filled.
 	- Actual cause: each result keeps a bare pointer to its widget, and those lists free their rows on every refresh.
 	- Origin: 507bd996 20261119 (settings search). New ground. Confirmed.
-	- Test case: none yet.
+	- Test case: dfh5x, Settings search test, Enter after a list rebuild.
+	- Actual fix: each result row keeps a weak reference to its widget, and Enter on a widget that's gone does nothing.
+	- Verified: 20261130, dfh5x crashes on the old code and passes after.
+	- Branch: fixup3
+	- Commit: 98c5f710
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
 	- ID: 2026112815520065
@@ -1527,7 +1822,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 72. Reading a stored thumbnail back by its checksum writes to the file cache every time.
 	- ID: 2026112815520072
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1540,12 +1836,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: a hit by checksum is treated as a hit under another name, even when the name already points at that record.
 	- Origin: 42adbdfd 20260921 (files table). Not seen by an earlier round. Confirmed.
 	- Note: item 14's fix touches the same lines.
-	- Test case: none yet.
+	- Test case: dcxzr, check_digest_lookup_reads.
+	- Actual fix: a lookup that hits by checksum under the same name doesn't write.
+	- Verified: 20261130, dcxzr fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: ec679f6f
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
 	- ID: 2026112815520073
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1559,7 +1861,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
 	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
-	- Test case: none yet.
+	- Test case: none. Needs an empty card reader.
+	- Actual fix: the missing-path sweep runs with the insert-disk prompt off.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: ec679f6f
+	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
 
 - Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
 	- ID: 2026112815520122
@@ -1684,7 +1991,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
 	- ID: 2026112815520134
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1697,12 +2004,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only. The tests check only a first write.
 	- Possible cause: the stream is opened to replace an existing one before the file's time is frozen.
 	- Origin: the Windows stream writer. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Test case: dcy08, a second write check.
+	- Actual fix: the stream opens without truncating, and the old tail goes after the times are frozen.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: fa574390
+	- Needs external testing: dcy08 on b29w.
 
 - Code review 20261128 item 74. A hard link to a symlink in a tar is extracted as a copy of whatever the link points at, files outside included.
 	- ID: 2026112815520074
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1715,12 +2028,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the copy follows the source link.
 	- Origin: copy flags from 855a49c7 20260821. Reachable since b9328564 20261122, the tar hard link fix. Confirmed.
-	- Test case: none yet.
+	- Test case: dfy75, Archive extract safety test, check_hard_link_to_symlink.
+	- Actual fix: a hard link to a symlink is extracted as a link.
+	- Verified: 20261130, dfy75 fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: e2d4c010
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 75. Folder permissions aren't put back on extract, so a 0700 folder comes back 0755.
 	- ID: 2026112815520075
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1733,12 +2053,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a folder entry's mode and date are never applied.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dfy75, check_folder_mode_and_date.
+	- Actual fix: folder modes and dates go on once everything is in, deepest first, and only on folders the extract made. Both the libarchive and the 7-Zip and rar paths.
+	- Verified: 20261130, dfy75 fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: e2d4c010
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 76. A file whose name has a backslash is extracted as a folder and a file.
 	- ID: 2026112815520076
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1751,12 +2078,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: every backslash is taken as a separator. Its comment says a backslash isn't a name character on either platform, which isn't so off Windows.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dfy75, check_backslash_in_name, and dbj6w's backslash checks.
+	- Actual fix: off Windows a backslash is part of the name. libarchive 3.7.4 keeps it in tar, 7z and rar names.
+	- Verified: 20261130, dfy75 and dbj6w fail on the old code and pass after.
+	- Branch: fixup3
+	- Commit: e2d4c010
+	- Decided: this replaces dbj6w's older rule that a backslash is a separator on every platform.
+	- Zip still turns a backslash into `/`, in libarchive's own reader. Not ours.
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 77. A wrong archive password takes about 6 s, ends with "Too many incorrect passphrases", and can't be typed again.
 	- ID: 2026112815520077
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1768,7 +2104,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the password callback gives the same password every time it is asked, and libarchive asks 10,000 times.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dfy75, check_wrong_password_asked_again.
+	- Actual fix: a wrong password asks again, up to 3 asks, then fails at once with "Incorrect passphrase".
+	- Verified: 20261130, dfy75 fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: e2d4c010
+	- The ask again doesn't say the last password was wrong. That needs the app's password host to take a hint; filed as 2026113013150001.
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 78. After undoing a copy, a new folder, a duplicate, or a link, the next operation can't be undone, and the menu offers Redo of the old one.
 	- ID: 2026112815520078
@@ -1790,7 +2133,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 79. Saving Edit link on a shortcut named `Doc.LNK` renames it to `Doc.lnk`.
 	- ID: 2026112815520079
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1803,12 +2147,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the shown name drops the extension, and a lower-case one is put back.
 	- Origin: 1866e564 20260925. A missed site of 2026102220565281's sweep. Confirmed.
-	- Test case: none yet.
+	- Test case: dd3y3, Link edit test.
+	- Actual fix: a link edit keeps the old extension's case.
+	- Verified: 20261130, dd3y3 fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: efa94758
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 80. Make link with Shortcut, on a file whose name isn't valid UTF-8, writes a shortcut that leads nowhere and reports success.
 	- ID: 2026112815520080
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1821,7 +2172,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a failed conversion to UTF-16 writes an empty string and isn't checked.
 	- Origin: ea5f73c7 20260924. 745ac2a6 20261004 removed the check for a shortcut with no path. Confirmed.
-	- Test case: none yet.
+	- Test case: dd29h, Windows shortcut reader test.
+	- Actual fix: a target name that can't become UTF-16 is an error, and no shortcut is written.
+	- Verified: 20261130, dd29h fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: 56c63c2e
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 81. Restore from Trash can use a closed window.
 	- ID: 2026112815520081
@@ -1879,7 +2236,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 84. When the file cache can't be opened, the cleanup tries again and logs a warning every minute, for good.
 	- ID: 2026112815520084
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1891,12 +2249,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: an open failure returns before the next due time is set.
 	- Origin: the prune from 20260921. Plausible.
-	- Test case: none yet.
+	- Test case: dcy2e, check_cant_open.
+	- Actual fix: a cache that can't be opened gets the normal retry time.
+	- Verified: 20261130, dcy2e fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: ec679f6f
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 85. A cache size or thumbnail memory setting put back to its default stays in the settings file.
 	- ID: 2026112815520085
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1908,7 +2273,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the setter for decimal values never drops a default. The others do.
 	- Origin: fa8f6530 20260804 (shcl config layer). Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dav3s, a float equal to its default but spelled "2".
+	- Actual fix: a float setting is compared with its default as a number.
+	- Verified: 20261130, dav3s fails on the old code and passes after.
+	- Branch: fixup3
+	- Commit: f170c514
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 86. `terminal.exec-arg` is in the settings file and the schema, but nothing reads it.
 	- ID: 2026112815520086
@@ -1949,7 +2320,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
 	- ID: 2026112815520088
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1962,7 +2333,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes for the command it builds, 20261128, Linux.
 	- Actual cause: a search and erase over the whole finished line.
 	- Origin: 82d19eca 20260829 (file associations). Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dbxjs, 2 new cases.
+	- Actual fix: only the unused `%N` is dropped, and other `""` arguments stay.
+	- Verified: 20261130, the 2 cases fail on the old code and pass after, under wine.
+	- Branch: fixup3
+	- Commit: 20ffca9a
+	- Needs external testing: dbxjs on b29w. Under wine 3 old cases fail on a Notepad description, which looks like wine.
 
 - Code review 20261128 item 89. On a domain-joined Windows PC away from its network, owner names can stall the window, though the code says it never asks a domain controller.
 	- ID: 2026112815520089
@@ -2474,7 +2850,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
 	- ID: 2026112815520118
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2487,12 +2863,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: the target is opened by its plain path, not the long form.
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
-	- Test case: none yet.
+	- Test case: none.
+	- Actual fix: the link check opens the long `\\?\` form.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 2e0816bd
+	- Needs external testing: on b29w, a link whose target is over 260 characters isn't read as dangling.
 
 - Code review 20261128 item 119. A very large .psb file can show a wrong thumbnail.
 	- ID: 2026112815520119
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2504,7 +2886,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: 32-bit sums per cell.
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
-	- Test case: none yet.
+	- Test case: dcyh0, Photoshop reader test.
+	- Actual fix: the shrink factor is capped at 4104, so a cell's sum fits 32 bits.
+	- Verified: 20261130, dcyh0 fails on the old code, white coming out as 14 14 14, and passes after.
+	- Branch: fixup3
+	- Commit: 6466d933
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 120. Each search adds to a list that is never trimmed.
 	- ID: 2026112815520120
@@ -2781,7 +3169,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 131. Settings search lowers the case of the search text once per entry on every keystroke.
 	- ID: 2026112815520131
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2790,7 +3179,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- Lower it once per keystroke.
 	- Note: noted by the 20261122 code fixup for a later run, never filed.
-	- Test case: none yet.
+	- Test case: dfh5x, Settings search test, unchanged.
+	- Actual fix: the search text is lowered once per keystroke.
+	- Verified: 20261130, dfh5x passes.
+	- Branch: fixup3
+	- Commit: 98c5f710
+	- Acceptance signoff: Self-closed: a speed change with the match functions unchanged, and dfh5x passes.
+	- Closed: 20261130-131500
 
 - Code review 20261128 item 132. Use unsigned or size types for counts and lengths in the program's own interfaces.
 	- ID: 2026112815520132

@@ -99,6 +99,8 @@ put_dir_entry (GByteArray *dir, const char *name, guint8 type, guint32 right, gu
 
 		put_utf16 (dir, name);
 		units = (dir->len - begin) / 2;
+		/* 31 units and the NUL fill the 64 byte name field */
+		g_assert (units <= 31);
 		put16 (dir, 0);
 		name_bytes = (guint16) ((units + 1) * 2);
 	}

@@ -1398,8 +1398,9 @@ check_find_command (const char *scratch)
 int
 main (void)
 {
+	/* first, before anything can cache the real config dir */
+	char *config_home = test_scratch_config_home ("nemo-archive-config-XXXXXX");
 	char *scratch = test_scratch_dir ("nemo-archive-XXXXXX", NULL);
-	char *config_home;
 
 	check_extensions ();
 	check_names ();
@@ -1420,7 +1421,6 @@ main (void)
 	check_find_command (scratch);
 #endif
 
-	config_home = test_scratch_config_home ("nemo-archive-config-XXXXXX");
 	nemo_config_init ();
 	check_edited_lines ();
 	nemo_config_shutdown ();

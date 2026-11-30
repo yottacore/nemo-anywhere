@@ -47,7 +47,8 @@ void   test_scratch_point_tmp_at (const char *root);
    is on screen or what has the pointer grabbed runs itself again under an X server
    of its own. screen is xvfb-run's -screen value, or NULL for its default.
    Returns only when there is nothing to do or the relaunch failed. With no
-   xvfb-run it starts Xvfb itself and returns in a forked copy that has it. */
+   xvfb-run it starts Xvfb itself and returns in a forked copy that has it.
+   Call it before any scratch dir is made, since the relaunch never removes one. */
 void  test_own_display (int argc, char **argv, const char *screen);
 
 /* How many times slower this box is than the one the suite's time limits

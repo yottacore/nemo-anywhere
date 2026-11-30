@@ -82,17 +82,11 @@ trash_item_free (gpointer data)
 
 /* Shell enumeration */
 
+/* TRUE when the caller must CoUninitialize, which is S_OK and S_FALSE. RPC_E_CHANGED_MODE means the thread is MTA already, where the shell folder still works; it and any other failure take no balancing. */
 static gboolean
 com_init (void)
 {
-	HRESULT hr;
-
-	hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
-	if (hr == RPC_E_CHANGED_MODE) {
-		/* thread already MTA; shell folder still works, don't unbalance */
-		return FALSE;
-	}
-	return TRUE;  /* balance with CoUninitialize, even for S_FALSE */
+	return SUCCEEDED (CoInitializeEx (NULL, COINIT_APARTMENTTHREADED));
 }
 
 static IShellFolder2 *
@@ -163,9 +157,10 @@ get_deletion_date_iso (IShellFolder2 *folder, LPITEMIDLIST pidl)
 	VariantInit (&var);
 	if (SUCCEEDED (IShellFolder2_GetDetailsEx (folder, pidl,
 						   &scid_displaced_date, &var))) {
+		/* The shell's date is UTC. Without the Z it was read as local time, and undo's 2 s match missed it on any PC not set to UTC. */
 		if (var.vt == VT_DATE &&
 		    VariantTimeToSystemTime (var.date, &st)) {
-			result = g_strdup_printf ("%04d-%02d-%02dT%02d:%02d:%02d",
+			result = g_strdup_printf ("%04d-%02d-%02dT%02d:%02d:%02dZ",
 						  st.wYear, st.wMonth, st.wDay,
 						  st.wHour, st.wMinute, st.wSecond);
 		}
@@ -1561,15 +1556,16 @@ nemo_trash_win32_recycle (GFile *file, GError **error)
 	aborted = op.fAnyOperationsAborted;
 	g_free (wide);
 
-	if (res != 0) {
-		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-			     _("The Recycle Bin refused it (error %d)."), res);
+	/* A No to the nuke warning can come back as an error code too, and is still a No. */
+	if (aborted || res == ERROR_CANCELLED || res == 0x75 /* DE_OPCANCELLED */) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
+				     _("Canceled."));
 		return FALSE;
 	}
 
-	if (aborted) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
-				     _("Canceled."));
+	if (res != 0) {
+		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+			     _("The Recycle Bin refused it (error %d)."), res);
 		return FALSE;
 	}
 

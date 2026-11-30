@@ -24,8 +24,7 @@ typedef struct
 
 struct _NemoFavoriteVfsFileEnumerator
 {
-    GObject parent_instance;
-    NemoFavoriteVfsFileEnumeratorPrivate *priv;
+    GFileEnumerator parent_instance;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE(NemoFavoriteVfsFileEnumerator,
@@ -133,10 +132,6 @@ next_files_async_thread (GTask        *task,
         }
         else
         {
-            if (error)
-            {
-                g_critical ("ERROR: %s\n", error->message);
-            }
             break;
         }
     }

@@ -296,6 +296,18 @@ try_junction (const char *target_path,
 		return FALSE;
 	}
 
+	/* Both names sit in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
+	substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
+	print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
+	total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);
+	if (total > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+		*win_error = ERROR_FILENAME_EXCED_RANGE;
+		g_free (substitute);
+		g_free (print_name);
+		g_free (w_link);
+		return FALSE;
+	}
+
 	if (!CreateDirectoryW ((LPCWSTR) w_link, NULL)) {
 		*win_error = GetLastError ();
 		g_free (substitute);
@@ -314,11 +326,6 @@ try_junction (const char *target_path,
 		g_free (w_link);
 		return FALSE;
 	}
-
-	/* Both names sit in one buffer, each with a terminator of its own. */
-	substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
-	print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
-	total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);
 
 	buffer = g_malloc0 (total);
 	buffer->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;

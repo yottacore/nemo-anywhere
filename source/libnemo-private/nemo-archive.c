@@ -200,9 +200,7 @@ start_job (ArchiveJob *job)
 	nemo_progress_info_set_status (job->on.progress, _("Preparing to compress"));
 
 	if (count > 1) {
-		initial_details = g_strdup_printf (ngettext ("%d archive", "%d archives",
-							     count),
-						   count);
+		initial_details = g_strdup_printf (ngettext ("%u archive", "%u archives", count), count);
 	} else {
 		initial_details = g_file_get_basename (arc_compress_destination (job->work, 0));
 	}

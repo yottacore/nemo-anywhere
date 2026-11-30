@@ -45,6 +45,8 @@ static FILE       *out;
 static const char *folder_path;
 static GtkWidget  *window;
 static GtkWidget  *props;
+/* props as long as it lives; props itself stays set, since on_focus_in reads it after the close */
+static GtkWidget  *props_alive;
 static GtkWidget  *question;
 static gint64      focus_back_at;
 static gint64      key_at;
@@ -202,6 +204,8 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		report (TRUE, "Properties opened with the focus");
+		props_alive = props;
+		g_object_add_weak_pointer (G_OBJECT (props), (gpointer *) &props_alive);
 		break;
 	case 3:
 		if (waited - step_at < 10) {
@@ -234,7 +238,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		g_free (what);
 		break;
 	case 5:
-		question = find_toplevel ("GtkDialog", window, props);
+		question = find_toplevel ("GtkDialog", window, props_alive);
 		if (question == NULL) {
 			if (waited - step_at > 30) {
 				report (FALSE, "the first Shift+Delete asks the delete question");

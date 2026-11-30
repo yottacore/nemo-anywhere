@@ -55,6 +55,14 @@ test_substitution (void)
 	line = nemo_associations_win32_command_for_file ("app.exe --rate=100%% %L", "C:\\x.doc");
 	check_str ("%% and %L", line, "app.exe --rate=100% \"C:\\x.doc\"");
 	g_free (line);
+
+	line = nemo_associations_win32_command_for_file ("cmd.exe /c start \"\" \"%1\"", "C:\\x.doc");
+	check_str ("an empty argument of its own stays", line, "cmd.exe /c start \"\" \"C:\\x.doc\"");
+	g_free (line);
+
+	line = nemo_associations_win32_command_for_file ("app.exe \"%2\" \"\" %1", "C:\\x.doc");
+	check_str ("only the dropped %2 goes", line, "app.exe \"\" \"C:\\x.doc\"");
+	g_free (line);
 }
 
 static void
@@ -254,7 +262,6 @@ int
 main (int argc, char *argv[])
 {
 	char *scratch = test_scratch_config_home ("nemo-assoc-home-XXXXXX");
-
 
 	gtk_init_check (&argc, &argv);
 	nemo_global_preferences_init ();

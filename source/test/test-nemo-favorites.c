@@ -17,6 +17,7 @@
 #include <libnemo-private/nemo-favorite-vfs-file.h>
 #include <libnemo-private/nemo-favorite-vfs-file-enumerator.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
+#include <libnemo-private/nemo-share.h>
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -251,6 +252,46 @@ test_missing_target (NemoFavorites *favorites)
 	g_clear_error (&error);
 
 	g_object_unref (file);
+}
+
+/* A load asks a favorite's file for its name only when it is neither on this disk nor on a share. */
+static void
+test_name_lookups (NemoFavorites *favorites, const char *dir)
+{
+	g_autofree char *share = g_build_filename (dir, "share", NULL);
+	g_autofree char *on_share_path = g_build_filename (share, "shared.txt", NULL);
+	g_autofree char *on_share_uri = g_filename_to_uri (on_share_path, NULL, NULL);
+	g_autofree char *on_share = g_strconcat ("text/plain::", on_share_uri, NULL);
+	const char *const roots[] = { share, NULL };
+	const char *const entries[] = {
+		"text/plain::file:///tmp/local.txt",
+		on_share,
+		"text/plain::smb://server/share/remote.txt",
+		"text/plain::sftp://host/remote.txt",
+		NULL
+	};
+	const char *const other[] = { "nemotest://nowhere/other.txt", NULL };
+	const char *const bad_name[] = { "text/plain::file:///tmp/%FF.txt", NULL };
+	NemoFavoriteInfo *info;
+	guint before;
+
+	nemo_share_set_roots_for_test (roots);
+
+	before = _nemo_favorites_name_lookups_for_test ();
+	seed (entries);
+	check (nemo_favorites_get_n_favorites (favorites) == 4);
+	check (_nemo_favorites_name_lookups_for_test () == before);
+
+	/* Anything else is still asked. */
+	seed (other);
+	check (_nemo_favorites_name_lookups_for_test () == before + 1);
+
+	/* With no query to fix it up, a name that isn't UTF-8 is made so here. */
+	seed (bad_name);
+	info = nemo_favorites_find_by_uri (favorites, "file:///tmp/%FF.txt");
+	check (info != NULL && g_utf8_validate (info->display_name, -1, NULL));
+
+	nemo_share_set_roots_for_test (NULL);
 }
 
 /* teardown */
@@ -540,7 +581,10 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-favorites-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 
 	/* The stand-in-info path is only worth testing if a critical still counts
 	 * as a failure. */
@@ -565,6 +609,8 @@ main (int argc, char *argv[])
 		test_enumerate_children (favorites, tmp);
 	if (want ("missing-target", argc, argv))
 		test_missing_target (favorites);
+	if (want ("name-lookups", argc, argv))
+		test_name_lookups (favorites, tmp);
 	if (want ("borrowed-group", argc, argv))
 		test_borrowed_settings_group ();
 	if (want ("after-dispose", argc, argv))

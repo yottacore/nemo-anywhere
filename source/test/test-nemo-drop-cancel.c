@@ -112,35 +112,42 @@ static Drop
 run_drop (const char *path, const char *folder, GdkDragAction action,
 	  const char *title, int reply)
 {
-	Drop drop = { title, reply, FALSE, FALSE, FALSE, NULL };
+	/* On the heap, so a job that outlives the time limit and ends late writes into something that's still there */
+	Drop *drop = g_new0 (Drop, 1);
+	Drop result;
 	GList *uris;
 	char *uri, *target;
 	guint answer_id, limit_id;
 
-	drop.loop = g_main_loop_new (NULL, FALSE);
+	drop->title = title;
+	drop->answer = reply;
+	drop->loop = g_main_loop_new (NULL, FALSE);
 	uri = g_filename_to_uri (path, NULL, NULL);
 	target = folder != NULL ? g_filename_to_uri (folder, NULL, NULL) : NULL;
 	uris = g_list_prepend (NULL, uri);
 
-	answer_id = g_timeout_add (50, answer, &drop);
-	limit_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, &drop);
+	answer_id = g_timeout_add (50, answer, drop);
+	limit_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, drop);
 
-	nemo_file_operations_copy_move (uris, NULL, target, action, NULL, drop_done, &drop);
-	if (!drop.done) {
-		g_main_loop_run (drop.loop);
+	nemo_file_operations_copy_move (uris, NULL, target, action, NULL, drop_done, drop);
+	if (!drop->done) {
+		g_main_loop_run (drop->loop);
 	}
 
 	g_source_remove (answer_id);
-	if (drop.done) {
+	result = *drop;
+	result.loop = NULL;
+	if (drop->done) {
 		g_source_remove (limit_id);
+		g_main_loop_unref (drop->loop);
+		g_free (drop);
 	}
 
 	g_list_free (uris);
 	g_free (uri);
 	g_free (target);
-	g_main_loop_unref (drop.loop);
 
-	return drop;
+	return result;
 }
 
 static guint

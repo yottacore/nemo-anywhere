@@ -220,13 +220,8 @@ function fMain {
 	fCheckProject $projEvb
 
 	fEcho "Packing (this can take a few minutes)..."
-	## enigmavbconsole writes the output exe at the very end, but on some headless
-	## runners it then never returns, and a plain `& $evb` blocks forever after the
-	## pack already succeeded. So wait on the output rather than the process. Once
-	## the exe appears, give it a short grace to finish flushing, then kill a
-	## console that didn't exit on its own. A hard cap still stops a stuck pack.
-	## Quoted: Start-Process joins ArgumentList on spaces, so a project path under
-	## a spaced folder would come through as 2 arguments.
+	## enigmavbconsole writes the output exe at the very end, but on some headless runners it then never returns, and a plain `& $evb` blocks forever after the pack already succeeded. So wait on the output rather than the process, kill a console that didn't exit on its own once the exe stops growing, and keep a hard cap for a stuck pack.
+	## Quoted: Start-Process joins ArgumentList on spaces, so a project path under a spaced folder would come through as 2 arguments.
 	$proc     = Start-Process -FilePath $evb -ArgumentList @("`"$projEvb`"") -PassThru -NoNewWindow
 	$capSec   = 900
 	$waited   = 0
@@ -235,10 +230,7 @@ function fMain {
 	while (-not $proc.HasExited) {
 		Start-Sleep -Seconds 3; $waited += 3
 
-		## Kill on a size that has stopped moving rather than after a fixed grace.
-		## The exe appears as soon as EVB opens it, so a fixed wait can cut a large
-		## pack off mid-write.
-		## Not there yet is the normal case for the first few passes.
+		## Kill on a size that has stopped moving rather than after a fixed grace. The exe appears as soon as EVB opens it, so a fixed wait can cut a large pack off mid-write. Not there yet is the normal case for the first few passes.
 		$item = Get-Item -LiteralPath $outExe -ErrorAction SilentlyContinue
 		$size = if ($item) { $item.Length } else { -1 }
 		if ($size -ge 0 -and $size -eq $lastSize) { $stableFor += 3 } else { $stableFor = 0 }

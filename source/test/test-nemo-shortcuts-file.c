@@ -8,6 +8,13 @@
 
 #include <string.h>
 #include <gtk/gtk.h>
+#include <glib/gstdio.h>
+
+#ifndef G_OS_WIN32
+#include <signal.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 #include <libnemo-private/nemo-shortcuts.h>
 #include "test-scratch.h"
@@ -173,6 +180,48 @@ main (int argc, char **argv)
 	check (g_file_set_contents (file, "(gtk_accel_path \"" PATH_A "\" \"\")\n", -1, NULL));
 	check (wait_for (PATH_A, 0));
 	check (unsaved_changes == before);
+
+#ifndef G_OS_WIN32
+	/* A save that can't be written whole, as on a full disk, leaves the old file as it was. */
+	{
+		struct rlimit had, tight;
+		char *was = NULL, *now = NULL;
+
+		nemo_shortcuts_file_save ();
+		check (g_file_get_contents (file, &was, NULL, NULL));
+		gtk_accel_map_change_entry (PATH_B, GDK_KEY_F12, 0, TRUE);
+		check (getrlimit (RLIMIT_FSIZE, &had) == 0);
+		tight = had;
+		tight.rlim_cur = 32;
+		signal (SIGXFSZ, SIG_IGN);
+		check (setrlimit (RLIMIT_FSIZE, &tight) == 0);
+		nemo_shortcuts_file_save ();
+		check (setrlimit (RLIMIT_FSIZE, &had) == 0);
+		check (g_file_get_contents (file, &now, NULL, NULL));
+		check (g_strcmp0 (was, now) == 0);
+		g_free (was);
+		g_free (now);
+		settle ();
+	}
+
+	/* A shortcut file that is a link into a dotfiles folder stays one, and what it leads to is what changes. */
+	{
+		char *dotfiles = g_build_filename (dir, "dotfiles", NULL);
+		char *real = g_build_filename (dotfiles, "accels", NULL);
+
+		check (g_mkdir (dotfiles, 0700) == 0);
+		check (g_file_set_contents (real, "", -1, NULL));
+		check (g_unlink (file) == 0);
+		check (symlink (real, file) == 0);
+		nemo_shortcuts_file_watch (file);
+		gtk_accel_map_change_entry (PATH_C, GDK_KEY_F5, 0, TRUE);
+		nemo_shortcuts_file_save ();
+		check (g_file_test (file, G_FILE_TEST_IS_SYMLINK));
+		check (file_has (PATH_C, GDK_KEY_F5));
+		g_free (real);
+		g_free (dotfiles);
+	}
+#endif
 
 	g_free (file);
 	g_free (dir);

@@ -35,17 +35,12 @@ main (int argc, char **argv)
 	char *tmp;
 	NemoFile *file;
 	NemoRequestStatus status = NEMO_REQUEST_NOT_STARTED;
-	guint dirs, files, unreadable, hidden_dirs, hidden_files;
-	goffset size;
+	guint dirs = 0, files = 0, unreadable = 0, hidden_dirs = 0, hidden_files = 0;
+	goffset size = 0;
 	int spins;
 
-	gtk_init_check (&argc, &argv);
-
 	tmp = test_scratch_config_home ("nemo-deep-counts-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
+	gtk_init_check (&argc, &argv);
 
 	nemo_global_preferences_init ();
 

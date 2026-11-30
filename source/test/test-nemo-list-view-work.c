@@ -253,6 +253,8 @@ main (int argc, char *argv[])
 	   2,005 and 18,002. The bar is one per 20 cells. */
 	if (count_one_load (argv[1], argv[2], FALSE, &off)) {
 		print_counts ("shading off", &off);
+		/* none at all means a hook went dead, not that the work went */
+		check (off.plain > 0 && off.column_lists > 0 && off.style_reads > 0);
 		check (off.plain * 20 <= off.cells);
 		check (off.column_lists * 20 <= off.cells);
 		check (off.style_reads * 20 <= off.cells);
@@ -264,6 +266,7 @@ main (int argc, char *argv[])
 	   same 16,000 cells. The bar is one per 2 cells. */
 	if (count_one_load (argv[1], argv[2], TRUE, &on)) {
 		print_counts ("shading on", &on);
+		check (on.tinted > 0 && on.areas > 0);
 		check (on.areas * 2 <= on.cells);
 	} else {
 		failures++;

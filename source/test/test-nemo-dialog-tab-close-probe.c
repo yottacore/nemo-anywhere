@@ -232,7 +232,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		waited = 0;
 		break;
 	case 2:
-		if (waited < 15) {
+		/* a slow box can take past 15 ticks to show the new tab */
+		if (waited < 15 || (tabs () != (c->keep ? 1 : 2) && waited < 50)) {
 			break;
 		}
 		if (tabs () != (c->keep ? 1 : 2)) {
@@ -272,12 +273,16 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		break;
 	case 4:
+		/* Close only once the second tab is there, or it takes the dialog's own tab */
 		if (waited == 1) {
 			activate ("New Tab");
-		} else if (waited == 15) {
+		} else if (waited >= 15 && tabs () == 2) {
 			activate ("Close");
 			step = 5;
 			waited = 0;
+		} else if (waited > 50) {
+			report (FALSE, c->what, "the second tab never opened");
+			next_case ();
 		}
 		break;
 	case 5:
@@ -289,7 +294,10 @@ tick (G_GNUC_UNUSED gpointer data)
 			break;
 		}
 		if (c->keep) {
-			report (dialog != NULL, c->what, dialog != NULL ? "the dialog stays up" : "the dialog closed with another tab");
+			gboolean up = dialog != NULL && gtk_widget_get_visible (dialog);
+
+			/* the weak pointer clears only at finalize, so a hidden or destroyed one still held would pass */
+			report (up, c->what, up ? "the dialog stays up" : "the dialog closed with another tab");
 		} else {
 			report (dialog == NULL, c->what, dialog == NULL ? "the dialog closed with its tab" : "the dialog stays up after its tab closed");
 		}

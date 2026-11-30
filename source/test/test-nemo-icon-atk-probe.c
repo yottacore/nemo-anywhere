@@ -342,14 +342,14 @@ check_removal (void)
 	g_free (line);
 }
 
-/* Up to 10 seconds for the window and its icons. */
+/* Up to 30 seconds for the window and its icons, as a sanitizer start on a busy box can take most of 10. The removal keeps its own limit below. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
 	GList *toplevels, *l;
 	const char *title;
 
-	if (++waited > 100) {
+	if (++waited > 300 && !removal_started) {
 		report (FALSE, "the folder showed its icons in time");
 		fprintf (out, "done\n");
 		fflush (out);

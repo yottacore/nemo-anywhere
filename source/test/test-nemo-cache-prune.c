@@ -199,8 +199,9 @@ static void
 check_prune_now (void)
 {
 	NowState state = { 0 };
-	g_autofree char *later = g_strdup_printf ("UPDATE prune SET due = %" G_GINT64_FORMAT ", completed = 0",
-						  wall () + DAY);
+	/* read once - a second read could cross a second and pass with due never moved */
+	gint64 later_due = wall () + DAY;
+	g_autofree char *later = g_strdup_printf ("UPDATE prune SET due = %" G_GINT64_FORMAT ", completed = 0", later_due);
 	gint64 deadline;
 
 	check (query_int (later) == 1);
@@ -210,14 +211,18 @@ check_prune_now (void)
 	check (!nemo_cache_db_prune_now (now_done, &state));
 
 	deadline = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
-	while (!state.called && g_get_monotonic_time () < deadline)
-		g_main_context_iteration (NULL, TRUE);
+	/* not a blocking iteration, which with nothing to wake it never sees the deadline */
+	while (!state.called && g_get_monotonic_time () < deadline) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (2000);
+		}
+	}
 
 	check (state.called);
 	check (state.result == NEMO_CACHE_PRUNE_DONE);
 	check (!nemo_cache_db_prune_running ());
 	check (query_int ("SELECT completed FROM prune") > 0);
-	check (query_int ("SELECT due FROM prune") != wall () + DAY);
+	check (query_int ("SELECT due FROM prune") != later_due);
 }
 
 static void
@@ -679,8 +684,6 @@ check_waiting_writer (NemoCacheDb *db)
 	check (waiter.most_steps <= 2);
 }
 
-/* A damaged page deep in the file doesn't stop it opening, so the pass is what
- * finds it. It leaves a marker, and the next open starts over. */
 /* A size past gint64 in the settings file was cast to it as is, which is
  * undefined. On x86 it came out negative and became the 1 MiB floor. */
 static void
@@ -700,6 +703,7 @@ check_size_limit (void)
 	check (nemo_cache_db_prune_size_limit (INFINITY) == G_MAXINT64);
 }
 
+/* A damaged page deep in the file doesn't stop it opening, so the pass is what finds it. It leaves a marker, and the next open starts over. */
 static void
 check_damage (void)
 {
@@ -744,6 +748,27 @@ check_damage (void)
 	check (nemo_cache_db_prune (&rules, NULL, NULL, NULL) == NEMO_CACHE_PRUNE_DONE);
 }
 
+/* A store that can't be opened isn't tried again until the least gap is up,
+ * or the timer opens it and warns every minute. */
+static void
+check_cant_open (void)
+{
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *aside = g_strconcat (path, ".aside", NULL);
+	NemoCachePruneRules rules = rules_now ();
+	gint64 due = 0;
+
+	nemo_cache_db_close ();
+	check (g_rename (path, aside) == 0);
+	check (g_mkdir (path, 0700) == 0);
+
+	check (nemo_cache_db_prune (&rules, NULL, NULL, &due) == NEMO_CACHE_PRUNE_FAILED);
+	check (due == rules.now + rules.gap_min_secs);
+
+	check (g_rmdir (path) == 0);
+	check (g_rename (aside, path) == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -753,18 +778,14 @@ main (int argc, char *argv[])
 	(void) argv;
 
 	scratch = test_scratch_config_home ("nemo-cacheprune-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
-
 	/* The scheduler reads its rules from the settings. */
 	nemo_config_init ();
 
 	db = nemo_cache_db_get ();
+	/* a fresh scratch dir, so a store that won't open is the fault, not the box */
 	if (db == NULL) {
-		g_printerr ("could not open a file cache in %s\n", scratch);
-		return 77;
+		g_printerr ("FAIL: could not open a file cache in %s\n", scratch);
+		return 1;
 	}
 
 	check_due_and_gap ();
@@ -780,6 +801,7 @@ main (int argc, char *argv[])
 	check_batch_bytes (db);
 	check_waiting_writer (db);
 	check_damage ();
+	check_cant_open ();
 	check_size_limit ();
 
 	nemo_cache_db_close ();

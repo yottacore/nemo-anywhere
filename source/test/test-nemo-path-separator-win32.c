@@ -110,6 +110,9 @@ test_separator_is_fresh_for_later_handlers (void)
 	check (seen == '\\');
 
 	g_signal_handler_disconnect (nemo_windows_preferences, id);
+
+	/* back to the default, which the next check is about */
+	nemo_config_reset (nemo_windows_preferences, NEMO_PREFERENCES_PATH_SEPARATOR);
 }
 
 int

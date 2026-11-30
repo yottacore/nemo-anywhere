@@ -720,6 +720,9 @@ probe_start (void)
 	if (out == NULL) {
 		return;
 	}
+	/* a helper the program starts would load this again and empty the file */
+	g_unsetenv ("NEMO_HOLD_OUT");
+	g_unsetenv ("LD_PRELOAD");
 	step_start = g_get_monotonic_time ();
 	g_timeout_add (100, tick, NULL);
 }

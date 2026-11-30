@@ -250,7 +250,7 @@ if [[ "$(grep -c . <<< "${armEntries}")" != 1 || -z "${armEntries}" ]]; then
 	fFail "config.bash should have one arm64 cross target, has: ${armEntries:-none}"
 else
 	rest="${armEntries#*|}"; osarch="${rest%%|*}"; rest="${rest#*|}"; art="${rest%%|*}"; cmd="${rest#*|}"
-	realVer="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${root}/source/meson.build" | head -1)"
+	realVer="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${root}/source/meson.build" | head -1 || true)"
 	# shellcheck source=include/release-files.bash
 	source "${root}/cicd/utility/include/release-files.bash"
 	wantArt="cicd/artifacts/release/nemo-anywhere-${realVer}-linux-$(fReleaseArch aarch64).tar.gz"

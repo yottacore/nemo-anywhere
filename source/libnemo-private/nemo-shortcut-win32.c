@@ -27,17 +27,13 @@
 #include <shlwapi.h>
 #include <objidl.h>
 
-/* CoInitialize on this thread; returns TRUE if the caller must CoUninitialize. */
+/* CoInitialize on this thread; returns TRUE if the caller must CoUninitialize.
+ * RPC_E_CHANGED_MODE means the thread is in the other apartment already, where
+ * the shell link still works; it and any other failure take no balancing. */
 static gboolean
 com_init (void)
 {
-	HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
-	if (hr == RPC_E_CHANGED_MODE) {
-		/* thread already initialized in another mode - shell link still
-		 * works, just don't unbalance the ref count */
-		return FALSE;
-	}
-	return TRUE;
+	return SUCCEEDED (CoInitializeEx (NULL, COINIT_APARTMENTTHREADED));
 }
 
 static gunichar2 *

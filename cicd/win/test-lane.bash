@@ -83,8 +83,8 @@ cat > "${scratch}/bin/ssh" <<-EOF
 		'echo %ProgramData%') printf 'C:\\\\ProgramData\\r\\n' ;;
 		mkdir*)
 			for t in \${FAKE_TAKEN:-}; do [[ "\$cmd" != *"_\${t}" ]] || exit 1; done ;;
-		*' -Start '*) printf 'pid=4242\\r\\n' ;;
-		*' -Desktop '*) if [[ -n "\${FAKE_NOSESSION:-}" ]]; then printf 'nosession\\r\\n'; elif [[ -n "\${FAKE_LOCKED:-}" ]]; then printf 'locked\\r\\n'; else printf 'task=nemo-anywhere-x_001\\r\\n'; fi ;;
+		*' -Start '*) [[ -z "\${FAKE_START_FAIL:-}" ]] || exit 1; printf 'pid=4242\\r\\n' ;;
+		*' -Desktop '*) [[ -z "\${FAKE_DESKTOP_FAIL:-}" ]] || exit 1; if [[ -n "\${FAKE_NOSESSION:-}" ]]; then printf 'nosession\\r\\n'; elif [[ -n "\${FAKE_LOCKED:-}" ]]; then printf 'locked\\r\\n'; else printf 'task=nemo-anywhere-x_001\\r\\n'; fi ;;
 		'if exist '*'desktop.rc') [[ -z "\${FAKE_DRC:-}" ]] || printf 'rc=%s secs=3\\r\\n' "\${FAKE_DRC}" ;;
 		schtasks*) printf 'Status: Running\\r\\n' ;;
 		'if exist '*'run.rc') [[ -z "\${FAKE_RC:-}" ]] || printf 'rc=%s secs=7\\r\\n' "\${FAKE_RC}" ;;
@@ -315,6 +315,16 @@ if ((laneRc == 1)); then
 else
 	fFail "an empty NEMO_WIN_DESKTOP_LIST gave exit ${laneRc}, not 1: $(tail -3 "${scratch}/out.log")"
 fi
+
+## ssh failing as the gate or the desktop tests start: said so, and the folder still goes.
+for what in START DESKTOP; do
+	fLane "${scratch}/x_vm-state.bash" FAKE_RC=0 "FAKE_${what}_FAIL=1" -- b29w
+	if ((laneRc != 1)); then fFail "ssh failing at ${what}: exit ${laneRc}, not 1"
+	elif ! grep -q -E 'FAILED: the (gate|desktop tests) did not start on b29w' "${scratch}/out.log"; then fFail "ssh failing at ${what}: no reason given: $(tail -3 "${scratch}/out.log")"
+	elif ! grep -qE "^ssh b29w pwsh .*-Dir ${dirRe}001 -Remove\$" "${log}"; then fFail "ssh failing at ${what}: the work folder wasn't removed"
+	else fEcho "OK: ssh failing at ${what} is named, and the folder goes"
+	fi
+done
 
 fLane "${scratch}/x_vm-state.bash" FAKE_RC=1 NEMO_WIN_DESKTOP_ELSEWHERE=1 -- b29w
 ((laneRc == 1)) || fFail "a failing gate with NEMO_WIN_DESKTOP_ELSEWHERE=1 gave exit ${laneRc}, not 1"

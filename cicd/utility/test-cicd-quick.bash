@@ -20,6 +20,7 @@
 ##	  build, its step shows its log and fails when it does, and a run that
 ##	  stops early stops it. A copy of cicd.bash runs in a scratch git repo
 ##	  with every step a stand-in that leaves a marker file.
+##	- Ctrl+C with the log tee on still closes the step in the log and removes the run folder.
 ##	- Runs in the lint stage.
 ##	- Syntax: cicd/utility/test-cicd-quick.bash
 ##	- Test ID: de54r
@@ -76,7 +77,7 @@ cat > "${scratch}/cicd/config.bash" <<-EOF
 	FMT_CHECK_CMD=(bash -c '$(mark fmt-check)')
 	CICD_CONTAINERS=()
 	DEBUG_BUILD_CMD=(bash -c '$(mark build)')
-	TEST_CMD=(bash -c '[ -z "\${CHECK_ALONGSIDE:-}" ] || { for i in \$(seq 100); do [ -f out/windows-pid ] && break; sleep 0.1; done; [ -f out/windows-pid ] || exit 4; }; [ -z "\${CHECK_FAIL_TESTS:-}" ] || exit 3; $(mark tests)')
+	TEST_CMD=(bash -c '[ -z "\${CHECK_ALONGSIDE:-}" ] || { for i in \$(seq 100); do [ -f out/windows-pid ] && break; sleep 0.1; done; [ -f out/windows-pid ] || exit 4; }; [ -z "\${CHECK_FAIL_TESTS:-}" ] || exit 3; [ -z "\${CHECK_INT_TESTS:-}" ] || kill -INT 0; $(mark tests)')
 	LINT_PROBE=(true)
 	LINT_CMD=(bash -c '$(mark lint); echo "\${NEMO_LINT_HOST:-}" > out/lint-host')
 	FUZZ_PROBE=(true)
@@ -116,7 +117,7 @@ cat > "${scratch}/cicd/config.bash" <<-EOF
 	PRIVATE_DOGFOOD=()
 	SHOTS_ENABLE=0
 	DEMO_ENABLE=0
-	LINT_LOG_DIR=""
+	LINT_LOG_DIR="\${CHECK_LOG_DIR:-}"
 	DOGFOOD_PREFIX_SRC=""
 	DOGFOOD_FIXED_DESTS=("${scratch}/out")
 	DOGFOOD_ROTATING_DESTS=()
@@ -334,12 +335,22 @@ if [[ -z "${sidePid}" ]]; then fFail "[failing tests, slow side build]: the side
 elif kill -0 "${sidePid}" 2>/dev/null; then fFail "[failing tests, slow side build]: the side build is still running"; kill -TERM -- "-${sidePid}" 2>/dev/null || kill -TERM "${sidePid}" 2>/dev/null || true; fi
 [[ "${out}" == *"stopping Windows x86_64 (stand-in)"* ]] || fFail "[failing tests, slow side build]: no line saying it stopped the side build"
 [[ ! -f "${scratch}/out/windows" ]] || fFail "[failing tests, slow side build]: the side build ran to the end"
+## Ctrl+C with the log tee on reaches the whole group, tee included, and the
+## run still closes its step into the log and removes its run folder.
+if command -v setsid > /dev/null 2>&1; then
+	fSafeRm_IfThere "${scratch}/out"; mkdir -p "${scratch}/out"
+	rc=0
+	out="$(cd "${scratch}" && CHECK_INT_TESTS=1 CHECK_INLINE_CROSS=1 CHECK_LOG_DIR=out/logs CICD_CPU_CAPPED=1 SOURCE_DATE_EPOCH=1791244781 env -u CICD_MAX_JOBS setsid -w bash cicd/cicd.bash -y --quick 2>&1 </dev/null)" || rc=$?
+	[[ "${rc}" == 130 ]] || fFail "[Ctrl+C, log tee on]: exit ${rc}, not 130: $(tail -3 <<< "${out}")"
+	grep -q -E '; FAIL Tests \]$' "${scratch}"/out/logs/run_*.log 2> /dev/null || fFail "[Ctrl+C, log tee on]: the log has no FAIL line for Tests"
+	[[ -z "$(ls -A "${HOST_TEMP}/app" 2> /dev/null)" ]] || fFail "[Ctrl+C, log tee on]: left its run folder: $(ls -A "${HOST_TEMP}/app")"
+fi
 ## A hard step gets a quarter of the cpus, busy or not.
 # shellcheck source=include/jobs.bash
 source "${here}/include/jobs.bash"
 quarter="$(unset CICD_MAX_JOBS CICD_JOBS_PIN; fJobs hard; echo "${CICD_MAX_JOBS}")"
 fRun "${quickSteps}" --quick
-sanJobs="$(grep -A1 -F 'Starting Sanitizer suite' <<< "${lastOut}" | tail -1)"
+sanJobs="$(grep -A1 -F 'Starting Sanitizer suite' <<< "${lastOut}" | tail -1 || true)"
 [[ "${sanJobs}" == "jobs ${quarter} (hard step,"* ]] || fFail "[--quick]: the sanitizer suite didn't get ${quarter} jobs as a hard step"
 fRun "fmt-check tests lint" --gate
 grep -q -x -F -- "    - Format check (area not named)" <<< "$(cd "${scratch}" && CICD_CPU_CAPPED=1 bash cicd/cicd.bash --gate lint 2>&1 </dev/null)" \

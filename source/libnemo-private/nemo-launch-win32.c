@@ -454,8 +454,7 @@ nemo_launch_win32_split_command (const gchar  *command_line,
 		}
 	}
 
-	/* An unquoted path may have spaces, and the registry has plenty of those.
-	 * The longest prefix that exists on disk wins, the way the shell reads it. */
+	/* An unquoted path may have spaces, and the registry has plenty of those. The first .exe prefix that exists on disk wins, the way CreateProcess reads it. */
 	for (p = command_line; exe == NULL && (p = strchr (p, '.')) != NULL; p++) {
 		if (g_ascii_strncasecmp (p, ".exe", 4) == 0 && (p[4] == '\0' || p[4] == ' ')) {
 			gchar *candidate = g_strndup (command_line, p + 4 - command_line);

@@ -1897,6 +1897,9 @@ probe_start (void)
 	if (out == NULL) {
 		return;
 	}
+	/* a helper the program starts would load this again and empty the file */
+	g_unsetenv ("NEMO_SEL_OUT");
+	g_unsetenv ("LD_PRELOAD");
 	stamp = (guint32) (g_get_monotonic_time () / 1000);
 	g_timeout_add (100, tick, NULL);
 }

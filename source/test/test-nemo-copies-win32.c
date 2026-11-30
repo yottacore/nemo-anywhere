@@ -300,7 +300,13 @@ run_once (const char *option)
 {
 	Copy *copy = start_copy ("once.log", option, NULL);
 
-	if (copy == NULL || !wait_for_exit (copy, WAIT_SECONDS * 3)) {
+	if (copy == NULL) {
+		return -1;
+	}
+	/* a hung one would hold its folders, and Windows then can't remove the scratch tree */
+	if (!wait_for_exit (copy, WAIT_SECONDS * 3)) {
+		g_subprocess_force_exit (copy->process);
+		wait_for_exit (copy, WAIT_SECONDS);
 		return -1;
 	}
 	return copy->status;
@@ -448,7 +454,7 @@ main (int argc, char *argv[])
 	a = start_copy ("alpha.log", alpha, NULL);
 	b = start_copy ("beta.log", beta, NULL);
 	if (a == NULL || b == NULL) {
-		return 1;
+		goto end;
 	}
 
 	/* Both listed, and each shows its folder. */

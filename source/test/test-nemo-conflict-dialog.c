@@ -52,16 +52,17 @@ check_dialog (const char *src_path, const char *dest_path, const char *dest_dir_
 int
 main (int argc, char **argv)
 {
-	char *tmp, *root;
+	char *tmp = test_scratch_config_home ("nemo-conflict-dialog-XXXXXX");
+	char *root;
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
+		g_free (tmp);
 		return 77;
 	}
 
-	tmp = test_scratch_config_home ("nemo-conflict-dialog-XXXXXX");
 	root = test_scratch_dir ("nemo-conflict-files-XXXXXX", NULL);
-	if (tmp == NULL || root == NULL) {
+	if (root == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}

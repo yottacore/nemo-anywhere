@@ -36,11 +36,22 @@
 
 #define READ_BUFFER_SIZE (64 * 1024)
 
-/* One of dir_map's folders. dir is NULL for a skipped one. checked is the job's removals count when dir was last seen to be a real folder in its place. */
+/* One of dir_map's folders. dir is NULL for a skipped one. checked is the job's removals count when dir was last seen to be a real folder in its place. made is set when this job made it, so its entry's mode and date are its to set. */
+typedef struct {
+	GFile   *dir;
+	guint    checked;
+	gboolean made;
+} MadeDir;
+
+/* A folder entry's mode and date, set once everything is in, since a file written into it moves the date and a read-only mode would stop the writes. */
 typedef struct {
 	GFile *dir;
-	guint  checked;
-} MadeDir;
+	gint64 mtime;
+	guint  mode;
+} DirStamp;
+
+/* Wrong passwords asked about again before giving up. */
+#define PASSWORD_RETRIES 2
 
 /* What an entry puts on disk, which decides what Replace has to clear first. */
 typedef enum {
@@ -101,6 +112,9 @@ struct _ArcExtract {
 	char               *password;
 	gboolean            password_asked;
 	gboolean            password_declined;
+	gboolean            password_handed;	/* to this archive's reader */
+	guint               password_misses;
+	GPtrArray          *dir_stamps;		/* DirStamp *, this archive's */
 
 	guint64             total_bytes;	/* over every archive */
 	guint64             done_bytes;		/* archives finished so far */
@@ -182,8 +196,7 @@ job_fail (ExtractJob *job,
  * Asking the user, from the job thread
  */
 
-/* Whether a message is about a password. Nothing reports that in an exit code -
-   libarchive and both commands only ever say so in words. */
+/* Whether a message is about a password. Nothing reports that in an exit code - libarchive and both commands only ever say so in words. */
 static gboolean
 looks_like_password_trouble (const char *text)
 {
@@ -201,8 +214,7 @@ looks_like_password_trouble (const char *text)
 	return found;
 }
 
-/* Asked once per job: an archive set usually shares one password, and asking
-   again for every entry of a big one would be unusable. */
+/* Asked once per job, and again only for a wrong one: an archive set usually shares one password, and asking again for every entry of a big one would be unusable. */
 static void
 ask_password (ExtractJob *job)
 {
@@ -383,11 +395,13 @@ static GFile *dir_for_rel (ExtractJob *job, const char *rel_dir);
 static GFile *
 make_child_dir (ExtractJob *job,
 		GFile      *parent,
-		const char *name)
+		const char *name,
+		gboolean   *made)
 {
 	GFile *target;
 	GError *error = NULL;
 
+	*made = FALSE;
 	target = resolve_target (job, parent, name, ENTRY_DIR, 0, 0);
 	if (target == NULL) {
 		return NULL;
@@ -401,6 +415,7 @@ make_child_dir (ExtractJob *job,
 		}
 		g_clear_error (&error);
 	} else {
+		*made = TRUE;
 		note_created (job, target);
 	}
 
@@ -441,6 +456,7 @@ dir_for_rel (ExtractJob *job,
 	char *slash;
 	GFile *parent_dir;
 	GFile *dir;
+	gboolean made_here = FALSE;
 
 	if (rel_dir == NULL || rel_dir[0] == '\0') {
 		return job->current_base;
@@ -470,18 +486,18 @@ dir_for_rel (ExtractJob *job,
 		return made->dir;
 	}
 
-	dir = parent_dir != NULL ? make_child_dir (job, parent_dir, name) : NULL;
+	dir = parent_dir != NULL ? make_child_dir (job, parent_dir, name, &made_here) : NULL;
 
 	made = g_new0 (MadeDir, 1);
 	made->dir = dir;
 	made->checked = job->removals;
+	made->made = made_here;
 	g_hash_table_insert (job->dir_map, g_strdup (rel_dir), made);
 
 	return dir;
 }
 
-/* Splits an entry path into the folder it's in and its own name, resolving
-   the folder. Returns NULL when anything along the way was skipped. */
+/* Splits an entry path into the folder it's in and its own name, resolving the folder. Returns NULL when anything along the way was skipped. */
 static GFile *
 target_for_entry (ExtractJob  *job,
 		  const char  *rel_path,
@@ -515,8 +531,7 @@ target_for_entry (ExtractJob  *job,
 	return target;
 }
 
-/* Only a renamed file is kept, so a big archive costs nothing here. A renamed
-   folder is dir_map's. */
+/* Only a renamed file is kept, so a big archive costs nothing here. A renamed folder is dir_map's. */
 static void
 note_placed (ExtractJob *job,
 	     const char *rel_path,
@@ -578,6 +593,49 @@ apply_entry_metadata (ExtractJob *job,
 #else
 	(void) mode;
 #endif
+}
+
+static void
+dir_stamp_free (gpointer data)
+{
+	DirStamp *stamp = data;
+
+	g_object_unref (stamp->dir);
+	g_free (stamp);
+}
+
+/* Only a folder this job made: one that was there already keeps its own mode and date (2026112815520075). */
+static void
+note_dir_stamp (ExtractJob *job,
+		const char *rel,
+		gint64      mtime,
+		guint       mode)
+{
+	MadeDir *made = g_hash_table_lookup (job->dir_map, rel);
+	DirStamp *stamp;
+
+	if (made == NULL || made->dir == NULL || !made->made || (mtime <= 0 && mode == 0)) {
+		return;
+	}
+	stamp = g_new0 (DirStamp, 1);
+	stamp->dir = g_object_ref (made->dir);
+	stamp->mtime = mtime;
+	stamp->mode = mode;
+	g_ptr_array_add (job->dir_stamps, stamp);
+}
+
+/* Last noted first, so a folder is set after the ones inside it. */
+static void
+apply_dir_stamps (ExtractJob *job)
+{
+	guint i;
+
+	for (i = job->dir_stamps->len; i > 0; i--) {
+		DirStamp *stamp = g_ptr_array_index (job->dir_stamps, i - 1);
+
+		apply_entry_metadata (job, stamp->dir, stamp->mtime, stamp->mode);
+	}
+	g_ptr_array_set_size (job->dir_stamps, 0);
 }
 
 /*
@@ -651,9 +709,18 @@ passphrase_cb (struct archive *a,
 
 	(void) a;
 
+	/* libarchive asks again only once every password it holds has failed, so a second call for the one handed over means it was wrong. Handing the same one back has it try 10,000 times (2026112815520077). */
+	if (job->password_handed) {
+		g_clear_pointer (&job->password, g_free);
+		job->password_handed = FALSE;
+		if (job->password_misses++ < PASSWORD_RETRIES && !job->password_declined) {
+			job->password_asked = FALSE;
+		}
+	}
 	if (job->password == NULL && !job->password_declined) {
 		ask_password (job);
 	}
+	job->password_handed = job->password != NULL;
 
 	return job->password;
 }
@@ -760,7 +827,8 @@ copy_into_place (ExtractJob *job,
 	g_output_stream_close (G_OUTPUT_STREAM (out), NULL, NULL);
 	g_object_unref (out);
 
-	ok = g_file_copy (source, written != NULL ? written : target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_ALL_METADATA, job->cancellable, NULL, NULL, NULL);
+	/* A link stays a link, as tar makes it, and never reads what it points at (2026112815520074). */
+	ok = g_file_copy (source, written != NULL ? written : target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, job->cancellable, NULL, NULL, NULL);
 	ok = finish_output (job, written, target, ok, NULL);
 
 	g_clear_object (&written);
@@ -869,8 +937,7 @@ stopped_at_long_link (ExtractJob           *job,
 	return EXTRACT_UNSUPPORTED;
 }
 
-/* Says where the reader stopped and what had been unpacked by then, so a
-   part of the archive doesn't pass for all of it. */
+/* Says where the reader stopped and what had been unpacked by then, so a part of the archive doesn't pass for all of it. Returns: (transfer full) */
 static char *
 long_link_text (ExtractJob *job,
 		gboolean    installed)
@@ -916,6 +983,8 @@ extract_with_libarchive (ExtractJob *job,
 	src.stream = G_INPUT_STREAM (in);
 	src.cancellable = job->cancellable;
 	src.error = NULL;
+	job->password_handed = FALSE;
+	job->password_misses = 0;
 
 	a = archive_read_new ();
 	archive_read_support_filter_all (a);
@@ -1009,6 +1078,9 @@ extract_with_libarchive (ExtractJob *job,
 
 		if (filetype == AE_IFDIR) {
 			target = target_for_entry (job, rel, ENTRY_DIR, 0, mtime);
+			if (target != NULL) {
+				note_dir_stamp (job, rel, mtime, archive_entry_perm (entry));
+			}
 			g_clear_object (&target);
 			g_free (rel);
 			continue;
@@ -1097,6 +1169,13 @@ extract_with_libarchive (ExtractJob *job,
 		result = EXTRACT_FAILED;
 	}
 
+	/* A command that takes over places the folders again, with its own. */
+	if (result == EXTRACT_UNSUPPORTED) {
+		g_ptr_array_set_size (job->dir_stamps, 0);
+	} else {
+		apply_dir_stamps (job);
+	}
+
 	g_clear_error (&src.error);
 	archive_read_free (a);
 	g_object_unref (in);
@@ -1116,8 +1195,7 @@ handled_before_stop (ExtractJob *job,
 	return job->long_link != NULL && g_hash_table_contains (job->handled, rel);
 }
 
-/* Moves everything a command left in the staging folder into place, asking the
-   same questions the entry-by-entry path asks. */
+/* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. */
 static void
 place_staged_tree (ExtractJob *job,
 		   GFile      *staging_dir,
@@ -1129,7 +1207,8 @@ place_staged_tree (ExtractJob *job,
 				      G_FILE_ATTRIBUTE_STANDARD_NAME ","
 				      G_FILE_ATTRIBUTE_STANDARD_TYPE ","
 				      G_FILE_ATTRIBUTE_STANDARD_SIZE ","
-				      G_FILE_ATTRIBUTE_TIME_MODIFIED,
+				      G_FILE_ATTRIBUTE_TIME_MODIFIED ","
+				      G_FILE_ATTRIBUTE_UNIX_MODE,
 				      G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 				      job->cancellable, NULL);
 	if (children == NULL) {
@@ -1172,7 +1251,10 @@ place_staged_tree (ExtractJob *job,
 		arc_details (&job->host, rel);
 
 		if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
+			/* Noted ahead of what's in it, so it's set after them. The info is from before the moves out of it. */
 			if (dir_for_rel (job, rel) != NULL) {
+				note_dir_stamp (job, rel, (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED),
+						g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE) & 07777);
 				place_staged_tree (job, child, rel);
 			}
 		} else if (!handled_before_stop (job, rel)) {
@@ -1398,7 +1480,9 @@ extract_with_command (ExtractJob         *job,
 	if (result == EXTRACT_OK && !job_aborted (job)) {
 		arc_status (&job->host, _("Moving the unpacked files into place"));
 		place_staged_tree (job, staging, "");
+		apply_dir_stamps (job);
 	}
+	g_ptr_array_set_size (job->dir_stamps, 0);
 	arc_remove_tree (&job->host, staging, NULL);
 
 	g_strfreev (argv);
@@ -1584,6 +1668,7 @@ arc_extract_new (const ArcHost     *host,
 	job->dir_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, made_dir_free);
 	job->file_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
 	job->handled = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	job->dir_stamps = g_ptr_array_new_with_free_func (dir_stamp_free);
 
 	return job;
 }
@@ -1601,6 +1686,7 @@ arc_extract_free (ArcExtract *job)
 	g_clear_pointer (&job->dir_map, g_hash_table_destroy);
 	g_clear_pointer (&job->file_map, g_hash_table_destroy);
 	g_clear_pointer (&job->handled, g_hash_table_destroy);
+	g_clear_pointer (&job->dir_stamps, g_ptr_array_unref);
 	g_free (job->long_link);
 	g_free (job->current_name);
 	g_free (job->password);

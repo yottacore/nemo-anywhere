@@ -18,6 +18,7 @@
 
 static NemoWin32DarkChanged watch_cb = NULL;
 static gpointer            watch_data = NULL;
+static gboolean            watch_dark;	/* last value handed to watch_cb, main thread only */
 
 gboolean
 nemo_win32_prefers_dark (void)
@@ -34,12 +35,15 @@ nemo_win32_prefers_dark (void)
 	return value == 0;
 }
 
-/* Marshalled onto the main loop by the watcher thread. */
+/* Marshalled onto the main loop by the watcher thread. The key also holds transparency and accent color, and a theme change writes several values at once, so only a move between light and dark goes on, once. */
 static gboolean
 notify_on_main (G_GNUC_UNUSED gpointer data)
 {
-	if (watch_cb != NULL) {
-		watch_cb (nemo_win32_prefers_dark (), watch_data);
+	gboolean dark = nemo_win32_prefers_dark ();
+
+	if (watch_cb != NULL && dark != watch_dark) {
+		watch_dark = dark;
+		watch_cb (dark, watch_data);
 	}
 	return G_SOURCE_REMOVE;
 }
@@ -74,6 +78,7 @@ nemo_win32_watch_dark (NemoWin32DarkChanged cb, gpointer user_data)
 
 	watch_cb = cb;
 	watch_data = user_data;
+	watch_dark = nemo_win32_prefers_dark ();
 
 	thread = g_thread_new ("win32-dark-watch", watch_thread, NULL);
 	g_thread_unref (thread);	/* fire and forget; runs for process life */

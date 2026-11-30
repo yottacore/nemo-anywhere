@@ -92,7 +92,9 @@ main (int argc, char *argv[])
 			nemo_file_unref (file);
 		}
 	} else {
-		g_printerr ("  could not write a png; skipping that case\n");
+		/* built in, per the above, so this is the box failing */
+		g_printerr ("FAIL: could not write a png\n");
+		failures++;
 	}
 	g_unlink (path);
 	g_free (path);
@@ -106,7 +108,8 @@ main (int argc, char *argv[])
 			nemo_file_unref (file);
 		}
 	} else {
-		g_printerr ("  could not write a jpeg; skipping that case\n");
+		g_printerr ("FAIL: could not write a jpeg\n");
+		failures++;
 	}
 	g_unlink (path);
 	g_free (path);

@@ -314,15 +314,9 @@ test_wants_icon_view (const char *base)
 int
 main (int argc, char **argv)
 {
-	char *tmp;
+	char *tmp = test_scratch_config_home ("nemo-image-folder-XXXXXX");
 
 	gtk_init_check (&argc, &argv);
-
-	tmp = test_scratch_config_home ("nemo-image-folder-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
 
 	nemo_global_preferences_init ();
 

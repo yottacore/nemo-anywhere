@@ -30,13 +30,18 @@ check_forms (const char *path, char separator, const char *home, const char *con
 }
 
 /* Every form keeps the root and the last name, and each is shorter than the one
-   before it. */
+   before it. Every path here is long enough to have a short form. */
 static void
 check_invariants (const char *path, char separator, const char *home,
 		  const char *root, const char *name)
 {
 	gchar **got = nemo_path_forms (path, separator, home);
 	guint i;
+
+	if (g_strv_length (got) < 2) {
+		g_printerr ("FAIL: %s got no shorter form\n", path);
+		failures++;
+	}
 
 	for (i = 0; got[i] != NULL; i++) {
 		if (!g_str_has_prefix (got[i], root) || !g_str_has_suffix (got[i], name)) {

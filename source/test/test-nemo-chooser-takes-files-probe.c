@@ -214,7 +214,8 @@ tick (G_GNUC_UNUSED gpointer data)
 	if (step == 0) {
 		GList *toplevels, *l;
 
-		if (waited > 100) {
+		/* 30 s, as a sanitizer build on a busy box can take most of 10 to map */
+		if (waited > 300) {
 			report (FALSE, "start", "timed out waiting for the window");
 			finish ();
 			return G_SOURCE_REMOVE;

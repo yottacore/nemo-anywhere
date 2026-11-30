@@ -38,7 +38,6 @@ typedef struct
 struct _NemoFavoriteVfsFile
 {
     GObject parent_instance;
-    NemoFavoriteVfsFilePrivate *priv;
 };
 
 static void  nemo_favorite_vfs_file_gfile_iface_init (GFileIface *iface);

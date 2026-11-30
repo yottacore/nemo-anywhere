@@ -64,7 +64,9 @@ wait_for_ops (NemoBookmarkList *bookmarks)
 			failures++;
 			return;
 		}
-		g_main_context_iteration (NULL, TRUE);
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (2000);
+		}
 	}
 }
 
