@@ -2743,8 +2743,13 @@ nemo_config_set_double (NemoConfigGroup *group, const char *key, gdouble value)
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
 	existed = key_existed_locked (path);
-	note_refused (k, shcl_set_float (config_doc, path, strlen (path), value));
-	apply_comment_if_new (k, path, existed);
+	/* By value, since "2" and 2.0 are one default however they're spelled. */
+	if (value == (k->def != NULL ? g_ascii_strtod (k->def, NULL) : 0.0)) {
+		shcl_remove (config_doc, path, strlen (path));
+	} else {
+		note_refused (k, shcl_set_float (config_doc, path, strlen (path), value));
+		apply_comment_if_new (k, path, existed);
+	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
 	g_free (path);
