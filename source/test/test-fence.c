@@ -273,7 +273,8 @@ dir_of_fd (int dirfd, char out[PATH_MAX])
    resolved, plus its last name as it stands, since a delete takes the link and
    not what it points at. 1 when found. 0 when the folder isn't there to
    resolve, so the real call fails on its own. -1 when the folder of an open
-   descriptor can't be named, which is refused. */
+   descriptor can't be named, or the joined path is too long to check, which
+   are refused - the kernel limits only the path given, not cwd plus it. */
 static int
 resolve (int dirfd, const char *path, char out[PATH_MAX])
 {
@@ -291,7 +292,7 @@ resolve (int dirfd, const char *path, char out[PATH_MAX])
 		n = snprintf (full, sizeof full, "%s/%s", dir, path);
 	}
 	if (n < 0 || (size_t) n >= sizeof full) {
-		return 0;
+		return -1;
 	}
 
 	len = strlen (full);
@@ -316,7 +317,7 @@ resolve (int dirfd, const char *path, char out[PATH_MAX])
 		}
 	}
 	n = snprintf (out, PATH_MAX, "%s/%s", strcmp (dir, "/") == 0 ? "" : dir, name);
-	return n >= 0 && n < PATH_MAX;
+	return n >= 0 && n < PATH_MAX ? 1 : -1;
 }
 
 static int

@@ -19,6 +19,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <limits.h>
 #include <unistd.h>
 #endif
 
@@ -289,7 +290,8 @@ try_it (gboolean want_refused, const char *what, const char *a, const char *b)
 	}
 	exited_ok = g_spawn_check_wait_status (status, NULL);
 	refused = err != NULL && strstr (err, "fence: refused") != NULL;
-	if (want_refused == (!exited_ok && refused)) {
+	/* let through means a clean exit too, not a crash or a child's own error code */
+	if (want_refused ? (!exited_ok && refused) : (exited_ok && !refused)) {
 		return TRUE;
 	}
 	g_printerr ("%s %s %s: wanted %s, got %s\n%s", what, a, b != NULL ? b : "",
@@ -382,6 +384,48 @@ check_links (void)
 	check (try_it (FALSE, "unlink", link, NULL));
 	check (!g_file_test (link, G_FILE_TEST_EXISTS) && !g_file_test (link, G_FILE_TEST_IS_SYMLINK));
 	check (g_file_test (target, G_FILE_TEST_IS_REGULAR));
+}
+
+/* A relative delete under a deep cwd: each path given is short enough, but cwd plus it is past PATH_MAX, so the fence can't say where it lands and has to refuse. */
+static void
+check_overlong (void)
+{
+	g_autofree char *cwd = g_get_current_dir ();
+	g_autofree char *name = g_strnfill (100, 'f');
+	g_autofree char *top = NULL;
+	g_autofree char *shorter = g_build_filename (outside, "s", NULL);
+	char *deep = g_strdup (outside);
+	size_t want = PATH_MAX - 60;
+	int fd;
+
+	while (strlen (deep) + 1 < want) {
+		g_autofree char *part = g_strnfill (MIN (want - strlen (deep) - 1, 100), 'd');
+		char *next = g_build_filename (deep, part, NULL);
+
+		check (g_mkdir (next, 0700) == 0);
+		if (top == NULL) {
+			top = g_strdup (next);
+		}
+		g_free (deep);
+		deep = next;
+	}
+
+	/* open, since g_file_set_contents renames into place, which the fence now refuses here too */
+	check (g_chdir (deep) == 0);
+	fd = open (name, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	check (fd >= 0);
+	if (fd >= 0) {
+		close (fd);
+	}
+	check (g_chdir (cwd) == 0);
+
+	check (try_it (TRUE, "relative", deep, name));
+	check (g_chdir (deep) == 0 && g_file_test (name, G_FILE_TEST_IS_REGULAR));
+	check (g_chdir (cwd) == 0);
+
+	/* short enough again for the exit cleanup */
+	check (g_rename (top, shorter) == 0);
+	g_free (deep);
 }
 #endif
 
@@ -537,6 +581,7 @@ main (int argc, char **argv)
 	check_refusals ();
 #ifndef G_OS_WIN32
 	check_links ();
+	check_overlong ();
 #endif
 	check_let_through ();
 	check_not_there ();
