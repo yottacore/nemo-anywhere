@@ -196,8 +196,7 @@ job_fail (ExtractJob *job,
  * Asking the user, from the job thread
  */
 
-/* Whether a message is about a password. Nothing reports that in an exit code -
-   libarchive and both commands only ever say so in words. */
+/* Whether a message is about a password. Nothing reports that in an exit code - libarchive and both commands only ever say so in words. */
 static gboolean
 looks_like_password_trouble (const char *text)
 {
@@ -215,8 +214,7 @@ looks_like_password_trouble (const char *text)
 	return found;
 }
 
-/* Asked once per job: an archive set usually shares one password, and asking
-   again for every entry of a big one would be unusable. */
+/* Asked once per job, and again only for a wrong one: an archive set usually shares one password, and asking again for every entry of a big one would be unusable. */
 static void
 ask_password (ExtractJob *job)
 {
@@ -499,8 +497,7 @@ dir_for_rel (ExtractJob *job,
 	return dir;
 }
 
-/* Splits an entry path into the folder it's in and its own name, resolving
-   the folder. Returns NULL when anything along the way was skipped. */
+/* Splits an entry path into the folder it's in and its own name, resolving the folder. Returns NULL when anything along the way was skipped. */
 static GFile *
 target_for_entry (ExtractJob  *job,
 		  const char  *rel_path,
@@ -534,8 +531,7 @@ target_for_entry (ExtractJob  *job,
 	return target;
 }
 
-/* Only a renamed file is kept, so a big archive costs nothing here. A renamed
-   folder is dir_map's. */
+/* Only a renamed file is kept, so a big archive costs nothing here. A renamed folder is dir_map's. */
 static void
 note_placed (ExtractJob *job,
 	     const char *rel_path,
@@ -941,8 +937,7 @@ stopped_at_long_link (ExtractJob           *job,
 	return EXTRACT_UNSUPPORTED;
 }
 
-/* Says where the reader stopped and what had been unpacked by then, so a
-   part of the archive doesn't pass for all of it. */
+/* Says where the reader stopped and what had been unpacked by then, so a part of the archive doesn't pass for all of it. Returns: (transfer full) */
 static char *
 long_link_text (ExtractJob *job,
 		gboolean    installed)
@@ -1200,8 +1195,7 @@ handled_before_stop (ExtractJob *job,
 	return job->long_link != NULL && g_hash_table_contains (job->handled, rel);
 }
 
-/* Moves everything a command left in the staging folder into place, asking the
-   same questions the entry-by-entry path asks. */
+/* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. */
 static void
 place_staged_tree (ExtractJob *job,
 		   GFile      *staging_dir,

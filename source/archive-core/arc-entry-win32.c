@@ -49,7 +49,7 @@ typedef struct {
 #define SYMLINK_NAMES_AT     (sizeof (ReparseHead) + sizeof (ULONG))
 #define MOUNT_POINT_NAMES_AT (sizeof (ReparseHead))
 
-/* \\?\ gets a path past MAX_PATH, and wants backslashes. */
+/* \\?\ gets a path past MAX_PATH, and wants backslashes. Returns: (transfer full), NULL for text that isn't UTF-8 */
 static wchar_t *
 long_form (const char *path)
 {
@@ -79,7 +79,7 @@ long_form (const char *path)
 	return wide;
 }
 
-/* \??\C:\x is C:\x and \??\UNC\server\x is \\server\x. */
+/* \??\C:\x is C:\x and \??\UNC\server\x is \\server\x. Takes target, returns it or its replacement. */
 static char *
 plain_form (char *target)
 {

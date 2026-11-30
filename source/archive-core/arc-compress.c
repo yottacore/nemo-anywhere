@@ -1362,7 +1362,7 @@ verify_unit (ArcCompress *job)
 	}
 }
 
-/* The links a job couldn't keep, named for the warning. NULL if none. */
+/* The links a job couldn't keep, named for the warning. NULL if none. Returns: (transfer full) */
 static char *
 passed_over_note (GList *names)
 {

@@ -51,7 +51,7 @@
 #define STATE_KEY "nemo-settings-search"
 #define TARGET_KEY "nemo-settings-search-target"
 
-/* Lowercase, one gunichar per character of text, so offsets stay the same. */
+/* Lowercase, one gunichar per character of text, so offsets stay the same. Returns: (transfer full) */
 static gunichar *
 fold (const char *text, glong *len, gboolean drop_spaces)
 {
