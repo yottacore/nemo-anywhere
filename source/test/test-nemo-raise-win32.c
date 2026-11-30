@@ -302,10 +302,21 @@ main (int argc, char *argv[])
 	   the process that gave it. Handing it to one process ends it. */
 	AllowSetForegroundWindow (GetCurrentProcessId ());
 
-	if (ask (&other, "r") != 0 || ask (&wanted, "r") != 0 || GetForegroundWindow () != own) {
-		printf ("SKIP: a copy took the foreground with no right handed to it\n");
-		finish (&wanted, &other, own);
-		return TEST_SKIPPED;
+	{
+		int other_took = ask (&other, "r");
+		int wanted_took = ask (&wanted, "r");
+
+		/* a copy that never answered is broken, not a desktop that won't play */
+		if (other_took < 0 || wanted_took < 0) {
+			g_printerr ("FAIL: a copy didn't reply\n");
+			finish (&wanted, &other, own);
+			return EXIT_FAILURE;
+		}
+		if (other_took != 0 || wanted_took != 0 || GetForegroundWindow () != own) {
+			printf ("SKIP: a copy took the foreground with no right handed to it\n");
+			finish (&wanted, &other, own);
+			return TEST_SKIPPED;
+		}
 	}
 
 	/* No window, no right for anybody. */

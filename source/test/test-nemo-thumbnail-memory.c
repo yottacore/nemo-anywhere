@@ -197,6 +197,9 @@ test_left_folder_kept (void)
 
 	spin (400);
 	check (weak == NULL);
+	if (weak != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (weak), (gpointer *) &weak);
+	}
 	check (nemo_thumbnail_memory_bytes () == 0);
 
 	/* Back before the time is up: the picture is still there, and stays. */
@@ -225,6 +228,9 @@ test_left_folder_kept (void)
 
 	nemo_thumbnail_memory_flush_hidden ();
 	check (weak == NULL);
+	if (weak != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (weak), (gpointer *) &weak);
+	}
 	check (nemo_thumbnail_memory_bytes () == 0);
 
 	nemo_directory_unref (folder);
@@ -237,13 +243,14 @@ main (int argc, char **argv)
 	g_autofree char *a = NULL;
 	g_autofree char *b = NULL;
 
-	gtk_init_check (&argc, &argv);
-
+	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-memory-XXXXXX");
 	if (tmp == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}
+
+	gtk_init_check (&argc, &argv);
 
 	nemo_global_preferences_init ();
 	nemo_thumbnail_memory_set_times (60 * 1000, 0);

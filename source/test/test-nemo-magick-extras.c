@@ -130,8 +130,9 @@ blue (GdkPixbuf *pixbuf)
 	return TRUE;
 }
 
-/* The way the render thread asks, under the type the system gives the file. */
-static void
+/* The way the render thread asks, under the type the system gives the file.
+   How many pictures ImageMagick could make to try. */
+static guint
 test_factory (const char *dir, const char *program)
 {
 	static const struct {
@@ -145,7 +146,7 @@ test_factory (const char *dir, const char *program)
 		{ "plain.ppm", "PPM", "image/x-portable-pixmap" },
 	};
 	NemoDesktopThumbnailFactory *factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
-	guint i;
+	guint i, tried = 0;
 
 	for (i = 0; i < G_N_ELEMENTS (pictures); i++) {
 		g_autofree char *path = g_build_filename (dir, pictures[i].name, NULL);
@@ -156,6 +157,7 @@ test_factory (const char *dir, const char *program)
 			g_print ("nemo-magick-extras: ImageMagick cannot write %s, skipped\n", pictures[i].coder);
 			continue;
 		}
+		tried++;
 		check (nemo_desktop_thumbnail_factory_can_make (factory, uri, pictures[i].mime));
 		pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, pictures[i].mime, 128, NULL);
 		if (!blue (pixbuf)) {
@@ -165,6 +167,8 @@ test_factory (const char *dir, const char *program)
 	}
 
 	g_object_unref (factory);
+
+	return tried;
 }
 
 int
@@ -193,7 +197,10 @@ main (void)
 		g_print ("nemo-magick-extras: no ImageMagick, skipping the rest\n");
 		return failures == 0 ? 77 : 1;
 	}
-	test_factory (home, program);
+	if (test_factory (home, program) == 0 && failures == 0) {
+		g_print ("SKIP: ImageMagick here writes none of the pictures\n");
+		return 77;
+	}
 
 	if (failures == 0)
 		g_print ("nemo-magick-extras: all checks passed\n");

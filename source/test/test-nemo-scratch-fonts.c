@@ -146,7 +146,10 @@ main (int argc, char *argv[])
 
 	if (!any_dir) {
 		g_print ("SKIP: no font folder here\n");
-		return 77;
+		g_free (tmp);
+		g_free (conf_path);
+		g_free (base);
+		return failures > 0 ? EXIT_FAILURE : 77;
 	}
 
 	envp = g_get_environ ();
@@ -158,7 +161,10 @@ main (int argc, char *argv[])
 	if (got == 77) {
 		g_print ("SKIP: pango here does not use fontconfig, or found no fonts\n");
 		g_strfreev (envp);
-		return 77;
+		g_free (tmp);
+		g_free (conf_path);
+		g_free (base);
+		return failures > 0 ? EXIT_FAILURE : 77;
 	}
 	check (got == EXIT_SUCCESS);
 	check (is_empty_dir (tmp));

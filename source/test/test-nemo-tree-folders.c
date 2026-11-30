@@ -189,7 +189,7 @@ wait_for (Condition condition)
 	return FALSE;
 }
 
-static gboolean root_listed (void) { return has_child ("") && iter_for ("empty", &(GtkTreeIter){0}) && iter_for ("parent", &(GtkTreeIter){0}); }
+static gboolean root_listed (void) { return has_child ("") && iter_for ("empty", &(GtkTreeIter){0}) && iter_for ("files-only", &(GtkTreeIter){0}) && iter_for ("parent", &(GtkTreeIter){0}); }
 static gboolean empty_settled (void) { return !has_child ("empty") && !has_child ("files-only"); }
 static gboolean hidden_only_settled (void) { return !has_child ("hidden-only"); }
 static gboolean parent_loaded (void) { return n_children ("parent") == 1 && iter_for ("parent/child", &(GtkTreeIter){0}); }

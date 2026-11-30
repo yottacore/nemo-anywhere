@@ -163,13 +163,14 @@ main (int argc, char **argv)
 	gboolean unreadable = FALSE;
 	int client, i;
 
-	gtk_init_check (&argc, &argv);
-
+	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-count-wait-XXXXXX");
 	if (tmp == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}
+
+	gtk_init_check (&argc, &argv);
 
 	nemo_global_preferences_init ();
 

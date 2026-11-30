@@ -382,7 +382,7 @@ int
 main (int argc, char *argv[])
 {
 	char *dir, *to_notepad, *to_folder, *folder;
-	GdkPixbuf *small, *large, *jumbo, *again, *folder_icon, *missing;
+	GdkPixbuf *small, *large, *jumbo, *again, *folder_icon, *program_icon, *missing;
 	const int sizes[] = { 16, 32, 48, 256 };
 	gsize i;
 
@@ -435,8 +435,10 @@ main (int argc, char *argv[])
 	check (jumbo != NULL && gdk_pixbuf_get_width (jumbo) == 128 && has_visible_pixels (jumbo),
 	       "128 is scaled down from the jumbo list and still has a picture in it");
 
+	/* Same size on both sides, or the widths alone tell them apart. */
 	folder_icon = nemo_shell_icon_win32_for_path (to_folder, 32, 1);
-	check (folder_icon != NULL && large != NULL && !same_picture (folder_icon, large),
+	program_icon = nemo_shell_icon_win32_for_path (to_notepad, 32, 1);
+	check (folder_icon != NULL && program_icon != NULL && !same_picture (folder_icon, program_icon),
 	       "a shortcut to a folder gets a different picture from one to a program");
 
 	/* For a path that isn't there the shell may return nothing, or the
@@ -456,6 +458,7 @@ main (int argc, char *argv[])
 	g_clear_object (&large);
 	g_clear_object (&jumbo);
 	g_clear_object (&folder_icon);
+	g_clear_object (&program_icon);
 	g_clear_object (&missing);
 
 	g_remove (to_notepad);
