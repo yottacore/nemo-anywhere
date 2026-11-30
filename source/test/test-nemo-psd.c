@@ -218,6 +218,10 @@ pixel_is (GdkPixbuf *pixbuf, int x, int y, int r, int g, int b, int a)
 	if (pixbuf == NULL) {
 		return FALSE;
 	}
+	if (x >= gdk_pixbuf_get_width (pixbuf) || y >= gdk_pixbuf_get_height (pixbuf)) {
+		g_printerr ("  pixel %d,%d is outside %dx%d\n", x, y, gdk_pixbuf_get_width (pixbuf), gdk_pixbuf_get_height (pixbuf));
+		return FALSE;
+	}
 
 	n = gdk_pixbuf_get_n_channels (pixbuf);
 	p = gdk_pixbuf_read_pixels (pixbuf) + y * gdk_pixbuf_get_rowstride (pixbuf) + x * n;
@@ -434,10 +438,10 @@ test_short_rows (void)
 		bomb = read_bytes (empty_rows, 256);
 		secs = (g_get_monotonic_time () - start) / 1e6;
 		check (bomb == NULL);
-		if (secs >= 1.0) {
+		if (secs >= 1.0 * test_slowness ()) {
 			g_printerr ("  empty rows took %.2f s\n", secs);
 		}
-		check (secs < 1.0);
+		check (secs < 1.0 * test_slowness ());
 	}
 }
 

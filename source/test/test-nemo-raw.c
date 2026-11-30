@@ -824,6 +824,12 @@ main (void)
 {
 	g_autofree char *home = test_scratch_config_home ("nemo-raw-XXXXXX");
 
+	/* every preview here is a jpeg made on the spot */
+	if (!test_pixbuf_writes ("jpeg")) {
+		g_print ("SKIP: gdk-pixbuf can't write jpeg here\n");
+		return 77;
+	}
+
 	nemo_config_init ();
 
 	test_dng ();

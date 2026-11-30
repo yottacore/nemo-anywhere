@@ -123,7 +123,7 @@ test_literal (void)
 	/* The word start wins over an earlier hit inside a word. */
 	check (literal_marks ("Undo the do", "do", "Undo the [do]"));
 	/* A sharp s doesn't fold to "ss", and an O with umlaut folds to its lowercase. */
-	check (literal_marks ("Gr\xc3\xb6\xc3\x9f" "e der Symbole", "GR\xc3\x96SSE", "") == FALSE);
+	check (!nemo_settings_search_literal ("Gr\xc3\xb6\xc3\x9f" "e der Symbole", "GR\xc3\x96SSE", NULL, NULL));
 	check (literal_marks ("Gr\xc3\xb6\xc3\x9f" "e der Symbole", "GR\xc3\x96", "[Gr\xc3\xb6]\xc3\x9f" "e der Symbole"));
 	check (literal_marks ("Show hidden files", "  hidden ", "Show [hidden] files"));
 

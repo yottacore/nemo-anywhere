@@ -123,7 +123,7 @@ run (const char *exe, const char *probe, gboolean remember, gboolean sort_only)
 	GPid pid = 0;
 	gboolean done = FALSE;
 	guint f;
-	int i, results = 0;
+	int i, results = 0, failed_before = failures;
 
 	g_mkdir_with_parents (pics, 0700);
 	for (f = 0; f < G_N_ELEMENTS (files); f++) {
@@ -197,7 +197,7 @@ run (const char *exe, const char *probe, gboolean remember, gboolean sort_only)
 		}
 		g_strfreev (lines);
 	}
-	if (done && results != RESULTS && failures == 0) {
+	if (done && results != RESULTS && failures == failed_before) {
 		g_printerr ("FAIL %s: %d results, expected %d\n", label, results, RESULTS);
 		failures++;
 	}

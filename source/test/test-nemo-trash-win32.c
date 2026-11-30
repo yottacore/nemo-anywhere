@@ -257,6 +257,17 @@ test_trashed_folder (void)
 
 	if (!recycle_quietly (dir)) {
 		g_printerr ("SKIP trashed-folder: could not recycle %s\n", dir);
+		/* the real home, so nothing stays behind */
+		base = g_build_filename (dir, "inner", "deep.txt", NULL);
+		g_unlink (base);
+		g_free (base);
+		base = g_build_filename (dir, "inner", NULL);
+		g_rmdir (base);
+		g_free (base);
+		base = g_build_filename (dir, "top.txt", NULL);
+		g_unlink (base);
+		g_free (base);
+		g_rmdir (dir);
 		g_free (dir);
 		return;
 	}
@@ -398,6 +409,8 @@ test_real_bin_roundtrip (void)
 
 	if (!recycle_quietly (orig)) {
 		g_printerr ("SKIP real-bin round trip: could not recycle %s\n", orig);
+		g_unlink (orig);
+		g_rmdir (dir);
 		g_free (orig);
 		g_free (dir);
 		return;
@@ -896,6 +909,25 @@ out:
  * the time anyone asks about it. The fallback used to invent a plain readable
  * file in that case, which is how a folder came back as a file and how something
  * already deleted still looked present until the next full refresh. */
+/* However the shell named it. */
+static void
+take_out_of_bin (const char *name)
+{
+	char *uri;
+
+	while ((uri = find_item_uri (name)) != NULL) {
+		GFile *item = g_file_new_for_uri (uri);
+		gboolean gone = g_file_delete (item, NULL, NULL);
+
+		g_object_unref (item);
+		g_free (uri);
+		/* or the same name comes back forever */
+		if (!gone) {
+			return;
+		}
+	}
+}
+
 static void
 test_vanished_item_not_healthy (void)
 {
@@ -922,11 +954,20 @@ test_vanished_item_not_healthy (void)
 
 	if (!recycle_quietly (folder_fixture)) {
 		g_printerr ("SKIP vanished-item case: could not recycle the folder\n");
+		inner = g_build_filename (folder_fixture, "inner.txt", NULL);
+		g_unlink (inner);
+		g_free (inner);
+		g_rmdir (folder_fixture);
+		g_unlink (fixture);
+		g_free (fixture);
+		g_free (folder_fixture);
+		return;
 	}
 
 	if (!recycle_quietly (fixture)) {
 		g_printerr ("SKIP vanished-item case: could not recycle %s\n", fixture);
 		g_unlink (fixture);
+		take_out_of_bin (folder_name);
 		g_free (fixture);
 		g_free (folder_fixture);
 		return;
@@ -935,6 +976,7 @@ test_vanished_item_not_healthy (void)
 	backing = find_backing_by_contents (marker, strlen (marker));
 	if (backing == NULL) {
 		g_printerr ("SKIP vanished-item case: could not find the backing file\n");
+		take_out_of_bin (folder_name);
 		g_free (fixture);
 		g_free (folder_fixture);
 		return;
@@ -993,19 +1035,7 @@ test_vanished_item_not_healthy (void)
 	check (folder_seen);
 
 	purge_backing (backing);
-
-	/* Take the folder back out, however the shell named it. */
-	{
-		char *uri;
-
-		while ((uri = find_item_uri (folder_name)) != NULL) {
-			GFile *item = g_file_new_for_uri (uri);
-
-			g_file_delete (item, NULL, NULL);
-			g_object_unref (item);
-			g_free (uri);
-		}
-	}
+	take_out_of_bin (folder_name);
 
 	g_free (wanted_name);
 	g_free (backing);

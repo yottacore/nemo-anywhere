@@ -208,13 +208,6 @@ main (int argc, char *argv[])
 	g_free (share);
 	g_free (bin);
 	free (real);
-
-	{
-		char *cmd[] = { (char *) "rm", (char *) "-rf", tmp, NULL };
-
-		g_spawn_sync (NULL, cmd, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL,
-			      NULL, NULL, NULL, NULL);
-	}
 	g_free (tmp);
 
 	return failures == 0 ? 0 : 1;

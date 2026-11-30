@@ -361,13 +361,14 @@ main (int argc, char **argv)
 	NemoFile *limited;
 	int client, i;
 
-	gtk_init_check (&argc, &argv);
-
+	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-hold-XXXXXX");
 	if (tmp == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}
+
+	gtk_init_check (&argc, &argv);
 
 	use_own_icon_theme (tmp);
 	nemo_global_preferences_init ();

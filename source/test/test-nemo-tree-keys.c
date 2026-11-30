@@ -142,7 +142,8 @@ run (const char *exe, const char *probe)
 		goto out;
 	}
 
-	/* The probe gives each step 10 seconds, and there are 20. */
+	/* The probe gives each of its 20 steps up to 10 seconds, but the whole run
+	   gets 140, under meson's 180. */
 	for (i = 0; i < 1400 && alive (pid) && !done; i++) {
 		g_usleep (100 * 1000);
 		g_free (text);

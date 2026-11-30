@@ -320,7 +320,7 @@ copy_and_keep_in (NemoSmallCopySums *sums, const char *from, const char *to, gui
 	g_autofree char *body = NULL;
 	gsize len = 0;
 	goffset copied;
-	NemoFileId sum;
+	NemoFileId sum = { 0 };
 
 	check (g_file_get_contents (pf, &body, &len, NULL));
 	nemo_file_digest_bytes (body, len, want);

@@ -586,6 +586,9 @@ probe_start (void)
 	if (out == NULL) {
 		return;
 	}
+	/* a helper the program starts would load this again and empty the file */
+	g_unsetenv ("NEMO_FOCUS_OUT");
+	g_unsetenv ("LD_PRELOAD");
 	/* The driver makes both folders side by side, named as their titles. */
 	{
 		GFile *second = g_file_new_for_uri (place_uri);

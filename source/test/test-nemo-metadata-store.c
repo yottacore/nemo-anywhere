@@ -183,10 +183,18 @@ main (int argc, char **argv)
 	check (value == NULL);
 
 	/* similarly-prefixed sibling isn't swept up by the descendant rewrite */
-	nemo_metadata_store_set_string ("file:///tmp/dir2", "sib-key", "s");
-	nemo_metadata_store_rename ("file:///tmp/dir2x", "file:///tmp/elsewhere");
-	value = info_string ("file:///tmp/dir2", "sib-key");
+	nemo_metadata_store_set_string ("file:///tmp/sib", "own-key", "o");
+	nemo_metadata_store_set_string ("file:///tmp/sib2", "sib-key", "s");
+	nemo_metadata_store_set_string ("file:///tmp/sib2/x", "sib-key", "x");
+	nemo_metadata_store_rename ("file:///tmp/sib", "file:///tmp/elsewhere");
+	value = info_string ("file:///tmp/sib2", "sib-key");
 	check (g_strcmp0 (value, "s") == 0);
+	g_free (value);
+	value = info_string ("file:///tmp/sib2/x", "sib-key");
+	check (g_strcmp0 (value, "x") == 0);
+	g_free (value);
+	value = info_string ("file:///tmp/elsewhere2", "sib-key");
+	check (value == NULL);
 	g_free (value);
 
 	/* flush writes the file; the content survives a reload cycle in a

@@ -239,8 +239,15 @@ main (int argc, char *argv[])
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	widgets = make_widgets (window);
 	add_mixed_unit_transition (widgets->data);
-	while (!gtk_widget_get_mapped (window) && g_main_context_iteration (NULL, TRUE)) {
+	{
+		gint64 give_up = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+
+		while (!gtk_widget_get_mapped (window) && g_get_monotonic_time () < give_up) {
+			g_main_context_iteration (NULL, FALSE);
+			g_usleep (10000);
+		}
 	}
+	check (gtk_widget_get_mapped (window));
 
 	/* GTK's own theme first, then each one that comes with the app. */
 	flicker (widgets, 8);

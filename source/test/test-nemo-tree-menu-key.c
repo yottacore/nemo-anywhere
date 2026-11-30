@@ -72,6 +72,10 @@ stop (GPid pid)
 		for (i = 0; i < 50 && alive (pid); i++) {
 			g_usleep (100 * 1000);
 		}
+		if (alive (pid)) {
+			kill (pid, SIGKILL);
+			waitpid (pid, NULL, 0);
+		}
 	}
 	g_spawn_close_pid (pid);
 }
