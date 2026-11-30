@@ -49,6 +49,9 @@ struct _ArcCompress {
 
 	GPtrArray          *units;		/* ArchiveUnit *, in order */
 	guint               unit_index;		/* which one is being written */
+	/* Built once for destination_trouble, so a job of many items isn't a walk of all of them per item. */
+	GHashTable         *all_sources;	/* GFile *, borrowed from units */
+	GHashTable         *destination_uses;	/* destination_key -> count */
 	GFile              *result_file;	/* what the callback is handed */
 
 	/* The unit in hand. sources and destination are borrowed from it. */
@@ -1439,6 +1442,8 @@ arc_compress_free (ArcCompress *job)
 
 	g_clear_pointer (&job->list, arc_scan_list_free);
 	g_list_free_full (job->passed, g_free);
+	g_clear_pointer (&job->all_sources, g_hash_table_unref);
+	g_clear_pointer (&job->destination_uses, g_hash_table_unref);
 	g_clear_pointer (&job->units, g_ptr_array_unref);
 	g_list_free_full (job->verified, g_object_unref);
 	g_list_free_full (job->passed_over, g_free);
@@ -1514,32 +1519,47 @@ note_volume (GFile    *file,
 	}
 }
 
-/* The same archive file, on a drive that ignores case too. */
-static gboolean
-same_destination (GFile *a,
-		  GFile *b)
+/* The same for the same archive file, on a drive that ignores case too. Returns: (transfer full) */
+static char *
+destination_key (GFile *file)
 {
-	GFile *parent_a, *parent_b;
-	gboolean same = g_file_equal (a, b);
+	GFile *parent = g_file_get_parent (file);
+	char *key;
 
-	parent_a = same ? NULL : g_file_get_parent (a);
-	parent_b = same ? NULL : g_file_get_parent (b);
-	if (parent_a != NULL && parent_b != NULL && g_file_equal (parent_a, parent_b)) {
-		char *name_a = g_file_get_basename (a);
-		char *name_b = g_file_get_basename (b);
-		char *key_a = arc_name_fold (name_a);
-		char *key_b = arc_name_fold (name_b);
+	if (parent == NULL) {
+		key = g_file_get_uri (file);
+	} else {
+		char *folder = g_file_get_uri (parent);
+		char *name = g_file_get_basename (file);
+		char *folded = arc_name_fold (name);
 
-		same = strcmp (key_a, key_b) == 0;
-		g_free (key_b);
-		g_free (key_a);
-		g_free (name_b);
-		g_free (name_a);
+		key = g_strconcat (folder, "/", folded, NULL);
+		g_free (folded);
+		g_free (name);
+		g_free (folder);
+		g_object_unref (parent);
 	}
-	g_clear_object (&parent_b);
-	g_clear_object (&parent_a);
+	return key;
+}
 
-	return same;
+static void
+index_destinations (ArcCompress *job)
+{
+	guint u;
+
+	job->all_sources = g_hash_table_new (g_file_hash, (GEqualFunc) g_file_equal);
+	job->destination_uses = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	for (u = 0; u < job->units->len; u++) {
+		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
+		char *key = destination_key (unit->destination);
+		guint uses = GPOINTER_TO_UINT (g_hash_table_lookup (job->destination_uses, key));
+		GList *l;
+
+		g_hash_table_insert (job->destination_uses, key, GUINT_TO_POINTER (uses + 1));
+		for (l = unit->sources; l != NULL; l = l->next) {
+			g_hash_table_add (job->all_sources, l->data);
+		}
+	}
 }
 
 /* Refused before anything is written. An archive written over a file it reads would end up holding the old copy of itself, and one inside a folder it reads goes in with it, or out with it when the originals are deleted. Replace is only asked about the name typed, and older volumes can't be replaced without knowing how many there were, so they stay too. Returns: (transfer full): NULL when there's nothing in the way */
@@ -1548,37 +1568,45 @@ destination_trouble (ArcCompress *job)
 {
 	GFile *volume = NULL;
 	char *trouble = NULL;
-	guint u;
+	GFile *above;
 
-	for (u = 0; u < job->units->len && trouble == NULL; u++) {
-		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
-		GList *l;
+	if (job->all_sources == NULL) {
+		index_destinations (job);
+	}
 
-		for (l = unit->sources; l != NULL && trouble == NULL; l = l->next) {
-			GFile *source = G_FILE (l->data);
-			char *name;
+	if (g_hash_table_contains (job->all_sources, job->destination)) {
+		char *name = g_file_get_basename (job->destination);
 
-			if (!g_file_equal (job->destination, source) && !g_file_has_prefix (job->destination, source)) {
-				continue;
-			}
-			name = g_file_get_basename (source);
-			trouble = g_file_equal (job->destination, source)
-				? g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name)
-				: g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);
+		trouble = g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name);
+		g_free (name);
+	}
+	for (above = trouble == NULL ? g_file_get_parent (job->destination) : NULL; above != NULL; ) {
+		GFile *next;
+
+		if (g_hash_table_contains (job->all_sources, above)) {
+			char *name = g_file_get_basename (above);
+
+			trouble = g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);
 			g_free (name);
+			g_object_unref (above);
+			break;
 		}
+		next = g_file_get_parent (above);
+		g_object_unref (above);
+		above = next;
 	}
 
 	/* A later archive of the same name would replace an earlier one after its check passed, and the earlier one's originals would still go (2026112815520004). */
-	for (u = 0; u < job->units->len && trouble == NULL; u++) {
-		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
+	if (trouble == NULL) {
+		char *key = destination_key (job->destination);
 
-		if (u != job->unit_index && same_destination (unit->destination, job->destination)) {
+		if (GPOINTER_TO_UINT (g_hash_table_lookup (job->destination_uses, key)) > 1) {
 			char *name = g_file_get_basename (job->destination);
 
 			trouble = g_strdup_printf (_("Another archive in this job is also named \"%s\", so one would replace the other."), name);
 			g_free (name);
 		}
+		g_free (key);
 	}
 
 	if (trouble == NULL && job->options.split_size > 0) {
@@ -1863,6 +1891,8 @@ arc_compress_add (ArcCompress *job,
 	g_return_if_fail (G_IS_FILE (destination));
 
 	g_ptr_array_add (job->units, archive_unit_new (sources, destination));
+	g_clear_pointer (&job->all_sources, g_hash_table_unref);
+	g_clear_pointer (&job->destination_uses, g_hash_table_unref);
 }
 
 guint
