@@ -209,14 +209,24 @@ check_sanitize (void)
 	g_free (text);
 
 	/* A drive letter would leave the folder altogether. */
-	text = nemo_extract_sanitize_path ("C:\\Windows\\System32\\evil.dll");
+	text = nemo_extract_sanitize_path ("C:/Windows/System32/evil.dll");
 	check (g_strcmp0 (text, "Windows/System32/evil.dll") == 0);
 	g_free (text);
 
-	/* Backslashes are separators inside an archive whatever the platform,
-	   because that is what the tools that wrote them meant. */
+	/* A backslash separates on Windows only. Elsewhere it's part of the name, as tar, 7z and rar keep it (2026112815520076). */
 	text = nemo_extract_sanitize_path ("photos\\holiday.jpg");
+#ifdef G_OS_WIN32
 	check (g_strcmp0 (text, "photos/holiday.jpg") == 0);
+#else
+	check (g_strcmp0 (text, "photos\\holiday.jpg") == 0);
+#endif
+	g_free (text);
+	text = nemo_extract_sanitize_path ("C:\\Windows\\evil.dll");
+#ifdef G_OS_WIN32
+	check (g_strcmp0 (text, "Windows/evil.dll") == 0);
+#else
+	check (g_strcmp0 (text, "C:\\Windows\\evil.dll") == 0);
+#endif
 	g_free (text);
 
 	/* Doubled, trailing and single-dot components are noise. */
