@@ -38,6 +38,8 @@ typedef struct {
 static const Answer *answers;
 static GCancellable *job_cancellable;
 static const char *password_given;
+static const char * const *password_list;	/* one per ask, ahead of password_given */
+static guint passwords_asked;
 static guint conflicts_asked;
 static guint errors_shown;
 static guint renames_used;	/* a bit per script row */
@@ -118,6 +120,10 @@ host_password (gpointer    data,
 {
 	(void) data;
 	(void) name;
+	if (password_list != NULL && password_list[passwords_asked] != NULL) {
+		return g_strdup (password_list[passwords_asked++]);
+	}
+	passwords_asked++;
 	return g_strdup (password_given);
 }
 
@@ -941,6 +947,164 @@ check_staged_replace (void)
 	g_free (seven);
 }
 
+#ifndef G_OS_WIN32
+
+static void
+add_dir_stamped (struct archive *a,
+		 const char     *path,
+		 guint           mode,
+		 time_t          mtime)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_filetype (e, AE_IFDIR);
+	archive_entry_set_perm (e, mode);
+	archive_entry_set_mtime (e, mtime, 0);
+	archive_write_header (a, e);
+	archive_entry_free (e);
+}
+
+/* Item 74, Code review 20261128: a hard link to a symlink comes back as another link to the same place, as tar makes it, never as a copy of what it leads to. */
+static void
+check_hard_link_to_symlink (void)
+{
+	char *outside = at ("outside4/private.txt");
+	char *tar = at ("hard-to-sym.tar");
+	char *h = at ("dest20/h");
+	char *got;
+	struct archive *a;
+
+	make_dir ("dest20");
+	make_dir ("outside4");
+	put ("outside4/private.txt", "secret outside data");
+
+	a = tar_open (tar);
+	add_link (a, "s", outside);
+	add_hard_link (a, "h", "s");
+	archive_done (a);
+
+	run_extract (tar, "dest20", NULL);
+
+	check (g_file_test (h, G_FILE_TEST_IS_SYMLINK));
+	got = g_file_read_link (h, NULL);
+	check (g_strcmp0 (got, outside) == 0);
+	check (lists ("dest20", "h s"));
+
+	g_free (got);
+	g_free (h);
+	g_free (tar);
+	g_free (outside);
+}
+
+static gboolean
+dir_is (const char *rel,
+	guint       mode,
+	time_t      mtime)
+{
+	char *path = at (rel);
+	GStatBuf info;
+	gboolean same = g_stat (path, &info) == 0 && (info.st_mode & 07777) == mode && (mtime == 0 || info.st_mtime == mtime);
+
+	if (!same) {
+		g_printerr ("  %s is %o at %ld, expected %o at %ld\n", rel, (guint) (info.st_mode & 07777), (long) info.st_mtime, mode, (long) mtime);
+	}
+	g_free (path);
+	return same;
+}
+
+/* Item 75, Code review 20261128: a folder the extract made gets its entry's mode and date, after what's in it went in. A folder that was there keeps its own. */
+static void
+check_folder_mode_and_date (void)
+{
+	char *tar = at ("folder-modes.tar");
+	char *kept = at ("dest21/kept");
+	struct archive *a;
+
+	make_dir ("dest21/kept");
+	check (g_chmod (kept, 0751) == 0);
+
+	a = tar_open (tar);
+	add_dir_stamped (a, "private/", 0700, 1000000000);
+	add_dir_stamped (a, "private/inner/", 0750, 1100000000);
+	add_file (a, "private/inner/f.txt", "inside");
+	add_file (a, "private/g.txt", "inside too");
+	add_dir_stamped (a, "kept/", 0700, 1000000000);
+	add_file (a, "kept/h.txt", "in the old folder");
+	archive_done (a);
+
+	check (run_extract (tar, "dest21", NULL));
+
+	check (dir_is ("dest21/private", 0700, 1000000000));
+	check (dir_is ("dest21/private/inner", 0750, 1100000000));
+	check (holds ("dest21/private/inner/f.txt", "inside"));
+	check (dir_is ("dest21/kept", 0751, 0));
+	check (holds ("dest21/kept/h.txt", "in the old folder"));
+
+	g_free (kept);
+	g_free (tar);
+}
+
+/* Item 76, Code review 20261128: off Windows a backslash is part of a name, so the name comes back as it went in. */
+static void
+check_backslash_in_name (void)
+{
+	char *tar = at ("backslash.tar");
+	struct archive *a;
+
+	make_dir ("dest22");
+	a = tar_open (tar);
+	add_file (a, "back\\slash.txt", "one file");
+	archive_done (a);
+
+	check (run_extract (tar, "dest22", NULL));
+	check (lists ("dest22", "back\\slash.txt"));
+	check (holds ("dest22/back\\slash.txt", "one file"));
+
+	g_free (tar);
+}
+
+#endif
+
+/* Item 77, Code review 20261128: a wrong password is asked about again, a few times, rather than handed to the reader until it gives up. */
+static void
+check_wrong_password_asked_again (void)
+{
+	static const char * const wrong_then_right[] = { "wrong", "right", NULL };
+	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
+	char *locked = at ("asked-again.zip");
+	gint64 started;
+	gboolean ok;
+
+	if (!write_zip (locked, "zip:encryption=zipcrypt", "right", "data.txt", text)) {
+		g_print ("# no zipcrypt in this libarchive, password retry case skipped\n");
+		g_free (locked);
+		return;
+	}
+
+	make_dir ("dest23");
+	password_list = wrong_then_right;
+	passwords_asked = 0;
+	ok = run_extract (locked, "dest23", NULL);
+	password_list = NULL;
+	check (ok);
+	check (passwords_asked == 2);
+	check (holds ("dest23/data.txt", text));
+
+	make_dir ("dest24");
+	password_given = "wrong";
+	passwords_asked = 0;
+	started = g_get_monotonic_time ();
+	ok = run_extract (locked, "dest24", NULL);
+	password_given = NULL;
+	check (!ok);
+	check (passwords_asked == 3);
+	check (lists ("dest24", ""));
+	check (g_get_monotonic_time () - started < 2 * G_USEC_PER_SEC);
+
+	g_free (locked);
+}
+
 int
 main (int    argc,
       char **argv)
@@ -974,7 +1138,11 @@ main (int    argc,
 #ifndef G_OS_WIN32
 	check_cancel_midway ("dest10", FALSE);
 	check_cancel_midway ("dest11", TRUE);
+	check_hard_link_to_symlink ();
+	check_folder_mode_and_date ();
+	check_backslash_in_name ();
 #endif
+	check_wrong_password_asked_again ();
 
 	g_free (root);
 

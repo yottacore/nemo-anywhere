@@ -296,10 +296,14 @@ arc_extract_sanitize_path (const char *entry_path)
 		entry_path = valid;
 	}
 
-	/* Archives written on Windows sometimes separate with backslashes, and
-	   a backslash isn't a name character on either platform once it is a
-	   path inside an archive. */
+	/* A backslash is a name character off Windows, as tar, 7z and rar keep
+	   it. Formats that separate with one, such as zip, cab and lha, are
+	   turned to / by libarchive already (2026112815520076). */
+#ifdef G_OS_WIN32
 	normalized = g_strdelimit (g_strdup (entry_path), "\\", '/');
+#else
+	normalized = g_strdup (entry_path);
+#endif
 	parts = g_strsplit (normalized, "/", -1);
 	kept = g_ptr_array_new ();
 

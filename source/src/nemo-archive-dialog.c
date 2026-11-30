@@ -414,7 +414,8 @@ link_choice_toggled (GtkToggleButton *button,
 	}
 
 	choice = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "nemo-link-choice"));
-	if (GTK_WIDGET (button) == self->symlinks[choice]) {
+	/* symlinks has no slot for Store as junctions. */
+	if (choice <= ARC_LINK_STORE_SYMLINK && GTK_WIDGET (button) == self->symlinks[choice]) {
 		arc_link_options_set_symlinks (&self->chosen.links, choice);
 	} else {
 		arc_link_options_set_junctions (&self->chosen.links, choice);

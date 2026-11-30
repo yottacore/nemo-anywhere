@@ -29,6 +29,8 @@
 
 #include "nemo-settings-search.h"
 
+#include <libnemo-private/nemo-tab-list.h>
+
 #include "test-check.h"
 
 static char *
@@ -265,8 +267,61 @@ test_markup (void)
 	g_free (markup);
 }
 
+/* Item 64, Code review 20261128: Enter on a match whose widget a list freed since does nothing, and one still there is gone to. */
+static void
+test_enter_after_rebuild (void)
+{
+	GtkBuilder *builder = gtk_builder_new ();
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GtkWidget *outer = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *entry = gtk_search_entry_new ();
+	GtkWidget *scroll = gtk_scrolled_window_new (NULL, NULL);
+	GtkWidget *results = gtk_list_box_new ();
+	GtkWidget *stack = gtk_stack_new ();
+	GtkWidget *sidebar = nemo_tab_list_new ();
+	GtkWidget *page = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *rebuilt = gtk_label_new ("Run my script");
+	GtkWidget *kept = gtk_label_new ("Show another thing");
+
+	gtk_container_add (GTK_CONTAINER (scroll), results);
+	gtk_box_pack_start (GTK_BOX (page), rebuilt, FALSE, FALSE, 0);
+	gtk_box_pack_start (GTK_BOX (page), kept, FALSE, FALSE, 0);
+	gtk_stack_add_titled (GTK_STACK (stack), page, "actions", "Actions");
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (sidebar), GTK_STACK (stack));
+	gtk_box_pack_start (GTK_BOX (outer), entry, FALSE, FALSE, 0);
+	gtk_box_pack_start (GTK_BOX (outer), sidebar, FALSE, FALSE, 0);
+	gtk_box_pack_start (GTK_BOX (outer), scroll, TRUE, TRUE, 0);
+	gtk_box_pack_start (GTK_BOX (outer), stack, TRUE, TRUE, 0);
+	gtk_container_add (GTK_CONTAINER (window), outer);
+	gtk_widget_show_all (window);
+
+	gtk_builder_expose_object (builder, "file_management_dialog", G_OBJECT (window));
+	gtk_builder_expose_object (builder, "settings_search_entry", G_OBJECT (entry));
+	gtk_builder_expose_object (builder, "settings_search_results", G_OBJECT (results));
+	gtk_builder_expose_object (builder, "settings_search_scroll", G_OBJECT (scroll));
+	gtk_builder_expose_object (builder, "page_stack", G_OBJECT (stack));
+	gtk_builder_expose_object (builder, "page_sidebar", G_OBJECT (sidebar));
+	nemo_settings_search_setup (builder);
+
+	gtk_entry_set_text (GTK_ENTRY (entry), "my script");
+	check (gtk_list_box_get_row_at_index (GTK_LIST_BOX (results), 0) != NULL);
+	gtk_widget_destroy (rebuilt);
+	g_signal_emit_by_name (entry, "activate");
+	check (strcmp (gtk_entry_get_text (GTK_ENTRY (entry)), "my script") == 0);
+
+	gtk_entry_set_text (GTK_ENTRY (entry), "another thing");
+	check (gtk_list_box_get_row_at_index (GTK_LIST_BOX (results), 0) != NULL);
+	g_signal_emit_by_name (entry, "activate");
+	check (strcmp (gtk_entry_get_text (GTK_ENTRY (entry)), "") == 0);
+	while (g_main_context_iteration (NULL, FALSE)) {
+	}
+
+	gtk_widget_destroy (window);
+	g_object_unref (builder);
+}
+
 int
-main (void)
+main (int argc, char **argv)
 {
 	test_design_examples ();
 	test_literal ();
@@ -274,6 +329,11 @@ main (void)
 	test_groups ();
 	test_alias_table ();
 	test_markup ();
+	if (gtk_init_check (&argc, &argv)) {
+		test_enter_after_rebuild ();
+	} else {
+		g_print ("# no display, Enter after a rebuild isn't checked\n");
+	}
 
 	if (failures == 0) {
 		g_print ("All settings search checks passed\n");

@@ -49,7 +49,7 @@ typedef struct {
 #define SYMLINK_NAMES_AT     (sizeof (ReparseHead) + sizeof (ULONG))
 #define MOUNT_POINT_NAMES_AT (sizeof (ReparseHead))
 
-/* \\?\ gets a path past MAX_PATH, and wants backslashes. */
+/* \\?\ gets a path past MAX_PATH, and wants backslashes. Returns: (transfer full), NULL for text that isn't UTF-8 */
 static wchar_t *
 long_form (const char *path)
 {
@@ -79,7 +79,7 @@ long_form (const char *path)
 	return wide;
 }
 
-/* \??\C:\x is C:\x and \??\UNC\server\x is \\server\x. */
+/* \??\C:\x is C:\x and \??\UNC\server\x is \\server\x. Takes target, returns it or its replacement. */
 static char *
 plain_form (char *target)
 {
@@ -179,11 +179,12 @@ arc_entry_read (const char  *path,
 
 
 /* A copy of the app's own check of where a link leads, which the core can't
-   call. */
+   call. The long form, so a link past MAX_PATH isn't read as leading nowhere
+   (2026112815520118). */
 gboolean
 arc_entry_leads_somewhere (const char *path)
 {
-	gunichar2 *w_path = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	wchar_t *w_path = long_form (path);
 	HANDLE handle;
 	DWORD win_error;
 
@@ -193,7 +194,7 @@ arc_entry_leads_somewhere (const char *path)
 
 	/* No FILE_FLAG_OPEN_REPARSE_POINT, so the open goes through the link,
 	   and backup semantics so a folder opens too. */
-	handle = CreateFileW ((LPCWSTR) w_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+	handle = CreateFileW (w_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 			      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
 	win_error = handle == INVALID_HANDLE_VALUE ? GetLastError () : 0;
 	g_free (w_path);
