@@ -352,7 +352,7 @@ function fCheckPassArgs {
 
 		fFail ("the app doesn't accept '$name'" +
 			$(if ($name -ieq "-admin") { " - did you mean '--admin' (elevate)?" } else { "" }) +
-			"`n`nLauncher flags: --admin, --no-admin, --no-update, --gui" +
+			"`n`nLauncher flags: --admin, --no-admin, --no-update, --install-only, --gui" +
 			"`nApp options:    " + (($KnownAppOptions | Where-Object { $_ -match '^--' }) -join " "))
 	}
 }

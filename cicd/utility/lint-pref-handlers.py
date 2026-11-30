@@ -192,11 +192,15 @@ def masked(text: str) -> str:
     return MASKED.sub(blank, text)
 
 
+BRACE = re.compile(r"[{}]")
+
+
 # Offsets of each top-level brace block. Every connect is in a function body,
 # so the block around one is its function.
 def functions(code: str) -> list[Span]:
     spans, depth, start = [], 0, 0
-    for pos, char in enumerate(code):
+    for brace in BRACE.finditer(code):
+        pos, char = brace.start(), brace.group(0)
         if char == "{":
             if depth == 0:
                 start = pos
@@ -252,9 +256,8 @@ FREED = re.compile(r"\b(g_free|g_slice_free\w*)\s*\(")
 ASSIGNED_TO = re.compile(r"((?:\w+\s*(?:->|\.)\s*)*\w+)\s*=\s*$")
 
 
-def is_file_static(code: str, name: str) -> bool:
+def is_file_static(code: str, spans: list[Span], name: str) -> bool:
     decl = re.compile(r"\bstatic\b[^;{}()=]*\b" + re.escape(name) + r"\s*(?:\[[^\]]*\]\s*)?[=;]")
-    spans = functions(code)
     return any(function_at(spans, m.start()) is None for m in decl.finditer(code))
 
 
@@ -295,7 +298,7 @@ def lifetime_problems(text: str, code: str, groups: str) -> list[Problem]:
 
         if data.startswith("&") and re.fullmatch(r"&\s*\w+", data):
             name = data[1:].strip()
-            if is_file_static(code, name):
+            if is_file_static(code, spans, name):
                 continue
             span = function_at(spans, match.start())
             assigned = span and ASSIGNED_TO.search(code[span[0]:match.start()])
@@ -324,7 +327,7 @@ def lifetime_problems(text: str, code: str, groups: str) -> list[Problem]:
         if not args or len(args) < 2 or not re.fullmatch(groups, args[0]):
             continue
         data = args[-1]
-        if data == "NULL" or (re.fullmatch(r"&\s*\w+", data) and is_file_static(code, data[1:].strip())):
+        if data == "NULL" or (re.fullmatch(r"&\s*\w+", data) and is_file_static(code, spans, data[1:].strip())):
             problems.append((line_of(text, match.start()), "once",
                              f"a handler on {args[0]} with {data} is there for the whole process; "
                              "never disconnect it, per design.md \"Handlers on settings groups\""))

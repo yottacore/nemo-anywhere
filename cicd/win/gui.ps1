@@ -147,5 +147,5 @@ switch ($Cmd) {
 	'move'  { [G]::Move([int]$A, [int]$B); "moved $A,$B" }
 	'key'   { [G]::Key([byte][int]$A, ($B -match 'alt'), ($B -match 'ctrl'), ($B -match 'shift')); "key $A $B" }
 	'type'  { [G]::Type($A); "typed" }
-	default { "usage: shot|shotwin|rect|wait|raise|raisewin|click|key|type" }
+	default { "usage: shot|shotwin|desk|rect|wait|raise|raisewin|click|move|key|type" }
 }
