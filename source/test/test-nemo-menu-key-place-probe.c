@@ -305,14 +305,16 @@ finish (void)
 	fflush (out);
 }
 
-/* Each step waits for what the one before set going. Up to 10 seconds each. */
+/* Each step waits for what the one before set going. Up to 10 seconds each,
+   and 30 for the first, which has the program's start in it too. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
+	static int settled;
 	GtkWidget *menu;
 	GdkRectangle rect;
 
-	if (++waited > 100) {
+	if (++waited > (step == 0 ? 300 : 100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
@@ -343,8 +345,12 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (title == NULL || !g_str_has_prefix (title, folder_name)) {
 			return G_SOURCE_CONTINUE;
 		}
+		if (!find_pane () || items_in_pane () < 12) {
+			settled = 0;
+			return G_SOURCE_CONTINUE;
+		}
 		/* Icons are placed a moment after they are listed, so give it a second. */
-		if (!find_pane () || items_in_pane () < 12 || waited < 10) {
+		if (++settled < 10) {
 			return G_SOURCE_CONTINUE;
 		}
 		gtk_widget_grab_focus (pane);
@@ -494,5 +500,8 @@ probe_start (void)
 	if (out == NULL) {
 		return;
 	}
+	/* a helper the program starts would load this again and empty the file */
+	g_unsetenv ("NEMO_MENU_OUT");
+	g_unsetenv ("LD_PRELOAD");
 	g_timeout_add (100, tick, NULL);
 }

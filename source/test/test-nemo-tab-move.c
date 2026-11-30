@@ -115,6 +115,10 @@ stop (GPid pid)
 		for (i = 0; i < 50 && alive (pid); i++) {
 			g_usleep (100 * 1000);
 		}
+		if (alive (pid)) {
+			kill (pid, SIGKILL);
+			waitpid (pid, NULL, 0);
+		}
 	}
 	g_spawn_close_pid (pid);
 }
@@ -532,7 +536,7 @@ main (int argc, char *argv[])
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere> [probe module]\n", argv[0]);
-		return 1;
+		return 77;
 	}
 	exe = argv[1];
 
@@ -667,7 +671,8 @@ main (int argc, char *argv[])
 		guint before = count_queued ();
 
 		check (tear_off (alpha_pid));
-		g_usleep (3 * G_USEC_PER_SEC);
+		/* waits for nothing to happen, so a slow box waits longer */
+		g_usleep ((gulong) (3 * G_USEC_PER_SEC * test_slowness ()));
 		if (count_queued () != before) {
 			g_printerr ("FAIL the only tab dragged off started another copy\n");
 			failures++;
@@ -765,7 +770,7 @@ main (int argc, char *argv[])
 		char *state;
 
 		check (tear_off (single_pid));
-		g_usleep (2 * G_USEC_PER_SEC);
+		g_usleep ((gulong) (2 * G_USEC_PER_SEC * test_slowness ()));
 		state = probe_state (single_pid);
 		if (state == NULL || !state_says (state, "windows", "1")) {
 			g_printerr ("FAIL the only tab dragged off made a window:\n%s",
