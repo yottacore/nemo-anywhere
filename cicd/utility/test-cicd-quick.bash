@@ -350,7 +350,7 @@ fi
 source "${here}/include/jobs.bash"
 quarter="$(unset CICD_MAX_JOBS CICD_JOBS_PIN; fJobs hard; echo "${CICD_MAX_JOBS}")"
 fRun "${quickSteps}" --quick
-sanJobs="$(grep -A1 -F 'Starting Sanitizer suite' <<< "${lastOut}" | tail -1)"
+sanJobs="$(grep -A1 -F 'Starting Sanitizer suite' <<< "${lastOut}" | tail -1 || true)"
 [[ "${sanJobs}" == "jobs ${quarter} (hard step,"* ]] || fFail "[--quick]: the sanitizer suite didn't get ${quarter} jobs as a hard step"
 fRun "fmt-check tests lint" --gate
 grep -q -x -F -- "    - Format check (area not named)" <<< "$(cd "${scratch}" && CICD_CPU_CAPPED=1 bash cicd/cicd.bash --gate lint 2>&1 </dev/null)" \

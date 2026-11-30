@@ -218,8 +218,8 @@ else
 		[[ "$(head -1 "${deps}")" == "$(cd "${repo}/cicd/artifacts/release" && sha256sum "${armName}")" ]] || fFail "the dependency list names '$(head -1 "${deps}")', not the tarball's sha256"
 		[[ "$(sed -n 2p "${deps}")" == "libc6 (>= 2.35), libgtk-3-0 (>= 3.24.33), from-aarch64" ]] || fFail "the dependency list has '$(sed -n 2p "${deps}")', not the box container's reading"
 	fi
-	readAt="$(grep -n 'exec -i nemo-anywhere-' "${log}" | head -1 | cut -d: -f1)"
-	stopAt="$(grep -n '^docker stop -t 2 nemo-anywhere-' "${log}" | head -1 | cut -d: -f1)"
+	readAt="$(grep -n 'exec -i nemo-anywhere-' "${log}" | head -1 | cut -d: -f1 || true)"
+	stopAt="$(grep -n '^docker stop -t 2 nemo-anywhere-' "${log}" | head -1 | cut -d: -f1 || true)"
 	[[ -n "${readAt}" && -n "${stopAt}" && "${readAt}" -lt "${stopAt}" ]] || fFail "the dependencies weren't read in the box's container before it was stopped"
 	grep -q -F 'SOURCE_DATE_EPOCH=1791244781 CICD_MAX_JOBS=3 ionice -c 3 nice -n 19 bash cicd/linux/release.bash' "${log}" \
 		|| fFail "the build didn't run under nice and ionice with its jobs: $(grep -F release.bash "${log}" || true)"
