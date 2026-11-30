@@ -427,17 +427,18 @@ forget (Peer *peer)
 static gboolean
 stop (Peer *peer)
 {
-	gboolean clean;
+	gboolean clean, said_bye;
 	char *bye;
 
 	tell (peer, "quit");
 	bye = wait_for (peer, "bye");
+	said_bye = bye != NULL;
 	g_free (bye);
 	/* Its reader keeps stdin locked, and exit waits on that lock. */
 	g_output_stream_close (peer->in, NULL, NULL);
 	clean = g_subprocess_wait_check (peer->process, NULL, NULL);
 	forget (peer);
-	return bye != NULL && clean;
+	return said_bye && clean;
 }
 
 /* The key's value in the file at @path, list items joined by commas, or NULL
@@ -548,7 +549,8 @@ check_reaches (Peer *from, Peer *to, const char *what, const char *key,
 		            "had it\n", to->name, what, (g_get_monotonic_time () - sent) / 1000);
 	}
 	check (still_old);
-	check (g_get_monotonic_time () - sent < SAVE_DELAY_MS * 1000);
+	/* still_old already says it beat the save; the time on its own is for the plain build */
+	check (!TEST_TIME_BARS_HOLD || g_get_monotonic_time () - sent < SAVE_DELAY_MS * 1000);
 	g_free (seen);
 	g_free (line_key);
 	g_free (prefix);

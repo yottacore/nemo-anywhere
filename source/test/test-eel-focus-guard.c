@@ -14,6 +14,8 @@
 #include <gtk/gtk.h>
 #include <eel/eel-gtk-extensions.h>
 
+#include "test-scratch.h"
+
 static int failures = 0;
 
 static void
@@ -132,6 +134,8 @@ main (int argc, char *argv[])
 	GtkCellRenderer *places_renderer;
 	GtkTreePath *path;
 
+	/* another test's window on the shared display takes the keyboard, and that skipped the whole run */
+	test_own_display (argc, argv, NULL);
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("no display; skipping\n");
 		return 77;

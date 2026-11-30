@@ -274,8 +274,7 @@ check_sanitize (void)
 
 			text = nemo_extract_sanitize_path (names[i]);
 			if (g_strcmp0 (text, app) != 0) {
-				g_printerr ("FAIL: \"%s\": the app makes \"%s\", the archive core \"%s\"\n",
-					    names[i], app, text);
+				g_printerr ("FAIL: \"%s\": the app makes \"%s\", the archive core \"%s\"\n", names[i], app != NULL ? app : "(null)", text != NULL ? text : "(null)");
 				failures++;
 			}
 			g_free (text);

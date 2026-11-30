@@ -58,9 +58,11 @@ root_ready (G_GNUC_UNUSED NemoDirectory *directory,
 }
 #endif
 
+/* zeroed so the caller skips the remove, which would log one more critical and count against logged */
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
+	*(guint *) data = 0;
 	g_printerr ("FAIL directory never became ready\n");
 	failures++;
 	done = TRUE;
@@ -70,6 +72,8 @@ give_up (G_GNUC_UNUSED gpointer data)
 int
 main (int argc, char **argv)
 {
+	/* the directory engine reads prefs, and a run by hand mustn't read the real ones */
+	char *config_home = test_scratch_config_home ("nemo-dirload-home-XXXXXX");
 	char *tmp, *uri;
 	NemoDirectory *directory;
 	guint timeout;
@@ -79,6 +83,7 @@ main (int argc, char **argv)
 	if (gtk_init_check (&argc, &argv) &&
 	    gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
 		g_print ("SKIP: no monitor\n");
+		g_free (config_home);
 		return 77;
 	}
 
@@ -106,11 +111,13 @@ main (int argc, char **argv)
 					directory_ready,
 					NULL);
 
-	timeout = g_timeout_add_seconds (20, give_up, NULL);
+	timeout = g_timeout_add_seconds (20, give_up, &timeout);
 	while (!done) {
 		g_main_context_iteration (NULL, TRUE);
 	}
-	g_source_remove (timeout);
+	if (timeout != 0) {
+		g_source_remove (timeout);
+	}
 
 	check (logged == 0);
 
@@ -133,11 +140,13 @@ main (int argc, char **argv)
 						root_ready,
 						NULL);
 
-		timeout = g_timeout_add_seconds (30, give_up, NULL);
+		timeout = g_timeout_add_seconds (30, give_up, &timeout);
 		while (!done) {
 			g_main_context_iteration (NULL, TRUE);
 		}
-		g_source_remove (timeout);
+		if (timeout != 0) {
+			g_source_remove (timeout);
+		}
 
 		check (logged == 0);
 
@@ -154,6 +163,7 @@ main (int argc, char **argv)
 	}
 	g_rmdir (tmp);
 	g_free (tmp);
+	g_free (config_home);
 
 	if (failures == 0)
 		g_print ("nemo-directory-load-clean: all checks passed\n");

@@ -184,7 +184,7 @@ main (int argc, char *argv[])
 #else
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");

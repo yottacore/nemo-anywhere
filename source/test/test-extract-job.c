@@ -48,9 +48,11 @@ extract_done (G_GNUC_UNUSED GFile    *destination_dir,
 	gtk_main_quit ();
 }
 
+/* zero the id - removing a source that already ran logs a critical */
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
+	*(guint *) data = 0;
 	g_printerr ("FAIL: unpacking did not finish within %d seconds\n",
 		    EXTRACT_TIMEOUT_SECONDS);
 	failures++;
@@ -138,9 +140,11 @@ start_and_wait (GList             *archives,
 
 	/* The job runs on a worker; without a deadline a hang would sit here
 	   until meson's own timeout killed the run. */
-	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, NULL);
+	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, &timeout_id);
 	gtk_main ();
-	g_source_remove (timeout_id);
+	if (timeout_id != 0) {
+		g_source_remove (timeout_id);
+	}
 
 	check (job_finished);
 	g_object_unref (dest);
@@ -839,10 +843,9 @@ main (int argc, char *argv[])
 	   the delete test guard would stop to ask about that. */
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 
-	test_init (&argc, &argv);
-
-	/* For the edited command line. */
+	/* For the edited command line. First, as GTK's start can cache the real config dir. */
 	config_home = test_scratch_config_home ("nemo-extract-test-home-XXXXXX");
+	test_init (&argc, &argv);
 	/* Opens the store and nemo_preferences, which the job queue watches. */
 	nemo_global_preferences_init ();
 

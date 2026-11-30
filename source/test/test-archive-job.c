@@ -46,9 +46,11 @@ archive_done (G_GNUC_UNUSED GFile    *result,
 	gtk_main_quit ();
 }
 
+/* Clears the caller's id, since a source that ran is gone and removing it again is a critical. */
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
+	*(guint *) data = 0;
 	g_printerr ("FAIL: compressing did not finish within %d seconds\n",
 		    ARCHIVE_TIMEOUT_SECONDS);
 	failures++;
@@ -60,10 +62,13 @@ give_up (G_GNUC_UNUSED gpointer data)
 static void
 wait_for_end (void)
 {
-	guint timeout_id = g_timeout_add_seconds (ARCHIVE_TIMEOUT_SECONDS, give_up, NULL);
+	guint timeout_id = 0;
 
+	timeout_id = g_timeout_add_seconds (ARCHIVE_TIMEOUT_SECONDS, give_up, &timeout_id);
 	gtk_main ();
-	g_source_remove (timeout_id);
+	if (timeout_id != 0) {
+		g_source_remove (timeout_id);
+	}
 
 	check (job_finished);
 }
@@ -412,10 +417,6 @@ check_same_destination_refused (const char *tmp)
 	g_free (dir);
 }
 
-/* Whether the originals may go is decided by reading the archive back, so that
-   decision is checked from both sides: an archive that does contain the
-   lot, and each way one can come up short. Between them the happy path is
-   checked again, or a later refusal could be damage left behind. */
 /* What the Compress dialog asks before it offers to delete the originals. */
 static void
 check_predicate (void)
@@ -508,6 +509,7 @@ rewrite_without (const char *src,
 	return ok;
 }
 
+/* Whether the originals may go is decided by reading the archive back, so that decision is checked from both sides: an archive that does contain the lot, and each way one can come up short. Between them the happy path is checked again, or a later refusal could be damage left behind. */
 static void
 check_verify (const char *tmp,
 	      GtkWidget  *window)
@@ -664,18 +666,7 @@ check_verify (const char *tmp,
 				     archive_done, NULL);
 		wait_for_job ();
 
-		/* Out since 20260929, when a link that leads nowhere started going
-		   in as a link, so the walk is whole and the check passes.
-		check (!nemo_archive_verify (link_destination, sources, &options,
-					     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-		check (reason != NULL);
-		*/
-		/* Out since 2026100516274423: that rule is Follow's and Store's
-		   now, and Ignore leaves the link out, so the check fails again.
-		check (nemo_archive_verify (link_destination, sources, &options,
-					    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-		check (reason == NULL);
-		*/
+		/* Ignore leaves the link out, so the archive comes up short. */
 		check (!nemo_archive_verify (link_destination, sources, &options,
 					     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
 		check (reason != NULL);
@@ -1723,6 +1714,30 @@ run_for (guint       msec,
 	return early;
 }
 
+/* Runs the main loop until the bar is shown or hidden as wanted, or cap_ms pass. Same early flag as run_for. */
+static gboolean
+wait_bar (GtkWidget *bar,
+	  gboolean   want,
+	  guint      cap_ms,
+	  gint64     since)
+{
+	gboolean done = FALSE;
+	gboolean early = FALSE;
+	guint cap = g_timeout_add ((guint) (cap_ms * test_slowness ()), time_up, &done);
+
+	while (!done && gtk_widget_get_visible (bar) != want) {
+		g_main_context_iteration (NULL, TRUE);
+		if (since != 0 && gtk_widget_get_visible (bar) &&
+		    g_get_monotonic_time () - since < G_USEC_PER_SEC / 2) {
+			early = TRUE;
+		}
+	}
+	if (!done) {
+		g_source_remove (cap);
+	}
+	return early;
+}
+
 static GtkWidget *
 find_named (GtkWidget  *widget,
 	    const char *name)
@@ -1777,7 +1792,7 @@ check_prescan_bar (void)
 	nemo_progress_info_start_prescan (info);
 	nemo_progress_info_get_prescan (info, &since, NULL, NULL);
 	nemo_progress_info_set_prescan_found (info, 3, 1234);
-	check (!run_for (900, bar, since));
+	check (!wait_bar (bar, TRUE, 5000, since));
 	check (gtk_widget_get_visible (bar));
 	size = g_format_size (1234);
 	words = g_strdup_printf ("Found 3 files, %s", size);
@@ -1786,7 +1801,7 @@ check_prescan_bar (void)
 	g_free (size);
 
 	nemo_progress_info_end_prescan (info);
-	run_for (300, bar, 0);
+	wait_bar (bar, FALSE, 5000, 0);
 	check (!gtk_widget_get_visible (bar));
 
  out:

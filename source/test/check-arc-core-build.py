@@ -88,8 +88,10 @@ def check_compiles(source_root: str, build_root: str) -> list[str]:
                 path = word[2:]
             elif word.startswith('-isystem'):
                 path = word[8:]
-            elif word.startswith('-DNEMO_') or word.startswith('-DEEL_'):
+            elif word.startswith(('-DNEMO_', '-DEEL_')):
                 bad.append(f"{entry['file']}: {word}")
+            elif word == '-D' and i + 1 < len(words) and words[i + 1].startswith(('NEMO_', 'EEL_')):
+                bad.append(f"{entry['file']}: -D {words[i + 1]}")
             if path is None:
                 continue
             full = os.path.realpath(os.path.join(entry['directory'], path))

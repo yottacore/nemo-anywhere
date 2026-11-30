@@ -263,7 +263,6 @@ main (int argc, char *argv[])
 {
 	char *scratch = test_scratch_config_home ("nemo-assoc-home-XXXXXX");
 
-
 	gtk_init_check (&argc, &argv);
 	nemo_global_preferences_init ();
 

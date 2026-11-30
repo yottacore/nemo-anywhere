@@ -368,7 +368,10 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
 	effect = allowed;
 	check (IDropTarget_Drop (target, data, 0, pt, &effect) == S_OK);
 	*done = effect;
-	spin (50);
+	/* drag-data-received can come after 50 ms on a busy box */
+	for (int i = 0; i < 100 && dropped == NULL; i++) {
+		spin (50);
+	}
 }
 
 int

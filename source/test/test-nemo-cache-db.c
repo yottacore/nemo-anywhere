@@ -550,7 +550,8 @@ check_window_never_waits (NemoCacheDb *db)
 
 	if (worst >= WINDOW_WAIT_MS * 1000)
 		g_printerr ("the window waited %.0f ms on the file cache\n", worst / 1000.0);
-	check (worst < WINDOW_WAIT_MS * 1000);
+	/* a sanitizer build on a busy box can stall one call that long with nothing waiting */
+	check (!TEST_TIME_BARS_HOLD || worst < WINDOW_WAIT_MS * 1000);
 
 	while (g_get_monotonic_time () - held < HOLD_MS * 1000)
 		g_usleep (10 * 1000);
@@ -932,15 +933,11 @@ main (int argc, char *argv[])
 
 	/* Before anything reads a cache root, since that path is cached. */
 	scratch = test_scratch_config_home ("nemo-cachedb-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
-
 	db = nemo_cache_db_get ();
+	/* a fresh scratch dir, so a store that won't open is the fault, not the box */
 	if (db == NULL) {
-		g_printerr ("could not open a file cache in %s\n", scratch);
-		return 77;
+		g_printerr ("FAIL: could not open a file cache in %s\n", scratch);
+		return EXIT_FAILURE;
 	}
 
 	check_round_trip (db);

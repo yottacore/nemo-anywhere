@@ -63,6 +63,13 @@
  * thumbnails to come back from the store and be drawn. */
 #define DRAW_WAIT_SECS 4
 
+/* Scaled for a slow box, but kept well inside the 30 s. */
+static void
+wait_for_draws (void)
+{
+	g_usleep ((gulong) (MIN (DRAW_WAIT_SECS * test_slowness (), 20.0) * G_USEC_PER_SEC));
+}
+
 /* A quit isn't timed here, and a loaded box folding the journal back in has
    gone past 20 s (2026101513290717). */
 #define EXIT_SECS 60
@@ -466,7 +473,7 @@ main (int argc, char *argv[])
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	exe = argv[1];
 
@@ -547,7 +554,7 @@ main (int argc, char *argv[])
 	pid = launch (exe, folder);
 	check (pid > 0);
 	check (wait_window (display, pid, 30));
-	g_usleep (DRAW_WAIT_SECS * G_USEC_PER_SEC);
+	wait_for_draws ();
 
 	check (close_window (display, pid));
 	check (wait_exit (pid, EXIT_SECS));
@@ -565,7 +572,7 @@ main (int argc, char *argv[])
 	pid = launch (exe, folder);
 	check (pid > 0);
 	check (wait_window (display, pid, 30));
-	g_usleep (DRAW_WAIT_SECS * G_USEC_PER_SEC);
+	wait_for_draws ();
 
 	{
 		GPid quitter = launch (exe, "--quit");

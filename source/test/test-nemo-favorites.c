@@ -581,7 +581,10 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-favorites-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 
 	/* The stand-in-info path is only worth testing if a critical still counts
 	 * as a failure. */

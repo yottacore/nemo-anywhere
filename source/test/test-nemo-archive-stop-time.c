@@ -134,7 +134,8 @@ time_stop (NemoProgressInfoManager *manager,
 	GFile *destination = g_file_new_for_path (path);
 	GList *sources = g_list_append (NULL, source);
 	NemoArchiveOptions options;
-	StopCase stop = { 0 };
+	/* On the heap, so a job that ends after the time limit writes into something still there. */
+	StopCase *stop = g_new0 (StopCase, 1);
 	gulong watch_id;
 	guint timeout_id;
 	double seconds = -1;
@@ -145,34 +146,36 @@ time_stop (NemoProgressInfoManager *manager,
 	check (nemo_archive_pick_backend (format, &options) == NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
 
 	watch_id = g_signal_connect (manager, "new-progress-info",
-				     G_CALLBACK (watch_new_progress), &stop);
+				     G_CALLBACK (watch_new_progress), stop);
 	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
 	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     compress_done, &stop);
+			     compress_done, stop);
 	gtk_main ();
-	if (stop.done) {
+	if (stop->done) {
 		g_source_remove (timeout_id);
 	}
 	g_signal_handler_disconnect (manager, watch_id);
 
-	/* A job that ends quickly can still have a progress report queued, and
-	   the next case's StopCase may sit at this one's address. */
-	if (stop.info != NULL) {
-		g_signal_handlers_disconnect_by_data (stop.info, &stop);
-		g_object_unref (stop.info);
+	/* A job that ends quickly can still have a progress report queued, and the next case's StopCase may sit at this one's address. */
+	if (stop->info != NULL) {
+		g_signal_handlers_disconnect_by_data (stop->info, stop);
+		g_object_unref (stop->info);
 	}
 
-	check (stop.done && stop.stopped_at != 0 && !stop.succeeded);
+	check (stop->done && stop->stopped_at != 0 && !stop->succeeded);
 	check (!g_file_test (path, G_FILE_TEST_EXISTS));
 
-	if (stop.done && stop.stopped_at != 0) {
-		seconds = (double) (stop.done_at - stop.stopped_at) / G_USEC_PER_SEC;
+	if (stop->done && stop->stopped_at != 0) {
+		seconds = (double) (stop->done_at - stop->stopped_at) / G_USEC_PER_SEC;
 	}
 
 	nemo_archive_options_clear (&options);
 	g_list_free (sources);
 	g_object_unref (destination);
 	g_free (path);
+	if (stop->done) {
+		g_free (stop);
+	}
 
 	return seconds;
 }

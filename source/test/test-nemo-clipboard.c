@@ -30,8 +30,10 @@
 
 #include <config.h>
 
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <gtk/gtk.h>
 
 #include <libnemo-private/nemo-clipboard.h>
@@ -130,7 +132,7 @@ another_window_reads (const char *self)
 	GPid     pid;
 	gint     out_fd;
 	gboolean done = FALSE, late = FALSE;
-	guint    timer;
+	guint    timer, watch;
 	GIOChannel *out;
 	char    *text = NULL;
 
@@ -140,13 +142,18 @@ another_window_reads (const char *self)
 	}
 
 	/* The reader waits on this process to hand the data over. */
-	g_child_watch_add (pid, reader_done, &done);
+	watch = g_child_watch_add (pid, reader_done, &done);
 	timer = g_timeout_add_seconds (20, reader_too_slow, &late);
 	while (!done && !late) {
 		g_main_context_iteration (NULL, TRUE);
 	}
 	if (!late) {
 		g_source_remove (timer);
+	} else if (!done) {
+		/* else the watch fires later, into this frame that's gone */
+		g_source_remove (watch);
+		kill (pid, SIGKILL);
+		waitpid (pid, NULL, 0);
 	}
 
 	out = g_io_channel_unix_new (out_fd);

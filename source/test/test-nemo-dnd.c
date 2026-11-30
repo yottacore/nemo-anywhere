@@ -36,7 +36,8 @@ main (void)
 	guard_base = mmap (NULL, page * 2, PROT_READ | PROT_WRITE,
 			   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	g_assert (guard_base != MAP_FAILED);
-	mprotect (guard_base + page, page, PROT_NONE);
+	/* no guard page, no test - an over-read would pass */
+	g_assert (mprotect (guard_base + page, page, PROT_NONE) == 0);
 
 	/* Two name-only (no-geometry) entries. The buggy branch skipped the
 	 * `size -=` every other path runs, leaving size inflated, so a later

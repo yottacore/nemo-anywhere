@@ -227,6 +227,30 @@ settle_on (const char *icon_theme, const char *widget)
 	return TRUE;
 }
 
+/* GDK's own copy of the desktop's settings, which the app may or may not follow. Waits until it has the icon theme, so a check after it can't pass on a change not yet read. */
+static gboolean
+gdk_has_read (const char *icon_theme)
+{
+	gint64 until = g_get_monotonic_time () + (gint64) (5 * G_USEC_PER_SEC * test_slowness ());
+	gboolean got = FALSE;
+
+	while (!got && g_get_monotonic_time () < until) {
+		GValue value = G_VALUE_INIT;
+
+		while (g_main_context_iteration (NULL, FALSE)) {
+		}
+		g_value_init (&value, G_TYPE_STRING);
+		got = gdk_screen_get_setting (gdk_screen_get_default (), "gtk-icon-theme-name", &value) && g_strcmp0 (g_value_get_string (&value), icon_theme) == 0;
+		g_value_unset (&value);
+		if (!got) {
+			g_usleep (10000);
+		}
+	}
+	while (g_main_context_iteration (NULL, FALSE)) {
+	}
+	return got;
+}
+
 static void
 choose (const char *key, const char *name)
 {
@@ -287,7 +311,8 @@ main (int argc, char *argv[])
 	choose (NEMO_PREFERENCES_APPEARANCE_GTK_THEME, "ZzWidgetPicked");
 	check (settle_on ("ZzPicked", "ZzWidgetPicked"));
 	desktop_says ("ZzDeskThree", "ZzWidgetOne");
-	check (settle_on ("ZzPicked", "ZzWidgetPicked"));
+	check (gdk_has_read ("ZzDeskThree"));
+	check (showing ("ZzPicked", "ZzWidgetPicked"));
 
 	/* Cleared, it's the desktop's theme from now, and the desktop leads again. */
 	choose (NEMO_PREFERENCES_APPEARANCE_ICON_THEME, "");

@@ -150,6 +150,8 @@ check_prints (const char *program, const char *flag, const char *version, const 
 	GError *error = NULL;
 
 	envp = g_get_environ ();
+	/* the crash handler starts before the parse, and its sweep would tidy the real crash folder */
+	envp = g_environ_setenv (envp, "NEMO_NO_CRASH_HANDLER", "1", TRUE);
 	envp = g_environ_unsetenv (envp, "DISPLAY");
 	envp = g_environ_unsetenv (envp, "WAYLAND_DISPLAY");
 	if (tz != NULL) {
@@ -191,13 +193,13 @@ static void
 check_parse (const char *program, const char *flag, gboolean want_ok)
 {
 	const char *argv[] = { program, flag, "--version", NULL };
+	char **envp = g_environ_setenv (g_get_environ (), "NEMO_NO_CRASH_HANDLER", "1", TRUE);
 	char *out = NULL, *err = NULL;
 	int status = -1;
 	int before = failures;
 	GError *error = NULL;
 
-	check (g_spawn_sync (NULL, (char **) argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-			     &out, &err, &status, &error));
+	check (g_spawn_sync (NULL, (char **) argv, envp, G_SPAWN_DEFAULT, NULL, NULL, &out, &err, &status, &error));
 	if (error != NULL) {
 		g_printerr ("%s: %s\n", flag, error->message);
 		g_clear_error (&error);
@@ -215,6 +217,7 @@ check_parse (const char *program, const char *flag, gboolean want_ok)
 
 	g_free (out);
 	g_free (err);
+	g_strfreev (envp);
 }
 
 int
@@ -222,7 +225,7 @@ main (int argc, char *argv[])
 {
 	if (argc < 3) {
 		g_printerr ("usage: %s <path to nemo-anywhere> <version> [<build-number.py> <python>]\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	check_prints (argv[1], "--version", argv[2], NULL);

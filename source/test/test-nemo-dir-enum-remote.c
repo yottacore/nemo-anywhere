@@ -444,11 +444,14 @@ opened (GObject *source, GAsyncResult *result, gpointer user_data)
 					    got_files, listing);
 }
 
+static guint listing_limit;
+
 static gboolean
 give_up (gpointer user_data)
 {
 	g_printerr ("FAIL: the listing never finished\n");
 	failures++;
+	listing_limit = 0;
 	g_main_loop_quit (user_data);
 	return G_SOURCE_REMOVE;
 }
@@ -457,16 +460,17 @@ static void
 check_listing (GFile *dir)
 {
 	Listing listing = { 0 };
-	guint timeout;
 
 	listing.loop = g_main_loop_new (NULL, FALSE);
 	listing.types = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
 	nemo_enumerate_listing_async (dir, G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE,
 				      G_PRIORITY_DEFAULT, NULL, opened, &listing);
-	timeout = g_timeout_add_seconds (20, give_up, listing.loop);
+	listing_limit = g_timeout_add_seconds (20, give_up, listing.loop);
 	g_main_loop_run (listing.loop);
-	g_source_remove (timeout);
+	if (listing_limit != 0) {
+		g_source_remove (listing_limit);
+	}
 
 	if (listing.error != NULL) {
 		g_printerr ("listing error: %s\n", listing.error->message);
@@ -514,8 +518,8 @@ main (void)
 	g_autoptr (GFile) dir = NULL;
 
 	if (scratch == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
+		g_printerr ("FAIL could not make a scratch dir\n");
+		return EXIT_FAILURE;
 	}
 
 	file_a = g_build_filename (scratch, "a.txt", NULL);

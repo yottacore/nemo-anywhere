@@ -252,6 +252,7 @@ main (int argc, char *argv[])
 	GDBusConnection *bus;
 	char *held = NULL, *owner = NULL;
 	char *settings, *bookmarks, *bookmark_metadata;
+	gboolean no_bus = FALSE;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
@@ -284,6 +285,7 @@ main (int argc, char *argv[])
 	bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
 	if (bus == NULL) {
 		g_print ("no session bus: crash isolation and --quit not checked\n");
+		no_bus = TRUE;
 		goto out;
 	}
 
@@ -348,8 +350,7 @@ main (int argc, char *argv[])
 
 	/* And the survivor picks up the name the dead one owned. */
 	owner = wait_owner_change (bus, held, 20);
-	check (owner != NULL);
-	check (owner_pid (bus, owner) == survivor);
+	check (owner != NULL && owner_pid (bus, owner) == survivor);
 
 	/* Back to 2, so --quit still has more than one to take down. */
 	third = launch (exe, tmp);
@@ -400,6 +401,11 @@ out:
 	g_free (settings);
 	g_free (tmp);
 
+	/* most of the test is the bus halves, so without them it's a skip, not a pass */
+	if (failures == 0 && no_bus) {
+		g_print ("SKIP: no session bus\n");
+		return 77;
+	}
 	if (failures == 0) {
 		g_print ("OK\n");
 	}

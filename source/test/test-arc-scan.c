@@ -631,8 +631,7 @@ check_every_mix (void)
 		check (names_only);
 		/* Twice when the link to it comes first in the listing: by the
 		   link, then again by the path that needs less. */
-		check (times_listed ("sel/sub", NULL) == ((mix & SYM) ? times_listed ("sel/sub", NULL) : 1));
-		check (times_listed ("sel/sub", NULL) <= 2);
+		check (times_listed ("sel/sub", NULL) >= 1 && times_listed ("sel/sub", NULL) <= ((mix & SYM) ? 2 : 1));
 		check (seen.gap >= GAP_FLOOR);
 
 		arc_scan_free (scan);
@@ -1001,8 +1000,7 @@ check_list (void)
 		g_free (name);
 	}
 	item = item_named (list, "sel/flink");
-	check (!link_made ("flink") || g_strcmp0 (item->target, "../outside/f.bin") == 0 ||
-	       g_strcmp0 (item->target, "..\\outside\\f.bin") == 0);
+	check (!link_made ("flink") || (item != NULL && (g_strcmp0 (item->target, "../outside/f.bin") == 0 || g_strcmp0 (item->target, "..\\outside\\f.bin") == 0)));
 	check (item_named (list, "sel/nest/h.bin") != NULL);
 	check (item_named (list, "sel/other/i.bin") != NULL);
 	check (item_named (list, "sel/share/inner/p.bin") != NULL);
@@ -1038,8 +1036,8 @@ check_list (void)
 	check (item_named (list, "sel/sub/loop/a.bin") == NULL);
 	/* Named, so a program walking for itself can be told to leave it out. */
 	check (!link_made ("sub/loop") || named_in (list->again, "sel/sub/loop"));
-	check (!link_made ("nowhere") || item_named (list, "sel/nowhere")->nowhere);
-	check (!link_made ("flink") || !item_named (list, "sel/flink")->nowhere);
+	check (!link_made ("nowhere") || (item_named (list, "sel/nowhere") != NULL && item_named (list, "sel/nowhere")->nowhere));
+	check (!link_made ("flink") || (item_named (list, "sel/flink") != NULL && !item_named (list, "sel/flink")->nowhere));
 	check (item_named (list, "sel/share/j.bin") != NULL);
 	check (!link_made ("jlink") || item_named (list, "sel/jlink/l.bin") != NULL);
 	check (list->left_out->len == 0);

@@ -191,12 +191,13 @@ main (int argc, char *argv[])
 
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "1", TRUE);
 
+	tmp = test_scratch_config_home ("nemo-guard-pause-XXXXXX");
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
+		g_free (tmp);
 		return 77;
 	}
 
-	tmp = test_scratch_config_home ("nemo-guard-pause-XXXXXX");
 	nemo_global_preferences_init ();
 
 	/* Keeps each progress alive until its "finished" idle has run, so the

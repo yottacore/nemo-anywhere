@@ -113,6 +113,9 @@ main (int argc, char **argv)
 		check (g_file_set_contents (path, file_text, -1, NULL));
 		if (!mode_blocks_reads ()) {
 			g_print ("note: the file's mode can't stop reads here\n");
+			g_free (path);
+			g_free (dir);
+			g_free (tmp);
 			return SKIP;
 		}
 		check (g_chmod (path, 0) == 0);
@@ -120,6 +123,9 @@ main (int argc, char **argv)
 			g_print ("note: the file still reads at mode 0\n");
 			g_free (text);
 			g_chmod (path, 0600);
+			g_free (path);
+			g_free (dir);
+			g_free (tmp);
 			return SKIP;
 		}
 	}
