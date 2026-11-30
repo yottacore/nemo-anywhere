@@ -36,7 +36,7 @@ from xml.sax.saxutils import escape
 ICON_DIRS = ("vendor/icons", "assets/icons")
 WIDGET_DIRS = ("vendor/themes",)
 
-# Built by a tool, meaningless inside a resource, or not ours to ship.
+# Built by a tool, meaningless inside a resource, or not ours to bundle.
 SKIP_NAMES = {"icon-theme.cache", ".gitignore", "thumbnail.png"}
 
 # Text compresses to a fraction of itself; png and the like already are.

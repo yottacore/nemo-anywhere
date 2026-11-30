@@ -1136,7 +1136,7 @@ try {
 ##		- 2026-09-15: Stage 3 runs the meson suite ahead of the --version smoke.
 ##		- 2026-08-04: Optional Authenticode signing of the packed exe (stage 5, after
 ##		  pack), configured entirely by env (NEMO_SIGN_*); no-op/warn when unconfigured
-##		  or signtool is absent, so unsigned dev builds still ship. -NoSign to skip.
+##		  or signtool is absent, so unsigned dev builds still go out. -NoSign to skip.
 ##		- 2026-08-04: Dogfood is now the single packed exe, dropped as one file in the
 ##		  by-self win64 folder (its own stage 6, after pack); the old robocopy of the
 ##		  app\+mingw64\ bundle into a nemo-anywhere\ subfolder is gone.
