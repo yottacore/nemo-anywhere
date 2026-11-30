@@ -53,6 +53,8 @@ while (($#)); do case "$1" in
 	*)         out="$1"; shift ;;
 esac; done
 ((probeOnly)) || [[ -n "${out}" ]] || fDie "usage: profile-run.bash <output.svg> [--secs N] [--hz N] [--bin PATH]"
+## Both reach arithmetic and a division; 0 or a word would fail deep in the run, or worse.
+[[ "${secs}" =~ ^[1-9][0-9]{0,5}$ && "${hz}" =~ ^[1-9][0-9]{0,3}$ ]] || fDie "--secs and --hz take a whole number above 0, not ${secs} and ${hz}"
 
 
 #••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••

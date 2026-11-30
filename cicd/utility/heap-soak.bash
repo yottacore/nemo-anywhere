@@ -138,6 +138,8 @@ fGrowth(){
 }
 
 echo "[ Test $(sed -n 's/^##[[:space:]]*\(- \)\{0,1\}Test ID: //p' "${BASH_SOURCE[0]}") ${BASH_SOURCE[0]##*/} ]"
+## Counts only, before any arithmetic or the container's command line sees them.
+for n in "${rounds}" "${margin}" "${plant}"; do [[ "${n}" =~ ^[0-9]{1,12}$ ]] || fDie "SOAK_ROUNDS, SOAK_MARGIN and SOAK_PLANT take a count, not ${n}"; done
 ((rounds >= 2 && rounds % 2 == 0)) || fDie "SOAK_ROUNDS has to be even and at least 2, not ${rounds}"
 failed=0
 
