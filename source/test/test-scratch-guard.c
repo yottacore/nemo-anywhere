@@ -31,6 +31,7 @@ main (void)
 	g_autofree char *root = NULL, *keep_dir = NULL, *precious = NULL;
 	g_autofree char *doomed = NULL, *inner = NULL, *inner_file = NULL, *link = NULL;
 	g_autofree char *stranger = NULL, *stranger_file = NULL;
+	g_autofree char *via = NULL, *kept_sub = NULL, *kept_file = NULL, *through = NULL;
 
 	root = test_scratch_dir ("nemo-scratch-guard-XXXXXX", NULL);
 	g_assert (root != NULL);
@@ -58,6 +59,17 @@ main (void)
 	/* The link was removed as itself, and what it pointed at wasn't touched. */
 	check (g_file_test (keep_dir, G_FILE_TEST_IS_DIR));
 	check (g_file_test (precious, G_FILE_TEST_IS_REGULAR));
+
+	/* A link part way down the path asked for is refused too, rather than
+	   followed to what it points at. Both ends stay in root. */
+	kept_sub = g_build_filename (keep_dir, "sub", NULL);
+	g_mkdir_with_parents (kept_sub, 0700);
+	kept_file = make_file (kept_sub, "also-precious.txt");
+	via = g_build_filename (root, "via", NULL);
+	check (symlink (keep_dir, via) == 0);
+	through = g_build_filename (via, "sub", NULL);
+	check (!test_scratch_remove_tree (through));
+	check (g_file_test (kept_file, G_FILE_TEST_IS_REGULAR));
 
 	/* Anything outside a directory this process made is refused outright. The
 	 * one that exists is made by hand and thrown away by name below: if this

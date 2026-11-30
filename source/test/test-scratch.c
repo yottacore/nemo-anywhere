@@ -232,12 +232,54 @@ let_go_of_made_dirs (void)
 	}
 }
 
+/* TRUE when each step from root down to canon is a real directory on root's
+   device. canon is checked lexically against root, so a link part way down
+   would otherwise lead the walk somewhere else. */
+static gboolean
+reached_without_links (const char *root, const char *canon, guint32 *device)
+{
+	GFile *step = g_file_new_for_path (root);
+	gchar **parts = g_strsplit_set (canon + strlen (root), G_DIR_SEPARATOR_S "/", -1);
+	gboolean ok = TRUE;
+	guint i;
+
+	*device = 0;
+	for (i = 0; ok; i++) {
+		GFileInfo *info = g_file_query_info (step, WALK_ATTRIBUTES,
+						     G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+
+		ok = info != NULL && is_real_dir (info) && (i == 0 || device_of (info) == *device);
+		if (ok && i == 0) {
+			*device = device_of (info);
+		}
+		g_clear_object (&info);
+
+		while (parts[i] != NULL && parts[i][0] == '\0') {
+			i++;
+		}
+		if (parts[i] == NULL) {
+			break;
+		}
+		{
+			GFile *next = g_file_get_child (step, parts[i]);
+
+			g_object_unref (step);
+			step = next;
+		}
+	}
+
+	g_strfreev (parts);
+	g_object_unref (step);
+	return ok;
+}
+
 gboolean
 test_scratch_remove_tree (const char *path)
 {
 	GFile *file;
-	GFileInfo *info;
+	GStatBuf st;
 	char *canon;
+	guint32 device;
 	gboolean ok = FALSE;
 
 	canon = g_canonicalize_filename (path, NULL);
@@ -247,16 +289,22 @@ test_scratch_remove_tree (const char *path)
 		return FALSE;
 	}
 
-	wait_for_font_setup ();
-	file = g_file_new_for_path (canon);
-	info = g_file_query_info (file, WALK_ATTRIBUTES,
-				  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-	if (info != NULL && is_real_dir (info)) {
-		remove_tree_waiting (file, device_of (info));
-		ok = !g_file_query_exists (file, NULL);
+	if (g_lstat (canon, &st) != 0) {
+		g_free (canon);
+		return FALSE;
 	}
 
-	g_clear_object (&info);
+	wait_for_font_setup ();
+	if (!reached_without_links (g_ptr_array_index (made, made_dir_holding (canon)), canon, &device)) {
+		g_printerr ("scratch: refused to remove %s, the way there isn't plain directories\n", path);
+		g_free (canon);
+		return FALSE;
+	}
+
+	file = g_file_new_for_path (canon);
+	remove_tree_waiting (file, device);
+	ok = !g_file_query_exists (file, NULL);
+
 	g_object_unref (file);
 	g_free (canon);
 	return ok;
@@ -628,6 +676,8 @@ own_display_by_hand (const char *screen)
 	if (child == 0) {
 		char *display = g_strconcat (":", number, NULL);
 
+		/* The keeper _exits, so dirs made before the fork are this copy's. */
+		made_by = getpid ();
 		g_setenv ("DISPLAY", display, TRUE);
 		g_free (display);
 		return;
