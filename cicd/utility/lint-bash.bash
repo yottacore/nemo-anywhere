@@ -66,6 +66,8 @@ fi
 ## which read as no window in the GUI smoke check. Give them a here-string.
 ## Test ID: ddf3e
 earlyExit="$(grep -nE '(^|[^|])[|][[:space:]]*grep([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[a-zA-Z]*[qm]' "${files[@]}" || true)"
+## The same with the pipe ending one line and grep starting the next.
+earlyExit+="$(awk 'FNR == 1 { prev = "" } prev ~ /(^|[^|])[|][[:space:]]*$/ && /^[[:space:]]*grep([[:space:]]+-[^[:space:]]+)*[[:space:]]+-[a-zA-Z]*[qm]/ { print FILENAME ":" FNR ":" $0 } { prev = $0 }' "${files[@]}")"
 if [[ -n "${earlyExit}" ]]; then
 	printf '%s\n' "${earlyExit}"
 	fEcho "FAILED: Bash lint: grep -q or -m reading a pipe - feed it a here-string"

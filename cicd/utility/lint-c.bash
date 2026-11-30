@@ -452,7 +452,7 @@ fRun fCheckFixedHeight
 ## Test ID: dcwxs
 fCheckMeasureCache(){
 	local src='source/src/nemo-list-view.c'
-	local body
+	local body freeBody
 
 	[[ -f "${src}" ]] || return 0
 	grep -q -F 'samples->measured' "${src}" || return 0
@@ -466,8 +466,9 @@ fCheckMeasureCache(){
 	fi
 
 	## Thrown away with the samples, or a zoom leaves widths from the old font.
-	if ! awk '/^column_samples_free/ { on=1 } on { print } on && /^}/ { exit }' "${src}" |
-	     grep -q -F 'samples->measured'; then
+	## Read in full first: grep -q quitting early would SIGPIPE awk, and pipefail reads that as no match.
+	freeBody="$(awk '/^column_samples_free/ { on=1 } on { print } on && /^}/ { exit }' "${src}")"
+	if ! grep -q -F 'samples->measured' <<< "${freeBody}"; then
 		fEcho "FAIL: ${src}: the remembered widths must go when the samples do"
 		exit 2
 	fi
@@ -671,7 +672,7 @@ fCheckDigestAttrOrder(){
 
 	body="$(awk '/^nemo_file_digest_write_attr/ { on=1 } on { print } on && /^}/ { on=0 }' "${src}")"
 
-	order="$(grep -o 'nemo_file_xattr_set (file, ATTR_[A-Z]*' <<< "${body}" | sed 's/.*ATTR_//' | tr '\n' ' ')"
+	order="$(grep -o 'nemo_file_xattr_set (file, ATTR_[A-Z]*' <<< "${body}" | sed 's/.*ATTR_//' | tr '\n' ' ' || true)"
 
 	if [[ "${order}" != "DIGEST BYTES MTIME " ]]; then
 		fEcho "FAIL: ${src}: the checksum attributes must be written DIGEST, BYTES, MTIME (got: ${order:-none})"
@@ -1839,7 +1840,7 @@ candidates+="$("${GIT[@]}" ls-files --others --exclude-standard)"
 
 ## Keep C sources that still exist, dedup. Vendored code is checked like our
 ## own, and a finding there goes in .cppcheck-suppressions with its reason,
-## since the the file stays as it came. shcl-old is only built into a test, and
+## since the file stays as it came. shcl-old is only built into a test, and
 ## source/unused is upstream code nothing builds.
 ## SHCL is a header with its implementation behind SHCL_IMPLEMENTATION, which
 ## is one of the configurations cppcheck tries on it by itself.
