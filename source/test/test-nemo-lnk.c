@@ -975,6 +975,20 @@ test_write (void)
 	g_free (lnk_path);
 	g_free (target);
 
+	/* A name that isn't UTF-8 can't be written as UTF-16, so it's refused rather than written as a shortcut to nothing. Some file systems refuse the name first. */
+	target = g_build_filename (root, "caf\xe9.txt", NULL);
+	if (g_file_set_contents (target, "x", -1, NULL)) {
+		lnk_path = g_build_filename (root, "latin1.lnk", NULL);
+		check (!nemo_lnk_write (lnk_path, target, TRUE, &error));
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME));
+		g_clear_error (&error);
+		check (!g_file_test (lnk_path, G_FILE_TEST_EXISTS));
+		g_free (lnk_path);
+	} else {
+		g_printerr ("note: this file system takes only UTF-8 names, so the Latin-1 check is skipped\n");
+	}
+	g_free (target);
+
 	/* Nothing to point at. */
 	lnk_path = g_build_filename (root, "gone.lnk", NULL);
 	target = g_build_filename (root, "gone.txt", NULL);
