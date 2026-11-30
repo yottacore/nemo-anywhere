@@ -45,6 +45,7 @@ typedef struct {
 	char     *icon_location;  /* the file the icon is taken from, as written */
 } NemoLnk;
 
+/* Fill lnk, which holds nothing to free on FALSE; on TRUE nemo_lnk_clear frees it. */
 gboolean nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk);
 gboolean nemo_lnk_read  (const char *lnk_path, NemoLnk *lnk);
 void     nemo_lnk_clear (NemoLnk *lnk);
@@ -83,7 +84,8 @@ char    *nemo_lnk_portable_path (const char *target_path);
    Portable is the path with an environment variable in it, which Windows
    follows too, even from a shortcut made elsewhere; off Windows a share path
    goes there as well, for the same reason. Fails with G_IO_ERROR_EXISTS when
-   lnk_path is taken. */
+   lnk_path is taken, and G_IO_ERROR_INVALID_FILENAME when the target's path
+   isn't UTF-8, since a shortcut keeps it as UTF-16. */
 gboolean nemo_lnk_write (const char  *lnk_path,
                          const char  *target_path,
                          gboolean     with_portable,

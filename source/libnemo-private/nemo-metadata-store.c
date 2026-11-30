@@ -543,6 +543,7 @@ nemo_metadata_store_rename (const char *old_uri,
 	 * leaves at once; past that the descendant scan below is one pass over
 	 * the store, which only ever has folders given settings of their own. */
 	if (g_hash_table_size (store) == 0) {
+		sync_count_locked ();
 		g_mutex_unlock (&store_mutex);
 		return;
 	}
