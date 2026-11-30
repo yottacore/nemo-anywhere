@@ -744,6 +744,27 @@ check_damage (void)
 	check (nemo_cache_db_prune (&rules, NULL, NULL, NULL) == NEMO_CACHE_PRUNE_DONE);
 }
 
+/* A store that can't be opened isn't tried again until the least gap is up,
+ * or the timer opens it and warns every minute. */
+static void
+check_cant_open (void)
+{
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *aside = g_strconcat (path, ".aside", NULL);
+	NemoCachePruneRules rules = rules_now ();
+	gint64 due = 0;
+
+	nemo_cache_db_close ();
+	check (g_rename (path, aside) == 0);
+	check (g_mkdir (path, 0700) == 0);
+
+	check (nemo_cache_db_prune (&rules, NULL, NULL, &due) == NEMO_CACHE_PRUNE_FAILED);
+	check (due == rules.now + rules.gap_min_secs);
+
+	check (g_rmdir (path) == 0);
+	check (g_rename (aside, path) == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -780,6 +801,7 @@ main (int argc, char *argv[])
 	check_batch_bytes (db);
 	check_waiting_writer (db);
 	check_damage ();
+	check_cant_open ();
 	check_size_limit ();
 
 	nemo_cache_db_close ();
