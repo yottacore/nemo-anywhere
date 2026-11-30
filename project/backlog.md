@@ -671,6 +671,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The items below with this ID as their parent are what it left.
 	- Progress log:
 		- 20261130-131500: Read 711 files. Fixed code review 20261128 items 27, 44, 64, 72, 74 to 77, 79, 80, 84, 85, 119 and 131. Items 38, 41, 73, 88, 118 and 134 are fixed and wait on native Windows, and item 37 is half done. Fixed about 120 test files: checks that couldn't fail, usage errors and broken setup read as SKIP, late callbacks into gone stack frames, and fixed sleeps. The scratch helper's remove could follow a link out of the scratch folder, and the test fence let an overlong path through. A few cicd scripts died with no message on a missing version or pkg, and Ctrl+C with the run log on exited 141.
+		- 20261130-150000: Item 76 canceled. A backslash stays a separator, so no file gets one in its name.
 	- Decisions:
 		- Decided against, too small to matter: `sscanf %d` in nemo-folder-settings.c, whose callers clamp; `hdrop_block` written twice in the clipboard and drag win32 files; the appearance module's static list not freed at exit; Settings search walking the dialog on each keystroke, with no measured cost; `names_skipped` in arc-command.c on short lists; `10#` in pack-setup.bash on our own version; an unquoted word list in the Windows lane, checked word by word right after; `sed | head` in result-line.bash; `test_init` exiting 1 with no display, which the suite always has; a dead `#if 0` block in test-nemo-lnk.c.
 		- Decided against, covered elsewhere: a same-size edit within a second keeping its checksum is item 14 of code review 20261128. install.ps1's `#----` section rules stay, since PowerShell files keep their own form.
@@ -2064,8 +2065,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 76. A file whose name has a backslash is extracted as a folder and a file.
 	- ID: 2026112815520076
 	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
+	- Status: Canceled
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2078,15 +2078,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: every backslash is taken as a separator. Its comment says a backslash isn't a name character on either platform, which isn't so off Windows.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
-	- Test case: dfy75, check_backslash_in_name, and dbj6w's backslash checks.
-	- Actual fix: off Windows a backslash is part of the name. libarchive 3.7.4 keeps it in tar, 7z and rar names.
-	- Verified: 20261130, dfy75 and dbj6w fail on the old code and pass after.
-	- Branch: fixup3
-	- Commit: e2d4c010
-	- Decided: this replaces dbj6w's older rule that a backslash is a separator on every platform.
-	- Zip still turns a backslash into `/`, in libarchive's own reader. Not ours.
-	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
-	- Closed: 20261130-131500
+	- Test case: dfy75, check_backslash_in_name: `back\slash.txt` in a tar comes out as `back/slash.txt`. dbj6w's backslash checks.
+	- Decisions:
+		- Decided: we never make a file with a backslash in its name. A backslash is a separator on every platform, as before, so these names don't round-trip.
+		- 20261130: e2d4c010 kept the backslash off Windows. Changed my mind, and bslash put the separator rule back.
+	- Branch: bslash
+	- Closed: 20261130-150000
 
 - Code review 20261128 item 77. A wrong archive password takes about 6 s, ends with "Too many incorrect passphrases", and can't be typed again.
 	- ID: 2026112815520077
