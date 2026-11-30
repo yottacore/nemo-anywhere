@@ -32,9 +32,6 @@ from typing import TypedDict
 
 CANVAS = 48
 
-# ---------------------------------------------------------------------------
-# Palettes
-#
 # Luna is the warm amber-and-cream of Windows XP: saturated fills, a firm
 # outline, everything a little chunky. Aero is Windows 7 - glassier and softly
 # lit, its cool blues kept for glass, screens, and discs while the folder stays
@@ -167,7 +164,6 @@ def grad(gid: str, top: str, bottom: str, x1: float = 0, y1: float = 0, x2: floa
     )
 
 
-# ---------------------------------------------------------------------------
 # Base shapes. Each returns (defs, body).
 
 def base_folder(t: Theme, open_lid: bool = False) -> tuple[str, str]:
@@ -385,7 +381,6 @@ BASES = {
 }
 
 
-# ---------------------------------------------------------------------------
 # Glyphs, drawn in a 24x24 box and placed by the caller.
 
 GLYPHS = {
@@ -456,7 +451,6 @@ def band(color: str) -> str:
     )
 
 
-# ---------------------------------------------------------------------------
 # The set. name -> (context, base, glyph, glyph color key, placement)
 #
 # placement: "front" is on a folder's front panel, "badge" is the lower-right
