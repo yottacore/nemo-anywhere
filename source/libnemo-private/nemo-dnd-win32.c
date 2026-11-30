@@ -461,7 +461,7 @@ data_set_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *medium, BOOL take
 	}
 
 	if (want->cfFormat == RegisterClipboardFormatW (PERFORMED_EFFECT_FORMAT) &&
-	    mine.tymed == TYMED_HGLOBAL) {
+	    mine.tymed == TYMED_HGLOBAL && GlobalSize (mine.hGlobal) >= sizeof (DWORD)) {
 		const DWORD *said = GlobalLock (mine.hGlobal);
 
 		if (said != NULL) {

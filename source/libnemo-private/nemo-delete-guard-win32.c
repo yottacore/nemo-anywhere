@@ -199,9 +199,11 @@ path_is_home (const char *path, gboolean or_above)
 	home = g_utf8_casefold (canon, -1);
 	g_free (canon);
 
+	/* A drive root keeps its trailing separator through the canonicalize. */
 	len = strlen (mine);
 	found = strcmp (mine, home) == 0 ||
-		(or_above && strncmp (home, mine, len) == 0 && G_IS_DIR_SEPARATOR (home[len]));
+		(or_above && len > 0 && strncmp (home, mine, len) == 0 &&
+		 (G_IS_DIR_SEPARATOR (home[len]) || G_IS_DIR_SEPARATOR (mine[len - 1])));
 
 	g_free (mine);
 	g_free (home);
