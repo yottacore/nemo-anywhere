@@ -156,8 +156,7 @@ time_stop (NemoProgressInfoManager *manager,
 	}
 	g_signal_handler_disconnect (manager, watch_id);
 
-	/* A job that ends quickly can still have a progress report queued, and
-	   the next case's StopCase may sit at this one's address. */
+	/* A job that ends quickly can still have a progress report queued, and the next case's StopCase may sit at this one's address. */
 	if (stop->info != NULL) {
 		g_signal_handlers_disconnect_by_data (stop->info, stop);
 		g_object_unref (stop->info);

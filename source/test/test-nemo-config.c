@@ -476,8 +476,7 @@ test_is_default (NemoConfigGroup *prefs, NemoConfigGroup *list_view)
 	g_object_unref (inverted);
 }
 
-/* Setting a comment appends a line rather than replacing one, so re-applying
- * it on every write grew the same comment without bound. */
+/* Setting a comment appends a line rather than replacing one, so re-applying it on every write grew the same comment without bound. */
 static void
 test_comment_written_once (NemoConfigGroup *prefs)
 {

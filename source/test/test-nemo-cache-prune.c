@@ -703,8 +703,7 @@ check_size_limit (void)
 	check (nemo_cache_db_prune_size_limit (INFINITY) == G_MAXINT64);
 }
 
-/* A damaged page deep in the file doesn't stop it opening, so the pass is what
- * finds it. It leaves a marker, and the next open starts over. */
+/* A damaged page deep in the file doesn't stop it opening, so the pass is what finds it. It leaves a marker, and the next open starts over. */
 static void
 check_damage (void)
 {

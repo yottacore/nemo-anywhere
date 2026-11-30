@@ -762,8 +762,7 @@ written_yet (const Feed *feed)
 	const char *name;
 	gboolean seen = FALSE;
 
-	/* Whatever name the entry is going in under, a file bigger than the old
-	   one means its data has started. */
+	/* Whatever name the entry is going in under, a file bigger than the old one means its data has started. */
 	while (dir != NULL && !seen && (name = g_dir_read_name (dir)) != NULL) {
 		char *path = g_build_filename (feed->watch_dir, name, NULL);
 		GStatBuf st;
