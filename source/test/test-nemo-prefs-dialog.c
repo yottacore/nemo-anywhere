@@ -193,10 +193,12 @@ test_widgets (GtkWidget *dialog)
 static gboolean
 take_keyboard (GtkWidget *window)
 {
+	/* A session that never gives it, such as another user's locked console, would otherwise cost 5 s a try. */
+	static gboolean ever_had, never_will;
 	int i;
 
 	gtk_window_present (GTK_WINDOW (window));
-	for (i = 0; i < 500 && !gtk_window_has_toplevel_focus (GTK_WINDOW (window)); i++) {
+	for (i = 0; i < 500 && !never_will && !gtk_window_has_toplevel_focus (GTK_WINDOW (window)); i++) {
 		if (i % 10 == 0 && gtk_widget_get_mapped (window)) {
 			gdk_window_focus (gtk_widget_get_window (window), GDK_CURRENT_TIME);
 		}
@@ -204,6 +206,11 @@ take_keyboard (GtkWidget *window)
 		while (gtk_events_pending ()) {
 			gtk_main_iteration ();
 		}
+	}
+	if (gtk_window_has_toplevel_focus (GTK_WINDOW (window))) {
+		ever_had = TRUE;
+	} else if (!ever_had) {
+		never_will = TRUE;
 	}
 
 	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));

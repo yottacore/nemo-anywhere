@@ -1198,7 +1198,6 @@ main (int argc, char *argv[])
 	test_comment_written_once (prefs);
 	test_persistence ();
 	test_external_edit (prefs);
-	test_unreadable_file_kept (prefs);
 	test_nul_survives_save (window_state);
 	test_oversized_file_refused (prefs);
 	test_duplicate_key_falls_back (prefs, list_view);
@@ -1209,6 +1208,8 @@ main (int argc, char *argv[])
 	test_changed_on_main_thread (prefs);
 	test_backslash_paths_round_trip (prefs, window_state);
 	test_many_reloads (window_state);
+	/* After every check that waits on the monitor, which macOS stops once the path was a folder. */
+	test_unreadable_file_kept (prefs);
 	test_float_under_comma_locale ();
 	test_keys_keep_their_own_values ();
 

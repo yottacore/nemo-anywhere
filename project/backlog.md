@@ -1565,6 +1565,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
 	- Test case: none yet.
 
+- On macOS the settings file stops being watched once its path was a folder for a moment.
+	- ID: 2026112917021400
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261129-170214
+	- Opened by: t00mietum
+	- Target OS: macOS
+	- Target version: rc.2
+	- Steps to reproduce: dav3s with its unreadable-file case before the cases that edit the file from outside, on b26.
+	- Incorrect behavior: no later outside edit is seen, so every case after it waits out its time and fails.
+	- Expected behavior: outside edits are seen again once the path is a file again, as on Linux and Windows.
+	- Note: dav3s runs that case last since 20261129, so the suite passes. A fix wants the watch set up again when the path changes kind.
+	- Test case: none yet. A case of its own that runs on macOS.
+
 - A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
 	- ID: 2026112822435908
 	- Type: Bug
