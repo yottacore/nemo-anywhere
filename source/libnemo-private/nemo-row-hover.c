@@ -274,6 +274,19 @@ row_hover_update (GtkWidget *tree_view)
 	gtk_css_provider_load_from_data (provider, css, -1, NULL);
 }
 
+static void
+style_updated (GtkWidget *tree_view, G_GNUC_UNUSED gpointer user_data)
+{
+	row_hover_update (tree_view);
+}
+
+/* Swapped, so the tree view comes first and the settings last. */
+static void
+hover_setting_changed (GtkWidget *tree_view, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer settings)
+{
+	row_hover_update (tree_view);
+}
+
 void
 nemo_row_hover_attach (GtkWidget *tree_view)
 {
@@ -285,10 +298,8 @@ nemo_row_hover_attach (GtkWidget *tree_view)
 					GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_set_data_full (G_OBJECT (tree_view), "nemo-row-hover", provider, g_object_unref);
 
-	g_signal_connect (tree_view, "style-updated", G_CALLBACK (row_hover_update), NULL);
-	g_signal_connect_object (nemo_list_view_preferences,
-				 "changed::" NEMO_PREFERENCES_LIST_VIEW_ROW_HOVER_COLOR,
-				 G_CALLBACK (row_hover_update), tree_view, G_CONNECT_SWAPPED);
+	g_signal_connect (tree_view, "style-updated", G_CALLBACK (style_updated), NULL);
+	g_signal_connect_object (nemo_list_view_preferences, "changed::" NEMO_PREFERENCES_LIST_VIEW_ROW_HOVER_COLOR, G_CALLBACK (hover_setting_changed), tree_view, G_CONNECT_SWAPPED);
 
 	row_hover_update (tree_view);
 }

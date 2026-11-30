@@ -43,6 +43,7 @@ typedef struct {
 	char     *arguments;
 	char     *description;
 	char     *icon_location;  /* the file the icon is taken from, as written */
+	char     *icon_env_path;  /* the same with %NAME% variables, which Windows reads first */
 } NemoLnk;
 
 /* Fill lnk, which holds nothing to free on FALSE; on TRUE nemo_lnk_clear frees it. */

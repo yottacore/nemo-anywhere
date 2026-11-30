@@ -63,11 +63,14 @@
 #define FLAG_FORCE_NO_LINK_INFO 0x0100
 #define FLAG_HAS_EXP_STRING     0x0200
 #define FLAG_HAS_DARWIN_ID      0x1000
+#define FLAG_HAS_EXP_ICON       0x4000
 
 /* EnvironmentVariableDataBlock: a fixed 260 character path, ANSI then UTF-16. */
 #define ENV_BLOCK_SIGNATURE 0xA0000001
 #define ENV_BLOCK_SIZE      0x314
 #define ENV_PATH_CHARS      260
+/* IconEnvironmentDataBlock: the icon's file, laid out the same way. */
+#define ICON_BLOCK_SIGNATURE 0xA0000007
 
 #define INFO_VOLUME_AND_PATH 0x1
 #define INFO_NETWORK         0x2
@@ -265,6 +268,23 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 	g_free (suffix);
 }
 
+/* The path in an environment variable or icon block, or NULL when it's empty. block holds ENV_BLOCK_SIZE bytes. */
+static char *
+env_block_path (const guint8 *block)
+{
+	char *path = utf16_in_block (block, ENV_BLOCK_SIZE, 8 + ENV_PATH_CHARS);
+
+	if (path == NULL || path[0] == '\0') {
+		g_free (path);
+		path = ansi_in_block (block, 8 + ENV_PATH_CHARS, 8);
+	}
+	if (path != NULL && path[0] == '\0') {
+		g_clear_pointer (&path, g_free);
+	}
+
+	return path;
+}
+
 static gboolean
 read_string (const guint8 *bytes, gsize length, gsize *pos,
 	     gboolean unicode, char **out)
@@ -357,25 +377,19 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 		return TRUE;
 	}
 
-	/* Windows reads the block only when the flag says to, and so does this. */
-	while ((flags & FLAG_HAS_EXP_STRING) && pos + 8 <= length) {
+	/* Windows reads each block only when its flag says to, and so does this. */
+	while ((flags & (FLAG_HAS_EXP_STRING | FLAG_HAS_EXP_ICON)) && pos + 8 <= length) {
 		guint32 size = get_u32 (bytes + pos);
+		guint32 signature;
 
 		if (size < 8 || size > length - pos) {
 			break;
 		}
-		if (get_u32 (bytes + pos + 4) == ENV_BLOCK_SIGNATURE && size >= ENV_BLOCK_SIZE) {
-			const guint8 *block = bytes + pos;
-
-			lnk->env_path = utf16_in_block (block, ENV_BLOCK_SIZE, 8 + ENV_PATH_CHARS);
-			if (lnk->env_path == NULL || lnk->env_path[0] == '\0') {
-				g_free (lnk->env_path);
-				lnk->env_path = ansi_in_block (block, 8 + ENV_PATH_CHARS, 8);
-			}
-			if (lnk->env_path != NULL && lnk->env_path[0] == '\0') {
-				g_clear_pointer (&lnk->env_path, g_free);
-			}
-			break;
+		signature = get_u32 (bytes + pos + 4);
+		if (size >= ENV_BLOCK_SIZE && signature == ENV_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_STRING) && lnk->env_path == NULL) {
+			lnk->env_path = env_block_path (bytes + pos);
+		} else if (size >= ENV_BLOCK_SIZE && signature == ICON_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_ICON) && lnk->icon_env_path == NULL) {
+			lnk->icon_env_path = env_block_path (bytes + pos);
 		}
 		pos += size;
 	}
@@ -447,6 +461,7 @@ nemo_lnk_clear (NemoLnk *lnk)
 	g_free (lnk->arguments);
 	g_free (lnk->description);
 	g_free (lnk->icon_location);
+	g_free (lnk->icon_env_path);
 	memset (lnk, 0, sizeof *lnk);
 }
 
@@ -473,7 +488,7 @@ nemo_lnk_display_target (const NemoLnk *lnk)
 	return g_strdup (lnk->relative_path);
 }
 
-/* \\server\share, in either slash and in the long form, but not \\?\C:\ or a
+/* \\server\share, in either slash and in each long form, but not \\?\C:\ or a
    device. */
 static gboolean
 is_share_path (const char *path)
@@ -487,9 +502,10 @@ is_share_path (const char *path)
 
 	spelled = g_strdup (path);
 	g_strdelimit (spelled, "/", '\\');
-	if (g_ascii_strncasecmp (spelled, "\\\\?\\UNC\\", 8) == 0) {
+	if (g_ascii_strncasecmp (spelled, "\\\\?\\UNC\\", 8) == 0 || g_ascii_strncasecmp (spelled, "\\\\.\\UNC\\", 8) == 0 ||
+	    g_ascii_strncasecmp (spelled, "\\??\\UNC\\", 8) == 0) {
 		share = TRUE;
-	} else if (g_str_has_prefix (spelled, "\\\\?\\") || g_str_has_prefix (spelled, "\\\\.\\")) {
+	} else if (g_str_has_prefix (spelled, "\\\\?\\") || g_str_has_prefix (spelled, "\\\\.\\") || g_str_has_prefix (spelled, "\\??\\")) {
 		share = FALSE;
 	} else {
 		share = spelled[0] == '\\' && spelled[1] == '\\';
@@ -526,7 +542,8 @@ nemo_lnk_points_at_share (const NemoLnk *lnk)
 	return (lnk->net_share != NULL && lnk->local_path == NULL) ||
 	       is_share_path (lnk->local_path) ||
 	       expands_to_share (lnk->env_path) ||
-	       expands_to_share (lnk->icon_location);
+	       expands_to_share (lnk->icon_location) ||
+	       expands_to_share (lnk->icon_env_path);
 }
 
 /* Casefolded, since Windows names don't keep case. */
