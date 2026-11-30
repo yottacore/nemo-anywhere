@@ -23,6 +23,7 @@
 
 #include "nemo-favorites.h"
 #include "nemo-favorite-vfs-file.h"
+#include "nemo-share.h"
 
 /* Favorites live at the config file root, not in a section. */
 #define FAVORITES_SCHEMA ""
@@ -110,6 +111,8 @@ static guint signals[LAST_SIGNAL] = {0, };
  * rebuilds it on every stored change. Recursive because the mutating paths call
  * back into the lookups. */
 static GRecMutex infos_lock;
+
+static gint name_lookups;
 
 static void finish_add_favorite (NemoFavorites *favorites,
                                  const gchar   *uri,
@@ -762,7 +765,12 @@ finish_add_favorite (NemoFavorites *favorites,
     info->uri = g_strdup (uri);
 
     unescaped_uri = g_uri_unescape_string (uri, NULL);
-    info->display_name = g_path_get_basename (unescaped_uri);
+    {
+        g_autofree gchar *base = g_path_get_basename (unescaped_uri);
+
+        /* The name a local file's query would give, so it needn't be asked. */
+        info->display_name = g_utf8_make_valid (base, -1);
+    }
     g_free (unescaped_uri);
 
     info->cached_mimetype = g_strdup (cached_mimetype);
@@ -779,14 +787,21 @@ finish_add_favorite (NemoFavorites *favorites,
 
     g_rec_mutex_unlock (&infos_lock);
 
+    /* Every window loads the list, and loads it again on each change from another, so a share is never asked; a dead one held a worker thread per favorite per load. */
     GFile *gfile = g_file_new_for_uri (uri);
-    g_file_query_info_async (gfile,
-                             G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME,
-                             G_FILE_QUERY_INFO_NONE,
-                             G_PRIORITY_LOW,
-                             NULL,
-                             on_display_name_received,
-                             favorites);
+    g_autofree gchar *host = g_file_is_native (gfile) ? NULL : nemo_share_host_to_reach (gfile);
+
+    if (!g_file_is_native (gfile) && host == NULL)
+    {
+        g_atomic_int_inc (&name_lookups);
+        g_file_query_info_async (gfile,
+                                 G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME,
+                                 G_FILE_QUERY_INFO_NONE,
+                                 G_PRIORITY_LOW,
+                                 NULL,
+                                 on_display_name_received,
+                                 favorites);
+    }
     g_object_unref (gfile);
 
     if (from_saved)
@@ -1295,4 +1310,10 @@ _nemo_favorites_get_display_names (NemoFavorites *favorites)
 
     ret = g_list_reverse (ret);
     return ret;
+}
+
+guint
+_nemo_favorites_name_lookups_for_test (void)
+{
+    return (guint) g_atomic_int_get (&name_lookups);
 }

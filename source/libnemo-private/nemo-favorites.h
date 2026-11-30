@@ -44,6 +44,9 @@ gboolean              _nemo_favorites_has_display_name       (NemoFavorites *fav
 NemoFavoriteInfo     *_nemo_favorites_dup_by_display_name    (NemoFavorites *favorites,
                                                               const gchar   *display_name);
 
+/* How many favorites had their display name asked of their file. For tests. */
+guint                 _nemo_favorites_name_lookups_for_test  (void);
+
 /**
  * NemoFavoriteInfo:
  * @uri: The uri to the favorite file.
