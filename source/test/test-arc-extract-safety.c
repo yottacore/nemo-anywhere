@@ -1051,7 +1051,7 @@ check_folder_mode_and_date (void)
 	g_free (tar);
 }
 
-/* Item 76, Code review 20261128: off Windows a backslash is part of a name, so the name comes back as it went in. */
+/* Item 76, Code review 20261128: a backslash in a tar name is a separator, so no file is made with one in its name. */
 static void
 check_backslash_in_name (void)
 {
@@ -1064,8 +1064,9 @@ check_backslash_in_name (void)
 	archive_done (a);
 
 	check (run_extract (tar, "dest22", NULL));
-	check (lists ("dest22", "back\\slash.txt"));
-	check (holds ("dest22/back\\slash.txt", "one file"));
+	check (lists ("dest22", "back"));
+	check (lists ("dest22/back", "slash.txt"));
+	check (holds ("dest22/back/slash.txt", "one file"));
 
 	g_free (tar);
 }
