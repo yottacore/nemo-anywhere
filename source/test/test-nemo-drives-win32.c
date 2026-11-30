@@ -209,7 +209,7 @@ check_mounts (gboolean glib, char letter, gboolean slow_share)
 		g_autoptr (GFile) mount_root = g_mount_get_root (l->data);
 		g_autofree char *path = g_file_get_path (mount_root);
 
-		if (g_ascii_strcasecmp (path, root) == 0) {
+		if (path != NULL && g_ascii_strcasecmp (path, root) == 0) {
 			found = l->data;
 		}
 	}

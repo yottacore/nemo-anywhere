@@ -66,14 +66,15 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, const char *key, G_GNUC_UNUSED
 
 /* bind target */
 
-/* Iterate the main context until @count moves past @from, or about 2
-   seconds pass. The file monitor is async. */
+/* Iterate the main context until @count moves past @from, or 10 s on this
+   box's scale pass. The file monitor is async, and a loaded sanitizer run
+   went past a fixed 2 s. */
 static void
 wait_for_change (int *count, int from)
 {
-	int spins = 0;
+	gint64 until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
 
-	while (*count == from && spins++ < 1000) {
+	while (*count == from && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
@@ -247,7 +248,7 @@ test_long_list_stacked (NemoConfigGroup *list_view)
 	got = nemo_config_get_strv (root, "favorites");
 	check (got[0] != NULL && g_strcmp0 (got[0], "/home/someone/Documents/projectZ") == 0);
 	check (g_strv_length (got) == g_strv_length ((char **) longer));
-	check (g_strcmp0 (got[2], "/b, c") == 0 && g_strcmp0 (got[3], "[x]") == 0);
+	check (g_strv_length (got) >= 4 && g_strcmp0 (got[2], "/b, c") == 0 && g_strcmp0 (got[3], "[x]") == 0);
 	g_strfreev (got);
 	g_free (text);
 
@@ -404,8 +405,6 @@ test_enum_bind_by_nick (NemoConfigGroup *prefs)
 	nemo_config_reset (prefs, "default-folder-viewer");
 }
 
-/* Setting a comment appends a line rather than replacing one, so re-applying
- * it on every write grew the same comment without bound. */
 /* What Settings' revert arrows read. A key written out at its default still
  * counts as the default, and a control's default goes through its own
  * binding, so an inverted box gives what the box shows. */
@@ -477,6 +476,8 @@ test_is_default (NemoConfigGroup *prefs, NemoConfigGroup *list_view)
 	g_object_unref (inverted);
 }
 
+/* Setting a comment appends a line rather than replacing one, so re-applying
+ * it on every write grew the same comment without bound. */
 static void
 test_comment_written_once (NemoConfigGroup *prefs)
 {
@@ -520,7 +521,6 @@ static void
 test_external_edit (NemoConfigGroup *prefs)
 {
 	char  *path = nemo_config_get_path ();
-	int    spins = 0;
 
 	nemo_config_set_boolean (prefs, "show-hidden-files", FALSE);
 	nemo_config_flush ();
@@ -532,11 +532,7 @@ test_external_edit (NemoConfigGroup *prefs)
 	check (g_file_set_contents (path,
 	                           "preferences:\n\tshow-hidden-files: true\n", -1, NULL));
 
-	/* the monitor is async; give it a bounded chance to fire */
-	while (changed_count == 0 && spins++ < 200) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	wait_for_change (&changed_count, 0);
 
 	check (changed_count >= 1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
@@ -544,14 +540,9 @@ test_external_edit (NemoConfigGroup *prefs)
 	/* A key that was already in the file, edited to a different value. The
 	 * diff has to compare the values, rather than only notice a key appear or go. */
 	changed_count = 0;
-	spins = 0;
 	check (g_file_set_contents (path,
 	                           "preferences:\n\tshow-hidden-files: false\n", -1, NULL));
-
-	while (changed_count == 0 && spins++ < 200) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	wait_for_change (&changed_count, 0);
 
 	check (changed_count >= 1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
@@ -612,17 +603,13 @@ test_nul_survives_save (NemoConfigGroup *window_state)
 	const char   before[] = "window-state:\n\tgeometry: \"a\0b\"\n\tsidebar-width: 444\n";
 	char        *text = NULL;
 	gsize        len = 0;
-	int          spins = 0;
 
 	changed_count = 0;
 	g_signal_connect (window_state, "changed::sidebar-width",
 	                  G_CALLBACK (on_changed), NULL);
 
 	check (g_file_set_contents (path, before, sizeof (before) - 1, NULL));
-	while (changed_count == 0 && spins++ < 200) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	wait_for_change (&changed_count, 0);
 	check (nemo_config_get_int (window_state, "sidebar-width") == 444);
 
 	nemo_config_set_int (window_state, "sidebar-width", 445);
@@ -1185,11 +1172,16 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-config-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
 
 	/* GDK itself logs criticals with no monitor, and those would be fatal. */
 	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
 		g_print ("SKIP: no monitor\n");
+		g_free (tmp);
 		return 77;
 	}
 

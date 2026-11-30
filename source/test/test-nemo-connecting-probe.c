@@ -572,7 +572,7 @@ closed_cb (G_GNUC_UNUSED GCancellable *cancellable, G_GNUC_UNUSED gpointer data)
 	closed = TRUE;
 }
 
-/* Each step waits for what the one before set going. Up to 10 seconds each. */
+/* Each step waits for what the one before set going. Up to 10 seconds each, and 30 for the start, which a sanitizer build on a busy box can take most of 10 over. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -580,7 +580,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	const char *text = window != NULL ? sign_text (&spinning) : NULL;
 	GtkWidget *view;
 
-	if (++waited > 100) {
+	if (++waited > (step == 0 ? 300 : 100)) {
 		report (FALSE, step == 0 ? "the folder never showed" :
 			step == 1 || step == 8 || step == 11 ? "the mount never started" :
 			step == 5 ? "Escape stops the attempt" :

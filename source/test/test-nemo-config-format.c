@@ -46,9 +46,9 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key,
 static void
 wait_for_change (int from)
 {
-	int spins = 0;
+	gint64 until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
 
-	while (changed_count == from && spins++ < 1000) {
+	while (changed_count == from && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
@@ -86,6 +86,14 @@ read_path (const char *path)
 	return text;
 }
 
+/* g_ptr_array_sort hands over pointers to the elements, so g_strcmp0 as is compared pointer bytes. */
+static int
+compare_names (gconstpointer a,
+	       gconstpointer b)
+{
+	return g_strcmp0 (*(const char * const *) a, *(const char * const *) b);
+}
+
 /* Backups in the config dir, by name, sorted. */
 static GPtrArray *
 list_backups (const char *dir)
@@ -100,8 +108,41 @@ list_backups (const char *dir)
 	}
 	if (d != NULL)
 		g_dir_close (d);
-	g_ptr_array_sort (out, (GCompareFunc) g_strcmp0);
+	g_ptr_array_sort (out, compare_names);
 	return out;
+}
+
+/* The backups once there are n, or what's there when the wait runs out. */
+static GPtrArray *
+wait_for_backups (const char *dir, guint n)
+{
+	gint64     until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	GPtrArray *backups = list_backups (dir);
+
+	while (backups->len < n && g_get_monotonic_time () < until) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+		g_ptr_array_unref (backups);
+		backups = list_backups (dir);
+	}
+	return backups;
+}
+
+/* The file once a flush has put want in it, which a store still in its don't-save mode won't. Caller frees. */
+static char *
+wait_for_saved (const char *path, const char *want)
+{
+	gint64  until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	char   *text = NULL;
+
+	do {
+		g_free (text);
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+		nemo_config_flush ();
+		text = read_path (path);
+	} while (strstr (text, want) == NULL && g_get_monotonic_time () < until);
+	return text;
 }
 
 /* settings_backup_YYYYmmDD-HHMMSS_format-v<N>.shcl */
@@ -195,9 +236,8 @@ main (void)
 	                            "\n"
 	                            "##    Format   2\n", -1, NULL));
 	wait_for_change (0);
-	settle ();
+	backups = wait_for_backups (dir, 2);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
-	backups = list_backups (dir);
 	check (backups->len == 2);
 	if (backups->len == 2) {
 		const char *second = g_strcmp0 (backups->pdata[0], first_backup) == 0
@@ -237,10 +277,8 @@ main (void)
 
 	/* Once the file is current again, the change made meanwhile is saved. */
 	check (g_file_set_contents (path, "preferences.show-hidden-files: false\n", -1, NULL));
-	settle ();
+	text = wait_for_saved (path, "show-hidden-files: true");
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
-	nemo_config_flush ();
-	text = read_path (path);
 	check (strstr (text, "show-hidden-files: true") != NULL);
 	g_free (text);
 

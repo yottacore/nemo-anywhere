@@ -69,7 +69,7 @@ main (int argc, char *argv[])
 		return 1;
 	}
 
-	/* An empty list gets no items at all, and the module never reads it. */
+	/* The module never reads the list, so any one will do; it isn't a real file. */
 	files = g_list_append (NULL, ext);
 	items = nemo_menu_provider_get_file_items (NEMO_MENU_PROVIDER (ext), NULL, files);
 	g_list_free (files);

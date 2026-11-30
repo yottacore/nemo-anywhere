@@ -74,8 +74,9 @@ extract_done (G_GNUC_UNUSED GFile    *destination_dir,
 }
 
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
+	*(guint *) data = 0;
 	g_printerr ("FAIL: unpacking did not finish within %d seconds\n",
 		    EXTRACT_TIMEOUT_SECONDS);
 	failures++;
@@ -118,11 +119,13 @@ extract (const char *archive_path,
 	job_succeeded = FALSE;
 
 	nemo_extract_files (archives, dest, NEMO_EXTRACT_HERE, GTK_WINDOW (window), extract_done, NULL);
-	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, NULL);
+	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, &timeout_id);
 	refuse_id = g_timeout_add (100, refuse_questions, &asked);
 	gtk_main ();
 	g_source_remove (refuse_id);
-	g_source_remove (timeout_id);
+	if (timeout_id != 0) {
+		g_source_remove (timeout_id);
+	}
 
 	check (job_finished);
 	check (asked == 0);
@@ -389,8 +392,8 @@ main (int argc, char *argv[])
 	   the delete test guard would stop to ask about that. */
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 
-	test_init (&argc, &argv);
 	config_home = test_scratch_config_home ("nemo-rar-links-home-XXXXXX");
+	test_init (&argc, &argv);
 	/* Opens the store and nemo_preferences, which the job queue watches. */
 	nemo_global_preferences_init ();
 
@@ -445,8 +448,16 @@ main (int argc, char *argv[])
 	nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_RAR, TRUE);
 	seven = nemo_archive_find_command ((const char * const[]) { "7z", "7zz", "7za", NULL }, "7-Zip");
 	if (seven != NULL) {
-		check_archive (tmp, long_rar, "a.txt", "z.txt", "long-7z", TRUE, window);
-		check_archive (tmp, pinned_rar, "a.txt", "z.txt", "pinned-7z", TRUE, window);
+		char *test_argv[] = { seven, (char *) "t", long_rar, NULL };
+		int status = -1;
+
+		/* a 7z built without the rar codec can't read any rar, and that's not ours to fail */
+		if (!g_spawn_sync (NULL, test_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL) || !g_spawn_check_wait_status (status, NULL)) {
+			g_print ("note: %s can't read rar here, 7-Zip taking over not checked\n", seven);
+		} else {
+			check_archive (tmp, long_rar, "a.txt", "z.txt", "long-7z", TRUE, window);
+			check_archive (tmp, pinned_rar, "a.txt", "z.txt", "pinned-7z", TRUE, window);
+		}
 	} else {
 		g_print ("note: no 7z here, 7-Zip taking over not checked\n");
 	}
