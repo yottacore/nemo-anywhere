@@ -722,7 +722,9 @@ svg_loads (void)
 	gboolean found = FALSE;
 
 	for (l = formats; l != NULL && !found; l = l->next) {
-		found = g_strcmp0 (gdk_pixbuf_format_get_name (l->data), "svg") == 0;
+		g_autofree char *name = gdk_pixbuf_format_get_name (l->data);
+
+		found = g_strcmp0 (name, "svg") == 0;
 	}
 	g_slist_free (formats);
 
