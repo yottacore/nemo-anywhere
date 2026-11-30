@@ -206,6 +206,14 @@ test_widths (const char *font)
 	gtk_window_set_default_size (GTK_WINDOW (window), text_width (medium) * 8, 300);
 
 	gtk_widget_show_all (window);
+	/* The first real size waits on the server, which a loaded box can take past settle's 200 ms. */
+	{
+		gint64 give_up = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+
+		while (gtk_widget_get_allocated_width (notebook) < text_width (medium) * 4 && g_get_monotonic_time () < give_up) {
+			settle ();
+		}
+	}
 	settle ();
 
 	gtk_widget_get_allocation (notebook, &allocation);

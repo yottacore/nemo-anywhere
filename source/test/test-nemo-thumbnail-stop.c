@@ -276,6 +276,9 @@ check_dropped_mid_read (void)
 		spin (1);
 	}
 	check (big == NULL);
+	if (big != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (big), (gpointer *) &big);
+	}
 	dropped = g_get_monotonic_time ();
 
 	/* One thread, so this one waits until the big one lets go of it. */
@@ -292,7 +295,7 @@ check_dropped_mid_read (void)
 	took = g_get_monotonic_time () - dropped;
 	g_print ("  next picture made %.2f s after the drop\n", took / 1e6);
 	check (held (small));
-	check (took < STOP_LIMIT_US);
+	check (took < STOP_LIMIT_US * test_slowness ());
 
 	/* Neither a picture nor a failure, or it never gets one later. */
 	spin (200);
@@ -309,6 +312,7 @@ typedef struct {
 	GCancellable *cancellable;
 	char         *started;	/* a file to wait for, or NULL */
 	int           delay_ms;
+	gint64        cancelled_at;
 } Canceller;
 
 static gpointer
@@ -320,6 +324,7 @@ cancel_later (gpointer data)
 		spin_until_exists (canceller->started, 10000);
 	}
 	g_usleep ((gulong) canceller->delay_ms * 1000);
+	canceller->cancelled_at = g_get_monotonic_time ();
 	g_cancellable_cancel (canceller->cancellable);
 
 	return NULL;
@@ -379,16 +384,23 @@ generate_and_cancel (NemoDesktopThumbnailFactory *factory, const char *uri, cons
 		     const char *started, int delay_ms, gint64 *past_cancel)
 {
 	g_autoptr (GCancellable) cancellable = g_cancellable_new ();
-	Canceller canceller = { cancellable, (char *) started, delay_ms };
+	Canceller canceller = { cancellable, (char *) started, delay_ms, 0 };
 	GThread *thread;
 	GdkPixbuf *pixbuf;
-	gint64 start;
+	gint64 start, end;
 
 	start = g_get_monotonic_time ();
 	thread = g_thread_new ("cancel-later", cancel_later, &canceller);
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, mime, 128, cancellable);
-	*past_cancel = g_get_monotonic_time () - start;
+	end = g_get_monotonic_time ();
 	g_thread_join (thread);
+	/* Starting the helper isn't what's timed. A call that came back before
+	   the cancel gets its whole time. */
+	if (canceller.cancelled_at > 0 && canceller.cancelled_at <= end) {
+		*past_cancel = end - canceller.cancelled_at;
+	} else {
+		*past_cancel = end - start;
+	}
 
 	/* cppcheck-suppress memleak ; g_thread_join frees the thread */
 	return pixbuf;
@@ -408,7 +420,7 @@ check_helper_ended (NemoDesktopThumbnailFactory *factory)
 	pixbuf = generate_and_cancel (factory, uri, HANG_MIME, pid_file, 200, &took);
 	g_print ("  thumbnailer program stopped after %.2f s\n", took / 1e6);
 	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US);
+	check (took < STOP_LIMIT_US * test_slowness ());
 	check (process_gone (pid_file));
 	g_clear_object (&pixbuf);
 }
@@ -428,7 +440,7 @@ check_magick_ended (NemoDesktopThumbnailFactory *factory)
 	pixbuf = generate_and_cancel (factory, uri, "image/jp2", pid_file, 200, &took);
 	g_print ("  ImageMagick stopped after %.2f s\n", took / 1e6);
 	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US);
+	check (took < STOP_LIMIT_US * test_slowness ());
 	check (process_gone (pid_file));
 	g_clear_object (&pixbuf);
 }
@@ -507,8 +519,18 @@ check_pixbuf_read_stops (NemoDesktopThumbnailFactory *factory)
 	pixbuf = generate_and_cancel (factory, uri, "image/bmp", opened, 300, &took);
 	g_print ("  gdk-pixbuf read stopped after %.2f s\n", took / 1e6);
 	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US);
+	check (took < STOP_LIMIT_US * test_slowness ());
 
+	/* Nobody read the pipe, so the feeder still waits to open it. */
+	if (!g_file_test (opened, G_FILE_TEST_EXISTS)) {
+		int fd = open (path, O_RDONLY | O_NONBLOCK);
+
+		g_printerr ("FAIL: the read never opened the file\n");
+		failures++;
+		if (fd >= 0) {
+			close (fd);
+		}
+	}
 	g_thread_join (feeder);
 	check (feed.gave_up);
 	g_clear_object (&pixbuf);

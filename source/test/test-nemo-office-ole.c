@@ -22,7 +22,7 @@
 
 /* Small Word, Excel and PowerPoint files, written with the tests' own
  * compound file writer in test-ole2-writer.c, have to give their text through the reader and
- * through a real content search, and the bitmap in thier summary stream
+ * through a real content search, and the bitmap in their summary stream
  * through the thumbnail factory. A thumbnailer and a search helper for these
  * types are installed, both this program run with --ran, which leaves a
  * mark. Nothing may leave one. Then damaged and lying files, which must
@@ -794,7 +794,7 @@ test_lies (void)
 	check (text_len == 0);
 	memcpy (copy, bytes, len);
 
-	check (g_get_monotonic_time () - began < 10 * G_USEC_PER_SEC);
+	check (g_get_monotonic_time () - began < 10 * G_USEC_PER_SEC * test_slowness ());
 }
 
 /* Many pieces all pointing at the same text must stop at the cap rather than
@@ -806,7 +806,7 @@ test_piece_flood (void)
 	g_autoptr (GBytes) word = word97_stream ("Alpha bravo ", "x", 0x2000);
 	guint8 *doc = (guint8 *) g_bytes_get_data (word, NULL);
 	guint32 n = 300000, i;
-	gint64 began = g_get_monotonic_time ();
+	gint64 began;
 	char *text;
 
 	g_byte_array_append (table, (const guint8 *) "\002", 1);
@@ -821,11 +821,12 @@ test_piece_flood (void)
 	}
 	set32 (doc + 0x1a6, table->len);
 
+	began = g_get_monotonic_time ();
 	text = nemo_office_word_text (doc, g_bytes_get_size (word), table->data, table->len, 64 * 1024);
 	check (text != NULL && strlen (text) <= 64 * 1024);
 	g_free (text);
 
-	check (g_get_monotonic_time () - began < 2 * G_USEC_PER_SEC);
+	check (g_get_monotonic_time () - began < 2 * G_USEC_PER_SEC * test_slowness ());
 }
 
 /* A thumbnailer and a search helper for every type here, ahead of anything

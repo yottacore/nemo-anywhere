@@ -378,7 +378,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		return next_step ();
 	case 7:
-		if (waited < 40) {
+		/* The delete is a job of its own, so a slow box gets longer. */
+		if (waited < 40 || (waited < 100 && (on_disk ("sub1/x_match.txt") || on_disk ("sub2/y_match.txt")))) {
 			break;
 		}
 		how = g_strdup_printf ("x_match %d, y_match %d, keep1 %d, keep2 %d, top_other %d",

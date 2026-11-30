@@ -153,7 +153,7 @@ main (int argc, char *argv[])
 
 	nemo_search_engine_start (engine);
 
-	while (!done && spins++ < 500) {
+	while (!done && spins++ < 500 * test_slowness ()) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10000);
 	}

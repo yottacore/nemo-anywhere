@@ -27,10 +27,18 @@ ready_callback (NemoFile *file, gpointer data)
 }
 
 static gboolean
+wake (G_GNUC_UNUSED gpointer data)
+{
+	return G_SOURCE_CONTINUE;
+}
+
+static gboolean
 wait_ready (NemoFile *file, NemoFileAttributes attributes, const char *what)
 {
 	gint64 give_up_at = g_get_monotonic_time () + WAIT_SECONDS * G_USEC_PER_SEC;
 	gboolean ready = FALSE;
+	/* or a load that never calls back blocks the loop past the deadline */
+	guint waker = g_timeout_add (100, wake, NULL);
 
 	nemo_file_call_when_ready (file, attributes, ready_callback, &ready);
 	while (!ready) {
@@ -38,10 +46,12 @@ wait_ready (NemoFile *file, NemoFileAttributes attributes, const char *what)
 			g_printerr ("FAIL: %s did not load within %d seconds\n", what, WAIT_SECONDS);
 			failures++;
 			nemo_file_cancel_call_when_ready (file, ready_callback, &ready);
+			g_source_remove (waker);
 			return FALSE;
 		}
 		g_main_context_iteration (NULL, TRUE);
 	}
+	g_source_remove (waker);
 
 	return TRUE;
 }

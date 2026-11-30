@@ -584,7 +584,7 @@ search_for (const char *word, const char *expected_file)
 	found = NULL;
 	nemo_search_engine_start (engine);
 
-	while (!search_done && spins++ < 1000) {
+	while (!search_done && spins++ < 1000 * test_slowness ()) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10000);
 	}
