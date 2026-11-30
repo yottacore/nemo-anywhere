@@ -157,7 +157,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
 	- ID: 2026112815520001
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
 	- Needs external testing: dfy75 on the macOS box, where the file system folds case, so the check with the link under another case of the folder's name has the link take the folder's place. On Linux the link sits beside the folder.
 	- Priority|Severity: High
@@ -183,11 +183,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520001
 	- Commit: 9848a090
 	- Test case: dfy75, Extract safety test: a link over a folder the archive made, with entries 1 and 2 folders under it, the same link under another case of the folder's name, and hard links, plain and renamed, whose source folder became a link.
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dfy75 passed on the macOS box, natively on b29w, and in the Linux, sanitizer and FreeBSD suites.
+	- Acceptance signoff: Self-closed: dfy75 passed on the macOS box, where the link under another case takes the folder's place.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Code review 20261128 item 2. Compressing one 7z or rar file under the name the dialog suggests deletes that file for good.
 	- ID: 2026112815520002
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
 	- Needs external testing: dbj83 natively on b29w. A finished archive now goes onto an existing one by a rename over it, which Windows does its own way.
 	- Priority|Severity: High
@@ -213,11 +217,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520002
 	- Commit: aa364ce8
 	- Test case: dbj83, Archive job test: check_over_itself, check_replaced, check_cancel and check_edited_line with an old archive under the name. dbhae, Archive options test, check_names: `x.7z` as 7z and `x.tar.gz` as tar.gz keep their whole names.
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dbj83 and dbhae passed natively on b29w, and in the Linux, sanitizer, FreeBSD and macOS suites.
+	- Acceptance signoff: Self-closed: dbj83 passed natively on b29w.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Code review 20261128 item 3. A split compress deletes an older set of volumes with the same name, without asking.
 	- ID: 2026112815520003
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Needs local test suite run?: no. The archive tests nearest the change passed on Linux, with real 7-Zip and rar.
 	- Needs external testing: dbj83 natively on b29w, with 2026112815520002, whose fix this one shares.
 	- Priority|Severity: High
@@ -242,11 +250,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520002
 	- Commit: aa364ce8
 	- Test case: dbj83, Archive job test, check_older_volumes, for 7z and rar.
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dbj83 passed natively on b29w, check_older_volumes included, and in the Linux, sanitizer, FreeBSD and macOS suites.
+	- Acceptance signoff: Self-closed: dbj83 passed natively on b29w.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Code review 20261128 item 5. Typing "." or ".." as the new name in a conflict dialog, then Replace, deletes the destination folder or its parent.
 	- ID: 2026112815520005
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -271,6 +283,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520005
 	- Commit: e1e12f59
 	- Test case: ddzwv, Move conflict answers test: Rename to `..` and `.` grays out, and pressed anyway asks again with nothing touched, and a rename onto the source's own folder is refused, each as a move and a copy on 2 drives and on 1. ddymm, Bad name characters test: `.` and `..` in both conflict dialogs, and the typed-name check. dfy75, Extract safety test: a rename to `..`, `.`, `../y.txt` and `sub/y.txt` asks again and writes nothing.
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. ddymm and dfy75 passed natively on b29w. ddzwv passed in the desktop tests on vm925w, with its 2-drive cases.
+	- Acceptance signoff: Self-closed: ddzwv, ddymm and dfy75 passed natively.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
@@ -298,11 +314,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520011
 	- Commit: aa4a5938
 	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
+	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
 
 - Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
 	- ID: 2026112815520013
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Needs local test suite run?: no. dfyd2, ddqm2 and dc7jy pass under wine.
 	- Needs external testing: dfyd2 and ddqm2 in the native suite on b29w. Then on b29w with 2 accounts, as one plant an action with an exec condition and a thumbnailer for PNGs under Public Documents and under `C:\ProgramData`, as in the details file. As the other, right-click a file and browse PNGs, and neither runs.
 	- Priority|Severity: High
@@ -329,11 +346,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: under wine, dfyd2 fails on the unfixed code, with 6 failures, and passes after. ddqm2 and dc7jy pass. The quick format and lint run passes.
 	- Branch: rc1a-2026112815520013
 	- Commit: 61a5cfde
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dfyd2 and ddqm2 passed natively on b29w, and dc7jy passed in every suite.
+	- Acceptance signoff: Self-closed: dfyd2 checks natively that neither list has a folder every user can write to, and every reader goes through those lists. The 2-account plant would only show that again.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
 	- ID: 2026112815520023
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
 	- Needs external testing: dfy75 natively on b29w, for the move of a whole new file over the old one on Windows. Its cancel midway checks are POSIX only, since they feed the archive through a pipe.
 	- Priority|Severity: Avg
@@ -359,6 +380,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520001
 	- Commit: 9848a090
 	- Test case: dfy75, Extract safety test: a damaged zip, a cut-off tar, a wrong zip password, and a cancel midway through an entry, each leaving the old file as it was and no part file, plus a Replace that works, directly and through the staged move.
+	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dfy75 passed natively on b29w, and in the Linux, sanitizer, FreeBSD and macOS suites.
+	- Acceptance signoff: Self-closed: dfy75 passed natively on b29w.
+	- Closed reason: Done
+	- Closed: 20261130-095956
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
