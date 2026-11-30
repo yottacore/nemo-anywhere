@@ -139,7 +139,7 @@ run_view (const char *exe, const char *probe, const char *view, int files, gbool
 		goto out;
 	}
 
-	/* The probe waits up to 30 seconds for the icons and 5 for the removal. */
+	/* The preloaded side waits up to 30 seconds for the icons and 5 for the removal. */
 	for (i = 0; i < 400 && alive (pid) && !done; i++) {
 		g_usleep (100 * 1000);
 		g_free (text);

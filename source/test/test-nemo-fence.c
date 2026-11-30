@@ -386,7 +386,7 @@ check_links (void)
 	check (g_file_test (target, G_FILE_TEST_IS_REGULAR));
 }
 
-/* A relative delete under a deep cwd: each path given is short enough, but cwd plus it is past PATH_MAX, so the fence can't say where it lands and has to refuse. */
+/* A relative delete under a deep cwd: each path given is short enough, but cwd plus it is past PATH_MAX, so the fence can't say where it ends up and has to refuse. */
 static void
 check_overlong (void)
 {
