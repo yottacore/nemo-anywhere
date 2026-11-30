@@ -408,5 +408,14 @@ for f in "${name}.tar.gz" "${name}.pkg"; do
 done
 if (cd "${art}" && sha256sum -c --quiet "${sumsFile##*/}"); then fEcho "OK: sums file verifies"; else fFail "sums file doesn't verify"; fi
 
+## No version to read: says so, rather than stopping with no reason.
+cp "${repo}/source/meson.build" "${scratch}/meson.build.keep"
+printf "project('nemo-anywhere', 'c')\n" > "${repo}/source/meson.build"
+if fLane --release; then fFail "--release passed with no version"
+elif ! grep -q -F 'no version in source/meson.build' "${scratch}/lane.log"; then fFail "no reason given for a missing version: $(tail -3 "${scratch}/lane.log")"
+else fEcho "OK: a missing version is named"
+fi
+cp "${scratch}/meson.build.keep" "${repo}/source/meson.build"
+
 if ((failures)); then fEcho "${failures} FreeBSD lane check(s) failed"; exit 1; fi
 fEcho "FreeBSD lane checks passed"

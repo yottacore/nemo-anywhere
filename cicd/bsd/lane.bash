@@ -122,7 +122,7 @@ fTests(){
 fRelease(){
 	local ver name started secs
 
-	ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1)"
+	ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1 || true)"
 	[[ -n "${ver}" ]] || fDie "no version in source/meson.build"
 	fSetSourceDate "${ROOT}"
 	fWarnIfSourceDateIsAGuess "${ROOT}"

@@ -49,7 +49,7 @@ fWinBox_Start "windows setup" --no-build-win || exit 1
 docker exec "${CONTAINER}" sh -c 'command -v makensis' >/dev/null 2>&1 \
 	|| fDie "no makensis in the cross-build image - rebuild it from cicd/win/Dockerfile"
 
-ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1)"
+ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1 || true)"
 [[ -n "${ver}" ]] || fDie "no version in source/meson.build"
 ## The version resource takes 4 numbers only, so 1.0.0-rc.1 goes in as 1.0.0.0.
 IFS=. read -r v1 v2 v3 _ <<<"${ver%%-*}.0.0.0"
