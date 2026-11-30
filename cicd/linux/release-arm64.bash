@@ -89,7 +89,7 @@ fTraps(){ trap fOnExit EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'ex
 fRun(){
 	local ver name started secs depsFile deps rc=0
 
-	ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1)"
+	ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${ROOT}/source/meson.build" | head -1 || true)"
 	[[ -n "${ver}" ]] || fDie "no version in source/meson.build"
 	name="${SLUG}-${ver}-linux-arm64.tar.gz"
 

@@ -198,11 +198,7 @@ RELEASE_NATIVE_OSARCH="linux-x86_64"
 ## for it on the host, and the cross build dir lives only in its cache volume.
 ## Then the exe is opened under wine and its main window looked for, about 20
 ## seconds, since nothing else here ever starts the Windows build's GUI.
-## Linux arm64 is built on an arm64 box over ssh, not cross-compiled, and takes
-## about an hour on the emulated one. It runs on every full run and --quick
-## leaves it out unless --include-arm is given. Its tarball name has the version in it; the engine fills
-## in @VER@. The lane also reads the arm64 .deb's dependencies on that box, for
-## the arm64 packages in stage 6.
+## Linux arm64 is built on an arm64 box over ssh, not cross-compiled, and takes about an hour on the emulated one, so it runs only with --long or --include-arm. Its tarball name has the version in it; the engine fills in @VER@. The lane also reads the arm64 .deb's dependencies on that box, for the arm64 packages in stage 6.
 BUILD_CROSS=1
 CROSS_TARGETS=(
 	"Windows x86_64 (mingw)|windows-x86_64|cicd/artifacts/cross/nemo-anywhere.exe|rm -f cicd/artifacts/cross/nemo-anywhere.exe && bash cicd/win/build-cross.bash && bash cicd/win/win-run.bash 'gui smoke' 'bash /src/cicd/win/gui-smoke.bash'"

@@ -55,7 +55,7 @@ if ! git diff --quiet || ! git diff --cached --quiet; then die "working tree not
 
 ## meson.build form: project('nemo-anywhere', 'c', version : '6.6.4', ...). Grab the
 ## first `version : '...'` (the project version; dep version checks use `>=`, not this).
-ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${VERSION_MANIFEST}" | head -1)"
+ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${VERSION_MANIFEST}" | head -1 || true)"
 [[ -n "${ver}" ]] || die "no version in ${VERSION_MANIFEST}"
 tag="v${ver}"
 resume=0

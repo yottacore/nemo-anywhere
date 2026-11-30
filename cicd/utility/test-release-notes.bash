@@ -113,7 +113,7 @@ fWant "${notes}" "checksums under the table" "Checksums: $(fLink "${sums}" "${su
 fWant "${notes}" "no BSD file left out of the table" '!Other files'
 [[ "${notes}" == *"| Linux"*"| Windows"*"| FreeBSD"* ]] || fFail "full set: rows not in the order Linux, Windows, FreeBSD"
 ## Changelog, then the table, then the build number, last.
-order="$(grep -n -E '^(- Something new\.|### Downloads|---|Build [0-9a-z]+)$' <<< "${notes}" | cut -d: -f2 | tr '\n' '|')"
+order="$(grep -n -E '^(- Something new\.|### Downloads|---|Build [0-9a-z]+)$' <<< "${notes}" | cut -d: -f2 | tr '\n' '|' || true)"
 expectBuild="$(python3 "${root}/source/build-number.py")"
 if [[ "${order}" == "- Something new.|### Downloads|---|Build ${expectBuild}|" ]]; then fEcho "OK: notes in order, build ${expectBuild} last"
 else fFail "notes order: ${order}"
@@ -122,7 +122,7 @@ fWant "${notes}" "older section left out" '!- Old.'
 
 if command -v pandoc >/dev/null 2>&1; then
 	html="$(pandoc -f gfm -t html <<< "${notes}")"
-	tds="$(grep -o '<td' <<< "${html}" | wc -l)"
+	tds="$(grep -o '<td' <<< "${html}" | wc -l || true)"
 	if [[ "$(grep -c '<table>' <<< "${html}")" == 1 && "${tds}" == 6 && "${html}" != *"| Linux"* ]]; then fEcho "OK: renders as a 3 by 2 table"
 	else fFail "pandoc doesn't read one 3 by 2 table: ${html}"
 	fi
