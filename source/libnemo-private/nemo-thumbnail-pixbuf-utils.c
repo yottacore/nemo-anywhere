@@ -122,7 +122,8 @@ nemo_desktop_thumbnail_scale_down_pixbuf (GdkPixbuf *pixbuf,
 			r = g = b = a = 0;
 			n_pixels = 0;
 
-			src = src_pixels + s_y1 * source_rowstride + s_x1 * pixel_stride;
+			/* gsize, or a picture past 2 GB wraps the offset. */
+			src = src_pixels + (gsize) s_y1 * source_rowstride + (gsize) s_x1 * pixel_stride;
 			for (y = s_y1; y < s_y2; y++) {
 				xsrc = src;
 				if (has_alpha) {

@@ -206,6 +206,35 @@ nemo_user_text_windows_quote (const gchar *text)
 	return g_string_free (out, FALSE);
 }
 
+/* Returns: (transfer full): free with g_free */
+gchar *
+nemo_user_text_windows_raw (const gchar *value)
+{
+	gchar *line, *back;
+	gboolean same;
+
+	g_return_val_if_fail (value != NULL, NULL);
+
+	/* GKeyFile's \s, \n and \r would be read back as written, since a backslash is never an escape here. A key file ends the value at a line break and trims a leading blank, so a break is a space and the blank goes. */
+	line = g_strchug (g_strdelimit (g_strdup (value), "\r\n", ' '));
+
+	back = nemo_user_text_windows_value (line);
+	EEL_ANALYZER_SKIP ("null-argument") // both are strings; gcc's split of this function loses that
+	same = strcmp (back, line) == 0;
+	EEL_ANALYZER_END
+	g_free (back);
+	if (!same) {
+		/* Every backslash doubled reads back as one. */
+		gchar **parts = g_strsplit (line, "\\", -1);
+
+		g_free (line);
+		line = g_strjoinv ("\\\\", parts);
+		g_strfreev (parts);
+	}
+
+	return line;
+}
+
 #ifdef G_OS_WIN32
 static gchar *
 checked_value (const gchar  *raw,
@@ -367,32 +396,10 @@ nemo_user_text_set_string (GKeyFile    *key_file,
 			   const gchar *value)
 {
 #ifdef G_OS_WIN32
-	gchar *back;
-	gboolean same;
+	gchar *raw = nemo_user_text_windows_raw (value);
 
-	/* A line break or a leading blank can't go in as written. Rare enough
-	   in a path or a name to leave to GKeyFile's escapes. */
-	if (strpbrk (value, "\r\n") != NULL || value[0] == ' ' || value[0] == '\t') {
-		g_key_file_set_string (key_file, group, key, value);
-		return;
-	}
-
-	back = nemo_user_text_windows_value (value);
-	EEL_ANALYZER_SKIP ("null-argument") // value was read above, so both are strings; gcc's split of this function loses that
-	same = strcmp (back, value) == 0;
-	EEL_ANALYZER_END
-	if (same) {
-		g_key_file_set_value (key_file, group, key, value);
-	} else {
-		/* Every backslash doubled reads back as one. */
-		gchar **parts = g_strsplit (value, "\\", -1);
-		gchar *doubled = g_strjoinv ("\\\\", parts);
-
-		g_key_file_set_value (key_file, group, key, doubled);
-		g_free (doubled);
-		g_strfreev (parts);
-	}
-	g_free (back);
+	g_key_file_set_value (key_file, group, key, raw);
+	g_free (raw);
 #else
 	g_key_file_set_string (key_file, group, key, value);
 #endif

@@ -123,6 +123,29 @@ quote_comes_back (const char *text)
 	return split_is (quoted, want);
 }
 
+/* Stored the Windows way, saved, loaded, and read back the Windows way. */
+static gboolean
+stored_is (const char *value, const char *want)
+{
+	g_autoptr (GKeyFile) out = g_key_file_new ();
+	g_autoptr (GKeyFile) in = g_key_file_new ();
+	g_autofree char *raw = nemo_user_text_windows_raw (value);
+	g_autofree char *data = NULL, *read = NULL, *back = NULL;
+
+	g_key_file_set_value (out, "G", "k", raw);
+	data = g_key_file_to_data (out, NULL, NULL);
+	if (!g_key_file_load_from_data (in, data, (gsize) -1, G_KEY_FILE_NONE, NULL)) {
+		return FALSE;
+	}
+	read = g_key_file_get_value (in, "G", "k", NULL);
+	back = read != NULL ? nemo_user_text_windows_value (read) : NULL;
+	if (g_strcmp0 (back, want) != 0) {
+		g_printerr ("  stored \"%s\" as \"%s\", read back \"%s\"\n", value, raw, back != NULL ? back : "(none)");
+		return FALSE;
+	}
+	return TRUE;
+}
+
 static void
 check_windows_rules (void)
 {
@@ -186,6 +209,16 @@ check_windows_rules (void)
 	check (quote_comes_back ("say \"hi\""));
 	check (quote_comes_back (""));
 	check (quote_comes_back ("it's"));
+
+	/* A key file can't hold a leading blank or a line break as written, and GKeyFile's escapes for them would read back as written. */
+	check (stored_is ("C:\\x y\\z", "C:\\x y\\z"));
+	check (stored_is ("a\\\\b", "a\\\\b"));
+	check (stored_is (" My link", "My link"));
+	check (stored_is ("\tC:\\x y", "C:\\x y"));
+	check (stored_is (" C:\\\\x", "C:\\\\x"));
+	check (stored_is ("two\nlines", "two lines"));
+	check (stored_is ("\r\n x", "x"));
+	check (stored_is ("end ", "end "));
 }
 
 /* Through the platform's own reader and writer. */

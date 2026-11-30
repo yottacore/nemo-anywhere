@@ -67,7 +67,7 @@ gchar  **nemo_user_text_get_string_list   (GKeyFile     *key_file,
 					   GError      **error);
 
 /* Stores @value so the readers above give it back. On Windows it goes in as
- * written wherever that reads back the same. */
+ * written wherever that reads back the same, less any leading blank, with a line break as a space. */
 void     nemo_user_text_set_string        (GKeyFile     *key_file,
 					   const gchar  *group,
 					   const gchar  *key,
@@ -100,6 +100,9 @@ gboolean nemo_user_text_windows_split     (const gchar  *command_line,
 					   gchar      ***argv,
 					   GError      **error);
 gchar   *nemo_user_text_windows_quote     (const gchar  *text);
+/* The raw line nemo_user_text_set_string stores on Windows.
+ * Returns: (transfer full): free with g_free */
+gchar   *nemo_user_text_windows_raw       (const gchar  *value);
 
 G_END_DECLS
 
