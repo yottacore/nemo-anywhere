@@ -53,10 +53,6 @@ def unzstd(raw):
         return subprocess.run(["zstd", "-dc"], input=raw, capture_output=True, check=True).stdout
     return raw
 
-def tar_names(raw):
-    with tarfile.open(fileobj=io.BytesIO(unzstd(raw)), mode="r:*") as t:
-        return [m.name for m in t.getmembers() if not m.isdir()], t
-
 def icon_theme(name):
     parts = name.strip("/").split("/")
     for i in range(1, len(parts) - 2):
@@ -265,6 +261,10 @@ fSelfTest(){
 	tar -C "${bsd}" -cf "${scratch}/bad.pkg" +COMPACT_MANIFEST usr
 	fExpect bad "${scratch}/bad.pkg"
 
+	local rc=0
+	bash "${BASH_SOURCE[0]}" --dir "${scratch}" no-such-kind > /dev/null 2>&1 || rc=$?
+	[[ "${rc}" == 2 ]] || fFail "an unknown kind gave exit ${rc}, not 2"
+
 	if ((failures)); then
 		fEcho "FAILED: bundle check self-test, ${failures} problem(s)"
 		return 1
@@ -288,8 +288,10 @@ fi
 (($#)) || { echo "usage: ${BASH_SOURCE[0]##*/} [--self-test] [--dir DIR] KIND..." >&2; exit 2; }
 
 ver="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${root}/source/meson.build" | head -1 || true)"
+## Not a process substitution, whose status is lost: an unknown kind would read as nothing to check, a skip.
+list="$(fBundles "${dir}" "${ver}" "$@")" || exit 2
 bundles=()
-while IFS= read -r f; do bundles+=("${f}"); done < <(fBundles "${dir}" "${ver}" "$@")
+while IFS= read -r f; do if [[ -n "${f}" ]]; then bundles+=("${f}"); fi; done <<< "${list}"
 if ((! ${#bundles[@]})); then
 	fEcho "bundle check skipped: no ${slug}-${ver} bundle for $* in ${dir}"
 	exit 77
