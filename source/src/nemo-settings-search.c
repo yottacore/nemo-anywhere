@@ -86,22 +86,41 @@ mark_run (GArray *marks, glong from, glong count)
 	}
 }
 
-gboolean
-nemo_settings_search_literal (const char *text,
-			      const char *query,
-			      int        *score,
-			      GArray     *marks)
-{
-	gunichar *t, *q;
-	glong tlen, qlen, i, best = -1;
-	int best_score = G_MAXINT;
-	char *trimmed;
+/* The query folded once per search, not once per entry (2026112815520131). */
+typedef struct {
+	gunichar *literal;	/* trimmed */
+	glong     literal_len;
+	gunichar *letters;	/* spaces dropped */
+	glong     letters_len;
+} Query;
 
-	trimmed = g_strstrip (g_strdup (query));
-	q = fold (trimmed, &qlen, FALSE);
+static void
+query_init (Query *q, const char *query)
+{
+	char *trimmed = g_strstrip (g_strdup (query));
+
+	q->literal = fold (trimmed, &q->literal_len, FALSE);
+	q->letters = fold (query, &q->letters_len, TRUE);
 	g_free (trimmed);
+}
+
+static void
+query_clear (Query *q)
+{
+	g_free (q->literal);
+	g_free (q->letters);
+}
+
+static gboolean
+match_literal (const char *text, const Query *query, int *score, GArray *marks)
+{
+	const gunichar *q = query->literal;
+	glong qlen = query->literal_len;
+	gunichar *t;
+	glong tlen, i, best = -1;
+	int best_score = G_MAXINT;
+
 	if (qlen == 0) {
-		g_free (q);
 		return FALSE;
 	}
 
@@ -139,9 +158,24 @@ nemo_settings_search_literal (const char *text,
 	}
 
 	g_free (t);
-	g_free (q);
 
 	return best >= 0;
+}
+
+gboolean
+nemo_settings_search_literal (const char *text,
+			      const char *query,
+			      int        *score,
+			      GArray     *marks)
+{
+	Query q;
+	gboolean found;
+
+	query_init (&q, query);
+	found = match_literal (text, &q, score, marks);
+	query_clear (&q);
+
+	return found;
 }
 
 static gboolean
@@ -152,28 +186,24 @@ word_start (const gunichar *t, glong i)
 
 /* Scored the way fzf does it, roughly: each letter counts, a letter at the
    start of a word counts more, and each character skipped counts against. */
-gboolean
-nemo_settings_search_fuzzy (const char *text,
-			    const char *query,
-			    int        *score,
-			    GArray     *marks)
+static gboolean
+match_fuzzy (const char *text, const Query *query, int *score, GArray *marks)
 {
-	gunichar *t, *q;
+	const gunichar *q = query->letters;
+	glong qlen = query->letters_len;
+	gunichar *t;
 	gint *best;
 	glong *from;
-	glong tlen, qlen, i, k, end = -1, start;
+	glong tlen, i, k, end = -1, start;
 	gint top = FUZZY_NONE;
 
-	q = fold (query, &qlen, TRUE);
 	if (qlen < FUZZY_MIN_LETTERS) {
-		g_free (q);
 		return FALSE;
 	}
 
 	t = fold (text, &tlen, FALSE);
 	if (tlen < qlen) {
 		g_free (t);
-		g_free (q);
 		return FALSE;
 	}
 
@@ -226,7 +256,6 @@ nemo_settings_search_fuzzy (const char *text,
 		g_free (best);
 		g_free (from);
 		g_free (t);
-		g_free (q);
 		return FALSE;
 	}
 
@@ -247,9 +276,24 @@ nemo_settings_search_fuzzy (const char *text,
 	g_free (best);
 	g_free (from);
 	g_free (t);
-	g_free (q);
 
 	return TRUE;
+}
+
+gboolean
+nemo_settings_search_fuzzy (const char *text,
+			    const char *query,
+			    int        *score,
+			    GArray     *marks)
+{
+	Query q;
+	gboolean found;
+
+	query_init (&q, query);
+	found = match_fuzzy (text, &q, score, marks);
+	query_clear (&q);
+
+	return found;
 }
 
 static void
@@ -284,8 +328,10 @@ GPtrArray *
 nemo_settings_search_run (GPtrArray *entries, const char *query)
 {
 	GPtrArray *hits = g_ptr_array_new_with_free_func (hit_free);
+	Query folded;
 	guint i;
 
+	query_init (&folded, query);
 	for (i = 0; i < entries->len; i++) {
 		NemoSettingsEntry *entry = entries->pdata[i];
 		NemoSettingsMatchKind kind = NEMO_SETTINGS_MATCH_NONE;
@@ -294,19 +340,19 @@ nemo_settings_search_run (GPtrArray *entries, const char *query)
 		NemoSettingsHit *hit;
 		int score = 0;
 
-		if (nemo_settings_search_literal (entry->label, query, &score, marks)) {
+		if (match_literal (entry->label, &folded, &score, marks)) {
 			kind = NEMO_SETTINGS_MATCH_LABEL;
 		}
 		for (char **alias = entry->aliases;
 		     kind == NEMO_SETTINGS_MATCH_NONE && alias != NULL && *alias != NULL;
 		     alias++) {
-			if (nemo_settings_search_literal (*alias, query, &score, marks)) {
+			if (match_literal (*alias, &folded, &score, marks)) {
 				kind = NEMO_SETTINGS_MATCH_ALIAS;
 				text = *alias;
 			}
 		}
 		if (kind == NEMO_SETTINGS_MATCH_NONE &&
-		    nemo_settings_search_fuzzy (entry->label, query, &score, marks)) {
+		    match_fuzzy (entry->label, &folded, &score, marks)) {
 			kind = NEMO_SETTINGS_MATCH_FUZZY;
 		}
 
@@ -324,6 +370,7 @@ nemo_settings_search_run (GPtrArray *entries, const char *query)
 		g_ptr_array_add (hits, hit);
 	}
 
+	query_clear (&folded);
 	g_ptr_array_sort (hits, hit_order);
 
 	return hits;
@@ -634,11 +681,21 @@ mark_color (GtkWidget *widget)
 				(guint) (rgba.blue * 255 + 0.5));
 }
 
+static void
+drop_target (gpointer data)
+{
+	GWeakRef *target = data;
+
+	g_weak_ref_clear (target);
+	g_free (target);
+}
+
 static GtkWidget *
 hit_row (const NemoSettingsEntry *entry, const NemoSettingsHit *hit, const char *color)
 {
 	GtkWidget *row, *label;
 	GString *markup = g_string_new (NULL);
+	GWeakRef *target;
 	char *part;
 
 	if (entry->path != NULL) {
@@ -673,7 +730,10 @@ hit_row (const NemoSettingsEntry *entry, const NemoSettingsHit *hit, const char 
 	row = gtk_list_box_row_new ();
 	gtk_widget_set_can_focus (row, FALSE);
 	gtk_container_add (GTK_CONTAINER (row), label);
-	g_object_set_data (G_OBJECT (row), TARGET_KEY, entry->target);
+	/* Weak, since the Actions, Extensions and Templates lists free their rows on a refresh while the results are up (2026112815520064). */
+	target = g_new0 (GWeakRef, 1);
+	g_weak_ref_init (target, entry->target);
+	g_object_set_data_full (G_OBJECT (row), TARGET_KEY, target, drop_target);
 	gtk_widget_show_all (row);
 
 	return row;
@@ -780,19 +840,23 @@ entry_changed (G_GNUC_UNUSED GtkEditable *editable, SearchState *state)
 static void
 go_to (SearchState *state, GtkListBoxRow *row)
 {
+	GWeakRef *ref;
 	GtkWidget *target;
 
-	if (row == NULL) {
+	if (row == NULL || (ref = g_object_get_data (G_OBJECT (row), TARGET_KEY)) == NULL) {
 		return;
 	}
-	target = g_object_get_data (G_OBJECT (row), TARGET_KEY);
+	target = g_weak_ref_get (ref);
 	if (target == NULL) {
+		return;
+	}
+	if (gtk_widget_in_destruction (target)) {
+		g_object_unref (target);
 		return;
 	}
 
 	/* The rows stay, hidden, until the next search. This runs from a row's
-	   own activation, which is no time to destroy it. */
-	g_object_ref (target);
+	   own activation, which is no time to destroy it. The ref is the idle's. */
 	g_signal_handlers_block_by_func (state->entry, entry_changed, state);
 	gtk_entry_set_text (GTK_ENTRY (state->entry), "");
 	g_signal_handlers_unblock_by_func (state->entry, entry_changed, state);
