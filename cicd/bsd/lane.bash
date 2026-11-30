@@ -140,7 +140,7 @@ fRelease(){
 	fLaneStep "Bring back"
 
 	## The arch is whatever the box built for.
-	name="$(ssh "${sshOpts[@]}" "${bsdHost}" "cd ${remoteDir}/cicd/artifacts/release && ls -d ${SLUG}-${ver}-bsd-*.pkg" | sed 's/\.pkg$//' | head -1)"
+	name="$(ssh "${sshOpts[@]}" "${bsdHost}" "cd ${remoteDir}/cicd/artifacts/release && ls -d ${SLUG}-${ver}-bsd-*.pkg" | sed 's/\.pkg$//' | head -1 || true)"
 	[[ "${name}" == "${SLUG}-${ver}-bsd-"* ]] || fDie "no ${SLUG}-${ver}-bsd-*.pkg on ${bsdHost}"
 
 	mkdir -p "${OUT}"

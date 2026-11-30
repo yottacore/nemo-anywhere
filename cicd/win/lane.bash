@@ -118,7 +118,7 @@ fCleanUp(){
 ## The folder name is made with a plain mkdir, counting up when it's taken.
 fMakeBoxDir(){
 	local rootW stamp n
-	rootW="$(fOnBox 'echo %ProgramData%' | tr -d '\r' | head -n 1)"
+	rootW="$(fOnBox 'echo %ProgramData%' | tr -d '\r' | head -n 1 || true)"
 	[[ "${rootW}" =~ ^[A-Za-z]:\\ && "${rootW}" != *%* ]] || fDieW "${box} gave an odd ProgramData folder: ${rootW}"
 	fOnBox "if not exist ${rootW}\\${SLUG} mkdir ${rootW}\\${SLUG}" || fDieW "could not make ${rootW}\\${SLUG} on ${box}"
 	stamp="$(date +%Y%m%d-%H%M%S)"
@@ -206,7 +206,7 @@ fDesktop(){
 	printf '%s\n' "${names}" > "${scratch}/desktop.txt"
 	fEcho_Clean "$(wc -l < "${scratch}/desktop.txt") skipped tests, again as ${testUser} in a desktop session on ${box}"
 	scp -q "${sshOpts[@]}" "${scratch}/desktop.txt" "${box}:${dirS}/" < /dev/null || fDie "could not send the test list to ${box}"
-	out="$(fBoxPs -Desktop -TestUser "${testUser}")"
+	out="$(fBoxPs -Desktop -TestUser "${testUser}" || true)"
 	if [[ "${out}" == *nosession* ]]; then
 		fEcho "WARNING: ${testUser} has no session on ${box}, so its windowed tests did not run"
 		fLaneStep_Close SKIP
@@ -250,7 +250,7 @@ fGate(){
 	[[ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ]] || fEcho "WARNING: uncommitted edits here are not in the native Windows gate, which runs ${sha:0:8}"
 	sent=1
 	scp -q "${sshOpts[@]}" "${scratch}/round.bundle" "${ROOT}/cicd/win/lane-box.ps1" "${ROOT}/cicd/utility/include/run-temp.ps1" "${box}:${dirS}/" < /dev/null || fDie "could not send the bundle to ${box}"
-	pidW="$(fBoxPs -Start -GateArgs "$(fGateArgList)" | sed -n 's/^pid=\([0-9][0-9]*\)$/\1/p')"
+	pidW="$(fBoxPs -Start -GateArgs "$(fGateArgList)" | sed -n 's/^pid=\([0-9][0-9]*\)$/\1/p' || true)"
 	[[ -n "${pidW}" ]] || fDie "the gate did not start on ${box}"
 	fEcho_Clean "cicd-win.ps1 ${gateArgs} at ${sha:0:8}, pid ${pidW} on ${box}"
 
