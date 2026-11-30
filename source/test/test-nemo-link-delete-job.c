@@ -64,6 +64,7 @@ give_up (G_GNUC_UNUSED gpointer data)
 }
 
 static int removal_questions;
+static int delete_questions;
 
 static gboolean
 is_label (const char *label, const char *want)
@@ -143,6 +144,7 @@ check_says_links_stay (GtkWidget *dialog)
 {
 	char *secondary = NULL;
 
+	delete_questions++;
 	g_object_get (dialog, "secondary-text", &secondary, NULL);
 	check (secondary != NULL && strstr (secondary, "A link is deleted on its own") != NULL);
 	if (secondary == NULL || strstr (secondary, "A link is deleted on its own") == NULL) {
@@ -249,6 +251,12 @@ test_delete (const char *root, const char *outside, const char *precious, const 
 
 	if (!make_folder_link (outside, dir_link) || !make_folder_link (outside, lone_link)) {
 		g_printerr ("SKIP: no folder links here\n");
+		g_free (lone_link);
+		g_free (file_link);
+		g_free (dir_link);
+		g_free (inner_file);
+		g_free (inner);
+		g_free (victim);
 		return 77;
 	}
 
@@ -435,6 +443,10 @@ main (int argc, char *argv[])
 	/* Otherwise the start check above had nothing to look at. */
 	if (res == 0) {
 		check (removal_questions > 0);
+	}
+	/* or the line about links went unread */
+	if (res == 0 && strcmp (how, "delete-asked") == 0) {
+		check (delete_questions > 0);
 	}
 
 	g_free (deep);
