@@ -515,7 +515,7 @@ read_version(){
 	local file="${root}/${VERSION_MANIFEST}" v
 	[[ -f "${file}" ]] || return 0
 	v="$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "${file}" | head -1)"
-	[[ -n "${v}" ]] || v="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${file}" | head -1)"
+	[[ -n "${v}" ]] || v="$(grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "${file}" | head -1 || true)"
 	printf '%s' "${v}"
 }
 
@@ -957,7 +957,8 @@ fi
 ## reviewed after the fact. Rotate the older logs first.
 if [[ -n "${LINT_LOG_DIR:-}" ]] && mkdir -p "${root}/${LINT_LOG_DIR}" 2>/dev/null; then
 	gfs_rotate "${root}/${LINT_LOG_DIR}" run log >/dev/null 2>&1 || true
-	exec > >(tee "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
+	## tee shrugs off Ctrl+C, or it dies first and the EXIT trap's cleanup writes into a closed pipe.
+	exec > >(trap '' INT TERM; exec tee "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
 fi
 
 ## Stage 0: remote sync.
