@@ -33,6 +33,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
+	- ID: 2026120111000655
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261201-110006
+	- Opened by: work on 2026112815520015
+	- Related IDs: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: trash a big folder from a window, and close the window before the job ends.
+	- Expected behavior: the job ends with nothing touching a view that's gone.
+	- Reproduced: no. Plausible: read only. `trash_or_delete_done_cb` in nemo-view.c sets a field on the view it was handed, with no reference or weak pointer keeping it.
+	- Origin: inherited from upstream. Not seen by an earlier round. The code review's lifetime items don't name it.
+	- Test case: none yet.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -547,7 +562,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 15. When another program removes one file of a selection, the selection jumps to a file next to it that nobody picked.
 	- ID: 2026112815520015
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -562,7 +578,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: icon view, ca8dfd8e 20261107 (paste key, delete selection), a change from upstream. List view, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: a hidden-files toggle and moves by other programs take the same path.
 	- Note: the fix has to keep 2026101613053690's case, the user's own delete.
-	- Test case: none yet.
+	- Decisions:
+		- The view remembers the files its own trash and delete take, and only those hand the selection on. A move made from the view, a drag to the Trash in Places, and a Restore in the Trash folder don't count as a delete, so they leave the rest of the selection alone too.
+		- The same under every model, since 2026101613053690's rule applies under every model.
+		- In the list view, GTK selects the new cursor row alone when the cursor's row goes. The rows that were selected are put back after, and GTK's Shift anchor ends on the last of them.
+	- Actual fix: the view keeps a set of the files its trash and delete commands took. The icon and list views hand a selected file's selection to its neighbor only when the file is in that set. When anything else removes the list view's cursor row, the selection is put back as it was.
+	- Swept: only the list view and the icon view have a remove path, and every removal takes it, the hidden-files switch and moves by other programs included. Item 52, which row a delete of 2 files apart leaves selected, is left to its own item.
+	- Verified: 20261201, dg1y4 and dg1y5 fail before the fix and pass after. With only the list view's put-back taken out, dg1y4 fails again on the cursor row's removal. df037, dfpm1, dfpmc, dezmt, de8bd, de8dm, dec8w, ddy5f, de8ec, dec8v, dd5dd, dfpqj, dfyap, de55r, and ddzzq pass. gcc's and clang's analyzers find nothing in the changed files, and format and lint pass.
+	- Branch: rc1b-2026112815520015
+	- Commit: dec9ad43
+	- Test case: dg1y4 and dg1y5, Removal by another program test, list and icon views: with 3 files selected, one is unlinked and then the list view's cursor file is moved out, and the other selected files stay selected alone.
+	- Acceptance signoff: Self-closed: dg1y4 and dg1y5 pass, and the delete tests df037 and dezmt still pass.
+	- Closed: 20261201-105600
 
 - Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
 	- ID: 2026112815520016
@@ -1549,7 +1576,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 55. When another program removes any file, the focus outline shows on the file next to it, and the next arrow key jumps from there.
 	- ID: 2026112815520055
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1561,7 +1589,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the focus is handed to the neighbor when there was none.
 	- Origin: an inherited line that became wrong with e0c59af7 20261109. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- Under Nemo Anywhere a removal moves the focus only when it was on the removed icon. If that icon was selected and didn't hand on its selection, the focus is cleared, so the next arrow counts from the selection's ends. A focus moved off the selection by Ctrl+arrow goes to the neighbor.
+		- Nemo Anywhere v1 and Nemo Classic keep upstream's move to the neighbor.
+	- Actual fix: the icon container's removal leaves no focus as none under Nemo Anywhere, unless the view's own delete hands the selection on.
+	- Swept: the list view moves its cursor through GTK, which the item 15 fix covers. The icon container has no other removal path.
+	- Verified: 20261201, dg1y5 fails before the fix, with the outline on f11 and Right not reaching f02, and passes after. dec8w, dfpqj, and dezmt pass.
+	- Branch: rc1b-2026112815520015
+	- Commit: dec9ad43
+	- Test case: dg1y5, Removal by another program test, icon view: f01 selected with no focus, f12 unlinked, then no outline on f11 and Right goes to f02.
+	- Acceptance signoff: Self-closed: dg1y5 passes.
+	- Closed: 20261201-105600
 
 - Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
 	- ID: 2026112815520056

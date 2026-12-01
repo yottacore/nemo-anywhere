@@ -124,7 +124,8 @@ static gboolean      has_multiple_selection                         (NemoIconCon
 static gboolean      all_selected                                   (NemoIconContainer *container);
 static gboolean      has_selection                                  (NemoIconContainer *container);
 static void          icon_destroy                                   (NemoIconContainer *container,
-								     NemoIcon          *icon);
+								     NemoIcon          *icon,
+								     gboolean           own_delete);
 
 static gboolean      is_renaming                                    (NemoIconContainer *container);
 static gboolean      is_renaming_pending                            (NemoIconContainer *container);
@@ -6369,10 +6370,11 @@ selection_changed_at_idle_callback (gpointer data)
 
 static void
 icon_destroy (NemoIconContainer *container,
-	      NemoIcon *icon)
+	      NemoIcon *icon,
+	      gboolean own_delete)
 {
 	NemoIconContainerDetails *details;
-	gboolean was_selected;
+	gboolean was_selected, hand_off, keys_from_ends;
 	NemoIcon *icon_to_focus;
 	GList *item;
 
@@ -6388,10 +6390,13 @@ icon_destroy (NemoIconContainer *container,
 	g_hash_table_remove (details->icon_set, icon->data);
 
 	was_selected = icon->is_selected;
+	hand_off = own_delete && was_selected && icon_to_focus != NULL;
+	keys_from_ends = keys_from_range_ends ();
 
+	/* Under Nemo Anywhere no focus stays none, and a focus on a selected icon that goes without handing on its selection goes too, so the next arrow counts from the selection's ends (2026112815520055). */
 	if (details->keyboard_focus == icon ||
-	    details->keyboard_focus == NULL) {
-		if (icon_to_focus != NULL) {
+	    (details->keyboard_focus == NULL && (hand_off || !keys_from_ends))) {
+		if (icon_to_focus != NULL && (hand_off || !keys_from_ends || !was_selected)) {
 			set_keyboard_focus (container, icon_to_focus);
 		} else {
 			clear_keyboard_focus (container);
@@ -6424,13 +6429,11 @@ icon_destroy (NemoIconContainer *container,
 	icon_free (icon);
 
 	if (was_selected) {
-		/* A deleted icon hands its selection to its neighbor, as the list
-		   view does. The others going with it are unselected on the way. */
-		if (icon_to_focus != NULL) {
+		/* An icon the view's own delete took hands its selection to its neighbor, as the list view does. The others going with it are unselected on the way. Any other removal leaves the rest of the selection as it was (2026112815520015). */
+		if (hand_off) {
 			select_one_unselect_others (container, icon_to_focus);
 		}
-		/* Coalesce multiple removals causing multiple selection_changed events.
-		   Only one idle is kept, since dispose removes only the id it has. */
+		/* Coalesce multiple removals causing multiple selection_changed events. Only one idle is kept, since dispose removes only the id it has. */
 		if (details->selection_changed_id == 0) {
 			details->selection_changed_id = g_idle_add (selection_changed_at_idle_callback, container);
 		}
@@ -6891,12 +6894,14 @@ nemo_icon_container_layout_now (NemoIconContainer *container)
  * nemo_icon_container_remove:
  * @container: A NemoIconContainer.
  * @data: Icon data.
+ * @own_delete: the view's own trash or delete took it, so if selected it hands its selection on.
  *
  * Remove the icon with this data.
  **/
 gboolean
 nemo_icon_container_remove (NemoIconContainer *container,
-				NemoIconData *data)
+				NemoIconData *data,
+				gboolean own_delete)
 {
 	NemoIcon *icon;
 
@@ -6916,7 +6921,7 @@ nemo_icon_container_remove (NemoIconContainer *container,
 	/* Before the destroy, so the accessible still finds the icon and its index. */
 	g_signal_emit (container, signals[ICON_REMOVED], 0, data);
 
-	icon_destroy (container, icon);
+	icon_destroy (container, icon, own_delete);
 	schedule_redo_layout (container);
 
 	return TRUE;

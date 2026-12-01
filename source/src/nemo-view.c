@@ -308,6 +308,9 @@ struct NemoViewDetails
 
 	gboolean selection_was_removed;
 
+	/* What this view's own trash and delete took, until the view sees it go or changes folder. Only those hand the selection on (2026112815520015). */
+	GHashTable *own_deletes;
+
 	gboolean metadata_for_directory_as_file_pending;
 	gboolean metadata_for_files_in_directory_pending;
 
@@ -1541,6 +1544,23 @@ action_other_application_callback (G_GNUC_UNUSED GtkAction *action,
 }
 
 static void
+remember_own_deletes (NemoView *view, GList *files)
+{
+	for (GList *l = files; l != NULL; l = l->next) {
+		g_hash_table_add (view->details->own_deletes, nemo_file_ref (l->data));
+	}
+}
+
+/* TRUE when file is leaving the view through its own trash or delete, rather than another program, a hidden-files switch or a move. A selected file going that way hands the selection to its neighbor (2026101613053690). Any other removal leaves the rest of the selection alone. */
+gboolean
+nemo_view_take_own_delete (NemoView *view, NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
+
+	return g_hash_table_remove (view->details->own_deletes, file);
+}
+
+static void
 trash_or_delete_selected_files (NemoView *view)
 {
         GList *selection;
@@ -1561,6 +1581,7 @@ trash_or_delete_selected_files (NemoView *view)
             return;
         }
 
+		remember_own_deletes (view, selection);
 		trash_or_delete_files (nemo_view_get_containing_window (view),
 				       selection, TRUE,
 				       view);
@@ -1615,6 +1636,7 @@ delete_selected_files (NemoView *view)
 	}
 	locations = g_list_reverse (locations);
 
+	remember_own_deletes (view, selection);
 	nemo_file_operations_delete_by_user (locations, nemo_view_get_containing_window (view), NULL, NULL);
 
 	g_list_free_full (locations, g_object_unref);
@@ -3195,6 +3217,9 @@ nemo_view_init (NemoView *view)
 				       file_and_directory_equal,
 				       (GDestroyNotify)file_and_directory_free,
 				       NULL);
+	view->details->own_deletes =
+		g_hash_table_new_full (g_direct_hash, g_direct_equal,
+				       (GDestroyNotify) nemo_file_unref, NULL);
 
 	gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (view),
 					GTK_POLICY_AUTOMATIC,
@@ -3468,6 +3493,7 @@ nemo_view_finalize (GObject *object)
     g_clear_pointer (&view->details->detail_string, g_free);
 
 	g_hash_table_destroy (view->details->non_ready_files);
+	g_hash_table_destroy (view->details->own_deletes);
 
 	G_OBJECT_CLASS (nemo_view_parent_class)->finalize (object);
 }
@@ -12211,6 +12237,7 @@ load_directory (NemoView *view,
 
 	nemo_view_stop_loading (view);
 	g_signal_emit (view, signals[CLEAR], 0);
+	g_hash_table_remove_all (view->details->own_deletes);
 
 	view->details->loading = TRUE;
 	view->details->first_rows_in = FALSE;

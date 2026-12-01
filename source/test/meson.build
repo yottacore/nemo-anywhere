@@ -1979,6 +1979,27 @@ if not is_windows
     timeout: 180
   )
 
+  # Preloaded too; it removes files from under the view.
+  outside_remove_probe = shared_module('test-nemo-outside-remove-probe',
+    [ 'test-nemo-outside-remove-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  outside_remove = executable('test-nemo-outside-remove',
+    [ 'test-nemo-outside-remove.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  test('dg1y4 Removal by another program test, list view',
+    outside_remove,
+    args: [ nemo, outside_remove_probe, 'list-view' ],
+    timeout: 180
+  )
+  test('dg1y5 Removal by another program test, icon view',
+    outside_remove,
+    args: [ nemo, outside_remove_probe, 'icon-view' ],
+    timeout: 180
+  )
+
   # Preloaded too; it hovers and checks from inside the program.
   tooltip_focus_probe = shared_module('test-nemo-tooltip-focus-probe',
     [ 'test-nemo-tooltip-focus-probe.c' ],
