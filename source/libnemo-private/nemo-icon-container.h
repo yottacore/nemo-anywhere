@@ -255,7 +255,8 @@ gboolean          nemo_icon_container_add                           (NemoIconCon
 									 NemoIconData       *data);
 void              nemo_icon_container_layout_now                    (NemoIconContainer *container);
 gboolean          nemo_icon_container_remove                        (NemoIconContainer  *view,
-									 NemoIconData       *data);
+									 NemoIconData       *data,
+									 gboolean            own_delete);
 void              nemo_icon_container_for_each                      (NemoIconContainer  *view,
 									 NemoIconCallback    callback,
 									 gpointer                callback_data);

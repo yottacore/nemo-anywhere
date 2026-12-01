@@ -387,11 +387,11 @@ main (int argc, char *argv[])
 	g_chmod (exe, 0755);
 
 	/* First of the terminals the launch looks for. It runs the command it
-	 * is handed in one piece, spaces escaped. */
+	 * is handed, each word an argument of its own. */
 	{
 		char *term = g_build_filename (userbin, "alacritty", NULL);
 
-		write_file (term, "#!/bin/sh\n[ \"$1\" = -e ] && shift\nexec /bin/sh -c \"$*\"\n");
+		write_file (term, "#!/bin/sh\n[ \"$1\" = -e ] && shift\nexec \"$@\"\n");
 		g_chmod (term, 0755);
 		g_free (term);
 	}

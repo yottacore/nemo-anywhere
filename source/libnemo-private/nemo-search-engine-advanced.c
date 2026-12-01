@@ -70,6 +70,7 @@ typedef struct {
     GHashTable *skip_folders;
 
 	gint n_processed_files;
+    gboolean content_search; /* TRUE with content_re NULL is a pattern that didn't compile */
     GRegex *content_re;
     GRegex *newline_re;
 
@@ -573,6 +574,71 @@ nemo_search_name_matcher_free (NemoSearchNameMatcher *matcher)
     g_free (matcher);
 }
 
+static gboolean
+skip_is_sep (gchar c)
+{
+#ifdef G_OS_WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+static gboolean
+skip_char_equal (gchar a, gchar b)
+{
+#ifdef G_OS_WIN32
+    return g_ascii_tolower (a) == g_ascii_tolower (b) || (skip_is_sep (a) && skip_is_sep (b));
+#else
+    return a == b;
+#endif
+}
+
+/* TRUE when path is entry or somewhere under it. Whole parts only, so /dev doesn't cover /devel (2026112815520047). */
+gboolean
+nemo_search_skip_path_covers (const gchar *entry,
+                              const gchar *path)
+{
+    gsize len, i;
+
+    if (entry == NULL || path == NULL || entry[0] == '\0') {
+        return FALSE;
+    }
+
+    len = strlen (entry);
+    while (len > 0 && skip_is_sep (entry[len - 1])) {
+        len--;
+    }
+
+    /* Nothing but separators, so the root, and it covers every absolute path. */
+    if (len == 0) {
+        return skip_is_sep (path[0]);
+    }
+
+    for (i = 0; i < len; i++) {
+        if (path[i] == '\0' || !skip_char_equal (path[i], entry[i])) {
+            return FALSE;
+        }
+    }
+
+    return path[len] == '\0' || skip_is_sep (path[len]);
+}
+
+gboolean
+nemo_search_skip_name_equal (const gchar *entry,
+                             const gchar *name)
+{
+    if (entry == NULL || name == NULL) {
+        return FALSE;
+    }
+
+#ifdef G_OS_WIN32
+    return g_ascii_strcasecmp (entry, name) == 0;
+#else
+    return strcmp (entry, name) == 0;
+#endif
+}
+
 static SearchThreadData *
 search_thread_data_new (NemoSearchEngineAdvanced *engine,
 			NemoQuery *query)
@@ -610,7 +676,7 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
     gchar **folders_array = nemo_config_get_strv (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_SKIP_FOLDERS);
     for (i = 0; i < g_strv_length (folders_array); i++) {
         /* Don't add an ancestor of the current location if it's in the skip list */
-        if (location_path != NULL && g_str_has_prefix (location_path, folders_array[i])) {
+        if (location_path != NULL && nemo_search_skip_path_covers (folders_array[i], location_path)) {
             DEBUG ("Ignoring skip folder that is an ancestor to the search root: '%s'", folders_array[i]);
             continue;
         }
@@ -641,6 +707,7 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
     g_mutex_init (&data->hit_list_lock);
 
     if (nemo_query_has_content_pattern (query)) {
+        data->content_search = TRUE;
         data->content_re = nemo_search_engine_advanced_create_content_regex (query, &error);
 
         if (data->content_re == NULL) {
@@ -961,6 +1028,19 @@ load_contents (SearchThreadData *data,
     return g_string_free (str, FALSE);
 }
 
+/* Plain ASCII is already NFD, and skipping it spares the 4x copy g_utf8_normalize makes of a big file. */
+static gboolean
+str_is_ascii (const gchar *text)
+{
+    for (const guchar *p = (const guchar *) text; *p != '\0'; p++) {
+        if (*p >= 0x80) {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
 /* TRUE when the file could be read (hits or not), FALSE when it couldn't.
  * in_app reads an office file here rather than through a helper. */
 static gboolean
@@ -1003,6 +1083,16 @@ search_for_content_hits (SearchThreadData *data,
 
     utf8 = g_utf8_make_valid (contents, -1);
     g_free (contents);
+
+    /* The pattern is NFD, so the text has to be too, or a precomposed e-acute never matches (2026112815520017). */
+    if (!str_is_ascii (utf8)) {
+        gchar *decomposed = g_utf8_normalize (utf8, -1, G_NORMALIZE_NFD);
+
+        if (decomposed != NULL) {
+            g_free (utf8);
+            utf8 = decomposed;
+        }
+    }
 
     if (data->newline_re != NULL) {
         stripped = g_regex_replace_literal (data->newline_re, (const gchar *) utf8, -1, 0, "\n", 0, NULL);
@@ -1055,12 +1145,8 @@ hash_func_check_skip_file (gpointer key,
     const gchar *entry = key;
     const gchar *path = user_data;
 
-    /* Check the absolute path prefix for skip entries like '/proc' */
-    if (g_str_has_prefix (path, entry)) {
-        return TRUE;
-    }
-
-    return FALSE;
+    /* Absolute skip entries like '/proc' */
+    return nemo_search_skip_path_covers (entry, path);
 }
 
 static gboolean
@@ -1071,18 +1157,14 @@ hash_func_check_skip_dir (gpointer key,
     const gchar *entry = key;
     const gchar *path = user_data;
 
-    /* Check the absolute path prefix for skip entries like '/proc' */
-    if (g_str_has_prefix (path, entry)) {
+    /* Absolute skip entries like '/proc' */
+    if (nemo_search_skip_path_covers (entry, path)) {
         return TRUE;
     }
 
     /* Check the basename for non-absolute file/folder names */
     g_autofree gchar *basename = g_path_get_basename (path);
-    if (g_strcmp0 (entry, basename) == 0) {
-        return TRUE;
-    }
-
-    return FALSE;
+    return nemo_search_skip_name_equal (entry, basename);
 }
 
 static gboolean
@@ -1242,7 +1324,7 @@ visit_directory (GFile *dir, SearchThreadData *data)
 
     const gchar *attrs;
 
-    if (data->content_re)
+    if (data->content_search)
         attrs = STD_ATTRIBUTES "," CONTENT_SEARCH_ATTRIBUTES;
     else
         attrs = STD_ATTRIBUTES;
@@ -1312,8 +1394,9 @@ visit_directory (GFile *dir, SearchThreadData *data)
                 content_type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
             }
 
-            if (data->content_re && data->location_supports_content_search) {
-                if (!skip_child) {
+            if (data->content_search && data->location_supports_content_search) {
+                /* A pattern that didn't compile matches nothing, as for a name (2026112815520112). */
+                if (!skip_child && data->content_re != NULL) {
                     if (DEBUGGING) {
                         g_message ("Evaluating '%s'", g_file_peek_path (child));
                     }
@@ -1350,7 +1433,7 @@ visit_directory (GFile *dir, SearchThreadData *data)
 
 		data->n_processed_files++;
 
-        if (data->n_processed_files > (data->content_re ? CONTENT_SEARCH_BATCH_SIZE :
+        if (data->n_processed_files > (data->content_search ? CONTENT_SEARCH_BATCH_SIZE :
                                                         FILE_SEARCH_ONLY_BATCH_SIZE)) {
             send_batch (data);
         }

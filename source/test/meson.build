@@ -630,6 +630,15 @@ test('dbcw3 Search invalid regex test',
   args: []
 )
 
+test('dg1zf Search skip list test',
+  executable('test-nemo-search-skip',
+    [ 'test-nemo-search-skip.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 if is_windows
   test('dcnwt Delete guard win32 test',
     executable('test-nemo-delete-guard-win32',
@@ -712,6 +721,16 @@ test('ddwjs Rename field takes a new width while hidden test',
 test('dfhbg Icon bounds with nothing shown test',
   executable('test-nemo-icon-bounds',
     [ 'test-nemo-icon-bounds.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
+# In process, so it runs on Windows too, where the right button drags.
+test('dg224 Icon right-click keeps the selection test',
+  executable('test-nemo-icon-right-click',
+    [ 'test-nemo-icon-right-click.c' ],
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
@@ -1189,6 +1208,16 @@ test('dcraj Folder settings test',
   args: []
 )
 
+test('dg202 Pin File test',
+  executable('test-nemo-pin-file',
+    [ 'test-nemo-pin-file.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 if is_windows
   test('dbnf4 Dot-file switch test',
     executable('test-nemo-dot-files-win32',
@@ -1442,6 +1471,16 @@ test('dcx2w Icon size test',
   args: []
 )
 
+test('dg21d Icon cache reap and cap test',
+  executable('test-nemo-icon-cache',
+    [ 'test-nemo-icon-cache.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_fence ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 test('dcwzb List expander test',
   executable('test-nemo-list-expander',
     [ 'test-nemo-list-expander.c', '../src/nemo-list-model.c' ],
@@ -1586,6 +1625,24 @@ if not is_windows
       args: []
     )
   endif
+
+  test('dg1z8 Command launch test',
+    executable('test-nemo-command-launch',
+      [ 'test-nemo-command-launch.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+
+  test('dg1z9 Action arguments test',
+    executable('test-nemo-action-args',
+      [ 'test-nemo-action-args.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
 
   test('dd5ey Action programs in their own folder test',
     executable('test-nemo-action-exec',
@@ -1979,6 +2036,43 @@ if not is_windows
     timeout: 180
   )
 
+  # Preloaded too; it removes files from under the view.
+  outside_remove_probe = shared_module('test-nemo-outside-remove-probe',
+    [ 'test-nemo-outside-remove-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  outside_remove = executable('test-nemo-outside-remove',
+    [ 'test-nemo-outside-remove.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  test('dg1y4 Removal by another program test, list view',
+    outside_remove,
+    args: [ nemo, outside_remove_probe, 'list-view' ],
+    timeout: 180
+  )
+  test('dg1y5 Removal by another program test, icon view',
+    outside_remove,
+    args: [ nemo, outside_remove_probe, 'icon-view' ],
+    timeout: 180
+  )
+
+  # Preloaded too; it reloads a big folder and times emptying the view.
+  big_clear_probe = shared_module('test-nemo-big-clear-probe',
+    [ 'test-nemo-big-clear-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  big_clear = executable('test-nemo-big-clear',
+    [ 'test-nemo-big-clear.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  test('dg20g Big folder reload test, list view',
+    big_clear,
+    args: [ nemo, big_clear_probe ],
+    timeout: 300
+  )
+
   # Preloaded too; it hovers and checks from inside the program.
   tooltip_focus_probe = shared_module('test-nemo-tooltip-focus-probe',
     [ 'test-nemo-tooltip-focus-probe.c' ],
@@ -2088,6 +2182,15 @@ if not is_windows
   test('dfyap Grouped search selection test',
     acts_on_runner,
     args: [ nemo, search_group_select_probe, 'group' ],
+    timeout: 120
+  )
+  pin_file_probe = shared_module('test-nemo-pin-file-probe',
+    [ 'test-nemo-pin-file-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dg203 Pin File from the menu test',
+    acts_on_runner,
+    args: [ nemo, pin_file_probe, 'pin' ],
     timeout: 120
   )
   chooser_takes_files_probe = shared_module('test-nemo-chooser-takes-files-probe',

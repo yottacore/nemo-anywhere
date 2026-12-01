@@ -29,11 +29,8 @@
 
 #include <gtk/gtk.h>
 
-/* Open up a new terminal, optionally passing in a command to execute. A NULL
-   context makes one for the screen. */
-void          eel_gnome_open_terminal_on_screen                       (const char               *command,
-								       GdkScreen                *screen,
-								       GAppLaunchContext        *context);
+/* The command line that runs @command in a terminal, each word an argument of its own. NULL when no terminal is found. Free with g_strfreev. */
+char **       eel_gnome_terminal_argv                                 (const char * const       *command);
 
 /* First of the known terminals on PATH, or NULL. The same fallback the
    launch uses. Caller frees. */

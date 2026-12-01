@@ -69,7 +69,7 @@ G_BEGIN_DECLS
 
 typedef struct {
     gint ref_count;
-    gboolean sole_owner;
+    /* When the cache last handed it out, from g_get_monotonic_time. */
     gint64 last_use_time;
     GdkPixbuf *pixbuf;
 
@@ -104,6 +104,12 @@ GdkPixbuf *           nemo_icon_info_get_desktop_pixbuf_at_size (NemoIconInfo  *
 const char *          nemo_icon_info_get_used_name                (NemoIconInfo  *icon);
 
 void                  nemo_icon_info_clear_caches                 (void);
+
+/* Tests only. */
+void                  nemo_icon_info_reap_cache_for_test          (gint64 now);
+guint                 nemo_icon_info_cache_count_for_test         (void);
+gsize                 nemo_icon_info_cache_bytes_for_test         (void);
+gsize                 nemo_icon_info_cache_max_bytes_for_test     (void);
 
 /* The sizes the slider marks and the zoom steps move between, smallest first.
  * Everything between two of them is a size as well; these are only the stops. */

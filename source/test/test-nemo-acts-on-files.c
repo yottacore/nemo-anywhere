@@ -29,6 +29,8 @@
  *   group     Select All in search results grouped by folder takes the
  *             matches, never the folder rows, so Delete leaves the files that
  *             didn't match. Enter still opens a folder row's folder.
+ *   pin       Pin File puts the file first and the menu then offers Unpin
+ *             File, and Unpin File undoes both.
  *
  * Needs the built program (argv[1]), the probe (argv[2]), the case (argv[3])
  * and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
@@ -114,6 +116,14 @@ set_up_case (const char *which, const char *folder, const char *dest, int *expec
 		return "preferences.default-folder-viewer: list-view\n"
 		       "preferences.always-use-browser: true\n"
 		       "search.group-by-folder: true\n";
+	}
+	if (strcmp (which, "pin") == 0) {
+		put_file (folder, "a.txt");
+		put_file (folder, "b.txt");
+		put_file (folder, "c.txt");
+		*expected = 3;
+		return "preferences.default-folder-viewer: list-view\n"
+		       "preferences.always-use-browser: true\n";
 	}
 	return NULL;
 }

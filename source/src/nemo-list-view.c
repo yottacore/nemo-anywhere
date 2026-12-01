@@ -5610,13 +5610,11 @@ create_and_set_up_tree_view (NemoListView *view)
 	nemo_list_model_set_drag_view (NEMO_LIST_MODEL (view->details->model),
 				     view->details->tree_view,  0, 0);
 
-	/* Widths follow the contents, so every row that arrives or changes is
-	 * folded into the widest seen. One row through a handful of columns, never
-	 * a walk of the whole folder. */
+	/* Widths follow the contents, so every row that arrives or changes is folded into the widest seen. One row through a handful of columns, never a walk of the whole folder. After the tree view's own handlers, since the row shading asks it where the row is, and every clear sets the model on it again, which puts its handlers last. */
 	g_signal_connect_object (view->details->model, "row-inserted",
-				 G_CALLBACK (measure_row), view, 0);
+				 G_CALLBACK (measure_row), view, G_CONNECT_AFTER);
 	g_signal_connect_object (view->details->model, "row-changed",
-				 G_CALLBACK (measure_row), view, 0);
+				 G_CALLBACK (measure_row), view, G_CONNECT_AFTER);
 
 	g_signal_connect_object (view->details->model, "sort_column_changed",
 				 G_CALLBACK (sort_column_changed_callback), view, 0);
@@ -6179,6 +6177,26 @@ stop_cell_editing (NemoListView *list_view)
 	}
 }
 
+/* The model drops its rows from the top, one at a time, and each time the cursor's row goes GTK moves the cursor down and unselects every row left, 88 s at 100,000 files (2026112815520020). With the model off the tree view, GTK frees its rows in one go. Setting a model resets the search column, so it goes back after. */
+static void
+clear_model_detached (NemoListView *view)
+{
+	GtkTreeView *tree_view = view->details->tree_view;
+	GtkTreeModel *model = GTK_TREE_MODEL (view->details->model);
+	gint search_column;
+
+	if (tree_view == NULL || gtk_tree_view_get_model (tree_view) != model) {
+		nemo_list_model_clear (view->details->model);
+		return;
+	}
+
+	search_column = gtk_tree_view_get_search_column (tree_view);
+	gtk_tree_view_set_model (tree_view, NULL);
+	nemo_list_model_clear (view->details->model);
+	gtk_tree_view_set_model (tree_view, model);
+	gtk_tree_view_set_search_column (tree_view, search_column);
+}
+
 static void
 nemo_list_view_clear (NemoView *view)
 {
@@ -6202,7 +6220,7 @@ nemo_list_view_clear (NemoView *view)
 
 	if (list_view->details->model != NULL) {
 		stop_cell_editing (list_view);
-		nemo_list_model_clear (list_view->details->model);
+		clear_model_detached (list_view);
 	}
 
 	/* The names in the last folder say nothing about this one, and a width
@@ -6497,6 +6515,71 @@ nemo_list_view_end_file_changes (NemoView *view)
 	}
 }
 
+/* TRUE when the cursor is on path or a row under it. */
+static gboolean
+cursor_in_rows (NemoListView *view, GtkTreePath *path)
+{
+	GtkTreePath *cursor;
+	gboolean in;
+
+	gtk_tree_view_get_cursor (view->details->tree_view, &cursor, NULL);
+	if (cursor == NULL) {
+		return FALSE;
+	}
+	in = gtk_tree_path_compare (cursor, path) == 0 || gtk_tree_path_is_ancestor (path, cursor);
+	gtk_tree_path_free (cursor);
+
+	return in;
+}
+
+/* An open folder's rows go one at a time, and with the cursor among them GTK walked it down each one and unselected every row in the view, 4.5 s for 10,000 files (2026112815520020). Closed first, GTK drops them at once and moves the cursor once. */
+static void
+close_before_remove (NemoListView *view, GtkTreePath *file_path)
+{
+	if (gtk_tree_view_row_expanded (view->details->tree_view, file_path)) {
+		gtk_tree_view_collapse_row (view->details->tree_view, file_path);
+	}
+}
+
+/* GTK moves the cursor off a row being removed and selects the new cursor row alone, which would replace the selection when anything but our own delete removes it. The rows that were selected go back after (2026112815520015), and GTK's Shift anchor ends on the last of them. */
+static void
+remove_file_keeping_selection (NemoListView *view, NemoFile *file, NemoDirectory *directory, GtkTreePath *file_path)
+{
+	GtkTreeModel *model = GTK_TREE_MODEL (view->details->model);
+	GtkTreeSelection *selection = gtk_tree_view_get_selection (view->details->tree_view);
+	GList *rows, *refs = NULL, *l;
+	gint before = gtk_tree_selection_count_selected_rows (selection);
+
+	rows = gtk_tree_selection_get_selected_rows (selection, NULL);
+	for (l = rows; l != NULL; l = l->next) {
+		if (gtk_tree_path_compare (l->data, file_path) != 0 &&
+		    !gtk_tree_path_is_ancestor (file_path, l->data)) {
+			refs = g_list_prepend (refs, gtk_tree_row_reference_new (model, l->data));
+		}
+	}
+	g_list_free_full (rows, (GDestroyNotify) gtk_tree_path_free);
+	refs = g_list_reverse (refs);
+
+	g_signal_handlers_block_by_func (selection, list_selection_changed_callback, view);
+	close_before_remove (view, file_path);
+	nemo_list_model_remove_file (view->details->model, file, directory);
+	gtk_tree_selection_unselect_all (selection);
+	for (l = refs; l != NULL; l = l->next) {
+		GtkTreePath *path = gtk_tree_row_reference_get_path (l->data);
+
+		if (path != NULL) {
+			gtk_tree_selection_select_path (selection, path);
+			gtk_tree_path_free (path);
+		}
+	}
+	g_signal_handlers_unblock_by_func (selection, list_selection_changed_callback, view);
+	g_list_free_full (refs, (GDestroyNotify) gtk_tree_row_reference_free);
+
+	if (before > 0 || gtk_tree_selection_count_selected_rows (selection) > 0) {
+		list_selection_changed_callback (selection, view);
+	}
+}
+
 static void
 nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *directory)
 {
@@ -6524,9 +6607,9 @@ nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 		selection = gtk_tree_view_get_selection (list_view->details->tree_view);
 		file_path = gtk_tree_model_get_path (tree_model, &iter);
 
-		if (gtk_tree_selection_path_is_selected (selection, file_path)) {
-			/* The row before the one going takes the selection, or the one
-			   after it when it was first. Alone in the view, nothing does. */
+		if (nemo_view_take_own_delete (view, file) &&
+		    gtk_tree_selection_path_is_selected (selection, file_path)) {
+			/* The row before the one going takes the selection, or the one after it when it was first. Alone in the view, nothing does. */
 			temp_iter = iter;
 			path = gtk_tree_model_get_path (tree_model, &temp_iter);
 			if (gtk_tree_path_prev (path)) {
@@ -6539,9 +6622,13 @@ nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 			gtk_tree_path_free (path);
 		}
 
+		if (row_reference == NULL && cursor_in_rows (list_view, file_path)) {
+			remove_file_keeping_selection (list_view, file, directory, file_path);
+		} else {
+			close_before_remove (list_view, file_path);
+			nemo_list_model_remove_file (list_view->details->model, file, directory);
+		}
 		gtk_tree_path_free (file_path);
-
-		nemo_list_model_remove_file (list_view->details->model, file, directory);
 		drop_name_sample (list_view, file);
 
 		if (gtk_tree_row_reference_valid (row_reference)) {
@@ -7177,7 +7264,7 @@ search_grouping_changed_callback (NemoListView *view)
 	files = nemo_directory_get_file_list (directory);
 
 	stop_cell_editing (view);
-	nemo_list_model_clear (view->details->model);
+	clear_model_detached (view);
 	g_clear_object (&view->details->search_root);
 
 	set_columns_settings_from_metadata_and_preferences (view);

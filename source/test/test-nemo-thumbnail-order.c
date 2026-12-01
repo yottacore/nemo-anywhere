@@ -260,6 +260,8 @@ test_same_size_and_time (const char *dir_uri)
 	NemoFile *red = nemo_file_get_by_uri (uri_red);
 	// codeql[cpp/inconsistent-null-check] a file: URI always gets a file
 	NemoFile *blue = nemo_file_get_by_uri (uri_blue);
+	NemoThumbnailLoaded loaded = { 0 };
+	NemoFileId id;
 	GList *list;
 
 	check (red->details->size == blue->details->size);
@@ -272,6 +274,11 @@ test_same_size_and_time (const char *dir_uri)
 	nemo_file_set_load_deferred_attrs (red, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
 	check (wait_for_thumbnail (red));
 
+	/* The draw path in a folder that isn't queued has no checksum, so it may show red's picture for blue. That guess must not stick (2026112815520014). */
+	nemo_thumbnail_file_id (blue, &id);
+	nemo_thumbnail_load (uri_blue, &id, NULL, 128, &loaded);
+	g_clear_object (&loaded.pixbuf);
+
 	list = g_list_append (NULL, blue);
 	nemo_thumbnail_render_ahead (list, 128);
 	g_list_free (list);
@@ -280,6 +287,16 @@ test_same_size_and_time (const char *dir_uri)
 
 	check (red->details->thumbnail != NULL && red_of (red) > 200);
 	check (blue->details->thumbnail != NULL && red_of (blue) < 50);
+
+	/* What the store holds for each, as the draw path reads it back. */
+	nemo_thumbnail_file_id (red, &id);
+	nemo_thumbnail_load (uri_red, &id, NULL, 128, &loaded);
+	check (loaded.pixbuf != NULL && gdk_pixbuf_read_pixels (loaded.pixbuf)[0] > 200);
+	g_clear_object (&loaded.pixbuf);
+	nemo_thumbnail_file_id (blue, &id);
+	nemo_thumbnail_load (uri_blue, &id, NULL, 128, &loaded);
+	check (loaded.pixbuf != NULL && gdk_pixbuf_read_pixels (loaded.pixbuf)[0] < 50);
+	g_clear_object (&loaded.pixbuf);
 
 	nemo_file_unref (red);
 	nemo_file_unref (blue);

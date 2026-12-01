@@ -31,8 +31,8 @@
 #ifdef G_OS_WIN32
 #include "nemo-associations-win32.h"
 #include "nemo-launch-win32.h"
-#include "nemo-user-text.h"
 #endif
+#include "nemo-user-text.h"
 #include "nemo-icon-info.h"
 #include "nemo-recent.h"
 #include <eel/eel-gnome-extensions.h>
@@ -292,41 +292,7 @@ nemo_launch_application_by_uri (GAppInfo *application,
 	g_list_free_full (locations, g_object_unref);
 }
 
-#ifndef G_OS_WIN32
-static void
-launch_application_from_command_internal (const gchar *full_command,
-					  GdkScreen *screen,
-					  gboolean use_terminal)
-{
-	GAppInfo *app;
-	GdkAppLaunchContext *ctx;
-	GdkDisplay *display;
-
-	display = screen != NULL ? gdk_screen_get_display (screen) : gdk_display_get_default ();
-	ctx = user_launch_context (display);
-	if (screen != NULL) {
-		gdk_app_launch_context_set_screen (ctx, screen);
-	}
-
-	if (use_terminal) {
-		eel_gnome_open_terminal_on_screen (full_command, screen, G_APP_LAUNCH_CONTEXT (ctx));
-	} else {
-		app = g_app_info_create_from_commandline (full_command, NULL, 0, NULL);
-
-		if (app != NULL) {
-			g_app_info_launch (app, NULL, G_APP_LAUNCH_CONTEXT (ctx), NULL);
-			g_object_unref (app);
-		}
-	}
-	g_object_unref (ctx);
-}					  
-#endif
-
-#ifdef G_OS_WIN32
-/* GLib's launch from a command line goes through its spawn helper, which gives
- * a console program a console window and may never start it in the single
- * exe. Its split also reads a backslash as an escape. So the line is split the
- * Windows way and each parameter is an argument of its own. */
+/* The line is split here and each parameter is an argument of its own. GLib's launch from a command line reads % as a desktop file field code before the split, so 100%done.txt reached a script as 100one.txt (2026112815520016). On Windows its spawn helper also gives a console program a window, and may not start it at all from the single exe. */
 static void
 launch_from_command (G_GNUC_UNUSED GdkScreen *screen,
 		     const char *command_string,
@@ -353,41 +319,30 @@ launch_from_command (G_GNUC_UNUSED GdkScreen *screen,
 	}
 	g_ptr_array_add (args, NULL);
 
+#ifdef G_OS_WIN32
 	if (!nemo_launch_win32_spawn ((const gchar * const *) args->pdata, use_terminal, &error)) {
 		nemo_show_start_error (NULL, error);
 		g_clear_error (&error);
 	}
+#else
+	{
+		char **argv = use_terminal
+			? eel_gnome_terminal_argv ((const char * const *) args->pdata)
+			: g_strdupv ((char **) args->pdata);
+
+		if (argv == NULL) {
+			g_message ("Couldn't find a terminal emulator");
+		} else if (!nemo_spawn_for_user (NULL, argv, G_SPAWN_SEARCH_PATH, NULL, &error)) {
+			nemo_show_start_error (NULL, error);
+			g_clear_error (&error);
+		}
+		g_strfreev (argv);
+	}
+#endif
 
 	g_ptr_array_free (args, TRUE);
 	g_strfreev (command_argv);
 }
-#else
-static void
-launch_from_command (GdkScreen *screen,
-		     const char *command_string,
-		     gboolean use_terminal,
-		     const char * const *parameters)
-{
-	char *full_command, *tmp;
-	char *quoted_parameter;
-	int i;
-
-	full_command = g_strdup (command_string);
-
-	for (i = 0; parameters != NULL && parameters[i] != NULL; i++) {
-		quoted_parameter = g_shell_quote (parameters[i]);
-		tmp = g_strconcat (full_command, " ", quoted_parameter, NULL);
-		g_free (quoted_parameter);
-
-		g_free (full_command);
-		full_command = tmp;
-	}
-
-	launch_application_from_command_internal (full_command, screen, use_terminal);
-
-	g_free (full_command);
-}
-#endif
 
 /**
  * nemo_launch_application_from_command:
@@ -397,7 +352,7 @@ launch_from_command (GdkScreen *screen,
  * 
  * @command_string: The application to be launched, with any desired
  * command-line options. A path in it is quoted with nemo_user_text_quote.
- * @...: Passed as parameters to the application after quoting each of them.
+ * @...: Each one an argument of its own, as is.
  */
 void
 nemo_launch_application_from_command (GdkScreen  *screen,
@@ -432,7 +387,7 @@ nemo_launch_application_from_command (GdkScreen  *screen,
  * 
  * @command_string: The application to be launched, with any desired
  * command-line options. A path in it is quoted with nemo_user_text_quote.
- * @parameters: Passed as parameters to the application after quoting each of them.
+ * @parameters: Each one an argument of its own, as is.
  */
 void
 nemo_launch_application_from_command_array (GdkScreen  *screen,

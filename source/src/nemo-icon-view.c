@@ -458,7 +458,8 @@ nemo_icon_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 	icon_view = NEMO_ICON_VIEW (view);
 
 	if (nemo_icon_container_remove (get_icon_container (icon_view),
-					    NEMO_ICON_CONTAINER_ICON_DATA (file))) {
+					    NEMO_ICON_CONTAINER_ICON_DATA (file),
+					    nemo_view_take_own_delete (view, file))) {
 		nemo_file_unref (file);
 	}
 }

@@ -103,13 +103,110 @@ was_found (const char *name)
 	return FALSE;
 }
 
+/* One content search of dir, with found reset first. FALSE when it never finished. */
+static gboolean
+run_search (const char *dir, const char *pattern, gboolean regex, gboolean case_sensitive)
+{
+	NemoSearchEngine *engine;
+	NemoQuery *query;
+	char *uri;
+	int spins = 0;
+
+	g_list_free_full (found, g_free);
+	found = NULL;
+	done = FALSE;
+
+	engine = nemo_search_engine_advanced_new ();
+	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
+	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
+
+	query = nemo_query_new ();
+	uri = g_filename_to_uri (dir, NULL, NULL);
+	nemo_query_set_location (query, uri);
+	g_free (uri);
+	nemo_query_set_content_pattern (query, pattern);
+	nemo_query_set_use_content_regex (query, regex);
+	nemo_query_set_content_case_sensitive (query, case_sensitive);
+	nemo_search_engine_set_query (engine, query);
+	g_object_unref (query);
+
+	nemo_search_engine_start (engine);
+
+	while (!done && spins++ < 500 * test_slowness ()) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (10000);
+	}
+
+	g_object_unref (engine);
+
+	if (!done) {
+		g_printerr ("FAIL: search for '%s' never finished\n", pattern);
+	}
+
+	return done;
+}
+
+/* Text in either Unicode spelling of an accent is found by a pattern in either (2026112815520017). */
+static int
+check_accents (void)
+{
+	/* "le cafe noir" with the e accented: precomposed, then e plus a combining accent. */
+	static const char nfc[] = "le caf\xc3\xa9 noir\n";
+	static const char nfd[] = "le cafe\xcc\x81 noir\n";
+	static const char *patterns[] = { "caf\xc3\xa9", "cafe\xcc\x81", "CAF\xc3\x89" };
+	int failures = 0;
+	char *dir = test_scratch_dir ("nemo-search-accent-XXXXXX", NULL);
+
+	write_file (dir, "nfc.txt", nfc, -1);
+	write_file (dir, "nfd.txt", nfd, -1);
+	write_file (dir, "plain.txt", "le cafe noir\n", -1);
+
+	for (gsize i = 0; i < G_N_ELEMENTS (patterns); i++) {
+		if (!run_search (dir, patterns[i], FALSE, FALSE)) {
+			failures++;
+			continue;
+		}
+
+		if (!was_found ("nfc.txt")) {
+			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " missed the precomposed accent\n", i);
+			failures++;
+		}
+		if (!was_found ("nfd.txt")) {
+			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " missed the combining accent\n", i);
+			failures++;
+		}
+		if (was_found ("plain.txt")) {
+			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " matched text with no accent\n", i);
+			failures++;
+		}
+	}
+
+	g_free (dir);
+	return failures;
+}
+
+/* A regex that won't compile finds nothing, rather than every file (2026112815520112). */
+static int
+check_bad_regex (const char *dir)
+{
+	int failures = 0;
+
+	if (!run_search (dir, "needle(", TRUE, FALSE)) {
+		return 1;
+	}
+
+	if (found != NULL) {
+		g_printerr ("FAIL: a content regex that doesn't compile found '%s'\n", (const char *) found->data);
+		failures++;
+	}
+
+	return failures;
+}
+
 int
 main (int argc, char *argv[])
 {
-	NemoSearchEngine *engine;
-	NemoQuery        *query;
-	char             *dir, *uri;
-	int               spins = 0;
+	char             *dir;
 	int               failures = 0;
 
 	char *scratch = test_scratch_config_home ("nemo-search-content-home-XXXXXX");
@@ -139,27 +236,7 @@ main (int argc, char *argv[])
 	WRITE_LITERAL (dir, "picture.bmp", "BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00");
 #endif
 
-	engine = nemo_search_engine_advanced_new ();
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
-
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
-	nemo_query_set_content_pattern (query, "needle");
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-
-	nemo_search_engine_start (engine);
-
-	while (!done && spins++ < 500 * test_slowness ()) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	if (!done) {
-		g_printerr ("FAIL: search never finished\n");
+	if (!run_search (dir, "needle", FALSE, FALSE)) {
 		return 1;
 	}
 
@@ -194,7 +271,9 @@ main (int argc, char *argv[])
 	}
 #endif
 
-	g_object_unref (engine);
+	failures += check_accents ();
+	failures += check_bad_regex (dir);
+
 	g_list_free_full (found, g_free);
 	g_free (dir);
 	g_free (scratch);

@@ -335,6 +335,8 @@ The file cache is the fourth store. It's a private SQLite database under the use
 
 - The tables, checksums written onto files, and pruning are in [20260930-145641_file_cache.md](design_docs/20260930-145641_file_cache.md).
 
+- Files with the same size and time are only a guess at one file. The table in that doc is the rule for what a guess may be used for.
+
 - How thumbnails are made, stored, ordered, and shown is in [20260925-063617_thumbnails.md](design_docs/20260925-063617_thumbnails.md).
 
 ### File operations
@@ -617,11 +619,15 @@ Measured on 2026-09-20 with the Linux release build on a desktop machine. Each i
 	- Pictures among the first 150 entries of the opened folder wait for their thumbnail lookup, so they don't show a plain icon first. That's a few ms, or a few tens the first time in a session, when the thumbnail store is opened. The rows of a folder opened by its expander don't wait.
 	- The item counts of sub-folders fill in after the rows, like any other change. The rows don't wait for them.
 
+- Leaving or reloading a folder empties the list view in one step. Row by row, each removal of the cursor's row made the list move the cursor and unselect every row left, which stopped the window for 2.6 s at 30,000 files and 88 s at 100,000. An open sub-folder that goes away closes first, so its rows go the same way. A test reloads 30,000 files, then moves away an open sub-folder of 10,000, and fails at half a second of work for either or a cursor that walks the rows.
+
 - Listing time grows about in step with the file count, at roughly a tenth of a millisecond per file. That's the one to watch, and it's felt most in a big download or photo folder.
 
 - The 10,000 and 50,000 rows were about 4 times these numbers until 2 changes to the measuring, both described under [List view column widths](#list-view-column-widths). The list was put into fixed-height mode, and each column now remembers the width of a value it has already laid out. Peak memory came down with the first and didn't move with the second.
 
 - What's left at this size is still measuring, but now it's the Name column, where no 2 values repeat. A folder with varied names, sizes, and dates rather than empty files runs about half again as long as the table above.
+
+- The icon cache lets an icon go once nothing has asked for it in 30 s, and keeps what it holds under 64 MB, least recently used out first. Every zoom size is an entry of its own, so without these a sweep across the slider kept every size it passed until the window closed. An emblemed thumbnail isn't cached, since its picture is made new for each draw and its entry could never be found again. A test covers all 3.
 
 - The program never goes to a network share on its own. It only goes to one on a person's action, such as going to a share or opening a link or shortcut that points at one. A share that isn't responding can hold up each request for about 20 seconds, so an icon, sort place, or emblem for something on a share comes from what's on local disk, or stays plain.
 	- On Windows a share is a UNC path or a drive letter mapped to one. On Linux and the BSDs it's a mount of a network file system, read from the mount table rather than asked. A link counts when it leads onto a share other than the one it's on. The share with the home folder counts as local, since the program works there from its first window on.
