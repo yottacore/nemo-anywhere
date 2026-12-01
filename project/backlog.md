@@ -33,6 +33,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- The list model says its thumbnail-shown column holds text, but it holds a yes or no.
+	- ID: 2026120111520738
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-115207
+	- Opened by: 2026112815520018
+	- Related IDs: 2026112815520018
+	- Target version: rc.2
+	- Steps to reproduce: read every text column of a list view row with gtk_tree_model_get.
+	- Incorrect behavior: the read crashes, since that column gives a boolean where a string was promised.
+	- Expected behavior: the column's type matches its value.
+	- Reproduced: yes, 20261201, Linux. The dg203 probe reads each value by its own type to step around it.
+	- Actual cause: nemo_list_model_get_column_type has no case for NEMO_LIST_MODEL_ICON_SHOWN, so it falls to the string default.
+	- Test case: none yet.
+
 - Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
 	- ID: 2026120111000655
 	- Type: Bug
@@ -646,7 +662,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 18. Pin File does nothing.
 	- ID: 2026112815520018
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -660,7 +676,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: c25c1a3b 20260725 (view defaults apply live), which added the drop rule, and 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
 	- Sweep: every boolean metadata write with a default was checked against its reader. Show thumbnails is the other mismatch, item 48.
 	- Note: the drop rule has needed workarounds before, in folder settings and the sort. A fix should check every caller at once.
-	- Test case: none yet.
+	- Test case: dg202 `test-nemo-pin-file`, for the store, the kept answer before and after a reload, the sort, and the favorite after a write. dg203 `test-nemo-acts-on-files` case pin, for Pin File and Unpin File from the menu in the list view, which one the menu then offers, and the pinned file's row. On the old code dg202 failed 7 checks and dg203 its pinned check. Both pass after.
+	- Decisions:
+		- A metadata write forgets the kept pin and favorite answers, in the one place every write goes through, rather than the pin setter setting its own. So any write reaches them, the favorite's included.
+		- Show thumbnails, item 48, is the only other default mismatch. It stays its own item, since its fix also needs the window to hold the choice while remembering is off.
+	- Actual fix: Pin File passes the reader's default, not pinned, so a pin is stored and an unpin takes the key out. A metadata write forgets the kept pin and favorite answers, so the menu and the sort read the new value at once.
+	- Swept: every boolean, integer and string metadata write with a default, against its reader. Keep aligned, auto layout, the horizontal grid, icon scale, monitor, favorite and the folder settings agree. Show thumbnails doesn't, item 48. Pinned and favorite are the only kept answers a write didn't reach; the monitor number's setter updates its own.
+	- Verified: 20261201, dg202, dg203, dcraj, dfyap, dfyaq, db9wp, da8qa, ddhtb, ddmb5 and de55s pass in the Linux build container.
+	- Branch: rc1b-2026112815520018
+	- Commit: 9c80c500
+	- Acceptance signoff: Self-closed: dg202 and dg203 fail on the old code and pass on the new.
+	- Closed: 20261201-115927
 
 - Code review 20261128 item 20. Leaving or reloading a big folder in the list view freezes the window, for about 90 s at 100,000 files.
 	- ID: 2026112815520020

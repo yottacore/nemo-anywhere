@@ -555,6 +555,14 @@ nemo_file_update_metadata_from_info (NemoFile *file,
 	return changed;
 }
 
+/* Pinned and favorite are read once and kept. Metadata writes no longer come back as an info update, so a write has to forget them too, or the menu and the sort keep the old answer. */
+static void
+forget_cached_metadata (NemoFile *file)
+{
+	file->details->pinning = FILE_META_STATE_INIT;
+	file->details->favorite = FILE_META_STATE_INIT;
+}
+
 /* Update the in-memory metadata hash directly - store-backed writes don't
  * round-trip through a GIO query anymore. values non-NULL means a list
  * entry; value NULL with values NULL unsets the key. Fires changed. */
@@ -625,6 +633,7 @@ nemo_file_set_metadata_internal (NemoFile *file,
 	}
 
 	if (changed) {
+		forget_cached_metadata (file);
 		nemo_file_changed (file);
 	}
 }
@@ -2904,8 +2913,7 @@ update_info_internal (NemoFile *file,
     file->details->thumbnail_try_ruled_out = FALSE;
     file->details->thumbnail_type_ok = FALSE;
 
-    file->details->pinning = FILE_META_STATE_INIT;
-    file->details->favorite = FILE_META_STATE_INIT;
+    forget_cached_metadata (file);
 
 	/* FIXME bugzilla.gnome.org 42044: Need to let links that
 	 * point to the old name know that the file has been renamed.
@@ -4550,6 +4558,7 @@ nemo_file_set_metadata (NemoFile *file,
 	/* Storing a value that already matches the default pins the file to today's
 	 * default forever - drop it instead, so reads keep falling back to whatever
 	 * the preference currently says.
+	 * So default_metadata has to be the reader's fallback, or a write equal to it is lost.
 	 */
 	val = metadata;
 	if (g_strcmp0 (val, default_metadata) == 0) {
@@ -5726,7 +5735,8 @@ nemo_file_set_pinning (NemoFile *file,
 {
     g_return_if_fail (NEMO_IS_FILE (file));
 
-    nemo_file_set_boolean_metadata (file, NEMO_METADATA_KEY_PINNED, TRUE, pin);
+    /* The default has to be the reader's, FALSE. The writer drops a value equal to the default it's given. */
+    nemo_file_set_boolean_metadata (file, NEMO_METADATA_KEY_PINNED, FALSE, pin);
 }
 
 gboolean

@@ -1198,6 +1198,16 @@ test('dcraj Folder settings test',
   args: []
 )
 
+test('dg202 Pin File test',
+  executable('test-nemo-pin-file',
+    [ 'test-nemo-pin-file.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 if is_windows
   test('dbnf4 Dot-file switch test',
     executable('test-nemo-dot-files-win32',
@@ -2136,6 +2146,15 @@ if not is_windows
   test('dfyap Grouped search selection test',
     acts_on_runner,
     args: [ nemo, search_group_select_probe, 'group' ],
+    timeout: 120
+  )
+  pin_file_probe = shared_module('test-nemo-pin-file-probe',
+    [ 'test-nemo-pin-file-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dg203 Pin File from the menu test',
+    acts_on_runner,
+    args: [ nemo, pin_file_probe, 'pin' ],
     timeout: 120
   )
   chooser_takes_files_probe = shared_module('test-nemo-chooser-takes-files-probe',
