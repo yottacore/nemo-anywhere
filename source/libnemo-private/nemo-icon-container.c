@@ -3420,11 +3420,14 @@ nemo_icon_container_did_not_drag (NemoIconContainer *container,
 
 	details = container->details;
 
+	/* Windows' right button drags too, so its click ends up here. The press already picked the icon, and the menu is for the selection, so it never picks, toggles or opens. */
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		return;
+	}
+
 	if (details->icon_selected_on_button_down && shift_click_on_release () &&
 	    (event->state & GDK_SHIFT_MASK) != 0) {
-		/* Windows' right button drags too, but never picks a run. */
-		if ((event->button == DRAG_BUTTON || event->button == MIDDLE_BUTTON) &&
-		    select_range (container, shift_run_anchor (container, details->drag_icon),
+		if (select_range (container, shift_run_anchor (container, details->drag_icon),
 				  details->drag_icon,
 				  (event->state & eel_gtk_primary_mask (event->window)) == 0)) {
 			g_signal_emit (container, signals[SELECTION_CHANGED], 0);

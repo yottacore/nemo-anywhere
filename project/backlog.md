@@ -753,7 +753,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
 	- ID: 2026112815520022
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -764,10 +764,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: icon view. Select 3 files, then right-click one of them without moving. Then the same in single-click mode.
 	- Incorrect behavior: the menu acts on 1 file. Ctrl+right-click takes the clicked icon out. In single-click mode the file opens before the menu shows.
 	- Expected behavior: the behavior models doc, "Mouse": on a selected object, the menu is for the selection.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261201, under wine, by dg224 on the unfixed code. A right-click on one of 3 selected icons left 1 selected for the menu, Ctrl+right-click left 2, and in single-click mode the file opened. The Nemo Anywhere and v1 models both did it. Classic and Shift didn't.
 	- Possible cause: since the Windows right press starts a possible drag, a release with no drag goes through the left-click path. Only one branch of it checks the button.
-	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Confirmed.
+	- Actual cause: as in Possible cause. On Windows the right press on an icon arms a drag, and its release with no drag calls the left click's release step. That step picks the icon alone, toggles it with Ctrl, and opens it in single-click mode. Only its Shift branch checked the button.
+	- Actual fix: the release step returns at once for the right button, so the press's pick stands and the menu is for the selection. The Shift branch's own button check went into it.
+	- Swept: the icon and compact views share the icon container. The list view's release already returns before its click step for the right button, and its Classic press never arms a right drag. The icon container's Classic press doesn't either. Places and the tree are single-select and have no such step.
+	- Test case: dg224, Icon right-click keeps the selection test. In each selection model it right-clicks one of 3 selected icons, plain, with Ctrl and with Shift, and in single-click mode, and checks the menu comes once with 3 selected and nothing opens. A right-click on an icon not selected picks it alone first. A left click in single-click mode opens, so the test can see an open.
+	- Verified: under wine, dg224 fails on the unfixed code with 8 failures, and passes after. It passes on Linux, where the right button doesn't drag. The gcc and clang analyzers are clean on both files. `--backlog-run-quick format lint` passes.
+	- Needs external testing: dg224 in the native suite on b29w. The wine run is a stand-in for the Windows build.
+	- Branch: rc1b-2026112815520022
+	- Commit: 30a21b3c
 
 - Code fixup 20261130.
 	- ID: 2026113013150000
