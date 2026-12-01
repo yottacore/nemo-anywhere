@@ -946,9 +946,7 @@ fCheckGlibSpawn(){
 	allowed+='nemo-action.c:nemo_action_activate '						# Windows goes through nemo-launch-win32.c
 	allowed+='nemo-action.c:check_exec_condition '						# same
 	allowed+='nemo-program-choosing.c:nemo_launch_application_by_uri '	# Windows: only a store app, which the shell starts
-	allowed+='nemo-program-choosing.c:launch_application_from_command_internal '	# not built on Windows
 	allowed+='nemo-program-choosing.c:nemo_launch_desktop_file '			# same
-	allowed+='eel-gnome-extensions.c:eel_gnome_open_terminal_on_screen '	# its one caller isn't built on Windows
 	allowed+='nemo-template-config-widget.c:on_edit_template_clicked '		# Windows goes through nemo-launch-win32.c
 	allowed+='nemo-program-choosing.c:nemo_show_uri '					# Windows goes through nemo-launch-win32.c
 	allowed+='nemo-window-menus.c:action_about_nemo_callback '			# its links go through nemo_show_uri
@@ -987,7 +985,6 @@ fCheckUserEnviron(){
 	allowed+='nemo-extension-config-widget.c:detect_extensions '		# a copy of ours that prints and quits
 	allowed+='nemo-view.c:open_as_root '								# a copy of ours through pkexec, which clears the environment
 	allowed+='nemo-thumbnail-problem-bar.c:thumbnail_problem_bar_response_cb '	# same
-	allowed+='eel-gnome-extensions.c:eel_gnome_open_terminal_on_screen '	# its caller hands it the user's context
 	local bad
 
 	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel \( -name '*.c' -o -name '*.h' \) ! -name '*-win32.c' -exec awk -v allowed="${allowed}" '

@@ -594,7 +594,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
 	- ID: 2026112815520016
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -609,7 +609,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the command line goes through desktop-entry field code expansion before it is split.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: Run and Run in Terminal, Scripts, the tree, a drop onto an archive, actions run in a terminal, and Open in terminal.
-	- Test case: none yet.
+	- Test case: dg1z8, Command launch test: a script given names with `%`, spaces, quotes and backslashes, as parameters and inside a command line; Run on `run%fme.sh` beside `runme.sh`; Run in Terminal on a script under `My Scripts`. ddy4e still checks the bulk renamer's `%`, and ddwp3's terminal now takes each word as its own argument.
+	- Needs external testing: dg1z8 in the mac suite and the FreeBSD lane. ddmbc natively on b29w, since the Windows start shares the rewritten function.
+	- Actual fix: the shared command start splits the line itself and starts the program with each word as an argument of its own, on every system, as Windows already did. Nothing reads a `%` there now, so the bulk renamer's own doubling is gone. A start that fails shows "The program couldn't be started." on Linux too.
+	- Decisions: the program is spawned directly, not through GLib's launch with `%` doubled. The launch context added nothing here, since no startup notice was asked for and the user's environment comes from the same place. On macOS GLib's launch from a command line isn't built on desktop files, so it may never have started anything there (read only). A failed start gets the same message as on Windows, where Linux was silent before.
+	- Swept: Scripts, Run and Run in Terminal, the tree, a drop onto an archive, the bulk renamer, and actions run in a terminal all go through the shared start. Open in terminal already spawns a list of arguments, with no field codes. `g_app_info_create_from_commandline` is left only in Open With's custom command, where field codes are meant, and in the Windows association code.
+	- Branch: rc1b-2026112815520016
+	- Commit: 01630968
+	- Verified: dg1z8 fails on the unfixed code, with `100one.txt`, Run starting `runme.sh`, and `My\ Scripts` in the terminal, and passes after. dbcw5, ddwp3, dd5ey, ddy4e and ddhtb pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
 
 - Code review 20261128 item 17. A content search for an accented word, such as "café", misses the files that have it.
 	- ID: 2026112815520017
@@ -1504,7 +1511,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
 	- ID: 2026112815520051
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1516,7 +1523,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only paths are escaped. URIs keep their apostrophes, and names go in raw.
 	- Origin: inherited from upstream 6.6.4. The Windows paths sweep covered paths only. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dg1z9, Action arguments test: every token under each Quote, and inside the action's own double and single quotes, with names that have spaces, quotes, backslashes, `%`, `#`, `$` and backticks, in a folder with an apostrophe; the label; and 2 actions run in a terminal. ddkem's names case covers Windows: `%N` with and without Quote, `%p`, and `"%f"`.
+	- Needs external testing: ddkem natively on b29w. dg1z9 in the mac suite and the FreeBSD lane.
+	- Actual fix: names and URIs are escaped the way paths are, on the command line only. `%f`, `%N` and `%e` get the Quote too. A value inside quotes the action wrote itself is escaped for those quotes, so `"%U"`, as the bundled set-as-background action has it, and a bare `%U` both work. A label or tooltip shows names as they are. `%e` no longer leaks its name.
+	- Decisions: the escape follows the quotes already open in the Exec text at the token. Escaping names the way paths were would have broken a hand-written `"%U"` or `"%N"`, which worked before with an apostrophe or a space. A path in a label keeps its old escape, since only the command line changed. The desktop folder in `%P` was the one path left raw, and is escaped now.
+	- Against: 2026100702343600, "With no `Quote`, each path gets quotes of its own." That still holds outside quotes. Inside quotes the action wrote itself, only a quote is doubled, since quotes of its own there broke the line.
+	- Swept: `%F`, `%U`, `%f`, `%N`, `%e`, `%P`, `%R`, `%p` and `%D`, in the command and in an exec condition, on Linux and Windows. `%D` and the paths already went through the same escape.
+	- Verified: dg1z9 fails on the unfixed code and passes after. Under wine, ddkem's names case fails before on `%N`, `%N` with Quote=double, and `%p`, and passes after. Its 2 checks for who started a program fail under wine either way, as before.
+	- Branch: rc1b-2026112815520016
+	- Commit: ac04a1df
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052
@@ -1657,7 +1672,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 60. Run in Terminal on a program whose path has a space passes a stray backslash to most terminals, so it fails.
 	- ID: 2026112815520060
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1671,7 +1686,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: spaces are escaped with a backslash inside a line that is already quoted.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: 16 of the 20 terminals on the known list are marked for the escape. Actions run in a terminal go the same way.
-	- Test case: none yet.
+	- Test case: dbcw5, Terminal fallback test, now puts each of the 20 terminals alone on PATH and checks that the command comes after its switch as given. dg1z8's Run in Terminal case runs a script under `My Scripts`, and dg1z9's terminal cases cover actions.
+	- Needs external testing: dbcw5 and dg1z8 in the FreeBSD lane.
+	- Actual fix: the terminal list gives the terminal and its run switch, and the command follows as arguments of its own, never escaped, as GLib does. The escape mark on 16 of the 20 terminals is gone.
+	- Decisions: every terminal on the list gets each word as its own argument, as GLib hands them. One that wants the whole command as one string after its switch would split a path with a space. None on the list is known to, though terminology's `-e` wasn't checked.
+	- Swept: all 20 terminals on the list, by dbcw5. Actions run in a terminal go through the shared start, and the program's path is quoted again before the second split, so a space in the action folder's path stays put (commit ac04a1df). Open in terminal doesn't use the list.
+	- Verified: dg1z8's terminal case fails on the unfixed code, with `My\ Scripts/run.sh`, and passes after. dbcw5 and ddwp3 pass.
+	- Branch: rc1b-2026112815520016
+	- Commit: 01630968
 
 - Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
 	- ID: 2026112815520061

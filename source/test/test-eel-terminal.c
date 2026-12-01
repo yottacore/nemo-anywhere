@@ -62,6 +62,56 @@ test_fallback_scan (void)
 	g_setenv ("PATH", "/nonexistent", TRUE);
 	g_free (dir);
 }
+
+/* Each known terminal, alone on PATH, gets the command as arguments of its
+   own after its run switch. A backslash before each space reached the
+   program as part of the path in a quoted line (2026112815520060). */
+static void
+test_terminal_argv (void)
+{
+	static const char *const terms[][2] = {
+		{ "alacritty", "-e" }, { "color-xterm", "-e" }, { "dtterm", "-e" }, { "foot", "--" },
+		{ "gnome-terminal", "--" }, { "kgx", "-e" }, { "kitty", "--" }, { "konsole", "-e" },
+		{ "lxterminal", "-e" }, { "mate-terminal", "-x" }, { "nxterm", "-e" }, { "rxvt", "-e" },
+		{ "sakura", "-x" }, { "st", "-e" }, { "terminator", "-x" }, { "terminology", "-e" },
+		{ "tilix", "-e" }, { "wezterm", "--" }, { "xfce4-terminal", "-x" }, { "xterm", "-e" },
+	};
+	const char *cmd[] = { "/home/u/My Scripts/run.sh", "100%done.txt", "it's", "a\\ b", NULL };
+	gsize i;
+
+	for (i = 0; i < G_N_ELEMENTS (terms); i++) {
+		char *dir = test_scratch_dir ("eel-terminal-argv-XXXXXX", NULL);
+		char **argv;
+		guint n;
+
+		check (dir != NULL);
+		if (dir == NULL) {
+			return;
+		}
+		fake_program (dir, terms[i][0]);
+		g_setenv ("PATH", dir, TRUE);
+		argv = eel_gnome_terminal_argv (cmd);
+		check (argv != NULL);
+		if (argv != NULL) {
+			gboolean same = g_strcmp0 (argv[0], terms[i][0]) == 0 && g_strcmp0 (argv[1], terms[i][1]) == 0;
+
+			for (n = 0; same && cmd[n] != NULL; n++) {
+				same = g_strcmp0 (argv[n + 2], cmd[n]) == 0;
+			}
+			same = same && argv[n + 2] == NULL;
+			if (!same) {
+				char *got = g_strjoinv ("|", argv);
+
+				g_printerr ("FAIL: %s gave %s\n", terms[i][0], got);
+				failures++;
+				g_free (got);
+			}
+		}
+		g_strfreev (argv);
+		g_free (dir);
+	}
+	g_setenv ("PATH", "/nonexistent", TRUE);
+}
 #endif
 
 int
@@ -76,10 +126,15 @@ main (int argc, char *argv[])
 	gtk_init_check (&argc, &argv);
 
 	check_fallback_is (NULL);
-	eel_gnome_open_terminal_on_screen ("true", NULL, NULL);
+	{
+		const char *cmd[] = { "true", NULL };
+
+		check (eel_gnome_terminal_argv (cmd) == NULL);
+	}
 
 #ifndef G_OS_WIN32
 	test_fallback_scan ();
+	test_terminal_argv ();
 #endif
 
 	if (failures > 0) {

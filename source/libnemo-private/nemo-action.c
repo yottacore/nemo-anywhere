@@ -67,6 +67,8 @@ typedef struct {
     gboolean gsettings_satisfied;
     gboolean escape_underscores;
     gboolean escape_space;
+    gboolean expanding_exec;
+    gchar open_quote;
     gboolean show_in_blank_desktop;
     gboolean run_in_terminal;
     gchar *uri_scheme;
@@ -1191,24 +1193,58 @@ find_token_type (const gchar *str, TokenType *token_type)
     return NULL;
 }
 
+/* The quote the action's own Exec text has open at @end, or 0. A value put there is escaped for that quote, so "%U" and an unquoted %U both give one argument per file (2026112815520051). */
+static gchar
+open_quote_at (const gchar *text, gsize end)
+{
+    gchar open = 0;
+    gsize i;
+
+    for (i = 0; i < end && text[i] != '\0'; i++) {
+#ifndef G_OS_WIN32
+        if (text[i] == '\\' && open != '\'') {
+            i++;
+            continue;
+        }
+        if (text[i] == '\'' && open != '"') {
+            open = open ? 0 : '\'';
+            continue;
+        }
+#endif
+        if (text[i] == '"' && open != '\'') {
+            open = open ? 0 : '"';
+        }
+    }
+
+    return open;
+}
+
 /* A path or device going into the Exec line, ready for how that is split. */
 static gchar *
 escape_for_exec (NemoActionPrivate *priv, const gchar *text)
 {
+    QuoteType quote = priv->quote_type;
+
+    if (quote == QUOTE_TYPE_NONE && priv->open_quote == '"') {
+        quote = QUOTE_TYPE_DOUBLE;
+    } else if (quote == QUOTE_TYPE_NONE && priv->open_quote == '\'') {
+        quote = QUOTE_TYPE_SINGLE;
+    }
+
 #ifdef G_OS_WIN32
     if (text == NULL)
         return NULL;
 
     /* Inside the quotes the action asked for only a quote needs doubling, and
        with none it gets quotes of its own. A backslash is a path character. */
-    if (priv->quote_type == QUOTE_TYPE_DOUBLE || priv->quote_type == QUOTE_TYPE_SINGLE)
+    if (quote == QUOTE_TYPE_DOUBLE || quote == QUOTE_TYPE_SINGLE)
         return eel_str_replace_substring (text, "\"", "\"\"");
 
     return nemo_user_text_quote (text);
 #else
-    if (priv->quote_type == QUOTE_TYPE_DOUBLE) {
+    if (quote == QUOTE_TYPE_DOUBLE) {
         return eel_str_escape_double_quoted_content (text);
-    } else if (priv->quote_type == QUOTE_TYPE_SINGLE) {
+    } else if (quote == QUOTE_TYPE_SINGLE) {
         // Replace literal ' with a close ', a \', and an open '
         return eel_str_replace_substring (text, "'", "'\\''");
     } else {
@@ -1297,6 +1333,29 @@ insert_quote (NemoAction *action, GString *str)
     return str;
 }
 
+/* Takes @text. Names and URIs are escaped only on a command line, never in a label or tooltip. */
+static gchar *
+for_exec (NemoAction *action, gchar *text)
+{
+    NemoActionPrivate *priv = nemo_action_get_instance_private (action);
+    gchar *escaped;
+
+    if (!priv->expanding_exec || text == NULL)
+        return text;
+
+    escaped = escape_for_exec (priv, text);
+    g_free (text);
+    return escaped;
+}
+
+static GString *
+insert_quote_for_exec (NemoAction *action, GString *str)
+{
+    NemoActionPrivate *priv = nemo_action_get_instance_private (action);
+
+    return priv->expanding_exec ? insert_quote (action, str) : str;
+}
+
 static gchar *
 get_device_path (NemoAction *action, NemoFile *file)
 {
@@ -1369,6 +1428,7 @@ get_insertion_string (NemoAction *action,
                     } else {
                         uri = nemo_file_get_uri (NEMO_FILE (l->data));
                     }
+                    uri = for_exec (action, uri);
 
                     str = score_append (action, str, uri);
                     g_free (uri);
@@ -1387,9 +1447,12 @@ default_parent_path:
                 gchar *path = get_path (action, parent);
                 if (path == NULL) {
                     gchar *name = nemo_file_get_display_name (parent);
-                    if (g_strcmp0 (name, "x-nemo-desktop") == 0)
-                        path = nemo_get_desktop_directory ();
-                    else
+                    if (g_strcmp0 (name, "x-nemo-desktop") == 0) {
+                        gchar *desktop = nemo_get_desktop_directory ();
+
+                        path = escape_for_exec (nemo_action_get_instance_private (action), desktop);
+                        g_free (desktop);
+                    } else
                         path = g_strdup ("");
                     g_free (name);
                 }
@@ -1425,6 +1488,7 @@ default_parent_uri:
                 } else {
                     uri = nemo_file_get_uri (parent);
                 }
+                uri = for_exec (action, uri);
 
                 str = insert_quote (action, str);
                 str = score_append (action, str, uri);
@@ -1435,8 +1499,10 @@ default_parent_uri:
             break;
         case TOKEN_FILE_DISPLAY_NAME:
             if (selection != NULL) {
-                gchar *file_display_name = nemo_file_get_display_name (NEMO_FILE (selection->data));
+                gchar *file_display_name = for_exec (action, nemo_file_get_display_name (NEMO_FILE (selection->data)));
+                str = insert_quote_for_exec (action, str);
                 str = score_append (action, str, file_display_name);
+                str = insert_quote_for_exec (action, str);
                 g_free (file_display_name);
             } else {
                 goto default_parent_display_name;
@@ -1453,6 +1519,7 @@ default_parent_display_name:
                     parent_display_name = g_strdup_printf (_("Desktop"));
                 else
                     parent_display_name = nemo_file_get_display_name (parent);
+                parent_display_name = for_exec (action, parent_display_name);
                 g_free (real_display_name);
                 str = insert_quote (action, str);
                 str = score_append (action, str, parent_display_name);
@@ -1480,7 +1547,12 @@ default_parent_display_name:
         case TOKEN_FILE_DISPLAY_NAME_NO_EXT:
             if (selection != NULL) {
                 gchar *file_display_name = nemo_file_get_display_name (NEMO_FILE (selection->data));
-                str = score_append (action, str, eel_filename_strip_extension (file_display_name));
+                gchar *stem = for_exec (action, eel_filename_strip_extension (file_display_name));
+
+                str = insert_quote_for_exec (action, str);
+                str = score_append (action, str, stem);
+                str = insert_quote_for_exec (action, str);
+                g_free (stem);
                 g_free (file_display_name);
             } else {
                 goto default_parent_path;
@@ -1503,6 +1575,7 @@ expand_action_string (NemoAction *action,
                       GString    *str,
                       GtkWindow  *window)
 {
+    NemoActionPrivate *priv = nemo_action_get_instance_private (action);
     gchar *ptr;
     TokenType token_type;
 
@@ -1510,8 +1583,10 @@ expand_action_string (NemoAction *action,
 
     while (ptr != NULL) {
         gint shift = ptr - str->str;
+        gchar *insertion;
 
-        gchar *insertion = get_insertion_string (action, token_type, selection, parent, window);
+        priv->open_quote = priv->expanding_exec ? open_quote_at (str->str, shift) : 0;
+        insertion = get_insertion_string (action, token_type, selection, parent, window);
         str = g_string_erase (str, shift, 2);
         str = g_string_insert (str, shift, insertion);
 
@@ -1527,6 +1602,7 @@ expand_action_string (NemoAction *action,
         ptr = find_token_type (str->str + shift + strlen(insertion), &token_type);
         g_free  (insertion);
     }
+    priv->open_quote = 0;
 
     return str;
 }
@@ -1544,8 +1620,10 @@ nemo_action_activate (NemoAction *action,
     error = NULL;
 
     priv->escape_underscores = FALSE;
+    priv->expanding_exec = TRUE;
 
     exec = expand_action_string (action, selection, parent, exec, window);
+    priv->expanding_exec = FALSE;
 
     if (priv->use_parent_dir) {
         /* Quote dir+separator as one token so a space survives the split; the
@@ -1582,10 +1660,14 @@ nemo_action_activate (NemoAction *action,
         gchar **argvp;
 
         if (nemo_user_text_split_command (exec->str, &argcp, &argvp, &error)) {
+            /* The program goes back through a split, so a space in its path stays put. */
+            gchar *program = nemo_user_text_quote (argvp[0]);
+
             nemo_launch_application_from_command_array (gdk_screen_get_default (),
-                                                        argvp[0],
+                                                        program,
                                                         TRUE,
                                                         (const char * const *)(argvp + 1));
+            g_free (program);
             g_strfreev (argvp);
         } else {
             DEBUG ("Couldn't parse arguments terminal launch.  Possibly turn off Quotes and remove any from your Exec line: %s\n",
@@ -1763,8 +1845,10 @@ check_exec_condition (NemoAction  *action,
     error = NULL;
 
     priv->escape_underscores = FALSE;
+    priv->expanding_exec = TRUE;
 
     exec = expand_action_string (action, selection, parent, exec, window);
+    priv->expanding_exec = FALSE;
 
     if (use_parent_dir) {
         gchar *prefix = g_strconcat (action->parent_dir, G_DIR_SEPARATOR_S, NULL);

@@ -1587,6 +1587,24 @@ if not is_windows
     )
   endif
 
+  test('dg1z8 Command launch test',
+    executable('test-nemo-command-launch',
+      [ 'test-nemo-command-launch.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+
+  test('dg1z9 Action arguments test',
+    executable('test-nemo-action-args',
+      [ 'test-nemo-action-args.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+
   test('dd5ey Action programs in their own folder test',
     executable('test-nemo-action-exec',
       [ 'test-nemo-action-exec.c' ],

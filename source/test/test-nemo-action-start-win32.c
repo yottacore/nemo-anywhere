@@ -48,6 +48,7 @@
 
 static char *dir;
 static char *self_name;
+static const char *self_fake_tool;
 
 static char *
 report_of (const char *tool)
@@ -176,6 +177,52 @@ run (NemoAction *action, NemoFile *parent)
 	}
 }
 
+/* A name or folder name with a space is one argument, with or without Quote,
+   and inside quotes the action wrote itself (2026112815520051). */
+static void
+check_names (NemoFile *parent)
+{
+	static const struct {
+		const char *tool;
+		const char *keys;
+		const char *want;
+	} cases[] = {
+		{ "n1", "Exec=<n1.exe %N>\n", "arg=two words.txt" },
+		{ "n2", "Exec=<n2.exe %N>\nQuote=double\n", "arg=two words.txt" },
+		{ "n3", "Exec=<n3.exe %p>\n", "arg=my actions" },
+		{ "n4", "Exec=<n4.exe \"%f\">\n", "arg=two words.txt" },
+	};
+	g_autofree char *path = g_build_filename (dir, "two words.txt", NULL);
+	g_autofree char *file_uri = NULL;
+	GList *selection;
+	gsize i;
+
+	check (g_file_set_contents (path, "", 0, NULL));
+	file_uri = g_filename_to_uri (path, NULL, NULL);
+	selection = g_list_append (NULL, nemo_file_get_by_uri (file_uri));
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		g_autofree char *exe = g_strconcat (cases[i].tool, ".exe", NULL);
+		NemoAction *action;
+
+		place (self_fake_tool, exe);
+		action = load_as_written (cases[i].tool, cases[i].keys);
+		check (action != NULL);
+		if (action == NULL) {
+			continue;
+		}
+		nemo_action_activate (action, selection, parent, NULL);
+		if (!wait_for_report (cases[i].tool, cases[i].want)) {
+			g_autofree char *text = report_of (cases[i].tool);
+
+			g_printerr ("FAIL %s: %s", cases[i].keys, text);
+			failures++;
+		}
+		g_object_unref (action);
+	}
+	nemo_file_list_free (selection);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -209,6 +256,7 @@ main (int argc, char *argv[])
 	   beside themselves, which is the same place. */
 	g_setenv ("NEMO_FAKE_TOOL_DIR", dir, TRUE);
 
+	self_fake_tool = argv[1];
 	place (argv[1], "cond.exe");
 	place (argv[1], "quiet.exe");
 	place (argv[1], "console.exe");
@@ -287,6 +335,9 @@ main (int argc, char *argv[])
 	check (wait_for_report ("full", wanted));
 	check (reported ("full", "arg=two words"));
 	check (reported ("full", "arg=C:\\plain\\path"));
+
+	g_print ("names with a space\n");
+	check_names (parent);
 
 	g_clear_object (&full);
 	g_clear_object (&gone);
