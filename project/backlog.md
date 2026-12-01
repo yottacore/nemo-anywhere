@@ -511,7 +511,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 14. A picture with the same size and time as another gets the other's thumbnail and checksum, the checksum is written onto it, and a zoom overwrites the other's thumbnail.
 	- ID: 2026112815520014
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -526,7 +526,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: 6d52b4b1 20260921 (file cache), with the checksum read-back from 9291987e 20260922. The 20260928 round decided only the display of a twin. This is new ground, and it undoes the 20261127 fix. Confirmed.
 	- Sweep: the store and the small copy's checksum write go through the same link. Reload's forget by name deletes A's thumbnail through B.
 	- Note: the twin class has been changed 4 times, each time at when the checksum is taken. None removed the guessed link.
-	- Test case: none yet.
+	- Decisions:
+		- A link made by size and time alone is kept, marked as a guess, rather than not made. Draw counts under that name then keep the borrowed picture from being pruned while it's on show, and a refresh of the name has a row to act on.
+		- A guess is only for a draw with no checksum, as decided 20260928. With a checksum in hand there's no guess, so a twin that was read is made from its own pixels even when the other's record has no checksum yet.
+		- Nothing is written onto a record found by size and time, with or without a checksum. A moved file that's drawn bigger with no checksum gets a record of its own, and the old one goes with the old name's prune.
+		- A refresh of a guessed name gives it an empty record of its own, so its next draw misses. The picture it borrowed stays with its file.
+		- The cache's table version goes from 4 to 5 for the new column, so each user's cache is rebuilt once, as the design says for another version.
+		- The rule is a table in the file cache design doc, with a pointer from design.md, since the class came back 4 times.
+	- Actual fix: a link made by size and time alone is marked as a guess. The checksum read back for a name, every store, the small copy's batch, and a refresh skip a guessed link, and nothing is ever written onto a record found that way.
+	- Swept: every `link_path` and `file_by_uri` caller (lookup, store, note_file, keep_digest for set_digest and the small copy's set_digests), `nemo_cache_db_lookup_digest`, both forget paths (`nemo_cache_db_thumbnail_forget` and the queued `write_forgets`), and `file_by_stat`, whose one caller is now the lookup. Draw counts and stats still follow a guessed link on purpose. `learn_digest` and `save_digest_on_file` in the thumbnail queue need no change, since the read-back they trust no longer returns a borrowed checksum.
+		- 20261201: dcxzr's `check_digest_folds_records` read the checksum back for c.jpg, a name linked by size and time alone, and expected the folded record's checksum. It now checks c.jpg's row followed the fold through its draw stats, and that it has no checksum to read back.
+	- Verified: 20261201, dcxzr fails 6 checks before the fix (borrowed checksum read back, a refresh through the guess deleting the other's picture, adoption of a record with no checksum with and without one in hand) and passes after. dcz6w, with the draw path's lookup of the second twin first, fails 2 checks before (the twin shows the first one's picture, and the store reads it back) and passes after. dcy2e, dcy1f, ddf62, ddc84, dcyh1, dcz8j, dcz99, ddah8, de7ad, de7cs, dd8d9, ddgsk, dd24j and dcy08 pass. gcc's and clang's analyzers find nothing in the changed files.
+	- Branch: rc1b-2026112815520014
+	- Commit: 3cd86218
+	- Test case: dcxzr, File cache store test, `check_guess_stays_a_guess`: the draw's guess, no checksum read back through it, a twin's own store and zoom leaving the other alone, a refresh of a guessed name, and no adoption by size and time with or without a checksum. dcz6w, Thumbnail order test: the second twin looked up on the draw path first, then drawn ahead, gets its own picture, and both read back their own from the store.
+	- Acceptance signoff: Self-closed: reproduced, and dcxzr and dcz6w fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261201-103345
 
 - Code review 20261128 item 15. When another program removes one file of a selection, the selection jumps to a file next to it that nobody picked.
 	- ID: 2026112815520015

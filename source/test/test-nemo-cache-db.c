@@ -315,15 +315,13 @@ check_digest_folds_records (NemoCacheDb *db)
 	check (nemo_cache_db_set_digest (db, "file:///dup/a.jpg", &plain_d));
 	check (nemo_cache_db_set_digest (db, "file:///dup/b.jpg", &drawn_d));
 
-	/* c.jpg was never named in either call, so its row only survives if the
-	 * fold moved it across. Reading the checksum back is the way to ask,
-	 * since a thumbnail lookup would put a missing row back and hide it. */
+	/* c.jpg was never named in either call, so its row only survives if the fold moved it across. Its draw stats are the way to ask, since a thumbnail lookup would put a missing row back and hide it. c.jpg was linked by size and time alone, so it has no checksum to read back (2026112815520014). */
 	{
 		guint8 back[NEMO_CACHE_DIGEST_LEN];
 
-		check (nemo_cache_db_lookup_digest (db, "file:///dup/c.jpg", 99002,
-						    SOURCE_MTIME + 5 * G_USEC_PER_SEC, back));
-		check (memcmp (back, digest, sizeof (digest)) == 0);
+		check (nemo_cache_db_thumbnail_stats (db, "file:///dup/c.jpg", NULL, NULL));
+		check (!nemo_cache_db_lookup_digest (db, "file:///dup/c.jpg", 99002,
+						     SOURCE_MTIME + 5 * G_USEC_PER_SEC, back));
 	}
 
 	/* The record that stays is a.jpg's, the one that had no image. Both of
@@ -870,6 +868,90 @@ check_forget (NemoCacheDb *db)
 	check (nemo_cache_db_lookup_digest (db, "file:///refresh.png", 888, SOURCE_MTIME, digest));
 }
 
+/* Same size and time is only a guess that 2 names are one file. A draw with no checksum may show the other's picture, but nothing after it may take the guess as fact: not the checksum read back for that name, not a store under it, and not a refresh of it (2026112815520014). */
+static void
+check_guess_stays_a_guess (NemoCacheDb *db)
+{
+	guint8 da[NEMO_CACHE_DIGEST_LEN], db_[NEMO_CACHE_DIGEST_LEN], dd[NEMO_CACHE_DIGEST_LEN];
+	guint8 back[NEMO_CACHE_DIGEST_LEN];
+	NemoFileId plain = id_for (5150, SOURCE_MTIME, NULL);
+	NemoFileId a_d, b_d, d_plain, e_d, f_plain;
+	NemoThumbnailRecord in = record_for (128);
+	NemoThumbnailRecord big = record_for (512);
+	NemoThumbnailRecord out = { 0 };
+	g_autoptr (GBytes) image_a = fake_image ('A', 40);
+	g_autoptr (GBytes) image_b = fake_image ('B', 40);
+	g_autoptr (GBytes) image_b_big = fake_image ('b', 80);
+	g_autoptr (GBytes) image_d = fake_image ('D', 40);
+	g_autoptr (GBytes) image_f = fake_image ('F', 40);
+	g_autoptr (GBytes) image_g = fake_image ('G', 40);
+	GBytes *got = NULL;
+
+	memset (da, 0xa1, sizeof (da));
+	memset (db_, 0xb2, sizeof (db_));
+	memset (dd, 0xd4, sizeof (dd));
+	a_d = id_for (5150, SOURCE_MTIME, da);
+	b_d = id_for (5150, SOURCE_MTIME, db_);
+
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/a.bmp", &a_d, &in, image_a));
+
+	/* The draw path's guess, as decided. */
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &plain, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_a));
+	g_clear_pointer (&got, g_bytes_unref);
+
+	/* b's checksum was never taken, so there is none to read back. */
+	check (!nemo_cache_db_lookup_digest (db, "file:///guess/b.bmp", 5150, SOURCE_MTIME, back));
+
+	/* With its own checksum in hand, b isn't a's. */
+	check (!nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &b_d, &out, NULL));
+
+	/* b drawn from its own pixels, then zoomed, leaves a's picture alone. */
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/b.bmp", &b_d, &in, image_b));
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/b.bmp", &b_d, &big, image_b_big));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/a.bmp", &a_d, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_a));
+	g_clear_pointer (&got, g_bytes_unref);
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/a.bmp", &plain, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_a));
+	g_clear_pointer (&got, g_bytes_unref);
+	check (nemo_cache_db_lookup_digest (db, "file:///guess/a.bmp", 5150, SOURCE_MTIME, back));
+	check (memcmp (back, da, sizeof (da)) == 0);
+
+	/* And b now has its own, with or without the checksum. */
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &plain, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_b_big));
+	g_clear_pointer (&got, g_bytes_unref);
+	check (nemo_cache_db_lookup_digest (db, "file:///guess/b.bmp", 5150, SOURCE_MTIME, back));
+	check (memcmp (back, db_, sizeof (db_)) == 0);
+
+	/* A refresh of a guessed name drops the guess, not the picture it borrowed. */
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/c.bmp", &plain, &out, NULL));
+	check (nemo_cache_db_thumbnail_forget (db, "file:///guess/c.bmp"));
+	check (!nemo_cache_db_thumbnail_lookup (db, "file:///guess/c.bmp", &plain, &out, NULL));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/a.bmp", &a_d, &out, NULL));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &b_d, &out, NULL));
+
+	/* A record with no checksum isn't adopted by one that has its own. */
+	d_plain = id_for (5151, SOURCE_MTIME, NULL);
+	e_d = id_for (5151, SOURCE_MTIME, dd);
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/d.bmp", &d_plain, &in, image_d));
+	check (!nemo_cache_db_thumbnail_lookup (db, "file:///guess/e.bmp", &e_d, &out, NULL));
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/e.bmp", &e_d, &in, image_b));
+	check (!nemo_cache_db_lookup_digest (db, "file:///guess/d.bmp", 5151, SOURCE_MTIME, back));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/d.bmp", &d_plain, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_d));
+	g_clear_pointer (&got, g_bytes_unref);
+
+	/* Nor is one stored with no checksum on either side. */
+	f_plain = id_for (5152, SOURCE_MTIME, NULL);
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/f.bmp", &f_plain, &in, image_f));
+	check (nemo_cache_db_thumbnail_store (db, "file:///guess/g.bmp", &f_plain, &in, image_g));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/f.bmp", &f_plain, &out, &got));
+	check (got != NULL && g_bytes_equal (got, image_f));
+	g_clear_pointer (&got, g_bytes_unref);
+}
+
 /* Changes another connection has committed, as sqlite counts them for this one. */
 static gint64
 data_version (sqlite3 *handle)
@@ -953,6 +1035,7 @@ main (int argc, char *argv[])
 	check_note_render (db);
 	check_failure_record (db);
 	check_forget (db);
+	check_guess_stays_a_guess (db);
 	check_digest_lookup_reads (db);
 	check_window_never_waits (db);
 	check_draws_written_off_window (db);

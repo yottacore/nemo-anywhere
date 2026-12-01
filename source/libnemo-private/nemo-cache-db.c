@@ -40,7 +40,7 @@
 
 /* Bumped when the tables change. The store is a cache, so a file written by
  * another version is thrown away rather than migrated. */
-#define SCHEMA_VERSION 4
+#define SCHEMA_VERSION 5
 
 /* How long a statement waits for another process to finish writing. Long enough
  * that a busy window wins rather than dropping its work, short enough that a
@@ -58,7 +58,14 @@
 #define RENDER_FLUSH_MAX  256
 
 #define FORGET_SQL \
-	"DELETE FROM thumbnails WHERE file_id = (SELECT file_id FROM paths WHERE uri = ?)"
+	"DELETE FROM thumbnails WHERE file_id = (SELECT file_id FROM paths WHERE uri = ? AND guessed = 0)"
+
+/* A name that only borrowed another's picture gets a record of its own, so its next draw misses and is made from its own pixels. */
+#define FORGET_GUESS_SQL \
+	"INSERT INTO files (bytes) SELECT c.bytes FROM paths p JOIN files c ON c.id = p.file_id" \
+	" WHERE p.uri = ? AND p.guessed = 1"
+#define FORGET_GUESS_LINK_SQL \
+	"UPDATE paths SET file_id = ?, guessed = 0 WHERE uri = ?"
 
 /* A claim on the prune nobody has touched for this long belongs to a process
  * that died part way through. */
@@ -173,7 +180,9 @@ static const char SCHEMA[] =
 	"  uri     TEXT PRIMARY KEY,"
 	"  file_id INTEGER NOT NULL REFERENCES files (id) ON DELETE CASCADE,"
 	"  mtime   INTEGER NOT NULL,"
-	"  seen    INTEGER NOT NULL);"
+	"  seen    INTEGER NOT NULL,"
+	/* Linked by size and time alone. Only a draw with no checksum may follow it; nothing that writes, and no checksum read, does (2026112815520014). */
+	"  guessed INTEGER NOT NULL DEFAULT 0);"
 	"CREATE INDEX IF NOT EXISTS paths_file ON paths (file_id);"
 	"CREATE INDEX IF NOT EXISTS paths_mtime ON paths (mtime);"
 	"CREATE TABLE IF NOT EXISTS thumbnails ("
@@ -642,17 +651,19 @@ file_by_digest (NemoCacheDb *db, const NemoFileId *id)
 	return step_id (stmt);
 }
 
-/* What this uri held last time, as long as the file under it hasn't changed.
- * A row with a checksum that contradicts the one in hand isn't it either,
- * whatever the size and time say. */
+/* What this uri held last time, as long as the file under it hasn't changed. A row with a checksum that contradicts the one in hand isn't it either, whatever the size and time say. A guessed link counts only for a draw with no checksum, which is all a guess is good for. */
 static gint64
-file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id)
+file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id, gboolean take_guess)
 {
-	static const char sql[] =
+	static const char known[] =
+		"SELECT c.id FROM paths p JOIN files c ON c.id = p.file_id"
+		" WHERE p.uri = ? AND p.mtime = ? AND c.bytes = ?"
+		" AND (? IS NULL OR c.digest IS NULL OR c.digest = ?) AND p.guessed = 0";
+	static const char any[] =
 		"SELECT c.id FROM paths p JOIN files c ON c.id = p.file_id"
 		" WHERE p.uri = ? AND p.mtime = ? AND c.bytes = ?"
 		" AND (? IS NULL OR c.digest IS NULL OR c.digest = ?)";
-	sqlite3_stmt *stmt = prep (db, sql, "find by path");
+	sqlite3_stmt *stmt = prep (db, take_guess && !id->has_digest ? any : known, "find by path");
 
 	if (stmt == NULL)
 		return 0;
@@ -666,21 +677,20 @@ file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 	return step_id (stmt);
 }
 
-/* Some other name with the same size and time. It is a guess, and it is the
- * only one available when nothing has read the file. With a checksum in hand,
- * only a record that has none may be adopted this way - one that has a checksum
- * and matched would already have been found. */
+/* Some other name with the same size and time, for its picture. It is a guess, and the only one available when nothing has read the file. With a checksum in hand there's no guessing: 2 files that differ can share both, as fixed-size formats with coarse times from zip, tar or FAT do. Only ever read through, so a wrong guess costs one wrong picture and nothing is written on its say. */
 static gint64
 file_by_stat (NemoCacheDb *db, const NemoFileId *id)
 {
-	static const char any[] =
+	static const char sql[] =
 		"SELECT p.file_id FROM paths p JOIN files c ON c.id = p.file_id"
+		" JOIN thumbnails t ON t.file_id = c.id"
 		" WHERE p.mtime = ? AND c.bytes = ? LIMIT 1";
-	static const char undigested[] =
-		"SELECT p.file_id FROM paths p JOIN files c ON c.id = p.file_id"
-		" WHERE p.mtime = ? AND c.bytes = ? AND c.digest IS NULL LIMIT 1";
-	sqlite3_stmt *stmt = prep (db, id->has_digest ? undigested : any, "find by size and time");
+	sqlite3_stmt *stmt;
 
+	if (id->has_digest)
+		return 0;
+
+	stmt = prep (db, sql, "find by size and time");
 	if (stmt == NULL)
 		return 0;
 
@@ -757,7 +767,7 @@ file_set_bytes (NemoCacheDb *db, gint64 file_id, const NemoFileId *id)
 	return ok;
 }
 
-/* The record for `id`, made if there is none. */
+/* The record for `id`, made if there is none. Never one found by size and time alone: what is written there would end up on another file's record. */
 static gint64
 file_for (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 {
@@ -766,9 +776,7 @@ file_for (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 	if (fid != 0)
 		return file_set_bytes (db, fid, id) ? fid : 0;
 
-	fid = file_by_uri (db, uri, id);
-	if (fid == 0)
-		fid = file_by_stat (db, id);
+	fid = file_by_uri (db, uri, id, FALSE);
 
 	if (fid == 0)
 		return file_add (db, id);
@@ -780,12 +788,12 @@ file_for (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 
 /* Points a uri at a record, so the next lookup goes straight there. */
 static gboolean
-link_path (NemoCacheDb *db, const char *uri, gint64 file_id, gint64 mtime)
+link_path (NemoCacheDb *db, const char *uri, gint64 file_id, gint64 mtime, gboolean guessed)
 {
 	static const char sql[] =
-		"INSERT INTO paths (uri, file_id, mtime, seen) VALUES (?, ?, ?, ?)"
+		"INSERT INTO paths (uri, file_id, mtime, seen, guessed) VALUES (?, ?, ?, ?, ?)"
 		" ON CONFLICT (uri) DO UPDATE SET file_id = excluded.file_id,"
-		" mtime = excluded.mtime, seen = excluded.seen";
+		" mtime = excluded.mtime, seen = excluded.seen, guessed = excluded.guessed";
 	sqlite3_stmt *stmt = prep (db, sql, "link");
 	gboolean      ok;
 
@@ -796,6 +804,7 @@ link_path (NemoCacheDb *db, const char *uri, gint64 file_id, gint64 mtime)
 	sqlite3_bind_int64 (stmt, 2, file_id);
 	sqlite3_bind_int64 (stmt, 3, mtime);
 	sqlite3_bind_int64 (stmt, 4, g_get_real_time () / G_USEC_PER_SEC);
+	sqlite3_bind_int (stmt, 5, guessed ? 1 : 0);
 
 	ok = db_ok (db, sqlite3_step (stmt), "link");
 	sqlite3_finalize (stmt);
@@ -864,7 +873,7 @@ nemo_cache_db_note_file (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 
 	if (begin (db)) {
 		fid = file_for (db, uri, id);
-		if (fid != 0 && link_path (db, uri, fid, id->mtime))
+		if (fid != 0 && link_path (db, uri, fid, id->mtime, FALSE))
 			done = commit (db);
 		else
 			rollback (db);
@@ -884,7 +893,8 @@ nemo_cache_db_lookup_digest (NemoCacheDb *db,
 {
 	static const char sql[] =
 		"SELECT c.digest FROM paths p JOIN files c ON c.id = p.file_id"
-		" WHERE p.uri = ? AND p.mtime = ? AND c.bytes = ? AND c.digest IS NOT NULL";
+		" WHERE p.uri = ? AND p.mtime = ? AND c.bytes = ? AND c.digest IS NOT NULL"
+		" AND p.guessed = 0";
 	sqlite3_stmt *stmt;
 	gboolean      found = FALSE;
 
@@ -928,7 +938,7 @@ keep_digest (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 	gint64 target, mine;
 
 	target = file_by_digest (db, id);
-	mine   = file_by_uri (db, uri, id);
+	mine   = file_by_uri (db, uri, id, FALSE);
 
 	if (target != 0 && !file_set_bytes (db, target, id))
 		return FALSE;
@@ -937,14 +947,14 @@ keep_digest (NemoCacheDb *db, const char *uri, const NemoFileId *id)
 		/* Nothing known about this path yet, or what was known is stale. */
 		if (target == 0)
 			target = file_add (db, id);
-		return (target != 0) && link_path (db, uri, target, id->mtime);
+		return (target != 0) && link_path (db, uri, target, id->mtime, FALSE);
 	}
 
 	if (target == 0 || target == mine)
 		return file_learn_digest (db, mine, id);
 
 	return fold_file (db, mine, target)
-		&& link_path (db, uri, target, id->mtime);
+		&& link_path (db, uri, target, id->mtime, FALSE);
 }
 
 gboolean
@@ -1097,11 +1107,48 @@ write_draws (NemoCacheDb *db, GHashTable *draws)
 	return commit (db);
 }
 
+/* One uri's refresh, inside a transaction the caller opened. Its own picture goes; a guessed link's borrowed picture is another file's and stays. Called with the store's lock held. */
+static gboolean
+forget_one (NemoCacheDb *db, const char *uri)
+{
+	sqlite3_stmt *stmt;
+	gboolean      ok;
+	gint64        fid;
+
+	stmt = prep (db, FORGET_SQL, "forget thumbnail");
+	if (stmt == NULL)
+		return FALSE;
+	sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
+	ok = db_ok (db, sqlite3_step (stmt), "forget thumbnail");
+	sqlite3_finalize (stmt);
+	if (!ok)
+		return FALSE;
+
+	stmt = prep (db, FORGET_GUESS_SQL, "forget guess");
+	if (stmt == NULL)
+		return FALSE;
+	sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
+	ok = db_ok (db, sqlite3_step (stmt), "forget guess");
+	sqlite3_finalize (stmt);
+	if (!ok || sqlite3_changes (db->handle) == 0)
+		return ok;
+
+	fid = sqlite3_last_insert_rowid (db->handle);
+	stmt = prep (db, FORGET_GUESS_LINK_SQL, "forget guess");
+	if (stmt == NULL)
+		return FALSE;
+	sqlite3_bind_int64 (stmt, 1, fid);
+	sqlite3_bind_text (stmt, 2, uri, -1, SQLITE_STATIC);
+	ok = db_ok (db, sqlite3_step (stmt), "forget guess");
+	sqlite3_finalize (stmt);
+
+	return ok;
+}
+
 /* Called with the store's lock held. */
 static gboolean
 write_forgets (NemoCacheDb *db, GHashTable *uris)
 {
-	sqlite3_stmt  *stmt;
 	GHashTableIter iter;
 	gpointer       uri;
 	gboolean       ok = TRUE;
@@ -1109,20 +1156,9 @@ write_forgets (NemoCacheDb *db, GHashTable *uris)
 	if (!begin (db))
 		return FALSE;
 
-	stmt = prep (db, FORGET_SQL, "forget thumbnail");
-	if (stmt == NULL) {
-		rollback (db);
-		return FALSE;
-	}
-
 	g_hash_table_iter_init (&iter, uris);
-	while (ok && g_hash_table_iter_next (&iter, &uri, NULL)) {
-		sqlite3_reset (stmt);
-		sqlite3_bind_text (stmt, 1, (const char *) uri, -1, SQLITE_STATIC);
-		ok = db_ok (db, sqlite3_step (stmt), "forget thumbnail");
-	}
-
-	sqlite3_finalize (stmt);
+	while (ok && g_hash_table_iter_next (&iter, &uri, NULL))
+		ok = forget_one (db, (const char *) uri);
 
 	if (!ok) {
 		rollback (db);
@@ -1415,6 +1451,7 @@ nemo_cache_db_thumbnail_lookup (NemoCacheDb         *db,
 {
 	gint64   fid;
 	gboolean known_path;
+	gboolean guessed = FALSE;
 	gboolean found = FALSE;
 
 	g_return_val_if_fail (uri != NULL, FALSE);
@@ -1441,21 +1478,22 @@ nemo_cache_db_thumbnail_lookup (NemoCacheDb         *db,
 	 * write to point it there again. */
 	fid = file_by_digest (db, id);
 	if (fid != 0) {
-		known_path = file_by_uri (db, uri, id) == fid;
+		known_path = file_by_uri (db, uri, id, FALSE) == fid;
 	} else {
-		fid = file_by_uri (db, uri, id);
+		fid = file_by_uri (db, uri, id, TRUE);
 		known_path = (fid != 0);
 	}
-	if (fid == 0)
+	if (fid == 0) {
 		fid = file_by_stat (db, id);
+		guessed = TRUE;
+	}
 
 	if (fid != 0) {
 		found = read_thumbnail (db, fid, record, image);
 
-		/* A hit under another name, so point this one at it too and the
-		 * next lookup is direct. */
+		/* A hit under another name, so point this one at it too and the next lookup is direct. A guess is marked as one, so draw counts keep the picture it borrowed and nothing else trusts it. */
 		if (found && !known_path)
-			link_path (db, uri, fid, id->mtime);
+			link_path (db, uri, fid, id->mtime, guessed);
 	}
 
 out:
@@ -1538,7 +1576,7 @@ nemo_cache_db_thumbnail_store (NemoCacheDb               *db,
 	sqlite3_finalize (stmt);
 
 	if (done)
-		done = link_path (db, uri, fid, id->mtime);
+		done = link_path (db, uri, fid, id->mtime, FALSE);
 
 	if (done)
 		done = commit (db);
@@ -1567,8 +1605,7 @@ out:
 gboolean
 nemo_cache_db_thumbnail_forget (NemoCacheDb *db, const char *uri)
 {
-	sqlite3_stmt *stmt;
-	gboolean      done = FALSE;
+	gboolean done = FALSE;
 
 	g_return_val_if_fail (uri != NULL, FALSE);
 
@@ -1577,11 +1614,11 @@ nemo_cache_db_thumbnail_forget (NemoCacheDb *db, const char *uri)
 
 	g_mutex_lock (&db->lock);
 
-	stmt = prep (db, FORGET_SQL, "forget thumbnail");
-	if (stmt != NULL) {
-		sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
-		done = db_ok (db, sqlite3_step (stmt), "forget thumbnail");
-		sqlite3_finalize (stmt);
+	if (begin (db)) {
+		if (forget_one (db, uri))
+			done = commit (db);
+		else
+			rollback (db);
 	}
 
 	g_mutex_unlock (&db->lock);

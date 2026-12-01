@@ -335,6 +335,8 @@ The file cache is the fourth store. It's a private SQLite database under the use
 
 - The tables, checksums written onto files, and pruning are in [20260930-145641_file_cache.md](design_docs/20260930-145641_file_cache.md).
 
+- Files with the same size and time are only a guess at one file. The table in that doc is the rule for what a guess may be used for.
+
 - How thumbnails are made, stored, ordered, and shown is in [20260925-063617_thumbnails.md](design_docs/20260925-063617_thumbnails.md).
 
 ### File operations
