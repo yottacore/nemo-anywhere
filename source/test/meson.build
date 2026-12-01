@@ -1461,6 +1461,16 @@ test('dcx2w Icon size test',
   args: []
 )
 
+test('dg21d Icon cache reap and cap test',
+  executable('test-nemo-icon-cache',
+    [ 'test-nemo-icon-cache.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_fence ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 test('dcwzb List expander test',
   executable('test-nemo-list-expander',
     [ 'test-nemo-list-expander.c', '../src/nemo-list-model.c' ],

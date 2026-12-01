@@ -27,35 +27,10 @@
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 
-static void schedule_reap_cache (void);
-
-static void
-pixbuf_toggle_notify (gpointer      info,
-              GObject      *object,
-              gboolean      is_last_ref)
-{
-    NemoIconInfo  *icon = info;
-
-    if (is_last_ref) {
-        icon->sole_owner = TRUE;
-        g_object_remove_toggle_ref (object,
-                        pixbuf_toggle_notify,
-                        info);
-        icon->last_use_time = g_get_monotonic_time ();
-        schedule_reap_cache ();
-    }
-}
-
 static void
 nemo_icon_info_free (NemoIconInfo *icon)
 {
     g_return_if_fail (icon != NULL);
-
-    if (!icon->sole_owner && icon->pixbuf) {
-        g_object_remove_toggle_ref (G_OBJECT (icon->pixbuf),
-                                    pixbuf_toggle_notify,
-                                    icon);
-    }
 
     if (icon->pixbuf) {
         g_object_unref (icon->pixbuf);
@@ -110,9 +85,8 @@ nemo_icon_info_create (void)
     icon = g_new0 (NemoIconInfo, 1);
 
 	icon->last_use_time = g_get_monotonic_time ();
-	icon->sole_owner = TRUE;
     icon->ref_count = 1;
-    
+
     return icon;
 }
 
@@ -181,59 +155,69 @@ typedef struct  {
 static GHashTable *loadable_icon_cache = NULL;
 static GHashTable *themed_icon_cache = NULL;
 static guint reap_cache_timeout = 0;
+static gsize cache_bytes = 0;
 
-#define MICROSEC_PER_SEC ((guint64)1000000L)
+/* An entry goes once it hasn't been asked for in this long. A view keeps its own ref on what it shows, so letting go here frees nothing still on screen, and asking again for a theme icon that's still shown gets GTK's same pixbuf back. */
+#define ICON_UNUSED_USEC (30 * G_USEC_PER_SEC)
 
-static guint time_now;
+/* Every zoom size is a new key, so a slider drag at large sizes would otherwise pile up hundreds of MB before the 30 s are up. */
+#define ICON_CACHE_MAX_BYTES ((gsize) 64 * 1024 * 1024)
+
+static gsize
+icon_info_bytes (NemoIconInfo *icon)
+{
+	return icon->pixbuf != NULL ? gdk_pixbuf_get_byte_length (icon->pixbuf) : 0;
+}
+
+static void
+cached_icon_drop (NemoIconInfo *icon)
+{
+	cache_bytes -= MIN (cache_bytes, icon_info_bytes (icon));
+	/* Unref rather than free: a caller may still hold it. */
+	nemo_icon_info_unref (icon);
+}
+
+static guint
+cached_icon_count (void)
+{
+	return (loadable_icon_cache != NULL ? g_hash_table_size (loadable_icon_cache) : 0) +
+	       (themed_icon_cache != NULL ? g_hash_table_size (themed_icon_cache) : 0);
+}
 
 static gboolean
-reap_old_icon (G_GNUC_UNUSED gpointer  key,
-	       gpointer  value,
-	       gpointer  user_info)
+reap_old_icon (G_GNUC_UNUSED gpointer key,
+	       gpointer value,
+	       gpointer user_info)
 {
 	NemoIconInfo *icon = value;
-	gboolean *reapable_icons_left = user_info;
+	const gint64 *now = user_info;
 
-	if (icon->sole_owner) {
-		if (time_now - icon->last_use_time > (gint64)(30 * MICROSEC_PER_SEC)) {
-			/* This went unused 30 secs ago. reap */
-			return TRUE;
-		} else {
-			/* We can reap this soon */
-			*reapable_icons_left = TRUE;
-		}
+	return *now - icon->last_use_time > ICON_UNUSED_USEC;
+}
+
+static void
+reap_cache_at (gint64 now)
+{
+	if (loadable_icon_cache) {
+		g_hash_table_foreach_remove (loadable_icon_cache, reap_old_icon, &now);
 	}
 
-	return FALSE;
+	if (themed_icon_cache) {
+		g_hash_table_foreach_remove (themed_icon_cache, reap_old_icon, &now);
+	}
 }
 
 static gboolean
 reap_cache (G_GNUC_UNUSED gpointer data)
 {
-	gboolean reapable_icons_left;
+	reap_cache_at (g_get_monotonic_time ());
 
-	reapable_icons_left = TRUE;
-
-	time_now = g_get_monotonic_time ();
-
-	if (loadable_icon_cache) {
-		g_hash_table_foreach_remove (loadable_icon_cache,
-					     reap_old_icon,
-					     &reapable_icons_left);
+	if (cached_icon_count () > 0) {
+		return G_SOURCE_CONTINUE;
 	}
 
-	if (themed_icon_cache) {
-		g_hash_table_foreach_remove (themed_icon_cache,
-					     reap_old_icon,
-					     &reapable_icons_left);
-	}
-
-	if (reapable_icons_left) {
-		return TRUE;
-	} else {
-		reap_cache_timeout = 0;
-		return FALSE;
-	}
+	reap_cache_timeout = 0;
+	return G_SOURCE_REMOVE;
 }
 
 static void
@@ -244,6 +228,69 @@ schedule_reap_cache (void)
 								 reap_cache,
 								 NULL, NULL);
 	}
+}
+
+typedef struct {
+	GHashTable *table;
+	gpointer key;
+	gint64 used;
+} CacheSlot;
+
+typedef struct {
+	GArray *slots;
+	GHashTable *table;
+} SlotWalk;
+
+static void
+collect_slot (gpointer key, gpointer value, gpointer data)
+{
+	SlotWalk *walk = data;
+	CacheSlot slot = { walk->table, key, ((NemoIconInfo *) value)->last_use_time };
+
+	g_array_append_val (walk->slots, slot);
+}
+
+static gint
+slot_older_first (gconstpointer a, gconstpointer b)
+{
+	gint64 ua = ((const CacheSlot *) a)->used, ub = ((const CacheSlot *) b)->used;
+
+	return ua < ub ? -1 : ua > ub;
+}
+
+static void
+collect_slots (GArray *slots, GHashTable *table)
+{
+	SlotWalk walk = { slots, table };
+
+	if (table != NULL) {
+		g_hash_table_foreach (table, collect_slot, &walk);
+	}
+}
+
+/* Least recently asked for goes first, down to three quarters of the cap so the next insert doesn't sort again. */
+static void
+trim_cache (void)
+{
+	GArray *slots;
+	guint i;
+
+	if (cache_bytes <= ICON_CACHE_MAX_BYTES) {
+		return;
+	}
+
+	slots = g_array_new (FALSE, FALSE, sizeof (CacheSlot));
+	collect_slots (slots, loadable_icon_cache);
+	collect_slots (slots, themed_icon_cache);
+	g_array_sort (slots, slot_older_first);
+
+	for (i = 0; i < slots->len && cache_bytes > ICON_CACHE_MAX_BYTES / 4 * 3; i++) {
+		CacheSlot *slot = &g_array_index (slots, CacheSlot, i);
+
+		g_hash_table_remove (slot->table, slot->key);
+	}
+
+	g_array_free (slots, TRUE);
 }
 
 void
@@ -291,119 +338,186 @@ icon_key_free (IconKey *key)
 	g_free (key);
 }
 
+static GQuark
+cache_pixbuf_quark (void)
+{
+	static GQuark quark;
+
+	if (quark == 0) {
+		quark = g_quark_from_static_string ("nemo-icon-cache-pixbuf");
+	}
+
+	return quark;
+}
+
+/* A pixbuf as an icon compares by address, so a key built on one hits again only if that same pixbuf comes back. One the cache made does, such as a theme icon under an emblem. A thumbnail is scaled new for every draw, so caching it emblemed would add an entry per draw and never hit. */
+static gboolean
+icon_key_can_hit (GIcon *icon)
+{
+	GIcon *base = icon;
+
+	if (G_IS_EMBLEMED_ICON (icon)) {
+		base = g_emblemed_icon_get_icon (G_EMBLEMED_ICON (icon));
+	}
+
+	return !GDK_IS_PIXBUF (base) || g_object_get_qdata (G_OBJECT (base), cache_pixbuf_quark ()) != NULL;
+}
+
+static GHashTable *
+icon_cache_new (void)
+{
+	return g_hash_table_new_full ((GHashFunc) icon_key_hash,
+				      (GEqualFunc) icon_key_equal,
+				      (GDestroyNotify) icon_key_free,
+				      (GDestroyNotify) cached_icon_drop);
+}
+
+static void
+icon_cache_insert (GHashTable *cache, GIcon *icon, int size, NemoIconInfo *icon_info)
+{
+	if (icon_info->pixbuf != NULL) {
+		g_object_set_qdata (G_OBJECT (icon_info->pixbuf), cache_pixbuf_quark (), GINT_TO_POINTER (1));
+	}
+
+	g_hash_table_insert (cache, icon_key_new (icon, size), nemo_icon_info_ref (icon_info));
+	cache_bytes += icon_info_bytes (icon_info);
+	trim_cache ();
+	schedule_reap_cache ();
+}
+
+static NemoIconInfo *
+icon_info_load_loadable (GIcon *icon, int size, int scale)
+{
+    GtkIconInfo *gtkicon_info;
+    GdkPixbuf *pixbuf;
+    GInputStream *stream;
+    NemoIconInfo *icon_info;
+
+    pixbuf = NULL;
+    stream = g_loadable_icon_load (G_LOADABLE_ICON (icon),
+                       size * scale,
+                       NULL, NULL, NULL);
+
+    if (stream) {
+        pixbuf = gdk_pixbuf_new_from_stream_at_scale (stream,
+                                  size * scale, size * scale,
+                                  TRUE,
+                                  NULL, NULL);
+        g_input_stream_close (stream, NULL, NULL);
+        g_object_unref (stream);
+    }
+
+    if (!pixbuf) {
+        gtkicon_info = gtk_icon_theme_lookup_icon_for_scale (gtk_icon_theme_get_default (),
+                                                             "text-x-generic",
+                                                             size,
+                                                             scale,
+                                                             GTK_ICON_LOOKUP_FORCE_SIZE);
+
+        if (gtkicon_info != NULL) {
+            pixbuf = gtk_icon_info_load_icon (gtkicon_info, NULL);
+            g_object_unref (gtkicon_info);
+        }
+    }
+
+    icon_info = nemo_icon_info_new_for_pixbuf (pixbuf, scale);
+    g_clear_object (&pixbuf);
+
+    return icon_info;
+}
+
+static NemoIconInfo *
+icon_info_load_themed (GIcon *icon, int size, int scale)
+{
+    GtkIconTheme *icon_theme;
+    GtkIconInfo *gtkicon_info;
+    NemoIconInfo *icon_info;
+
+    icon_theme = gtk_icon_theme_get_default ();
+
+    gtkicon_info = gtk_icon_theme_lookup_by_gicon_for_scale (icon_theme,
+                                                             icon,
+                                                             size,
+                                                             scale,
+                                                             GTK_ICON_LOOKUP_FORCE_SIZE);
+
+    if (!gtkicon_info) {
+        gtkicon_info = gtk_icon_theme_lookup_icon_for_scale (icon_theme,
+                                                             "text-x-generic",
+                                                             size,
+                                                             scale,
+                                                             GTK_ICON_LOOKUP_FORCE_SIZE);
+    }
+
+    icon_info = nemo_icon_info_new_for_icon_info (gtkicon_info, scale);
+    g_clear_object (&gtkicon_info);
+
+    return icon_info;
+}
+
 /* Returns: (transfer full): unref with nemo_icon_info_unref */
 NemoIconInfo *
 nemo_icon_info_lookup (GIcon *icon,
                int size,
                int scale)
 {
-    GtkIconTheme *icon_theme;
-    GtkIconInfo *gtkicon_info;
-
+    GHashTable **cache;
     NemoIconInfo *icon_info;
+    gboolean loadable, keep;
 
-    icon_theme = gtk_icon_theme_get_default ();
+    loadable = G_IS_LOADABLE_ICON (icon);
+    cache = loadable ? &loadable_icon_cache : &themed_icon_cache;
+    keep = icon_key_can_hit (icon);
 
-    if (G_IS_LOADABLE_ICON (icon)) {
-        GdkPixbuf *pixbuf;
-
+    if (keep) {
         IconKey lookup_key;
-        IconKey *key;
-        GInputStream *stream;
 
-        if (loadable_icon_cache == NULL) {
-            loadable_icon_cache = g_hash_table_new_full ((GHashFunc) icon_key_hash,
-                                                         (GEqualFunc) icon_key_equal,
-                                                         (GDestroyNotify) icon_key_free,
-                                                         (GDestroyNotify) nemo_icon_info_free);
+        if (*cache == NULL) {
+            *cache = icon_cache_new ();
         }
 
         lookup_key.icon = icon;
         lookup_key.size = size;
 
-        icon_info = g_hash_table_lookup (loadable_icon_cache, &lookup_key);
+        icon_info = g_hash_table_lookup (*cache, &lookup_key);
         if (icon_info) {
+            icon_info->last_use_time = g_get_monotonic_time ();
             return nemo_icon_info_ref (icon_info);
         }
-
-        pixbuf = NULL;
-        stream = g_loadable_icon_load (G_LOADABLE_ICON (icon),
-                           size * scale,
-                           NULL, NULL, NULL);
-
-        if (stream) {
-            pixbuf = gdk_pixbuf_new_from_stream_at_scale (stream,
-                                      size * scale, size * scale,
-                                      TRUE,
-                                      NULL, NULL);
-            g_input_stream_close (stream, NULL, NULL);
-            g_object_unref (stream);
-        }
-
-        if (!pixbuf) {
-            gtkicon_info = gtk_icon_theme_lookup_icon_for_scale (icon_theme,
-                                                                 "text-x-generic",
-                                                                 size,
-                                                                 scale,
-                                                                 GTK_ICON_LOOKUP_FORCE_SIZE);
-
-            if (gtkicon_info != NULL) {
-                pixbuf = gtk_icon_info_load_icon (gtkicon_info, NULL);
-                g_object_unref (gtkicon_info);
-            }
-        }
-
-        icon_info = nemo_icon_info_new_for_pixbuf (pixbuf, scale);
-
-        key = icon_key_new (icon, size);
-        g_hash_table_insert (loadable_icon_cache, key, icon_info);
-
-        g_clear_object (&pixbuf);
-
-        return nemo_icon_info_ref (icon_info);
-    } else  {
-        IconKey lookup_key;
-        IconKey *key;
-
-        if (themed_icon_cache == NULL) {
-            themed_icon_cache = g_hash_table_new_full ((GHashFunc) icon_key_hash,
-                                                       (GEqualFunc) icon_key_equal,
-                                                       (GDestroyNotify) icon_key_free,
-                                                       (GDestroyNotify) nemo_icon_info_free);
-        }
-
-        lookup_key.icon = icon;
-        lookup_key.size = size;
-
-        icon_info = g_hash_table_lookup (themed_icon_cache, &lookup_key);
-        if (icon_info) {
-            return nemo_icon_info_ref (icon_info);
-        }
-
-        gtkicon_info = NULL;
-
-        gtkicon_info = gtk_icon_theme_lookup_by_gicon_for_scale (icon_theme,
-                                                                 icon,
-                                                                 size,
-                                                                 scale,
-                                                                 GTK_ICON_LOOKUP_FORCE_SIZE);
-
-        if (!gtkicon_info) {
-            gtkicon_info = gtk_icon_theme_lookup_icon_for_scale (icon_theme,
-                                                                 "text-x-generic",
-                                                                 size,
-                                                                 scale,
-                                                                 GTK_ICON_LOOKUP_FORCE_SIZE);
-        }
-
-        icon_info = nemo_icon_info_new_for_icon_info (gtkicon_info, scale);
-        g_clear_object (&gtkicon_info);
-
-        key = icon_key_new (icon, size);
-        g_hash_table_insert (themed_icon_cache, key, icon_info);
-
-        return nemo_icon_info_ref (icon_info);
     }
+
+    icon_info = loadable ? icon_info_load_loadable (icon, size, scale)
+                         : icon_info_load_themed (icon, size, scale);
+
+    if (keep) {
+        icon_cache_insert (*cache, icon, size, icon_info);
+    }
+
+    return icon_info;
+}
+
+void
+nemo_icon_info_reap_cache_for_test (gint64 now)
+{
+	reap_cache_at (now);
+}
+
+guint
+nemo_icon_info_cache_count_for_test (void)
+{
+	return cached_icon_count ();
+}
+
+gsize
+nemo_icon_info_cache_bytes_for_test (void)
+{
+	return cache_bytes;
+}
+
+gsize
+nemo_icon_info_cache_max_bytes_for_test (void)
+{
+	return ICON_CACHE_MAX_BYTES;
 }
 
 /* Returns: (transfer full): unref with nemo_icon_info_unref */
@@ -449,13 +563,6 @@ nemo_icon_info_get_pixbuf_nodefault (NemoIconInfo  *icon)
 		res = NULL;
 	} else {
 		res = g_object_ref (icon->pixbuf);
-
-		if (icon->sole_owner) {
-			icon->sole_owner = FALSE;
-			g_object_add_toggle_ref (G_OBJECT (res),
-						 pixbuf_toggle_notify,
-						 icon);
-		}
 	}
 
 	return res;

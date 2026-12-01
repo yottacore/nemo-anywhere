@@ -722,7 +722,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 21. Zooming keeps every icon it ever drew in memory until the window closes.
 	- ID: 2026112815520021
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -734,7 +734,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the cache keeps a second reference, so its cleanup never runs. Its clock also wraps after 72 minutes of uptime. Emblemed thumbnails get a new key on every draw.
 	- Origin: inherited from upstream 6.6.4. The fork's free zoom sizes make every size a new key, where upstream had 7. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- An entry goes 30 s after it was last asked for, not 30 s after the last view drops its picture. A view keeps its own ref, so nothing on screen is freed, and asking again for a theme icon still on screen gets GTK's same picture back. Watching the picture's refs, as the old code meant to, can't work when GTK hands one picture to 2 entries.
+		- What the cache holds is kept under 64 MB, least recently used out first. The 30 s alone still let a sweep at large sizes climb past 300 MB first.
+		- A key built on a picture is cached only when the cache made that picture. An emblem over a theme icon is still cached. One over a thumbnail, or over a list row's scaled copy, isn't. The rule is in the lookup, so every caller gets it.
+		- A cached entry is let go with an unref rather than freed, so a caller still holding one keeps a good one.
+		- Left alone: the key has no scale. That's item 57.
+	- Actual fix: the cleanup runs while the cache holds anything, and drops what hasn't been asked for in 30 s, on a 64-bit clock. A hit counts as a use. The toggle refs are gone. The cache stays under 64 MB, and emblemed thumbnails go around it.
+	- Swept: the 3 places that put an emblem on a picture, the icon view, the grid view and the list view, all look it up through the cache's one lookup. The other emblem sites, for mounts, the tree and links, build on icons that compare by value. Nothing else in the tree keys a cache on an icon or uses a toggle ref, and no other monotonic time is kept in 32 bits.
+	- Verified: 20261201, on Linux. Before the fix, 20 dropped sizes were all still held after 42 s, and emblem redraws grew 60 MB each. After it, all 20 are freed within 40 s by the real timer, emblem redraws stay flat at 76 MB, and the sweep peaks at 197 MB with the cache empty after 40 s. The 51 MB of heap left then is GTK's own 32-icon cache, which 40 small lookups bring to 3 MB. dg21d passes, and fails at the matching check with the hit stamp, the picture key rule, the cap, or the 64-bit clock taken out. dcx2w, ddmhv, dcyh1 and dd2qs pass. gcc's and clang's analyzers find nothing in the 2 changed files. The format and lint gate passes.
+	- Test case: dg21d, Icon cache reap and cap test. 20 sizes dropped at once are kept at 29 s and freed at 31 s, past 2^32 microseconds too. A hit counts as a use. A caller holding a reaped entry keeps a good one. 50 emblemed thumbnails add no entry, while an emblem over a cached icon is found again. A sweep from 320 to 640 stays under the cap. It needs hooks the old code doesn't have, so the failure before the fix is from the review's runs.
+	- Branch: rc1b-2026112815520021
+	- Commit: 6f32cf1a
+	- Acceptance signoff: Self-closed: memory use can't be judged by eye, and dg21d covers each part.
+	- Closed reason: Done
+	- Closed: 20261201-124500
 
 - Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
 	- ID: 2026112815520022

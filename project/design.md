@@ -627,6 +627,8 @@ Measured on 2026-09-20 with the Linux release build on a desktop machine. Each i
 
 - What's left at this size is still measuring, but now it's the Name column, where no 2 values repeat. A folder with varied names, sizes, and dates rather than empty files runs about half again as long as the table above.
 
+- The icon cache lets an icon go once nothing has asked for it in 30 s, and keeps what it holds under 64 MB, least recently used out first. Every zoom size is an entry of its own, so without these a sweep across the slider kept every size it passed until the window closed. An emblemed thumbnail isn't cached, since its picture is made new for each draw and its entry could never be found again. A test covers all 3.
+
 - The program never goes to a network share on its own. It only goes to one on a person's action, such as going to a share or opening a link or shortcut that points at one. A share that isn't responding can hold up each request for about 20 seconds, so an icon, sort place, or emblem for something on a share comes from what's on local disk, or stays plain.
 	- On Windows a share is a UNC path or a drive letter mapped to one. On Linux and the BSDs it's a mount of a network file system, read from the mount table rather than asked. A link counts when it leads onto a share other than the one it's on. The share with the home folder counts as local, since the program works there from its first window on.
 	- A folder on a share counts as one too, wherever it was reached from, so item counts and thumbnails there are off by default, as "Local files only" says.
