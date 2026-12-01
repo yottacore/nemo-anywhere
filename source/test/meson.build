@@ -2037,6 +2037,22 @@ if not is_windows
     timeout: 180
   )
 
+  # Preloaded too; it reloads a big folder and times emptying the view.
+  big_clear_probe = shared_module('test-nemo-big-clear-probe',
+    [ 'test-nemo-big-clear-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  big_clear = executable('test-nemo-big-clear',
+    [ 'test-nemo-big-clear.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ glib, gio, test_scratch ],
+  )
+  test('dg20g Big folder reload test, list view',
+    big_clear,
+    args: [ nemo, big_clear_probe ],
+    timeout: 300
+  )
+
   # Preloaded too; it hovers and checks from inside the program.
   tooltip_focus_probe = shared_module('test-nemo-tooltip-focus-probe',
     [ 'test-nemo-tooltip-focus-probe.c' ],

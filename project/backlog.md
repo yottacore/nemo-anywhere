@@ -691,7 +691,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 20. Leaving or reloading a big folder in the list view freezes the window, for about 90 s at 100,000 files.
 	- ID: 2026112815520020
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -704,7 +704,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: rows are removed one at a time from the top. Each time the cursor's row goes, GTK moves the cursor and clears the selection over every row left.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: closing a subfolder in the list removes its rows the same way.
-	- Test case: none yet.
+	- Decisions:
+		- The model comes off the tree view for a clear, the usual GTK way for a bulk change, rather than the rows going from the bottom, which only moves the walk to a cursor on the last row.
+		- An open folder that goes away is closed in the view first, so GTK drops its rows at once. The model still sends a signal per row, which the rest of the program counts on.
+		- Width measuring runs after the tree view's own handlers, since setting the model again puts those last, and the row shading asks the tree view where a row is.
+		- The open folder's time stops at its last file. The widths measured again before its own row goes are item 123.
+	- Actual fix: a clear takes the model off the tree view, empties it, and sets it back with its search column. An open folder that goes away is closed first. Width measuring is connected after the tree view.
+	- Swept: every clear of the list model, which is the folder load and the search grouping switch, and every removal of a row that can be open, which is the removal of a file, with the selection kept or not. Closing a subfolder by hand already has GTK drop its rows first, so its time is the measuring, item 123. A search heading is only removed once it's empty. The other model handlers, sort and unload, don't read the tree view.
+	- Verified: 20261201, dg20g fails before the fix, with the cursor moved 30,000 times and 2.3 s of CPU for the reload, and 10,000 times and 3.7 s for the open folder. With only the clear fixed, the open folder still fails. It passes after, at 2 moves each and 23 to 47 ms for the reload. ddav4 failed with measuring connected before the tree view, and passes after. dg1y4, dc56n, dcnvg, dcwzb, dd5dg, ddka3, ddwjs, dbjq9, deza3, ddyv6, dfyap, dfpkx, df037, dec8w and ddxes pass. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the changed files.
+	- Test case: dg20g, Big folder reload test: reloads 30,000 files with the cursor on the first row, then moves away an open sub-folder of 10,000 with the cursor on its first file. Each fails at more than 10 cursor moves or half a second of CPU, scaled to the box. It also checks the view keeps its model and search column, and the rows come back.
+	- Branch: rc1b-2026112815520020
+	- Commit: 02d0ffca
+	- Acceptance signoff: Self-closed: dg20g fails on the old code and passes on the new.
+	- Closed reason: Done
+	- Closed: 20261201-122337
 
 - Code review 20261128 item 21. Zooming keeps every icon it ever drew in memory until the window closes.
 	- ID: 2026112815520021

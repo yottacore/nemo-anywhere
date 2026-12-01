@@ -619,6 +619,8 @@ Measured on 2026-09-20 with the Linux release build on a desktop machine. Each i
 	- Pictures among the first 150 entries of the opened folder wait for their thumbnail lookup, so they don't show a plain icon first. That's a few ms, or a few tens the first time in a session, when the thumbnail store is opened. The rows of a folder opened by its expander don't wait.
 	- The item counts of sub-folders fill in after the rows, like any other change. The rows don't wait for them.
 
+- Leaving or reloading a folder empties the list view in one step. Row by row, each removal of the cursor's row made the list move the cursor and unselect every row left, which stopped the window for 2.6 s at 30,000 files and 88 s at 100,000. An open sub-folder that goes away closes first, so its rows go the same way. A test reloads 30,000 files, then moves away an open sub-folder of 10,000, and fails at half a second of work for either or a cursor that walks the rows.
+
 - Listing time grows about in step with the file count, at roughly a tenth of a millisecond per file. That's the one to watch, and it's felt most in a big download or photo folder.
 
 - The 10,000 and 50,000 rows were about 4 times these numbers until 2 changes to the measuring, both described under [List view column widths](#list-view-column-widths). The list was put into fixed-height mode, and each column now remembers the width of a value it has already laid out. Peak memory came down with the first and didn't move with the second.
