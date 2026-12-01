@@ -467,7 +467,7 @@ hit_is_wanted (IndexSearch *search,
 	}
 
 	for (GList *l = search->skip_paths; l != NULL; l = l->next) {
-		if (g_ascii_strncasecmp (path, l->data, strlen (l->data)) == 0) {
+		if (nemo_search_skip_path_covers (l->data, path)) {
 			return FALSE;
 		}
 	}
@@ -481,7 +481,9 @@ hit_is_wanted (IndexSearch *search,
 	parts = g_strsplit_set (rest, "\\/", -1);
 
 	for (i = 0; parts[i] != NULL && wanted; i++) {
-		if (g_hash_table_contains (search->skip_names, parts[i])) {
+		g_autofree gchar *part_key = g_ascii_strdown (parts[i], -1);
+
+		if (g_hash_table_contains (search->skip_names, part_key)) {
 			wanted = FALSE;
 		} else if (!search->show_hidden && nemo_file_name_is_hidden_dot_file (parts[i])) {
 			wanted = FALSE;
@@ -664,10 +666,14 @@ nemo_search_engine_win32_start (NemoSearchEngine *engine)
 	skip = nemo_config_get_strv (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_SKIP_FOLDERS);
 	for (i = 0; skip != NULL && skip[i] != NULL; i++) {
 		if (g_path_is_absolute (skip[i])) {
-			search->skip_paths = g_list_prepend (search->skip_paths, g_strdup (skip[i]));
+			/* An entry over the search root is left out, as the walk does. */
+			if (!nemo_search_skip_path_covers (skip[i], folder)) {
+				search->skip_paths = g_list_prepend (search->skip_paths, g_strdup (skip[i]));
+			}
 		} else {
+			/* Lowered, since a name matches whatever its case, as nemo_search_skip_name_equal does in the walk. */
 			/* cppcheck-suppress leakNoVarFunctionCall ; skip_names owns its keys and frees them */
-			g_hash_table_add (search->skip_names, g_strdup (skip[i]));
+			g_hash_table_add (search->skip_names, g_ascii_strdown (skip[i], -1));
 		}
 	}
 	g_strfreev (skip);

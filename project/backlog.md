@@ -621,7 +621,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 17. A content search for an accented word, such as "café", misses the files that have it.
 	- ID: 2026112815520017
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -633,7 +633,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the search text is normalized to the decomposed form, and the file text isn't normalized at all. Name search normalizes both sides and works.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dbwjj `test-nemo-search-content` (`check_accents`). It failed 3 checks on the old code, and passes after.
+	- Closed reason: Done
+	- Decisions: the file text is decomposed the same as the pattern, which is what name search does to both sides. So a plain "cafe" also finds the accented word in either spelling, as a name search does. Text that's all ASCII isn't converted, since it's the same either way.
+	- Actual fix: the file text goes to the decomposed form before the match.
+	- Swept: plain text, office files read in the app, and helper output all reach the one match function. The Windows index hands the text to Windows Search, which matches it itself, and was left alone. Name search already normalized both sides.
+	- Branch: rc1b-2026112815520017
+	- Commit: 5e774563
+	- Acceptance signoff: Self-closed: dbwjj failed before the fix and passes after.
+	- Closed: 20261201-113932
 
 - Code review 20261128 item 18. Pin File does nothing.
 	- ID: 2026112815520018
@@ -1440,7 +1448,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
 	- ID: 2026112815520047
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1453,7 +1461,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: a plain string prefix test, with no check for a separator after it.
 	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
 	- Sweep: on Windows the walk also compares case and slash direction exactly, so `c:/work/BUILD` never matches.
-	- Test case: none yet.
+	- Test case: dg1zf `test-nemo-search-skip`. On the old code it failed 2 checks, a sibling folder skipped and an entry with a trailing slash ignored, and passes after.
+	- Needs external testing: dg1zf on b29w, whose case and slash checks run only on Windows. The Windows index uses the same test and was only compiled here.
+	- Decisions: an entry covers that folder and what's under it, and a trailing slash makes no difference. On Windows, ASCII case and slash direction are ignored, for paths and names both. The index now also ignores an entry over the folder searched, as the walk always did. The link resolve ahead of the test wasn't touched, so it can be settled with item 43.
+	- Actual fix: one shared test, `nemo_search_skip_path_covers`, compares whole parts of the path. The walk, its check for an entry over the search root, and the Windows index all use it. Names go through `nemo_search_skip_name_equal`.
+	- Swept: every prefix test on a skip entry in `source/`: the walk's file and folder checks, the root check when a search starts, and the index's row filter and its setup. Nothing else reads the setting. An entry with a trailing slash never matched before either, and is fixed with it.
+	- Verified: dg1zf fails on the old code and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Branch: rc1b-2026112815520017
+	- Commit: 3c9b36f7
 
 - Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
 	- ID: 2026112815520048
@@ -2817,7 +2832,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 112. A content search whose pattern can't be compiled returns every file as a hit.
 	- ID: 2026112815520112
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2829,7 +2844,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes for the search, 20261128, Linux. The click race was only read.
 	- Actual cause: a pattern that failed to compile reads as no content filter.
 	- Origin: inherited from upstream 6.6.4. Confirmed in part.
-	- Test case: none yet.
+	- Test case: dbwjj `test-nemo-search-content` (`check_bad_regex`). On the old code it found every file, and finds none after.
+	- Closed reason: Done
+	- Decisions: a content pattern that won't compile finds nothing, the rule item 9 of code review 20260815 set for a name pattern. The box's own error still says why.
+	- Actual fix: the search keeps whether there's a content pattern apart from the compiled one, so a failed compile matches nothing rather than reading as no filter. The click race was only read. The fix is in the search itself, so it holds however the search starts.
+	- Swept: the 3 places the walk took the compiled pattern to mean a content search: the match, the attributes it asks for, and the batch size. The Windows index never takes a regex. Examined and left alone: a content search of a location that isn't local still lists every name hit, but the box is disabled there.
+	- Branch: rc1b-2026112815520017
+	- Commit: 5e774563
+	- Acceptance signoff: Self-closed: dbwjj failed before the fix and passes after.
+	- Closed: 20261201-113932
 
 - Code review 20261128 item 113. Typing in the rename field and closing the window before the next idle can crash.
 	- ID: 2026112815520113

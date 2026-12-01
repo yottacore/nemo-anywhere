@@ -630,6 +630,15 @@ test('dbcw3 Search invalid regex test',
   args: []
 )
 
+test('dg1zf Search skip list test',
+  executable('test-nemo-search-skip',
+    [ 'test-nemo-search-skip.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 if is_windows
   test('dcnwt Delete guard win32 test',
     executable('test-nemo-delete-guard-win32',

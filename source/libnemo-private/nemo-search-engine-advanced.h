@@ -53,6 +53,12 @@ gboolean               nemo_search_name_matcher_matches (NemoSearchNameMatcher *
                                                          const gchar           *display_name);
 void                   nemo_search_name_matcher_free    (NemoSearchNameMatcher *matcher);
 
+/* The skip list's tests, shared with the Windows Search engine. Windows ignores ASCII case and slash direction. */
+gboolean nemo_search_skip_path_covers (const gchar *entry,
+                                       const gchar *path);
+gboolean nemo_search_skip_name_equal  (const gchar *entry,
+                                       const gchar *name);
+
 gboolean nemo_search_engine_advanced_check_filename_pattern (NemoQuery   *query,
                                                              GError     **error);
 gboolean nemo_search_engine_advanced_check_content_pattern  (NemoQuery *query,
