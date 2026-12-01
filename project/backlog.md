@@ -33,6 +33,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- Tests: de5hg, the multi-row drag leak test, sits at its 1024-byte limit and fails now and then under load.
+	- ID: 2026120113061146
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-130611
+	- Opened by:
+	- Target version: rc.2
+	- Steps to reproduce: run the quick tests at a load near 7. Gate step of round rc1b, 20261201.
+	- Incorrect behavior: 'drag: the heap grew 1024 bytes over 64 rounds', FAIL test-nemo-leaks.c:1188 growth < COUNTED_ROUNDS * limit. Three reruns alone passed.
+	- Expected behavior: the test passes whenever nothing leaks.
+	- Progress log:
+		- 20261201: earlier readings were 1008 to 1024 against the same limit, per the 20261028 handler-hold note. The limit, or the handler hold, needs headroom.
+	- Test case: de5hg.
+
 - The list model says its thumbnail-shown column holds text, but it holds a yes or no.
 	- ID: 2026120111520738
 	- Type: Bug
