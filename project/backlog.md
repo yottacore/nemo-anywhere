@@ -157,7 +157,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
 	- ID: 2026112815520038
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -173,9 +173,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: da8rb, Trash win32 test, with a new within 10 minutes check on the date.
 	- Actual fix: the deletion date is read as UTC.
 	- Verified: 20261130, the Windows cross build compiles it.
+	- Verified: 20261201, da8rb passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35, so the shell's date check holds there.
 	- Branch: fixup3
 	- Commit: fa574390
 	- Needs external testing: da8rb on b29w. If the shell's date is local time after all, the new check fails.
+	- Acceptance signoff: Self-closed: da8rb passes natively on b29w.
+	- Closed: 20261201-160431
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
@@ -333,7 +336,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
 	- ID: 2026112815520016
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -357,6 +360,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 01630968
 	- Verified: dg1z8 fails on the unfixed code, with `100one.txt`, Run starting `runme.sh`, and `My\ Scripts` in the terminal, and passes after. dbcw5, ddwp3, dd5ey, ddy4e and ddhtb pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
 	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z8.
+	- Verified: 20261201, ddmbc passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
+	- Acceptance signoff: Self-closed: ddmbc passes natively on b29w, and dg1z8 passes on Linux, FreeBSD and macOS.
+	- Closed: 20261201-160431
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddmbc wasn't reached.
 
 - Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
@@ -415,7 +421,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
 	- ID: 2026112815520051
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -435,8 +441,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: `%F`, `%U`, `%f`, `%N`, `%e`, `%P`, `%R`, `%p` and `%D`, in the command and in an exec condition, on Linux and Windows. `%D` and the paths already went through the same escape.
 	- Verified: dg1z9 fails on the unfixed code and passes after. Under wine, ddkem's names case fails before on `%N`, `%N` with Quote=double, and `%p`, and passes after. Its 2 checks for who started a program fail under wine either way, as before.
 	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z9.
+	- Verified: 20261201, ddkem passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
 	- Branch: rc1b-2026112815520016
 	- Commit: ac04a1df
+	- Acceptance signoff: Self-closed: ddkem passes natively on b29w.
+	- Closed: 20261201-160431
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddkem wasn't reached.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
