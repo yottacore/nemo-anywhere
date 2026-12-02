@@ -546,7 +546,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - On b29w, de54r's new Ctrl+C case fails, so the native Windows gate stops at its lint step.
 	- ID: 2026120113540613
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261201-135406
 	- Opened by:
@@ -555,7 +556,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: '[Ctrl+C, log tee on]: exit 141, not 130', no FAIL line for Tests in the log, and the run folder left behind. Then FAIL de54r, FAIL Lints, and the gate's tests never run. Failed twice in a row on 20261201.
 	- Expected behavior: de54r passes on b29w, as it does on Linux, or the case skips where Ctrl+C to the group can't be delivered the same way.
 	- Origin: dca4e37a (ctrl+c log fix), after the last passing full run 0a549c70. Not the case's first run on Windows until 20261201.
+	- Reproduced: 20261201, b29w, de54r run alone under MSYS2 MINGW64 from ssh, at cdc0aa8c. Same 3 failures.
+	- Actual cause: under MSYS2 the log's tee was killed by the Ctrl+C to the group, despite the ignore it inherits from the `trap ''` before its `exec`. The run's last writes then hit a closed pipe, so it died of SIGPIPE before closing the step or removing its run folder. With tee run in a subshell without `exec`, tee exited 130. A bare `trap ''; exec tee` outside cicd.bash did survive the same signal, so why the ignore is lost here wasn't pinned down.
+	- Actual fix: tee runs with `-i`, so it ignores Ctrl+C itself. The trap stays for TERM.
+	- Decisions:
+		- `tee -i` rather than starting tee in its own session with `setsid`. Both passed on b29w, but `-i` is POSIX and needs no `setsid`.
+		- No change for TERM. Under MSYS2 a TERM to the group may kill tee the same way. Only de54r runs cicd.bash under MSYS2, since the Windows gate is `cicd-win.ps1`, and the case sends only Ctrl+C.
+	- Branch: rc1c-2026120113540613
+	- Commit: 7f00cb35
 	- Test case: de54r.
+	- Verified: 20261201, de54r passes on b29w in `cicd/win/lane.bash b29w`'s lint step at 7f00cb35. It failed there before the fix. The same case with tee not ignoring Ctrl+C itself failed on b29w, and passed with `-i` or under `setsid`.
+	- Verified: 20261201, de54r passes on Linux.
+	- Verified: 20261201, that whole lane run passed on b29w: Lints, the debug build, 218 tests with 0 failures and 23 skips, and the smoke checks. Its Desktop tests step was a SKIP, since wintest's session was locked.
+	- Swept: cicd.bash's log tee is the only tee behind a process substitution in `cicd/`.
+	- Acceptance signoff: Self-closed: de54r fails before and passes after on b29w.
+	- Closed: 20261201-155208
 
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008

@@ -957,8 +957,8 @@ fi
 ## reviewed after the fact. Rotate the older logs first.
 if [[ -n "${LINT_LOG_DIR:-}" ]] && mkdir -p "${root}/${LINT_LOG_DIR}" 2>/dev/null; then
 	gfs_rotate "${root}/${LINT_LOG_DIR}" run log >/dev/null 2>&1 || true
-	## tee shrugs off Ctrl+C, or it dies first and the EXIT trap's cleanup writes into a closed pipe.
-	exec > >(trap '' INT TERM; exec tee "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
+	## tee shrugs off Ctrl+C, or it dies first and the EXIT trap's cleanup writes into a closed pipe. -i as well as the trap, since under MSYS2 the ignore it inherits doesn't hold here and Ctrl+C to the group still killed it.
+	exec > >(trap '' INT TERM; exec tee -i "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
 fi
 
 ## Stage 0: remote sync.
