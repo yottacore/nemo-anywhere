@@ -313,7 +313,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (action == NULL || !gtk_action_is_sensitive (action) || !gtk_action_is_visible (action)) {
 			if (waited - step_at > 100) {
 				fprintf (out, "FAIL Move to Trash can be picked (%s)\n",
-					 action == NULL ? "no item" : !gtk_action_is_visible (action) ? "hidden" : "greyed");
+					 action == NULL ? "no item" : !gtk_action_is_visible (action) ? "hidden" : "grayed");
 				fflush (out);
 				finish ();
 				return G_SOURCE_REMOVE;
