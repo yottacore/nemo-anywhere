@@ -243,6 +243,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: 93cfc33f
 	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access.
+	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w: .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, watching for TCP 445 or a 20 s stall.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
@@ -268,12 +269,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: ec679f6f
 	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
+	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
 	- ID: 2026112815520134
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -289,15 +291,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcy08, a second write check.
 	- Actual fix: the stream opens without truncating, and the old tail goes after the times are frozen.
 	- Verified: 20261130, the Windows cross build compiles it.
+	- Verified: 20261201, dcy08 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its second write check included.
 	- Branch: fixup3
 	- Commit: fa574390
-	- Needs external testing: dcy08 on b29w.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dcy08 passes natively on b29w.
+	- Closed: 20261201-183029
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
 	- ID: 2026112815520088
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -313,9 +318,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dbxjs, 2 new cases.
 	- Actual fix: only the unused `%N` is dropped, and other `""` arguments stay.
 	- Verified: 20261130, the 2 cases fail on the old code and pass after, under wine.
+	- Verified: 20261201, dbxjs passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its 2 new cases included. The 3 old cases that fail under wine pass there, so that was wine.
 	- Branch: fixup3
 	- Commit: 20ffca9a
-	- Needs external testing: dbxjs on b29w. Under wine 3 old cases fail on a Notepad description, which looks like wine.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dbxjs passes natively on b29w.
+	- Closed: 20261201-183029
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
@@ -340,6 +348,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: 2e0816bd
 	- Needs external testing: on b29w, a link whose target is over 260 characters isn't read as dangling.
+	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w with long paths off.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
@@ -368,6 +377,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520011
 	- Commit: aa4a5938
 	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
+	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows, so the Windows check is still left. It needs a run by hand on b29w or vm925w.
 	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
@@ -406,7 +416,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
 	- ID: 2026112815520022
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -425,15 +435,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the icon and compact views share the icon container. The list view's release already returns before its click step for the right button, and its Classic press never arms a right drag. The icon container's Classic press doesn't either. Places and the tree are single-select and have no such step.
 	- Test case: dg224, Icon right-click keeps the selection test. In each selection model it right-clicks one of 3 selected icons, plain, with Ctrl and with Shift, and in single-click mode, and checks the menu comes once with 3 selected and nothing opens. A right-click on an icon not selected picks it alone first. A left click in single-click mode opens, so the test can see an open.
 	- Verified: under wine, dg224 fails on the unfixed code with 8 failures, and passes after. It passes on Linux, where the right button doesn't drag. The gcc and clang analyzers are clean on both files. `--backlog-run-quick format lint` passes.
-	- Needs external testing: dg224 in the native suite on b29w. The wine run is a stand-in for the Windows build.
+	- Verified: 20261201, dg224 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43.
 	- Branch: rc1b-2026112815520022
 	- Commit: 30a21b3c
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg224 passes natively on b29w, and under wine and on Linux.
+	- Closed: 20261201-183021
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
 	- ID: 2026112815520047
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -447,13 +460,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
 	- Sweep: on Windows the walk also compares case and slash direction exactly, so `c:/work/BUILD` never matches.
 	- Test case: dg1zf `test-nemo-search-skip`. On the old code it failed 2 checks, a sibling folder skipped and an entry with a trailing slash ignored, and passes after.
-	- Needs external testing: dg1zf on b29w, whose case and slash checks run only on Windows. The Windows index uses the same test and was only compiled here.
 	- Decisions: an entry covers that folder and what's under it, and a trailing slash makes no difference. On Windows, ASCII case and slash direction are ignored, for paths and names both. The index now also ignores an entry over the folder searched, as the walk always did. The link resolve ahead of the test wasn't touched, so it can be settled with item 43.
 	- Actual fix: one shared test, `nemo_search_skip_path_covers`, compares whole parts of the path. The walk, its check for an entry over the search root, and the Windows index all use it. Names go through `nemo_search_skip_name_equal`.
 	- Swept: every prefix test on a skip entry in `source/`: the walk's file and folder checks, the root check when a search starts, and the index's row filter and its setup. Nothing else reads the setting. An entry with a trailing slash never matched before either, and is fixed with it.
 	- Verified: dg1zf fails on the old code and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Verified: 20261201, dg1zf passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, with its Windows case and slash checks.
 	- Branch: rc1b-2026112815520017
 	- Commit: 3c9b36f7
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg1zf passes on Linux and natively on b29w.
+	- Closed: 20261201-183029
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
@@ -696,6 +712,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs local test suite run?: dg28b in the sanitizer lane, cicd/linux/test-sanitizers.bash, where its probe stands aside and leaves the freed view to the sanitizer.
 	- Branch: rc1c-2026120111000655
 	- Commit: c39c245c
+	- Note: 20261201, dg28b fails in the sanitizer lane, twice: the program exits at start with a segfault and no sanitizer report as soon as the probe is preloaded, so the probe never finishes. A probable cause, read only, is the probe's own `free()`, which under `LD_PRELOAD` comes ahead of the sanitizer's.
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
