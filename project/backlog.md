@@ -734,7 +734,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
 	- ID: 2026112815520025
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -745,9 +746,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the file `b` is deleted without a question, and then `a` is removed.
 	- Expected behavior: 2026101009150766, "Undo takes away every folder the path made ... and stops at the first one that isn't empty any more." A file isn't a folder.
 	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the undo removes each name without checking it is still a folder.
+	- Actual cause: the undo removes each name without checking it is still a folder. The delete it goes through removes a file or a link as readily as an empty folder.
 	- Origin: bcdd7166 20261013 (nestdir). Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Actual fix: the undo removes a name only while it is still a folder, and stops at anything else, as it does at a folder that isn't empty. A local folder goes through rmdir, so a file put there after the check still can't be removed. The one other place the job removes a folder it made, the empty fresh folder on another drive, goes the same way.
+	- Swept: every delete in the nested New folder job: the undo, and the fresh folder let go when the path crosses onto another drive. Redo only makes folders. The other deletes in the file operations are of what the user picked, or of a target the user said to replace, and were left alone. A Windows junction at a made folder's name wasn't tried.
+	- Test case: ddwn7, its new cases: a file, and on Linux and the BSDs a link to an empty folder, put where a made folder was, then undo. The file or link stays, and so does the folder above it.
+	- Verified: 20261201, ddwn7 fails 4 checks on the code before the fix, with the file and the link removed and their folder after them, and passes now. ddwn8, ddwn9, ddzwv and ddymm pass, and `--backlog-run-quick format lint` passes.
+	- Branch: rc1c-2026112815520025
+	- Acceptance signoff: Self-closed: ddwn7 fails on the code before the fix and passes now.
+	- Closed: 20261201-172051
 
 - Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
 	- ID: 2026112815520026

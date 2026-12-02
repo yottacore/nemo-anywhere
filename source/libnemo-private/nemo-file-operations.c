@@ -990,6 +990,7 @@ get_parent_name (GFile *file, gchar **name)
 /* adapted from gio/glocalfile.c */
 static gboolean
 _g_local_file_delete (GFile         *file,
+                     gboolean       folder_only,
                      G_GNUC_UNUSED GCancellable  *cancellable,
                      GError       **error)
 {
@@ -997,7 +998,7 @@ _g_local_file_delete (GFile         *file,
 
     path = g_file_get_path (file);
 
-    if (g_remove (path) == -1) {
+    if ((folder_only ? g_rmdir (path) : g_remove (path)) == -1) {
         int errsv = errno;
 
         /* Posix allows EEXIST too, but the more sane error
@@ -1021,9 +1022,10 @@ _g_local_file_delete (GFile         *file,
 }
 
 static gboolean
-file_delete_wrapper (GFile        *file,
-                     GCancellable *cancellable,
-                     GError      **error)
+delete_wrapper (GFile        *file,
+                gboolean      folder_only,
+                GCancellable *cancellable,
+                GError      **error)
 {
     gboolean ret;
     gchar *uri;
@@ -1041,7 +1043,7 @@ file_delete_wrapper (GFile        *file,
     uri = g_file_get_uri (file);
 
     if (g_file_is_native (file) && !eel_uri_is_favorite (uri)) {
-        ret = _g_local_file_delete (file, cancellable, error);
+        ret = _g_local_file_delete (file, folder_only, cancellable, error);
     } else {
         ret = g_file_delete (file, cancellable, error);
     }
@@ -1049,6 +1051,30 @@ file_delete_wrapper (GFile        *file,
     g_free (uri);
 
     return ret;
+}
+
+static gboolean
+file_delete_wrapper (GFile        *file,
+                     GCancellable *cancellable,
+                     GError      **error)
+{
+    return delete_wrapper (file, FALSE, cancellable, error);
+}
+
+/* For a folder this program made and expects still empty. Whatever has taken its name since, such as a file or a link, isn't that folder and stays. Local folders go through rmdir, so a file swapped in after the type check still can't be removed. */
+static gboolean
+empty_folder_delete_wrapper (GFile        *dir,
+                             GCancellable *cancellable,
+                             GError      **error)
+{
+    GFileType type = g_file_query_file_type (dir, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable);
+
+    /* Unknown is mostly gone already, which the delete reports as not found. */
+    if (type != G_FILE_TYPE_DIRECTORY && type != G_FILE_TYPE_UNKNOWN) {
+        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY, g_strerror (ENOTDIR));
+        return FALSE;
+    }
+    return delete_wrapper (dir, TRUE, cancellable, error);
 }
 
 static void
@@ -8011,7 +8037,7 @@ nest_from_fresh (NestJob *job)
 			}
 			job->made = g_list_append (job->made, g_object_ref (first_missing));
 			nemo_file_changes_queue_file_added (first_missing);
-			if (file_delete_wrapper (job->fresh, cancellable, NULL)) {
+			if (empty_folder_delete_wrapper (job->fresh, cancellable, NULL)) {
 				nemo_file_changes_queue_file_removed (job->fresh);
 			}
 		} else {
@@ -8056,8 +8082,7 @@ nest_make_again (NestJob *job)
 	}
 }
 
-/* Deepest first, and a folder that is no longer empty stays, with everything
-   above it. */
+/* Deepest first. A folder that is no longer empty stays, with everything above it, and so does anything that is no longer a folder. */
 static void
 nest_unmake (NestJob *job)
 {
@@ -8073,7 +8098,7 @@ nest_unmake (NestJob *job)
 	for (l = g_list_last (job->made); l != NULL; l = l->prev) {
 		GError *error = NULL;
 
-		if (!file_delete_wrapper (l->data, job->common.cancellable, &error)) {
+		if (!empty_folder_delete_wrapper (l->data, job->common.cancellable, &error)) {
 			if (!IS_IO_ERROR (error, NOT_FOUND)) {
 				g_clear_error (&error);
 				break;
