@@ -493,6 +493,8 @@ test('dftxz Damaged bookmark metadata kept when it cannot be moved aside test',
   bookmarkMetadataTest, args: [ 'aside-fails' ])
 test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest,
   args: [ 'unreadable' ])
+test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
+  args: [ 'snapshot' ])
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',

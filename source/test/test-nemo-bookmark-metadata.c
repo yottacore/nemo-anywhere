@@ -3,6 +3,8 @@
  * .bad, so the file has to stay where it is and nothing may be saved over it.
  * "unreadable" has a bookmarks file that's there but can't be read, which
  * no change may save over until a load reads it.
+ * "snapshot" holds a save while bookmarks are deleted and moved. The save
+ * writes the list as it was asked for, and its thread never reads the list.
  * Each runs in a process of its own, since the block lasts until restart.
  * The warning each logs is expected. Runs against a throwaway config root. */
 
@@ -19,6 +21,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "nemo-bookmark-list.h"
 
 /* Root reads a file whatever its mode says, and so does Windows with mode 0,
    so there the bookmarks file's read fails here instead. */
@@ -42,11 +45,79 @@ test_load_contents (GFile *file, GCancellable *cancellable, char **contents,
 	return g_file_load_contents (file, cancellable, contents, length, etag_out, error);
 }
 
+/* "snapshot": the save thread may not read the list or a bookmark, and one save holds while the window deletes and moves. */
+static GThread *main_thread;
+static gint off_thread_reads = 0;
+static gint hold_next_save = 0;
+static gint save_parked = 0;
+static gint save_released = 0;
+static GMutex written_lock;
+static GPtrArray *written;
+
+static void
+note_read (void)
+{
+	if (g_thread_self () != main_thread) {
+		g_atomic_int_inc (&off_thread_reads);
+	}
+}
+
+static const char *
+test_get_name (NemoBookmark *bookmark)
+{
+	note_read ();
+	return nemo_bookmark_get_name (bookmark);
+}
+
+static char *
+test_get_uri (NemoBookmark *bookmark)
+{
+	note_read ();
+	return nemo_bookmark_get_uri (bookmark);
+}
+
+static NemoBookmarkMetadata *
+test_get_updated_metadata (NemoBookmark *bookmark)
+{
+	note_read ();
+	return nemo_bookmark_get_updated_metadata (bookmark);
+}
+
+static gboolean
+test_replace_contents (GFile *file, const char *contents, gsize length, const char *etag,
+		       gboolean make_backup, GFileCreateFlags flags, char **new_etag,
+		       GCancellable *cancellable, GError **error)
+{
+	if (g_atomic_int_compare_and_exchange (&hold_next_save, 1, 0)) {
+		gint64 give_up_at = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
+
+		g_atomic_int_set (&save_parked, 1);
+		while (!g_atomic_int_get (&save_released) && g_get_monotonic_time () < give_up_at) {
+			g_usleep (1000);
+		}
+	}
+	g_mutex_lock (&written_lock);
+	if (written != NULL) {
+		g_ptr_array_add (written, g_strndup (contents, length));
+	}
+	g_mutex_unlock (&written_lock);
+	return g_file_replace_contents (file, contents, length, etag, make_backup, flags, new_etag,
+					cancellable, error);
+}
+
 /* For the static helpers and the pending op queue. Only its own calls are
-   renamed, since gio.h is already in. */
+   renamed, since gio.h and the bookmark header are already in. */
 #define g_file_load_contents test_load_contents
+#define g_file_replace_contents test_replace_contents
+#define nemo_bookmark_get_name test_get_name
+#define nemo_bookmark_get_uri test_get_uri
+#define nemo_bookmark_get_updated_metadata test_get_updated_metadata
 #include "nemo-bookmark-list.c"
 #undef g_file_load_contents
+#undef g_file_replace_contents
+#undef nemo_bookmark_get_name
+#undef nemo_bookmark_get_uri
+#undef nemo_bookmark_get_updated_metadata
 
 #define OP_TIMEOUT_SECONDS 30
 
@@ -153,22 +224,86 @@ check_unreadable (const char *path, const char *line)
 	g_free (metadata);
 }
 
+static void
+check_snapshot (const char *path, const char *line)
+{
+	char *tmp_uri = g_filename_to_uri (g_get_tmp_dir (), NULL, NULL);
+	char *held = g_strdup_printf ("%s%s B\n%s C\n", line, tmp_uri, tmp_uri);
+	char *after = g_strdup_printf ("%s C\n%s B\n", tmp_uri, tmp_uri);
+	gint64 give_up_at;
+	NemoBookmarkList *bookmarks;
+	char *text;
+
+	bookmarks = nemo_bookmark_list_get_default ();
+	wait_for_ops (bookmarks);
+	append_bookmark (bookmarks, "B");
+	append_bookmark (bookmarks, "C");
+	append_bookmark (bookmarks, "D");
+	check (nemo_bookmark_list_length (bookmarks) == 4);
+	g_print ("bookmark reads off the main thread during plain saves: %d\n", g_atomic_int_get (&off_thread_reads));
+	check (g_atomic_int_get (&off_thread_reads) == 0);
+
+	g_mutex_lock (&written_lock);
+	written = g_ptr_array_new_with_free_func (g_free);
+	g_mutex_unlock (&written_lock);
+
+	/* As 2 quick Delete presses and a drag in the Bookmarks window, with the first delete's save still going. */
+	g_atomic_int_set (&hold_next_save, 1);
+	nemo_bookmark_list_delete_item_at (bookmarks, 3);
+	give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+	while (!g_atomic_int_get (&save_parked) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (1000);
+	}
+	check (g_atomic_int_get (&save_parked));
+	nemo_bookmark_list_delete_item_at (bookmarks, 0);
+	nemo_bookmark_list_move_item (bookmarks, 0, 2);
+	g_atomic_int_set (&save_released, 1);
+	wait_for_ops (bookmarks);
+	check (nemo_bookmark_list_length (bookmarks) == 2);
+
+	g_print ("bookmark reads off the main thread in all: %d\n", g_atomic_int_get (&off_thread_reads));
+	check (g_atomic_int_get (&off_thread_reads) == 0);
+
+	/* The held save writes the list as it was when it was asked for, and the last one the list as it is now. */
+	g_mutex_lock (&written_lock);
+	check (written->len >= 2);
+	if (written->len >= 2) {
+		check (g_strcmp0 (g_ptr_array_index (written, 0), held) == 0);
+		check (g_strcmp0 (g_ptr_array_index (written, written->len - 1), after) == 0);
+	}
+	g_ptr_array_unref (written);
+	written = NULL;
+	g_mutex_unlock (&written_lock);
+	text = read_file (path);
+	check (g_strcmp0 (text, after) == 0);
+	g_free (text);
+
+	text = bookmark_metadata_path ();
+	g_remove (text);
+	g_free (text);
+	g_free (after);
+	g_free (held);
+	g_free (tmp_uri);
+}
+
 int
 main (int argc, char **argv)
 {
 	g_autofree char *tmpdir = NULL;
-	gboolean aside_fails, unreadable;
+	gboolean aside_fails, unreadable, snapshot;
 	NemoBookmarkList *bookmarks;
 	GFile *file, *parent;
 	char *dir, *path, *uri, *line, *metadata, *aside, *blocker, *text;
 
 	if (argc < 2 || (strcmp (argv[1], "aside") != 0 && strcmp (argv[1], "aside-fails") != 0 &&
-			 strcmp (argv[1], "unreadable") != 0)) {
-		g_printerr ("Syntax: %s aside|aside-fails|unreadable\n", argv[0]);
+			 strcmp (argv[1], "unreadable") != 0 && strcmp (argv[1], "snapshot") != 0)) {
+		g_printerr ("Syntax: %s aside|aside-fails|unreadable|snapshot\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	aside_fails = strcmp (argv[1], "aside-fails") == 0;
 	unreadable = strcmp (argv[1], "unreadable") == 0;
+	snapshot = strcmp (argv[1], "snapshot") == 0;
+	main_thread = g_thread_self ();
 
 	tmpdir = test_scratch_config_home ("nemo-bookmark-metadata-XXXXXX");
 	g_assert (tmpdir != NULL);
@@ -190,8 +325,12 @@ main (int argc, char **argv)
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_file_set_contents (path, line, -1, NULL));
 
-	if (unreadable) {
-		check_unreadable (path, line);
+	if (unreadable || snapshot) {
+		if (unreadable) {
+			check_unreadable (path, line);
+		} else {
+			check_snapshot (path, line);
+		}
 		g_remove (path);
 		g_free (line);
 		g_free (uri);

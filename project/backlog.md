@@ -1288,7 +1288,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
 	- ID: 2026112815520065
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1299,8 +1299,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: no crash, and a save writes a whole list.
 	- Reproduced: yes with a widened window, 20261128, Linux.
 	- Actual cause: the save thread walks the live list with no lock and no copy.
+		- It also reads each bookmark's emblems from the file metadata, and turns off the file watch, both of which belong to the main thread.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Actual fix: the bookmarks text and the metadata text are built on the main thread when a save starts, and the thread only writes those 2 strings. The file watch is turned off on the main thread too, and the old watch is now freed rather than leaked on every save. The metadata file is written before the save reports back, so the next queued save can't overlap it.
+	- Decisions:
+		- A queued save takes its snapshot when it starts, not when it was asked for, so the last save always writes the list as it is.
+	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks.
+	- Branch: rc1c-2026112815520065
+	- Commit: 12ef5b51
+	- Test case: dg2aq, a save held while 2 bookmarks are deleted and one moved. No bookmark may be read off the main thread, the held save writes the list as it was, and the file ends as the list is.
+	- Verified: dg2aq failed before the fix, with 27 bookmark reads off the main thread, and passes after. dftxy, dftxz and dfty7 still pass. Format and lint pass. Both analyzers are clean on the 2 changed files.
+	- Acceptance signoff: Self-closed: reproduced, and its test failed before the fix and passes after.
+	- Closed: 20261201-173342
 
 - Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
 	- ID: 2026112815520066
