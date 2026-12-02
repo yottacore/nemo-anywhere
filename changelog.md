@@ -165,6 +165,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The installers name a file or link of someone else's at `~/.local/bin/nemo-anywhere` (or `/usr/local/bin`) in the plan, and replace it only after a yes. With `--yes` they stop instead. A folder there stops them before the plan. It used to be replaced with no word.
+
 - On Windows, a file dragged in from a program other than Explorer was often refused, since only Explorer's own kind of file drag was read. A drag that only allows a copy was refused too, wherever a move would have been picked. Both drop now.
 
 - An owner whose account has an empty display name showed as the user name followed by a stray " - ".

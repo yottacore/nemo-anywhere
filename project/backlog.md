@@ -689,7 +689,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Installers replace whatever is at `~/.local/bin/nemo-anywhere` with a link, and the plan doesn't say so.
 	- ID: 2026113013150008
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261130-131500
 	- Opened by: code fixup 20261130
@@ -698,8 +699,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: put a script of your own at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
 	- Incorrect behavior: `ln -sfn` (install.bash near line 552, and the same in install.ps1) replaces the file with no word.
 	- Expected behavior: the plan names a file that isn't ours, and the installer asks or stops.
-	- Reproduced: no. Read only.
-	- Test case: none yet.
+	- Reproduced: yes, 20261201, Linux. dd3s7's new case: both installers with the yes flag replaced a file of the user's and a link to elsewhere, and with a folder there put the link inside the folder.
+	- Actual cause: the install ran `ln -sfn` over whatever was there, with no check, though uninstall already left alone a link that doesn't point into the prefix.
+	- Actual fix: both installers check the symlink's path before the plan. A link into the prefix, or where a linked prefix points, is ours, as uninstall judges it. Anything else is named in the plan's Symlink line, as "replaces a file" or "replaces a link to ...". With the yes flag the install stops there, naming the file, and nothing is changed. Asked, a warning comes before the question, and a yes replaces it. A folder there stops the install before the plan. install.bash 1.4.2, install.ps1 1.6.1. install.md, design.md and the changelog say so.
+	- Decisions:
+		- The yes flag stops rather than replaces, with no override flag. Someone running unattended can move the file aside; a script of theirs lost to an unattended install can't come back.
+		- A folder at that path always stops, before the plan, since `ln -sfn` would put the link inside it.
+		- A link counts as ours only by its text pointing into the prefix, as uninstall already judges it. A relative link someone made into the prefix by hand is named too.
+		- The launcher and Start menu shortcut have the same gap. Filed as 2026120116365030 rather than widened here.
+	- Swept: both installers' install and uninstall paths for the symlink. The uninstall twins already checked the link's target. The launcher and the Windows shortcut are the remaining twins, in 2026120116365030. No other `ln -s` in either installer.
+	- Test case: dd3s7 (`cicd/linux/test-installers.bash`), its foreign cases: a file, a link elsewhere, and a folder at the symlink's path, each with the yes flag, for install.bash, install.bash under Bash 3.2, and install.ps1, plus a yes typed at a terminal replacing the file, for install.bash and install.ps1. ddgch stubs the new check, since it runs install.ps1 under the real home, where a dogfood link sits at that path.
+	- Verified: 20261201, dd3s7 fails 29 checks on the installers as they were, and passes now. ddgch and `--backlog-run-quick format lint` pass.
+	- Branch: rc1c-2026113013150008
+	- Acceptance signoff: Self-closed: dd3s7 passes, and fails on the installers as they were.
+	- Closed: 20261201-163707
 
 - Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
 	- ID: 2026112815520025
@@ -8363,6 +8376,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, covered elsewhere: a same-size edit within a second keeping its checksum is item 14 of code review 20261128. install.ps1's `#----` section rules stay, since PowerShell files keep their own form.
 	- Branch: fixup3
 	- Test case: not applicable, a sweep. Each fix names its own test.
+
+- Installers replace whatever is at the launcher path, `nemo-anywhere.desktop` or the Start menu `Nemo Anywhere.lnk`, and uninstall removes it, with no check that it came from an install.
+	- ID: 2026120116365030
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-163650
+	- Opened by: 2026113013150008
+	- Parent ID: 2026113013150000
+	- Related IDs: 2026113013150008
+	- Target version: rc.1
+	- Steps to reproduce [Bug]: put a launcher of your own at `~/.local/share/applications/nemo-anywhere.desktop`, then run install.bash or install.ps1 for the user target, or `--uninstall`.
+	- Incorrect behavior [Bug]: the install copies over it, and `--uninstall` removes it, with no word in the plan. The same holds for the Windows Start menu shortcut.
+	- Expected behavior [Bug]: as with the symlink in 2026113013150008, the plan names a launcher that isn't ours, and `--yes` stops rather than replace it. Ours could be judged by its Exec line pointing into the prefix, or the shortcut's target.
+	- Reproduced [Bug]: no. Read only.
+	- Test case: none yet. dd3s7 would take a case like its symlink one.
 
 - Settings: a Keyboard tab that lists the shortcuts, and changes, turns off, and resets each one.
 	- ID: 2026112312181296
