@@ -33,6 +33,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
+	- ID: 2026120117473781
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261201-174737
+	- Opened by: 2026112815520029
+	- Target version: rc.1
+	- Steps to reproduce: `bash cicd/win/build-cross.bash` on rc1c at `acbfa0c0`.
+	- Incorrect behavior: the test includes `nemo-bookmark-list.c`, whose `first_run_setup_win32` has a local `written` that shadows the test's new global `written`, so the build stops.
+	- Expected behavior: the cross build passes.
+	- Reproduced: yes, 20261202, the cross build.
+	- Origin: acbfa0c0 (bookmark save), this round. Confirmed.
+	- Test case: none yet. The cross build is the check.
+
 - A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
 	- ID: 2026120117075209
 	- Type: Bug
@@ -795,7 +810,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 29. Adding a template with a name already in use replaces the old template without asking.
 	- ID: 2026112815520029
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -805,9 +820,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the old content is gone, with no question and no message.
 	- Expected behavior: ask first, as Remove does since it moved to the trash.
 	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the copy overwrites.
+	- Actual cause: the add copied with overwrite on, outside the copy job, so it never met the conflict question.
 	- Origin: inherited from upstream 6.6.4. The twin left alone when Remove was made safe. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: de7aj, Template rename and add errors test: an add over a template's name asks, Skip keeps the old one, Replace replaces it. Linux and FreeBSD, since on Windows the templates folder is the profile's real one.
+	- Closed reason: Done
+	- Actual fix: New, a file drop and a text drop add through the copy job, as Remove goes through the trash job. A name already used gets the usual conflict question, with Replace, Skip and a new name, and a drop of several files is one job, so "apply to all" covers it. A failed add shows the copy job's error rather than its own.
+	- Decisions: the copy job's conflict question rather than a question of its own, so it asks the way every other copy does, offers keeping both, and adds no new text. Adding a file from the Templates folder itself makes a copy beside it, as a paste into its own folder does. The add can be undone like any copy.
+	- Swept: every way to add a template goes through the one copy call: New, a URI drop and a text drop. No other code in the app copies with overwrite outside the file jobs.
+	- Verified: 20261202, de7aj fails on the old code, with no question and the old template replaced, and passes after. dd5df passes. gcc's and clang's analyzers are clean on both changed files, and `--backlog-run-quick format lint` passes. The Windows cross build stops on another file, so it didn't reach these.
+	- Branch: rc1c-2026112815520029
+	- Commit: 5e9558ce
+	- Acceptance signoff: Self-closed: de7aj fails before the fix and passes after.
+	- Closed: 20261201-174715
+	- Note: de7aj's check for "The template couldn't be added." on a missing file, from 2026101416533954, is commented out. The check in its place looks for the copy job's "Error while copying." naming the file, so the intent, a failed add says so, still holds.
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
