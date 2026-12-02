@@ -36,7 +36,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
 	- ID: 2026120117473781
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261201-174737
 	- Opened by: 2026112815520029
@@ -46,7 +46,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the cross build passes.
 	- Reproduced: yes, 20261202, the cross build.
 	- Origin: acbfa0c0 (bookmark save), this round. Confirmed.
-	- Test case: none yet. The cross build is the check.
+	- Test case: dcvpj, the Windows cross build at -Dwerror=true.
+	- Actual cause: the test's file-scope `written` comes before its include of nemo-bookmark-list.c, so it shadows the local of that name in first_run_setup_win32.
+	- Actual fix: the test's global is now `save_writes`.
+	- Commit: 1b6dd548
+	- Verified: 20261201, cicd/win/build-cross.bash builds all 298 targets, test-nemo-bookmark-metadata included, and dcvpj passes.
+	- Acceptance signoff: Self-closed: the cross build passes.
+	- Closed: 20261201-180154
 
 - A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
 	- ID: 2026120117075209
