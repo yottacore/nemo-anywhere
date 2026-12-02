@@ -76,9 +76,10 @@ function fPathWrite {
 	$script:fakePath = $Value
 }
 
-## $HOME can't be redirected, and the unix symlink goes under it. Every case
-## stops before then; this makes sure of it.
+## $HOME can't be redirected, and the unix symlink goes under it. Every case stops before then; this makes sure of it.
 function fInstallLauncher { fFail "the install went on past the swap" }
+## What sits at the real ~/.local/bin/nemo-anywhere, such as a dogfood link, would stop -Yes before the swap, and the symlink is never reached here.
+function fSymlinkOther { return "" }
 
 $script:Release   = "stable"
 $script:Target    = "user"

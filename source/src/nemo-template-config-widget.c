@@ -13,7 +13,6 @@
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-program-choosing.h>
 #include "nemo-error-reporting.h"
-#include <eel/eel-stock-dialogs.h>
 
 #include <glib.h>
 #ifdef G_OS_WIN32
@@ -431,60 +430,79 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
 }
 
 static void
-template_copied (GObject *source, GAsyncResult *res, gpointer user_data)
+templates_added (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean success, gpointer user_data)
 {
     NemoTemplateConfigWidget *widget = user_data;
-    GError *error = NULL;
 
-    if (!g_file_copy_finish (G_FILE (source), res, &error)) {
-        eel_show_error_dialog (_("The template couldn't be added."), error->message, widget_window (widget));
-        g_error_free (error);
-    } else if (widget->dir_monitors == NULL && widget_window (widget) != NULL) {
-        /* Nothing watching to list it. */
+    /* Nothing watching to list it. */
+    if (widget->dir_monitors == NULL && widget_window (widget) != NULL) {
         refresh_widget (widget);
     }
 
     g_object_unref (widget);
 }
 
+/* Returns: (transfer full) (nullable): the URI, or NULL for something that's neither a full path nor a URI */
+static gchar *
+import_source_uri (const gchar *filename)
+{
+    GFile *source;
+    gchar *uri;
+
+    if (g_path_is_absolute (filename)) {
+        source = g_file_new_for_path (filename);
+    } else if (g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
+        source = g_file_new_for_uri (filename);
+    } else {
+        g_warning ("Invalid file path or uri: %s", filename);
+        return NULL;
+    }
+
+    uri = g_file_get_uri (source);
+    g_object_unref (source);
+
+    return uri;
+}
+
+/* Through the copy job, as Remove goes through the trash job: a name already in the folder gets the usual conflict question, rather than a copy that replaced the old template unasked. One job for a whole drop, so the question's "apply to all" covers it. */
+static void
+import_uris (NemoTemplateConfigWidget *widget, const GList *uris)
+{
+    gchar *template_dir;
+    GFile *dir;
+    gchar *dir_uri;
+
+    if (uris == NULL) {
+        return;
+    }
+
+    nemo_ensure_valid_templates_directory ();
+    template_dir = nemo_get_templates_directory ();
+    dir = g_file_new_for_path (template_dir);
+    dir_uri = g_file_get_uri (dir);
+
+    nemo_file_operations_copy_move (uris, NULL, dir_uri, GDK_ACTION_COPY, GTK_WIDGET (widget),
+                                    templates_added, g_object_ref (widget));
+
+    g_free (dir_uri);
+    g_object_unref (dir);
+    g_free (template_dir);
+}
+
 void
 nemo_template_config_widget_import (NemoTemplateConfigWidget *widget,
                                     const gchar              *filename)
 {
-    GFile *source, *dest;
-    gchar *basename, *template_dir, *dest_path;
+    gchar *uri = import_source_uri (filename);
+    GList *uris;
 
-    if (!g_path_is_absolute (filename) && !g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
-        g_warning ("Invalid file path or uri: %s", filename);
+    if (uri == NULL) {
         return;
     }
 
-    if (g_path_is_absolute (filename)) {
-        source = g_file_new_for_path (filename);
-    }
-    else
-    if (g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
-        source = g_file_new_for_uri (filename);
-    }
-    else {
-        g_warning ("Invalid file path or uri: %s", filename);
-        return;
-    }
-
-    basename = g_file_get_basename (source);
-    nemo_ensure_valid_templates_directory ();
-    template_dir = nemo_get_templates_directory ();
-    dest_path = g_build_filename (template_dir, basename, NULL);
-    dest = g_file_new_for_path (dest_path);
-
-    g_file_copy_async (source, dest, G_FILE_COPY_OVERWRITE, G_PRIORITY_DEFAULT, NULL, NULL, NULL,
-                       template_copied, g_object_ref (widget));
-
-    g_free (basename);
-    g_free (template_dir);
-    g_free (dest_path);
-    g_object_unref (source);
-    g_object_unref (dest);
+    uris = g_list_prepend (NULL, uri);
+    import_uris (widget, uris);
+    g_list_free_full (uris, g_free);
 }
 
 static gboolean
@@ -632,13 +650,22 @@ on_drag_data_received(G_GNUC_UNUSED GtkWidget *widget,
             gchar **uris = g_uri_list_extract_uris((const gchar*)raw_data);
 
             if (uris != NULL && uris[0] != NULL) {
+                GList *list = NULL;
+
                 for (int i = 0; uris[i] != NULL; i++) {
-                    nemo_template_config_widget_import (self, uris[i]);
+                    gchar *uri = import_source_uri (uris[i]);
+
+                    if (uri != NULL) {
+                        list = g_list_prepend (list, uri);
+                    }
                 }
 
-                g_strfreev(uris);
+                list = g_list_reverse (list);
+                import_uris (self, list);
+                g_list_free_full (list, g_free);
                 success = TRUE;
             }
+            g_strfreev (uris);
         } else if (target_type == TARGET_TEXT_PLAIN) {
             nemo_template_config_widget_import (self, (const gchar *) raw_data);
             success = TRUE;

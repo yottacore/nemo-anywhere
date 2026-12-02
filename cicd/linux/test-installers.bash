@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 
-##	- Purpose: Run both installers against the Linux release tarball the run built:
-##	  install, install again over it, then uninstall, each into a scratch home,
-##	  and again with the prefix a link to a folder elsewhere. A user install
-##	  into a folder it can't write has to stop before the plan.
+##	- Purpose: Run both installers against the Linux release tarball the run built: install, install again over it, then uninstall, each into a scratch home, and again with the prefix a link to a folder elsewhere. A user install into a folder it can't write has to stop before the plan, and someone else's file where the symlink goes is named, and -y doesn't replace it.
 ##	  Offline, through --from, so it tests the install steps and not the network.
 ##	- install.bash runs once more under Bash 3.2, the one macOS still has, in a
 ##	  step container of the pinned bash:3.2 image, whose tools are busybox's.
@@ -138,10 +135,63 @@ fRoundReadOnly(){
 	return 0
 }
 
+## Someone's own file, or a link to somewhere else, where the symlink goes is named in the plan, and -y stops rather than replace it, with nothing installed. A folder there stops before the plan. With a terminal to ask at, a yes replaces the file. $1 label, $2 the answer flag to drop for the asked case, or - to skip it, rest the command.
+fRoundForeign(){
+	local label="$1" yesFlag="$2"; shift 2
+	local home="${scratch}/${label}" kind log before="${failures}"
+	local prefix="${home}/.local/share/${exeName}"
+	local symlink="${home}/.local/bin/${exeName}"
+	for kind in file link folder; do
+		mkdir -p "${home}/.local/bin"
+		case "${kind}" in
+			file)   printf '#!/bin/sh\necho mine\n' > "${symlink}" ;;
+			link)   ln -s /usr/bin/true "${symlink}" ;;
+			folder) mkdir "${symlink}" ;;
+		esac
+		log="${home}/${kind}.log"
+		if env -u DISPLAY HOME="${home}" XDG_DATA_HOME="${home}/.local/share" "$@" >"${log}" 2>&1; then
+			fFail "${label} ${kind}: installed over someone else's ${kind}"
+		elif [[ "${kind}" == folder ]]; then
+			if ! grep -qF "${symlink} is a folder" "${log}" || grep -qF '[ Plan ]' "${log}"; then fFail "${label} folder: didn't stop before the plan; last lines:"; tail -5 "${log}"; fi
+		elif ! grep -qF "isn't from this install)" "${log}" || ! grep -qF "won't replace it" "${log}"; then
+			fFail "${label} ${kind}: the plan didn't name it, or the stop didn't say why; last lines:"; tail -5 "${log}"
+		fi
+		case "${kind}" in
+			file)   [[ ! -L "${symlink}" && "$(cat "${symlink}")" == *mine* ]] || fFail "${label} file: changed" ;;
+			link)   [[ "$(readlink "${symlink}" || true)" == /usr/bin/true ]] || fFail "${label} link: changed" ;;
+			folder) [[ -d "${symlink}" && ! -L "${symlink}" && -z "$(ls -A "${symlink}")" ]] || fFail "${label} folder: changed" ;;
+		esac
+		[[ ! -e "${prefix}" ]] || fFail "${label} ${kind}: installed the prefix anyway"
+		fSafeRm_Under "${scratch}" "${home}"
+	done
+
+	## Asked at a terminal and answered yes, the file is replaced. util-linux script gives it one.
+	if [[ "${yesFlag}" == - ]]; then :
+	elif [[ "$(script --version 2>/dev/null || true)" != *util-linux* ]]; then fEcho_Clean "${label}: no util-linux script, so the asked case isn't checked"
+	else fRoundForeign_Asked "$@"; fi
+	((failures > before)) || fEcho_Clean "${label}: someone else's file, link or folder where the symlink goes OK"
+	return 0
+}
+
+## The asked case of fRoundForeign, which reads its locals.
+fRoundForeign_Asked(){
+	local -a asked=()
+	for kind in "$@"; do [[ "${kind}" == "${yesFlag}" ]] || asked+=("${kind}"); done
+	mkdir -p "${home}/.local/bin"; printf '#!/bin/sh\necho mine\n' > "${symlink}"
+	log="${home}/asked.log"
+	if ! printf 'y\n' | env -u DISPLAY HOME="${home}" XDG_DATA_HOME="${home}/.local/share" script -qec "$(printf '%q ' "${asked[@]}")" /dev/null >"${log}" 2>&1; then
+		fFail "${label} asked: exited non-zero; last lines:"; tail -5 "${log}"
+	elif ! grep -qF "not from this install. Going ahead replaces it." "${log}" || [[ "$(readlink "${symlink}" || true)" != "${prefix}/bin/${exeName}" ]]; then
+		fFail "${label} asked: didn't warn, or didn't replace the file after a yes; last lines:"; tail -5 "${log}"
+	fi
+	fSafeRm_Under "${scratch}" "${home}"
+}
+
 fEcho "Installer check against ${tarball##*/}"
 fRoundReadOnly bash-readonly bash install.bash --from "${tarball}" --yes
 fRound bash bash install.bash --from "${tarball}" --yes
 fRoundLinked bash-linked bash install.bash --from "${tarball}" --yes
+fRoundForeign bash-foreign --yes bash install.bash --from "${tarball}" --yes
 ran=1
 ## Mounted at their own paths, so the scratch homes, the linked prefix and the
 ## tarball read the same inside. HOME and XDG_DATA_HOME come from the env the
@@ -158,6 +208,7 @@ else
 	[[ "${bash32}" == 3.2.* ]] || fFail "the bash:3.2 image runs bash ${bash32}"
 	fRound bash32 docker exec -e HOME -e XDG_DATA_HOME "${stepBox}" bash "${root}/install.bash" --from "${tarball}" --yes
 	fRoundLinked bash32-linked docker exec -e HOME -e XDG_DATA_HOME "${stepBox}" bash "${root}/install.bash" --from "${tarball}" --yes
+	fRoundForeign bash32-foreign - docker exec -e HOME -e XDG_DATA_HOME "${stepBox}" bash "${root}/install.bash" --from "${tarball}" --yes
 	fStepBox_Stop
 	ran=$((ran + 1))
 fi
@@ -167,6 +218,7 @@ if command -v pwsh >/dev/null 2>&1; then
 	fRound pwsh pwsh -NoProfile -File install.ps1 -From "${tarball}" -Yes
 	fRoundLinked pwsh-linked pwsh -NoProfile -File install.ps1 -From "${tarball}" -Yes
 	fRoundReadOnly pwsh-readonly pwsh -NoProfile -File install.ps1 -From "${tarball}" -Yes
+	fRoundForeign pwsh-foreign -Yes pwsh -NoProfile -File install.ps1 -From "${tarball}" -Yes
 	ran=$((ran + 1))
 else
 	fEcho_Clean "pwsh not installed; install.ps1 not checked"

@@ -38,6 +38,9 @@
 #include <glib/gstdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef G_OS_WIN32
+#include <unistd.h>
+#endif
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -299,6 +302,9 @@ static void
 check_jobs (void)
 {
 	char *path;
+#ifndef G_OS_WIN32
+	char *target;
+#endif
 
 	/* All new: the fresh folder becomes the top one. */
 	make_dir ("Untitled Folder");
@@ -382,6 +388,37 @@ check_jobs (void)
 	check (apply_undo (TRUE));
 	check (!exists ("back\\slash"));
 	check (!exists ("back"));
+
+	/* Undo removes only folders: a file put where a made folder was stays, and so does everything above it, as at a folder that isn't empty. */
+	make_dir ("Untitled Folder");
+	nest ("Untitled Folder", "swap/made");
+	check (job_error == NULL);
+	path = in_root ("swap/made");
+	check (g_rmdir (path) == 0);
+	check (g_file_set_contents (path, "keep", -1, NULL));
+	g_free (path);
+	check (apply_undo (TRUE));
+	check (exists ("swap/made"));
+	check (!is_dir ("swap/made"));
+	check (is_dir ("swap"));
+
+#ifndef G_OS_WIN32
+	/* Nor a link to an empty folder, or the folder it points at. */
+	make_dir ("link target");
+	make_dir ("Untitled Folder");
+	nest ("Untitled Folder", "linked/made");
+	check (job_error == NULL);
+	path = in_root ("linked/made");
+	target = in_root ("link target");
+	check (g_rmdir (path) == 0);
+	check (symlink (target, path) == 0);
+	check (apply_undo (TRUE));
+	check (g_file_test (path, G_FILE_TEST_IS_SYMLINK));
+	check (is_dir ("link target"));
+	check (is_dir ("linked"));
+	g_free (target);
+	g_free (path);
+#endif
 
 #ifdef G_OS_WIN32
 	/* With "/" off the backslash still nests, and a "/" is refused with

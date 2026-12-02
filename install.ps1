@@ -108,7 +108,7 @@ param(
 # Configuration
 
 $Repo    = "yottacore/nemo-anywhere"
-$InstallerVersion = "1.6.0"
+$InstallerVersion = "1.6.1"
 $AppName = "Nemo Anywhere"
 $ExeName = "nemo-anywhere"
 
@@ -609,6 +609,19 @@ function fCheckWritable {
 	}
 }
 
+## What's at the symlink's path, when it isn't ours, or nothing. Ours points into the prefix, as -Uninstall judges it. A folder stops before the plan, since ln -sfn would put the link inside it.
+function fSymlinkOther {
+	$item = Get-Item -LiteralPath $symlink -Force -ErrorAction SilentlyContinue
+	if (-not $item) { return "" }
+	$dest = fLinkTarget $symlink
+	if ($dest) {
+		if ($dest.StartsWith("${prefix}/") -or $dest.StartsWith("${realPrefix}/")) { return "" }
+		return "a link to ${dest}"
+	}
+	if ($item.PSIsContainer) { fFail "${symlink} is a folder, where the link to ${ExeName} goes - move it aside and run again" }
+	return "a file"
+}
+
 ## Desktop caches only matter to the menu showing up promptly - never fatal.
 function fRefreshCaches {
 	if (Get-Command update-desktop-database -ErrorAction SilentlyContinue) {
@@ -823,7 +836,8 @@ function fMain {
 	# Resolve what to install
 
 	if ($prefixIsLink -and -not $realPrefix) { fFail "${prefixShown} isn't a folder that's there - mount it, or remove the link" }
-	if ($os -ne "windows") { fCheckWritable }
+	$symlinkOther = ""
+	if ($os -ne "windows") { fCheckWritable; $symlinkOther = fSymlinkOther }
 	$archiveExt = if ($os -eq "windows") { "zip" } else { "tar.gz" }
 
 	$state.tmpRoot = [System.IO.Path]::GetTempPath().TrimEnd('\', '/')
@@ -900,10 +914,15 @@ function fMain {
 	} else {
 		fEcho_Clean "Prefix ....: ${prefixShown}${replaces}"
 		fEcho_Clean "Launcher ..: ${launcher}"
-		fEcho_Clean "Symlink ...: ${symlink} -> ${exePath}"
+		fEcho_Clean ("Symlink ...: {0} -> {1}{2}" -f $symlink, $exePath, $(if ($symlinkOther) { "   (replaces ${symlinkOther}, which isn't from this install)" } else { "" }))
 		if ($priv) { fEcho_Clean "Privileges : sudo (system target)" }
 	}
 
+	if ($symlinkOther) {
+		if ($Yes) { fFail "${symlink} is ${symlinkOther}, not from this install, so -Yes won't replace it - move it aside, or run without -Yes to be asked" }
+		fEcho_Clean ""
+		fWarn "${symlink} is ${symlinkOther}, not from this install. Going ahead replaces it."
+	}
 	fEcho_Clean ""
 	fConfirm
 
@@ -1173,3 +1192,4 @@ if ($state.failed -and $runningAsScriptFile) { exit 1 }
 ##		- 2026-11-21 JC: A unix user install checks it can write where it's
 ##		  going before asking, as install.bash does. -Help says where each
 ##		  target installs.
+##		- 2026-12-01 JC: A file or link of someone else's where the unix symlink goes is named in the plan, and -Yes stops rather than replace it. A folder there stops before the plan.

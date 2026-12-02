@@ -53,6 +53,8 @@ A release with no checksums file isn't installed, even with `--yes`. Add `--no-v
 
 Reinstalling over an existing copy is fine - it replaces it. `--help` also says how to remove it.
 
+A file of your own already at `~/.local/bin/nemo-anywhere`, or a link there to something else, is named in the plan and replaced only if you say yes. With `--yes` (`-Yes`) the installer stops instead, and leaves it alone.
+
 This is where it goes:
 
 | OS      | User install (default)                 | Launcher                                                                            | (or) System install             | Launcher

@@ -5099,14 +5099,22 @@ directory_in_selection (NemoView *view, GList *selection)
     return has_dir;
 }
 
+/* The job can end after its window closed and took the view with it, so it holds a weak pointer, never the view. */
 static void
 trash_or_delete_done_cb (G_GNUC_UNUSED GHashTable *debuting_uris,
 			 gboolean user_cancel,
-			 NemoView *view)
+			 gpointer callback_data)
 {
-	if (user_cancel) {
-		view->details->selection_was_removed = FALSE;
+	NemoView **weak_view = callback_data;
+	NemoView *view = *weak_view;
+
+	if (view != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+		if (user_cancel) {
+			view->details->selection_was_removed = FALSE;
+		}
 	}
+	g_free (weak_view);
 }
 
 static void
@@ -5117,6 +5125,7 @@ trash_or_delete_files (GtkWindow *parent_window,
 {
 	GList *locations;
 	const GList *node;
+	NemoView **weak_view;
 
 	locations = NULL;
 	for (node = files; node != NULL; node = node->next) {
@@ -5126,10 +5135,14 @@ trash_or_delete_files (GtkWindow *parent_window,
 
 	locations = g_list_reverse (locations);
 
+	weak_view = g_new0 (NemoView *, 1);
+	*weak_view = view;
+	g_object_add_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+
 	nemo_file_operations_trash_or_delete_by_user (locations,
 							  parent_window,
-							  (NemoDeleteCallback) trash_or_delete_done_cb,
-							  view);
+							  trash_or_delete_done_cb,
+							  weak_view);
 	g_list_free_full (locations, g_object_unref);
 }
 

@@ -493,6 +493,8 @@ test('dftxz Damaged bookmark metadata kept when it cannot be moved aside test',
   bookmarkMetadataTest, args: [ 'aside-fails' ])
 test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest,
   args: [ 'unreadable' ])
+test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
+  args: [ 'snapshot' ])
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',
@@ -1040,6 +1042,17 @@ link_delete_job = executable('test-nemo-link-delete-job',
 test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
+
+test('dg28a Restore after its window closed test',
+  executable('test-nemo-restore-closed-window',
+    [ 'test-nemo-restore-closed-window.c', 'test.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  timeout: 60
+)
 
 move_conflict = executable('test-nemo-move-conflict',
   [ 'test-nemo-move-conflict.c', 'test.c' ],
@@ -2005,6 +2018,21 @@ if not is_windows
     timeout: 120
   )
 
+  # Preloaded too; it closes Properties under its icon chooser.
+  icon_chooser_closed_probe = shared_module('test-nemo-icon-chooser-closed-probe',
+    [ 'test-nemo-icon-chooser-closed-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dg29n Icon chooser after Properties closed test',
+    executable('test-nemo-icon-chooser-closed',
+      [ 'test-nemo-icon-chooser-closed.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, gtk, test_scratch ],
+    ),
+    args: [ nemo, icon_chooser_closed_probe ],
+    timeout: 120
+  )
+
   # Preloaded too; it deletes, copies and pastes by key from inside.
   edit_keys_probe = shared_module('test-nemo-edit-keys-probe',
     [ 'test-nemo-edit-keys-probe.c' ],
@@ -2055,6 +2083,21 @@ if not is_windows
     outside_remove,
     args: [ nemo, outside_remove_probe, 'icon-view' ],
     timeout: 180
+  )
+
+  # Preloaded too; it closes the window while a trash job waits, and keeps the freed view's memory back.
+  trash_closed_view_probe = shared_module('test-nemo-trash-closed-view-probe',
+    [ 'test-nemo-trash-closed-view-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dg28b Trash job ending after its window closed test',
+    executable('test-nemo-trash-closed-view',
+      [ 'test-nemo-trash-closed-view.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, trash_closed_view_probe ],
+    timeout: 120
   )
 
   # Preloaded too; it reloads a big folder and times emptying the view.
@@ -2503,6 +2546,23 @@ test('dfyb0 Launcher edit in Properties test',
     [ 'test-nemo-ditem-edit.c', '../src/nemo-desktop-item-properties.c' ],
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
+image_page_deps = []
+if exempi_enabled
+  image_page_deps += exempi
+endif
+if libexif_enabled
+  image_page_deps += libexif
+endif
+test('dg29m Image tab closed while loading test',
+  executable('test-nemo-image-page-closed',
+    [ 'test-nemo-image-page-closed.c', '../src/nemo-image-properties-page.c' ],
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, nemo_extension, test_scratch ] + image_page_deps,
     c_args: nemo_definitions,
   ),
   args: []

@@ -34,7 +34,7 @@
 set -Eeuo pipefail
 
 REPO="yottacore/nemo-anywhere"
-INSTALLER_VERSION="1.4.1"
+INSTALLER_VERSION="1.4.2"
 APP_NAME="Nemo Anywhere"
 EXE_NAME="nemo-anywhere"
 
@@ -154,8 +154,7 @@ if [[ "${target}" == "system" && "$(id -u)" != "0" ]]; then
 	priv="sudo"
 fi
 
-## A user install that can't write where it's going would otherwise fail
-## halfway, on a bare command. Say so before asking. Renames need the parent.
+## A user install that can't write where it's going would otherwise fail halfway, on a bare command. Say so before asking. Renames need the parent.
 fCheckWritable(){
 	[[ -n "${priv}" ]] && return 0
 	local dir
@@ -232,6 +231,21 @@ fRmPrefix(){
 #••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 # Functions
 
+## What's at the symlink's path, when it isn't ours. Ours points into the prefix, as uninstall judges it. A folder stops before the plan, since ln -sfn would put the link inside it.
+fCheckSymlink(){
+	local dest
+	symlinkOther=""
+	if [[ -L "${symlink}" ]]; then
+		dest="$(readlink "${symlink}" || true)"
+		case "${dest}" in "${prefix}"/*|"${realPrefix}"/*) ;; *) symlinkOther="a link to ${dest}" ;; esac
+	elif [[ -d "${symlink}" ]]; then
+		fDie "${symlink} is a folder, where the link to ${EXE_NAME} goes - move it aside and run again"
+	elif [[ -e "${symlink}" ]]; then
+		symlinkOther="a file"
+	fi
+	return 0
+}
+
 fConfirm(){
 	((assume_yes)) && return 0
 	[[ -t 0 ]] || fDie "nothing to read a confirmation from - re-run with -y to accept the plan above"
@@ -304,8 +318,7 @@ fResolveTag(){ ## releases json
 	if [[ "${release}" == "stable" && -n "${stable}" ]]; then echo "${stable}"; else echo "${newest}"; fi
 }
 
-## Write the desktop launcher, preferring the one in the prefix and rewriting
-## Exec/Icon to absolute paths, since nothing else knows where the prefix is.
+## Write the desktop launcher, preferring the one in the prefix and rewriting Exec/Icon to absolute paths, since nothing else knows where the prefix is.
 fInstallLauncher(){
 	local shipped="${prefix}/share/applications/${EXE_NAME}.desktop"
 	local icon tmp candidate; icon=""
@@ -459,6 +472,7 @@ fi
 fCheckPrefix
 [[ -n "${realPrefix}" ]] || fDie "${prefix} is a link to $(readlink "${prefix}" || true), which isn't a folder that's there - mount it, or remove the link"
 fCheckWritable
+fCheckSymlink
 
 fEcho_Clean ""
 fEcho "Plan"
@@ -468,9 +482,14 @@ fEcho_Clean "Download ..: ${source_desc}"
 fEcho_Clean "Verify ....: ${verify}"
 fEcho_Clean "Prefix ....: ${prefix}$([[ "${realPrefix}" == "${prefix}" ]] || echo " -> ${realPrefix}")$([[ -n "$(ls -A "${realPrefix}" 2>/dev/null)" ]] && echo '   (replaces the install already there)')"
 fEcho_Clean "Launcher ..: ${launcher}"
-fEcho_Clean "Symlink ...: ${symlink} -> ${prefix}/bin/${EXE_NAME}"
+fEcho_Clean "Symlink ...: ${symlink} -> ${prefix}/bin/${EXE_NAME}$([[ -z "${symlinkOther}" ]] || echo "   (replaces ${symlinkOther}, which isn't from this install)")"
 [[ -n "${priv}" ]] && fEcho_Clean "Privileges : sudo (system target)" || true
 
+if [[ -n "${symlinkOther}" ]]; then
+	((! assume_yes)) || fDie "${symlink} is ${symlinkOther}, not from this install, so -y won't replace it - move it aside, or run without -y to be asked"
+	fEcho_Clean ""
+	fWarn "${symlink} is ${symlinkOther}, not from this install. Going ahead replaces it."
+fi
 fEcho_Clean ""
 fConfirm
 
@@ -587,3 +606,4 @@ fEcho_Clean ""
 ##		  replaces the folder it points at and keeps the link, and --uninstall
 ##		  empties that folder and leaves both.
 ##		- 2026-11-21 JC: --help no longer claims macOS before there's a build.
+##		- 2026-12-01 JC: A file or link of someone else's where the symlink goes is named in the plan, and -y stops rather than replace it. A folder there stops before the plan.

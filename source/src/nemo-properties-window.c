@@ -4689,6 +4689,9 @@ append_extension_pages (NemoPropertiesWindow *window)
 					   page);
 
 			g_object_unref (page_widget);
+			/* Only its text goes on the stack. The page holds the label without sinking it, so a floating one is dropped here, as a container would. */
+			g_object_ref_sink (label);
+			g_object_unref (label);
 			g_object_unref (label);
 
 			g_object_unref (page);
@@ -5350,7 +5353,14 @@ real_destroy (GtkWidget *object)
 		window->details->owner_change_timeout = 0;
 	}
 
-    window->details->icon_chooser = NULL;
+	/* The chooser outlives its window otherwise, and its answer would go to the freed one. Destroying it ends its gtk_dialog_run. */
+	if (window->details->icon_chooser != NULL) {
+		GtkWidget *chooser = window->details->icon_chooser;
+
+		g_object_remove_weak_pointer (G_OBJECT (chooser), (gpointer *) &window->details->icon_chooser);
+		window->details->icon_chooser = NULL;
+		gtk_widget_destroy (chooser);
+	}
 
 	GTK_WIDGET_CLASS (nemo_properties_window_parent_class)->destroy (object);
 }
@@ -5521,6 +5531,7 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	gboolean revert_is_sensitive;
 	char *return_string;
 	gint response;
+	NemoPropertiesWindow *window_alive;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
@@ -5593,7 +5604,21 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	g_object_add_weak_pointer (G_OBJECT (dialog),
 				   (gpointer *) &window->details->icon_chooser);
 
+	/* The window can close while the chooser runs, and real_destroy then destroys the chooser, so hold the dialog and watch the window. */
+	window_alive = window;
+	g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
+	g_object_ref (dialog);
+
 	response = gtk_dialog_run (GTK_DIALOG (dialog));
+
+	if (window_alive == NULL) {
+		g_free (image_uri);
+		g_free (icon_name);
+		gtk_widget_destroy (dialog);
+		g_object_unref (dialog);
+		return;
+	}
+	g_object_remove_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
 
 	switch (response) {
 		case NEMO_RESPONSE_REVERT:
@@ -5614,6 +5639,7 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	g_free (icon_name);
 
 	gtk_widget_destroy (GTK_WIDGET (dialog));
+	g_object_unref (dialog);
 }
 
 static void

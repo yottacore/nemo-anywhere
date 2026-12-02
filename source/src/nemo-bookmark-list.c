@@ -560,6 +560,7 @@ nemo_bookmark_list_move_item (NemoBookmarkList *bookmarks,
 						 bookmark_item->data,
 						 destination);
 	}
+	g_list_free_1 (bookmark_item);
 
 	nemo_bookmark_list_save_file (bookmarks);
 }
@@ -956,30 +957,28 @@ load_files_async (NemoBookmarkList    *self,
     g_object_unref (task);
 }
 
+/* What one save writes. It's built on the main thread, since the window can change the list and its bookmarks while the save thread runs (2026112815520065). */
+typedef struct {
+    gchar *bookmarks_text;
+    gsize  bookmarks_length;
+    gchar *metadata_text;
+    gsize  metadata_length;
+} SaveSnapshot;
+
 static void
-save_bookmark_metadata_file (NemoBookmarkList *list)
-{   /* Part of save_files thread */
-    GError *error = NULL;
-    GKeyFile *kfile;
+save_snapshot_free (SaveSnapshot *snapshot)
+{
+    g_free (snapshot->bookmarks_text);
+    g_free (snapshot->metadata_text);
+    g_free (snapshot);
+}
 
-    if (g_atomic_int_get (&metadata_save_blocked)) {
-        return;
-    }
-
-    kfile = g_key_file_new ();
-
-    gchar *filename = bookmark_metadata_path ();
-
-    GFile *file = g_file_new_for_path (filename);
-    GFile *parent = g_file_get_parent (file);
-
-    gchar *path = g_file_get_path (parent);
-    g_mkdir_with_parents (path, 0700);
-
-    g_free (path);
-    g_object_unref (parent);
-
+static gchar *
+build_bookmark_metadata_text (NemoBookmarkList *list, gsize *length)
+{
+    GKeyFile *kfile = g_key_file_new ();
     GList *ptr;
+    gchar *text;
 
     for (ptr = list->list; ptr != NULL; ptr = ptr->next) {
         NemoBookmark *bookmark = NEMO_BOOKMARK (ptr->data);
@@ -1000,9 +999,59 @@ save_bookmark_metadata_file (NemoBookmarkList *list)
         nemo_bookmark_metadata_free (data);
     }
 
-    if (g_key_file_save_to_file (kfile,
-                                 filename,
-                                 &error)) {
+    text = g_key_file_to_data (kfile, length, NULL);
+    g_key_file_free (kfile);
+
+    return text;
+}
+
+static SaveSnapshot *
+save_snapshot_new (NemoBookmarkList *bookmarks)
+{
+    SaveSnapshot *snapshot = g_new0 (SaveSnapshot, 1);
+    GString *bookmark_string = g_string_new (NULL);
+    GList *l;
+
+    for (l = bookmarks->list; l; l = l->next) {
+        NemoBookmark *bookmark = NEMO_BOOKMARK (l->data);
+        char *uri = nemo_bookmark_get_uri (bookmark);
+
+        g_string_append_printf (bookmark_string, "%s %s\n", uri, nemo_bookmark_get_name (bookmark));
+        g_free (uri);
+    }
+
+    snapshot->bookmarks_length = bookmark_string->len;
+    snapshot->bookmarks_text = g_string_free (bookmark_string, FALSE);
+    snapshot->metadata_text = build_bookmark_metadata_text (bookmarks, &snapshot->metadata_length);
+
+    return snapshot;
+}
+
+static void
+save_bookmark_metadata_file (const SaveSnapshot *snapshot)
+{   /* Part of save_files thread */
+    GError *error = NULL;
+
+    if (g_atomic_int_get (&metadata_save_blocked)) {
+        return;
+    }
+
+    gchar *filename = bookmark_metadata_path ();
+
+    GFile *file = g_file_new_for_path (filename);
+    GFile *parent = g_file_get_parent (file);
+
+    gchar *path = g_file_get_path (parent);
+    g_mkdir_with_parents (path, 0700);
+
+    g_free (path);
+    g_object_unref (parent);
+
+    /* What g_key_file_save_to_file does, from text made on the main thread. */
+    if (g_file_set_contents (filename,
+                             snapshot->metadata_text,
+                             (gssize) snapshot->metadata_length,
+                             &error)) {
         ensure_proper_file_permissions (file);
     } else {
         g_warning ("Couldn't save bookmark metadata file: %s\n", error->message);
@@ -1010,7 +1059,6 @@ save_bookmark_metadata_file (NemoBookmarkList *list)
     }
 
     g_free (filename);
-    g_key_file_free (kfile);
     g_object_unref (file);
 }
 
@@ -1043,23 +1091,16 @@ save_files_finish (NemoBookmarkList *bookmarks,
 
 static void
 save_files_thread (GTask        *task,
-                   gpointer      source_object,
-                   G_GNUC_UNUSED gpointer      task_data,
+                   G_GNUC_UNUSED gpointer      source_object,
+                   gpointer      task_data,
                    G_GNUC_UNUSED GCancellable *cancellable)
 {
-    NemoBookmarkList *bookmarks = NEMO_BOOKMARK_LIST (source_object);
+    /* Only the snapshot is read here, never the list or its bookmarks. */
+    const SaveSnapshot *snapshot = task_data;
 
     GFile *file;
-    GList *l;
-    GString *bookmark_string;
     GFile *parent;
     char *path;
-
-    /* temporarily disable bookmark file monitoring when writing file */
-    if (bookmarks->monitor != NULL) {
-        g_file_monitor_cancel (bookmarks->monitor);
-        bookmarks->monitor = NULL;
-    }
 
     /* Bookmark metadata is skipped too, since it's written from the same
        list. The monitor is re-armed when this finishes either way. */
@@ -1070,22 +1111,6 @@ save_files_thread (GTask        *task,
 
     file = nemo_bookmark_list_get_file ();
 
-    bookmark_string = g_string_new (NULL);
-
-    for (l = bookmarks->list; l; l = l->next) {
-        NemoBookmark *bookmark;
-
-        bookmark = NEMO_BOOKMARK (l->data);
-
-        const char *label;
-        char *uri;
-        label = nemo_bookmark_get_name (bookmark);
-        uri = nemo_bookmark_get_uri (bookmark);
-        g_string_append_printf (bookmark_string,
-                    "%s %s\n", uri, label);
-        g_free (uri);
-    }
-
     parent = g_file_get_parent (file);
     path = g_file_get_path (parent);
     g_mkdir_with_parents (path, 0700);
@@ -1093,27 +1118,30 @@ save_files_thread (GTask        *task,
     g_object_unref (parent);
 
     GError *error = NULL;
+    gboolean saved = g_file_replace_contents (file,
+                                              snapshot->bookmarks_text,
+                                              snapshot->bookmarks_length,
+                                              NULL,
+                                              FALSE,
+                                              0,
+                                              NULL,
+                                              NULL,
+                                              &error);
 
-    if (g_file_replace_contents (file,
-                                 bookmark_string->str,
-                                 bookmark_string->len,
-                                 NULL,
-                                 FALSE,
-                                 0,
-                                 NULL,
-                                 NULL,
-                                 &error)) {
+    if (saved) {
         ensure_proper_file_permissions (file);
+    }
+
+    g_object_unref (file);
+
+    /* Before the return, so the next queued op can't start while this one still writes. */
+    save_bookmark_metadata_file (snapshot);
+
+    if (saved) {
         g_task_return_boolean (task, TRUE);
     } else {
         g_task_return_error (task, error);
     }
-
-    g_string_free (bookmark_string, TRUE);
-
-    g_object_unref (file);
-
-    save_bookmark_metadata_file (bookmarks);
 }
 
 static void
@@ -1122,8 +1150,15 @@ save_files_async (NemoBookmarkList    *self,
 {
     GTask *task;
 
+    /* Off while our own write goes in, and back on in save_files_finish. Done here since the thread mustn't touch the list's fields. */
+    if (self->monitor != NULL) {
+        g_file_monitor_cancel (self->monitor);
+        g_clear_object (&self->monitor);
+    }
+
     g_object_ref (self);
     task = g_task_new (self, NULL, callback, self);
+    g_task_set_task_data (task, save_snapshot_new (self), (GDestroyNotify) save_snapshot_free);
     g_task_run_in_thread (task, save_files_thread);
 
     g_object_unref (task);

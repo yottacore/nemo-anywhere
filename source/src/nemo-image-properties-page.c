@@ -48,6 +48,8 @@
 
 struct NemoImagePropertiesPageDetails {
 	GCancellable *cancellable;
+	char *uri;
+	char *mime_type;
 	GtkWidget *grid;
 	GdkPixbufLoader *loader;
 	gboolean got_size;
@@ -95,36 +97,77 @@ G_DEFINE_TYPE_WITH_CODE (NemoImagePropertiesPageProvider, nemo_image_properties_
 						property_page_provider_iface_init));
 
 static void
+release_loaders (NemoImagePropertiesPage *page)
+{
+	if (page->details->loader != NULL) {
+		g_signal_handlers_disconnect_by_data (page->details->loader, page);
+		gdk_pixbuf_loader_close (page->details->loader, NULL);
+		g_clear_object (&page->details->loader);
+	}
+#ifdef HAVE_EXIF
+	if (page->details->exifldr != NULL) {
+		exif_loader_unref (page->details->exifldr);
+		page->details->exifldr = NULL;
+	}
+#endif /*HAVE_EXIF*/
+#ifdef HAVE_EXEMPI
+	if (page->details->xmp != NULL) {
+		xmp_free (page->details->xmp);
+		page->details->xmp = NULL;
+	}
+#endif
+}
+
+/* Closing Properties destroys the page while a file call may still be out. Each call holds a ref, since the read writes into details->buffer, so cancel here rather than in finalize, which waits for them. */
+static void
+nemo_image_properties_page_dispose (GObject *object)
+{
+	NemoImagePropertiesPage *page;
+
+	page = NEMO_IMAGE_PROPERTIES_PAGE (object);
+
+	if (page->details->cancellable != NULL) {
+		g_cancellable_cancel (page->details->cancellable);
+	}
+
+	G_OBJECT_CLASS (nemo_image_properties_page_parent_class)->dispose (object);
+}
+
+static void
 nemo_image_properties_page_finalize (GObject *object)
 {
 	NemoImagePropertiesPage *page;
 
 	page = NEMO_IMAGE_PROPERTIES_PAGE (object);
 
-	if (page->details->cancellable) {
-		g_cancellable_cancel (page->details->cancellable);
-		g_object_unref (page->details->cancellable);
-		page->details->cancellable = NULL;
-	}
+	g_clear_object (&page->details->cancellable);
+	release_loaders (page);
+	g_free (page->details->uri);
+	g_free (page->details->mime_type);
 
 	G_OBJECT_CLASS (nemo_image_properties_page_parent_class)->finalize (object);
+}
+
+/* Dispose cancels, so a canceled page is one whose widgets are gone. */
+static gboolean
+page_closed (NemoImagePropertiesPage *page)
+{
+	return g_cancellable_is_cancelled (page->details->cancellable);
 }
 
 static void
 file_close_callback (GObject      *object,
 		     GAsyncResult *res,
-		     gpointer      data)
+		     G_GNUC_UNUSED gpointer data)
 {
-	NemoImagePropertiesPage *page;
-	GInputStream *stream;
+	g_input_stream_close_finish (G_INPUT_STREAM (object), res, NULL);
+}
 
-	page = NEMO_IMAGE_PROPERTIES_PAGE (data);
-	stream = G_INPUT_STREAM (object);
-
-	g_input_stream_close_finish (stream, res, NULL);
-
-	g_object_unref (page->details->cancellable);
-	page->details->cancellable = NULL;
+/* Not on the page's cancellable, which a closed page has canceled, and a canceled close leaves the file open. */
+static void
+close_stream (GInputStream *stream)
+{
+	g_input_stream_close_async (stream, 0, NULL, file_close_callback, NULL);
 }
 
 static void
@@ -289,7 +332,8 @@ append_xmp_value_pair (NemoImagePropertiesPage *page,
 								xmp_string_cstr(value));
 				}
 				xmp_iterator_free(iter);
-				append_item (page, descr, g_string_free (str, FALSE));
+				append_item (page, descr, str->str);
+				g_string_free (str, TRUE);
 			}
 		}
 	}
@@ -441,22 +485,9 @@ load_finished (NemoImagePropertiesPage *page)
 		append_item (page, _("Failed to load image information"), NULL);
 	}
 
-	if (page->details->loader != NULL) {
-		g_object_unref (page->details->loader);
-		page->details->loader = NULL;
-	}
-#ifdef HAVE_EXIF
-	if (page->details->exifldr != NULL) {
-		exif_loader_unref (page->details->exifldr);
-		page->details->exifldr = NULL;
-	}
-#endif /*HAVE_EXIF*/
-#ifdef HAVE_EXEMPI
-	if (page->details->xmp != NULL) {
-		xmp_free (page->details->xmp);
-		page->details->xmp = NULL;
-	}
-#endif
+	/* Closed above, and a second close is a critical. */
+	g_clear_object (&page->details->loader);
+	release_loaders (page);
 }
 
 static void
@@ -477,6 +508,14 @@ file_read_callback (GObject      *object,
 	error = NULL;
 	done_reading = FALSE;
 	count_read = g_input_stream_read_finish (stream, res, &error);
+
+	if (page_closed (page)) {
+		g_clear_error (&error);
+		release_loaders (page);
+		close_stream (stream);
+		g_object_unref (page);
+		return;
+	}
 
 	if (count_read > 0) {
 
@@ -507,7 +546,7 @@ file_read_callback (GObject      *object,
 						   0,
 						   page->details->cancellable,
 						   file_read_callback,
-						   page);
+						   g_object_ref (page));
 		}
 		else {
 			done_reading = TRUE;
@@ -519,20 +558,16 @@ file_read_callback (GObject      *object,
 	}
 
 	if (error != NULL) {
-		char *uri = g_file_get_uri (G_FILE (object));
-		g_warning ("Error reading %s: %s", uri, error->message);
-		g_free (uri);
+		g_warning ("Error reading %s: %s", page->details->uri, error->message);
 		g_clear_error (&error);
 	}
 
 	if (done_reading) {
 		load_finished (page);
-		g_input_stream_close_async (stream,
-					    0,
-					    page->details->cancellable,
-					    file_close_callback,
-					    page);
+		close_stream (stream);
 	}
+
+	g_object_unref (page);
 }
 
 static void
@@ -551,33 +586,37 @@ size_prepared_callback (G_GNUC_UNUSED GdkPixbufLoader *loader,
 	page->details->pixbuf_still_loading = FALSE;
 }
 
-typedef struct {
-	NemoImagePropertiesPage *page;
-	NemoFileInfo            *info;
-} FileOpenData;
-
 static void
 file_open_callback (GObject      *object,
 		    GAsyncResult *res,
 		    gpointer      user_data)
 {
-	FileOpenData *data = user_data;
-	NemoImagePropertiesPage *page = data->page;
+	NemoImagePropertiesPage *page = NEMO_IMAGE_PROPERTIES_PAGE (user_data);
 	GFile *file;
 	GFileInputStream *stream;
 	GError *error;
-	char *uri;
+	const char *uri;
 
 	file = G_FILE (object);
-	uri = g_file_get_uri (file);
+	uri = page->details->uri;
 
 	error = NULL;
 	stream = g_file_read_finish (file, res, &error);
-	if (stream) {
-		char *mime_type;
 
-		mime_type = nemo_file_info_get_mime_type (data->info);
-		page->details->loader = gdk_pixbuf_loader_new_with_mime_type (mime_type, &error);
+	/* The call can come back with a stream even after the cancel. */
+	if (page_closed (page)) {
+		g_clear_error (&error);
+		if (stream != NULL) {
+			close_stream (G_INPUT_STREAM (stream));
+			g_object_unref (stream);
+		}
+		release_loaders (page);
+		g_object_unref (page);
+		return;
+	}
+
+	if (stream) {
+		page->details->loader = gdk_pixbuf_loader_new_with_mime_type (page->details->mime_type, &error);
 		if (error != NULL) {
 			g_warning ("Error creating loader for %s: %s", uri, error->message);
 			g_clear_error (&error);
@@ -588,7 +627,6 @@ file_open_callback (GObject      *object,
 #ifdef HAVE_EXIF
 		page->details->exifldr = exif_loader_new ();
 #endif /*HAVE_EXIF*/
-		g_free (mime_type);
 
 		g_signal_connect (page->details->loader,
 				  "size_prepared",
@@ -601,7 +639,7 @@ file_open_callback (GObject      *object,
 					   0,
 					   page->details->cancellable,
 					   file_read_callback,
-					   page);
+					   g_object_ref (page));
 
 		g_object_unref (stream);
 	} else {
@@ -610,8 +648,7 @@ file_open_callback (GObject      *object,
 		load_finished (page);
 	}
 
-	g_free (uri);
-	g_free (data);
+	g_object_unref (page);
 }
 
 static void
@@ -620,7 +657,6 @@ load_location (NemoImagePropertiesPage *page,
 {
 	GFile *file;
 	char *uri;
-	FileOpenData *data;
 
 	g_assert (NEMO_IS_IMAGE_PROPERTIES_PAGE (page));
 	g_assert (info != NULL);
@@ -629,6 +665,9 @@ load_location (NemoImagePropertiesPage *page,
 
 	uri = nemo_file_info_get_uri (info);
 	file = g_file_new_for_uri (uri);
+	/* Kept here, since nothing holds the file info until the open comes back. */
+	page->details->uri = g_strdup (uri);
+	page->details->mime_type = nemo_file_info_get_mime_type (info);
 
 #ifdef HAVE_EXEMPI
 	{
@@ -650,15 +689,11 @@ load_location (NemoImagePropertiesPage *page,
 	}
 #endif /*HAVE_EXEMPI*/
 
-	data = g_new0 (FileOpenData, 1);
-	data->page = page;
-	data->info = info;
-
 	g_file_read_async (file,
 			   0,
 			   page->details->cancellable,
 			   file_open_callback,
-			   data);
+			   g_object_ref (page));
 
 	g_object_unref (file);
 	g_free (uri);
@@ -671,6 +706,7 @@ nemo_image_properties_page_class_init (NemoImagePropertiesPageClass *class)
 
 	object_class = G_OBJECT_CLASS (class);
 
+	object_class->dispose = nemo_image_properties_page_dispose;
 	object_class->finalize = nemo_image_properties_page_finalize;
 
 	g_type_class_add_private (object_class, sizeof(NemoImagePropertiesPageDetails));
