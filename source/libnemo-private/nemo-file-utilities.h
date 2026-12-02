@@ -334,4 +334,10 @@ gboolean nemo_name_is_on_pathext (const char *name, const char *pathext);
    path the flags of the sealed system volume at /.
    May block, so call it from a job thread. */
 gboolean nemo_filesystem_is_read_only (GFile *file, GFileInfo *fs_info);
+
+/* A lock our own windows take around one read, merge and write of a file each of them saves whole, so 2 saves never both start from the same copy. @path is the lock file, made when missing and never removed. Waits up to about 2 seconds, then gives up and returns NULL, since a save that goes ahead unlocked is better than a window that hangs. Other programs don't take it.
+   Safe from any thread. */
+typedef struct _NemoFileLock NemoFileLock;
+NemoFileLock *nemo_file_lock_take (const char *path);
+void nemo_file_lock_drop (NemoFileLock *lock);
 #endif /* NEMO_FILE_UTILITIES_H */

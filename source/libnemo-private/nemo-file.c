@@ -638,6 +638,18 @@ nemo_file_set_metadata_internal (NemoFile *file,
 	}
 }
 
+/* Another window saved a change to the metadata store. A file already shown takes it the way a write here does. */
+void
+nemo_file_take_stored_metadata (const char *uri, const char *key, const char *value, char **values)
+{
+	NemoFile *file = nemo_file_get_existing_by_uri (uri);
+
+	if (file != NULL) {
+		nemo_file_set_metadata_internal (file, key, value, values);
+		nemo_file_unref (file);
+	}
+}
+
 /* Every picture a file has is counted, so the memory for them has a limit. */
 static void
 set_held_thumbnail (NemoFile *file, GdkPixbuf *pixbuf)

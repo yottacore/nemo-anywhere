@@ -479,6 +479,12 @@ metadataStoreTest = executable('test-nemo-metadata-store',
 test('da8qa Metadata store test', metadataStoreTest, args: [])
 test('dftxa Damaged metadata kept when it cannot be moved aside test', metadataStoreTest,
   args: [ 'aside-fails' ])
+test('dg3ka Metadata store keeps saves from other windows test', metadataStoreTest,
+  args: [ 'windows' ])
+test('dg3kb Metadata store saves at once from 2 windows lose nothing test', metadataStoreTest,
+  args: [ 'burst' ])
+test('dg3kc Metadata file that cannot be read stays and is not saved over test', metadataStoreTest,
+  args: [ 'unreadable' ])
 
 # The bookmark list is in src/, not a library, so it's compiled straight in.
 bookmarkMetadataTest = executable('test-nemo-bookmark-metadata',
@@ -495,6 +501,10 @@ test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest
   args: [ 'unreadable' ])
 test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
   args: [ 'snapshot' ])
+test('dg3kd Bookmarks saved from 2 windows keep both test', bookmarkMetadataTest,
+  args: [ 'windows' ])
+test('dg3ke Bookmark added while a load reads is kept test', bookmarkMetadataTest,
+  args: [ 'inflight' ])
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',

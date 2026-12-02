@@ -65,6 +65,11 @@
 #include <sys/sysctl.h>
 #endif
 
+#ifndef G_OS_WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#endif
+
 #define NEMO_USER_DIRECTORY_NAME NEMO_APP_SLUG
 
 #define DESKTOP_DIRECTORY_NAME "Desktop"
@@ -4034,4 +4039,93 @@ nemo_filesystem_is_read_only (GFile *file, GFileInfo *fs_info)
 #endif
 	return fs_info != NULL &&
 	       g_file_info_get_attribute_boolean (fs_info, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY);
+}
+
+struct _NemoFileLock {
+#ifdef G_OS_WIN32
+	HANDLE handle;
+#else
+	int fd;
+#endif
+};
+
+#define FILE_LOCK_TRIES 200
+#define FILE_LOCK_WAIT_US 10000
+
+/* Returns: (transfer full): let go with nemo_file_lock_drop; NULL when it couldn't be had */
+NemoFileLock *
+nemo_file_lock_take (const char *path)
+{
+	NemoFileLock *lock;
+	int i;
+#ifdef G_OS_WIN32
+	wchar_t *wpath;
+	HANDLE handle;
+	OVERLAPPED overlapped;
+
+	g_return_val_if_fail (path != NULL, NULL);
+
+	wpath = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	if (wpath == NULL) {
+		return NULL;
+	}
+	handle = CreateFileW (wpath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	g_free (wpath);
+	if (handle == INVALID_HANDLE_VALUE) {
+		return NULL;
+	}
+	for (i = 0; i < FILE_LOCK_TRIES; i++) {
+		memset (&overlapped, 0, sizeof (overlapped));
+		if (LockFileEx (handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped)) {
+			lock = g_new0 (NemoFileLock, 1);
+			lock->handle = handle;
+			return lock;
+		}
+		g_usleep (FILE_LOCK_WAIT_US);
+	}
+	CloseHandle (handle);
+#else
+	int fd;
+
+	g_return_val_if_fail (path != NULL, NULL);
+
+	fd = g_open (path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		return NULL;
+	}
+	for (i = 0; i < FILE_LOCK_TRIES; i++) {
+		if (flock (fd, LOCK_EX | LOCK_NB) == 0) {
+			lock = g_new0 (NemoFileLock, 1);
+			lock->fd = fd;
+			return lock;
+		}
+		if (errno != EWOULDBLOCK && errno != EINTR) {
+			break;
+		}
+		g_usleep (FILE_LOCK_WAIT_US);
+	}
+	close (fd);
+#endif
+	return NULL;
+}
+
+void
+nemo_file_lock_drop (NemoFileLock *lock)
+{
+	if (lock == NULL) {
+		return;
+	}
+#ifdef G_OS_WIN32
+	{
+		OVERLAPPED overlapped;
+
+		memset (&overlapped, 0, sizeof (overlapped));
+		UnlockFileEx (lock->handle, 0, 1, 0, &overlapped);
+		CloseHandle (lock->handle);
+	}
+#else
+	/* Closing lets go of it. */
+	close (lock->fd);
+#endif
+	g_free (lock);
 }

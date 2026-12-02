@@ -55,6 +55,14 @@ struct NemoBookmarkList {
     GVolumeMonitor *volume_monitor;
 
     guint idle_notify_id;
+
+    /* The bookmarks and bookmark-metadata files as this process last read or wrote them, NULL when missing, and the list they gave as a save writes it. Another window's change is what the files changed since then (2026112815520050). */
+    gboolean known_set;
+    char *known_bookmarks_file;
+    char *known_metadata_file;
+    char *known_bookmarks;
+    char *known_metadata;
+    gboolean reload_for_mounts;
 };
 
 struct NemoBookmarkListClass {

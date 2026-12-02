@@ -67,4 +67,10 @@ void nemo_metadata_store_rename        (const char *old_uri,
 /* write any pending changes out now (call on shutdown) */
 void nemo_metadata_store_flush         (void);
 
+/* Called for each value another window saved, with value and values NULL when it was taken out. */
+typedef void (*NemoMetadataStoreChangedFunc) (const char *uri, const char *key, const char *value, char **values);
+
+/* Takes in other windows' saves as they happen, and tells @func of each value they changed. Every save takes them in first too, whether or not this was called. Call on the main thread. */
+void nemo_metadata_store_watch         (NemoMetadataStoreChangedFunc func);
+
 #endif /* NEMO_METADATA_STORE_H */

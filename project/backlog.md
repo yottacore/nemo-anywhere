@@ -369,7 +369,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -383,7 +383,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: 5d96d9b4 20260722 (metadata store). Made worse by the one-process-per-window default. Not seen by an earlier round. Confirmed.
 	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
 	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
-	- Test case: none yet.
+	- Actual fix: the store keeps the file as it last read or wrote it. Each save takes the file lock `metadata.json.lock`, reads the file, takes in each value another window changed or took out since then, and writes the result. Each window also watches the file and takes in other windows' saves as they happen, and a file already shown gets the new value. A read that fails is tried again, then blocks saves until a read works, rather than setting the file aside. Only a file that reads and doesn't parse is set aside.
+	- Decisions:
+		- A value another window saved beats one here that isn't saved yet, since it's the newer one. The same rule as the shared shortcuts file.
+		- A lock file rather than a database. SQLite would change the file format, and the move to SHCL is planned for these files. The lock waits about 2 seconds, then the save goes ahead without it, so a stuck window can't hang the others.
+		- Not reusing the settings route over the bus: the file watch reaches every copy, Windows included, with no new calls.
+	- Test case: dg3ka `test-nemo-metadata-store windows`, dg3kb `burst` and dg3kc `unreadable`. All 3 failed before the fix and pass after. dg3kb also fails with the lock taken out, losing 2 to 16 of 40 saves.
+	- Swept: every whole-file write in source/. `accels` already merges, and settings have their own watch. `bookmarks` and `bookmark-metadata` are item 50, 2026112815520050. The rest write markers, generated files, or files only one action writes.
+	- Needs external testing: dg3ka, dg3kb and dg3kc natively on Windows (b29w), for the file lock, the file watch and the read retry there.
+	- Branch: rc1d-2026112815520008
+	- Commit: f8599223, and e5cfde61, where dg3ka also checks a file already shown takes the change.
 
 - Code review 20261128.
 	- ID: 2026112815520000
@@ -783,7 +792,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 50. A bookmark added in one window can vanish when another window saves its bookmarks at about the same time.
 	- ID: 2026112815520050
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -795,7 +804,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the file watch is off during a save and comes back on without checking what is on disk. A change made while a load is in flight is lost the same way.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Actual fix: the list keeps the 2 files as it last read or wrote them. A save takes the lock `bookmarks.lock` and checks the files are still that. If not, it doesn't write: the window puts its changes since then on top of the files as they are now and saves again. A load does the same when the list has a change that isn't saved yet, rather than replacing it. The watch stays on during a save, and a load of a file that hasn't changed leaves the list alone, unless a mount asked for it.
+	- Decisions:
+		- The same approach as the metadata store, 2026112815520008: keep the last read or written copy, and take another window's changes on top. Bookmarks are an ordered list, so a save compares whole files and merges lines, where the metadata store merges per value.
+		- An added line goes after the line before it here. A line taken out here is taken out of theirs. A move here while the other window changed the list too is dropped, since a 3-way merge of order guesses.
+		- Emblems merge per bookmark name, the change here winning over the file's, since a save that conflicts is this window's newer change.
+	- Test case: dg3kd `test-nemo-bookmark-metadata windows` and dg3ke `inflight`. Both failed before the fix and pass after. dftxy, dftxz, dfty7 and dg2aq still pass.
+	- Swept: the other whole-file writes in source/ are listed on 2026112815520008. The lock itself is pinned by dg3kb there.
+	- Needs external testing: dg3kd and dg3ke natively on Windows (b29w), for the lock and the file watch there.
+	- Branch: rc1d-2026112815520008
+	- Commit: 38516ea5
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052

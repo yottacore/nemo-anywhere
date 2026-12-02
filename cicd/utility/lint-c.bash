@@ -1533,7 +1533,7 @@ fCheckUserText(){
 	allowed+='nemo-user-text.c:nemo_user_text_split_command '					# same
 	allowed+='nemo-appearance.c:icon_theme_index '								# a theme's index.theme, which follows the spec
 	allowed+='nemo-appearance.c:scan_add '										# same
-	allowed+='nemo-bookmark-list.c:load_bookmark_metadata_file '				# written by the app itself
+	allowed+='nemo-bookmark-list.c:parse_bookmark_metadata '					# written by the app itself
 	local bad
 
 	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel \( -name '*.c' -o -name '*.h' \) -exec awk -v allowed="${allowed}" '
