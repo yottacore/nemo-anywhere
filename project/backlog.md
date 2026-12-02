@@ -460,7 +460,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
 	- ID: 2026112815520026
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -473,7 +474,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: nothing removes a file's entry when the program deletes or trashes it.
 	- Origin: 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
 	- Note: an editor that saves by rename must keep its file's metadata, so only the program's own deletes should drop it.
-	- Test case: none yet.
+	- Actual fix: the app's own delete drops the entry of the file and everything under it. Its own trash sets them aside in `metadata.json`, and a restore or an undo of the trash brings them back. Empty Trash of the whole trash drops what was set aside. Each removal goes through the merge with other windows' saves, so another window's next save doesn't bring an entry back.
+	- Decisions:
+		- A trashed file's entry is set aside rather than dropped, so a restore or an undo keeps it. It's kept in the file, not in memory, since the restore can come from another window's process or a later run. A `Check:` entry has the options.
+		- A permanent delete of one item out of the trash doesn't drop what was set aside, since the trash item doesn't say its old name here. The next Empty Trash does. Emptying one volume's trash on unmount drops nothing, for the same reason.
+		- A copy or move that replaces a file keeps the replaced file's entry, as an editor's save by rename does. Left alone.
+	- Test case: dg3ma `test-nemo-metadata-store deleted`, dg3mb `test-nemo-link-delete-job metadata-delete` and dg3mc `metadata-trash`. dg3mb and dg3mc run the real delete and trash jobs. All 3 failed before the fix and pass after. dg3mc skips on Windows, where the job's trash is the real Recycle Bin.
+	- Swept: every place the file jobs report a file removed. The delete job's file and folder steps and the trash job are covered. Also left alone: the replace steps of copy and move, the nested New folder's fresh and undone folders, which the app made empty, and removals the folder monitors see. The undo of a trash is a plain move outside the move hook, so it brings the entry back itself.
+	- Verified: 20261202, dg3ma, dg3mb and dg3mc pass, and fail with the fix taken out. The metadata, link delete, delete from trash and window sync tests pass, as do the format and lint gates. gcc's and clang's analyzers find nothing in the 5 changed .c files.
+	- Note: the in-app restore is a move out of `trash:///`, which the test image has no backend for. That route is pinned only at the store's move hook, in dg3ma.
+	- Branch: rc1d-2026112815520026
+	- Commit: 5338a4b6
+	- Acceptance signoff: Self-closed: the fix does what the item asked, and dg3ma to dg3mc pin it.
+	- Closed: 20261202-154636
 
 - Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
 	- ID: 2026112815520028

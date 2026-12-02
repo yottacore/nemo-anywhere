@@ -41,6 +41,7 @@
 #include <libnemo-private/nemo-posix-compat.h>
 
 #include "nemo-file-changes-queue.h"
+#include "nemo-metadata-store.h"
 #include "nemo-dir-enum.h"
 #include "nemo-lib-self-check-functions.h"
 
@@ -2275,6 +2276,8 @@ delete_dir (CommonJob *job, GFile *dir,
             gchar *uri = g_file_get_uri (dir);
             if (!eel_uri_is_favorite (uri)) {
                 nemo_favorites_remove (nemo_favorites_get_default (), uri);
+                /* Only the program's own deletes drop metadata, so a new folder of the same name starts clean (2026112815520026). */
+                nemo_metadata_store_remove (uri);
             }
             g_free (uri);
 
@@ -2314,6 +2317,7 @@ delete_file (CommonJob *job, GFile *file,
         // already removed it. This is the same with delete_dir and trash_file
         if (!eel_uri_is_favorite (uri)) {
             nemo_favorites_remove (nemo_favorites_get_default (), uri);
+            nemo_metadata_store_remove (uri);
         }
 
         g_free (uri);
@@ -2535,6 +2539,7 @@ trash_files (CommonJob *job, GList *files, guint *files_skipped)
             if (!eel_uri_is_favorite (uri)) {
                 NemoFavorites *favorites = nemo_favorites_get_default ();
                 nemo_favorites_remove (favorites, uri);
+                nemo_metadata_store_trash (uri);
 
                 // move-to-trash doesn't recurse, it just trashes the toplevel, and
                 // the recent backend (gvfs) takes care of the rest. If we trash a folder
@@ -8273,6 +8278,24 @@ delete_trash_file (CommonJob *job,
 }
 
 static gboolean
+trash_dirs_are_whole_trash (GList *trash_dirs)
+{
+	GList *l;
+
+	for (l = trash_dirs; l != NULL; l = l->next) {
+		char *uri = g_file_get_uri (l->data);
+		gboolean whole = g_strcmp0 (uri, "trash:///") == 0 || g_strcmp0 (uri, "trash:") == 0;
+
+		g_free (uri);
+		if (whole) {
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+static gboolean
 empty_trash_job_done (gpointer user_data)
 {
 	EmptyTrashJob *job;
@@ -8327,6 +8350,10 @@ empty_trash_job (GIOSchedulerJob *io_job,
 			delete_trash_file (common, l->data, &deletions_since_progress, FALSE, TRUE);
 		}
 		nemo_delete_testguard_end ();
+		/* What the trash set aside can't come back once the whole trash is gone. One volume's trash, on unmount, doesn't say which entries were its. */
+		if (!job_aborted (common) && trash_dirs_are_whole_trash (job->trash_dirs)) {
+			nemo_metadata_store_forget_trashed ();
+		}
 	}
 
 	g_io_scheduler_job_send_to_mainloop_async (io_job,

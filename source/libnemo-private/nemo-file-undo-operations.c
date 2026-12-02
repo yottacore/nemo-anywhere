@@ -37,6 +37,7 @@
 #include "nemo-file-operations.h"
 #include "nemo-file.h"
 #include "nemo-file-undo-manager.h"
+#include "nemo-metadata-store.h"
 
 /* Since we use g_get_current_time for setting "orig_trash_time" in the undo
  * info, there are situations where the difference between this value and the
@@ -1266,7 +1267,13 @@ trash_retrieve_files_ready (GObject *source,
 			item = l->data;
 			dest = g_hash_table_lookup (files_to_restore, item);
 
-			g_file_move (item, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, NULL);
+			/* A plain move, so the store's move hook doesn't see it; bring back what the trash set aside. */
+			if (g_file_move (item, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, NULL)) {
+				char *dest_uri = g_file_get_uri (dest);
+
+				nemo_metadata_store_untrash (dest_uri);
+				g_free (dest_uri);
+			}
 		}
 
 		g_list_free (gfiles_in_trash);

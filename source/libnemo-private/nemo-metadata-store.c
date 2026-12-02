@@ -35,6 +35,7 @@
 #define SAVE_DELAY_SECONDS 2
 #define READ_TRIES 3
 #define REREAD_DELAY_MS 100
+#define TRASHED_PREFIX "nemo-trashed:"
 
 /* uri -> (key -> MetaValue). Mutations can come from file-operation
  * worker threads (via the move hook), so everything under the mutex. */
@@ -813,9 +814,32 @@ nemo_metadata_store_apply_to_info (const char *uri,
 	g_mutex_unlock (&store_mutex);
 }
 
-void
-nemo_metadata_store_rename (const char *old_uri,
-			    const char *new_uri)
+/* caller holds the mutex. Takes out the uri and everything under it; TRUE when there was any. */
+static gboolean
+remove_tree_locked (const char *uri)
+{
+	GHashTableIter iter;
+	gpointer key;
+	char *prefix;
+	gboolean changed;
+
+	changed = g_hash_table_remove (store, uri);
+	prefix = g_strconcat (uri, "/", NULL);
+	g_hash_table_iter_init (&iter, store);
+	while (g_hash_table_iter_next (&iter, &key, NULL)) {
+		if (g_str_has_prefix ((const char *) key, prefix)) {
+			g_hash_table_iter_remove (&iter);
+			changed = TRUE;
+		}
+	}
+	g_free (prefix);
+
+	return changed;
+}
+
+/* caller holds the mutex. Rewrites the uri and everything under it to new_uri; TRUE when there was any. */
+static gboolean
+rename_locked (const char *old_uri, const char *new_uri)
 {
 	GHashTableIter iter;
 	gpointer key, value;
@@ -825,24 +849,6 @@ nemo_metadata_store_rename (const char *old_uri,
 	gsize prefix_len;
 	guint i;
 	gboolean changed = FALSE;
-
-	g_return_if_fail (old_uri != NULL && new_uri != NULL);
-
-	if (strcmp (old_uri, new_uri) == 0) {
-		return;
-	}
-
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-
-	/* This runs once per moved file. An empty store is the usual case and
-	 * leaves at once; past that the descendant scan below is one pass over
-	 * the store, which only ever has folders given settings of their own. */
-	if (g_hash_table_size (store) == 0) {
-		sync_count_locked ();
-		g_mutex_unlock (&store_mutex);
-		return;
-	}
 
 	/* the entry itself */
 	if (g_hash_table_steal_extended (store, old_uri, &orig_key, &orig_value)) {
@@ -881,14 +887,141 @@ nemo_metadata_store_rename (const char *old_uri,
 		changed = TRUE;
 	}
 
-	if (changed) {
-		schedule_save ();
-	}
-
 	if (moved_uris != NULL) {
 		g_ptr_array_unref (moved_uris);
 	}
 	g_free (old_prefix);
+
+	return changed;
+}
+
+/* Where a trashed entry waits. Kept in the file rather than in memory, since a restore can come from another window's process or a later run. No real uri starts with it. */
+static char *
+trashed_uri (const char *uri)
+{
+	return g_strconcat (TRASHED_PREFIX, uri, NULL);
+}
+
+/* caller holds the mutex */
+static gboolean
+untrash_locked (const char *uri)
+{
+	char *held = trashed_uri (uri);
+	gboolean changed;
+
+	/* A file already there with its own entry keeps it, and the held one goes. */
+	if (g_hash_table_contains (store, uri)) {
+		changed = remove_tree_locked (held);
+	} else {
+		changed = rename_locked (held, uri);
+	}
+	g_free (held);
+
+	return changed;
+}
+
+void
+nemo_metadata_store_rename (const char *old_uri,
+			    const char *new_uri)
+{
+	gboolean changed = FALSE;
+
+	g_return_if_fail (old_uri != NULL && new_uri != NULL);
+
+	if (strcmp (old_uri, new_uri) == 0) {
+		return;
+	}
+
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+
+	/* This runs once per moved file. An empty store is the usual case and
+	 * leaves at once; past that the descendant scan below is one pass over
+	 * the store, which only ever has folders given settings of their own. */
+	if (g_hash_table_size (store) > 0) {
+		changed = rename_locked (old_uri, new_uri);
+		/* A restore out of the trash is a move from it, and brings back what the trash set aside. */
+		if (g_str_has_prefix (old_uri, "trash:")) {
+			changed |= untrash_locked (new_uri);
+		}
+	}
+
+	if (changed) {
+		schedule_save ();
+	}
+	sync_count_locked ();
+	g_mutex_unlock (&store_mutex);
+}
+
+void
+nemo_metadata_store_remove (const char *uri)
+{
+	g_return_if_fail (uri != NULL);
+
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+	if (remove_tree_locked (uri)) {
+		schedule_save ();
+	}
+	sync_count_locked ();
+	g_mutex_unlock (&store_mutex);
+}
+
+void
+nemo_metadata_store_trash (const char *uri)
+{
+	char *held;
+	gboolean changed;
+
+	g_return_if_fail (uri != NULL);
+
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+	held = trashed_uri (uri);
+	/* An older trashed file of the same name gives way to this one, and none of its entries stay behind for a restore of this one to pick up. */
+	changed = remove_tree_locked (held);
+	changed = rename_locked (uri, held) || changed;
+	if (changed) {
+		schedule_save ();
+	}
+	g_free (held);
+	sync_count_locked ();
+	g_mutex_unlock (&store_mutex);
+}
+
+void
+nemo_metadata_store_untrash (const char *uri)
+{
+	g_return_if_fail (uri != NULL);
+
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+	if (untrash_locked (uri)) {
+		schedule_save ();
+	}
+	sync_count_locked ();
+	g_mutex_unlock (&store_mutex);
+}
+
+void
+nemo_metadata_store_forget_trashed (void)
+{
+	GHashTableIter iter;
+	gpointer key;
+	gboolean changed = FALSE;
+
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+	g_hash_table_iter_init (&iter, store);
+	while (g_hash_table_iter_next (&iter, &key, NULL)) {
+		if (g_str_has_prefix ((const char *) key, TRASHED_PREFIX)) {
+			g_hash_table_iter_remove (&iter);
+			changed = TRUE;
+		}
+	}
+	if (changed) {
+		schedule_save ();
+	}
 	sync_count_locked ();
 	g_mutex_unlock (&store_mutex);
 }

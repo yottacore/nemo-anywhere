@@ -220,7 +220,7 @@ A location is a URI throughout, and everything hangs off 2 model objects.
 
 - `NemoFile` is one file. Attributes arrive in stages, so a file starts with a name and fills in over time. It emits `changed` whenever anything about it changes, and every view redraws from that one signal, which is also why the caches added for redraw speed all invalidate there.
 
-- Anything the filesystem doesn't store is layered on top. Per-folder view state, custom icons, emblems, and favorite markers come from the app's own metadata store and are merged into the file's attributes as they load. On Linux a gvfs metadata daemon may supply the same keys, but ours wins.
+- Anything the filesystem doesn't store is layered on top. Per-folder view state, custom icons, emblems, and favorite markers come from the app's own metadata store and are merged into the file's attributes as they load. On Linux a gvfs metadata daemon may supply the same keys, but ours wins. A file's entry follows it when the app moves or renames it. When the app deletes it, the entry goes too. When the app trashes it, the entry is set aside until a restore or an undo brings it back, or Empty Trash drops it. A file removed by another program keeps its entry, since an editor that saves by rename removes the old file first.
 
 - Settings flow the other way. A read goes through one store to one file, a change emits a per-key signal, and the widgets bound to that key follow. An external edit to the file produces exactly the same signals as a change made in the UI.
 

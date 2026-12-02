@@ -2,7 +2,7 @@
  * move re-keying with directory descendants, and the on-disk
  * round trip. Runs against a throwaway config root. First, before anything
  * has loaded the store, a damaged file is found in its place.
- * "windows" and "burst" run copies of this program as other windows' processes, which share the file. */
+ * "windows", "burst" and "deleted" run copies of this program as other windows' processes, which share the file. */
 
 #include <config.h>
 
@@ -311,13 +311,85 @@ test_burst (void)
 	}
 }
 
+/* A file the program deletes or trashes takes its metadata with it, so a new file of the same name starts clean, and the file doesn't grow with every name. The trash keeps it aside for a restore. Another window that loaded the file before the delete doesn't bring it back with its next save (2026112815520026). */
+static void
+test_deleted (void)
+{
+	nemo_metadata_store_set_string ("file:///tmp/report.txt", NEMO_METADATA_KEY_ANNOTATION, "old note");
+	nemo_metadata_store_set_string ("file:///tmp/dir", "dir-key", "d");
+	nemo_metadata_store_set_string ("file:///tmp/dir/child", "child-key", "c");
+	nemo_metadata_store_set_string ("file:///tmp/dir2", "sib-key", "s");
+	nemo_metadata_store_flush ();
+
+	/* A permanent delete, of a file and of a folder with what's in it. A sibling with the same start stays. */
+	nemo_metadata_store_remove ("file:///tmp/report.txt");
+	nemo_metadata_store_remove ("file:///tmp/dir");
+	check (stored_is ("file:///tmp/report.txt", NEMO_METADATA_KEY_ANNOTATION, NULL));
+	check (stored_is ("file:///tmp/dir", "dir-key", NULL));
+	check (stored_is ("file:///tmp/dir/child", "child-key", NULL));
+	check (stored_is ("file:///tmp/dir2", "sib-key", "s"));
+	nemo_metadata_store_flush ();
+	check (!file_has ("old note") && !file_has ("file:///tmp/dir/child") && file_has ("file:///tmp/dir2"));
+
+	/* Another window that loaded the file before the delete saves a change of its own, and the deleted entry stays gone. */
+	nemo_metadata_store_set_string ("file:///tmp/gone", "note", "g");
+	nemo_metadata_store_flush ();
+	run_window ("file:///tmp/gone", "remove", "-");
+	nemo_metadata_store_set_string ("file:///tmp/other", "note", "o");
+	nemo_metadata_store_flush ();
+	check (stored_is ("file:///tmp/gone", "note", NULL));
+	check (!file_has ("file:///tmp/gone"));
+
+	/* The trash sets it aside: a new file of the same name starts clean, and a restore brings it back. */
+	nemo_metadata_store_set_string ("file:///tmp/t", "note", "first");
+	nemo_metadata_store_set_string ("file:///tmp/t/in", "note", "inside");
+	nemo_metadata_store_trash ("file:///tmp/t");
+	check (stored_is ("file:///tmp/t", "note", NULL));
+	check (stored_is ("file:///tmp/t/in", "note", NULL));
+	nemo_metadata_store_untrash ("file:///tmp/t");
+	check (stored_is ("file:///tmp/t", "note", "first"));
+	check (stored_is ("file:///tmp/t/in", "note", "inside"));
+
+	/* Trashed again, then a new one of that name trashed over it: the restore gets the newer one's, and none of the older one's. */
+	nemo_metadata_store_trash ("file:///tmp/t");
+	nemo_metadata_store_set_string ("file:///tmp/t", "note", "second");
+	nemo_metadata_store_trash ("file:///tmp/t");
+	nemo_metadata_store_rename ("trash:///t", "file:///tmp/t");
+	check (stored_is ("file:///tmp/t", "note", "second"));
+	check (stored_is ("file:///tmp/t/in", "note", NULL));
+
+	/* A restore from another window's process, of what this one trashed. */
+	nemo_metadata_store_trash ("file:///tmp/t");
+	nemo_metadata_store_flush ();
+	run_window ("file:///tmp/t", "untrash", "-");
+	nemo_metadata_store_set_string ("file:///tmp/other", "note", "o2");
+	nemo_metadata_store_flush ();
+	check (stored_is ("file:///tmp/t", "note", "second"));
+
+	/* Emptying the whole trash forgets what it set aside. */
+	nemo_metadata_store_trash ("file:///tmp/t");
+	nemo_metadata_store_flush ();
+	check (file_has ("\"second\""));
+	nemo_metadata_store_forget_trashed ();
+	nemo_metadata_store_flush ();
+	check (!file_has ("\"second\""));
+	nemo_metadata_store_untrash ("file:///tmp/t");
+	check (stored_is ("file:///tmp/t", "note", NULL));
+}
+
 static int
 child_main (int argc, char **argv)
 {
 	int n;
 
 	if (argc == 5 && strcmp (argv[1], "child-set") == 0) {
-		nemo_metadata_store_set_string (argv[2], argv[3], strcmp (argv[4], "-") == 0 ? NULL : argv[4]);
+		if (strcmp (argv[3], "remove") == 0) {
+			nemo_metadata_store_remove (argv[2]);
+		} else if (strcmp (argv[3], "untrash") == 0) {
+			nemo_metadata_store_untrash (argv[2]);
+		} else {
+			nemo_metadata_store_set_string (argv[2], argv[3], strcmp (argv[4], "-") == 0 ? NULL : argv[4]);
+		}
 		nemo_metadata_store_flush ();
 		return EXIT_SUCCESS;
 	}
@@ -354,9 +426,11 @@ main (int argc, char **argv)
 	g_assert (tmpdir != NULL);
 	self_path = g_canonicalize_filename (argv[0], NULL);
 
-	if (argc > 1 && (strcmp (argv[1], "windows") == 0 || strcmp (argv[1], "burst") == 0 || strcmp (argv[1], "unreadable") == 0)) {
+	if (argc > 1 && (strcmp (argv[1], "windows") == 0 || strcmp (argv[1], "burst") == 0 || strcmp (argv[1], "unreadable") == 0 || strcmp (argv[1], "deleted") == 0)) {
 		if (strcmp (argv[1], "windows") == 0) {
 			test_two_windows ();
+		} else if (strcmp (argv[1], "deleted") == 0) {
+			test_deleted ();
 		} else if (strcmp (argv[1], "burst") == 0) {
 			test_burst ();
 		} else {

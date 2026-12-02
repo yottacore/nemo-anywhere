@@ -485,6 +485,8 @@ test('dg3kb Metadata store saves at once from 2 windows lose nothing test', meta
   args: [ 'burst' ])
 test('dg3kc Metadata file that cannot be read stays and is not saved over test', metadataStoreTest,
   args: [ 'unreadable' ])
+test('dg3ma Metadata of a deleted or trashed file is dropped or set aside test', metadataStoreTest,
+  args: [ 'deleted' ])
 
 # The bookmark list is in src/, not a library, so it's compiled straight in.
 bookmarkMetadataTest = executable('test-nemo-bookmark-metadata',
@@ -1052,6 +1054,8 @@ link_delete_job = executable('test-nemo-link-delete-job',
 test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
+test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ])
+test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ])
 
 test('dg28a Restore after its window closed test',
   executable('test-nemo-restore-closed-window',
