@@ -33,44 +33,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
-- The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
-	- ID: 2026120117473781
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261201-174737
-	- Opened by: 2026112815520029
-	- Target version: rc.1
-	- Steps to reproduce: `bash cicd/win/build-cross.bash` on rc1c at `acbfa0c0`.
-	- Incorrect behavior: the test includes `nemo-bookmark-list.c`, whose `first_run_setup_win32` has a local `written` that shadows the test's new global `written`, so the build stops.
-	- Expected behavior: the cross build passes.
-	- Reproduced: yes, 20261202, the cross build.
-	- Origin: acbfa0c0 (bookmark save), this round. Confirmed.
-	- Test case: dcvpj, the Windows cross build at -Dwerror=true.
-	- Actual cause: the test's file-scope `written` comes before its include of nemo-bookmark-list.c, so it shadows the local of that name in first_run_setup_win32.
-	- Actual fix: the test's global is now `save_writes`.
-	- Commit: 1b6dd548
-	- Verified: 20261201, cicd/win/build-cross.bash builds all 298 targets, test-nemo-bookmark-metadata included, and dcvpj passes.
-	- Acceptance signoff: Self-closed: the cross build passes.
-	- Closed: 20261201-180154
-
-- A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
-	- ID: 2026120117075209
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261201-170752
-	- Opened by: work on 2026112815520121
-	- Related IDs: 2026112815520121, 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
-	- Expected behavior: the question closes with its window, or its answer is dropped.
-	- Reproduced: no. Read only.
-	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
-	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same shape in Properties' icon chooser. Plausible.
-	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
-	- Test case: none yet.
-
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -192,33 +154,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 7b27a3d3
 	- 20261125: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording settled here should cover both.
 
-- Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
-	- ID: 2026112815520038
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: on a PC not set to UTC, trash a file and press Undo.
-	- Incorrect behavior: nothing comes back, and the undo counts as done.
-	- Expected behavior: undo restores the file.
-	- Reproduced: no. Read only. The native test checks only the date's form.
-	- Possible cause: the deletion date is written with no time zone and read back as local time. If the shell's date is UTC, it misses the 2 s match.
-	- Origin: predates 0eee709. Not seen by an earlier round. Plausible.
-	- Test case: da8rb, Trash win32 test, with a new within 10 minutes check on the date.
-	- Actual fix: the deletion date is read as UTC.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Verified: 20261201, da8rb passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35, so the shell's date check holds there.
-	- Branch: fixup3
-	- Commit: fa574390
-	- Needs external testing: da8rb on b29w. If the shell's date is local time after all, the new check fails.
-	- Acceptance signoff: Self-closed: da8rb passes natively on b29w.
-	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
 - Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
 	- ID: 2026112815520041
 	- Type: Bug
@@ -270,60 +205,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: ec679f6f
 	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
-	- ID: 2026112815520134
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: with checksums written onto files, write one onto an NTFS file, change the file, and let a new checksum be written.
-	- Incorrect behavior: the file's modified time may move on the second write.
-	- Expected behavior: writing a checksum onto a file never changes its contents or its modified time.
-	- Reproduced: no. Read only. The tests check only a first write.
-	- Possible cause: the stream is opened to replace an existing one before the file's time is frozen.
-	- Origin: the Windows stream writer. Not seen by an earlier round. Plausible.
-	- Test case: dcy08, a second write check.
-	- Actual fix: the stream opens without truncating, and the old tail goes after the times are frozen.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Verified: 20261201, dcy08 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its second write check included.
-	- Branch: fixup3
-	- Commit: fa574390
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: dcy08 passes natively on b29w.
-	- Closed: 20261201-183029
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
-	- ID: 2026112815520088
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a program whose command is `cmd.exe /c start "" "%1"`, from the registry or saved as the default.
-	- Incorrect behavior: every `""` in the line is removed, so `start` takes the file's path as its window title and opens a console.
-	- Expected behavior: only the empty argument a dropped `%2` leaves behind is removed.
-	- Reproduced: yes for the command it builds, 20261128, Linux.
-	- Actual cause: a search and erase over the whole finished line.
-	- Origin: 82d19eca 20260829 (file associations). Not seen by an earlier round. Confirmed.
-	- Test case: dbxjs, 2 new cases.
-	- Actual fix: only the unused `%N` is dropped, and other `""` arguments stay.
-	- Verified: 20261130, the 2 cases fail on the old code and pass after, under wine.
-	- Verified: 20261201, dbxjs passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its 2 new cases included. The 3 old cases that fail under wine pass there, so that was wine.
-	- Branch: fixup3
-	- Commit: 20ffca9a
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: dbxjs passes natively on b29w.
-	- Closed: 20261201-183029
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
@@ -380,127 +261,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows, so the Windows check is still left. It needs a run by hand on b29w or vm925w.
 	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
-	- ID: 2026112815520016
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026101405543076
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: run a script on `100%done.txt` and `My%20Report.pdf`. Or choose Run on `run%fme.sh` with `runme.sh` beside it.
-	- Incorrect behavior: the script gets `100one.txt` and `My0Report.pdf`. Run starts `runme.sh`.
-	- Expected behavior: programs get the names as they are. The bulk renamer already doubles `%` for the same call.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the command line goes through desktop-entry field code expansion before it is split.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Sweep: Run and Run in Terminal, Scripts, the tree, a drop onto an archive, actions run in a terminal, and Open in terminal.
-	- Test case: dg1z8, Command launch test: a script given names with `%`, spaces, quotes and backslashes, as parameters and inside a command line; Run on `run%fme.sh` beside `runme.sh`; Run in Terminal on a script under `My Scripts`. ddy4e still checks the bulk renamer's `%`, and ddwp3's terminal now takes each word as its own argument.
-	- Needs external testing: ddmbc natively on b29w, since the Windows start shares the rewritten function.
-	- Actual fix: the shared command start splits the line itself and starts the program with each word as an argument of its own, on every system, as Windows already did. Nothing reads a `%` there now, so the bulk renamer's own doubling is gone. A start that fails shows "The program couldn't be started." on Linux too.
-	- Decisions: the program is spawned directly, not through GLib's launch with `%` doubled. The launch context added nothing here, since no startup notice was asked for and the user's environment comes from the same place. On macOS GLib's launch from a command line isn't built on desktop files, so it may never have started anything there (read only). A failed start gets the same message as on Windows, where Linux was silent before.
-	- Swept: Scripts, Run and Run in Terminal, the tree, a drop onto an archive, the bulk renamer, and actions run in a terminal all go through the shared start. Open in terminal already spawns a list of arguments, with no field codes. `g_app_info_create_from_commandline` is left only in Open With's custom command, where field codes are meant, and in the Windows association code.
-	- Branch: rc1b-2026112815520016
-	- Commit: 01630968
-	- Verified: dg1z8 fails on the unfixed code, with `100one.txt`, Run starting `runme.sh`, and `My\ Scripts` in the terminal, and passes after. dbcw5, ddwp3, dd5ey, ddy4e and ddhtb pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
-	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z8.
-	- Verified: 20261201, ddmbc passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
-	- Acceptance signoff: Self-closed: ddmbc passes natively on b29w, and dg1z8 passes on Linux, FreeBSD and macOS.
-	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddmbc wasn't reached.
-
-- Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
-	- ID: 2026112815520022
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026101405542891
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: icon view. Select 3 files, then right-click one of them without moving. Then the same in single-click mode.
-	- Incorrect behavior: the menu acts on 1 file. Ctrl+right-click takes the clicked icon out. In single-click mode the file opens before the menu shows.
-	- Expected behavior: the behavior models doc, "Mouse": on a selected object, the menu is for the selection.
-	- Reproduced: yes, 20261201, under wine, by dg224 on the unfixed code. A right-click on one of 3 selected icons left 1 selected for the menu, Ctrl+right-click left 2, and in single-click mode the file opened. The Nemo Anywhere and v1 models both did it. Classic and Shift didn't.
-	- Possible cause: since the Windows right press starts a possible drag, a release with no drag goes through the left-click path. Only one branch of it checks the button.
-	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Confirmed.
-	- Actual cause: as in Possible cause. On Windows the right press on an icon arms a drag, and its release with no drag calls the left click's release step. That step picks the icon alone, toggles it with Ctrl, and opens it in single-click mode. Only its Shift branch checked the button.
-	- Actual fix: the release step returns at once for the right button, so the press's pick stands and the menu is for the selection. The Shift branch's own button check went into it.
-	- Swept: the icon and compact views share the icon container. The list view's release already returns before its click step for the right button, and its Classic press never arms a right drag. The icon container's Classic press doesn't either. Places and the tree are single-select and have no such step.
-	- Test case: dg224, Icon right-click keeps the selection test. In each selection model it right-clicks one of 3 selected icons, plain, with Ctrl and with Shift, and in single-click mode, and checks the menu comes once with 3 selected and nothing opens. A right-click on an icon not selected picks it alone first. A left click in single-click mode opens, so the test can see an open.
-	- Verified: under wine, dg224 fails on the unfixed code with 8 failures, and passes after. It passes on Linux, where the right button doesn't drag. The gcc and clang analyzers are clean on both files. `--backlog-run-quick format lint` passes.
-	- Verified: 20261201, dg224 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43.
-	- Branch: rc1b-2026112815520022
-	- Commit: 30a21b3c
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: dg224 passes natively on b29w, and under wine and on Linux.
-	- Closed: 20261201-183021
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
-	- ID: 2026112815520047
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: add `proj/build` to the search's skip folders, put `needle.txt` in `proj/build-tools`, and search `proj` for it.
-	- Incorrect behavior: no hit. The default `/dev` entry also skips `/devel` and `/devices`.
-	- Expected behavior: the setting, "Paths or folder names a search never enters". It names folders.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: a plain string prefix test, with no check for a separator after it.
-	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
-	- Sweep: on Windows the walk also compares case and slash direction exactly, so `c:/work/BUILD` never matches.
-	- Test case: dg1zf `test-nemo-search-skip`. On the old code it failed 2 checks, a sibling folder skipped and an entry with a trailing slash ignored, and passes after.
-	- Decisions: an entry covers that folder and what's under it, and a trailing slash makes no difference. On Windows, ASCII case and slash direction are ignored, for paths and names both. The index now also ignores an entry over the folder searched, as the walk always did. The link resolve ahead of the test wasn't touched, so it can be settled with item 43.
-	- Actual fix: one shared test, `nemo_search_skip_path_covers`, compares whole parts of the path. The walk, its check for an entry over the search root, and the Windows index all use it. Names go through `nemo_search_skip_name_equal`.
-	- Swept: every prefix test on a skip entry in `source/`: the walk's file and folder checks, the root check when a search starts, and the index's row filter and its setup. Nothing else reads the setting. An entry with a trailing slash never matched before either, and is fixed with it.
-	- Verified: dg1zf fails on the old code and passes with the fix, on Linux. The Windows cross build compiles it.
-	- Verified: 20261201, dg1zf passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, with its Windows case and slash checks.
-	- Branch: rc1b-2026112815520017
-	- Commit: 3c9b36f7
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: dg1zf passes on Linux and natively on b29w.
-	- Closed: 20261201-183029
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
-	- ID: 2026112815520051
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: an action with `Exec=dump.sh %U` on "John's report.txt", and one with `%N` on "plain one.txt".
-	- Incorrect behavior: the first never runs, and only a debug line is written. On 2 such files it gets one merged argument. `%N` gives 2 arguments.
-	- Expected behavior: the sample action, "%U - insert URI list of selection", with an unquoted `%U` in its own Exec line.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: only paths are escaped. URIs keep their apostrophes, and names go in raw.
-	- Origin: inherited from upstream 6.6.4. The Windows paths sweep covered paths only. Not seen by an earlier round. Confirmed.
-	- Test case: dg1z9, Action arguments test: every token under each Quote, and inside the action's own double and single quotes, with names that have spaces, quotes, backslashes, `%`, `#`, `$` and backticks, in a folder with an apostrophe; the label; and 2 actions run in a terminal. ddkem's names case covers Windows: `%N` with and without Quote, `%p`, and `"%f"`.
-	- Needs external testing: ddkem natively on b29w.
-	- Actual fix: names and URIs are escaped the way paths are, on the command line only. `%f`, `%N` and `%e` get the Quote too. A value inside quotes the action wrote itself is escaped for those quotes, so `"%U"`, as the bundled set-as-background action has it, and a bare `%U` both work. A label or tooltip shows names as they are. `%e` no longer leaks its name.
-	- Decisions: the escape follows the quotes already open in the Exec text at the token. Escaping names the way paths were would have broken a hand-written `"%U"` or `"%N"`, which worked before with an apostrophe or a space. A path in a label keeps its old escape, since only the command line changed. The desktop folder in `%P` was the one path left raw, and is escaped now.
-	- Against: 2026100702343600, "With no `Quote`, each path gets quotes of its own." That still holds outside quotes. Inside quotes the action wrote itself, only a quote is doubled, since quotes of its own there broke the line.
-	- Swept: `%F`, `%U`, `%f`, `%N`, `%e`, `%P`, `%R`, `%p` and `%D`, in the command and in an exec condition, on Linux and Windows. `%D` and the paths already went through the same escape.
-	- Verified: dg1z9 fails on the unfixed code and passes after. Under wine, ddkem's names case fails before on `%N`, `%N` with Quote=double, and `%p`, and passes after. Its 2 checks for who started a program fail under wine either way, as before.
-	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z9.
-	- Verified: 20261201, ddkem passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
-	- Branch: rc1b-2026112815520016
-	- Commit: ac04a1df
-	- Acceptance signoff: Self-closed: ddkem passes natively on b29w.
-	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddkem wasn't reached.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -606,35 +366,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
-- On b29w, de54r's new Ctrl+C case fails, so the native Windows gate stops at its lint step.
-	- ID: 2026120113540613
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: High
-	- Opened: 20261201-135406
-	- Opened by:
-	- Target version: rc.1
-	- Steps to reproduce: bash cicd/win/lane.bash b29w on dev at d786825d or later.
-	- Incorrect behavior: '[Ctrl+C, log tee on]: exit 141, not 130', no FAIL line for Tests in the log, and the run folder left behind. Then FAIL de54r, FAIL Lints, and the gate's tests never run. Failed twice in a row on 20261201.
-	- Expected behavior: de54r passes on b29w, as it does on Linux, or the case skips where Ctrl+C to the group can't be delivered the same way.
-	- Origin: dca4e37a (ctrl+c log fix), after the last passing full run 0a549c70. Not the case's first run on Windows until 20261201.
-	- Reproduced: 20261201, b29w, de54r run alone under MSYS2 MINGW64 from ssh, at cdc0aa8c. Same 3 failures.
-	- Actual cause: under MSYS2 the log's tee was killed by the Ctrl+C to the group, despite the ignore it inherits from the `trap ''` before its `exec`. The run's last writes then hit a closed pipe, so it died of SIGPIPE before closing the step or removing its run folder. With tee run in a subshell without `exec`, tee exited 130. A bare `trap ''; exec tee` outside cicd.bash did survive the same signal, so why the ignore is lost here wasn't pinned down.
-	- Actual fix: tee runs with `-i`, so it ignores Ctrl+C itself. The trap stays for TERM.
-	- Decisions:
-		- `tee -i` rather than starting tee in its own session with `setsid`. Both passed on b29w, but `-i` is POSIX and needs no `setsid`.
-		- No change for TERM. Under MSYS2 a TERM to the group may kill tee the same way. Only de54r runs cicd.bash under MSYS2, since the Windows gate is `cicd-win.ps1`, and the case sends only Ctrl+C.
-	- Branch: rc1c-2026120113540613
-	- Commit: 7f00cb35
-	- Test case: de54r.
-	- Verified: 20261201, de54r passes on b29w in `cicd/win/lane.bash b29w`'s lint step at 7f00cb35. It failed there before the fix. The same case with tee not ignoring Ctrl+C itself failed on b29w, and passed with `-i` or under `setsid`.
-	- Verified: 20261201, de54r passes on Linux.
-	- Verified: 20261201, that whole lane run passed on b29w: Lints, the debug build, 218 tests with 0 failures and 23 skips, and the smoke checks. Its Desktop tests step was a SKIP, since wintest's session was locked.
-	- Swept: cicd.bash's log tee is the only tee behind a process substitution in `cicd/`.
-	- Acceptance signoff: Self-closed: de54r fails before and passes after on b29w.
-	- Closed: 20261201-155208
-
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
@@ -690,33 +421,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
-- Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
-	- ID: 2026120111000655
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: Avg
-	- Opened: 20261201-110006
-	- Opened by: work on 2026112815520015
-	- Related IDs: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: trash a big folder from a window, and close the window before the job ends.
-	- Expected behavior: the job ends with nothing touching a view that's gone.
-	- Reproduced: yes, 20261201, Linux. A trash canceled after its window closed and its view was freed crashed the program as the job ended.
-	- Origin: inherited from upstream. Not seen by an earlier round. The code review's lifetime items don't name it. Confirmed.
-	- Test case: dg28b, Trash job ending after its window closed test: a trash waits at the delete test guard, the window closes and its view is freed, then the trash is canceled. Nothing may write to the freed view, and the file stays.
-	- Actual cause: the trash job was handed the view itself, with no reference or weak pointer, and its done callback set a field on it when the job was canceled. The view goes with its window.
-	- Actual fix: the trash job gets a weak pointer to the view, which clears when the view goes, and the done callback leaves it alone then. The tree's New Folder handed its job the tree the same way, and gets a weak pointer too.
-	- Decisions: the tree's New Folder fix has no test of its own. Its job asks nothing, so a test can't hold it open while the window closes.
-	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. Only the trash job's view and the tree's New Folder were plain pointers. Restore from Trash is 2026112815520081. The rest hold a weak pointer or a reference, or pass no callback data.
-	- Verified: 20261201, dg28b fails before the fix, with the program crashing as the job ends, and passes after. dg28a, df037, dezmt, dg1y4, dg1y5, dcr4f, df066, dd8dp, dcsz0, dcsz1 and dde3c pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Verified: 20261201, dg28b passes in the sanitizer lane, and fails again at start there with the old probe. It still passes in the plain suite.
-	- Branch: rc1c-2026120111000655
-	- Commit: c39c245c, 595e601b
-	- Note: 20261201, dg28b failed in the sanitizer lane: the program exited at start with a segfault and no sanitizer report as soon as the probe was preloaded. The cause was the probe's own `free()` wrap, preloaded ahead of the sanitizer's. A sanitizer build of the probe leaves the wrap out now, and the plain build keeps it.
-	- Acceptance signoff: Self-closed: dg28b passes in the sanitizer lane, where it failed.
-	- Closed: 20261201-190507
-
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
 	- Type: Bug
@@ -743,59 +447,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the sanitizer lane runs each operation and lets LeakSanitizer judge it.
 	- Reproduced: no. Read only.
 	- Test case: none yet. Needs a sanitizer lane run.
-
-- Installers replace whatever is at `~/.local/bin/nemo-anywhere` with a link, and the plan doesn't say so.
-	- ID: 2026113013150008
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: Avg
-	- Opened: 20261130-131500
-	- Opened by: code fixup 20261130
-	- Parent ID: 2026113013150000
-	- Target version: rc.1
-	- Steps to reproduce: put a script of your own at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
-	- Incorrect behavior: `ln -sfn` (install.bash near line 552, and the same in install.ps1) replaces the file with no word.
-	- Expected behavior: the plan names a file that isn't ours, and the installer asks or stops.
-	- Reproduced: yes, 20261201, Linux. dd3s7's new case: both installers with the yes flag replaced a file of the user's and a link to elsewhere, and with a folder there put the link inside the folder.
-	- Actual cause: the install ran `ln -sfn` over whatever was there, with no check, though uninstall already left alone a link that doesn't point into the prefix.
-	- Actual fix: both installers check the symlink's path before the plan. A link into the prefix, or where a linked prefix points, is ours, as uninstall judges it. Anything else is named in the plan's Symlink line, as "replaces a file" or "replaces a link to ...". With the yes flag the install stops there, naming the file, and nothing is changed. Asked, a warning comes before the question, and a yes replaces it. A folder there stops the install before the plan. install.bash 1.4.2, install.ps1 1.6.1. install.md, design.md and the changelog say so.
-	- Decisions:
-		- The yes flag stops rather than replaces, with no override flag. Someone running unattended can move the file aside; a script of theirs lost to an unattended install can't come back.
-		- A folder at that path always stops, before the plan, since `ln -sfn` would put the link inside it.
-		- A link counts as ours only by its text pointing into the prefix, as uninstall already judges it. A relative link someone made into the prefix by hand is named too.
-		- The launcher and Start menu shortcut have the same gap. Filed as 2026120116365030 rather than widened here.
-	- Swept: both installers' install and uninstall paths for the symlink. The uninstall twins already checked the link's target. The launcher and the Windows shortcut are the remaining twins, in 2026120116365030. No other `ln -s` in either installer.
-	- Test case: dd3s7 (`cicd/linux/test-installers.bash`), its foreign cases: a file, a link elsewhere, and a folder at the symlink's path, each with the yes flag, for install.bash, install.bash under Bash 3.2, and install.ps1, plus a yes typed at a terminal replacing the file, for install.bash and install.ps1. ddgch stubs the new check, since it runs install.ps1 under the real home, where a dogfood link sits at that path.
-	- Verified: 20261201, dd3s7 fails 29 checks on the installers as they were, and passes now. ddgch and `--backlog-run-quick format lint` pass.
-	- Branch: rc1c-2026113013150008
-	- Acceptance signoff: Self-closed: dd3s7 passes, and fails on the installers as they were.
-	- Closed: 20261201-163707
-
-- Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
-	- ID: 2026112815520025
-	- Type: Bug
-	- Status: Done
-	- Closed reason: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026101009150766
-	- Target version: rc.1
-	- Steps to reproduce: make `a/b` through New folder. Outside the program, replace folder `b` with a file named `b`. Undo.
-	- Incorrect behavior: the file `b` is deleted without a question, and then `a` is removed.
-	- Expected behavior: 2026101009150766, "Undo takes away every folder the path made ... and stops at the first one that isn't empty any more." A file isn't a folder.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the undo removes each name without checking it is still a folder. The delete it goes through removes a file or a link as readily as an empty folder.
-	- Origin: bcdd7166 20261013 (nestdir). Not seen by an earlier round. Confirmed.
-	- Actual fix: the undo removes a name only while it is still a folder, and stops at anything else, as it does at a folder that isn't empty. A local folder goes through rmdir, so a file put there after the check still can't be removed. The one other place the job removes a folder it made, the empty fresh folder on another drive, goes the same way.
-	- Swept: every delete in the nested New folder job: the undo, and the fresh folder let go when the path crosses onto another drive. Redo only makes folders. The other deletes in the file operations are of what the user picked, or of a target the user said to replace, and were left alone. A Windows junction at a made folder's name wasn't tried.
-	- Test case: ddwn7, its new cases: a file, and on Linux and the BSDs a link to an empty folder, put where a made folder was, then undo. The file or link stays, and so does the folder above it.
-	- Verified: 20261201, ddwn7 fails 4 checks on the code before the fix, with the file and the link removed and their folder after them, and passes now. ddwn8, ddwn9, ddzwv and ddymm pass, and `--backlog-run-quick format lint` passes.
-	- Branch: rc1c-2026112815520025
-	- Acceptance signoff: Self-closed: ddwn7 fails on the code before the fix and passes now.
-	- Closed: 20261201-172051
 
 - Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
 	- ID: 2026112815520026
@@ -832,33 +483,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
 	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
 	- Test case: none yet.
-
-- Code review 20261128 item 29. Adding a template with a name already in use replaces the old template without asking.
-	- ID: 2026112815520029
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: have `Templates/Report.txt`, then add or drag in another `Report.txt` on the Templates page.
-	- Incorrect behavior: the old content is gone, with no question and no message.
-	- Expected behavior: ask first, as Remove does since it moved to the trash.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the add copied with overwrite on, outside the copy job, so it never met the conflict question.
-	- Origin: inherited from upstream 6.6.4. The twin left alone when Remove was made safe. Not seen by an earlier round. Confirmed.
-	- Test case: de7aj, Template rename and add errors test: an add over a template's name asks, Skip keeps the old one, Replace replaces it. Linux and FreeBSD, since on Windows the templates folder is the profile's real one.
-	- Closed reason: Done
-	- Actual fix: New, a file drop and a text drop add through the copy job, as Remove goes through the trash job. A name already used gets the usual conflict question, with Replace, Skip and a new name, and a drop of several files is one job, so "apply to all" covers it. A failed add shows the copy job's error rather than its own.
-	- Decisions: the copy job's conflict question rather than a question of its own, so it asks the way every other copy does, offers keeping both, and adds no new text. Adding a file from the Templates folder itself makes a copy beside it, as a paste into its own folder does. The add can be undone like any copy.
-	- Swept: every way to add a template goes through the one copy call: New, a URI drop and a text drop. No other code in the app copies with overwrite outside the file jobs.
-	- Verified: 20261202, de7aj fails on the old code, with no question and the old template replaced, and passes after. dd5df passes. gcc's and clang's analyzers are clean on both changed files, and `--backlog-run-quick format lint` passes. The Windows cross build stops on another file, so it didn't reach these.
-	- Branch: rc1c-2026112815520029
-	- Commit: 5e9558ce
-	- Acceptance signoff: Self-closed: de7aj fails before the fix and passes after.
-	- Closed: 20261201-174715
-	- Note: de7aj's check for "The template couldn't be added." on a missing file, from 2026101416533954, is commented out. The check in its place looks for the copy job's "Error while copying." naming the file, so the intent, a failed add says so, still holds.
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
@@ -1336,64 +960,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: handlers and pointers that outlive their view have now come back 5 times: 20260919 items 3 and 10, 20260928 item 22, 2026112309242601, and this round's items 63, 64, 66, 81, 104, and 113.
 	- Test case: none yet.
 
-- Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
-	- ID: 2026112815520065
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: in the Bookmarks window, press Delete twice quickly on a long list, or drag a bookmark to a new place.
-	- Incorrect behavior: the save thread reads bookmarks the window has freed.
-	- Expected behavior: no crash, and a save writes a whole list.
-	- Reproduced: yes with a widened window, 20261128, Linux.
-	- Actual cause: the save thread walks the live list with no lock and no copy.
-		- It also reads each bookmark's emblems from the file metadata, and turns off the file watch, both of which belong to the main thread.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Actual fix: the bookmarks text and the metadata text are built on the main thread when a save starts, and the thread only writes those 2 strings. The file watch is turned off on the main thread too, and the old watch is now freed rather than leaked on every save. The metadata file is written before the save reports back, so the next queued save can't overlap it.
-	- Note: 20261201, moving a bookmark leaked the list link it was moved out of. It's inherited, and dg2aq's sanitizer lane run found it. The link is freed now.
-	- Decisions:
-		- A queued save takes its snapshot when it starts, not when it was asked for, so the last save always writes the list as it is.
-	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks. Links taken out of a list in the program, the private library and eel: only the bookmark move didn't free its link.
-	- Branch: rc1c-2026112815520065
-	- Commit: 12ef5b51, 98621637
-	- Test case: dg2aq, a save held while 2 bookmarks are deleted and one moved. No bookmark may be read off the main thread, the held save writes the list as it was, and the file ends as the list is.
-	- Verified: dg2aq failed before the fix, with 27 bookmark reads off the main thread, and passes after. dftxy, dftxz and dfty7 still pass. Format and lint pass. Both analyzers are clean on the 2 changed files.
-	- Verified: 20261201, dg2aq passes in the sanitizer lane and the plain suite. In the lane it fails on the old move code with a 24-byte leak. dftxy, dftxz and dfty7 pass.
-	- Acceptance signoff: Self-closed: reproduced, and its test failed before the fix and passes after.
-	- Closed: 20261201-173342
-
-- Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
-	- ID: 2026112815520066
-	- Type: Bug
-	- Status: Closed
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: open Properties on an image on a slow disk, then close it before the Image tab fills.
-	- Incorrect behavior: the load finishes on the freed page.
-	- Expected behavior: closing cancels the load safely.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the page's file calls keep no reference to it, and a canceled call still calls back.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Closed reason: Done
-	- Actual fix: each open and read holds a reference to the page, since the read writes into the page's own buffer. Closing the page cancels them, and a call that comes back after that, with a stream or not, closes the file and frees the loaders without touching the page. The page keeps its own copy of the file's address and type, since nothing holds the file info until the open comes back.
-		- A read error named no file, from casting the stream to a file, and now names it. The XMP list values leaked their joined text.
-	- Note: 20261201, Properties puts only a page's label text on its stack. The page holds its label without sinking it, so the image page's floating label leaked with each window. It's inherited, and dg29m's sanitizer lane run found it, since dg29m took the pages the same way. Both drop a floating label now, as a container would. dg29m failed natively on b29w in session 0, which has no monitor, on GDK's and the Windows backend's own messages.
-	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back. Properties drops a floating tab label itself, rather than the property page sinking it, since an extension may hand over a label it then unrefs. That site has no test of its own, since no test opens Properties on a picture in the sanitizer lane. dg29m skips with no monitor, as the other windowed tests do, rather than leaving the Windows backend's own messages out of its count.
-	- Test case: dg29m, Image tab closed while loading test. A stand-in address holds the open and each read until the test lets it go. Properties closes during the open, during the open with a stream still handed back, and during a read. The page has to outlive the call, then go, with nothing added to it and nothing logged. It also checks a full load fills the tab, and a read error names the file.
-	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone. Every place that takes an extension's property pages: Properties is the only one.
-	- Verified: 20261201, dg29m fails before the fix, with the page freed while its open was out and then a crash, and passes after. dfyb0, ddxes, de55r and dg29n pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Verified: 20261201, dg29m passes in the sanitizer lane and the plain suite. In the lane it fails on the old code with the tab labels leaked. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
-	- Branch: rc1c-2026112815520066
-	- Commit: 255f7fe3, 8a806be5
-	- Acceptance signoff: Self-closed: dg29m fails before the fix and passes after.
-	- Closed: 20261201-170742
-
 - Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
 	- ID: 2026112815520067
 	- Type: Bug
@@ -1508,6 +1074,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- A collapse, or leaving a folder with a subfolder open, measures only when the closed rows set a widest value.
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
+	- Test case: none yet.
+
+- A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
+	- ID: 2026120117075209
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-170752
+	- Opened by: work on 2026112815520121
+	- Related IDs: 2026112815520121, 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
+	- Expected behavior: the question closes with its window, or its answer is dropped.
+	- Reproduced: no. Read only.
+	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
+	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same shape in Properties' icon chooser. Plausible.
+	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
 	- Test case: none yet.
 
 - Tests: de5hg, the multi-row drag leak test, sits at its 1024-byte limit and fails now and then under load.
@@ -1796,35 +1379,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the undo-in-progress flag is cleared only on the trash path, so an undo that deletes leaves it set for the next job.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
-
-- Code review 20261128 item 81. Restore from Trash can use a closed window.
-	- ID: 2026112815520081
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: restore an item whose folder is on a slow or sleeping disk, and close the window before the folder check finishes.
-	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
-	- Expected behavior: no use of a freed window.
-	- Reproduced: yes, 20261201, Linux. With the window closed before the folder check ended, the move job was handed the freed window, and GLib and the program logged criticals on it.
-	- Possible cause: no reference or weak pointer on the window.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: dg28a, Restore after its window closed test: the window closes right after Restore from Trash starts, and the item has to come back with no critical.
-	- Closed reason: Done
-	- Actual cause: the restore kept the window in a plain pointer while a thread made the original folders, then handed it to the move job.
-	- Actual fix: the restore holds a weak pointer to the window, so a window closed meanwhile reaches the move job as no parent.
-	- Note: 20261201, the thread that makes the original folders never freed its list of them, so each restore leaked it. It's inherited, and dg28a's sanitizer lane run found it. It's freed now. dg28a failed natively on b29w in session 0, which has no monitor, since GDK logs a critical there and the test counts criticals.
-	- Decisions: the restore still goes ahead when the window has closed, since it was asked for. Only the parent is dropped. dg28a skips with no monitor, as the other windowed tests do, rather than leaving GDK's own criticals out of its count. The windowed run on the same box runs it.
-	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. The trash job's view and the tree's New Folder are 2026120111000655. The rest hold a weak pointer or a reference, or pass no callback data. Lists taken from a hash table's keys: only the folder thread didn't free its list. The search engine's accounting report loses one too, in a debug build only, and is left alone.
-	- Verified: 20261201, dg28a fails before the fix, with criticals on the freed window, and passes after. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Verified: 20261201, dg28a passes in the sanitizer lane and the plain suite. In the lane it fails on the old thread code with a 24-byte leak. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
-	- Branch: rc1c-2026120111000655
-	- Commit: ca235374, b815cf88
-	- Acceptance signoff: Self-closed: dg28a fails before the fix and passes after.
-	- Closed: 20261201-162854
 
 - Code review 20261128 item 82. On Linux with gvfs, removing a custom icon or a note that another file manager set doesn't stick.
 	- ID: 2026112815520082
@@ -2404,32 +1958,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
 	- Test case: none yet.
 
-- Code review 20261128 item 121. Closing Properties while its image chooser is open can use the freed window.
-	- ID: 2026112815520121
-	- Type: Bug
-	- Status: Closed
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: in Properties, open the custom icon chooser, then close the Properties window from the window manager.
-	- Incorrect behavior: the chooser's answer is applied to the freed window.
-	- Expected behavior: no use of a freed window.
-	- Reproduced: yes, 20261201, Linux. With Properties closed under the chooser, the chooser stayed up, and its Open answer crashed the program.
-	- Actual cause: the chooser ran its own loop with the window in a plain pointer. Closing the window cleared its pointer to the chooser but left the chooser up, still bound to the freed window, and left the chooser's weak pointer aimed into it.
-	- Origin: noted by the 20261122 code fixup for a later run, never filed. Inherited from upstream. Confirmed.
-	- Closed reason: Done
-	- Actual fix: closing Properties closes its icon chooser, which ends the chooser's loop with no answer. The chooser's caller holds the dialog across the loop and returns at once when the window has gone.
-	- Decisions: the chooser closes rather than staying up with nowhere to apply its answer.
-	- Test case: dg29n, Icon chooser after Properties closed test: in the real program, Properties opens on a file, the icon chooser opens with a picture picked, and Properties closes under it. The chooser has to close with it, and the program keep running.
-	- Swept: 8 of the other 26 gtk_dialog_run callers, the ones under src/ outside the archive dialog. 5 use a window, page or widget that can close meanwhile, filed as 2026120117075209, whose Sweep line has the other 18. The hold on the dialog isn't pinned by dg29n, since the chooser's own folder load keeps it alive there.
-	- Verified: 20261201, dg29n fails before the fix, with the chooser left open and the program crashing on its answer, and passes after. dg29m, ddxes, de55r and dfyb0 pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Branch: rc1c-2026112815520066
-	- Commit: 0a4751a8
-	- Acceptance signoff: Self-closed: dg29n fails before the fix and passes after.
-	- Closed: 20261201-170742
-
 - Code review 20261128 item 135. Showing several files of one folder from another program opens one window per file.
 	- ID: 2026112815520135
 	- Type: Bug
@@ -2447,6 +1975,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: ShowItems opens a location per file, and `--select` opens a window per file.
 	- Origin: a1489086 20260905, one process per window. Upstream opened a location per file too. Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
+
+- Installers replace whatever is at the launcher path, `nemo-anywhere.desktop` or the Start menu `Nemo Anywhere.lnk`, and uninstall removes it, with no check that it came from an install.
+	- ID: 2026120116365030
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-163650
+	- Opened by: 2026113013150008
+	- Parent ID: 2026113013150000
+	- Related IDs: 2026113013150008
+	- Target version: rc.1
+	- Steps to reproduce [Bug]: put a launcher of your own at `~/.local/share/applications/nemo-anywhere.desktop`, then run install.bash or install.ps1 for the user target, or `--uninstall`.
+	- Incorrect behavior [Bug]: the install copies over it, and `--uninstall` removes it, with no word in the plan. The same holds for the Windows Start menu shortcut.
+	- Expected behavior [Bug]: as with the symlink in 2026113013150008, the plan names a launcher that isn't ours, and `--yes` stops rather than replace it. Ours could be judged by its Exec line pointing into the prefix, or the shortcut's target.
+	- Reproduced [Bug]: no. Read only.
+	- Test case: none yet. dd3s7 would take a case like its symlink one.
 
 - Archive password: asking again doesn't say the last password was wrong.
 	- ID: 2026113013150001
@@ -2829,6 +2373,118 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddytk, Share folder with a local path lists test. A folder that isn't on this machine but has a path, whose listing refuses that call the way gvfs's does, lists all 3 entries with its link followed, and one file there is looked at once, following links. dbee2, Network win32 test, test_smb_addresses: smb addresses taken as typed, parsed, as a uri and as an argument go to the UNC path, the server's share list or the network, with spaces, escapes, a user, domain and port, an IPv6 address, and upper case where typed. ddzxz, Connect to Server address scheme test: ssh and sftp addresses in any case lose the scheme with SSH chosen, other schemes and plain names are kept, and every alias gvfs's mount files declare is checked where gvfs is installed.
 	- Acceptance signoff: Self-closed: ssh is now a full alias for sftp everywhere, Connect to Server included, and the error seen was there (ddzxz). ddytk pins the smb and sftp listings, and dbee2 the Windows smb addresses, checked natively on vm925w with Connect to Server too. Asking only for server and share on Windows is how Windows connects, as the session.
 	- Closed: 20261025-155000
+
+- The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
+	- ID: 2026120117473781
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261201-174737
+	- Opened by: 2026112815520029
+	- Target version: rc.1
+	- Steps to reproduce: `bash cicd/win/build-cross.bash` on rc1c at `acbfa0c0`.
+	- Incorrect behavior: the test includes `nemo-bookmark-list.c`, whose `first_run_setup_win32` has a local `written` that shadows the test's new global `written`, so the build stops.
+	- Expected behavior: the cross build passes.
+	- Reproduced: yes, 20261202, the cross build.
+	- Origin: acbfa0c0 (bookmark save), this round. Confirmed.
+	- Test case: dcvpj, the Windows cross build at -Dwerror=true.
+	- Actual cause: the test's file-scope `written` comes before its include of nemo-bookmark-list.c, so it shadows the local of that name in first_run_setup_win32.
+	- Actual fix: the test's global is now `save_writes`.
+	- Commit: 1b6dd548
+	- Verified: 20261201, cicd/win/build-cross.bash builds all 298 targets, test-nemo-bookmark-metadata included, and dcvpj passes.
+	- Acceptance signoff: Self-closed: the cross build passes.
+	- Closed: 20261201-180154
+
+- Code review 20261128 item 16. A percent sign in a file name is lost when a program is started, so Run can start a different file and scripts get the wrong names.
+	- ID: 2026112815520016
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101405543076
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: run a script on `100%done.txt` and `My%20Report.pdf`. Or choose Run on `run%fme.sh` with `runme.sh` beside it.
+	- Incorrect behavior: the script gets `100one.txt` and `My0Report.pdf`. Run starts `runme.sh`.
+	- Expected behavior: programs get the names as they are. The bulk renamer already doubles `%` for the same call.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the command line goes through desktop-entry field code expansion before it is split.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: Run and Run in Terminal, Scripts, the tree, a drop onto an archive, actions run in a terminal, and Open in terminal.
+	- Test case: dg1z8, Command launch test: a script given names with `%`, spaces, quotes and backslashes, as parameters and inside a command line; Run on `run%fme.sh` beside `runme.sh`; Run in Terminal on a script under `My Scripts`. ddy4e still checks the bulk renamer's `%`, and ddwp3's terminal now takes each word as its own argument.
+	- Needs external testing: ddmbc natively on b29w, since the Windows start shares the rewritten function.
+	- Actual fix: the shared command start splits the line itself and starts the program with each word as an argument of its own, on every system, as Windows already did. Nothing reads a `%` there now, so the bulk renamer's own doubling is gone. A start that fails shows "The program couldn't be started." on Linux too.
+	- Decisions: the program is spawned directly, not through GLib's launch with `%` doubled. The launch context added nothing here, since no startup notice was asked for and the user's environment comes from the same place. On macOS GLib's launch from a command line isn't built on desktop files, so it may never have started anything there (read only). A failed start gets the same message as on Windows, where Linux was silent before.
+	- Swept: Scripts, Run and Run in Terminal, the tree, a drop onto an archive, the bulk renamer, and actions run in a terminal all go through the shared start. Open in terminal already spawns a list of arguments, with no field codes. `g_app_info_create_from_commandline` is left only in Open With's custom command, where field codes are meant, and in the Windows association code.
+	- Branch: rc1b-2026112815520016
+	- Commit: 01630968
+	- Verified: dg1z8 fails on the unfixed code, with `100one.txt`, Run starting `runme.sh`, and `My\ Scripts` in the terminal, and passes after. dbcw5, ddwp3, dd5ey, ddy4e and ddhtb pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
+	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z8.
+	- Verified: 20261201, ddmbc passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
+	- Acceptance signoff: Self-closed: ddmbc passes natively on b29w, and dg1z8 passes on Linux, FreeBSD and macOS.
+	- Closed: 20261201-160431
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddmbc wasn't reached.
+
+- Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
+	- ID: 2026112815520022
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101405542891
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: icon view. Select 3 files, then right-click one of them without moving. Then the same in single-click mode.
+	- Incorrect behavior: the menu acts on 1 file. Ctrl+right-click takes the clicked icon out. In single-click mode the file opens before the menu shows.
+	- Expected behavior: the behavior models doc, "Mouse": on a selected object, the menu is for the selection.
+	- Reproduced: yes, 20261201, under wine, by dg224 on the unfixed code. A right-click on one of 3 selected icons left 1 selected for the menu, Ctrl+right-click left 2, and in single-click mode the file opened. The Nemo Anywhere and v1 models both did it. Classic and Shift didn't.
+	- Possible cause: since the Windows right press starts a possible drag, a release with no drag goes through the left-click path. Only one branch of it checks the button.
+	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Confirmed.
+	- Actual cause: as in Possible cause. On Windows the right press on an icon arms a drag, and its release with no drag calls the left click's release step. That step picks the icon alone, toggles it with Ctrl, and opens it in single-click mode. Only its Shift branch checked the button.
+	- Actual fix: the release step returns at once for the right button, so the press's pick stands and the menu is for the selection. The Shift branch's own button check went into it.
+	- Swept: the icon and compact views share the icon container. The list view's release already returns before its click step for the right button, and its Classic press never arms a right drag. The icon container's Classic press doesn't either. Places and the tree are single-select and have no such step.
+	- Test case: dg224, Icon right-click keeps the selection test. In each selection model it right-clicks one of 3 selected icons, plain, with Ctrl and with Shift, and in single-click mode, and checks the menu comes once with 3 selected and nothing opens. A right-click on an icon not selected picks it alone first. A left click in single-click mode opens, so the test can see an open.
+	- Verified: under wine, dg224 fails on the unfixed code with 8 failures, and passes after. It passes on Linux, where the right button doesn't drag. The gcc and clang analyzers are clean on both files. `--backlog-run-quick format lint` passes.
+	- Verified: 20261201, dg224 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43.
+	- Branch: rc1b-2026112815520022
+	- Commit: 30a21b3c
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg224 passes natively on b29w, and under wine and on Linux.
+	- Closed: 20261201-183021
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+
+- On b29w, de54r's new Ctrl+C case fails, so the native Windows gate stops at its lint step.
+	- ID: 2026120113540613
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: High
+	- Opened: 20261201-135406
+	- Opened by:
+	- Target version: rc.1
+	- Steps to reproduce: bash cicd/win/lane.bash b29w on dev at d786825d or later.
+	- Incorrect behavior: '[Ctrl+C, log tee on]: exit 141, not 130', no FAIL line for Tests in the log, and the run folder left behind. Then FAIL de54r, FAIL Lints, and the gate's tests never run. Failed twice in a row on 20261201.
+	- Expected behavior: de54r passes on b29w, as it does on Linux, or the case skips where Ctrl+C to the group can't be delivered the same way.
+	- Origin: dca4e37a (ctrl+c log fix), after the last passing full run 0a549c70. Not the case's first run on Windows until 20261201.
+	- Reproduced: 20261201, b29w, de54r run alone under MSYS2 MINGW64 from ssh, at cdc0aa8c. Same 3 failures.
+	- Actual cause: under MSYS2 the log's tee was killed by the Ctrl+C to the group, despite the ignore it inherits from the `trap ''` before its `exec`. The run's last writes then hit a closed pipe, so it died of SIGPIPE before closing the step or removing its run folder. With tee run in a subshell without `exec`, tee exited 130. A bare `trap ''; exec tee` outside cicd.bash did survive the same signal, so why the ignore is lost here wasn't pinned down.
+	- Actual fix: tee runs with `-i`, so it ignores Ctrl+C itself. The trap stays for TERM.
+	- Decisions:
+		- `tee -i` rather than starting tee in its own session with `setsid`. Both passed on b29w, but `-i` is POSIX and needs no `setsid`.
+		- No change for TERM. Under MSYS2 a TERM to the group may kill tee the same way. Only de54r runs cicd.bash under MSYS2, since the Windows gate is `cicd-win.ps1`, and the case sends only Ctrl+C.
+	- Branch: rc1c-2026120113540613
+	- Commit: 7f00cb35
+	- Test case: de54r.
+	- Verified: 20261201, de54r passes on b29w in `cicd/win/lane.bash b29w`'s lint step at 7f00cb35. It failed there before the fix. The same case with tee not ignoring Ctrl+C itself failed on b29w, and passed with `-i` or under `setsid`.
+	- Verified: 20261201, de54r passes on Linux.
+	- Verified: 20261201, that whole lane run passed on b29w: Lints, the debug build, 218 tests with 0 failures and 23 skips, and the smoke checks. Its Desktop tests step was a SKIP, since wintest's session was locked.
+	- Swept: cicd.bash's log tee is the only tee behind a process substitution in `cicd/`.
+	- Acceptance signoff: Self-closed: de54r fails before and passes after on b29w.
+	- Closed: 20261201-155208
 
 - Code review 20261128 item 1. Extracting an archive can write a file outside the folder picked, through a link that took the place of a folder the same archive made.
 	- ID: 2026112815520001
@@ -6106,6 +5762,228 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
 
+- Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
+	- ID: 2026112815520038
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: on a PC not set to UTC, trash a file and press Undo.
+	- Incorrect behavior: nothing comes back, and the undo counts as done.
+	- Expected behavior: undo restores the file.
+	- Reproduced: no. Read only. The native test checks only the date's form.
+	- Possible cause: the deletion date is written with no time zone and read back as local time. If the shell's date is UTC, it misses the 2 s match.
+	- Origin: predates 0eee709. Not seen by an earlier round. Plausible.
+	- Test case: da8rb, Trash win32 test, with a new within 10 minutes check on the date.
+	- Actual fix: the deletion date is read as UTC.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Verified: 20261201, da8rb passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35, so the shell's date check holds there.
+	- Branch: fixup3
+	- Commit: fa574390
+	- Needs external testing: da8rb on b29w. If the shell's date is local time after all, the new check fails.
+	- Acceptance signoff: Self-closed: da8rb passes natively on b29w.
+	- Closed: 20261201-160431
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+
+- Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
+	- ID: 2026112815520047
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: add `proj/build` to the search's skip folders, put `needle.txt` in `proj/build-tools`, and search `proj` for it.
+	- Incorrect behavior: no hit. The default `/dev` entry also skips `/devel` and `/devices`.
+	- Expected behavior: the setting, "Paths or folder names a search never enters". It names folders.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a plain string prefix test, with no check for a separator after it.
+	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
+	- Sweep: on Windows the walk also compares case and slash direction exactly, so `c:/work/BUILD` never matches.
+	- Test case: dg1zf `test-nemo-search-skip`. On the old code it failed 2 checks, a sibling folder skipped and an entry with a trailing slash ignored, and passes after.
+	- Decisions: an entry covers that folder and what's under it, and a trailing slash makes no difference. On Windows, ASCII case and slash direction are ignored, for paths and names both. The index now also ignores an entry over the folder searched, as the walk always did. The link resolve ahead of the test wasn't touched, so it can be settled with item 43.
+	- Actual fix: one shared test, `nemo_search_skip_path_covers`, compares whole parts of the path. The walk, its check for an entry over the search root, and the Windows index all use it. Names go through `nemo_search_skip_name_equal`.
+	- Swept: every prefix test on a skip entry in `source/`: the walk's file and folder checks, the root check when a search starts, and the index's row filter and its setup. Nothing else reads the setting. An entry with a trailing slash never matched before either, and is fixed with it.
+	- Verified: dg1zf fails on the old code and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Verified: 20261201, dg1zf passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, with its Windows case and slash checks.
+	- Branch: rc1b-2026112815520017
+	- Commit: 3c9b36f7
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg1zf passes on Linux and natively on b29w.
+	- Closed: 20261201-183029
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+
+- Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
+	- ID: 2026112815520051
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: an action with `Exec=dump.sh %U` on "John's report.txt", and one with `%N` on "plain one.txt".
+	- Incorrect behavior: the first never runs, and only a debug line is written. On 2 such files it gets one merged argument. `%N` gives 2 arguments.
+	- Expected behavior: the sample action, "%U - insert URI list of selection", with an unquoted `%U` in its own Exec line.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: only paths are escaped. URIs keep their apostrophes, and names go in raw.
+	- Origin: inherited from upstream 6.6.4. The Windows paths sweep covered paths only. Not seen by an earlier round. Confirmed.
+	- Test case: dg1z9, Action arguments test: every token under each Quote, and inside the action's own double and single quotes, with names that have spaces, quotes, backslashes, `%`, `#`, `$` and backticks, in a folder with an apostrophe; the label; and 2 actions run in a terminal. ddkem's names case covers Windows: `%N` with and without Quote, `%p`, and `"%f"`.
+	- Needs external testing: ddkem natively on b29w.
+	- Actual fix: names and URIs are escaped the way paths are, on the command line only. `%f`, `%N` and `%e` get the Quote too. A value inside quotes the action wrote itself is escaped for those quotes, so `"%U"`, as the bundled set-as-background action has it, and a bare `%U` both work. A label or tooltip shows names as they are. `%e` no longer leaks its name.
+	- Decisions: the escape follows the quotes already open in the Exec text at the token. Escaping names the way paths were would have broken a hand-written `"%U"` or `"%N"`, which worked before with an apostrophe or a space. A path in a label keeps its old escape, since only the command line changed. The desktop folder in `%P` was the one path left raw, and is escaped now.
+	- Against: 2026100702343600, "With no `Quote`, each path gets quotes of its own." That still holds outside quotes. Inside quotes the action wrote itself, only a quote is doubled, since quotes of its own there broke the line.
+	- Swept: `%F`, `%U`, `%f`, `%N`, `%e`, `%P`, `%R`, `%p` and `%D`, in the command and in an exec condition, on Linux and Windows. `%D` and the paths already went through the same escape.
+	- Verified: dg1z9 fails on the unfixed code and passes after. Under wine, ddkem's names case fails before on `%N`, `%N` with Quote=double, and `%p`, and passes after. Its 2 checks for who started a program fail under wine either way, as before.
+	- Verified: 20261201, full run 20261201-130634 FreeBSD lane and the mac suite of the same round: PASS dg1z9.
+	- Verified: 20261201, ddkem passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
+	- Branch: rc1b-2026112815520016
+	- Commit: ac04a1df
+	- Acceptance signoff: Self-closed: ddkem passes natively on b29w.
+	- Closed: 20261201-160431
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddkem wasn't reached.
+
+- Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
+	- ID: 2026120111000655
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261201-110006
+	- Opened by: work on 2026112815520015
+	- Related IDs: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: trash a big folder from a window, and close the window before the job ends.
+	- Expected behavior: the job ends with nothing touching a view that's gone.
+	- Reproduced: yes, 20261201, Linux. A trash canceled after its window closed and its view was freed crashed the program as the job ended.
+	- Origin: inherited from upstream. Not seen by an earlier round. The code review's lifetime items don't name it. Confirmed.
+	- Test case: dg28b, Trash job ending after its window closed test: a trash waits at the delete test guard, the window closes and its view is freed, then the trash is canceled. Nothing may write to the freed view, and the file stays.
+	- Actual cause: the trash job was handed the view itself, with no reference or weak pointer, and its done callback set a field on it when the job was canceled. The view goes with its window.
+	- Actual fix: the trash job gets a weak pointer to the view, which clears when the view goes, and the done callback leaves it alone then. The tree's New Folder handed its job the tree the same way, and gets a weak pointer too.
+	- Decisions: the tree's New Folder fix has no test of its own. Its job asks nothing, so a test can't hold it open while the window closes.
+	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. Only the trash job's view and the tree's New Folder were plain pointers. Restore from Trash is 2026112815520081. The rest hold a weak pointer or a reference, or pass no callback data.
+	- Verified: 20261201, dg28b fails before the fix, with the program crashing as the job ends, and passes after. dg28a, df037, dezmt, dg1y4, dg1y5, dcr4f, df066, dd8dp, dcsz0, dcsz1 and dde3c pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261201, dg28b passes in the sanitizer lane, and fails again at start there with the old probe. It still passes in the plain suite.
+	- Branch: rc1c-2026120111000655
+	- Commit: c39c245c, 595e601b
+	- Note: 20261201, dg28b failed in the sanitizer lane: the program exited at start with a segfault and no sanitizer report as soon as the probe was preloaded. The cause was the probe's own `free()` wrap, preloaded ahead of the sanitizer's. A sanitizer build of the probe leaves the wrap out now, and the plain build keeps it.
+	- Acceptance signoff: Self-closed: dg28b passes in the sanitizer lane, where it failed.
+	- Closed: 20261201-190507
+
+- Installers replace whatever is at `~/.local/bin/nemo-anywhere` with a link, and the plan doesn't say so.
+	- ID: 2026113013150008
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target version: rc.1
+	- Steps to reproduce: put a script of your own at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
+	- Incorrect behavior: `ln -sfn` (install.bash near line 552, and the same in install.ps1) replaces the file with no word.
+	- Expected behavior: the plan names a file that isn't ours, and the installer asks or stops.
+	- Reproduced: yes, 20261201, Linux. dd3s7's new case: both installers with the yes flag replaced a file of the user's and a link to elsewhere, and with a folder there put the link inside the folder.
+	- Actual cause: the install ran `ln -sfn` over whatever was there, with no check, though uninstall already left alone a link that doesn't point into the prefix.
+	- Actual fix: both installers check the symlink's path before the plan. A link into the prefix, or where a linked prefix points, is ours, as uninstall judges it. Anything else is named in the plan's Symlink line, as "replaces a file" or "replaces a link to ...". With the yes flag the install stops there, naming the file, and nothing is changed. Asked, a warning comes before the question, and a yes replaces it. A folder there stops the install before the plan. install.bash 1.4.2, install.ps1 1.6.1. install.md, design.md and the changelog say so.
+	- Decisions:
+		- The yes flag stops rather than replaces, with no override flag. Someone running unattended can move the file aside; a script of theirs lost to an unattended install can't come back.
+		- A folder at that path always stops, before the plan, since `ln -sfn` would put the link inside it.
+		- A link counts as ours only by its text pointing into the prefix, as uninstall already judges it. A relative link someone made into the prefix by hand is named too.
+		- The launcher and Start menu shortcut have the same gap. Filed as 2026120116365030 rather than widened here.
+	- Swept: both installers' install and uninstall paths for the symlink. The uninstall twins already checked the link's target. The launcher and the Windows shortcut are the remaining twins, in 2026120116365030. No other `ln -s` in either installer.
+	- Test case: dd3s7 (`cicd/linux/test-installers.bash`), its foreign cases: a file, a link elsewhere, and a folder at the symlink's path, each with the yes flag, for install.bash, install.bash under Bash 3.2, and install.ps1, plus a yes typed at a terminal replacing the file, for install.bash and install.ps1. ddgch stubs the new check, since it runs install.ps1 under the real home, where a dogfood link sits at that path.
+	- Verified: 20261201, dd3s7 fails 29 checks on the installers as they were, and passes now. ddgch and `--backlog-run-quick format lint` pass.
+	- Branch: rc1c-2026113013150008
+	- Acceptance signoff: Self-closed: dd3s7 passes, and fails on the installers as they were.
+	- Closed: 20261201-163707
+
+- Code review 20261128 item 25. Undoing a New folder made with a path deletes a file that now sits where one of its folders was.
+	- ID: 2026112815520025
+	- Type: Bug
+	- Status: Done
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026101009150766
+	- Target version: rc.1
+	- Steps to reproduce: make `a/b` through New folder. Outside the program, replace folder `b` with a file named `b`. Undo.
+	- Incorrect behavior: the file `b` is deleted without a question, and then `a` is removed.
+	- Expected behavior: 2026101009150766, "Undo takes away every folder the path made ... and stops at the first one that isn't empty any more." A file isn't a folder.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the undo removes each name without checking it is still a folder. The delete it goes through removes a file or a link as readily as an empty folder.
+	- Origin: bcdd7166 20261013 (nestdir). Not seen by an earlier round. Confirmed.
+	- Actual fix: the undo removes a name only while it is still a folder, and stops at anything else, as it does at a folder that isn't empty. A local folder goes through rmdir, so a file put there after the check still can't be removed. The one other place the job removes a folder it made, the empty fresh folder on another drive, goes the same way.
+	- Swept: every delete in the nested New folder job: the undo, and the fresh folder let go when the path crosses onto another drive. Redo only makes folders. The other deletes in the file operations are of what the user picked, or of a target the user said to replace, and were left alone. A Windows junction at a made folder's name wasn't tried.
+	- Test case: ddwn7, its new cases: a file, and on Linux and the BSDs a link to an empty folder, put where a made folder was, then undo. The file or link stays, and so does the folder above it.
+	- Verified: 20261201, ddwn7 fails 4 checks on the code before the fix, with the file and the link removed and their folder after them, and passes now. ddwn8, ddwn9, ddzwv and ddymm pass, and `--backlog-run-quick format lint` passes.
+	- Branch: rc1c-2026112815520025
+	- Acceptance signoff: Self-closed: ddwn7 fails on the code before the fix and passes now.
+	- Closed: 20261201-172051
+
+- Code review 20261128 item 29. Adding a template with a name already in use replaces the old template without asking.
+	- ID: 2026112815520029
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: have `Templates/Report.txt`, then add or drag in another `Report.txt` on the Templates page.
+	- Incorrect behavior: the old content is gone, with no question and no message.
+	- Expected behavior: ask first, as Remove does since it moved to the trash.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the add copied with overwrite on, outside the copy job, so it never met the conflict question.
+	- Origin: inherited from upstream 6.6.4. The twin left alone when Remove was made safe. Not seen by an earlier round. Confirmed.
+	- Test case: de7aj, Template rename and add errors test: an add over a template's name asks, Skip keeps the old one, Replace replaces it. Linux and FreeBSD, since on Windows the templates folder is the profile's real one.
+	- Closed reason: Done
+	- Actual fix: New, a file drop and a text drop add through the copy job, as Remove goes through the trash job. A name already used gets the usual conflict question, with Replace, Skip and a new name, and a drop of several files is one job, so "apply to all" covers it. A failed add shows the copy job's error rather than its own.
+	- Decisions: the copy job's conflict question rather than a question of its own, so it asks the way every other copy does, offers keeping both, and adds no new text. Adding a file from the Templates folder itself makes a copy beside it, as a paste into its own folder does. The add can be undone like any copy.
+	- Swept: every way to add a template goes through the one copy call: New, a URI drop and a text drop. No other code in the app copies with overwrite outside the file jobs.
+	- Verified: 20261202, de7aj fails on the old code, with no question and the old template replaced, and passes after. dd5df passes. gcc's and clang's analyzers are clean on both changed files, and `--backlog-run-quick format lint` passes. The Windows cross build stops on another file, so it didn't reach these.
+	- Branch: rc1c-2026112815520029
+	- Commit: 5e9558ce
+	- Acceptance signoff: Self-closed: de7aj fails before the fix and passes after.
+	- Closed: 20261201-174715
+	- Note: de7aj's check for "The template couldn't be added." on a missing file, from 2026101416533954, is commented out. The check in its place looks for the copy job's "Error while copying." naming the file, so the intent, a failed add says so, still holds.
+
+- Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
+	- ID: 2026112815520065
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in the Bookmarks window, press Delete twice quickly on a long list, or drag a bookmark to a new place.
+	- Incorrect behavior: the save thread reads bookmarks the window has freed.
+	- Expected behavior: no crash, and a save writes a whole list.
+	- Reproduced: yes with a widened window, 20261128, Linux.
+	- Actual cause: the save thread walks the live list with no lock and no copy.
+		- It also reads each bookmark's emblems from the file metadata, and turns off the file watch, both of which belong to the main thread.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Actual fix: the bookmarks text and the metadata text are built on the main thread when a save starts, and the thread only writes those 2 strings. The file watch is turned off on the main thread too, and the old watch is now freed rather than leaked on every save. The metadata file is written before the save reports back, so the next queued save can't overlap it.
+	- Note: 20261201, moving a bookmark leaked the list link it was moved out of. It's inherited, and dg2aq's sanitizer lane run found it. The link is freed now.
+	- Decisions:
+		- A queued save takes its snapshot when it starts, not when it was asked for, so the last save always writes the list as it is.
+	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks. Links taken out of a list in the program, the private library and eel: only the bookmark move didn't free its link.
+	- Branch: rc1c-2026112815520065
+	- Commit: 12ef5b51, 98621637
+	- Test case: dg2aq, a save held while 2 bookmarks are deleted and one moved. No bookmark may be read off the main thread, the held save writes the list as it was, and the file ends as the list is.
+	- Verified: dg2aq failed before the fix, with 27 bookmark reads off the main thread, and passes after. dftxy, dftxz and dfty7 still pass. Format and lint pass. Both analyzers are clean on the 2 changed files.
+	- Verified: 20261201, dg2aq passes in the sanitizer lane and the plain suite. In the lane it fails on the old move code with a 24-byte leak. dftxy, dftxz and dfty7 pass.
+	- Acceptance signoff: Self-closed: reproduced, and its test failed before the fix and passes after.
+	- Closed: 20261201-173342
+
 - Code review 20261128 item 23. Answering Replace while extracting deletes the old file before the archive's copy is whole, so a failure leaves a damaged or empty file.
 	- ID: 2026112815520023
 	- Type: Bug
@@ -8486,22 +8364,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, covered elsewhere: a same-size edit within a second keeping its checksum is item 14 of code review 20261128. install.ps1's `#----` section rules stay, since PowerShell files keep their own form.
 	- Branch: fixup3
 	- Test case: not applicable, a sweep. Each fix names its own test.
-
-- Installers replace whatever is at the launcher path, `nemo-anywhere.desktop` or the Start menu `Nemo Anywhere.lnk`, and uninstall removes it, with no check that it came from an install.
-	- ID: 2026120116365030
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261201-163650
-	- Opened by: 2026113013150008
-	- Parent ID: 2026113013150000
-	- Related IDs: 2026113013150008
-	- Target version: rc.1
-	- Steps to reproduce [Bug]: put a launcher of your own at `~/.local/share/applications/nemo-anywhere.desktop`, then run install.bash or install.ps1 for the user target, or `--uninstall`.
-	- Incorrect behavior [Bug]: the install copies over it, and `--uninstall` removes it, with no word in the plan. The same holds for the Windows Start menu shortcut.
-	- Expected behavior [Bug]: as with the symlink in 2026113013150008, the plan names a launcher that isn't ours, and `--yes` stops rather than replace it. Ours could be judged by its Exec line pointing into the prefix, or the shortcut's target.
-	- Reproduced [Bug]: no. Read only.
-	- Test case: none yet. dd3s7 would take a case like its symlink one.
 
 - Settings: a Keyboard tab that lists the shortcuts, and changes, turns off, and resets each one.
 	- ID: 2026112312181296
@@ -11470,6 +11332,89 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddf4w Config old formats test.
 	- Acceptance signoff: Self-closed: ddf4w is in the suite and passes on Linux and natively on Windows.
 	- Closed: 20261003-174609
+
+- Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
+	- ID: 2026112815520134
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: with checksums written onto files, write one onto an NTFS file, change the file, and let a new checksum be written.
+	- Incorrect behavior: the file's modified time may move on the second write.
+	- Expected behavior: writing a checksum onto a file never changes its contents or its modified time.
+	- Reproduced: no. Read only. The tests check only a first write.
+	- Possible cause: the stream is opened to replace an existing one before the file's time is frozen.
+	- Origin: the Windows stream writer. Not seen by an earlier round. Plausible.
+	- Test case: dcy08, a second write check.
+	- Actual fix: the stream opens without truncating, and the old tail goes after the times are frozen.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Verified: 20261201, dcy08 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its second write check included.
+	- Branch: fixup3
+	- Commit: fa574390
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dcy08 passes natively on b29w.
+	- Closed: 20261201-183029
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+
+- Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
+	- ID: 2026112815520088
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a program whose command is `cmd.exe /c start "" "%1"`, from the registry or saved as the default.
+	- Incorrect behavior: every `""` in the line is removed, so `start` takes the file's path as its window title and opens a console.
+	- Expected behavior: only the empty argument a dropped `%2` leaves behind is removed.
+	- Reproduced: yes for the command it builds, 20261128, Linux.
+	- Actual cause: a search and erase over the whole finished line.
+	- Origin: 82d19eca 20260829 (file associations). Not seen by an earlier round. Confirmed.
+	- Test case: dbxjs, 2 new cases.
+	- Actual fix: only the unused `%N` is dropped, and other `""` arguments stay.
+	- Verified: 20261130, the 2 cases fail on the old code and pass after, under wine.
+	- Verified: 20261201, dbxjs passes natively on b29w in cicd/win/lane.bash b29w at e6884a43, its 2 new cases included. The 3 old cases that fail under wine pass there, so that was wine.
+	- Branch: fixup3
+	- Commit: 20ffca9a
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dbxjs passes natively on b29w.
+	- Closed: 20261201-183029
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+
+- Code review 20261128 item 81. Restore from Trash can use a closed window.
+	- ID: 2026112815520081
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: restore an item whose folder is on a slow or sleeping disk, and close the window before the folder check finishes.
+	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
+	- Expected behavior: no use of a freed window.
+	- Reproduced: yes, 20261201, Linux. With the window closed before the folder check ended, the move job was handed the freed window, and GLib and the program logged criticals on it.
+	- Possible cause: no reference or weak pointer on the window.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dg28a, Restore after its window closed test: the window closes right after Restore from Trash starts, and the item has to come back with no critical.
+	- Closed reason: Done
+	- Actual cause: the restore kept the window in a plain pointer while a thread made the original folders, then handed it to the move job.
+	- Actual fix: the restore holds a weak pointer to the window, so a window closed meanwhile reaches the move job as no parent.
+	- Note: 20261201, the thread that makes the original folders never freed its list of them, so each restore leaked it. It's inherited, and dg28a's sanitizer lane run found it. It's freed now. dg28a failed natively on b29w in session 0, which has no monitor, since GDK logs a critical there and the test counts criticals.
+	- Decisions: the restore still goes ahead when the window has closed, since it was asked for. Only the parent is dropped. dg28a skips with no monitor, as the other windowed tests do, rather than leaving GDK's own criticals out of its count. The windowed run on the same box runs it.
+	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. The trash job's view and the tree's New Folder are 2026120111000655. The rest hold a weak pointer or a reference, or pass no callback data. Lists taken from a hash table's keys: only the folder thread didn't free its list. The search engine's accounting report loses one too, in a debug build only, and is left alone.
+	- Verified: 20261201, dg28a fails before the fix, with criticals on the freed window, and passes after. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261201, dg28a passes in the sanitizer lane and the plain suite. In the lane it fails on the old thread code with a 24-byte leak. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
+	- Branch: rc1c-2026120111000655
+	- Commit: ca235374, b815cf88
+	- Acceptance signoff: Self-closed: dg28a fails before the fix and passes after.
+	- Closed: 20261201-162854
 
 - Code review 20261128 item 74. A hard link to a symlink in a tar is extracted as a copy of whatever the link points at, files outside included.
 	- ID: 2026112815520074
@@ -17065,6 +17010,35 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Acceptance signoff: Self-closed: the item's own lane run on b29w showed SKIP for the step.
 	- Closed: 20261127-111938
 
+- Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
+	- ID: 2026112815520066
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open Properties on an image on a slow disk, then close it before the Image tab fills.
+	- Incorrect behavior: the load finishes on the freed page.
+	- Expected behavior: closing cancels the load safely.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the page's file calls keep no reference to it, and a canceled call still calls back.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Closed reason: Done
+	- Actual fix: each open and read holds a reference to the page, since the read writes into the page's own buffer. Closing the page cancels them, and a call that comes back after that, with a stream or not, closes the file and frees the loaders without touching the page. The page keeps its own copy of the file's address and type, since nothing holds the file info until the open comes back.
+		- A read error named no file, from casting the stream to a file, and now names it. The XMP list values leaked their joined text.
+	- Note: 20261201, Properties puts only a page's label text on its stack. The page holds its label without sinking it, so the image page's floating label leaked with each window. It's inherited, and dg29m's sanitizer lane run found it, since dg29m took the pages the same way. Both drop a floating label now, as a container would. dg29m failed natively on b29w in session 0, which has no monitor, on GDK's and the Windows backend's own messages.
+	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back. Properties drops a floating tab label itself, rather than the property page sinking it, since an extension may hand over a label it then unrefs. That site has no test of its own, since no test opens Properties on a picture in the sanitizer lane. dg29m skips with no monitor, as the other windowed tests do, rather than leaving the Windows backend's own messages out of its count.
+	- Test case: dg29m, Image tab closed while loading test. A stand-in address holds the open and each read until the test lets it go. Properties closes during the open, during the open with a stream still handed back, and during a read. The page has to outlive the call, then go, with nothing added to it and nothing logged. It also checks a full load fills the tab, and a read error names the file.
+	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone. Every place that takes an extension's property pages: Properties is the only one.
+	- Verified: 20261201, dg29m fails before the fix, with the page freed while its open was out and then a crash, and passes after. dfyb0, ddxes, de55r and dg29n pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261201, dg29m passes in the sanitizer lane and the plain suite. In the lane it fails on the old code with the tab labels leaked. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
+	- Branch: rc1c-2026112815520066
+	- Commit: 255f7fe3, 8a806be5
+	- Acceptance signoff: Self-closed: dg29m fails before the fix and passes after.
+	- Closed: 20261201-170742
+
 - Code review 20261128 item 60. Run in Terminal on a program whose path has a space passes a stray backslash to most terminals, so it fails.
 	- ID: 2026112815520060
 	- Type: Bug
@@ -17455,6 +17429,32 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 521e7124
 	- Acceptance signoff: Self-closed: dd5df's new check fails without the change and passes with it.
 	- Closed: 20261123-130250
+
+- Code review 20261128 item 121. Closing Properties while its image chooser is open can use the freed window.
+	- ID: 2026112815520121
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: in Properties, open the custom icon chooser, then close the Properties window from the window manager.
+	- Incorrect behavior: the chooser's answer is applied to the freed window.
+	- Expected behavior: no use of a freed window.
+	- Reproduced: yes, 20261201, Linux. With Properties closed under the chooser, the chooser stayed up, and its Open answer crashed the program.
+	- Actual cause: the chooser ran its own loop with the window in a plain pointer. Closing the window cleared its pointer to the chooser but left the chooser up, still bound to the freed window, and left the chooser's weak pointer aimed into it.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Inherited from upstream. Confirmed.
+	- Closed reason: Done
+	- Actual fix: closing Properties closes its icon chooser, which ends the chooser's loop with no answer. The chooser's caller holds the dialog across the loop and returns at once when the window has gone.
+	- Decisions: the chooser closes rather than staying up with nowhere to apply its answer.
+	- Test case: dg29n, Icon chooser after Properties closed test: in the real program, Properties opens on a file, the icon chooser opens with a picture picked, and Properties closes under it. The chooser has to close with it, and the program keep running.
+	- Swept: 8 of the other 26 gtk_dialog_run callers, the ones under src/ outside the archive dialog. 5 use a window, page or widget that can close meanwhile, filed as 2026120117075209, whose Sweep line has the other 18. The hold on the dialog isn't pinned by dg29n, since the chooser's own folder load keeps it alive there.
+	- Verified: 20261201, dg29n fails before the fix, with the chooser left open and the program crashing on its answer, and passes after. dg29m, ddxes, de55r and dfyb0 pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1c-2026112815520066
+	- Commit: 0a4751a8
+	- Acceptance signoff: Self-closed: dg29n fails before the fix and passes after.
+	- Closed: 20261201-170742
 
 - Code review 20261128 item 112. A content search whose pattern can't be compiled returns every file as a hit.
 	- ID: 2026112815520112
