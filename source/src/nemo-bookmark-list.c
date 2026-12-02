@@ -560,6 +560,7 @@ nemo_bookmark_list_move_item (NemoBookmarkList *bookmarks,
 						 bookmark_item->data,
 						 destination);
 	}
+	g_list_free_1 (bookmark_item);
 
 	nemo_bookmark_list_save_file (bookmarks);
 }

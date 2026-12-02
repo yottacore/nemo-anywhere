@@ -25,7 +25,7 @@
  *
  * gvfs's trash backend isn't in the test image, so a stand-in trash scheme is registered when the window shows, as the Windows build registers its own. Its folder stays empty, since the trash is canceled.
  *
- * A write into freed memory is silent in a plain build, so free() is wrapped here. The block that held the view is kept back and filled with a pattern rather than freed. A pointer read from it then faults, and a write to it shows when the pattern is checked. Under AddressSanitizer the wrap stands aside, since the sanitizer watches freed memory itself.
+ * A write into freed memory is silent in a plain build, so free() is wrapped here. The block that held the view is kept back and filled with a pattern rather than freed. A pointer read from it then faults, and a write to it shows when the pattern is checked. A sanitizer build has no wrap at all, since the sanitizer watches freed memory itself, and a preloaded free() comes ahead of the sanitizer's and gets calls before it has started, which crashed the program at start.
  *
  * NEMO_TRASHCLOSED_FOLDER names the folder and NEMO_TRASHCLOSED_TRASH the stand-in trash. Writes "ok"/"FAIL" lines and "done" to NEMO_TRASHCLOSED_OUT, at the end of the steps or at exit, whichever comes first. */
 
@@ -36,6 +36,15 @@
 #include <string.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
+
+#if defined (__has_feature)
+#if __has_feature (address_sanitizer)
+#define PROBE_SANITIZED 1
+#endif
+#endif
+#if defined (__SANITIZE_ADDRESS__)
+#define PROBE_SANITIZED 1
+#endif
 
 #define POISON 0xa5
 
@@ -48,14 +57,20 @@ static int         waited;
 static int         step;
 static int         step_at;
 static gboolean    finished;
-static gboolean    sanitizer;
 static gboolean    view_finalized;
 
+#ifdef PROBE_SANITIZED
+static const gboolean sanitizer = TRUE;
+#else
+static const gboolean sanitizer = FALSE;
 static void (*next_free) (void *);
 static __thread gboolean resolving;
 static char *watch_at;
+#endif
 static unsigned char *kept;
 static size_t kept_size;
+
+#ifndef PROBE_SANITIZED
 
 /* The view's block, kept back and filled when it would be freed. */
 void
@@ -86,6 +101,7 @@ free (void *p)
 
 	real (p);
 }
+#endif
 
 static void
 report (gboolean passed, const char *what)
@@ -136,9 +152,11 @@ static void
 view_gone (gpointer view)
 {
 	view_finalized = TRUE;
-	if (!sanitizer) {
-		__atomic_store_n (&watch_at, (char *) view, __ATOMIC_RELEASE);
-	}
+#ifndef PROBE_SANITIZED
+	__atomic_store_n (&watch_at, (char *) view, __ATOMIC_RELEASE);
+#else
+	(void) view;
+#endif
 }
 
 /* gvfs's trash isn't here, and without a trash scheme the view hides Move to Trash. Every trash address names an empty folder. */
@@ -388,6 +406,5 @@ start (void)
 	if (out == NULL) {
 		return;
 	}
-	sanitizer = dlsym (RTLD_DEFAULT, "__asan_init") != NULL;
 	g_timeout_add (100, tick, NULL);
 }

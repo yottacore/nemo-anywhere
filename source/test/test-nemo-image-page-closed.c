@@ -393,13 +393,18 @@ show_page (Shown *shown)
 		pages = nemo_property_page_provider_get_pages (NEMO_PROPERTY_PAGE_PROVIDER (p->data), files);
 		for (l = pages; l != NULL; l = l->next) {
 			GtkWidget *w = NULL;
+			GtkWidget *label = NULL;
 
-			g_object_get (l->data, "page", &w, NULL);
+			g_object_get (l->data, "page", &w, "label", &label, NULL);
 			if (NEMO_IS_IMAGE_PROPERTIES_PAGE (w) && shown->page == NULL) {
 				shown->page = w;
 				gtk_container_add (GTK_CONTAINER (shown->window), w);
 			}
 			g_object_unref (w);
+			/* Properties puts only the label's text on its stack, and drops a floating label as here. */
+			g_object_ref_sink (label);
+			g_object_unref (label);
+			g_object_unref (label);
 			g_object_unref (l->data);
 		}
 		g_list_free (pages);
@@ -575,6 +580,12 @@ main (int argc, char **argv)
 	g_setenv ("LANGUAGE", "C", TRUE);
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
+	/* GDK and the Windows backend log messages of their own with no monitor, as in a service session, and this counts them. The windowed run takes it. */
+	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
+		g_print ("SKIP: no monitor\n");
 		g_free (tmp);
 		return 77;
 	}

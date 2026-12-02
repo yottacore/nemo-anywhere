@@ -4689,6 +4689,9 @@ append_extension_pages (NemoPropertiesWindow *window)
 					   page);
 
 			g_object_unref (page_widget);
+			/* Only its text goes on the stack. The page holds the label without sinking it, so a floating one is dropped here, as a container would. */
+			g_object_ref_sink (label);
+			g_object_unref (label);
 			g_object_unref (label);
 
 			g_object_unref (page);

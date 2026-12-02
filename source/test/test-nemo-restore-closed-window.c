@@ -107,6 +107,12 @@ main (int argc, char *argv[])
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 	config = test_scratch_config_home ("nemo-restore-closed-home-XXXXXX");
 	test_init (&argc, &argv);
+	/* GDK logs criticals of its own with no monitor, as in a service session on Windows, and this counts them. The windowed run takes it. */
+	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
+		g_print ("SKIP: no monitor\n");
+		g_free (config);
+		return 77;
+	}
 	g_log_set_default_handler (count_logs, NULL);
 	nemo_global_preferences_init ();
 

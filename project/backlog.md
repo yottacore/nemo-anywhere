@@ -693,7 +693,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
 	- ID: 2026120111000655
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261201-110006
 	- Opened by: work on 2026112815520015
@@ -709,10 +710,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions: the tree's New Folder fix has no test of its own. Its job asks nothing, so a test can't hold it open while the window closes.
 	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. Only the trash job's view and the tree's New Folder were plain pointers. Restore from Trash is 2026112815520081. The rest hold a weak pointer or a reference, or pass no callback data.
 	- Verified: 20261201, dg28b fails before the fix, with the program crashing as the job ends, and passes after. dg28a, df037, dezmt, dg1y4, dg1y5, dcr4f, df066, dd8dp, dcsz0, dcsz1 and dde3c pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
-	- Needs local test suite run?: dg28b in the sanitizer lane, cicd/linux/test-sanitizers.bash, where its probe stands aside and leaves the freed view to the sanitizer.
+	- Verified: 20261201, dg28b passes in the sanitizer lane, and fails again at start there with the old probe. It still passes in the plain suite.
 	- Branch: rc1c-2026120111000655
-	- Commit: c39c245c
-	- Note: 20261201, dg28b fails in the sanitizer lane, twice: the program exits at start with a segfault and no sanitizer report as soon as the probe is preloaded, so the probe never finishes. A probable cause, read only, is the probe's own `free()`, which under `LD_PRELOAD` comes ahead of the sanitizer's.
+	- Commit: c39c245c, 595e601b
+	- Note: 20261201, dg28b failed in the sanitizer lane: the program exited at start with a segfault and no sanitizer report as soon as the probe was preloaded. The cause was the probe's own `free()` wrap, preloaded ahead of the sanitizer's. A sanitizer build of the probe leaves the wrap out now, and the plain build keeps it.
+	- Acceptance signoff: Self-closed: dg28b passes in the sanitizer lane, where it failed.
+	- Closed: 20261201-190507
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
@@ -1350,13 +1353,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- It also reads each bookmark's emblems from the file metadata, and turns off the file watch, both of which belong to the main thread.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Actual fix: the bookmarks text and the metadata text are built on the main thread when a save starts, and the thread only writes those 2 strings. The file watch is turned off on the main thread too, and the old watch is now freed rather than leaked on every save. The metadata file is written before the save reports back, so the next queued save can't overlap it.
+	- Note: 20261201, moving a bookmark leaked the list link it was moved out of. It's inherited, and dg2aq's sanitizer lane run found it. The link is freed now.
 	- Decisions:
 		- A queued save takes its snapshot when it starts, not when it was asked for, so the last save always writes the list as it is.
-	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks.
+	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks. Links taken out of a list in the program, the private library and eel: only the bookmark move didn't free its link.
 	- Branch: rc1c-2026112815520065
-	- Commit: 12ef5b51
+	- Commit: 12ef5b51, 98621637
 	- Test case: dg2aq, a save held while 2 bookmarks are deleted and one moved. No bookmark may be read off the main thread, the held save writes the list as it was, and the file ends as the list is.
 	- Verified: dg2aq failed before the fix, with 27 bookmark reads off the main thread, and passes after. dftxy, dftxz and dfty7 still pass. Format and lint pass. Both analyzers are clean on the 2 changed files.
+	- Verified: 20261201, dg2aq passes in the sanitizer lane and the plain suite. In the lane it fails on the old move code with a 24-byte leak. dftxy, dftxz and dfty7 pass.
 	- Acceptance signoff: Self-closed: reproduced, and its test failed before the fix and passes after.
 	- Closed: 20261201-173342
 
@@ -1378,12 +1383,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Actual fix: each open and read holds a reference to the page, since the read writes into the page's own buffer. Closing the page cancels them, and a call that comes back after that, with a stream or not, closes the file and frees the loaders without touching the page. The page keeps its own copy of the file's address and type, since nothing holds the file info until the open comes back.
 		- A read error named no file, from casting the stream to a file, and now names it. The XMP list values leaked their joined text.
-	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back.
+	- Note: 20261201, Properties puts only a page's label text on its stack. The page holds its label without sinking it, so the image page's floating label leaked with each window. It's inherited, and dg29m's sanitizer lane run found it, since dg29m took the pages the same way. Both drop a floating label now, as a container would. dg29m failed natively on b29w in session 0, which has no monitor, on GDK's and the Windows backend's own messages.
+	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back. Properties drops a floating tab label itself, rather than the property page sinking it, since an extension may hand over a label it then unrefs. That site has no test of its own, since no test opens Properties on a picture in the sanitizer lane. dg29m skips with no monitor, as the other windowed tests do, rather than leaving the Windows backend's own messages out of its count.
 	- Test case: dg29m, Image tab closed while loading test. A stand-in address holds the open and each read until the test lets it go. Properties closes during the open, during the open with a stream still handed back, and during a read. The page has to outlive the call, then go, with nothing added to it and nothing logged. It also checks a full load fills the tab, and a read error names the file.
-	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone.
+	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone. Every place that takes an extension's property pages: Properties is the only one.
 	- Verified: 20261201, dg29m fails before the fix, with the page freed while its open was out and then a crash, and passes after. dfyb0, ddxes, de55r and dg29n pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261201, dg29m passes in the sanitizer lane and the plain suite. In the lane it fails on the old code with the tab labels leaked. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
 	- Branch: rc1c-2026112815520066
-	- Commit: 255f7fe3
+	- Commit: 255f7fe3, 8a806be5
 	- Acceptance signoff: Self-closed: dg29m fails before the fix and passes after.
 	- Closed: 20261201-170742
 
@@ -1809,11 +1816,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Actual cause: the restore kept the window in a plain pointer while a thread made the original folders, then handed it to the move job.
 	- Actual fix: the restore holds a weak pointer to the window, so a window closed meanwhile reaches the move job as no parent.
-	- Decisions: the restore still goes ahead when the window has closed, since it was asked for. Only the parent is dropped.
-	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. The trash job's view and the tree's New Folder are 2026120111000655. The rest hold a weak pointer or a reference, or pass no callback data.
+	- Note: 20261201, the thread that makes the original folders never freed its list of them, so each restore leaked it. It's inherited, and dg28a's sanitizer lane run found it. It's freed now. dg28a failed natively on b29w in session 0, which has no monitor, since GDK logs a critical there and the test counts criticals.
+	- Decisions: the restore still goes ahead when the window has closed, since it was asked for. Only the parent is dropped. dg28a skips with no monitor, as the other windowed tests do, rather than leaving GDK's own criticals out of its count. The windowed run on the same box runs it.
+	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. The trash job's view and the tree's New Folder are 2026120111000655. The rest hold a weak pointer or a reference, or pass no callback data. Lists taken from a hash table's keys: only the folder thread didn't free its list. The search engine's accounting report loses one too, in a debug build only, and is left alone.
 	- Verified: 20261201, dg28a fails before the fix, with criticals on the freed window, and passes after. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261201, dg28a passes in the sanitizer lane and the plain suite. In the lane it fails on the old thread code with a 24-byte leak. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
 	- Branch: rc1c-2026120111000655
-	- Commit: ca235374
+	- Commit: ca235374, b815cf88
 	- Acceptance signoff: Self-closed: dg28a fails before the fix and passes after.
 	- Closed: 20261201-162854
 

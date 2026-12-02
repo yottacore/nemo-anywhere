@@ -2316,6 +2316,7 @@ ensure_dirs_task_thread_func (GTask *task,
 		g_file_make_directory_with_parents (original_dir_location, cancellable, NULL);
 		g_object_unref (original_dir_location);
 	}
+	g_list_free (original_dirs);
 
 	g_task_return_pointer (task, NULL, NULL);
 }
