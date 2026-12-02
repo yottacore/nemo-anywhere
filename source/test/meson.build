@@ -2016,6 +2016,21 @@ if not is_windows
     timeout: 120
   )
 
+  # Preloaded too; it closes Properties under its icon chooser.
+  icon_chooser_closed_probe = shared_module('test-nemo-icon-chooser-closed-probe',
+    [ 'test-nemo-icon-chooser-closed-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dg29n Icon chooser after Properties closed test',
+    executable('test-nemo-icon-chooser-closed',
+      [ 'test-nemo-icon-chooser-closed.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, gtk, test_scratch ],
+    ),
+    args: [ nemo, icon_chooser_closed_probe ],
+    timeout: 120
+  )
+
   # Preloaded too; it deletes, copies and pastes by key from inside.
   edit_keys_probe = shared_module('test-nemo-edit-keys-probe',
     [ 'test-nemo-edit-keys-probe.c' ],
@@ -2529,6 +2544,23 @@ test('dfyb0 Launcher edit in Properties test',
     [ 'test-nemo-ditem-edit.c', '../src/nemo-desktop-item-properties.c' ],
     include_directories: [ rootInclude, include_directories('../src') ],
     dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
+image_page_deps = []
+if exempi_enabled
+  image_page_deps += exempi
+endif
+if libexif_enabled
+  image_page_deps += libexif
+endif
+test('dg29m Image tab closed while loading test',
+  executable('test-nemo-image-page-closed',
+    [ 'test-nemo-image-page-closed.c', '../src/nemo-image-properties-page.c' ],
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, nemo_extension, test_scratch ] + image_page_deps,
     c_args: nemo_definitions,
   ),
   args: []

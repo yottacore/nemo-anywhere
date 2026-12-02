@@ -33,6 +33,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
+	- ID: 2026120117075209
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261201-170752
+	- Opened by: work on 2026112815520121
+	- Related IDs: 2026112815520121, 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
+	- Expected behavior: the question closes with its window, or its answer is dropped.
+	- Reproduced: no. Read only.
+	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
+	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same shape in Properties' icon chooser. Plausible.
+	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
+	- Test case: none yet.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -1281,7 +1298,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
 	- ID: 2026112815520066
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1293,7 +1310,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the page's file calls keep no reference to it, and a canceled call still calls back.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Closed reason: Done
+	- Actual fix: each open and read holds a reference to the page, since the read writes into the page's own buffer. Closing the page cancels them, and a call that comes back after that, with a stream or not, closes the file and frees the loaders without touching the page. The page keeps its own copy of the file's address and type, since nothing holds the file info until the open comes back.
+		- A read error named no file, from casting the stream to a file, and now names it. The XMP list values leaked their joined text.
+	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back.
+	- Test case: dg29m, Image tab closed while loading test. A stand-in address holds the open and each read until the test lets it go. Properties closes during the open, during the open with a stream still handed back, and during a read. The page has to outlive the call, then go, with nothing added to it and nothing logged. It also checks a full load fills the tab, and a read error names the file.
+	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone.
+	- Verified: 20261201, dg29m fails before the fix, with the page freed while its open was out and then a crash, and passes after. dfyb0, ddxes, de55r and dg29n pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1c-2026112815520066
+	- Commit: 255f7fe3
+	- Acceptance signoff: Self-closed: dg29m fails before the fix and passes after.
+	- Closed: 20261201-170742
 
 - Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
 	- ID: 2026112815520067
@@ -2306,7 +2333,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 121. Closing Properties while its image chooser is open can use the freed window.
 	- ID: 2026112815520121
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -2315,10 +2342,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: in Properties, open the custom icon chooser, then close the Properties window from the window manager.
 	- Incorrect behavior: the chooser's answer is applied to the freed window.
 	- Expected behavior: no use of a freed window.
-	- Reproduced: no. Read only.
-	- Possible cause: the window is destroyed while the chooser's dialog runs.
-	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
-	- Test case: none yet.
+	- Reproduced: yes, 20261201, Linux. With Properties closed under the chooser, the chooser stayed up, and its Open answer crashed the program.
+	- Actual cause: the chooser ran its own loop with the window in a plain pointer. Closing the window cleared its pointer to the chooser but left the chooser up, still bound to the freed window, and left the chooser's weak pointer aimed into it.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Inherited from upstream. Confirmed.
+	- Closed reason: Done
+	- Actual fix: closing Properties closes its icon chooser, which ends the chooser's loop with no answer. The chooser's caller holds the dialog across the loop and returns at once when the window has gone.
+	- Decisions: the chooser closes rather than staying up with nowhere to apply its answer.
+	- Test case: dg29n, Icon chooser after Properties closed test: in the real program, Properties opens on a file, the icon chooser opens with a picture picked, and Properties closes under it. The chooser has to close with it, and the program keep running.
+	- Swept: 8 of the other 26 gtk_dialog_run callers, the ones under src/ outside the archive dialog. 5 use a window, page or widget that can close meanwhile, filed as 2026120117075209, whose Sweep line has the other 18. The hold on the dialog isn't pinned by dg29n, since the chooser's own folder load keeps it alive there.
+	- Verified: 20261201, dg29n fails before the fix, with the chooser left open and the program crashing on its answer, and passes after. dg29m, ddxes, de55r and dfyb0 pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1c-2026112815520066
+	- Commit: 0a4751a8
+	- Acceptance signoff: Self-closed: dg29n fails before the fix and passes after.
+	- Closed: 20261201-170742
 
 - Code review 20261128 item 135. Showing several files of one folder from another program opens one window per file.
 	- ID: 2026112815520135
