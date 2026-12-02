@@ -52,7 +52,7 @@ static gint hold_next_save = 0;
 static gint save_parked = 0;
 static gint save_released = 0;
 static GMutex written_lock;
-static GPtrArray *written;
+static GPtrArray *save_writes;
 
 static void
 note_read (void)
@@ -97,8 +97,8 @@ test_replace_contents (GFile *file, const char *contents, gsize length, const ch
 		}
 	}
 	g_mutex_lock (&written_lock);
-	if (written != NULL) {
-		g_ptr_array_add (written, g_strndup (contents, length));
+	if (save_writes != NULL) {
+		g_ptr_array_add (save_writes, g_strndup (contents, length));
 	}
 	g_mutex_unlock (&written_lock);
 	return g_file_replace_contents (file, contents, length, etag, make_backup, flags, new_etag,
@@ -244,7 +244,7 @@ check_snapshot (const char *path, const char *line)
 	check (g_atomic_int_get (&off_thread_reads) == 0);
 
 	g_mutex_lock (&written_lock);
-	written = g_ptr_array_new_with_free_func (g_free);
+	save_writes = g_ptr_array_new_with_free_func (g_free);
 	g_mutex_unlock (&written_lock);
 
 	/* As 2 quick Delete presses and a drag in the Bookmarks window, with the first delete's save still going. */
@@ -266,13 +266,13 @@ check_snapshot (const char *path, const char *line)
 
 	/* The held save writes the list as it was when it was asked for, and the last one the list as it is now. */
 	g_mutex_lock (&written_lock);
-	check (written->len >= 2);
-	if (written->len >= 2) {
-		check (g_strcmp0 (g_ptr_array_index (written, 0), held) == 0);
-		check (g_strcmp0 (g_ptr_array_index (written, written->len - 1), after) == 0);
+	check (save_writes->len >= 2);
+	if (save_writes->len >= 2) {
+		check (g_strcmp0 (g_ptr_array_index (save_writes, 0), held) == 0);
+		check (g_strcmp0 (g_ptr_array_index (save_writes, save_writes->len - 1), after) == 0);
 	}
-	g_ptr_array_unref (written);
-	written = NULL;
+	g_ptr_array_unref (save_writes);
+	save_writes = NULL;
 	g_mutex_unlock (&written_lock);
 	text = read_file (path);
 	check (g_strcmp0 (text, after) == 0);
