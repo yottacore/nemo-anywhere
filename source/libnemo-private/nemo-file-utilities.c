@@ -2290,6 +2290,9 @@ ensure_dirs_task_ready_cb (G_GNUC_UNUSED GObject *_source,
 
 	g_list_free (original_dirs);
 
+	if (data->parent_window != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (data->parent_window), (gpointer *) &data->parent_window);
+	}
 	g_hash_table_unref (data->original_dirs_hash);
 	g_free (data);
 }
@@ -2325,7 +2328,11 @@ restore_files_ensure_parent_directories (GHashTable *original_dirs_hash,
 	GTask *ensure_dirs_task;
 
 	data = g_new0 (RestoreFilesData, 1);
+	/* The window can close while the folders are made, and the move then goes ahead with no parent. */
 	data->parent_window = parent_window;
+	if (parent_window != NULL) {
+		g_object_add_weak_pointer (G_OBJECT (parent_window), (gpointer *) &data->parent_window);
+	}
 	data->original_dirs_hash = g_hash_table_ref (original_dirs_hash);
 
 	ensure_dirs_task = g_task_new (NULL, NULL, ensure_dirs_task_ready_cb, data);

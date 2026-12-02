@@ -639,7 +639,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
 	- ID: 2026120111000655
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261201-110006
 	- Opened by: work on 2026112815520015
@@ -647,9 +647,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: trash a big folder from a window, and close the window before the job ends.
 	- Expected behavior: the job ends with nothing touching a view that's gone.
-	- Reproduced: no. Plausible: read only. `trash_or_delete_done_cb` in nemo-view.c sets a field on the view it was handed, with no reference or weak pointer keeping it.
-	- Origin: inherited from upstream. Not seen by an earlier round. The code review's lifetime items don't name it.
-	- Test case: none yet.
+	- Reproduced: yes, 20261201, Linux. A trash canceled after its window closed and its view was freed crashed the program as the job ended.
+	- Origin: inherited from upstream. Not seen by an earlier round. The code review's lifetime items don't name it. Confirmed.
+	- Test case: dg28b, Trash job ending after its window closed test: a trash waits at the delete test guard, the window closes and its view is freed, then the trash is canceled. Nothing may write to the freed view, and the file stays.
+	- Actual cause: the trash job was handed the view itself, with no reference or weak pointer, and its done callback set a field on it when the job was canceled. The view goes with its window.
+	- Actual fix: the trash job gets a weak pointer to the view, which clears when the view goes, and the done callback leaves it alone then. The tree's New Folder handed its job the tree the same way, and gets a weak pointer too.
+	- Decisions: the tree's New Folder fix has no test of its own. Its job asks nothing, so a test can't hold it open while the window closes.
+	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. Only the trash job's view and the tree's New Folder were plain pointers. Restore from Trash is 2026112815520081. The rest hold a weak pointer or a reference, or pass no callback data.
+	- Verified: 20261201, dg28b fails before the fix, with the program crashing as the job ends, and passes after. dg28a, df037, dezmt, dg1y4, dg1y5, dcr4f, df066, dd8dp, dcsz0, dcsz1 and dde3c pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Needs local test suite run?: dg28b in the sanitizer lane, cicd/linux/test-sanitizers.bash, where its probe stands aside and leaves the freed view to the sanitizer.
+	- Branch: rc1c-2026120111000655
+	- Commit: c39c245c
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
@@ -1680,7 +1688,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 81. Restore from Trash can use a closed window.
 	- ID: 2026112815520081
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1689,10 +1697,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: restore an item whose folder is on a slow or sleeping disk, and close the window before the folder check finishes.
 	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
 	- Expected behavior: no use of a freed window.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261201, Linux. With the window closed before the folder check ended, the move job was handed the freed window, and GLib and the program logged criticals on it.
 	- Possible cause: no reference or weak pointer on the window.
-	- Origin: inherited from upstream 6.6.4. Plausible.
-	- Test case: none yet.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dg28a, Restore after its window closed test: the window closes right after Restore from Trash starts, and the item has to come back with no critical.
+	- Closed reason: Done
+	- Actual cause: the restore kept the window in a plain pointer while a thread made the original folders, then handed it to the move job.
+	- Actual fix: the restore holds a weak pointer to the window, so a window closed meanwhile reaches the move job as no parent.
+	- Decisions: the restore still goes ahead when the window has closed, since it was asked for. Only the parent is dropped.
+	- Swept: every file job started from the program and the private library with a done callback, and every stored parent window held across a wait. The trash job's view and the tree's New Folder are 2026120111000655. The rest hold a weak pointer or a reference, or pass no callback data.
+	- Verified: 20261201, dg28a fails before the fix, with criticals on the freed window, and passes after. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Branch: rc1c-2026120111000655
+	- Commit: ca235374
+	- Acceptance signoff: Self-closed: dg28a fails before the fix and passes after.
+	- Closed: 20261201-162854
 
 - Code review 20261128 item 82. On Linux with gvfs, removing a custom icon or a note that another file manager set doesn't stick.
 	- ID: 2026112815520082

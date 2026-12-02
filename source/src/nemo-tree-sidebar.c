@@ -1057,12 +1057,20 @@ fm_tree_view_open_in_new_window_cb (G_GNUC_UNUSED GtkAction *action,
 	fm_tree_view_activate_file (view, view->details->popup_file, NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
 }
 
+/* data is a weak pointer to the tree, since the window can close before the job ends. */
 static void
 new_folder_done (GFile *new_folder, 
 		 gboolean success,
 		 gpointer data)
 {
+	GtkWidget **weak_tree = data;
+	GtkWidget *tree = *weak_tree;
 	GList *list;
+
+	if (tree != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (tree), (gpointer *) weak_tree);
+	}
+	g_free (weak_tree);
 
 	/* NULL on failure or abort. */
 	if (!success || new_folder == NULL) {
@@ -1076,7 +1084,7 @@ new_folder_done (GFile *new_folder,
 	/* Its first name can be a path, as with New folder in a view. */
 	nemo_file_set_fresh_folder (list->data, TRUE);
 
-	nemo_properties_window_present (list, GTK_WIDGET (data), NULL);
+	nemo_properties_window_present (list, tree, NULL);
 
         nemo_file_list_free (list);
 }
@@ -1086,12 +1094,17 @@ fm_tree_view_create_folder_cb (G_GNUC_UNUSED GtkAction *action,
 			       FMTreeView *view)
 {
 	char *parent_uri;
+	GtkWidget **weak_tree;
+
+	weak_tree = g_new0 (GtkWidget *, 1);
+	*weak_tree = GTK_WIDGET (view->details->tree_widget);
+	g_object_add_weak_pointer (G_OBJECT (*weak_tree), (gpointer *) weak_tree);
 
 	parent_uri = nemo_file_get_uri (view->details->popup_file);
 	nemo_file_operations_new_folder (GTK_WIDGET (view->details->tree_widget),
 					     NULL,
 					     parent_uri,
-					     new_folder_done, view->details->tree_widget);
+					     new_folder_done, weak_tree);
 
 	g_free (parent_uri);
 }

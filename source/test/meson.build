@@ -1041,6 +1041,17 @@ test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
 
+test('dg28a Restore after its window closed test',
+  executable('test-nemo-restore-closed-window',
+    [ 'test-nemo-restore-closed-window.c', 'test.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  timeout: 60
+)
+
 move_conflict = executable('test-nemo-move-conflict',
   [ 'test-nemo-move-conflict.c', 'test.c' ],
   include_directories: [ rootInclude, ],
@@ -2055,6 +2066,21 @@ if not is_windows
     outside_remove,
     args: [ nemo, outside_remove_probe, 'icon-view' ],
     timeout: 180
+  )
+
+  # Preloaded too; it closes the window while a trash job waits, and keeps the freed view's memory back.
+  trash_closed_view_probe = shared_module('test-nemo-trash-closed-view-probe',
+    [ 'test-nemo-trash-closed-view-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dg28b Trash job ending after its window closed test',
+    executable('test-nemo-trash-closed-view',
+      [ 'test-nemo-trash-closed-view.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, trash_closed_view_probe ],
+    timeout: 120
   )
 
   # Preloaded too; it reloads a big folder and times emptying the view.
