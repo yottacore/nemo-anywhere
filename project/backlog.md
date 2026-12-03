@@ -33,6 +33,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
+	- ID: 2026120314354749
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-143547
+	- Opened by: 2026112815520043
+	- Related IDs: 2026112815520043, 2026093010493450
+	- Target version: rc.1
+	- Steps to reproduce: a local folder shown in the tree has a symlink onto a mounted share that isn't answering. Let the tree check whether that folder has sub-folders.
+	- Incorrect behavior: the check reads each link's target to get its type, which waits on the share, about 20 s if it's dead, and holds up every other folder's check behind it. The type list a folder builds for its contents does the same.
+	- Expected behavior: design.md "Speed, memory and size", nothing goes to a share without someone asking. A link onto one is taken as a link.
+	- Reproduced: no, read only. Plausible.
+	- Possible cause: both list the folder with GLib's own walk, which follows every link, rather than the share-aware listing.
+	- Test case: none yet.
+
 - On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
 	- ID: 2026120313444271
 	- Type: Bug
@@ -561,7 +577,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
 	- ID: 2026112815520042
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -574,16 +591,26 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the rename and the set attributes callbacks were missed when the other info reads moved to the share-aware read.
 	- Origin: inherited query lines, left behind by cbd35596 20261005 (share follow-ups). A missed twin of 2026093010493450. Confirmed.
-	- Test case: none yet.
+	- Actual fix: both read the file again the way the listing does, following a link only once someone has opened it. On Windows that read doesn't follow links, the same as the listing there.
+	- Swept: every place that hands a fresh read to a file's info. The folder listing, new files, and the single-file read already went through the share-aware read. These 2 were the only others.
+	- Test case: ddhtb, Share visits test: a link onto the share stays a plain link after a rename, and after a permission change.
+	- Verified: 20261203, both checks fail on the old code and pass after, and the permission one fails with only its own half put back. dg3n7, de1ba and the search tests pass. Both analyzers report nothing on the 2 changed files.
+	- Branch: dec3-2026112815520042
+	- Commit: bbff356b
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261203-144023
 
 - Code review 20261128 item 43. A recursive search walks into network shares, through a link to one or into one mounted inside the folder.
 	- ID: 2026112815520043
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
+		- Waits on dg1zf in the native Windows gate. Linux passed.
+	- Needs external testing: dg1zf on b29w, for the junction cases. The Windows walk now lists a link as itself and follows it only when it doesn't lead onto a share.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
+	- Related IDs: 2026120314354749
 	- Target version: rc.1
 	- Steps to reproduce: in `~/work`, put a link `nas` to a mounted share. Search `~/work` recursively for any name.
 	- Incorrect behavior: the whole share is walked and its files come back as hits. A share that doesn't answer stalls the search for each call.
@@ -592,7 +619,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the walk follows links and never asks whether a folder is on a share.
 	- Origin: inherited walk. The resolve of every child came back in the 20261122 code fixup. Not seen by an earlier round. Confirmed.
 	- Note: the skip list's link resolve went from upstream's to GLib's and back on 20261122, to catch links into `/proc`. Fix it with this item so the 2 don't flip again.
-	- Test case: none yet.
+	- Actual fix: the walk lists each folder without following links. A link onto a share other than the folder's is kept as the link: it's still a hit by name, but it isn't walked or content searched. Any other link is followed as before. A folder mounted from a share isn't walked either. Both are read from the link's text and the mount table. After the skip list resolves a link, a chain that ends on a share isn't walked.
+	- Decisions:
+		- The skip list keeps resolving links with realpath off Windows, so a link into `/proc` or `/run` is still skipped. The share test runs first and the resolve only runs when it says no, since resolving goes to the share. The order is in design.md "Speed, memory and size", with a comment at the site.
+		- A search started on a share walks it, links onto that same share included, since someone went there.
+		- A chain whose first link is local still gets resolved once off Windows, as the listing does. It's only kept from being walked. On Windows the resolve is by text, so a junction to a junction onto a share is still walked. Left alone, as a rare case.
+	- Swept: the other walks that follow every link in a folder. The tree's sub-folder check and a folder's type list do, filed as 2026120314354749. The delete, copy and permission walks don't follow links. The Windows index search doesn't walk.
+	- Test case: dg1zf, Search skip list test: a link onto the share, a share mounted inside the folder, and a chain ending on the share aren't walked. The link is still a hit by name. A search started on the share walks it. With no shares, every link is followed. The chain case is POSIX only.
+	- Verified: 20261203, on Linux. The link and mount checks fail on the old code, and the chain check fails with only the chain test taken out. All pass after. The other search tests pass. Both analyzers report nothing on the changed files, and the Windows cross build is clean.
+	- Branch: dec3-2026112815520042
+	- Commit: 46bc0622
 
 - Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
 	- ID: 2026112815520045

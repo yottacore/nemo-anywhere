@@ -24,7 +24,8 @@
  * used to ask about a file there with no one going to it: the per-file
  * questions behind a link onto it, a bookmark's existence check, an action's
  * folder test on the selection, a custom icon read for a draw, and the folder
- * listing following a link onto it. The share paths named here mostly don't
+ * listing following a link onto it, or reading it again after a rename or a
+ * change to its attributes. The share paths named here mostly don't
  * exist, so a check that does go and look comes out differently from one that
  * doesn't. A folder on the share counts as a share too, so counts and
  * thumbnails are off there by default. The prune's case is in
@@ -386,6 +387,78 @@ check_bookmarks (void)
 	g_object_unref (at_home);
 }
 
+static gboolean changed;
+
+static void
+changed_done (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFile *result_location, GError *error, G_GNUC_UNUSED gpointer data)
+{
+	check (error == NULL);
+	changed = TRUE;
+}
+
+static void
+wait_changed (void)
+{
+	int spins = 0;
+
+	while (!changed && spins++ < 2000) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (10000);
+	}
+	check (changed);
+}
+
+/* A rename or an attribute change reads the link again, the way the listing
+   does, so it stays a plain link (2026112815520042). */
+static void
+check_changed_link (void)
+{
+	g_autofree char *dir = g_build_filename (scratch, "changed", NULL);
+	g_autofree char *pics = g_build_filename (nas, "pics", NULL);
+	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
+	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
+	g_autoptr (GFileInfo) mode = g_file_info_new ();
+	NemoDirectory *directory;
+	NemoFile *file;
+	GList *files;
+	static int client;
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_mkdir_with_parents (pics, 0700) == 0);
+	check (symlink (pics, to_nas) == 0);
+
+	directory = nemo_directory_get_by_uri (uri);
+	g_assert_nonnull (directory);
+	nemo_directory_file_monitor_add (directory, &client, TRUE,
+					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
+	loaded = FALSE;
+	nemo_directory_call_when_ready (directory, NEMO_FILE_ATTRIBUTE_INFO, TRUE, ready, NULL);
+	wait_loaded ();
+
+	files = nemo_directory_get_file_list (directory);
+	file = nemo_file_ref (find_named (files, "to-nas"));
+	nemo_file_list_free (files);
+	check (reads_as_plain_link (file));
+
+	if (file != NULL) {
+		changed = FALSE;
+		nemo_file_rename (file, "to-nas-2", changed_done, NULL);
+		wait_changed ();
+		check (g_strcmp0 (nemo_file_peek_name (file), "to-nas-2") == 0);
+		check (reads_as_plain_link (file));
+
+		g_file_info_set_attribute_uint32 (mode, G_FILE_ATTRIBUTE_UNIX_MODE, 0700);
+		changed = FALSE;
+		nemo_file_set_attributes (file, mode, changed_done, NULL);
+		wait_changed ();
+		check (reads_as_plain_link (file));
+	}
+	nemo_file_unref (file);
+
+	nemo_directory_file_monitor_remove (directory, &client);
+	nemo_directory_unref (directory);
+}
+
 static NemoAction *
 folder_action (void)
 {
@@ -492,6 +565,7 @@ main (int argc, char *argv[])
 	check_counts ();
 	check_folders ();
 	check_listing ();
+	check_changed_link ();
 	check_bookmarks ();
 	check_action ();
 	check_custom_icon ();

@@ -2029,7 +2029,7 @@ rename_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		directory = op->file->details->directory;
 
@@ -2103,12 +2103,13 @@ rename_callback (GObject *source_object,
 								      new_file);
 		}
 
-		g_file_query_info_async (new_file,
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 rename_get_info_callback, op);
+		/* Read the way the listing does, or a renamed link onto a share gets followed (2026112815520042). */
+		nemo_query_listing_info_async (new_file,
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       rename_get_info_callback, op);
 		g_object_unref (new_file);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
@@ -6598,7 +6599,7 @@ set_attributes_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		if (nemo_file_update_info (op->file, new_info)) {
 			nemo_file_changed (op->file);
@@ -6630,12 +6631,12 @@ set_attributes_callback (GObject *source_object,
 					    &error);
 
 	if (res) {
-		g_file_query_info_async (G_FILE (source_object),
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 set_attributes_get_info_callback, op);
+		nemo_query_listing_info_async (G_FILE (source_object),
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       set_attributes_get_info_callback, op);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
 		g_error_free (error);
