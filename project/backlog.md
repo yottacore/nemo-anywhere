@@ -520,7 +520,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
+		- Waits on dg3n7 in the macOS suite and the FreeBSD lane. Then the warning's wording is left at signoff.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -534,7 +535,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Note: the direct permission boxes follow links, so the 2 paths disagree.
-	- Test case: none yet.
+	- Fixed: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
+	- Decisions:
+		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
+		- Links inside the tree are left alone, since their targets can be anywhere.
+		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
+	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
+	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
+	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
+	- Needs external testing: dg3n7 in the macOS suite and the FreeBSD lane.
+	- Branch: rc1d-2026112815520030
+	- Commit: 454519e9
 
 - Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
 	- ID: 2026112815520031

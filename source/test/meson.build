@@ -558,6 +558,16 @@ if not is_windows
     ),
     args: []
   )
+
+  # As root it gives up the capabilities that skip permission checks.
+  test('dg3n7 Apply permissions to enclosed files test',
+    executable('test-nemo-rec-permissions',
+      [ 'test-nemo-rec-permissions.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
 endif
 
 test('dfsfq Text around a NULL value test',

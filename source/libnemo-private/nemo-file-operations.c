@@ -201,6 +201,8 @@ typedef struct {
 	guint32 file_mask;
 	guint32 dir_permissions;
 	guint32 dir_mask;
+	/* Items whose permissions couldn't be read, set or listed. */
+	guint failed;
 } SetPermissionsJob;
 
 typedef struct {
@@ -7091,7 +7093,7 @@ set_permissions_job_done (gpointer user_data)
 	g_object_unref (job->file);
 
 	if (job->done_callback) {
-		job->done_callback (!job_aborted ((CommonJob *) job),
+		job->done_callback (!job_aborted ((CommonJob *) job) && job->failed == 0,
 				    job->done_callback_data);
 	}
 
@@ -7099,19 +7101,73 @@ set_permissions_job_done (gpointer user_data)
 	return FALSE;
 }
 
+/* Owner read and search on a folder: what the walk needs to list it and reach what's inside. Only the owner or root can set a mode, and root doesn't need them. */
+#define SET_PERMISSIONS_WALK_BITS 0500
+
+static void
+set_permissions_failed (SetPermissionsJob *job,
+			GFile *file,
+			GError *error)
+{
+	CommonJob *common = (CommonJob *) job;
+	char *primary, *secondary;
+	int response;
+
+	if (IS_IO_ERROR (error, CANCELLED)) {
+		g_error_free (error);
+		return;
+	}
+	job->failed++;
+	if (common->skip_all_error || job_aborted (common)) {
+		g_error_free (error);
+		return;
+	}
+
+	primary = f (_("Error while setting permissions."));
+	secondary = f (_("The permissions of %B couldn't be changed."), file);
+	response = run_warning (common, primary, secondary, error->message, TRUE,
+				GTK_STOCK_CANCEL, SKIP_ALL, SKIP, NULL);
+	if (response == 0 || response == GTK_RESPONSE_DELETE_EVENT) {
+		abort_job (common);
+	} else if (response == 1) {
+		common->skip_all_error = TRUE;
+	}
+	g_error_free (error);
+}
+
+static gboolean
+set_permissions_mode (SetPermissionsJob *job,
+		      GFile *file,
+		      guint32 mode,
+		      GFileQueryInfoFlags flags,
+		      GCancellable *cancellable)
+{
+	GError *error = NULL;
+
+	if (g_file_set_attribute_uint32 (file, G_FILE_ATTRIBUTE_UNIX_MODE, mode, flags,
+					 cancellable, &error)) {
+		return TRUE;
+	}
+	set_permissions_failed (job, file, error);
+	return FALSE;
+}
+
+/* flags is 0 only for the selected item, so a selected link to a folder is followed as the direct boxes follow it. Links inside are never followed: their targets can be anywhere. */
 static void
 set_permissions_file (SetPermissionsJob *job,
 		      GFile *file,
-		      GFileInfo *info)
+		      GFileInfo *info,
+		      GFileQueryInfoFlags flags)
 {
 	CommonJob *common;
 	GFileInfo *child_info;
-	gboolean free_info;
-	guint32 current;
+	gboolean free_info, is_dir;
+	guint32 current, wanted, walk_mode;
 	guint32 value;
 	guint32 mask;
 	GFileEnumerator *enumerator;
 	GFile *child;
+	GError *error = NULL;
 
 	common = (CommonJob *)job;
 
@@ -7123,16 +7179,23 @@ set_permissions_file (SetPermissionsJob *job,
 		info = g_file_query_info (file,
 					  G_FILE_ATTRIBUTE_STANDARD_TYPE","
 					  G_FILE_ATTRIBUTE_UNIX_MODE,
-					  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+					  flags,
 					  common->cancellable,
-					  NULL);
-		/* Ignore errors */
+					  &error);
 		if (info == NULL) {
+			set_permissions_failed (job, file, error);
 			return;
 		}
 	}
 
-	if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
+	/* A link's own mode means nothing, and setting it would change its target's. */
+	if (g_file_info_get_file_type (info) == G_FILE_TYPE_SYMBOLIC_LINK ||
+	    !g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_MODE)) {
+		goto out;
+	}
+
+	is_dir = g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
+	if (is_dir) {
 		value = job->dir_permissions;
 		mask = job->dir_mask;
 	} else {
@@ -7140,50 +7203,87 @@ set_permissions_file (SetPermissionsJob *job,
 		mask = job->file_mask;
 	}
 
+	current = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE);
+	wanted = (current & ~mask) | value;
+	/* A folder keeps the owner's read and search until what's inside is done, so taking them away doesn't lock the walk out of it. */
+	walk_mode = is_dir ? wanted | (current & SET_PERMISSIONS_WALK_BITS) : wanted;
 
-	if (!job_aborted (common) &&
-	    g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_MODE)) {
-		current = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE);
-
+	if (job_aborted (common)) {
+		goto out;
+	}
+	/* Unchanged is left alone, so a file someone else owns in the tree isn't an error unless it needed a change. */
+	if (walk_mode != current) {
 		if (common->undo_info != NULL) {
 			nemo_file_undo_info_rec_permissions_add_file (NEMO_FILE_UNDO_INFO_REC_PERMISSIONS (common->undo_info),
-									  file, current);
+								  file, current);
 		}
-
-		current = (current & ~mask) | value;
-
-		g_file_set_attribute_uint32 (file, G_FILE_ATTRIBUTE_UNIX_MODE,
-					     current, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-					     common->cancellable, NULL);
+		if (!set_permissions_mode (job, file, walk_mode, flags, common->cancellable)) {
+			/* Said once already; the walk still goes in if it can. */
+			wanted = walk_mode = current;
+		}
 	}
 
-	if (!job_aborted (common) &&
-	    g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
+	if (is_dir && !job_aborted (common)) {
 		enumerator = nemo_enumerate_children (file,
 							G_FILE_ATTRIBUTE_STANDARD_NAME","
 							G_FILE_ATTRIBUTE_STANDARD_TYPE","
 							G_FILE_ATTRIBUTE_UNIX_MODE,
 							G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 							common->cancellable,
-							NULL);
-		if (enumerator) {
+							&error);
+		if (enumerator == NULL) {
+			set_permissions_failed (job, file, error);
+		} else {
 			while (!job_aborted (common) &&
-			       (child_info = g_file_enumerator_next_file (enumerator, common->cancellable, NULL)) != NULL) {
+			       (child_info = g_file_enumerator_next_file (enumerator, common->cancellable, &error)) != NULL) {
 				child = g_file_get_child (file,
 							  g_file_info_get_name (child_info));
-				set_permissions_file (job, child, child_info);
+				set_permissions_file (job, child, child_info, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS);
 				g_object_unref (child);
 				g_object_unref (child_info);
+			}
+			if (error != NULL) {
+				set_permissions_failed (job, file, error);
+				error = NULL;
 			}
 			g_file_enumerator_close (enumerator, common->cancellable, NULL);
 			g_object_unref (enumerator);
 		}
 	}
+
+	/* After a cancel too, so the folder isn't left with access it wasn't meant to have. The job's cancellable would refuse it then. */
+	if (walk_mode != wanted) {
+		if (common->undo_info != NULL && walk_mode == current) {
+			nemo_file_undo_info_rec_permissions_add_file (NEMO_FILE_UNDO_INFO_REC_PERMISSIONS (common->undo_info),
+								  file, current);
+		}
+		set_permissions_mode (job, file, wanted, flags, NULL);
+	}
+out:
 	if (free_info) {
 		g_object_unref (info);
 	}
 }
 
+/* The selected item through any links, so undo, which never follows one, finds the same folder. */
+static GFile *
+set_permissions_top (GFile *file)
+{
+#ifdef G_OS_UNIX
+	char *path, *real;
+	GFile *resolved;
+
+	path = g_file_get_path (file);
+	real = path != NULL ? realpath (path, NULL) : NULL;
+	g_free (path);
+	if (real != NULL) {
+		resolved = g_file_new_for_path (real);
+		free (real);
+		return resolved;
+	}
+#endif
+	return g_object_ref (file);
+}
 
 static gboolean
 set_permissions_job (GIOSchedulerJob *io_job,
@@ -7192,6 +7292,7 @@ set_permissions_job (GIOSchedulerJob *io_job,
 {
 	SetPermissionsJob *job = user_data;
 	CommonJob *common;
+	GFile *top;
 
 	common = (CommonJob *)job;
 	common->io_job = io_job;
@@ -7201,7 +7302,9 @@ set_permissions_job (GIOSchedulerJob *io_job,
 
     nemo_progress_info_start (common->progress);
 
-	set_permissions_file (job, job->file, NULL);
+	top = set_permissions_top (job->file);
+	set_permissions_file (job, top, NULL, 0);
+	g_object_unref (top);
 
 	g_io_scheduler_job_send_to_mainloop_async (io_job,
 						   set_permissions_job_done,

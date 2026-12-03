@@ -31,6 +31,7 @@
 #include <eel/eel-glib-extensions.h>
 
 #include <stdlib.h>
+#include <string.h>
 #include <glib/gi18n.h>
 
 
@@ -1429,14 +1430,40 @@ rec_permissions_undo_func (NemoFileUndoInfo *info,
 
 	if (g_hash_table_size (self->priv->original_permissions) > 0) {
 		GList *gfiles_list;
-		guint32 perm;
+		guint32 perm, current;
 		GList *l;
 		GFile *dest;
+		GFileInfo *finfo;
 		char *item;
+		GHashTable *held;
 
-		gfiles_list = g_hash_table_get_keys (self->priv->original_permissions);
+		/* A folder going back to a mode without the owner's read and search would lock out what's inside it, so folders come first with those kept, then go back to their own mode after everything inside. A parent's URI sorts before its children's. */
+		held = g_hash_table_new (g_str_hash, g_str_equal);
+		gfiles_list = g_list_sort (g_hash_table_get_keys (self->priv->original_permissions), (GCompareFunc) strcmp);
 		for (l = gfiles_list; l != NULL; l = l->next) {
 			item = l->data;
+			perm = GPOINTER_TO_UINT (g_hash_table_lookup (self->priv->original_permissions, item));
+			dest = g_file_new_for_uri (item);
+			finfo = g_file_query_info (dest, G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_UNIX_MODE,
+						  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+			if (finfo != NULL && g_file_info_get_file_type (finfo) == G_FILE_TYPE_DIRECTORY) {
+				current = g_file_info_get_attribute_uint32 (finfo, G_FILE_ATTRIBUTE_UNIX_MODE);
+				if ((perm | (current & 0500)) != perm) {
+					perm |= current & 0500;
+					g_hash_table_add (held, item);
+				}
+			}
+			g_clear_object (&finfo);
+			g_file_set_attribute_uint32 (dest,
+						     G_FILE_ATTRIBUTE_UNIX_MODE,
+						     perm, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+			g_object_unref (dest);
+		}
+		for (l = g_list_last (gfiles_list); l != NULL; l = l->prev) {
+			item = l->data;
+			if (!g_hash_table_contains (held, item)) {
+				continue;
+			}
 			perm = GPOINTER_TO_UINT (g_hash_table_lookup (self->priv->original_permissions, item));
 			dest = g_file_new_for_uri (item);
 			g_file_set_attribute_uint32 (dest,
@@ -1445,6 +1472,7 @@ rec_permissions_undo_func (NemoFileUndoInfo *info,
 			g_object_unref (dest);
 		}
 
+		g_hash_table_destroy (held);
 		g_list_free (gfiles_list);
 		/* Here we must do what's necessary for the callback */
 		file_undo_info_transfer_callback (NULL, TRUE, self);
