@@ -632,7 +632,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
 	- ID: 2026112815520034
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: dd3y3 and dc3p6 natively on b29w. Wine keeps "ss" and "ß" apart the way NTFS does, but only a native run checks the file ids on NTFS and a case-only rename.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -647,7 +648,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Possible cause: the same-file test folds case the full Unicode way, which matches "ss" to "ß", and NTFS doesn't.
 	- Origin: 1866e564 20260925. The POSIX twin was fixed in 20260928 item 14 by comparing the files themselves. Plausible.
 	- Sweep: the relative path builder in Make link compares parts the same way.
-	- Test case: none yet.
+	- Reproduced: 20261202, under wine. Renaming shortcut `STRASSE` to `Straße` replaced the file `Straße`.
+	- Actual cause: on Windows the same-file test compared the names with a full Unicode case fold, which makes "ss" of "ß". NTFS keeps them apart, so a different file passed as the same one and the rename replaced it. The relative path builder folded folder names the same way, so a link from `Straße` to a file in `STRASSE` skipped a folder.
+	- Actual fix: on Windows the same-file test compares the files' ids, links not followed, as the POSIX twin compares inodes. Where a file system gives no id, it compares the names with case ignored the way NTFS ignores it. The relative path builder compares folder names that way too.
+	- Decisions: file ids rather than a better name compare, since a folder can be case-sensitive on Windows and no name rule covers that.
+	- Swept: Edit link's symlink and shortcut renames both go through the one same-file test. The relative path builder is the only other name compare in link making. Other full case folds on Windows were left alone, since none decides whether a write replaces a file: the delete guard's home check, where a false match only guards more, the planted data folder filter, the shortcut target lookup, a shortcut's share name, and the failed program list.
+	- Test case: dd3y3, Link edit test: a shortcut renamed to a name that differs only as "ss" and "ß" is refused and the other file is kept, and a case-only rename still goes through. dc3p6, Link copy test: a relative path from `Straße` to `STRASSE` goes through the parent, and one that differs only in case doesn't.
+	- Verified: 20261202, dd3y3 and dc3p6 fail on the old code and pass after, under wine. Both pass on Linux. The Windows cross build has no warnings, gcc's and clang's analyzers are clean on the changed files, and `--backlog-run-quick format lint` passes.
+	- Branch: rc1d-2026112815520034
+	- Commit: 7a5004d2
 
 - Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
 	- ID: 2026112815520035

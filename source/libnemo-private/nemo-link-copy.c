@@ -20,6 +20,8 @@
 
 #ifdef G_OS_WIN32
 #include "nemo-link-win32.h"
+
+#include <windows.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -557,16 +559,18 @@ split_path (const char *path)
 	return (char **) g_ptr_array_free (kept, FALSE);
 }
 
+/* On Windows case is ignored one UTF-16 unit at a time, as NTFS does. g_utf8_casefold would make "ss" of sharp s (U+00DF), which NTFS keeps apart, and the relative path would then skip a folder. */
 static gboolean
 same_part (const char *a, const char *b)
 {
 #ifdef G_OS_WIN32
-	char *fa = g_utf8_casefold (a, -1);
-	char *fb = g_utf8_casefold (b, -1);
-	gboolean same = strcmp (fa, fb) == 0;
+	gunichar2 *wa = g_utf8_to_utf16 (a, -1, NULL, NULL, NULL);
+	gunichar2 *wb = g_utf8_to_utf16 (b, -1, NULL, NULL, NULL);
+	gboolean same = wa != NULL && wb != NULL &&
+			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
 
-	g_free (fa);
-	g_free (fb);
+	g_free (wa);
+	g_free (wb);
 	return same;
 #else
 	return strcmp (a, b) == 0;

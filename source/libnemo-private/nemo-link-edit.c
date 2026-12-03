@@ -22,6 +22,10 @@
 
 #include <eel/eel-stock-dialogs.h>
 
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
+
 static gboolean
 check_name (const char *name, GError **error)
 {
@@ -34,19 +38,77 @@ check_name (const char *name, GError **error)
 	return nemo_file_name_check_chars (name, error);
 }
 
-/* Whether a and b are one file, links not followed. On Windows that is a
-   change of case only. */
+#ifdef G_OS_WIN32
+/* The file's own id, links not followed. FALSE when it can't be opened. */
+static gboolean
+file_id (const char *path, FILE_ID_INFO *id)
+{
+	gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	HANDLE handle;
+	gboolean found = FALSE;
+
+	if (wide == NULL) {
+		return FALSE;
+	}
+	handle = CreateFileW ((LPCWSTR) wide, FILE_READ_ATTRIBUTES,
+			      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+			      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+	g_free (wide);
+	if (handle == INVALID_HANDLE_VALUE) {
+		return FALSE;
+	}
+
+	memset (id, 0, sizeof *id);
+	found = GetFileInformationByHandleEx (handle, FileIdInfo, id, sizeof *id);
+	if (!found) {
+		/* Older Windows and some file systems have only the 64-bit index. */
+		BY_HANDLE_FILE_INFORMATION info;
+
+		found = GetFileInformationByHandle (handle, &info);
+		if (found) {
+			id->VolumeSerialNumber = info.dwVolumeSerialNumber;
+			memcpy (id->FileId.Identifier, &info.nFileIndexLow, sizeof info.nFileIndexLow);
+			memcpy (id->FileId.Identifier + sizeof info.nFileIndexLow, &info.nFileIndexHigh, sizeof info.nFileIndexHigh);
+		}
+	}
+	CloseHandle (handle);
+
+	/* Some network file systems give every file id 0. */
+	if (found) {
+		static const FILE_ID_128 none = { { 0 } };
+
+		found = memcmp (&id->FileId, &none, sizeof none) != 0;
+	}
+
+	return found;
+}
+
+/* The names alone, case ignored one UTF-16 unit at a time as NTFS does, for files that have no id to compare. */
+static gboolean
+same_name_ignoring_case (const char *a, const char *b)
+{
+	gunichar2 *wa = g_utf8_to_utf16 (a, -1, NULL, NULL, NULL);
+	gunichar2 *wb = g_utf8_to_utf16 (b, -1, NULL, NULL, NULL);
+	gboolean same = wa != NULL && wb != NULL &&
+			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
+
+	g_free (wa);
+	g_free (wb);
+	return same;
+}
+#endif
+
+/* Whether a and b are one file, links not followed. The files themselves are compared, since no fold of the names matches the file system's: g_utf8_casefold makes "ss" of sharp s (U+00DF), which NTFS keeps apart, and a folder can be case-sensitive. */
 static gboolean
 same_file (const char *a, const char *b)
 {
 #ifdef G_OS_WIN32
-	char *fa = g_utf8_casefold (a, -1);
-	char *fb = g_utf8_casefold (b, -1);
-	gboolean same = strcmp (fa, fb) == 0;
+	FILE_ID_INFO ia, ib;
 
-	g_free (fa);
-	g_free (fb);
-	return same;
+	if (file_id (a, &ia) && file_id (b, &ib)) {
+		return memcmp (&ia, &ib, sizeof ia) == 0;
+	}
+	return same_name_ignoring_case (a, b);
 #else
 	GStatBuf sa, sb;
 
