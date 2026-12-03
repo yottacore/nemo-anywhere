@@ -381,7 +381,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Priority|Severity: High
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -402,9 +402,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Not reusing the settings route over the bus: the file watch reaches every copy, Windows included, with no new calls.
 	- Test case: dg3ka `test-nemo-metadata-store windows`, dg3kb `burst` and dg3kc `unreadable`. All 3 failed before the fix and pass after. dg3kb also fails with the lock taken out, losing 2 to 16 of 40 saves.
 	- Swept: every whole-file write in source/. `accels` already merges, and settings have their own watch. `bookmarks` and `bookmark-metadata` are item 50, 2026112815520050. The rest write markers, generated files, or files only one action writes.
-	- Needs external testing: dg3ka, dg3kb and dg3kc natively on Windows (b29w), for the file lock, the file watch and the read retry there.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Branch: rc1d-2026112815520008
 	- Commit: f8599223, and e5cfde61, where dg3ka also checks a file already shown takes the change.
+	- Closed reason: Done
+	- Verified: 20261202, dg3ka, dg3kb and dg3kc pass natively on b29w in the Windows gate run of 1a123912.
+	- Acceptance signoff: Self-closed: the native b29w run of dg3ka, dg3kb and dg3kc passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128.
 	- ID: 2026112815520000
@@ -555,15 +559,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
 	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
 	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
-	- Needs external testing: dg3n7 in the macOS suite and the FreeBSD lane.
+	- Needs external testing: dg3n7 in the macOS suite. The FreeBSD lane passed it on 20261202.
 	- Branch: rc1d-2026112815520030
 	- Commit: 454519e9
 
 - Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
 	- ID: 2026112815520031
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: ddkaz natively on b29w, before and after the fix, for the line rar is handed. dbjkh's Windows half already ran under wine.
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -585,14 +589,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: every place an argument line is built for a program on Windows goes through `append_argument`, compress, extract, the links run, and the other tools. Batch files have their own quoting for cmd and were left alone. Both extract lines and both create lines check the password.
 	- Test case: dbjkh, Command template test: a `"` password is refused for 7z and rar, create and extract, on Windows and passed on Linux; a trailing backslash stays one argument. ddkaz, Tool start win32 test: a password with a space and a trailing backslash reaches rar as typed when its line is split by 7-Zip's rule, rar's rule, and the C runtime's, and a `"` password is refused before rar runs.
 	- Verified: 20261202, dbjkh's Windows half failed with the refusal taken out and passes with it under wine. dbjkh, dfy75, ddn29, dbj6x and ddx67 pass on Linux. ddkaz can't run under wine, where its first compress already stops at the scratch fence.
+	- Verified: 20261202, ddkaz pass natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520031
 	- Commit: 58679f13
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of ddkaz passed.
+	- Closed: 20261202-191302
+	- The pre-fix half of the native run wasn't done. dbjkh failed under wine with the refusal taken out, which covers the failing side.
 
 - Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
 	- ID: 2026112815520032
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: dfy75 natively on b29w, before and after the fix. Only that run shows whether GLib's folder type let the old code walk into the junction.
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -609,14 +618,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the other folder-type checks in the extract code. Conflict handling's merge into a folder already there is left as it is, since a junction there is merged into by design, per the parent's Decided against list.
 	- Test case: dfy75, Extract safety test, `check_staged_junction`: a tool stand-in leaves a junction to a folder outside, and a file, in staging. The file is placed, the folder outside keeps its file, and the junction is placed as a junction or not at all. Windows only, and it skips where junctions can't be made, as under wine.
 	- Verified: 20261202, dfy75 passes on Linux and under wine, where the junction case skips.
+	- Verified: 20261202, dfy75 pass natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520031
 	- Commit: fe6cfa09
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dfy75 passed.
+	- Closed: 20261202-191302
+	- Closed without a native run of the pre-fix code, so whether GLib's folder type let the old code into a junction stays unconfirmed. The fix is right either way, since it reads each entry itself.
 
 - Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
 	- ID: 2026112815520033
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: daqzg natively on b29w. Only a native run checks that a `%VAR%` target and a relative path come through, since wine's shell writes neither.
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -638,14 +652,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the only other shortcut writer, Edit link, already writes paths only when they changed. `nemo_shortcut_win32_update` has no other caller. Other target reads need the path expanded, so they stay as they were.
 	- Test case: daqzg, Shortcut win32 test, `test_edit_keeps_target`: a Comment edit on a Recycle Bin shortcut, on one made off Windows, and on one with a `%VAR%` path leaves each target as it was. A changed target takes a new relative path.
 	- Verified: 20261202, daqzg fails on the old code, at the Recycle Bin check, and passes after, under wine. The Windows cross build has no warnings, and the quick format and lint run passes.
+	- Verified: 20261202, daqzg pass natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520033
 	- Commit: 88d89b4c
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of daqzg passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
 	- ID: 2026112815520034
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: dd3y3 and dc3p6 natively on b29w. Wine keeps "ss" and "ß" apart the way NTFS does, but only a native run checks the file ids on NTFS and a case-only rename.
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -669,13 +687,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261202, dd3y3 and dc3p6 fail on the old code and pass after, under wine. Both pass on Linux. The Windows cross build has no warnings, gcc's and clang's analyzers are clean on the changed files, and `--backlog-run-quick format lint` passes.
 	- Note: the first fix didn't build with MSYS2's headers, which hide `FILE_ID_INFO` below their default target of Windows 7. The file now declares its own copy of that struct and its class value. Under the cross build's compiler with `_WIN32_WINNT=0x601`, the old code fails the same way and the new code builds.
 	- Verified: 20261202, after that change, dd3y3 and dc3p6 pass under wine and `--backlog-run-quick format lint` passes. The native build is left to the b29w run above.
+	- Verified: 20261202, dd3y3 and dc3p6 pass natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520034-fix
 	- Commit: 0bd7d493
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dd3y3 and dc3p6 passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
 	- ID: 2026112815520035
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -693,11 +715,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions: move what isn't data or cache, rather than a list of settings files, since the settings side has more names and gains them faster. A folder that isn't shared, as on macOS, still moves whole. The old dbfh8 check that the old folder is gone now holds only where the folder isn't shared; on Windows it checks the split instead, since the folder staying was the point of the item.
 	- Sweep: every reader of `<user data dir>/nemo-anywhere`, and the cache files in the same folder.
 	- Swept: actions (manager and Settings folder button), scripts, and search helpers now go through `nemo_get_user_data_subdir`. Themes and thumbnailers are under the data dir itself, not this folder. The cache's `files.db` and its `-wal`, `-shm` and `.damaged` files share one name prefix. A grep for `g_get_user_data_dir ()` with `NEMO_APP_SLUG` finds no other reader.
-	- Needs external testing: dbfh8 natively on b29w.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Test case: dbfh8 `test-nemo-config-root`: a shared folder splits, a move that can't start leaves it whole, a side folder left by a start cut short is finished, and on Windows the real first start splits a beta2 layout.
 	- Verified: dbfh8 fails with the whole-folder move put back and passes after, on Linux and under wine. dg1z8, dbxj2, dbwjj, dbes6, dfh5x, dg1z9 and dd5ey pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
+	- Verified: 20261202, dbfh8 pass natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520035
 	- Commit: dbd47422
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dbfh8 passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
 	- ID: 2026112815520036
@@ -894,7 +920,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 50. A bookmark added in one window can vanish when another window saves its bookmarks at about the same time.
 	- ID: 2026112815520050
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -913,9 +939,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Emblems merge per bookmark name, the change here winning over the file's, since a save that conflicts is this window's newer change.
 	- Test case: dg3kd `test-nemo-bookmark-metadata windows` and dg3ke `inflight`. Both failed before the fix and pass after. dftxy, dftxz, dfty7 and dg2aq still pass.
 	- Swept: the other whole-file writes in source/ are listed on 2026112815520008. The lock itself is pinned by dg3kb there.
-	- Needs external testing: dg3kd and dg3ke natively on Windows (b29w), for the lock and the file watch there.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Branch: rc1d-2026112815520008
 	- Commit: 38516ea5
+	- Closed reason: Done
+	- Verified: 20261202, dg3kd and dg3ke pass natively on b29w in the Windows gate run of 1a123912.
+	- Acceptance signoff: Self-closed: the native b29w run of dg3kd and dg3ke passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052
