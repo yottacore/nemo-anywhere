@@ -44,6 +44,9 @@ const char *nemo_get_user_config_root            (void);
  * ~/Library/Caches on macOS, XDG elsewhere. Not freed by the caller. */
 const char *nemo_get_user_cache_root             (void);
 
+/* A program by name, never from the current folder on Windows. See arc_find_program. Freed by the caller. */
+char *   nemo_find_program                       (const char *name);
+
 /* <cache root>/nemo-anywhere, created if it isn't there. Freed by the caller,
  * and NULL if the dir couldn't be made. */
 char *   nemo_get_user_cache_directory           (void);

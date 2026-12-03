@@ -24,6 +24,7 @@
 
 #include <config.h>
 #include "nemo-file-utilities.h"
+#include "arc-writer.h"
 #include <libnemo-private/nemo-posix-compat.h>
 
 #include "nemo-global-preferences.h"
@@ -2094,13 +2095,20 @@ nemo_find_file_insensitive_next (GFile *parent, const gchar *name)
 	return NULL;
 }
 
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_find_program (const char *name)
+{
+	return arc_find_program (name);
+}
+
 static gboolean
 have_program_in_path (const char *name)
 {
 	char *path;
 	gboolean result;
 
-	path = g_find_program_in_path (name);
+	path = nemo_find_program (name);
 	result = (path != NULL);
 	g_free (path);
 	return result;

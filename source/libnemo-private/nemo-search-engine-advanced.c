@@ -195,7 +195,7 @@ process_search_helper_file (const gchar *path)
     gboolean try_failed = FALSE;
 
     for (i = 0; i < g_strv_length (try_exec_list); i++) {
-        abs_try_path = g_find_program_in_path (try_exec_list[i]);
+        abs_try_path = nemo_find_program (try_exec_list[i]);
 
         if (!abs_try_path) {
             DEBUG ("Skipping search helper '%s' - program isn't available (%s)", path, try_exec_list[i]);
@@ -880,7 +880,7 @@ get_stream_from_helper (SearchHelper *helper,
 
     /* Resolve the program here: on Windows the converters sit beside the main
      * exe, which the lookup checks before PATH, and a bare name grows its .exe. */
-    resolved = g_find_program_in_path (argv[0]);
+    resolved = nemo_find_program (argv[0]);
     if (resolved != NULL) {
         g_free (argv[0]);
         argv[0] = resolved;

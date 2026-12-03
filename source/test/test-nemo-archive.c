@@ -16,7 +16,11 @@
 #include <libnemo-private/nemo-command-template.h>
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-extract.h>
+#include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-global-preferences.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-launch-win32.h>
+#endif
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -1393,6 +1397,92 @@ check_find_command (const char *scratch)
 	g_free (exes);
 	g_free (scripts);
 }
+
+static void
+check_not_found (const char *name, char *found)
+{
+	if (found != NULL) {
+		g_printerr ("%s found in the current folder: %s\n", name, found);
+	}
+	check (found == NULL);
+	g_free (found);
+}
+
+static gboolean
+found_as (char *found, const char *want)
+{
+	gboolean same = found != NULL && g_ascii_strcasecmp (found, want) == 0;
+
+	if (!same) {
+		g_printerr ("found %s, wanted %s\n", found != NULL ? found : "nothing", want);
+	}
+	g_free (found);
+	return same;
+}
+
+/* A program in the current folder, such as one dropped in Downloads while it's being browsed, is never the one found or run: not an archive tool, a search helper, an action's condition, or any other name looked up. GLib's lookup on Windows checks there right after the exe's own folder. */
+static void
+check_no_current_folder (const char *scratch)
+{
+	static const char * const roots[] = { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" };
+	static const char * const rar_names[] = { "rar", NULL };
+	static const char * const seven_names[] = { "7z", NULL };
+	const char * const condition[] = { "nemo-planted-cond", NULL };
+	char *planted = g_build_filename (scratch, "planted", NULL);
+	char *empty = g_build_filename (scratch, "empty", NULL);
+	char *bat = g_build_filename (planted, "nemo-planted-cond.bat", NULL);
+	char *helper = g_build_filename (planted, "nemo-planted-to-txt.bat", NULL);
+	char *saved_path = g_strdup (g_getenv ("PATH"));
+	char *saved[G_N_ELEMENTS (roots)];
+	char *cwd = g_get_current_dir ();
+	guint i;
+
+	touch (planted, "rar.exe");
+	touch (planted, "7z.exe");
+	touch (planted, "nemo-planted-to-txt.bat");
+	check (g_file_set_contents (bat, "@exit /b 0\r\n", -1, NULL));
+	g_mkdir_with_parents (empty, 0700);
+	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
+		saved[i] = g_strdup (g_getenv (roots[i]));
+		g_unsetenv (roots[i]);
+	}
+	g_setenv ("PATH", empty, TRUE);
+	check (g_chdir (planted) == 0);
+
+	check_not_found ("rar", nemo_archive_find_command (rar_names, "WinRAR"));
+	check_not_found ("7z", nemo_archive_find_command (seven_names, "7-Zip"));
+	check_not_found ("nemo-planted-to-txt", nemo_find_program ("nemo-planted-to-txt"));
+	check_not_found ("nemo-planted-to-txt.bat", nemo_find_program ("nemo-planted-to-txt.bat"));
+	check_not_found (".\\rar.exe", nemo_find_program (".\\rar.exe"));
+	check (!nemo_launch_win32_pipe (condition, NULL, 30, NULL, NULL, NULL));
+
+	/* "." and an empty entry on PATH name the current folder too. */
+	g_setenv ("PATH", ".;;", TRUE);
+	check_not_found ("rar on .", nemo_archive_find_command (rar_names, "WinRAR"));
+	check_not_found ("nemo-planted-to-txt on .", nemo_find_program ("nemo-planted-to-txt"));
+
+	/* The same folder put on PATH by its absolute name is found and runs, so the cases above aren't passing on a lookup that finds nothing. */
+	g_setenv ("PATH", planted, TRUE);
+	check (found_as (nemo_find_program ("nemo-planted-to-txt"), helper));
+	check (nemo_launch_win32_pipe (condition, NULL, 30, NULL, NULL, NULL));
+
+	check (g_chdir (cwd) == 0);
+	g_setenv ("PATH", saved_path, TRUE);
+	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
+		if (saved[i] != NULL) {
+			g_setenv (roots[i], saved[i], TRUE);
+		} else {
+			g_unsetenv (roots[i]);
+		}
+		g_free (saved[i]);
+	}
+	g_free (saved_path);
+	g_free (cwd);
+	g_free (helper);
+	g_free (bat);
+	g_free (empty);
+	g_free (planted);
+}
 #endif
 
 int
@@ -1419,6 +1509,7 @@ main (void)
 	check_run_switches ();
 #ifdef G_OS_WIN32
 	check_find_command (scratch);
+	check_no_current_folder (scratch);
 #endif
 
 	nemo_config_init ();

@@ -917,8 +917,8 @@ spawn_hidden (const gchar * const  *argv,
 	DWORD failure = 0;
 
 	/* A bare name is found the way the rest of the app finds one, the exe's
-	 * own folder before PATH. */
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : g_find_program_in_path (argv[0]);
+	 * own folder before PATH, and never the current folder. */
+	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
 	if (program == NULL) {
 		SetLastError (ERROR_FILE_NOT_FOUND);
 		set_failed (error, argv[0]);
@@ -1189,7 +1189,7 @@ nemo_launch_win32_spawn (const gchar * const  *argv,
 
 	g_return_val_if_fail (argv != NULL && argv[0] != NULL, FALSE);
 
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : g_find_program_in_path (argv[0]);
+	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
 	if (program == NULL) {
 		SetLastError (ERROR_FILE_NOT_FOUND);
 		set_failed (error, argv[0]);
@@ -1254,7 +1254,7 @@ nemo_launch_win32_new_copy (const gchar * const  *argv,
 
 	g_return_val_if_fail (argv != NULL && argv[0] != NULL, FALSE);
 
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : g_find_program_in_path (argv[0]);
+	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
 	if (program == NULL) {
 		SetLastError (ERROR_FILE_NOT_FOUND);
 		set_failed (error, argv[0]);

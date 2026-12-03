@@ -226,7 +226,7 @@ thumbnailer_load (Thumbnailer *thumb)
     }
   if (thumb->try_exec != NULL)
     {
-      gchar *path_to_exec = g_find_program_in_path (thumb->try_exec);
+      gchar *path_to_exec = nemo_find_program (thumb->try_exec);
 
       if (path_to_exec == NULL)
         {

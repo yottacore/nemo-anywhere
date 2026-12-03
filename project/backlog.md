@@ -33,6 +33,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
+	- ID: 2026120315261902
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-152619
+	- Opened by: 2026112815520046
+	- Related IDs: 2026112815520046
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: set an Open With custom command to a bare name, such as `myeditor %f`, and put a `myeditor.exe` in the folder of the file opened, or in the folder being browsed.
+	- Incorrect behavior: read only. `nemo_launch_win32_run_command` and `nemo_launch_win32_run` hand the line to the shell, or to `CreateProcessW` with no program path, and both look in a current folder before PATH.
+	- Expected behavior: a bare name is found the way `nemo_find_program` finds one, never in the current folder.
+	- Reproduced: no. Found while sweeping 2026112815520046, whose lookup these 2 paths don't go through. Plausible.
+	- Possible cause: `direct_start` and `nemo_launch_win32_via_shell` in `nemo-launch-win32.c` leave the search to Windows.
+	- Test case: none yet.
+
 - The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
 	- ID: 2026120314354749
 	- Type: Bug
@@ -660,7 +677,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
 	- ID: 2026112815520046
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -670,11 +687,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: start the program with a downloads folder as its working folder, with a `7z.exe` or `pdftotext.bat` in it. Compress to 7z, or content search a PDF.
 	- Incorrect behavior: the planted program runs. Its presence also passes an action's or a helper's TryExec.
 	- Expected behavior: tools come from the program's folder, Program Files, or PATH.
-	- Reproduced: no for a real run. The lookup took a program from the current folder under wine.
+	- Reproduced: yes, 20261203, under wine in the cross build. dbhae's new case found a planted `rar.exe`, `7z.exe` and a `.bat` helper in the current folder, and the launcher ran a planted `.bat` condition there. A whole compress or search run wasn't tried.
 	- Possible cause: GLib's program lookup on Windows checks the current folder second, and takes `.bat` and `.cmd`.
-	- Origin: 6436ac6a 20261013 for the archive tools, 8be20bad 20260829 for helpers. Not seen by an earlier round. Plausible.
+	- Origin: 6436ac6a 20261013 for the archive tools, 8be20bad 20260829 for helpers. Not seen by an earlier round. Confirmed under wine.
 	- Sweep: the archive tools, search helpers, action Exec and Dependencies, exec conditions, and the launcher's 3 lookups.
-	- Test case: none yet.
+	- Test case: dbhae, Archive options test, check_no_current_folder (Windows only): with a planted `rar.exe`, `7z.exe` and 2 `.bat` files in the current folder and PATH on an empty folder, then on `.;;`, the archive tool and helper lookups find nothing and a planted condition doesn't run. The same folder put on PATH is found and runs. Lint dg509 keeps GLib's lookup out of the app.
+	- Actual cause: GLib's program lookup on Windows checks the exe's own folder, then the current folder, and takes `.bat` and `.cmd`. Every lookup by name went through it.
+	- Actual fix: one lookup, `arc_find_program` in the archive core (`arc-program-win32.c` on Windows), used through `nemo_find_program` everywhere else. On Windows it searches the exe's own folder, the system folders, then PATH's absolute entries, never the current folder. Off Windows it's GLib's, as before. Lint dg509 fails on a GLib lookup anywhere else.
+	- Swept: every GLib lookup by name in the app now goes through it: the archive tools (`arc_find_command`), search helper TryExec and converters, action Dependencies, the launcher's 3 lookups that start action commands, conditions, tools and thumbnailers, ImageMagick, thumbnailer TryExec, the Windows terminal candidates and chosen terminal, the Open With custom command check, the bulk renamer check and the File Roller check. Left on GLib's: the 2 terminal lookups in `eel-gnome-extensions.c`, which Windows never calls. Grep: `g_find_program_(in|for)_path` in source/, outside tests. The shell route and `direct_start` don't go through a lookup, filed as 2026120315261902.
+	- Related IDs: 2026120315261902
+	- Decisions:
+		- On Windows a name with a folder part that isn't absolute, such as `.\tool.exe` or `bin\tool.exe`, finds nothing, since it could only be read against the current folder. PATH's empty, `.` and other relative entries are skipped for the same reason.
+		- Off Windows the lookup still follows PATH as the user set it, `.` included, since a shell does the same there.
+		- The lookup lives in the archive core, which can't use the app, so the app reaches it through `nemo_find_program`.
+	- Needs external testing: dbhae natively on b29w. Wine is a stand-in here.
+	- Verified: 20261203, under wine in the cross build, dbhae's new case fails 9 checks with GLib's lookup put back and passes with the fix. ddmhe passes. ddkaz, ddkem, ddkf6, ddmbc and ddn29 fail the same checks with and without the fix in this ad hoc wine run, on console window, broker and scratch folder checks, so they say nothing either way. On Linux dbhae, ddn29 and dd5ey pass. Lint dg509 failed with one GLib lookup put back, and passes. Both analyzers report nothing on the changed archive files and the test, in both lanes.
+	- Branch: dec3-2026112815520046
+	- Commit: 5da2c1e7
 
 - Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
 	- ID: 2026112815520048

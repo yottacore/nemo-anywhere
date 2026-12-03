@@ -25,6 +25,7 @@
 #include <string.h>
 
 #include "nemo-bulk-rename.h"
+#include "nemo-file-utilities.h"
 
 /* The selected files go after the command, each one quoted. Any of these
    takes a plain list of paths. */
@@ -120,7 +121,7 @@ command_of (const Renamer *renamer)
 static gboolean
 installed (const Renamer *renamer)
 {
-	char *path = g_find_program_in_path (renamer->program);
+	char *path = nemo_find_program (renamer->program);
 	gboolean found = path != NULL;
 
 	g_free (path);

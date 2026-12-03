@@ -1010,7 +1010,7 @@ nemo_action_new (const gchar *name,
                     found = TRUE;
                 }
             } else {
-                gchar *p = g_find_program_in_path (prg_name);
+                gchar *p = nemo_find_program (prg_name);
                 if (p != NULL) {
                     found = TRUE;
                     g_free (p);
