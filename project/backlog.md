@@ -281,7 +281,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
 	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
 	- Needs hand testing: the question's wording and buttons.
-	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. See the Check entry.
+	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. Kept 20261203 over the other options: start on Cancel, trust a shortcut's own exec bit, or open by the shown type.
 	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
 	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
 	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
@@ -873,6 +873,29 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: each file's finished check walks the whole low-priority queue looking for a file that wants a thumbnail.
 	- Origin: 35a49896 20261020 (queue order). Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
+
+- Keep a trashed file's note, emblems and other metadata in the file cache, pruned there, rather than in `metadata.json`.
+	- ID: 2026120307491800
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-074918
+	- Opened by: work on 2026112815520026
+	- Related IDs: 2026112815520026, 2026112815520008
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut, since the entries set aside in `metadata.json` are a stored format that would need moving later.
+		- What a trash sets aside goes in the file cache database, not in `metadata.json` or a file of its own.
+		- Pruned the way thumbnails are, both on the cache's own schedule and by hand.
+	- Decisions:
+		- One row per trash item, keyed by the trash item rather than the old name, so 2 trashed files that had the same name each keep their own. Now a newer trash of a name replaces the older one's entries.
+		- The prune pass drops a row whose trash item is gone. That covers a delete of one item out of the trash, and a trash emptied on unmount or by another program, which `metadata.json` never learns of. A trash folder on a drive that isn't plugged in is left alone, as `file-cache.drop-missing` does for folders.
+		- `file-cache.max-age-days`, counted from the trash, drops the rest, and its tooltip says so. The size limit still drops only thumbnails.
+		- The manual options are the Clean up and Empty buttons on Advanced, Cache.
+		- Empty Trash of the whole trash still drops them all at once. A restore or an undo of a trash still brings them back, in any window and after a restart, and removes the row.
+		- Entries a dev build already set aside in `metadata.json` move to the cache on first load, then leave the file.
+		- With no file cache, or after it's emptied or rebuilt, a restore comes back bare. The cache isn't needed to run, per its design doc, which gets the new table.
+	- Test case: dg3mc extended for the trip into the cache and back, plus new cases for the prune of a gone trash item, 2 trashed files of one name, and the move of old `metadata.json` entries.
 
 - Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
 	- ID: 2026112815520122
@@ -16928,7 +16951,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: an editor that saves by rename must keep its file's metadata, so only the program's own deletes should drop it.
 	- Actual fix: the app's own delete drops the entry of the file and everything under it. Its own trash sets them aside in `metadata.json`, and a restore or an undo of the trash brings them back. Empty Trash of the whole trash drops what was set aside. Each removal goes through the merge with other windows' saves, so another window's next save doesn't bring an entry back.
 	- Decisions:
-		- A trashed file's entry is set aside rather than dropped, so a restore or an undo keeps it. It's kept in the file, not in memory, since the restore can come from another window's process or a later run. A `Check:` entry has the options.
+		- A trashed file's entry is set aside rather than dropped, so a restore or an undo keeps it. It's kept in the file, not in memory, since the restore can come from another window's process or a later run. Changed my mind 20261203: they go in the file cache instead, with its pruning, in 2026120307491800.
 		- A permanent delete of one item out of the trash doesn't drop what was set aside, since the trash item doesn't say its old name here. The next Empty Trash does. Emptying one volume's trash on unmount drops nothing, for the same reason.
 		- A copy or move that replaces a file keeps the replaced file's entry, as an editor's save by rename does. Left alone.
 	- Test case: dg3ma `test-nemo-metadata-store deleted`, dg3mb `test-nemo-link-delete-job metadata-delete` and dg3mc `metadata-trash`. dg3mb and dg3mc run the real delete and trash jobs. All 3 failed before the fix and pass after. dg3mc skips on Windows, where the job's trash is the real Recycle Bin.
