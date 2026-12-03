@@ -272,6 +272,169 @@ check_junctions (void)
 	g_free (real);
 }
 
+/* The reparse point mountvol writes, a mount point whose only name is the volume's, with no print name. The mount manager isn't told, so nothing outside the folder changes. */
+static gboolean
+raw_volume_mount (const char *folder, const char *volume)
+{
+	gunichar2 *w_folder = g_utf8_to_utf16 (folder, -1, NULL, NULL, NULL);
+	gunichar2 *w_volume = g_utf8_to_utf16 (volume, -1, NULL, NULL, NULL);
+	gsize volume_bytes = wcslen ((const wchar_t *) w_volume) * sizeof (WCHAR);
+	gsize total = 16 + volume_bytes + 2 * sizeof (WCHAR);
+	guint8 *buffer = g_malloc0 (total);
+	HANDLE handle;
+	DWORD returned = 0;
+	gboolean ok = FALSE;
+
+	if (g_mkdir (folder, 0700) == 0) {
+		handle = CreateFileW ((LPCWSTR) w_folder, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+				      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, NULL);
+		if (handle != INVALID_HANDLE_VALUE) {
+			*(DWORD *) buffer = 0xA0000003;	/* IO_REPARSE_TAG_MOUNT_POINT */
+			*(WORD *) (buffer + 4) = (WORD) (total - 8);
+			*(WORD *) (buffer + 10) = (WORD) volume_bytes;
+			*(WORD *) (buffer + 12) = (WORD) (volume_bytes + sizeof (WCHAR));
+			/* The \\?\ the volume came with is \??\ here. */
+			memcpy (buffer + 16, w_volume, volume_bytes);
+			((WCHAR *) (buffer + 16))[1] = L'?';
+			ok = DeviceIoControl (handle, FSCTL_SET_REPARSE_POINT, buffer, (DWORD) total,
+					      NULL, 0, &returned, NULL) != 0;
+			if (!ok) {
+				g_printerr ("couldn't mount %s at %s (error %lu)\n", volume, folder,
+					    (unsigned long) GetLastError ());
+			}
+			CloseHandle (handle);
+		}
+	}
+
+	g_free (buffer);
+	g_free (w_volume);
+	g_free (w_folder);
+
+	return ok;
+}
+
+/* Removes the mount point, never what's on the volume. */
+static void
+unmount (const char *name)
+{
+	char *path = at (name);
+	gunichar2 *w_path = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+
+	check (RemoveDirectoryW ((LPCWSTR) w_path));
+	g_free (w_path);
+	g_free (path);
+}
+
+/* A folder with a volume mounted in it. The volume is the one the test's own folder is on, so where things are on it is known. Its name was read as one in the folder the mount point is in, so it read as broken, and a link copy of it led there. */
+static void
+check_volume_mount (gboolean symlinks)
+{
+	wchar_t w_mount[MAX_PATH], w_volume[64];
+	gunichar2 *w_root = g_utf8_to_utf16 (root, -1, NULL, NULL, NULL);
+	char *mount, *volume, *below, *mounted, *target = NULL, *path;
+	gsize mount_length;
+
+	check (GetVolumePathNameW ((LPCWSTR) w_root, w_mount, G_N_ELEMENTS (w_mount)));
+	check (GetVolumeNameForVolumeMountPointW (w_mount, w_volume, G_N_ELEMENTS (w_volume)));
+	g_free (w_root);
+	mount = g_utf16_to_utf8 ((const gunichar2 *) w_mount, -1, NULL, NULL, NULL);
+	volume = g_utf16_to_utf8 ((const gunichar2 *) w_volume, -1, NULL, NULL, NULL);
+	check (mount != NULL && volume != NULL && g_str_has_suffix (mount, "\\"));
+	if (mount == NULL || volume == NULL) {
+		g_free (mount);
+		g_free (volume);
+		return;
+	}
+
+	/* The test's folder from the volume's root, such as Users\x\AppData\Local\Temp\nemo-link-end-test-1. */
+	mount_length = strlen (mount);
+	check (g_ascii_strncasecmp (root, mount, mount_length) == 0);
+	below = g_strdup (root + mount_length);
+
+	mounted = at ("vol-mount");
+	if (!raw_volume_mount (mounted, volume)) {
+		failures++;
+		g_free (mounted);
+		g_free (below);
+		g_free (volume);
+		g_free (mount);
+		return;
+	}
+
+	/* It opens as a folder. */
+	expect_broken ("vol-mount", FALSE);
+	path = g_strdup_printf ("vol-mount\\%s\\sub\\target.txt", below);
+	target = read_through (path);
+	check (g_strcmp0 (target, "target") == 0);
+	g_clear_pointer (&target, g_free);
+	g_free (path);
+
+	/* Its target is the volume, in the spelling the rest of Windows takes. */
+	check (nemo_win32_link_read_target (mounted, &target, NULL));
+	check (target != NULL && g_ascii_strcasecmp (target, volume) == 0);
+
+	/* A copy keeping links, as the copy job makes one: the target as read, placed from the folder the original is in. */
+	path = at ("vol-copy");
+	check (target != NULL && nemo_link_create (target, path, root, NEMO_LINK_JUNCTION, NULL));
+	g_free (path);
+	g_clear_pointer (&target, g_free);
+	expect_broken ("vol-copy", FALSE);
+	path = g_strdup_printf ("vol-copy\\%s\\sub\\target.txt", below);
+	target = read_through (path);
+	check (g_strcmp0 (target, "target") == 0);
+	g_clear_pointer (&target, g_free);
+	g_free (path);
+
+	/* A junction to a folder on the volume, spelled by the volume's name. */
+	path = g_strdup_printf ("%s%s\\sub\\dir", volume, below);
+	{
+		char *link = at ("vol-folder");
+
+		check (nemo_link_create (path, link, NULL, NEMO_LINK_JUNCTION, NULL));
+		g_free (link);
+	}
+	g_free (path);
+	expect_broken ("vol-folder", FALSE);
+	target = read_through ("vol-folder\\in.txt");
+	check (g_strcmp0 (target, "inside") == 0);
+	g_clear_pointer (&target, g_free);
+
+	/* A volume that isn't there can't be placed, so it isn't called broken. */
+	path = at ("vol-gone");
+	check (raw_volume_mount (path, "\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\"));
+	g_free (path);
+	expect_broken ("vol-gone", FALSE);
+
+	/* Names past the mount point are still read. */
+	if (symlinks) {
+		char *link;
+
+		path = g_strdup_printf ("vol-mount\\%s\\sub\\target.txt", below);
+		link = at ("through-vol");
+		check (nemo_link_create (path, link, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
+		g_free (link);
+		g_free (path);
+		path = g_strdup_printf ("vol-mount\\%s\\sub\\missing.txt", below);
+		link = at ("through-vol-gone");
+		check (nemo_link_create (path, link, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
+		g_free (link);
+		g_free (path);
+
+		expect_broken ("through-vol", FALSE);
+		expect_broken ("through-vol-gone", TRUE);
+	}
+
+	unmount ("vol-gone");
+	unmount ("vol-folder");
+	unmount ("vol-copy");
+	unmount ("vol-mount");
+
+	g_free (mounted);
+	g_free (below);
+	g_free (volume);
+	g_free (mount);
+}
+
 /* The result is kept, since the type column asks on every draw, and asked
    again once fresh info comes in. */
 static void
@@ -333,6 +496,7 @@ main (int argc, char *argv[])
 	check_junctions ();
 
 	symlinks = nemo_win32_link_symlinks_allowed ();
+	check_volume_mount (symlinks);
 	if (symlinks) {
 		check_made_with_slash ();
 		check_symlinks ();

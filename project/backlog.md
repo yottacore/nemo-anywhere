@@ -533,7 +533,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.
 	- ID: 2026112815520039
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
+	- Needs external testing: ddg9f natively on b29w, which makes its own volume mount point. Also once with `source/libnemo-private/nemo-link-win32.c` from 99daf8b3, where its volume rows should fail.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -543,10 +544,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: mount a VHD into an empty NTFS folder. Open its parent, double-click the folder, then copy it keeping links.
 	- Incorrect behavior: it reads as a broken link, and Enter on the next question moves it to the trash. The link copy is reported done and points at a path that doesn't exist.
 	- Expected behavior: a mounted volume opens as a folder. The link ends notes say a target that can't be placed, such as a volume path, isn't called broken.
-	- Reproduced: no. Read only.
+	- Reproduced: no. Read only. The new ddg9f rows are the reproduction, and wait for the native run.
 	- Possible cause: the volume path's prefix is cut off, and what's left is read as a name under the parent.
 	- Origin: 57918546 20260902 (copying links), with the walk from eea8dfbe 20261004. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Actual cause: a volume's mount point has only its NT name, `\??\Volume{...}\`. Reading the target cut the `\??\` off, so `Volume{...}\` read as a name in the mounted folder's own folder. The link end walk found nothing there and called it broken. A link copy made a junction to that name, and a junction couldn't be pointed at a volume at all.
+	- Actual fix: in `nemo-link-win32.c`, a volume target keeps its prefix, spelled `\\?\Volume{...}\`. The link end walk takes a volume as there and reads the names after it as usual. A junction can be made to a volume or a folder on one, so a link copy points at the same volume.
+	- Decisions:
+		- A mounted folder is still a junction to the link code, so a delete removes the mount point and never what's on the volume, and a copy keeping links makes another junction to the same volume.
+		- A volume that isn't there isn't called broken, since nothing in a folder listing can say whether a volume exists.
+	- Swept: every caller of the target read, which are the copy job, the link editor and the link end walk. The archive core reads mount points on its own, with `arc_target_is_volume`, and already kept volumes apart. The share check of a target reads a volume as local. Nothing else strips the `\??\` prefix.
+	- Verified: 20261203, the changed files build in the Windows cross build with the build's own flags, and gcc's analyzer is clean on both. The quick format and lint run passed. Nothing ran natively.
+	- Test case: ddg9f, Link end test, Windows only. New rows: a raw volume mount point of the test's own volume opens and isn't broken, its target reads as the volume, a link copy of it and a junction to a folder on the volume lead somewhere, a mount point of a volume that isn't there isn't broken, and with symlinks allowed, links through the mount point to a file there and to a missing one.
+	- Branch: dec3-2026112815520039
+	- Commit: d6a5e3e5
 
 - Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
 	- ID: 2026112815520042
