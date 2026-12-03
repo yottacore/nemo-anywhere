@@ -667,8 +667,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: Edit link's symlink and shortcut renames both go through the one same-file test. The relative path builder is the only other name compare in link making. Other full case folds on Windows were left alone, since none decides whether a write replaces a file: the delete guard's home check, where a false match only guards more, the planted data folder filter, the shortcut target lookup, a shortcut's share name, and the failed program list.
 	- Test case: dd3y3, Link edit test: a shortcut renamed to a name that differs only as "ss" and "ß" is refused and the other file is kept, and a case-only rename still goes through. dc3p6, Link copy test: a relative path from `Straße` to `STRASSE` goes through the parent, and one that differs only in case doesn't.
 	- Verified: 20261202, dd3y3 and dc3p6 fail on the old code and pass after, under wine. Both pass on Linux. The Windows cross build has no warnings, gcc's and clang's analyzers are clean on the changed files, and `--backlog-run-quick format lint` passes.
-	- Branch: rc1d-2026112815520034
-	- Commit: 7a5004d2
+	- Note: the first fix didn't build with MSYS2's headers, which hide `FILE_ID_INFO` below their default target of Windows 7. The file now declares its own copy of that struct and its class value. Under the cross build's compiler with `_WIN32_WINNT=0x601`, the old code fails the same way and the new code builds.
+	- Verified: 20261202, after that change, dd3y3 and dc3p6 pass under wine and `--backlog-run-quick format lint` passes. The native build is left to the b29w run above.
+	- Branch: rc1d-2026112815520034-fix
+	- Commit: 0bd7d493
 
 - Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
 	- ID: 2026112815520035

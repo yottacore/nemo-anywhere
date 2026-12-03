@@ -24,6 +24,13 @@
 
 #ifdef G_OS_WIN32
 #include <windows.h>
+
+/* FILE_ID_INFO and FileIdInfo, which MSYS2's headers hide below their default _WIN32_WINNT of 0x601 (Windows 7). Same layout and value. */
+typedef struct {
+	ULONGLONG VolumeSerialNumber;
+	BYTE FileId[16];
+} IdInfo;
+#define ID_INFO_CLASS ((FILE_INFO_BY_HANDLE_CLASS) 18)
 #endif
 
 static gboolean
@@ -41,7 +48,7 @@ check_name (const char *name, GError **error)
 #ifdef G_OS_WIN32
 /* The file's own id, links not followed. FALSE when it can't be opened. */
 static gboolean
-file_id (const char *path, FILE_ID_INFO *id)
+file_id (const char *path, IdInfo *id)
 {
 	gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
 	HANDLE handle;
@@ -59,7 +66,7 @@ file_id (const char *path, FILE_ID_INFO *id)
 	}
 
 	memset (id, 0, sizeof *id);
-	found = GetFileInformationByHandleEx (handle, FileIdInfo, id, sizeof *id);
+	found = GetFileInformationByHandleEx (handle, ID_INFO_CLASS, id, sizeof *id);
 	if (!found) {
 		/* Older Windows and some file systems have only the 64-bit index. */
 		BY_HANDLE_FILE_INFORMATION info;
@@ -67,17 +74,17 @@ file_id (const char *path, FILE_ID_INFO *id)
 		found = GetFileInformationByHandle (handle, &info);
 		if (found) {
 			id->VolumeSerialNumber = info.dwVolumeSerialNumber;
-			memcpy (id->FileId.Identifier, &info.nFileIndexLow, sizeof info.nFileIndexLow);
-			memcpy (id->FileId.Identifier + sizeof info.nFileIndexLow, &info.nFileIndexHigh, sizeof info.nFileIndexHigh);
+			memcpy (id->FileId, &info.nFileIndexLow, sizeof info.nFileIndexLow);
+			memcpy (id->FileId + sizeof info.nFileIndexLow, &info.nFileIndexHigh, sizeof info.nFileIndexHigh);
 		}
 	}
 	CloseHandle (handle);
 
 	/* Some network file systems give every file id 0. */
 	if (found) {
-		static const FILE_ID_128 none = { { 0 } };
+		static const BYTE none[16] = { 0 };
 
-		found = memcmp (&id->FileId, &none, sizeof none) != 0;
+		found = memcmp (id->FileId, none, sizeof none) != 0;
 	}
 
 	return found;
@@ -103,7 +110,7 @@ static gboolean
 same_file (const char *a, const char *b)
 {
 #ifdef G_OS_WIN32
-	FILE_ID_INFO ia, ib;
+	IdInfo ia, ib;
 
 	if (file_id (a, &ia) && file_id (b, &ib)) {
 		return memcmp (&ia, &ib, sizeof ia) == 0;
