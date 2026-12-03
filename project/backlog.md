@@ -505,7 +505,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
 	- ID: 2026112815520037
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on UAT
+		- Only the click on the shell's own warning is left, below.
+	- Needs hand testing: on Windows, trash a file on a drive with no Recycle Bin and answer No to the shell's warning. Nothing more is asked, and the file stays.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -515,10 +517,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
 	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
 	- Expected behavior: a declined delete counts as a skip. The recycle code says the shell's warning is asked back, which means one question.
-	- Reproduced: no. Read only.
+	- Reproduced: 20261203, on Linux with the trash call giving the same canceled answer. The job offered the delete. After Delete all on an earlier file it deleted the declined one without asking.
 	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
+	- Actual cause: the trash job read any failure as the trash refusing the file, a canceled one too. So it offered Delete, or took the file under an earlier Delete all.
+	- Actual fix: the trash job counts a canceled trash as a skip, ahead of Skip all and Delete all. When every file is skipped, the job reads as called off, as a Skip does.
 	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Swept: the job's trash call is the only one, and the only place that offers a delete for a failed trash. The delete job's own loop and the copy and move jobs already go on quietly after a canceled call. A canceled trash on Linux, from the job's cancel, takes the same branch now.
+	- Decisions:
+		- The test stands in for the trash call rather than the Windows shell, so it runs off Windows. The shell's No coming back canceled is fa574390's.
+	- Branch: dec3-2026112815520037
+	- Commit: 12375ed1
+	- Test case: dg4xz and dg4y0, `test-nemo-trash-declined`, POSIX only. Both fail without the fix and pass with it.
 	- 20261130: Recycle now reports a declined warning as canceled (fa574390). Left: the trash job in nemo-file-operations.c still offers Delete on it, rather than counting a skip.
 
 - Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.

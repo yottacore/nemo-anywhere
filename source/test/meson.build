@@ -1069,6 +1069,18 @@ test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
 test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ])
 test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ])
 
+# It stands in for GIO's trash, which the job calls everywhere but Windows.
+if not is_windows
+  trash_declined = executable('test-nemo-trash-declined',
+    [ 'test-nemo-trash-declined.c', 'test.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  )
+  test('dg4xz Declined trash is skipped, not offered for delete', trash_declined, args: [ 'one' ])
+  test('dg4y0 Declined trash is skipped under Delete all', trash_declined, args: [ 'delete-all' ])
+endif
+
 test('dg28a Restore after its window closed test',
   executable('test-nemo-restore-closed-window',
     [ 'test-nemo-restore-closed-window.c', 'test.c' ],
