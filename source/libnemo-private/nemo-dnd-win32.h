@@ -59,6 +59,9 @@ GdkDragAction nemo_dnd_win32_modifier_action (void);
  * MK_ALT included. */
 GdkDragAction nemo_dnd_win32_action_for_keys (guint keys);
 
+/* Whether a drop onto another program with @effect, the effect DoDragDrop gave back, leaves the originals of @data_object for us to remove: Move, with the target's Performed DropEffect either Move or never set, and not read by another nemo. The pointer passing over our own windows is the caller's check. */
+gboolean nemo_dnd_win32_source_removes (gpointer data_object, guint32 effect);
+
 /* Called before the toolkit starts, to put it on the protocol our drags speak
  * and our drop target in front of its own. Does nothing when the above is off. */
 void nemo_dnd_win32_prepare (void);

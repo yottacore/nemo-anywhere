@@ -33,6 +33,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
+	- ID: 2026120313444271
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-134442
+	- Opened by: backlog round dec3
+	- Related IDs: 2026112815520036
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
+	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
+	- Reproduced: no. Read only.
+	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
+	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Plausible.
+	- Test case: none yet.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -462,7 +480,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
 	- ID: 2026112815520036
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -472,10 +490,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
 	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
 	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
 	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
 	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
+	- Needs external testing: dc2dz natively on b29w. On vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost.
+	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
+	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
+	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
+	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
+	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
+	- Branch: dec3-2026112815520036
 
 - Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
 	- ID: 2026112815520037
