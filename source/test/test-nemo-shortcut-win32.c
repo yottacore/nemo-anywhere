@@ -170,7 +170,7 @@ test_info_round_trip (const char *dir, const char *target)
 	g_free (info.arguments);
 	info.target = g_strdup (other);
 	info.arguments = g_strdup ("");
-	check (nemo_shortcut_win32_update (lnk, &info, &error));
+	check (nemo_shortcut_win32_update (lnk, &info, NEMO_SHORTCUT_FIELD_TARGET | NEMO_SHORTCUT_FIELD_ARGUMENTS, &error));
 	check (error == NULL);
 	nemo_shortcut_info_clear (&info);
 
@@ -185,7 +185,7 @@ test_info_round_trip (const char *dir, const char *target)
 	info.arguments = g_strdup ("");
 	info.working_dir = g_strdup ("");
 	info.description = g_strdup ("bare");
-	check (nemo_shortcut_win32_update (lnk, &info, &error));
+	check (nemo_shortcut_win32_update (lnk, &info, NEMO_SHORTCUT_FIELD_ALL, &error));
 	nemo_shortcut_info_clear (&info);
 	check (nemo_shortcut_win32_read_info (lnk, &info, &error));
 	check (g_strcmp0 (info.target, "") == 0);
@@ -226,6 +226,171 @@ write_foreign_lnk (const char *lnk_path, const char *relative, gboolean is_dir)
 	check (g_file_set_contents (lnk_path, (const char *) bytes->data, bytes->len, NULL));
 	g_byte_array_unref (bytes);
 	g_free (wide);
+}
+
+/* A shortcut to the Recycle Bin: an item id list and no path at all. */
+static void
+write_bin_lnk (const char *lnk_path)
+{
+	gunichar2 *w_lnk = g_utf8_to_utf16 (lnk_path, -1, NULL, NULL, NULL);
+	IShellLinkW *link = NULL;
+	IPersistFile *pf = NULL;
+	PIDLIST_ABSOLUTE bin = NULL;
+
+	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
+	check (SUCCEEDED (SHGetSpecialFolderLocation (NULL, CSIDL_BITBUCKET, &bin)) && bin != NULL);
+	check (SUCCEEDED (CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **) &link)));
+	if (link != NULL && bin != NULL) {
+		check (SUCCEEDED (IShellLinkW_SetIDList (link, bin)));
+		IShellLinkW_SetDescription (link, L"bin");
+		check (SUCCEEDED (IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf)));
+		check (pf != NULL && SUCCEEDED (IPersistFile_Save (pf, (LPCOLESTR) w_lnk, TRUE)));
+	}
+	if (pf != NULL) {
+		IPersistFile_Release (pf);
+	}
+	if (link != NULL) {
+		IShellLinkW_Release (link);
+	}
+	CoTaskMemFree (bin);
+	CoUninitialize ();
+	g_free (w_lnk);
+}
+
+/* Whether the shortcut still points at the Recycle Bin. */
+static gboolean
+points_at_bin (const char *lnk_path)
+{
+	gunichar2 *w_lnk = g_utf8_to_utf16 (lnk_path, -1, NULL, NULL, NULL);
+	IShellLinkW *link = NULL;
+	IPersistFile *pf = NULL;
+	PIDLIST_ABSOLUTE bin = NULL, got = NULL;
+	gboolean same = FALSE;
+
+	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
+	if (SUCCEEDED (SHGetSpecialFolderLocation (NULL, CSIDL_BITBUCKET, &bin)) &&
+	    SUCCEEDED (CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **) &link)) &&
+	    SUCCEEDED (IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf)) &&
+	    SUCCEEDED (IPersistFile_Load (pf, (LPCOLESTR) w_lnk, STGM_READ)) &&
+	    IShellLinkW_GetIDList (link, &got) == S_OK && got != NULL) {
+		same = ILIsEqual (bin, got);
+	}
+	CoTaskMemFree (got);
+	CoTaskMemFree (bin);
+	if (pf != NULL) {
+		IPersistFile_Release (pf);
+	}
+	if (link != NULL) {
+		IShellLinkW_Release (link);
+	}
+	CoUninitialize ();
+	g_free (w_lnk);
+	return same;
+}
+
+static void
+edit_comment (const char *lnk, const char *comment)
+{
+	NemoShortcutInfo info;
+	GError *error = NULL;
+
+	check (nemo_shortcut_win32_read_info (lnk, &info, &error));
+	g_free (info.description);
+	info.description = g_strdup (comment);
+	check (nemo_shortcut_win32_update (lnk, &info, NEMO_SHORTCUT_FIELD_DESCRIPTION, &error));
+	check (error == NULL);
+	g_clear_error (&error);
+	nemo_shortcut_info_clear (&info);
+}
+
+/* Editing one field writes only that one. A target with no path, a variable in the path, and one made off Windows each read back as they were after the comment changes. A changed target takes a new relative path with it. */
+static void
+test_edit_keeps_target (const char *dir)
+{
+	char *bin_lnk = g_build_filename (dir, "bin.lnk", NULL);
+	char *env_lnk = g_build_filename (dir, "env.lnk", NULL);
+	char *doc = g_build_filename (dir, "keep.txt", NULL);
+	char *sub = g_build_filename (dir, "keep-sub", NULL);
+	char *moved = g_build_filename (sub, "moved.txt", NULL);
+	char *saved = g_strdup (g_getenv ("LOCALAPPDATA"));
+	NemoShortcutInfo info;
+	NemoLnk lnk;
+	char *target = NULL;
+	GError *error = NULL;
+
+	check (g_file_set_contents (doc, "doc", -1, NULL));
+	g_mkdir_with_parents (sub, 0700);
+	check (g_file_set_contents (moved, "moved", -1, NULL));
+
+	write_bin_lnk (bin_lnk);
+	check (points_at_bin (bin_lnk));
+	check (nemo_shortcut_win32_read_info (bin_lnk, &info, &error));
+	check (g_strcmp0 (info.target, "") == 0);
+	nemo_shortcut_info_clear (&info);
+	edit_comment (bin_lnk, "still the bin");
+	check (points_at_bin (bin_lnk));
+	check (nemo_shortcut_win32_read_info (bin_lnk, &info, &error));
+	check (g_strcmp0 (info.description, "still the bin") == 0);
+	nemo_shortcut_info_clear (&info);
+
+	/* One made off Windows, with only a relative path. */
+	g_unlink (bin_lnk);
+	write_foreign_lnk (bin_lnk, "keep.txt", FALSE);
+	edit_comment (bin_lnk, "foreign");
+	/* Wine's shell writes the path it found in place of the relative one. */
+	if (!test_under_wine ()) {
+		check (nemo_lnk_read (bin_lnk, &lnk));
+		check (g_strcmp0 (lnk.relative_path, "keep.txt") == 0 || g_strcmp0 (lnk.relative_path, ".\\keep.txt") == 0);
+		nemo_lnk_clear (&lnk);
+	}
+	check (nemo_shortcut_win32_read (bin_lnk, &target, NULL));
+	check (target != NULL && same_path (target, doc));
+	g_clear_pointer (&target, g_free);
+
+	/* A variable covers the folder, as in test_parts. Wine's shell writes no variable and no relative path. */
+	g_setenv ("LOCALAPPDATA", dir, TRUE);
+	check (nemo_shortcut_win32_create_paths (doc, env_lnk, TRUE, NULL));
+	if (!test_under_wine ()) {
+		check (nemo_shortcut_win32_read_info (env_lnk, &info, &error));
+		check (info.target != NULL && strchr (info.target, '%') != NULL);
+		nemo_shortcut_info_clear (&info);
+		edit_comment (env_lnk, "kept");
+		check (nemo_lnk_read (env_lnk, &lnk));
+		check (lnk.env_path != NULL && strchr (lnk.env_path, '%') != NULL);
+		nemo_lnk_clear (&lnk);
+	}
+
+	check (nemo_shortcut_win32_read_info (env_lnk, &info, &error));
+	g_free (info.target);
+	info.target = g_strdup (moved);
+	check (nemo_shortcut_win32_update (env_lnk, &info, NEMO_SHORTCUT_FIELD_TARGET, &error));
+	nemo_shortcut_info_clear (&info);
+	check (nemo_shortcut_win32_read (env_lnk, &target, NULL));
+	check (target != NULL && same_path (target, moved));
+	g_clear_pointer (&target, g_free);
+	if (!test_under_wine ()) {
+		check (nemo_lnk_read (env_lnk, &lnk));
+		check (lnk.relative_path != NULL && strstr (lnk.relative_path, "moved.txt") != NULL);
+		nemo_lnk_clear (&lnk);
+	}
+
+	if (saved != NULL) {
+		g_setenv ("LOCALAPPDATA", saved, TRUE);
+	} else {
+		g_unsetenv ("LOCALAPPDATA");
+	}
+	g_clear_error (&error);
+	g_unlink (bin_lnk);
+	g_unlink (env_lnk);
+	g_unlink (moved);
+	g_rmdir (sub);
+	g_unlink (doc);
+	g_free (saved);
+	g_free (moved);
+	g_free (sub);
+	g_free (doc);
+	g_free (env_lnk);
+	g_free (bin_lnk);
 }
 
 /* The shell can't place one of those, so the target comes from the relative
@@ -498,6 +663,7 @@ main (void)
 	check (g_file_set_contents (target, "hello", -1, NULL));
 
 	test_info_round_trip (dir, target);
+	test_edit_keeps_target (dir);
 	test_foreign (dir);
 	test_parts (dir);
 	test_open_action (dir);

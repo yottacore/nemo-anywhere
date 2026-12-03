@@ -603,7 +603,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
 	- ID: 2026112815520033
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: daqzg natively on b29w. Only a native run checks that a `%VAR%` target and a relative path come through, since wine's shell writes neither.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -614,9 +615,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the shortcut's target is cleared. A shortcut with `%VAR%` in its path may be saved with the variable expanded.
 	- Expected behavior: the closed item for editing a .lnk's target, "A shortcut without a file target still opens for editing." Editing the Comment leaves the target alone.
 	- Reproduced: no. Read only. The native test already shows that saving an empty target clears it.
+	- Reproduced: 20261202, under wine. A Comment edit on a Recycle Bin shortcut left it pointing at nothing.
 	- Possible cause: every save rewrites the target from what was shown, and these targets show as empty.
 	- Origin: 7d29c122 20260829 (lnk editing). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Actual cause: every save rewrote all 4 fields, the target from what was shown. A target with no path shows as empty, and the shown target had its variables expanded.
+	- Actual fix: a save writes only the field that changed. The target is shown as stored, variables included. A new target also takes a new relative path, when the shortcut had one, so the shell can't fall back to the old target.
+	- Decisions:
+		- A target with no path still shows as an empty field that can be typed into. Typing a path there points the shortcut at it, which is a real edit. Showing what the shortcut points at, such as Recycle Bin, would be a feature of its own.
+		- The relative path is worked out again only when the shortcut had one. Wine's SetRelativePath garbles the arguments of a shortcut that had none.
+	- Swept: the only other shortcut writer, Edit link, already writes paths only when they changed. `nemo_shortcut_win32_update` has no other caller. Other target reads need the path expanded, so they stay as they were.
+	- Test case: daqzg, Shortcut win32 test, `test_edit_keeps_target`: a Comment edit on a Recycle Bin shortcut, on one made off Windows, and on one with a `%VAR%` path leaves each target as it was. A changed target takes a new relative path.
+	- Verified: 20261202, daqzg fails on the old code, at the Recycle Bin check, and passes after, under wine. The Windows cross build has no warnings, and the quick format and lint run passes.
+	- Branch: rc1d-2026112815520033
+	- Commit: 88d89b4c
 
 - Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
 	- ID: 2026112815520034

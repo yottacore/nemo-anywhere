@@ -501,8 +501,11 @@ nemo_shortcut_win32_read_info (const char        *lnk_path,
 		return FALSE;
 	}
 
+	/* Raw, so a %VAR% in it is shown, and kept if the target is edited. */
 	buf[0] = L'\0';
-	IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, 0);
+	if (IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, SLGP_RAWPATH) != S_OK) {
+		buf[0] = L'\0';
+	}
 	info->target = from_wide (buf);
 
 	buf[0] = L'\0';
@@ -595,10 +598,25 @@ nemo_shortcut_win32_target_is_dir (const char *lnk_path,
 	return is_dir;
 }
 
-/* Rewrites the shortcut in place with every field from info. */
+static gboolean
+had_relative_path (const char *lnk_path)
+{
+	NemoLnk lnk;
+	gboolean had;
+
+	if (!nemo_lnk_read (lnk_path, &lnk)) {
+		return FALSE;
+	}
+	had = lnk.relative_path != NULL && lnk.relative_path[0] != '\0';
+	nemo_lnk_clear (&lnk);
+	return had;
+}
+
+/* Rewrites the shortcut in place with the fields named. A target that isn't named is left as it is, ID list, variables and relative path included. */
 gboolean
 nemo_shortcut_win32_update (const char             *lnk_path,
                             const NemoShortcutInfo *info,
+                            NemoShortcutField       fields,
                             GError                **error)
 {
 	IShellLinkW *link;
@@ -626,19 +644,31 @@ nemo_shortcut_win32_update (const char             *lnk_path,
 	w_desc   = to_utf16 (info->description != NULL ? info->description : "");
 	w_lnk    = to_utf16 (lnk_path);
 
-	if (target_too_long (w_target, info->target != NULL ? info->target : "", error)) {
-		goto out;
-	}
-	hr = IShellLinkW_SetPath (link, w_target);
-	if (FAILED (hr)) {
-		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-			     _("A Windows shortcut can't point at \"%s\"."), info->target);
-		goto out;
+	if (fields & NEMO_SHORTCUT_FIELD_TARGET) {
+		if (target_too_long (w_target, info->target != NULL ? info->target : "", error)) {
+			goto out;
+		}
+		hr = IShellLinkW_SetPath (link, w_target);
+		if (FAILED (hr)) {
+			g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
+				     _("A Windows shortcut can't point at \"%s\"."), info->target);
+			goto out;
+		}
+		/* SetPath leaves the old relative path in place, and the shell falls back to it when the new target is missing, so one that had a relative path gets it worked out again from the new target. Only then: wine's SetRelativePath garbles the arguments of a shortcut that had none. */
+		if (w_target != NULL && w_target[0] != 0 && had_relative_path (lnk_path)) {
+			IShellLinkW_SetRelativePath (link, w_lnk, 0);
+		}
 	}
 
-	IShellLinkW_SetArguments (link, w_args);
-	IShellLinkW_SetWorkingDirectory (link, w_dir);
-	IShellLinkW_SetDescription (link, w_desc);
+	if (fields & NEMO_SHORTCUT_FIELD_ARGUMENTS) {
+		IShellLinkW_SetArguments (link, w_args);
+	}
+	if (fields & NEMO_SHORTCUT_FIELD_WORKING_DIR) {
+		IShellLinkW_SetWorkingDirectory (link, w_dir);
+	}
+	if (fields & NEMO_SHORTCUT_FIELD_DESCRIPTION) {
+		IShellLinkW_SetDescription (link, w_desc);
+	}
 
 	hr = IPersistFile_Save (pf, w_lnk, TRUE);
 	if (FAILED (hr)) {
