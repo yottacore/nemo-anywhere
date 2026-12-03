@@ -725,7 +725,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 40. Dropping files onto an untrusted .desktop launcher runs it, with no question.
 	- ID: 2026112815520040
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -739,7 +739,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, for the drop target and the run. The drag itself was only read.
 	- Actual cause: the trust check is only in activation.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Decisions: a drop asks the same question as a double-click, with the same buttons and Enter on Launch anyway, per 2026101816495207. Launch anyway runs it with the dropped files. Mark as trusted only marks it, as on a double-click, and the drop has to be made again. A trusted launcher still runs at once.
+	- Actual fix: the launcher question moved into one shared call, which both activation and the views' drop use. It keeps the dropped files for Launch anyway.
+	- Swept: every drop in the icon and list views, text and URI list drops included, ends in the one place that runs a launcher, which now asks. The tree sidebar runs a launcher on activation with no question, but it lists only folders, so a launcher never shows there. A dropped launcher being moved runs nothing. No other place runs a launcher.
+	- Test case: dg3pp, Drop on an untrusted launcher asks first test. It drops a file on a mode 644 launcher in the real program, through the icon view's drop signal, with Cancel and with Launch anyway, and on a mode 755 one. The untrusted one must ask, run nothing on Cancel, and run with the file on Launch anyway. The trusted one runs with the file and no question.
+	- Verified: dg3pp fails on the old drop code, with no question and the program run, and passes with the fix, on Linux. dfybn, which shares its helpers, still passes.
+	- Branch: rc1d-2026112815520040
+	- Commit: c033b550
+	- Acceptance signoff: Self-closed: reproduced by dg3pp, which fails before the fix and passes after, and the question is the one a double-click already shows.
+	- Closed: 20261202-170500
 
 - Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
 	- ID: 2026112815520042

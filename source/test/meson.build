@@ -2221,6 +2221,16 @@ if not is_windows
     args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
     timeout: 240
   )
+  # Same probe and payload; the probe drops a file on a launcher.
+  test('dg3pp Drop on an untrusted launcher asks first test',
+    executable('test-nemo-launcher-drop',
+      [ 'test-nemo-launcher-drop.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
+    timeout: 180
+  )
 
   # Preloaded too; it closes a tab while one of its dialogs is up.
   dialog_tab_close_probe = shared_module('test-nemo-dialog-tab-close-probe',

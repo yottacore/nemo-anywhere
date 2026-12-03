@@ -21,7 +21,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Preloaded into the real program by test-nemo-shortcut-run. Once the icon view shows, it selects all and presses Return. If a question shows within 10 seconds, it writes "dialog <text>" and answers it as $NEMO_SHORTRUN_ANSWER says: "run" takes the default button, as Enter does, and "cancel" cancels. Otherwise it writes "no dialog". Then it gives a program 5 seconds to start and writes "done". */
+/* Preloaded into the real program by test-nemo-shortcut-run. Once the icon view shows, it selects all and presses Return, or with $NEMO_SHORTRUN_DROP set to a launcher's URI, drops $NEMO_SHORTRUN_DROP_ITEM on it the way the icon view's drag code does. If a question shows within 10 seconds, it writes "dialog <text>" and answers it as $NEMO_SHORTRUN_ANSWER says: "run" takes the default button, as Enter does, and "cancel" cancels. Otherwise it writes "no dialog". Then it gives a program 5 seconds to start and writes "done". */
 
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +31,8 @@
 
 static FILE       *out;
 static char       *answer;
+static char       *drop_target;
+static char       *drop_item;
 static GtkWidget  *window;
 static int         step;
 static int         waited;
@@ -118,8 +120,15 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (container == NULL || waited < 20) {
 			return G_SOURCE_CONTINUE;
 		}
-		gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK);
-		press_return (container);
+		if (drop_target != NULL) {
+			GList *items = g_list_append (NULL, drop_item);
+
+			g_signal_emit_by_name (container, "move_copy_items", items, NULL, drop_target, GDK_ACTION_COPY, 0, 0);
+			g_list_free (items);
+		} else {
+			gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK);
+			press_return (container);
+		}
 		step++;
 		waited = 0;
 		return G_SOURCE_CONTINUE;
@@ -166,6 +175,8 @@ probe_start (void)
 	const char *path = g_getenv ("NEMO_SHORTRUN_OUT");
 
 	answer = g_strdup (g_getenv ("NEMO_SHORTRUN_ANSWER"));
+	drop_target = g_strdup (g_getenv ("NEMO_SHORTRUN_DROP"));
+	drop_item = g_strdup (g_getenv ("NEMO_SHORTRUN_DROP_ITEM"));
 	if (path == NULL) {
 		return;
 	}
@@ -174,6 +185,8 @@ probe_start (void)
 	/* The program it starts loads this too. */
 	g_unsetenv ("NEMO_SHORTRUN_OUT");
 	g_unsetenv ("NEMO_SHORTRUN_ANSWER");
+	g_unsetenv ("NEMO_SHORTRUN_DROP");
+	g_unsetenv ("NEMO_SHORTRUN_DROP_ITEM");
 	g_unsetenv ("LD_PRELOAD");
 	if (out == NULL) {
 		return;
