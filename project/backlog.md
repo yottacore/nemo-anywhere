@@ -633,7 +633,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
 	- ID: 2026112815520045
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on a partial CICD run
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -644,10 +644,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: turn on the Permissions source column, off by default, and open a folder on a share, or one with a link to a dead share.
 	- Incorrect behavior: each row's first draw waits on the share, about 20 s per dead target, with the window frozen.
 	- Expected behavior: 2026103116284963, a file on a share doesn't get an owner lookup. The Owner column already skips shares.
-	- Reproduced: no. Read only.
+	- Reproduced: yes in part, 20261203, by dd5hw's new share case under wine in the cross build: the column read the ACL of a file in a folder counted as a share, and of a file described as a link to a dead share. The 20 s wait itself was only read.
 	- Possible cause: the share check went into the Owner column and not into its twin beside it.
 	- Origin: 3a454750 20260822 (columns and properties wording). The Owner check came in f533e0fc 20260918. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Test case: dd5hw, Permissions source test: a file in a folder counted as a share, and a file described as a link to a dead share, are blank, after the first reads as having an ACL.
+	- Actual cause: the share check went into the Owner column and not into the Permissions source column beside it.
+	- Actual fix: the Permissions source column is left blank for a file on a share or a link to one, without reading its ACL. It's asked on each draw rather than kept, since the share list can change before the next info load.
+	- Swept: the other per-file Windows reads in nemo-file.c the draw path reaches, the owner's full name and whether a link leads nowhere, already skip shares. No other caller of nemo_security_win32_permissions_source.
+	- Verified: 20261203, under wine in the cross build, dd5hw's share case fails on the code before the fix in both cases and passes after. The rest of dd5hw skips under wine. Quick run format and lint passed. Both analyzers report nothing on the 2 changed files in the Windows lane.
+	- Needs external testing: dd5hw on b29w, natively. Wine is a stand-in here.
+	- Branch: dec3-2026112815520045
+	- Commit: 3a6a88c5
+	- Decisions: a file on a share is left blank, by 2026103116284963's rule for the owner, rather than read on a worker thread.
 
 - Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
 	- ID: 2026112815520046

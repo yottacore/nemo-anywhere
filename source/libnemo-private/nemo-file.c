@@ -7505,6 +7505,11 @@ nemo_file_get_extension_as_string (NemoFile *file)
 static char *
 nemo_file_get_permissions_source_as_string (NemoFile *file)
 {
+	/* The ACL read follows a link and goes over the network for a share, up to 20 s for a dead one with the window waiting, so a share is left blank by the Owner column's rule. Asked each time rather than kept, since the share list can change before the next info load. */
+	if (nemo_file_is_on_a_share (file)) {
+		return NULL;
+	}
+
 	if (file->details->win32_perm_source == NEMO_WIN32_PERM_SOURCE_NOT_COMPUTED) {
 		char *path;
 
