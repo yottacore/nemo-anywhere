@@ -146,6 +146,10 @@ gboolean    arc_stores_symlinks     (const ArcOptions *options,
    goes by it too. */
 void        arc_hide_backend        (ArcBackend backend,
 				     gboolean   hidden);
+/* For tests: unpack with program in place of the one found. NULL looks
+   again. */
+void        arc_set_extract_program (ArcBackend  backend,
+				     const char *program);
 /* For tests: 7-Zip keeps links, or doesn't as on Windows. */
 void        arc_set_7z_keeps_links  (gboolean keeps);
 

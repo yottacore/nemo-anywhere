@@ -48,6 +48,19 @@ const char *nemo_get_user_cache_root             (void);
  * and NULL if the dir couldn't be made. */
 char *   nemo_get_user_cache_directory           (void);
 
+/* The file cache's database in that dir. Its journal files start with the same name. */
+#define NEMO_CACHE_DB_FILE_NAME "files.db"
+
+/* Folders under <user data dir>/nemo-anywhere. On Windows that is also where older builds kept settings, and the settings move leaves only these behind, so every one goes through nemo_get_user_data_subdir. Freed by the caller. */
+#define NEMO_USER_DATA_ACTIONS        "actions"
+#define NEMO_USER_DATA_SCRIPTS        "scripts"
+#define NEMO_USER_DATA_SEARCH_HELPERS "search-helpers"
+char *   nemo_get_user_data_subdir               (const char *name);
+
+/* The one-time move of an old config folder into the new one. */
+void     nemo_move_old_config_dir_for_test       (const char *legacy,
+                                                  const char *user_directory);
+
 /* These functions all return something something that needs to be
  * freed with g_free, isn't NULL, and is guaranteed to exist.
  */
@@ -334,4 +347,10 @@ gboolean nemo_name_is_on_pathext (const char *name, const char *pathext);
    path the flags of the sealed system volume at /.
    May block, so call it from a job thread. */
 gboolean nemo_filesystem_is_read_only (GFile *file, GFileInfo *fs_info);
+
+/* A lock our own windows take around one read, merge and write of a file each of them saves whole, so 2 saves never both start from the same copy. @path is the lock file, made when missing and never removed. Waits up to about 2 seconds, then gives up and returns NULL, since a save that goes ahead unlocked is better than a window that hangs. Other programs don't take it.
+   Safe from any thread. */
+typedef struct _NemoFileLock NemoFileLock;
+NemoFileLock *nemo_file_lock_take (const char *path);
+void nemo_file_lock_drop (NemoFileLock *lock);
 #endif /* NEMO_FILE_UTILITIES_H */

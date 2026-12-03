@@ -30,6 +30,7 @@
 
 #include "arc-command.h"
 #include "arc-compress.h"	/* the tools' stderr reader and percent */
+#include "arc-entry.h"
 #include "arc-extract-names.h"
 #include "arc-verify.h"
 #include "arc-writer.h"
@@ -422,6 +423,24 @@ make_child_dir (ExtractJob *job,
 	return target;
 }
 
+/* What a name is, read without going through it. GLib calls a junction a folder on Windows, and walking into one a tool left in staging moved what it points at (2026112815520032). */
+static ArcEntry
+entry_kind (GFile     *file,
+	    GFileInfo *info)
+{
+#ifdef G_OS_WIN32
+	char *target = NULL;
+	ArcEntry entry = arc_entry_read (g_file_peek_path (file), &target);
+
+	(void) info;
+	g_free (target);
+	return entry;
+#else
+	(void) file;
+	return g_file_info_get_file_type (info) == G_FILE_TYPE_SYMBOLIC_LINK ? ARC_ENTRY_SYMLINK : ARC_ENTRY_PLAIN;
+#endif
+}
+
 /* Whether a folder dir_map holds is still a real folder in parent, rather than a link or anything else that took its place since. */
 static gboolean
 still_in_place (ExtractJob *job,
@@ -439,7 +458,7 @@ still_in_place (ExtractJob *job,
 	}
 
 	info = g_file_query_info (dir, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, job->cancellable, NULL);
-	in_place = info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
+	in_place = info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY && entry_kind (dir, info) == ARC_ENTRY_PLAIN;
 	g_clear_object (&info);
 
 	return in_place;
@@ -1195,7 +1214,7 @@ handled_before_stop (ExtractJob *job,
 	return job->long_link != NULL && g_hash_table_contains (job->handled, rel);
 }
 
-/* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. */
+/* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. A link is moved as itself and never walked into. */
 static void
 place_staged_tree (ExtractJob *job,
 		   GFile      *staging_dir,
@@ -1220,6 +1239,7 @@ place_staged_tree (ExtractJob *job,
 		GFile *child;
 		char *rel;
 		const char *name;
+		ArcEntry entry;
 
 		if (job_aborted (job)) {
 			break;
@@ -1249,17 +1269,19 @@ place_staged_tree (ExtractJob *job,
 		}
 
 		arc_details (&job->host, rel);
+		entry = entry_kind (child, info);
 
-		if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
+		if (entry == ARC_ENTRY_PLAIN && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
 			/* Noted ahead of what's in it, so it's set after them. The info is from before the moves out of it. */
 			if (dir_for_rel (job, rel) != NULL) {
 				note_dir_stamp (job, rel, (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED),
 						g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE) & 07777);
 				place_staged_tree (job, child, rel);
 			}
-		} else if (!handled_before_stop (job, rel)) {
-			/* A move over a kept old file is a rename on the one file system, so the old one goes only as the new one arrives. */
-			GFile *target = target_for_entry (job, rel, g_file_info_get_file_type (info) == G_FILE_TYPE_REGULAR ? ENTRY_FILE : ENTRY_OTHER,
+		} else if (entry != ARC_ENTRY_MISSING && !handled_before_stop (job, rel)) {
+			/* A move over a kept old file is a rename on the one file system, so the old one goes only as the new one arrives. A link that can't be read stays in staging, which is removed without going through links. */
+			gboolean file = entry == ARC_ENTRY_PLAIN && g_file_info_get_file_type (info) == G_FILE_TYPE_REGULAR;
+			GFile *target = target_for_entry (job, rel, file ? ENTRY_FILE : ENTRY_OTHER,
 							  (guint64) g_file_info_get_size (info),
 							  (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED));
 
@@ -1440,6 +1462,14 @@ extract_with_command (ExtractJob         *job,
 	tail = g_string_new (NULL);
 
 	for (attempt = 0; attempt < 2; attempt++) {
+		GError *unfit = NULL;
+
+		if (job->password != NULL && !arc_password_fits_command (job->password, &unfit)) {
+			*out_details = g_strdup (unfit->message);
+			g_error_free (unfit);
+			break;
+		}
+
 		g_strfreev (argv);
 		argv = arc_build_extract_command (&job->settings, &job->host, backend, program,
 						  archive_path, staging_path, job->password);

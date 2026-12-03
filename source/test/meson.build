@@ -176,6 +176,8 @@ test('dftyk Unreadable settings file not saved over test', configUnreadableTest,
   args: [ 'mode' ])
 test('dftym Oversized settings file not saved over test', configUnreadableTest,
   args: [ 'oversized' ])
+test('dg3mv Settings file not UTF-8 not saved over test', configUnreadableTest,
+  args: [ 'latin1' ])
 
 # One writer per SHCL release from before format 3, each built against that
 # release's header alone, so the old files come from the old code. 1.0.0 is
@@ -479,6 +481,14 @@ metadataStoreTest = executable('test-nemo-metadata-store',
 test('da8qa Metadata store test', metadataStoreTest, args: [])
 test('dftxa Damaged metadata kept when it cannot be moved aside test', metadataStoreTest,
   args: [ 'aside-fails' ])
+test('dg3ka Metadata store keeps saves from other windows test', metadataStoreTest,
+  args: [ 'windows' ])
+test('dg3kb Metadata store saves at once from 2 windows lose nothing test', metadataStoreTest,
+  args: [ 'burst' ])
+test('dg3kc Metadata file that cannot be read stays and is not saved over test', metadataStoreTest,
+  args: [ 'unreadable' ])
+test('dg3ma Metadata of a deleted or trashed file is dropped or set aside test', metadataStoreTest,
+  args: [ 'deleted' ])
 
 # The bookmark list is in src/, not a library, so it's compiled straight in.
 bookmarkMetadataTest = executable('test-nemo-bookmark-metadata',
@@ -495,6 +505,10 @@ test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest
   args: [ 'unreadable' ])
 test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
   args: [ 'snapshot' ])
+test('dg3kd Bookmarks saved from 2 windows keep both test', bookmarkMetadataTest,
+  args: [ 'windows' ])
+test('dg3ke Bookmark added while a load reads is kept test', bookmarkMetadataTest,
+  args: [ 'inflight' ])
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',
@@ -539,6 +553,16 @@ if not is_windows
   test('de1ba Undo record refs test',
     executable('test-nemo-undo-refs',
       [ 'test-nemo-undo-refs.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+
+  # As root it gives up the capabilities that skip permission checks.
+  test('dg3n7 Apply permissions to enclosed files test',
+    executable('test-nemo-rec-permissions',
+      [ 'test-nemo-rec-permissions.c' ],
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
@@ -1042,6 +1066,8 @@ link_delete_job = executable('test-nemo-link-delete-job',
 test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
+test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ])
+test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ])
 
 test('dg28a Restore after its window closed test',
   executable('test-nemo-restore-closed-window',
@@ -2194,6 +2220,16 @@ if not is_windows
     ),
     args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
     timeout: 240
+  )
+  # Same probe and payload; the probe drops a file on a launcher.
+  test('dg3pp Drop on an untrusted launcher asks first test',
+    executable('test-nemo-launcher-drop',
+      [ 'test-nemo-launcher-drop.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
+    timeout: 180
   )
 
   # Preloaded too; it closes a tab while one of its dialogs is up.

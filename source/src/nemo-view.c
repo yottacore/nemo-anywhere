@@ -12646,11 +12646,8 @@ nemo_view_move_copy_items (NemoView *view,
 	target_file = nemo_file_get_existing_by_uri (target_uri);
 	/* special-case "command:" here instead of starting a move/copy */
 	if (target_file != NULL && nemo_file_is_launcher (target_file)) {
+		nemo_mime_launch_desktop_file (nemo_view_get_containing_window (view), target_file, item_uris);
 		nemo_file_unref (target_file);
-		nemo_launch_desktop_file (
-					      gtk_widget_get_screen (GTK_WIDGET (view)),
-					      target_uri, item_uris,
-					      nemo_view_get_containing_window (view));
 		return;
 	} else if (copy_action == GDK_ACTION_COPY &&
 		   nemo_is_file_roller_installed () &&

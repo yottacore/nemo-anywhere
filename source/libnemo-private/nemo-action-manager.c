@@ -554,7 +554,7 @@ nemo_action_manager_get_system_directory_path (const gchar *data_dir)
 gchar *
 nemo_action_manager_get_user_directory_path (void)
 {
-    return g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "actions", NULL);
+    return nemo_get_user_data_subdir (NEMO_USER_DATA_ACTIONS);
 }
 
 typedef struct

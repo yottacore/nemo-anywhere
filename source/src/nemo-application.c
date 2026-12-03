@@ -49,6 +49,7 @@
 #include "nemo-window-slot.h"
 #include "nemo-statusbar.h"
 
+#include <libnemo-private/nemo-metadata-store.h>
 #include <libnemo-private/nemo-directory-private.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-operations.h>
@@ -681,6 +682,8 @@ nemo_application_startup (GApplication *app)
 	nemo_splash_note (_("Loading themes and icons"));
 	init_icons_and_styles ();
 	init_gtk_accels ();
+	/* Other windows' notes, emblems, icons and folder views come in as they save them. */
+	nemo_metadata_store_watch (nemo_file_take_stored_metadata);
 
 	/* Every window shows the program's icon. Upstream showed the folder's,
 	   which in a taskbar says nothing about which program it is. */

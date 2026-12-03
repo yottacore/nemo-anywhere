@@ -49,6 +49,7 @@
 #define KEY_ICON_URI    "IconUri"
 #define KEY_ICON_NAME    "IconName"
 #define KEY_ICON_EMBLEMS "IconEmblems"
+#define LOCK_FILE_NAME "bookmarks.lock"
 
 enum {
 	CHANGED,
@@ -322,6 +323,10 @@ do_finalize (GObject *object)
 	g_queue_free (self->pending_ops);
 
 	clear_bookmarks (self, self->list);
+	g_free (self->known_bookmarks_file);
+	g_free (self->known_metadata_file);
+	g_free (self->known_bookmarks);
+	g_free (self->known_metadata);
 
         g_object_unref (self->volume_monitor);
 
@@ -397,6 +402,8 @@ volume_monitor_activity_cb (G_GNUC_UNUSED GVolumeMonitor *monitor, G_GNUC_UNUSED
 {
     NemoBookmarkList *bookmarks = NEMO_BOOKMARK_LIST (user_data);
 
+    /* A mount can change how a bookmark shows, so this load rebuilds the list even when the files are as they were. */
+    bookmarks->reload_for_mounts = TRUE;
     nemo_bookmark_list_load_file (bookmarks);
 }
 
@@ -755,19 +762,22 @@ bookmark_metadata_path (void)
                              NULL);
 }
 
+static gchar *
+bookmarks_lock_path (void)
+{
+    return g_build_filename (nemo_get_user_config_root (),
+                             NEMO_APP_SLUG,
+                             LOCK_FILE_NAME,
+                             NULL);
+}
+
 static GList *
-load_bookmark_metadata_file (G_GNUC_UNUSED NemoBookmarkList *list)
-{   /* Part of load_files thread */
-    GError *error = NULL;
+parse_bookmark_metadata (const gchar *text)
+{
     GKeyFile *kfile = g_key_file_new ();
     GList *ret = NULL;
 
-    gchar *filename = bookmark_metadata_path ();
-
-    if (g_key_file_load_from_file (kfile,
-                                   filename,
-                                   G_KEY_FILE_NONE,
-                                   &error)) {
+    if (text != NULL && g_key_file_load_from_data (kfile, text, (gsize) -1, G_KEY_FILE_NONE, NULL)) {
         gchar **items = g_key_file_get_groups (kfile, NULL);
 
         guint i;
@@ -786,6 +796,27 @@ load_bookmark_metadata_file (G_GNUC_UNUSED NemoBookmarkList *list)
         }
 
         g_strfreev (items);
+    }
+
+    g_key_file_free (kfile);
+
+    return ret;
+}
+
+/* text_out gets the file as read, NULL when it's missing or was set aside. */
+static GList *
+load_bookmark_metadata_file (G_GNUC_UNUSED NemoBookmarkList *list, gchar **text_out)
+{   /* Part of load_files thread */
+    GError *error = NULL;
+    GKeyFile *kfile = g_key_file_new ();
+    GList *ret = NULL;
+    gchar *text = NULL;
+
+    gchar *filename = bookmark_metadata_path ();
+
+    if (g_file_get_contents (filename, &text, NULL, &error) &&
+        g_key_file_load_from_data (kfile, text, (gsize) -1, G_KEY_FILE_NONE, &error)) {
+        ret = parse_bookmark_metadata (text);
     } else {
         if (!g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT) &&
             !g_atomic_int_get (&metadata_save_blocked)) {
@@ -796,6 +827,7 @@ load_bookmark_metadata_file (G_GNUC_UNUSED NemoBookmarkList *list)
             if (g_rename (filename, aside) == 0) {
                 g_warning ("Couldn't load bookmark metadata file: %s - keeping it as %s",
                            error->message, aside);
+                g_clear_pointer (&text, g_free);
             } else {
                 int rename_errno = errno;
 
@@ -812,7 +844,385 @@ load_bookmark_metadata_file (G_GNUC_UNUSED NemoBookmarkList *list)
     g_key_file_free (kfile);
     g_free (filename);
 
+    *text_out = text;
     return ret;
+}
+
+static gint
+find_meta_func (gconstpointer a,
+                gconstpointer b)
+{
+    return g_strcmp0 (((NemoBookmarkMetadata *) a)->bookmark_name, (gchar *) b);
+}
+
+/* Takes @metadata. */
+static GList *
+parse_bookmarks (const gchar *contents, GList *metadata)
+{
+    GList *new_list = NULL;
+    gchar **lines;
+    gint i;
+
+    lines = g_strsplit (contents != NULL ? contents : "", "\n", -1);
+    for (i = 0; lines[i]; i++) {
+        /* Ignore empty or invalid lines that cannot be parsed properly */
+        if (lines[i][0] != '\0' && lines[i][0] != ' ') {
+            /* gtk 2.7/2.8 might have labels appended to bookmarks which are separated by a space */
+            /* we must seperate the bookmark uri and the potential label */
+            gchar *space, *label;
+
+            label = NULL;
+            space = strchr (lines[i], ' ');
+            if (space) {
+                *space = '\0';
+                label = g_strdup (space + 1);
+            }
+
+            GList *meta_ptr = g_list_find_custom (metadata, label, (GCompareFunc) find_meta_func);
+
+            NemoBookmarkMetadata *md = NULL;
+
+            if (meta_ptr) {
+                metadata = g_list_remove_link (metadata, meta_ptr);
+                md = (NemoBookmarkMetadata *) meta_ptr->data;
+                g_list_free (meta_ptr);
+            }
+
+            new_list = g_list_insert (new_list,
+                                      new_bookmark_from_uri (lines[i], label, md),
+                                      -1);
+
+            g_free (label);
+        }
+    }
+
+    g_list_free_full (metadata, (GDestroyNotify) nemo_bookmark_metadata_free);
+    g_strfreev (lines);
+
+    return new_list;
+}
+
+/* What a load read. The files are NULL when missing, and a legacy file read in place of the bookmarks file counts as missing, since saves never write it. */
+typedef struct {
+    GList *list;
+    gchar *bookmarks_file;
+    gchar *metadata_file;
+} LoadResult;
+
+static void
+load_result_free (LoadResult *result)
+{
+    g_list_free_full (result->list, g_object_unref);
+    g_free (result->bookmarks_file);
+    g_free (result->metadata_file);
+    g_free (result);
+}
+
+/* What one save writes. It's built on the main thread, since the window can change the list and its bookmarks while the save thread runs (2026112815520065). The base is the files as last read or written, so the thread can tell another window saved since. The thread fills in the rest. */
+typedef struct {
+    gchar *bookmarks_text;
+    gsize  bookmarks_length;
+    gchar *metadata_text;
+    gsize  metadata_length;
+    gboolean base_set;
+    gchar *base_bookmarks_file;
+    gchar *base_metadata_file;
+    gboolean written;
+    gboolean metadata_written;
+    gboolean conflict;
+    gchar *disk_bookmarks_file;
+    gchar *disk_metadata_file;
+} SaveSnapshot;
+
+static void
+save_snapshot_free (SaveSnapshot *snapshot)
+{
+    g_free (snapshot->bookmarks_text);
+    g_free (snapshot->metadata_text);
+    g_free (snapshot->base_bookmarks_file);
+    g_free (snapshot->base_metadata_file);
+    g_free (snapshot->disk_bookmarks_file);
+    g_free (snapshot->disk_metadata_file);
+    g_free (snapshot);
+}
+
+static gchar *
+build_bookmark_metadata_text (GList *list, gsize *length)
+{
+    GKeyFile *kfile = g_key_file_new ();
+    GList *ptr;
+    gchar *text;
+
+    for (ptr = list; ptr != NULL; ptr = ptr->next) {
+        NemoBookmark *bookmark = NEMO_BOOKMARK (ptr->data);
+
+        NemoBookmarkMetadata *data = nemo_bookmark_get_updated_metadata (bookmark);
+
+        if (data == NULL)
+            continue;
+
+        if (data->emblems) {
+            g_key_file_set_string_list (kfile,
+                                        nemo_bookmark_get_name (bookmark),
+                                        KEY_ICON_EMBLEMS,
+                                        (const gchar * const *) data->emblems,
+                                        g_strv_length (data->emblems));
+        }
+
+        nemo_bookmark_metadata_free (data);
+    }
+
+    text = g_key_file_to_data (kfile, length, NULL);
+    g_key_file_free (kfile);
+
+    return text;
+}
+
+static SaveSnapshot *
+snapshot_of_list (GList *list)
+{
+    SaveSnapshot *snapshot = g_new0 (SaveSnapshot, 1);
+    GString *bookmark_string = g_string_new (NULL);
+    GList *l;
+
+    for (l = list; l; l = l->next) {
+        NemoBookmark *bookmark = NEMO_BOOKMARK (l->data);
+        char *uri = nemo_bookmark_get_uri (bookmark);
+
+        g_string_append_printf (bookmark_string, "%s %s\n", uri, nemo_bookmark_get_name (bookmark));
+        g_free (uri);
+    }
+
+    snapshot->bookmarks_length = bookmark_string->len;
+    snapshot->bookmarks_text = g_string_free (bookmark_string, FALSE);
+    snapshot->metadata_text = build_bookmark_metadata_text (list, &snapshot->metadata_length);
+
+    return snapshot;
+}
+
+static SaveSnapshot *
+save_snapshot_new (NemoBookmarkList *bookmarks)
+{
+    SaveSnapshot *snapshot = snapshot_of_list (bookmarks->list);
+
+    snapshot->base_set = bookmarks->known_set;
+    snapshot->base_bookmarks_file = g_strdup (bookmarks->known_bookmarks_file);
+    snapshot->base_metadata_file = g_strdup (bookmarks->known_metadata_file);
+
+    return snapshot;
+}
+
+static guint
+count_line (GPtrArray *lines, const char *line)
+{
+    guint i, n = 0;
+
+    for (i = 0; i < lines->len; i++) {
+        n += strcmp (g_ptr_array_index (lines, i), line) == 0;
+    }
+    return n;
+}
+
+static GPtrArray *
+split_lines (const char *text)
+{
+    GPtrArray *lines = g_ptr_array_new_with_free_func (g_free);
+    gchar **parts = g_strsplit (text != NULL ? text : "", "\n", -1);
+    gint i;
+
+    for (i = 0; parts[i] != NULL; i++) {
+        if (parts[i][0] != '\0') {
+            g_ptr_array_add (lines, g_strdup (parts[i]));
+        }
+    }
+    g_strfreev (parts);
+    return lines;
+}
+
+/* The disk's lines with the lines this window took out or added since @base put on top. An added line goes after the line before it here, or first. A move here isn't kept when the disk changed too.
+   Returns: (transfer full) */
+static gchar *
+merge_lines (const char *base_text, const char *local_text, const char *disk_text)
+{
+    GPtrArray *base = split_lines (base_text), *local = split_lines (local_text), *result = split_lines (disk_text);
+    GString *out = g_string_new (NULL);
+    guint i, j;
+
+    /* Taken out here. */
+    for (i = 0; i < base->len; i++) {
+        const char *line = g_ptr_array_index (base, i);
+
+        if (count_line (base, line) > count_line (local, line)) {
+            guint seen = 0;
+
+            /* Once per extra copy in base: count the earlier ones in base. */
+            for (j = 0; j < i; j++) {
+                seen += strcmp (g_ptr_array_index (base, j), line) == 0;
+            }
+            if (seen < count_line (base, line) - count_line (local, line)) {
+                for (j = 0; j < result->len; j++) {
+                    if (strcmp (g_ptr_array_index (result, j), line) == 0) {
+                        g_ptr_array_remove_index (result, j);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /* Added here. */
+    for (i = 0; i < local->len; i++) {
+        const char *line = g_ptr_array_index (local, i);
+        guint before = 0, at = 0;
+        gint k;
+
+        for (j = 0; j < i; j++) {
+            before += strcmp (g_ptr_array_index (local, j), line) == 0;
+        }
+        /* Not new here, or the other window added it too. */
+        if (before < count_line (base, line) || count_line (result, line) >= count_line (local, line)) {
+            continue;
+        }
+        for (k = (gint) i - 1; k >= 0; k--) {
+            const char *prev = g_ptr_array_index (local, k);
+            gboolean found = FALSE;
+
+            for (j = result->len; j > 0; j--) {
+                if (strcmp (g_ptr_array_index (result, j - 1), prev) == 0) {
+                    at = j;
+                    found = TRUE;
+                    break;
+                }
+            }
+            if (found) {
+                break;
+            }
+        }
+        g_ptr_array_insert (result, (gint) at, g_strdup (line));
+    }
+
+    for (i = 0; i < result->len; i++) {
+        g_string_append_printf (out, "%s\n", (const char *) g_ptr_array_index (result, i));
+    }
+    g_ptr_array_unref (base);
+    g_ptr_array_unref (local);
+    g_ptr_array_unref (result);
+
+    return g_string_free (out, FALSE);
+}
+
+static GKeyFile *
+key_file_from (const char *text)
+{
+    GKeyFile *kfile = g_key_file_new ();
+
+    if (text != NULL) {
+        g_key_file_load_from_data (kfile, text, (gsize) -1, G_KEY_FILE_NONE, NULL);
+    }
+    return kfile;
+}
+
+/* Each bookmark's emblems as changed here since @base, or else as on disk.
+   Returns: (transfer full) */
+static gchar *
+merge_metadata (const char *base_text, const char *local_text, const char *disk_text)
+{
+    GKeyFile *base = key_file_from (base_text), *local = key_file_from (local_text), *disk = key_file_from (disk_text);
+    GKeyFile *merged = g_key_file_new ();
+    GKeyFile *sources[2] = { disk, local };
+    gchar *text;
+    guint s, i;
+
+    for (s = 0; s < G_N_ELEMENTS (sources); s++) {
+        gchar **names = g_key_file_get_groups (sources[s], NULL);
+
+        for (i = 0; names[i] != NULL; i++) {
+            gchar *was = g_key_file_get_value (base, names[i], KEY_ICON_EMBLEMS, NULL);
+            gchar *here = g_key_file_get_value (local, names[i], KEY_ICON_EMBLEMS, NULL);
+            gchar *there = g_key_file_get_value (disk, names[i], KEY_ICON_EMBLEMS, NULL);
+            const gchar *pick = g_strcmp0 (here, was) != 0 ? here : there;
+
+            if (pick != NULL) {
+                g_key_file_set_value (merged, names[i], KEY_ICON_EMBLEMS, pick);
+            }
+            g_free (was);
+            g_free (here);
+            g_free (there);
+        }
+        g_strfreev (names);
+    }
+
+    text = g_key_file_to_data (merged, NULL, NULL);
+    g_key_file_free (merged);
+    g_key_file_free (base);
+    g_key_file_free (local);
+    g_key_file_free (disk);
+
+    return text;
+}
+
+/* Main thread, from an op's finish, so a save it queues runs next. Takes in the files as just read. A change here that isn't saved yet stays, put on top of what another window saved since this one last read or wrote them. Takes the result's list when it uses it. */
+static void
+take_files (NemoBookmarkList *bookmarks, LoadResult *result)
+{
+    SaveSnapshot *disk = snapshot_of_list (result->list);
+    SaveSnapshot *local = snapshot_of_list (bookmarks->list);
+    gboolean mounts = bookmarks->reload_for_mounts;
+    gboolean disk_changed, local_changed, save_after = FALSE;
+    GList *new_list, *old_list;
+
+    bookmarks->reload_for_mounts = FALSE;
+    disk_changed = !bookmarks->known_set ||
+                   g_strcmp0 (result->bookmarks_file, bookmarks->known_bookmarks_file) != 0 ||
+                   g_strcmp0 (result->metadata_file, bookmarks->known_metadata_file) != 0;
+    local_changed = bookmarks->known_set &&
+                    (g_strcmp0 (local->bookmarks_text, bookmarks->known_bookmarks) != 0 ||
+                     g_strcmp0 (local->metadata_text, bookmarks->known_metadata) != 0);
+
+    /* Its own save coming back, or a change here whose save is queued. */
+    if (!disk_changed && (local_changed || !mounts)) {
+        save_snapshot_free (disk);
+        save_snapshot_free (local);
+        return;
+    }
+
+    if (local_changed) {
+        gchar *lines = merge_lines (bookmarks->known_bookmarks, local->bookmarks_text, disk->bookmarks_text);
+        gchar *emblems = merge_metadata (bookmarks->known_metadata, local->metadata_text, disk->metadata_text);
+
+        new_list = parse_bookmarks (lines, parse_bookmark_metadata (emblems));
+        save_after = g_strcmp0 (lines, disk->bookmarks_text) != 0 || g_strcmp0 (emblems, disk->metadata_text) != 0;
+        g_free (lines);
+        g_free (emblems);
+    } else {
+        new_list = result->list;
+        result->list = NULL;
+    }
+
+    bookmarks->known_set = TRUE;
+    g_free (bookmarks->known_bookmarks_file);
+    bookmarks->known_bookmarks_file = g_strdup (result->bookmarks_file);
+    g_free (bookmarks->known_metadata_file);
+    bookmarks->known_metadata_file = g_strdup (result->metadata_file);
+    g_free (bookmarks->known_bookmarks);
+    bookmarks->known_bookmarks = g_steal_pointer (&disk->bookmarks_text);
+    g_free (bookmarks->known_metadata);
+    bookmarks->known_metadata = g_steal_pointer (&disk->metadata_text);
+    save_snapshot_free (disk);
+    save_snapshot_free (local);
+
+    old_list = bookmarks->list;
+    bookmarks->list = new_list;
+
+    clear_bookmarks (bookmarks, old_list);
+
+    g_list_foreach (bookmarks->list, (GFunc) connect_bookmark_signals, bookmarks);
+    g_signal_emit (bookmarks, signals[CHANGED], 0);
+
+    /* op_processed_cb starts it, so it isn't started here too. */
+    if (save_after && g_queue_find (bookmarks->pending_ops, GINT_TO_POINTER (SAVE_JOB)) == NULL) {
+        g_queue_push_head (bookmarks->pending_ops, GINT_TO_POINTER (SAVE_JOB));
+    }
 }
 
 static void
@@ -822,7 +1232,7 @@ load_files_finish (NemoBookmarkList *bookmarks,
 {
     GError *error = NULL;
 
-    GList *new_list = g_task_propagate_pointer (G_TASK (res), &error);
+    LoadResult *result = g_task_propagate_pointer (G_TASK (res), &error);
 
     if (error != NULL && !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
         if (g_atomic_int_get (&bookmarks_save_blocked)) {
@@ -836,20 +1246,12 @@ load_files_finish (NemoBookmarkList *bookmarks,
     }
     g_clear_error (&error);
 
-    GList *old_list = bookmarks->list;
-    bookmarks->list = new_list;
-
-    clear_bookmarks (bookmarks, old_list);
-
-    g_list_foreach (bookmarks->list, (GFunc) connect_bookmark_signals, bookmarks);
-    g_signal_emit (bookmarks, signals[CHANGED], 0);
-}
-
-static gint
-find_meta_func (gconstpointer a,
-                gconstpointer b)
-{
-    return g_strcmp0 (((NemoBookmarkMetadata *) a)->bookmark_name, (gchar *) b);
+    /* No file at all reads as an empty one. */
+    if (result == NULL) {
+        result = g_new0 (LoadResult, 1);
+    }
+    take_files (bookmarks, result);
+    load_result_free (result);
 }
 
 static void
@@ -872,8 +1274,6 @@ load_files_thread (GTask        *task,
 
     gchar *contents = NULL;
 
-    GList *new_list = NULL;
-
     if (g_file_load_contents (file,
                               cancellable,
                               &contents,
@@ -882,50 +1282,18 @@ load_files_thread (GTask        *task,
                               &error)) {
         g_atomic_int_set (&bookmarks_save_blocked, 0);
 
-        GList *metadata = load_bookmark_metadata_file (list);
+        LoadResult *result = g_new0 (LoadResult, 1);
+        GFile *target = nemo_bookmark_list_get_file ();
+        GList *metadata = load_bookmark_metadata_file (list, &result->metadata_file);
 
-        gchar **lines;
-        gint i;
-
-        lines = g_strsplit (contents, "\n", -1);
-        for (i = 0; lines[i]; i++) {
-            /* Ignore empty or invalid lines that cannot be parsed properly */
-            if (lines[i][0] != '\0' && lines[i][0] != ' ') {
-                /* gtk 2.7/2.8 might have labels appended to bookmarks which are separated by a space */
-                /* we must seperate the bookmark uri and the potential label */
-                gchar *space, *label;
-
-                label = NULL;
-                space = strchr (lines[i], ' ');
-                if (space) {
-                    *space = '\0';
-                    label = g_strdup (space + 1);
-                }
-
-                GList *meta_ptr = g_list_find_custom (metadata, label, (GCompareFunc) find_meta_func);
-
-                NemoBookmarkMetadata *md = NULL;
-
-                if (meta_ptr) {
-                    metadata = g_list_remove_link (metadata, meta_ptr);
-                    md = (NemoBookmarkMetadata *) meta_ptr->data;
-                    g_list_free (meta_ptr);
-                }
-
-                new_list = g_list_insert (new_list,
-                                          new_bookmark_from_uri (lines[i], label, md),
-                                          -1);
-
-                g_free (label);
-            }
+        result->list = parse_bookmarks (contents, metadata);
+        if (g_file_equal (file, target)) {
+            result->bookmarks_file = g_steal_pointer (&contents);
         }
-
-        g_list_free_full (metadata, (GDestroyNotify) nemo_bookmark_metadata_free);
-
         g_free (contents);
-        g_strfreev (lines);
+        g_object_unref (target);
 
-        g_task_return_pointer (task, new_list, NULL);
+        g_task_return_pointer (task, result, (GDestroyNotify) load_result_free);
     } else {
         /* The save writes the whole file from the list, which is empty or
            stale now. A legacy file isn't saved to, so it needs no guard. */
@@ -957,83 +1325,14 @@ load_files_async (NemoBookmarkList    *self,
     g_object_unref (task);
 }
 
-/* What one save writes. It's built on the main thread, since the window can change the list and its bookmarks while the save thread runs (2026112815520065). */
-typedef struct {
-    gchar *bookmarks_text;
-    gsize  bookmarks_length;
-    gchar *metadata_text;
-    gsize  metadata_length;
-} SaveSnapshot;
-
-static void
-save_snapshot_free (SaveSnapshot *snapshot)
-{
-    g_free (snapshot->bookmarks_text);
-    g_free (snapshot->metadata_text);
-    g_free (snapshot);
-}
-
-static gchar *
-build_bookmark_metadata_text (NemoBookmarkList *list, gsize *length)
-{
-    GKeyFile *kfile = g_key_file_new ();
-    GList *ptr;
-    gchar *text;
-
-    for (ptr = list->list; ptr != NULL; ptr = ptr->next) {
-        NemoBookmark *bookmark = NEMO_BOOKMARK (ptr->data);
-
-        NemoBookmarkMetadata *data = nemo_bookmark_get_updated_metadata (bookmark);
-
-        if (data == NULL)
-            continue;
-
-        if (data->emblems) {
-            g_key_file_set_string_list (kfile,
-                                        nemo_bookmark_get_name (bookmark),
-                                        KEY_ICON_EMBLEMS,
-                                        (const gchar * const *) data->emblems,
-                                        g_strv_length (data->emblems));
-        }
-
-        nemo_bookmark_metadata_free (data);
-    }
-
-    text = g_key_file_to_data (kfile, length, NULL);
-    g_key_file_free (kfile);
-
-    return text;
-}
-
-static SaveSnapshot *
-save_snapshot_new (NemoBookmarkList *bookmarks)
-{
-    SaveSnapshot *snapshot = g_new0 (SaveSnapshot, 1);
-    GString *bookmark_string = g_string_new (NULL);
-    GList *l;
-
-    for (l = bookmarks->list; l; l = l->next) {
-        NemoBookmark *bookmark = NEMO_BOOKMARK (l->data);
-        char *uri = nemo_bookmark_get_uri (bookmark);
-
-        g_string_append_printf (bookmark_string, "%s %s\n", uri, nemo_bookmark_get_name (bookmark));
-        g_free (uri);
-    }
-
-    snapshot->bookmarks_length = bookmark_string->len;
-    snapshot->bookmarks_text = g_string_free (bookmark_string, FALSE);
-    snapshot->metadata_text = build_bookmark_metadata_text (bookmarks, &snapshot->metadata_length);
-
-    return snapshot;
-}
-
-static void
+static gboolean
 save_bookmark_metadata_file (const SaveSnapshot *snapshot)
 {   /* Part of save_files thread */
     GError *error = NULL;
+    gboolean written = FALSE;
 
     if (g_atomic_int_get (&metadata_save_blocked)) {
-        return;
+        return FALSE;
     }
 
     gchar *filename = bookmark_metadata_path ();
@@ -1053,6 +1352,7 @@ save_bookmark_metadata_file (const SaveSnapshot *snapshot)
                              (gssize) snapshot->metadata_length,
                              &error)) {
         ensure_proper_file_permissions (file);
+        written = TRUE;
     } else {
         g_warning ("Couldn't save bookmark metadata file: %s\n", error->message);
         g_error_free (error);
@@ -1060,6 +1360,8 @@ save_bookmark_metadata_file (const SaveSnapshot *snapshot)
 
     g_free (filename);
     g_object_unref (file);
+
+    return written;
 }
 
 static void
@@ -1067,6 +1369,7 @@ save_files_finish (NemoBookmarkList *bookmarks,
                    G_GNUC_UNUSED GObject          *source,
                    GAsyncResult     *res)
 {
+    SaveSnapshot *snapshot = g_task_get_task_data (G_TASK (res));
     GError *error = NULL;
 
     g_task_propagate_boolean (G_TASK (res), &error);
@@ -1075,18 +1378,52 @@ save_files_finish (NemoBookmarkList *bookmarks,
         g_warning ("Unable to replace contents of the bookmarks file: %s",
         error->message);
         g_error_free (error);
+        return;
     }
 
-    GFile *file = nemo_bookmark_list_get_file ();
+    if (snapshot->conflict) {
+        /* Another window saved since this one last read the files. Put this window's changes on top of that and save again. */
+        LoadResult *result = g_new0 (LoadResult, 1);
 
-    /* re-enable bookmark file monitoring */
-    bookmarks->monitor = g_file_monitor_file (file, 0, NULL, NULL);
-    g_file_monitor_set_rate_limit (bookmarks->monitor, 1000);
-    g_signal_connect (bookmarks->monitor, "changed",
-                      G_CALLBACK (bookmark_monitor_changed_cb),
-                      bookmarks);
+        result->bookmarks_file = g_steal_pointer (&snapshot->disk_bookmarks_file);
+        result->metadata_file = g_steal_pointer (&snapshot->disk_metadata_file);
+        result->list = parse_bookmarks (result->bookmarks_file, parse_bookmark_metadata (result->metadata_file));
+        take_files (bookmarks, result);
+        load_result_free (result);
+        return;
+    }
 
-    g_object_unref (file);
+    if (snapshot->written) {
+        bookmarks->known_set = TRUE;
+        g_free (bookmarks->known_bookmarks_file);
+        bookmarks->known_bookmarks_file = g_strdup (snapshot->bookmarks_text);
+        g_free (bookmarks->known_bookmarks);
+        bookmarks->known_bookmarks = g_strdup (snapshot->bookmarks_text);
+        if (snapshot->metadata_written) {
+            g_free (bookmarks->known_metadata_file);
+            bookmarks->known_metadata_file = g_strdup (snapshot->metadata_text);
+            g_free (bookmarks->known_metadata);
+            bookmarks->known_metadata = g_strdup (snapshot->metadata_text);
+        }
+    }
+}
+
+/* NULL when it's missing. FALSE when it's there and won't read. */
+static gboolean
+read_whole (GFile *file, gchar **text)
+{
+    GError *error = NULL;
+
+    *text = NULL;
+    if (g_file_load_contents (file, NULL, text, NULL, NULL, &error)) {
+        return TRUE;
+    }
+    if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
+        g_error_free (error);
+        return TRUE;
+    }
+    g_error_free (error);
+    return FALSE;
 }
 
 static void
@@ -1096,14 +1433,15 @@ save_files_thread (GTask        *task,
                    G_GNUC_UNUSED GCancellable *cancellable)
 {
     /* Only the snapshot is read here, never the list or its bookmarks. */
-    const SaveSnapshot *snapshot = task_data;
+    SaveSnapshot *snapshot = task_data;
 
     GFile *file;
     GFile *parent;
+    NemoFileLock *lock;
     char *path;
 
     /* Bookmark metadata is skipped too, since it's written from the same
-       list. The monitor is re-armed when this finishes either way. */
+       list. */
     if (g_atomic_int_get (&bookmarks_save_blocked)) {
         g_task_return_boolean (task, TRUE);
         return;
@@ -1116,6 +1454,46 @@ save_files_thread (GTask        *task,
     g_mkdir_with_parents (path, 0700);
     g_free (path);
     g_object_unref (parent);
+
+    /* Our own windows wait here for each other, so 2 saves never both start from the same copy. */
+    path = bookmarks_lock_path ();
+    {
+        char *dir = g_path_get_dirname (path);
+
+        g_mkdir_with_parents (dir, 0700);
+        g_free (dir);
+    }
+    lock = nemo_file_lock_take (path);
+    g_free (path);
+
+    if (snapshot->base_set) {
+        gchar *metadata_name = bookmark_metadata_path ();
+        GFile *metadata_file = g_file_new_for_path (metadata_name);
+        gboolean read_ok;
+
+        read_ok = read_whole (file, &snapshot->disk_bookmarks_file);
+        if (!read_whole (metadata_file, &snapshot->disk_metadata_file)) {
+            /* A load sets a damaged one aside, or blocks its saves. */
+            snapshot->disk_metadata_file = g_strdup ("");
+        }
+        g_object_unref (metadata_file);
+        g_free (metadata_name);
+
+        if (!read_ok) {
+            nemo_file_lock_drop (lock);
+            g_object_unref (file);
+            g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_FAILED, "the file couldn't be read first");
+            return;
+        }
+        if (g_strcmp0 (snapshot->disk_bookmarks_file, snapshot->base_bookmarks_file) != 0 ||
+            g_strcmp0 (snapshot->disk_metadata_file, snapshot->base_metadata_file) != 0) {
+            snapshot->conflict = TRUE;
+            nemo_file_lock_drop (lock);
+            g_object_unref (file);
+            g_task_return_boolean (task, TRUE);
+            return;
+        }
+    }
 
     GError *error = NULL;
     gboolean saved = g_file_replace_contents (file,
@@ -1135,7 +1513,9 @@ save_files_thread (GTask        *task,
     g_object_unref (file);
 
     /* Before the return, so the next queued op can't start while this one still writes. */
-    save_bookmark_metadata_file (snapshot);
+    snapshot->metadata_written = save_bookmark_metadata_file (snapshot);
+    snapshot->written = saved;
+    nemo_file_lock_drop (lock);
 
     if (saved) {
         g_task_return_boolean (task, TRUE);
@@ -1150,12 +1530,7 @@ save_files_async (NemoBookmarkList    *self,
 {
     GTask *task;
 
-    /* Off while our own write goes in, and back on in save_files_finish. Done here since the thread mustn't touch the list's fields. */
-    if (self->monitor != NULL) {
-        g_file_monitor_cancel (self->monitor);
-        g_clear_object (&self->monitor);
-    }
-
+    /* The file watch stays on: another window's save can come while this one runs. Our own comes back as a load that finds the files as written, which changes nothing. */
     g_object_ref (self);
     task = g_task_new (self, NULL, callback, self);
     g_task_set_task_data (task, save_snapshot_new (self), (GDestroyNotify) save_snapshot_free);

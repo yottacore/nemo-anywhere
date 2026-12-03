@@ -156,6 +156,8 @@ NemoFile *          nemo_file_get_by_uri                        (const char     
 /* Get a file only if the nemo version already exists */
 NemoFile *          nemo_file_get_existing                      (GFile                          *location);
 NemoFile *          nemo_file_get_existing_by_uri               (const char                     *uri);
+/* For nemo_metadata_store_watch. */
+void                nemo_file_take_stored_metadata              (const char *uri, const char *key, const char *value, char **values);
 
 /* Covers for g_object_ref and g_object_unref that provide two conveniences:
  * 1) Using these is type safe.

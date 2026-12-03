@@ -741,6 +741,24 @@ hold_unread_locked (void)
 	last_written_len = 0;
 }
 
+/* First line of @text that isn't UTF-8, from 1, or 0 when it all is. SHCL's own check, so it refuses what SHCL's file reader refuses, NUL included as text. A newline can't sit inside a sequence, so checking a line at a time comes out the same. */
+static gsize
+first_line_not_utf8 (const char *text, gsize len)
+{
+	gsize at = 0, line = 1;
+
+	while (at < len) {
+		const char *nl  = memchr (text + at, '\n', len - at);
+		gsize       end = nl != NULL ? (gsize) (nl - text) : len;
+
+		if (!shcl_utf8_valid (text + at, end - at))
+			return line;
+		at = end + 1;
+		line++;
+	}
+	return 0;
+}
+
 /* @at_start: a file with no format line is read as 2.x only at startup. One
  * that turns up while running is a hand edit in progress, by today's rules,
  * unless it is still the 2.x file startup read and couldn't save over, or the
@@ -775,12 +793,34 @@ load_locked (gboolean at_start)
 
 	if (g_file_get_contents (config_path, &text, &len, &error)) {
 		size_t          i, n;
-		gint64          format = shcl_format_version (text, len);
+		gint64          format;
 		shcl_migration  conv = { NULL, 0, 0, 0, 0 };
 		gboolean        was_hands_off = hands_off;
 		gboolean        bare_lists = FALSE;
 		GPtrArray      *dev_values = NULL;
+		gsize           bad_line = first_line_not_utf8 (text, len);
 
+		/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. Refused as SHCL's file reader refuses it, and never saved over until it reads, even while running: a save would drop the whole hand edit. */
+		if (bad_line > 0) {
+			g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text; "
+			           "the file isn't read, and settings changed here won't be "
+			           "saved until it is", config_path, bad_line);
+			g_free (text);
+			if (at_start) {
+				hold_unread_locked ();
+			} else {
+				hands_off = TRUE;
+				rewrite_due = FALSE;
+				/* An edit back to our own last write still has to be read, to let saves go on. */
+				g_clear_pointer (&last_written, g_free);
+				last_written_len = 0;
+			}
+			if (config_doc == NULL)
+				config_doc = new_empty_doc ();
+			return;
+		}
+
+		format = shcl_format_version (text, len);
 		hands_off = FALSE;
 		rewrite_due = FALSE;
 

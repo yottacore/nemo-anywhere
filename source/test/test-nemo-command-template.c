@@ -15,6 +15,7 @@
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-command-template.h>
 #include <libnemo-private/nemo-config.h>
+#include <libnemo-private/nemo-extract.h>
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -407,6 +408,42 @@ check_from_config (void)
 	nemo_config_reset (archive, NEMO_ARCHIVE_COMMAND_KEY_RAR);
 
 	nemo_config_reset (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z);
+
+	/* On Windows neither tool can be handed a " in a password, so it's refused rather than the archive locked with another one (2026112815520031). */
+	g_free (options.password);
+	options.password = g_strdup ("pa\"ss");
+	{
+		char **seven = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
+							   "7z", "/tmp/out.7z", names, NULL);
+		char **rar = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, NEMO_ARCHIVE_FORMAT_RAR, &options,
+							 "rar", "/tmp/out.rar", names, NULL);
+		char **seven_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_7Z, "7z", "/tmp/in.7z", "/tmp/out", options.password);
+		char **rar_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_RAR, "unrar", "/tmp/in.rar", "/tmp/out", options.password);
+
+#ifdef G_OS_WIN32
+		check (seven == NULL);
+		check (rar == NULL);
+		check (seven_x == NULL);
+		check (rar_x == NULL);
+#else
+		check (has_arg (seven, "-ppa\"ss"));
+		check (has_arg (rar, "-ppa\"ss"));
+		check (has_arg (seven_x, "-ppa\"ss"));
+		check (has_arg (rar_x, "-ppa\"ss"));
+#endif
+		g_strfreev (seven);
+		g_strfreev (rar);
+		g_strfreev (seven_x);
+		g_strfreev (rar_x);
+	}
+	/* A backslash at the end is still the password's own. */
+	g_free (options.password);
+	options.password = g_strdup ("a b\\");
+	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
+					   "7z", "/tmp/out.7z", names, NULL);
+	check (has_arg (argv, "-pa b\\"));
+	g_strfreev (argv);
+
 	nemo_archive_options_clear (&options);
 	g_list_free (names);
 }

@@ -657,7 +657,7 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 	return started;
 }
 
-/* One argument the way the C runtime splits a command line back up. */
+/* One argument the way the C runtime splits a command line back up. 7-Zip and rar split their own line, and take a backslash as it is, so with no quote in it the trailing backslashes go after the closing quote, where every one of them reads them the same (2026112815520031). */
 static void
 append_argument (GString *line, const gchar *arg)
 {
@@ -669,6 +669,19 @@ append_argument (GString *line, const gchar *arg)
 
 	if (arg[0] != '\0' && strpbrk (arg, " \t\n\v\"") == NULL) {
 		g_string_append (line, arg);
+		return;
+	}
+
+	if (arg[0] != '\0' && strchr (arg, '"') == NULL) {
+		gsize body = strlen (arg);
+
+		while (body > 0 && arg[body - 1] == '\\') {
+			body--;
+		}
+		g_string_append_c (line, '"');
+		g_string_append_len (line, arg, (gssize) body);
+		g_string_append_c (line, '"');
+		g_string_append (line, arg + body);
 		return;
 	}
 

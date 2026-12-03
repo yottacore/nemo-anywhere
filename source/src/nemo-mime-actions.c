@@ -1179,6 +1179,8 @@ typedef struct {
     /* Only for the question before a program reached through a shortcut. */
     ActivationAction action;
     char *directory;
+    /* What was dropped on an untrusted launcher, for Launch anyway. */
+    GList *parameter_uris;
 } ActivateParametersSpecial;
 
 static void
@@ -1189,6 +1191,7 @@ activate_parameters_special_free (ActivateParametersSpecial *parameters_special)
     }
     nemo_file_unref (parameters_special->file);
     g_free (parameters_special->directory);
+    g_list_free_full (parameters_special->parameter_uris, g_free);
     g_free (parameters_special);
 }
 
@@ -1443,7 +1446,7 @@ untrusted_launcher_response_callback (GtkDialog *dialog,
 			: gdk_screen_get_default ();
 		uri = nemo_file_get_uri (parameters->file);
 		DEBUG ("Launching untrusted launcher %s", uri);
-		nemo_launch_desktop_file (screen, uri, NULL,
+		nemo_launch_desktop_file (screen, uri, parameters->parameter_uris,
 					      parameters->parent_window);
 		g_free (uri);
 		break;
@@ -1464,28 +1467,32 @@ untrusted_launcher_response_callback (GtkDialog *dialog,
 	activate_parameters_special_free (parameters);
 }
 
-static void
-activate_desktop_file (ActivateParameters *parameters,
-		       NemoFile *file)
+/* A drop runs a launcher too, so it gets the same question as a double-click. */
+void
+nemo_mime_launch_desktop_file (GtkWindow *parent_window, NemoFile *file, const GList *parameter_uris)
 {
 	ActivateParametersSpecial *parameters_special;
 	char *primary, *secondary, *display_name;
 	GtkWidget *dialog;
 	GdkScreen *screen;
 	char *uri;
+	const GList *l;
 
-	screen = parameters->parent_window != NULL
-			? gtk_widget_get_screen (GTK_WIDGET (parameters->parent_window))
+	screen = parent_window != NULL
+			? gtk_widget_get_screen (GTK_WIDGET (parent_window))
 			: gdk_screen_get_default ();
 
 	if (!nemo_file_is_trusted_link (file)) {
-		/* copy the parts of parameters we are interested in as the orignal will be freed */
 		parameters_special = g_new0 (ActivateParametersSpecial, 1);
-		if (parameters->parent_window) {
-			parameters_special->parent_window = parameters->parent_window;
+		if (parent_window) {
+			parameters_special->parent_window = parent_window;
 			g_object_add_weak_pointer (G_OBJECT (parameters_special->parent_window), (gpointer *)&parameters_special->parent_window);
 		}
 		parameters_special->file = nemo_file_ref (file);
+		for (l = parameter_uris; l != NULL; l = l->next) {
+			parameters_special->parameter_uris = g_list_prepend (parameters_special->parameter_uris, g_strdup (l->data));
+		}
+		parameters_special->parameter_uris = g_list_reverse (parameters_special->parameter_uris);
 
 		primary = _("Untrusted application launcher");
 		display_name = nemo_file_get_display_name (file);
@@ -1495,7 +1502,7 @@ activate_desktop_file (ActivateParameters *parameters,
 					   ),
 					 display_name);
 
-		dialog = gtk_message_dialog_new (parameters->parent_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, NULL);
+		dialog = gtk_message_dialog_new (parent_window, 0, GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE, NULL);
 		g_object_set (dialog, "text", primary, "secondary-text", secondary, NULL);
 
 		gtk_dialog_add_button (GTK_DIALOG (dialog), _("_Launch anyway"), RESPONSE_RUN);
@@ -1520,9 +1527,15 @@ activate_desktop_file (ActivateParameters *parameters,
 
 	uri = nemo_file_get_uri (file);
 	DEBUG ("Launching trusted launcher %s", uri);
-	nemo_launch_desktop_file (screen, uri, NULL,
-				      parameters->parent_window);
+	nemo_launch_desktop_file (screen, uri, parameter_uris, parent_window);
 	g_free (uri);
+}
+
+static void
+activate_desktop_file (ActivateParameters *parameters,
+		       NemoFile *file)
+{
+	nemo_mime_launch_desktop_file (parameters->parent_window, file, NULL);
 }
 
 static void

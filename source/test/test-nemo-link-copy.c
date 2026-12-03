@@ -193,6 +193,21 @@ check_destination_support (const char *dir)
 	g_free (real_file);
 }
 
+/* Case is ignored the way NTFS ignores it, so "ss" and sharp s (U+00DF) are 2 folders. Text only, so it runs where symlinks can't be made. */
+static void
+check_relative_case (void)
+{
+#ifdef G_OS_WIN32
+	char *text = nemo_link_relative_target ("c:\\A\\b\\t.txt", "C:\\a\\B");
+
+	check (g_strcmp0 (text, "t.txt") == 0);
+	g_free (text);
+	text = nemo_link_relative_target ("C:\\a\\STRASSE\\t.txt", "C:\\a\\Stra\xc3\x9f" "e");
+	check (g_strcmp0 (text, "..\\STRASSE\\t.txt") == 0);
+	g_free (text);
+#endif
+}
+
 /* How the Make link dialog writes a relative symlink. */
 static void
 check_relative_spelling (const char *dir)
@@ -577,6 +592,7 @@ main (int argc, char **argv)
 
 	check_kinds (dir);
 	check_relative_target (dir);
+	check_relative_case ();
 	check_choice_defaults ();
 	check_labels ();
 	check_link_options ();

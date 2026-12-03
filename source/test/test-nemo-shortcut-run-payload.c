@@ -21,16 +21,17 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Leaves a file at $NEMO_SHORTRUN_MARK to say it ran. */
+/* Leaves a file at $NEMO_SHORTRUN_MARK to say it ran, with a line for each argument after "ran". */
 
 #include <stdio.h>
 #include <stdlib.h>
 
 int
-main (void)
+main (int argc, char *argv[])
 {
 	const char *mark = getenv ("NEMO_SHORTRUN_MARK");
 	FILE *f;
+	int i;
 
 	if (mark == NULL) {
 		return 1;
@@ -41,6 +42,9 @@ main (void)
 		return 1;
 	}
 	fputs ("ran\n", f);
+	for (i = 1; i < argc; i++) {
+		fprintf (f, "%s\n", argv[i]);
+	}
 	fclose (f);
 	return 0;
 }

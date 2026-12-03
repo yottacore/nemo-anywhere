@@ -56,11 +56,23 @@ typedef struct {
 	char *description;
 } NemoShortcutInfo;
 
+/* Which fields an update writes. */
+typedef enum {
+	NEMO_SHORTCUT_FIELD_TARGET      = 1 << 0,
+	NEMO_SHORTCUT_FIELD_ARGUMENTS   = 1 << 1,
+	NEMO_SHORTCUT_FIELD_WORKING_DIR = 1 << 2,
+	NEMO_SHORTCUT_FIELD_DESCRIPTION = 1 << 3,
+	NEMO_SHORTCUT_FIELD_ALL         = 0xf
+} NemoShortcutField;
+
+/* The target is read as stored, variables and all, and is empty for one with no path, such as the Recycle Bin. */
 gboolean nemo_shortcut_win32_read_info (const char        *lnk_path,
                                         NemoShortcutInfo  *info,
                                         GError           **error);
+/* Writes only the fields named, since an empty target read back and written again would clear a target with no path. */
 gboolean nemo_shortcut_win32_update    (const char             *lnk_path,
                                         const NemoShortcutInfo *info,
+                                        NemoShortcutField       fields,
                                         GError                **error);
 void     nemo_shortcut_info_clear      (NemoShortcutInfo *info);
 

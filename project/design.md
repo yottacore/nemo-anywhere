@@ -220,7 +220,7 @@ A location is a URI throughout, and everything hangs off 2 model objects.
 
 - `NemoFile` is one file. Attributes arrive in stages, so a file starts with a name and fills in over time. It emits `changed` whenever anything about it changes, and every view redraws from that one signal, which is also why the caches added for redraw speed all invalidate there.
 
-- Anything the filesystem doesn't store is layered on top. Per-folder view state, custom icons, emblems, and favorite markers come from the app's own metadata store and are merged into the file's attributes as they load. On Linux a gvfs metadata daemon may supply the same keys, but ours wins.
+- Anything the filesystem doesn't store is layered on top. Per-folder view state, custom icons, emblems, and favorite markers come from the app's own metadata store and are merged into the file's attributes as they load. On Linux a gvfs metadata daemon may supply the same keys, but ours wins. A file's entry follows it when the app moves or renames it. When the app deletes it, the entry goes too. When the app trashes it, the entry is set aside until a restore or an undo brings it back, or Empty Trash drops it. A file removed by another program keeps its entry, since an editor that saves by rename removes the old file first.
 
 - Settings flow the other way. A read goes through one store to one file, a change emits a per-key signal, and the widgets bound to that key follow. An external edit to the file produces exactly the same signals as a change made in the UI.
 
@@ -307,11 +307,15 @@ Application settings are in `settings.shcl`, in whichever directory the platform
 
 Bookmarks are the toolkit's own file on Linux and BSD, shared with every other GTK program there. On Windows nothing else reads that file and it's in the local profile, so the list is kept beside the settings in the roaming one instead.
 
+Each window writes the whole list, and the emblems of each bookmark beside it, so the 2 files are kept in step the way the per-folder view file is, below. A save checks that the files are as this window last read or wrote them, under a lock only our own windows take. When another window or program changed them since, this window's changes are put on top of theirs and saved again. A bookmark moved here while another window changed the list keeps the other window's order. The file watch stays on during a save, so another window's change that comes in meanwhile isn't missed, and a load that reads one keeps a change made here while it ran.
+
 #### Per-folder view state
 
 Per-folder view state, such as view mode, zoom, sort column, and column layout, is app-owned and portable, in one file under the config directory. This replaced the Linux-only metadata service, so the behavior is now identical everywhere.
 
 - Only a real per-folder choice is stored. A value that matches the current default is left out, so the folder keeps following the default if it later changes. Upstream stored it either way, which quietly pinned every folder ever opened.
+
+- The same file holds notes, emblems, custom icons and pins, and every window writes all of it. So each save first takes in what other windows saved since this one last read the file, and a lock that only our own windows take keeps 2 saves from starting from the same copy. A change from another window beats one here that isn't saved yet, since it's the newer one. Each window also watches the file, so a note added in one shows in the others without waiting for a save. A file that won't read is left as it is and not saved over until it reads again. Only one that reads and doesn't parse is set aside as damaged.
 
 - Changing a default in Settings also applies to folders already on screen. Folders not being looked at keep their own view and zoom until visited.
 

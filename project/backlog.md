@@ -207,6 +207,36 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
+- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
+	- ID: 2026112815520030
+	- Type: Bug
+	- Status: Waiting on a partial CICD run
+		- Waits on dg3n7 in the macOS suite and the FreeBSD lane. Then the warning's wording is left at signoff.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
+	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
+	- Expected behavior: the contents change, or the dialog says what wasn't changed.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Note: the direct permission boxes follow links, so the 2 paths disagree.
+	- Fixed: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
+	- Decisions:
+		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
+		- Links inside the tree are left alone, since their targets can be anywhere.
+		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
+	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
+	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
+	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
+	- Needs external testing: dg3n7 in the macOS suite. The FreeBSD lane passed it on 20261202.
+	- Branch: rc1d-2026112815520030
+	- Commit: 454519e9
+
 - Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
 	- ID: 2026112815520118
 	- Type: Bug
@@ -366,25 +396,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
-- Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
-	- ID: 2026112815520008
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: open 2 windows, which are 2 processes. Add a note to a file in window A. Then change any metadata in window B.
-	- Incorrect behavior: B's save writes its whole copy of `metadata.json` over the file, and A's note is gone. B also keeps showing A's folders with their old settings.
-	- Expected behavior: design.md, "One process per window": the copies stay in step. Settings already do.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: each process reads the file once and writes its whole copy back on every save, with no re-read, merge, or lock.
-	- Origin: 5d96d9b4 20260722 (metadata store). Made worse by the one-process-per-window default. Not seen by an earlier round. Confirmed.
-	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
-	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
-	- Test case: none yet.
-
 - Code review 20261128.
 	- ID: 2026112815520000
 	- Type: Task
@@ -448,154 +459,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Test case: none yet. Needs a sanitizer lane run.
 
-- Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
-	- ID: 2026112815520026
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: add a note and an emblem to `report.txt`, delete it in the program, then make a new `report.txt`.
-	- Incorrect behavior: the new file shows the old note and emblem. The metadata file also grows with every deleted name.
-	- Expected behavior: design.md calls it the per-file metadata store, and it follows a file when it moves.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: nothing removes a file's entry when the program deletes or trashes it.
-	- Origin: 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
-	- Note: an editor that saves by rename must keep its file's metadata, so only the program's own deletes should drop it.
-	- Test case: none yet.
-
-- Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
-	- ID: 2026112815520028
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: hand edit `settings.shcl` in a Latin-1 editor so a quoted value has `é` before an escaped quote. Change any setting so the file is saved.
-	- Incorrect behavior: the quote is written unescaped, the line no longer reads, and the key silently goes back to its default. Other bad bytes turn an escaped tab or newline into a different character.
-	- Expected behavior: a save writes what was read. SHCL's own file reader refuses text that isn't UTF-8, and the program bypasses it.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the program reads the file itself and hands it to the parser with no UTF-8 check. The parser's decoder assumes valid input, so a bad lead byte swallows the next bytes.
-	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
-	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
-	- Test case: none yet.
-
-- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
-	- ID: 2026112815520030
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
-	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
-	- Expected behavior: the contents change, or the dialog says what wasn't changed.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Note: the direct permission boxes follow links, so the 2 paths disagree.
-	- Test case: none yet.
-
-- Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
-	- ID: 2026112815520031
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: compress to 7z with password `pa"ss`, with Delete originals ticked.
-	- Incorrect behavior: the tool gets `pa\ss`. The delete check reads only headers, so it passes, and the originals go to the trash. The archive won't open with the typed password.
-	- Expected behavior: the compression design, "A password is handed over as a value." It arrives as typed.
-	- Reproduced: no. Read only.
-	- Possible cause: arguments are quoted by the C runtime's rules, and 7-Zip and rar parse their own command lines by other rules.
-	- Origin: 801ed014 20260821, with the quoting from 5bb4c8f1 20261006. Not seen by an earlier round. Plausible.
-	- Sweep: the extract lines pass the password the same way.
-	- Test case: none yet.
-
-- Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
-	- ID: 2026112815520032
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: an archive the library can't open, such as an encrypted 7z, that has a junction, extracted with a tool that restores it.
-	- Incorrect behavior: the move from staging goes into the junction and moves its target's files into the destination.
-	- Expected behavior: README, never outside the folder. A link is placed as a link or left out.
-	- Reproduced: no. Read only.
-	- Possible cause: GLib reports a junction as a folder, and only the folder type decides whether to go in.
-	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
-	- ID: 2026112815520033
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Properties on a shortcut to Recycle Bin or a Control Panel page, or on one made off Windows. Change only the Comment and Tab away.
-	- Incorrect behavior: the shortcut's target is cleared. A shortcut with `%VAR%` in its path may be saved with the variable expanded.
-	- Expected behavior: the closed item for editing a .lnk's target, "A shortcut without a file target still opens for editing." Editing the Comment leaves the target alone.
-	- Reproduced: no. Read only. The native test already shows that saving an empty target clears it.
-	- Possible cause: every save rewrites the target from what was shown, and these targets show as empty.
-	- Origin: 7d29c122 20260829 (lnk editing). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
-	- ID: 2026112815520034
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026092813381414
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a folder with a shortcut `STRASSE` and a separate file `Straße`. Edit link on `STRASSE`, set the name to `Straße`, Save.
-	- Incorrect behavior: the other file is replaced.
-	- Expected behavior: a taken name is refused unless it's the same file. design.md, "Make it hard to lose a file by accident."
-	- Reproduced: no. Read only.
-	- Possible cause: the same-file test folds case the full Unicode way, which matches "ss" to "ß", and NTFS doesn't.
-	- Origin: 1866e564 20260925. The POSIX twin was fixed in 20260928 item 14 by comparing the files themselves. Plausible.
-	- Sweep: the relative path builder in Make link compares parts the same way.
-	- Test case: none yet.
-
-- Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
-	- ID: 2026112815520035
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a beta2 profile with `settings.shcl`, `actions\`, `scripts\` and `search-helpers\` under `%LOCALAPPDATA%\nemo-anywhere`. Start rc.1.
-	- Incorrect behavior: the whole folder moves to `%APPDATA%\nemo-anywhere`. Actions, scripts, and helpers are still read from `%LOCALAPPDATA%`, so they drop out of the menus with no message.
-	- Expected behavior: changelog, "An existing settings folder is moved to the new place on first run, so nothing is lost."
-	- Reproduced: no. Read only.
-	- Possible cause: the settings file triggers the move, and then the whole shared folder is moved.
-	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Plausible.
-	- Test case: none yet.
-
 - Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
 	- ID: 2026112815520036
 	- Type: Bug
@@ -649,25 +512,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: the volume path's prefix is cut off, and what's left is read as a name under the parent.
 	- Origin: 57918546 20260902 (copying links), with the walk from eea8dfbe 20261004. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 40. Dropping files onto an untrusted .desktop launcher runs it, with no question.
-	- ID: 2026112815520040
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026100702343600
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: a mode 644 `Drop photos here.desktop` with `Type=Application` in a downloaded folder. Drag a file onto it.
-	- Incorrect behavior: its Exec line runs with the dropped file.
-	- Expected behavior: the "Untrusted application launcher" question a double-click gets.
-	- Reproduced: yes, 20261128, Linux, for the drop target and the run. The drag itself was only read.
-	- Actual cause: the trust check is only in activation.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
 
 - Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
@@ -778,23 +622,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the editor's own reader knows only a list on one line. Since 20261125 a long list is written one item per line.
 	- Origin: regression from 2026110911301888, f728bca6 20261125. Its sweep covered only the program's own save. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 50. A bookmark added in one window can vanish when another window saves its bookmarks at about the same time.
-	- ID: 2026112815520050
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: 2 windows. Add a bookmark in window A while window B adds one and saves. Then change any bookmark in A.
-	- Incorrect behavior: A never sees B's bookmark, and A's next save drops it from the file.
-	- Expected behavior: a change in one window doesn't erase another window's.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the file watch is off during a save and comes back on without checking what is on disk. A change made while a load is in flight is lost the same way.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
@@ -1075,6 +902,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A collapse, or leaving a folder with a subfolder open, measures only when the closed rows set a widest value.
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
 	- Test case: none yet.
+
+- The Linux release build hides its compile errors, since release.bash keeps only the last line of ninja's output.
+	- ID: 2026120218160588
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261202-181605
+	- Opened by: work on 2026120111000655
+	- Related IDs: 2026120111000655
+	- Target version: rc.1
+	- Steps to reproduce: break a file the release build compiles, and run cicd/linux/release.bash.
+	- Expected behavior: the failing compile command and its error show in the step's log.
 
 - A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
 	- ID: 2026120117075209
@@ -5762,6 +5601,33 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
 
+- Code review 20261128 item 40. Dropping files onto an untrusted .desktop launcher runs it, with no question.
+	- ID: 2026112815520040
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100702343600
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a mode 644 `Drop photos here.desktop` with `Type=Application` in a downloaded folder. Drag a file onto it.
+	- Incorrect behavior: its Exec line runs with the dropped file.
+	- Expected behavior: the "Untrusted application launcher" question a double-click gets.
+	- Reproduced: yes, 20261128, Linux, for the drop target and the run. The drag itself was only read.
+	- Actual cause: the trust check is only in activation.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Decisions: a drop asks the same question as a double-click, with the same buttons and Enter on Launch anyway, per 2026101816495207. Launch anyway runs it with the dropped files. Mark as trusted only marks it, as on a double-click, and the drop has to be made again. A trusted launcher still runs at once.
+	- Actual fix: the launcher question moved into one shared call, which both activation and the views' drop use. It keeps the dropped files for Launch anyway.
+	- Swept: every drop in the icon and list views, text and URI list drops included, ends in the one place that runs a launcher, which now asks. The tree sidebar runs a launcher on activation with no question, but it lists only folders, so a launcher never shows there. A dropped launcher being moved runs nothing. No other place runs a launcher.
+	- Test case: dg3pp, Drop on an untrusted launcher asks first test. It drops a file on a mode 644 launcher in the real program, through the icon view's drop signal, with Cancel and with Launch anyway, and on a mode 755 one. The untrusted one must ask, run nothing on Cancel, and run with the file on Launch anyway. The trusted one runs with the file and no question.
+	- Verified: dg3pp fails on the old drop code, with no question and the program run, and passes with the fix, on Linux. dfybn, which shares its helpers, still passes.
+	- Branch: rc1d-2026112815520040
+	- Commit: c033b550
+	- Acceptance signoff: Self-closed: reproduced by dg3pp, which fails before the fix and passes after, and the question is the one a double-click already shows.
+	- Closed: 20261202-170500
+
 - Code review 20261128 item 38. On Windows, undo of Move to Trash may restore nothing and still report success.
 	- ID: 2026112815520038
 	- Type: Bug
@@ -5872,6 +5738,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1c-2026120111000655
 	- Commit: c39c245c, 595e601b
 	- Note: 20261201, dg28b failed in the sanitizer lane: the program exited at start with a segfault and no sanitizer report as soon as the probe was preloaded. The cause was the probe's own `free()` wrap, preloaded ahead of the sanitizer's. A sanitizer build of the probe leaves the wrap out now, and the plain build keeps it.
+	- Note: 20261202, the Linux release build failed on the probe, since glibc 2.35 gives `RTLD_NEXT` only under `_GNU_SOURCE`, and the probe didn't define it. The probe defines it now, as the other preloaded probes do (071a0fd3). The release build passes, and dg28b passes in the release image and the usual one.
 	- Acceptance signoff: Self-closed: dg28b passes in the sanitizer lane, where it failed.
 	- Closed: 20261201-190507
 
@@ -16835,6 +16702,38 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Acceptance signoff: Self-closed: all 45 items under it are Done.
 	- Closed: 20261006-165500
 
+- Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
+	- ID: 2026112815520008
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open 2 windows, which are 2 processes. Add a note to a file in window A. Then change any metadata in window B.
+	- Incorrect behavior: B's save writes its whole copy of `metadata.json` over the file, and A's note is gone. B also keeps showing A's folders with their old settings.
+	- Expected behavior: design.md, "One process per window": the copies stay in step. Settings already do.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each process reads the file once and writes its whole copy back on every save, with no re-read, merge, or lock.
+	- Origin: 5d96d9b4 20260722 (metadata store). Made worse by the one-process-per-window default. Not seen by an earlier round. Confirmed.
+	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
+	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
+	- Actual fix: the store keeps the file as it last read or wrote it. Each save takes the file lock `metadata.json.lock`, reads the file, takes in each value another window changed or took out since then, and writes the result. Each window also watches the file and takes in other windows' saves as they happen, and a file already shown gets the new value. A read that fails is tried again, then blocks saves until a read works, rather than setting the file aside. Only a file that reads and doesn't parse is set aside.
+	- Decisions:
+		- A value another window saved beats one here that isn't saved yet, since it's the newer one. The same rule as the shared shortcuts file.
+		- A lock file rather than a database. SQLite would change the file format, and the move to SHCL is planned for these files. The lock waits about 2 seconds, then the save goes ahead without it, so a stuck window can't hang the others.
+		- Not reusing the settings route over the bus: the file watch reaches every copy, Windows included, with no new calls.
+	- Test case: dg3ka `test-nemo-metadata-store windows`, dg3kb `burst` and dg3kc `unreadable`. All 3 failed before the fix and pass after. dg3kb also fails with the lock taken out, losing 2 to 16 of 40 saves.
+	- Swept: every whole-file write in source/. `accels` already merges, and settings have their own watch. `bookmarks` and `bookmark-metadata` are item 50, 2026112815520050. The rest write markers, generated files, or files only one action writes.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Branch: rc1d-2026112815520008
+	- Commit: f8599223, and e5cfde61, where dg3ka also checks a file already shown takes the change.
+	- Closed reason: Done
+	- Verified: 20261202, dg3ka, dg3kb and dg3kc pass natively on b29w in the Windows gate run of 1a123912.
+	- Acceptance signoff: Self-closed: the native b29w run of dg3ka, dg3kb and dg3kc passed.
+	- Closed: 20261202-191302
+
 - Code review 20261128 item 17. A content search for an accented word, such as "café", misses the files that have it.
 	- ID: 2026112815520017
 	- Type: Bug
@@ -17009,6 +16908,258 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261127, `cicd/win/lane.bash` on b29w at the round's head, with `NEMO_WIN_DESKTOP_LIST` naming one test and the item's gate args. wintest's session was disconnected, which reads as locked. The gate passed, the log shows the locked warning and `SKIP Desktop tests`, with no `PASS Desktop tests`, and the lane exited 0.
 	- Acceptance signoff: Self-closed: the item's own lane run on b29w showed SKIP for the step.
 	- Closed: 20261127-111938
+
+- Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
+	- ID: 2026112815520026
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: add a note and an emblem to `report.txt`, delete it in the program, then make a new `report.txt`.
+	- Incorrect behavior: the new file shows the old note and emblem. The metadata file also grows with every deleted name.
+	- Expected behavior: design.md calls it the per-file metadata store, and it follows a file when it moves.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: nothing removes a file's entry when the program deletes or trashes it.
+	- Origin: 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
+	- Note: an editor that saves by rename must keep its file's metadata, so only the program's own deletes should drop it.
+	- Actual fix: the app's own delete drops the entry of the file and everything under it. Its own trash sets them aside in `metadata.json`, and a restore or an undo of the trash brings them back. Empty Trash of the whole trash drops what was set aside. Each removal goes through the merge with other windows' saves, so another window's next save doesn't bring an entry back.
+	- Decisions:
+		- A trashed file's entry is set aside rather than dropped, so a restore or an undo keeps it. It's kept in the file, not in memory, since the restore can come from another window's process or a later run. A `Check:` entry has the options.
+		- A permanent delete of one item out of the trash doesn't drop what was set aside, since the trash item doesn't say its old name here. The next Empty Trash does. Emptying one volume's trash on unmount drops nothing, for the same reason.
+		- A copy or move that replaces a file keeps the replaced file's entry, as an editor's save by rename does. Left alone.
+	- Test case: dg3ma `test-nemo-metadata-store deleted`, dg3mb `test-nemo-link-delete-job metadata-delete` and dg3mc `metadata-trash`. dg3mb and dg3mc run the real delete and trash jobs. All 3 failed before the fix and pass after. dg3mc skips on Windows, where the job's trash is the real Recycle Bin.
+	- Swept: every place the file jobs report a file removed. The delete job's file and folder steps and the trash job are covered. Also left alone: the replace steps of copy and move, the nested New folder's fresh and undone folders, which the app made empty, and removals the folder monitors see. The undo of a trash is a plain move outside the move hook, so it brings the entry back itself.
+	- Verified: 20261202, dg3ma, dg3mb and dg3mc pass, and fail with the fix taken out. The metadata, link delete, delete from trash and window sync tests pass, as do the format and lint gates. gcc's and clang's analyzers find nothing in the 5 changed .c files.
+	- Note: the in-app restore is a move out of `trash:///`, which the test image has no backend for. That route is pinned only at the store's move hook, in dg3ma.
+	- Branch: rc1d-2026112815520026
+	- Commit: 5338a4b6
+	- Acceptance signoff: Self-closed: the fix does what the item asked, and dg3ma to dg3mc pin it.
+	- Closed: 20261202-154636
+
+- Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
+	- ID: 2026112815520028
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: hand edit `settings.shcl` in a Latin-1 editor so a quoted value has `é` before an escaped quote. Change any setting so the file is saved.
+	- Incorrect behavior: the quote is written unescaped, the line no longer reads, and the key silently goes back to its default. Other bad bytes turn an escaped tab or newline into a different character.
+	- Expected behavior: a save writes what was read. SHCL's own file reader refuses text that isn't UTF-8, and the program bypasses it.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the program reads the file itself and hands it to the parser with no UTF-8 check. The parser's decoder assumes valid input, so a bad lead byte swallows the next bytes.
+	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
+	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
+	- Actual fix: a settings file that isn't UTF-8 isn't read, and a warning names the first line that isn't. At startup it's handled as an unreadable file: defaults in memory, and no save over it. While running, the settings already read stay, and saves wait. Either way the first load that reads it lets saves go on.
+	- Decisions:
+		- Refused whole, as SHCL's own file reader refuses it. The check is SHCL's own, so the two can't disagree. Guessing Latin-1, or a replacement character, would write a value the file never held.
+		- While running, saves wait too, rather than going on as they do for a file that's only locked. A save would write the last good settings over the whole hand edit.
+	- Test case: dav3s `test-nemo-config` (`test_not_utf8_file_kept`), for a hand edit while running. dg3mv `test-nemo-config-unreadable latin1`, for such a file at startup. Both failed before the fix and pass after.
+	- Swept: every load of `settings.shcl` goes through the one read in `load_locked`. A save's check for a hand edit and the file monitor compare bytes only, and hand any change to that load. The other parses are of SHCL's own output. The shortcuts file uses SHCL only to write, and reads its own line format.
+	- Verified: 20261202, dav3s and dg3mv pass, and fail with the check taken out. The unreadable, oversized, old formats and defaults list tests pass, as do the format and lint gates. gcc's and clang's analyzers find nothing in the 3 changed .c files, gcc skipping nemo-config.c per its slow list.
+	- Branch: rc1d-2026112815520028
+	- Commit: 03407036
+	- Acceptance signoff: Self-closed: the fix does what the item's expected behavior names, and dav3s and dg3mv pin it.
+	- Closed: 20261202-155831
+
+- Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
+	- ID: 2026112815520031
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: compress to 7z with password `pa"ss`, with Delete originals ticked.
+	- Incorrect behavior: the tool gets `pa\ss`. The delete check reads only headers, so it passes, and the originals go to the trash. The archive won't open with the typed password.
+	- Expected behavior: the compression design, "A password is handed over as a value." It arrives as typed.
+	- Reproduced: no. Read only.
+	- Possible cause: arguments are quoted by the C runtime's rules, and 7-Zip and rar parse their own command lines by other rules.
+	- Origin: 801ed014 20260821, with the quoting from 5bb4c8f1 20261006. Not seen by an earlier round. Plausible.
+	- Sweep: the extract lines pass the password the same way.
+	- Actual cause: as in Possible cause. 7-Zip's own split drops every `"` and has no escape for one, and takes a backslash as it is. rar's splits the same way, with `""` for a `"`. So `"-pa b\\"`, the C runtime's form for a space and a trailing backslash, reached both as `-pa b\\`.
+	- Actual fix: an argument with no `"` in it gets its trailing backslashes after the closing quote, which the C runtime, 7-Zip, and rar all read the same. On Windows a password with a `"` is refused for 7-Zip and rar, when compressing and when extracting, with a message saying why. Nothing is written or deleted then.
+	- Decisions:
+		- A `"` in a password is refused on Windows rather than passed, since 7-Zip can't take one on its command line at all. That's less than "arrives as typed", but nothing is locked with a password nobody typed. Linux passes it as is.
+		- The new quoting applies to every program the app starts, since every C runtime reads it the same as before. Arguments with a `"` keep the old form.
+	- Swept: every place an argument line is built for a program on Windows goes through `append_argument`, compress, extract, the links run, and the other tools. Batch files have their own quoting for cmd and were left alone. Both extract lines and both create lines check the password.
+	- Test case: dbjkh, Command template test: a `"` password is refused for 7z and rar, create and extract, on Windows and passed on Linux; a trailing backslash stays one argument. ddkaz, Tool start win32 test: a password with a space and a trailing backslash reaches rar as typed when its line is split by 7-Zip's rule, rar's rule, and the C runtime's, and a `"` password is refused before rar runs.
+	- Verified: 20261202, dbjkh's Windows half failed with the refusal taken out and passes with it under wine. dbjkh, dfy75, ddn29, dbj6x and ddx67 pass on Linux. ddkaz can't run under wine, where its first compress already stops at the scratch fence.
+	- Verified: 20261202, ddkaz pass natively on b29w in the Windows gate run of 1a123912.
+	- Branch: rc1d-2026112815520031
+	- Commit: 58679f13
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of ddkaz passed.
+	- Closed: 20261202-191302
+	- The pre-fix half of the native run wasn't done. dbjkh failed under wine with the refusal taken out, which covers the failing side.
+
+- Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
+	- ID: 2026112815520032
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: an archive the library can't open, such as an encrypted 7z, that has a junction, extracted with a tool that restores it.
+	- Incorrect behavior: the move from staging goes into the junction and moves its target's files into the destination.
+	- Expected behavior: README, never outside the folder. A link is placed as a link or left out.
+	- Reproduced: no. Read only.
+	- Possible cause: GLib reports a junction as a folder, and only the folder type decides whether to go in.
+	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Plausible.
+	- Actual fix: what a tool left in staging is read without going through it, by the same check the delete check uses. Only a plain folder is walked. A link or junction is moved as itself, and one that can't be read stays in staging, which is removed without going through links. The check that a remembered folder is still a real one reads it the same way.
+	- Swept: the other folder-type checks in the extract code. Conflict handling's merge into a folder already there is left as it is, since a junction there is merged into by design, per the parent's Decided against list.
+	- Test case: dfy75, Extract safety test, `check_staged_junction`: a tool stand-in leaves a junction to a folder outside, and a file, in staging. The file is placed, the folder outside keeps its file, and the junction is placed as a junction or not at all. Windows only, and it skips where junctions can't be made, as under wine.
+	- Verified: 20261202, dfy75 passes on Linux and under wine, where the junction case skips.
+	- Verified: 20261202, dfy75 pass natively on b29w in the Windows gate run of 1a123912.
+	- Branch: rc1d-2026112815520031
+	- Commit: fe6cfa09
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dfy75 passed.
+	- Closed: 20261202-191302
+	- Closed without a native run of the pre-fix code, so whether GLib's folder type let the old code into a junction stays unconfirmed. The fix is right either way, since it reads each entry itself.
+
+- Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
+	- ID: 2026112815520033
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a shortcut to Recycle Bin or a Control Panel page, or on one made off Windows. Change only the Comment and Tab away.
+	- Incorrect behavior: the shortcut's target is cleared. A shortcut with `%VAR%` in its path may be saved with the variable expanded.
+	- Expected behavior: the closed item for editing a .lnk's target, "A shortcut without a file target still opens for editing." Editing the Comment leaves the target alone.
+	- Reproduced: no. Read only. The native test already shows that saving an empty target clears it.
+	- Reproduced: 20261202, under wine. A Comment edit on a Recycle Bin shortcut left it pointing at nothing.
+	- Possible cause: every save rewrites the target from what was shown, and these targets show as empty.
+	- Origin: 7d29c122 20260829 (lnk editing). Not seen by an earlier round. Plausible.
+	- Actual cause: every save rewrote all 4 fields, the target from what was shown. A target with no path shows as empty, and the shown target had its variables expanded.
+	- Actual fix: a save writes only the field that changed. The target is shown as stored, variables included. A new target also takes a new relative path, when the shortcut had one, so the shell can't fall back to the old target.
+	- Decisions:
+		- A target with no path still shows as an empty field that can be typed into. Typing a path there points the shortcut at it, which is a real edit. Showing what the shortcut points at, such as Recycle Bin, would be a feature of its own.
+		- The relative path is worked out again only when the shortcut had one. Wine's SetRelativePath garbles the arguments of a shortcut that had none.
+	- Swept: the only other shortcut writer, Edit link, already writes paths only when they changed. `nemo_shortcut_win32_update` has no other caller. Other target reads need the path expanded, so they stay as they were.
+	- Test case: daqzg, Shortcut win32 test, `test_edit_keeps_target`: a Comment edit on a Recycle Bin shortcut, on one made off Windows, and on one with a `%VAR%` path leaves each target as it was. A changed target takes a new relative path.
+	- Verified: 20261202, daqzg fails on the old code, at the Recycle Bin check, and passes after, under wine. The Windows cross build has no warnings, and the quick format and lint run passes.
+	- Verified: 20261202, daqzg pass natively on b29w in the Windows gate run of 1a123912.
+	- Branch: rc1d-2026112815520033
+	- Commit: 88d89b4c
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of daqzg passed.
+	- Closed: 20261202-191302
+
+- Code review 20261128 item 34. On Windows, renaming a link in Edit link to a name that differs only as "ss" and "ß" overwrites the other file.
+	- ID: 2026112815520034
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026092813381414
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a folder with a shortcut `STRASSE` and a separate file `Straße`. Edit link on `STRASSE`, set the name to `Straße`, Save.
+	- Incorrect behavior: the other file is replaced.
+	- Expected behavior: a taken name is refused unless it's the same file. design.md, "Make it hard to lose a file by accident."
+	- Reproduced: no. Read only.
+	- Possible cause: the same-file test folds case the full Unicode way, which matches "ss" to "ß", and NTFS doesn't.
+	- Origin: 1866e564 20260925. The POSIX twin was fixed in 20260928 item 14 by comparing the files themselves. Plausible.
+	- Sweep: the relative path builder in Make link compares parts the same way.
+	- Reproduced: 20261202, under wine. Renaming shortcut `STRASSE` to `Straße` replaced the file `Straße`.
+	- Actual cause: on Windows the same-file test compared the names with a full Unicode case fold, which makes "ss" of "ß". NTFS keeps them apart, so a different file passed as the same one and the rename replaced it. The relative path builder folded folder names the same way, so a link from `Straße` to a file in `STRASSE` skipped a folder.
+	- Actual fix: on Windows the same-file test compares the files' ids, links not followed, as the POSIX twin compares inodes. Where a file system gives no id, it compares the names with case ignored the way NTFS ignores it. The relative path builder compares folder names that way too.
+	- Decisions: file ids rather than a better name compare, since a folder can be case-sensitive on Windows and no name rule covers that.
+	- Swept: Edit link's symlink and shortcut renames both go through the one same-file test. The relative path builder is the only other name compare in link making. Other full case folds on Windows were left alone, since none decides whether a write replaces a file: the delete guard's home check, where a false match only guards more, the planted data folder filter, the shortcut target lookup, a shortcut's share name, and the failed program list.
+	- Test case: dd3y3, Link edit test: a shortcut renamed to a name that differs only as "ss" and "ß" is refused and the other file is kept, and a case-only rename still goes through. dc3p6, Link copy test: a relative path from `Straße` to `STRASSE` goes through the parent, and one that differs only in case doesn't.
+	- Verified: 20261202, dd3y3 and dc3p6 fail on the old code and pass after, under wine. Both pass on Linux. The Windows cross build has no warnings, gcc's and clang's analyzers are clean on the changed files, and `--backlog-run-quick format lint` passes.
+	- Note: the first fix didn't build with MSYS2's headers, which hide `FILE_ID_INFO` below their default target of Windows 7. The file now declares its own copy of that struct and its class value. Under the cross build's compiler with `_WIN32_WINNT=0x601`, the old code fails the same way and the new code builds.
+	- Verified: 20261202, after that change, dd3y3 and dc3p6 pass under wine and `--backlog-run-quick format lint` passes. The native build is left to the b29w run above.
+	- Verified: 20261202, dd3y3 and dc3p6 pass natively on b29w in the Windows gate run of 1a123912.
+	- Branch: rc1d-2026112815520034-fix
+	- Commit: 0bd7d493
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dd3y3 and dc3p6 passed.
+	- Closed: 20261202-191302
+
+- Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
+	- ID: 2026112815520035
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a beta2 profile with `settings.shcl`, `actions\`, `scripts\` and `search-helpers\` under `%LOCALAPPDATA%\nemo-anywhere`. Start rc.1.
+	- Incorrect behavior: the whole folder moves to `%APPDATA%\nemo-anywhere`. Actions, scripts, and helpers are still read from `%LOCALAPPDATA%`, so they drop out of the menus with no message.
+	- Expected behavior: changelog, "An existing settings folder is moved to the new place on first run, so nothing is lost."
+	- Reproduced: 20261203, under wine and on Linux, with the whole-folder move put back: dbfh8 found actions, scripts, search helpers and the file cache moved off.
+	- Possible cause: the settings file triggers the move, and then the whole shared folder is moved.
+	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Confirmed.
+	- Actual cause: as in Possible cause. The old folder is also the cache folder there, so the file cache would move too.
+	- Actual fix: when the old folder is also the data or cache folder, everything but actions, scripts, search helpers and the file cache moves, through a side folder that is renamed into place last. A move that fails puts everything back, and one cut short is finished on the next start. The 3 data folders are read through one table the move also reads, so a new one can't be missed by one and not the other.
+	- Decisions: move what isn't data or cache, rather than a list of settings files, since the settings side has more names and gains them faster. A folder that isn't shared, as on macOS, still moves whole. The old dbfh8 check that the old folder is gone now holds only where the folder isn't shared; on Windows it checks the split instead, since the folder staying was the point of the item.
+	- Sweep: every reader of `<user data dir>/nemo-anywhere`, and the cache files in the same folder.
+	- Swept: actions (manager and Settings folder button), scripts, and search helpers now go through `nemo_get_user_data_subdir`. Themes and thumbnailers are under the data dir itself, not this folder. The cache's `files.db` and its `-wal`, `-shm` and `.damaged` files share one name prefix. A grep for `g_get_user_data_dir ()` with `NEMO_APP_SLUG` finds no other reader.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Test case: dbfh8 `test-nemo-config-root`: a shared folder splits, a move that can't start leaves it whole, a side folder left by a start cut short is finished, and on Windows the real first start splits a beta2 layout.
+	- Verified: dbfh8 fails with the whole-folder move put back and passes after, on Linux and under wine. dg1z8, dbxj2, dbwjj, dbes6, dfh5x, dg1z9 and dd5ey pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
+	- Verified: 20261202, dbfh8 pass natively on b29w in the Windows gate run of 1a123912.
+	- Branch: rc1d-2026112815520035
+	- Commit: dbd47422
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: the native b29w run of dbfh8 passed.
+	- Closed: 20261202-191302
+
+- Code review 20261128 item 50. A bookmark added in one window can vanish when another window saves its bookmarks at about the same time.
+	- ID: 2026112815520050
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: 2 windows. Add a bookmark in window A while window B adds one and saves. Then change any bookmark in A.
+	- Incorrect behavior: A never sees B's bookmark, and A's next save drops it from the file.
+	- Expected behavior: a change in one window doesn't erase another window's.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the file watch is off during a save and comes back on without checking what is on disk. A change made while a load is in flight is lost the same way.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Actual fix: the list keeps the 2 files as it last read or wrote them. A save takes the lock `bookmarks.lock` and checks the files are still that. If not, it doesn't write: the window puts its changes since then on top of the files as they are now and saves again. A load does the same when the list has a change that isn't saved yet, rather than replacing it. The watch stays on during a save, and a load of a file that hasn't changed leaves the list alone, unless a mount asked for it.
+	- Decisions:
+		- The same approach as the metadata store, 2026112815520008: keep the last read or written copy, and take another window's changes on top. Bookmarks are an ordered list, so a save compares whole files and merges lines, where the metadata store merges per value.
+		- An added line goes after the line before it here. A line taken out here is taken out of theirs. A move here while the other window changed the list too is dropped, since a 3-way merge of order guesses.
+		- Emblems merge per bookmark name, the change here winning over the file's, since a save that conflicts is this window's newer change.
+	- Test case: dg3kd `test-nemo-bookmark-metadata windows` and dg3ke `inflight`. Both failed before the fix and pass after. dftxy, dftxz, dfty7 and dg2aq still pass.
+	- Swept: the other whole-file writes in source/ are listed on 2026112815520008. The lock itself is pinned by dg3kb there.
+	- Needs external testing: No. Passed natively on b29w on 20261202.
+	- Branch: rc1d-2026112815520008
+	- Commit: 38516ea5
+	- Closed reason: Done
+	- Verified: 20261202, dg3kd and dg3ke pass natively on b29w in the Windows gate run of 1a123912.
+	- Acceptance signoff: Self-closed: the native b29w run of dg3kd and dg3ke passed.
+	- Closed: 20261202-191302
 
 - Code review 20261128 item 66. Closing Properties while an image's details are still loading crashes the program.
 	- ID: 2026112815520066

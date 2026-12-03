@@ -31,11 +31,12 @@ enum {
 static const struct {
 	const char *label;
 	gboolean takes_a_file;
+	NemoShortcutField writes;
 } field_info[N_FIELDS] = {
-	{ N_("Target"), TRUE },
-	{ N_("Arguments"), FALSE },
-	{ N_("Start in"), TRUE },
-	{ N_("Comment"), FALSE },
+	{ N_("Target"), TRUE, NEMO_SHORTCUT_FIELD_TARGET },
+	{ N_("Arguments"), FALSE, NEMO_SHORTCUT_FIELD_ARGUMENTS },
+	{ N_("Start in"), TRUE, NEMO_SHORTCUT_FIELD_WORKING_DIR },
+	{ N_("Comment"), FALSE, NEMO_SHORTCUT_FIELD_DESCRIPTION },
 };
 
 typedef struct {
@@ -71,7 +72,7 @@ field_slot (Editor *editor, int field)
 	}
 }
 
-/* Writes the shortcut when an entry differs from what it was read as. */
+/* Writes the one field when its entry differs from what it was read as. Only that one: a target with no path, such as the Recycle Bin, shows as empty, and writing it back would clear it. */
 static void
 save_entry (GtkEntry *entry, Editor *editor)
 {
@@ -88,7 +89,7 @@ save_entry (GtkEntry *entry, Editor *editor)
 	previous = *slot;
 	*slot = g_strdup (value);
 
-	if (nemo_shortcut_win32_update (editor->lnk_path, &editor->info, &error)) {
+	if (nemo_shortcut_win32_update (editor->lnk_path, &editor->info, field_info[field].writes, &error)) {
 		g_free (previous);
 		return;
 	}

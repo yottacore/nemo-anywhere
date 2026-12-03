@@ -351,7 +351,7 @@ static void
 on_open_folder_clicked (G_GNUC_UNUSED GtkWidget *button, G_GNUC_UNUSED NemoActionConfigWidget *widget)
 {
     gchar *path = NULL;
-    path = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "actions", NULL);
+    path = nemo_get_user_data_subdir (NEMO_USER_DATA_ACTIONS);
     GFile *location = g_file_new_for_path (path);
 
     nemo_application_open_location (nemo_application_get_singleton (),

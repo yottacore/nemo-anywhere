@@ -4,7 +4,9 @@
  * and without it the queue never starts a second job. test-nemo-link-copy-job.c
  * says why.
  *
- * Argument: "delete" (default), "delete-asked" or "move". The move needs a
+ * Argument: "delete" (default), "delete-asked", "move", "metadata-delete" or
+ * "metadata-trash". The last 2 check that a file the job removes takes its
+ * metadata with it (2026112815520026). The move needs a
  * second file system so the job falls back to copy and delete, and asks for the
  * contents. A move takes the link anyway. On Windows it used to walk into a
  * junction, which GIO calls a folder, and move the contents out of the folder
@@ -22,6 +24,7 @@
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-link-copy.h>
+#include <libnemo-private/nemo-metadata-store.h>
 #ifdef G_OS_WIN32
 #include <windows.h>
 #include <libnemo-private/nemo-shortcut-win32.h>
@@ -210,6 +213,8 @@ make_folder_link (const char *target, const char *link)
 #endif
 }
 
+static gboolean trash_instead;
+
 static void
 run_job (GtkWidget *window, GList *sources, GFile *dest)
 {
@@ -218,7 +223,9 @@ run_job (GtkWidget *window, GList *sources, GFile *dest)
 	answer_id = g_timeout_add (100, answer_dialogs, NULL);
 	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 
-	if (dest == NULL) {
+	if (dest == NULL && trash_instead) {
+		nemo_file_operations_trash_or_delete (sources, GTK_WINDOW (window), delete_done, NULL);
+	} else if (dest == NULL) {
 		nemo_file_operations_delete (sources, GTK_WINDOW (window), delete_done, NULL);
 	} else {
 		g_setenv ("NEMO_LINK_COPY", "copy", TRUE);
@@ -299,6 +306,80 @@ test_delete (const char *root, const char *outside, const char *precious, const 
 	g_free (inner_file);
 	g_free (inner);
 	g_free (victim);
+
+	return 0;
+}
+
+static gboolean
+has_note (const char *path)
+{
+	char *uri = g_filename_to_uri (path, NULL, NULL);
+	char *value = nemo_metadata_store_get_string (uri, "annotation");
+	gboolean found = value != NULL;
+
+	g_free (value);
+	g_free (uri);
+
+	return found;
+}
+
+static void
+put_note (const char *path)
+{
+	char *uri = g_filename_to_uri (path, NULL, NULL);
+
+	nemo_metadata_store_set_string (uri, "annotation", "old note");
+	g_free (uri);
+}
+
+/* A file and a folder with a file in it, each with a note, removed by the job. The notes go with them, so a new file of the same name starts clean. A trashed one's comes back on its restore. */
+static int
+test_metadata (const char *root)
+{
+	GtkWidget *window;
+	GList *sources;
+	char *report, *folder, *inner, *keep;
+
+	report = g_build_filename (root, "report.txt", NULL);
+	folder = g_build_filename (root, "folder", NULL);
+	inner = g_build_filename (folder, "inner.txt", NULL);
+	keep = g_build_filename (root, "report.txt2", NULL);
+	g_mkdir_with_parents (folder, 0700);
+	check (g_file_set_contents (report, "x", -1, NULL));
+	check (g_file_set_contents (inner, "x", -1, NULL));
+	check (g_file_set_contents (keep, "x", -1, NULL));
+	put_note (report);
+	put_note (folder);
+	put_note (inner);
+	put_note (keep);
+
+	window = test_window_new ("metadata delete test", 5);
+	gtk_widget_show (window);
+
+	sources = g_list_prepend (NULL, g_file_new_for_path (folder));
+	sources = g_list_prepend (sources, g_file_new_for_path (report));
+	run_job (window, sources, NULL);
+	g_list_free_full (sources, g_object_unref);
+
+	check (!exists (report) && !exists (folder));
+	check (!has_note (report));
+	check (!has_note (folder));
+	check (!has_note (inner));
+	check (has_note (keep));
+
+	/* The trash's own restore is a move out of trash:///, which this run has no backend for; the undo's plain move is the other way back. */
+	if (trash_instead) {
+		char *uri = g_filename_to_uri (report, NULL, NULL);
+
+		nemo_metadata_store_untrash (uri);
+		check (has_note (report));
+		g_free (uri);
+	}
+
+	g_free (keep);
+	g_free (inner);
+	g_free (folder);
+	g_free (report);
 
 	return 0;
 }
@@ -434,7 +515,20 @@ main (int argc, char *argv[])
 	check (g_file_set_contents (precious, "keep me", -1, NULL));
 	check (g_file_set_contents (deep, "and me", -1, NULL));
 
-	if (strcmp (how, "move") == 0) {
+	if (g_str_has_prefix (how, "metadata-")) {
+		trash_instead = strcmp (how, "metadata-trash") == 0;
+#ifdef G_OS_WIN32
+		/* The job's trash on Windows is the real Recycle Bin. */
+		if (trash_instead) {
+			g_printerr ("SKIP: the trash here is the real Recycle Bin\n");
+			res = 77;
+		} else {
+			res = test_metadata (root);
+		}
+#else
+		res = test_metadata (root);
+#endif
+	} else if (strcmp (how, "move") == 0) {
 		res = test_move (root, outside, precious, deep);
 	} else {
 		res = test_delete (root, outside, precious, deep);

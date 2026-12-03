@@ -208,6 +208,7 @@ fCheckRawDeletes(){
 	allowed+='source/libnemo-private/nemo-cache-db.c '		# a damaged cache file it is replacing
 	allowed+='source/libnemo-private/nemo-desktop-thumbnail.c '	# thumbnail cache
 	allowed+='source/libnemo-private/nemo-shortcuts.c '		# its own temp copy of the shortcut file
+	allowed+='source/libnemo-private/nemo-file-utilities.c '	# the empty side folder of the old settings move
 	allowed+='source/src/nemo-bookmark-list.c '			# --reset
 	allowed+='source/src/nemo-main-application.c '			# --reset
 	local file bad=""
@@ -1533,7 +1534,7 @@ fCheckUserText(){
 	allowed+='nemo-user-text.c:nemo_user_text_split_command '					# same
 	allowed+='nemo-appearance.c:icon_theme_index '								# a theme's index.theme, which follows the spec
 	allowed+='nemo-appearance.c:scan_add '										# same
-	allowed+='nemo-bookmark-list.c:load_bookmark_metadata_file '				# written by the app itself
+	allowed+='nemo-bookmark-list.c:parse_bookmark_metadata '					# written by the app itself
 	local bad
 
 	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel \( -name '*.c' -o -name '*.h' \) -exec awk -v allowed="${allowed}" '

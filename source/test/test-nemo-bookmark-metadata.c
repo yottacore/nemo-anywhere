@@ -5,6 +5,8 @@
  * no change may save over until a load reads it.
  * "snapshot" holds a save while bookmarks are deleted and moved. The save
  * writes the list as it was asked for, and its thread never reads the list.
+ * "windows" runs a copy of this program as a second window, which adds a bookmark after this one saved one it hasn't seen. Neither is lost.
+ * "inflight" adds a bookmark while a load of another window's save is still reading. Both are kept.
  * Each runs in a process of its own, since the block lasts until restart.
  * The warning each logs is expected. Runs against a throwaway config root. */
 
@@ -26,11 +28,28 @@
 /* Root reads a file whatever its mode says, and so does Windows with mode 0,
    so there the bookmarks file's read fails here instead. */
 static gboolean fail_bookmarks_read = FALSE;
+/* "inflight": the next read of the bookmarks file waits to be let go. */
+static gint hold_next_load = 0;
+static gint load_parked = 0;
+static gint load_released = 0;
 
 static gboolean
 test_load_contents (GFile *file, GCancellable *cancellable, char **contents,
 		    gsize *length, char **etag_out, GError **error)
 {
+	{
+		char *base = g_file_get_basename (file);
+
+		if (g_strcmp0 (base, "bookmarks") == 0 && g_atomic_int_compare_and_exchange (&hold_next_load, 1, 0)) {
+			gint64 give_up_at = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
+
+			g_atomic_int_set (&load_parked, 1);
+			while (!g_atomic_int_get (&load_released) && g_get_monotonic_time () < give_up_at) {
+				g_usleep (1000);
+			}
+		}
+		g_free (base);
+	}
 	if (fail_bookmarks_read) {
 		char *base = g_file_get_basename (file);
 		gboolean hit = g_strcmp0 (base, "bookmarks") == 0;
@@ -286,6 +305,171 @@ check_snapshot (const char *path, const char *line)
 	g_free (tmp_uri);
 }
 
+static void
+wait_flag (gint *flag)
+{
+	gint64 give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+
+	while (!g_atomic_int_get (flag) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (1000);
+	}
+	check (g_atomic_int_get (flag));
+}
+
+static gboolean
+has_name (const char *text, const char *name)
+{
+	char *with_space = g_strdup_printf (" %s\n", name);
+	gboolean found = text != NULL && strstr (text, with_space) != NULL;
+
+	g_free (with_space);
+	return found;
+}
+
+static gboolean
+list_has (NemoBookmarkList *bookmarks, const char *name)
+{
+	guint i;
+
+	for (i = 0; i < nemo_bookmark_list_length (bookmarks); i++) {
+		if (g_strcmp0 (nemo_bookmark_get_name (nemo_bookmark_list_item_at (bookmarks, i)), name) == 0) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* The second window: loads, says so, waits to be told, adds @name and saves. */
+static int
+child_add (const char *name, const char *loaded, const char *go)
+{
+	NemoBookmarkList *bookmarks = nemo_bookmark_list_get_default ();
+	gint64 give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+
+	wait_for_ops (bookmarks);
+	check (g_file_set_contents (loaded, "", 0, NULL));
+	while (!g_file_test (go, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (2000);
+	}
+	append_bookmark (bookmarks, name);
+
+	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+/* Window B loaded before A saved its new bookmark, then adds one of its own. B's save used to write its list over A's, and A's watch, off during its save, took B's file as it was. */
+static void
+check_windows (const char *self, const char *path)
+{
+	char *loaded = g_strconcat (path, ".loaded", NULL);
+	char *go = g_strconcat (path, ".go", NULL);
+	gint64 give_up_at;
+	NemoBookmarkList *bookmarks;
+	GSubprocess *child;
+	GError *error = NULL;
+	char *text;
+
+	bookmarks = nemo_bookmark_list_get_default ();
+	wait_for_ops (bookmarks);
+
+	g_atomic_int_set (&hold_next_save, 1);
+	{
+		GFile *location = g_file_new_for_path (g_get_tmp_dir ());
+		NemoBookmark *bookmark = nemo_bookmark_new (location, "A", NULL, NULL);
+
+		nemo_bookmark_list_append (bookmarks, bookmark);
+		g_object_unref (bookmark);
+		g_object_unref (location);
+	}
+	wait_flag (&save_parked);
+
+	child = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, &error, self, "child-add", "B", loaded, go, NULL);
+	check (child != NULL);
+	give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+	while (!g_file_test (loaded, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (2000);
+	}
+	check (g_file_test (loaded, G_FILE_TEST_EXISTS));
+
+	g_atomic_int_set (&save_released, 1);
+	wait_for_ops (bookmarks);
+	check (g_file_set_contents (go, "", 0, NULL));
+	if (child != NULL) {
+		check (g_subprocess_wait_check (child, NULL, &error));
+		g_object_unref (child);
+	}
+	if (error != NULL) {
+		g_printerr ("  child: %s\n", error->message);
+		g_clear_error (&error);
+	}
+
+	text = read_file (path);
+	check (has_name (text, "A") && has_name (text, "B"));
+	g_free (text);
+
+	/* A sees B's bookmark, from its watch or at its next save, and keeps it. */
+	append_bookmark (bookmarks, "C");
+	give_up_at = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+	while (!list_has (bookmarks, "B") && g_get_monotonic_time () < give_up_at) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+	}
+	wait_for_ops (bookmarks);
+	check (list_has (bookmarks, "A") && list_has (bookmarks, "B") && list_has (bookmarks, "C"));
+	text = read_file (path);
+	check (has_name (text, "Scratch") && has_name (text, "A") && has_name (text, "B") && has_name (text, "C"));
+	if (!(has_name (text, "A") && has_name (text, "B") && has_name (text, "C"))) {
+		g_printerr ("  bookmarks file:\n%s", text != NULL ? text : "(none)\n");
+	}
+	g_free (text);
+
+	g_remove (loaded);
+	g_remove (go);
+	g_free (loaded);
+	g_free (go);
+	text = bookmark_metadata_path ();
+	g_remove (text);
+	g_free (text);
+}
+
+/* Another window's save is read in while this window adds a bookmark. The load used to put the list it read over the one here. */
+static void
+check_inflight (const char *path, const char *line)
+{
+	char *tmp_uri = g_filename_to_uri (g_get_tmp_dir (), NULL, NULL);
+	char *theirs = g_strdup_printf ("%s%s X\n", line, tmp_uri);
+	NemoBookmarkList *bookmarks;
+	char *text;
+
+	bookmarks = nemo_bookmark_list_get_default ();
+	wait_for_ops (bookmarks);
+
+	check (g_file_set_contents (path, theirs, -1, NULL));
+	g_atomic_int_set (&hold_next_load, 1);
+	nemo_bookmark_list_load_file (bookmarks);
+	wait_flag (&load_parked);
+	{
+		GFile *location = g_file_new_for_path (g_get_tmp_dir ());
+		NemoBookmark *bookmark = nemo_bookmark_new (location, "D", NULL, NULL);
+
+		nemo_bookmark_list_append (bookmarks, bookmark);
+		g_object_unref (bookmark);
+		g_object_unref (location);
+	}
+	g_atomic_int_set (&load_released, 1);
+	wait_for_ops (bookmarks);
+
+	check (list_has (bookmarks, "X") && list_has (bookmarks, "D"));
+	text = read_file (path);
+	check (has_name (text, "Scratch") && has_name (text, "X") && has_name (text, "D"));
+	g_free (text);
+
+	text = bookmark_metadata_path ();
+	g_remove (text);
+	g_free (text);
+	g_free (theirs);
+	g_free (tmp_uri);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -295,9 +479,19 @@ main (int argc, char **argv)
 	GFile *file, *parent;
 	char *dir, *path, *uri, *line, *metadata, *aside, *blocker, *text;
 
+	/* The second window of "windows", on the first one's config root. */
+	if (argc == 5 && strcmp (argv[1], "child-add") == 0) {
+		if (!gtk_init_check (&argc, &argv)) {
+			return EXIT_FAILURE;
+		}
+		nemo_global_preferences_init ();
+		return child_add (argv[2], argv[3], argv[4]);
+	}
+
 	if (argc < 2 || (strcmp (argv[1], "aside") != 0 && strcmp (argv[1], "aside-fails") != 0 &&
-			 strcmp (argv[1], "unreadable") != 0 && strcmp (argv[1], "snapshot") != 0)) {
-		g_printerr ("Syntax: %s aside|aside-fails|unreadable|snapshot\n", argv[0]);
+			 strcmp (argv[1], "unreadable") != 0 && strcmp (argv[1], "snapshot") != 0 &&
+			 strcmp (argv[1], "windows") != 0 && strcmp (argv[1], "inflight") != 0)) {
+		g_printerr ("Syntax: %s aside|aside-fails|unreadable|snapshot|windows|inflight\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	aside_fails = strcmp (argv[1], "aside-fails") == 0;
@@ -325,11 +519,18 @@ main (int argc, char **argv)
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_file_set_contents (path, line, -1, NULL));
 
-	if (unreadable || snapshot) {
+	if (unreadable || snapshot || strcmp (argv[1], "windows") == 0 || strcmp (argv[1], "inflight") == 0) {
 		if (unreadable) {
 			check_unreadable (path, line);
-		} else {
+		} else if (snapshot) {
 			check_snapshot (path, line);
+		} else if (strcmp (argv[1], "windows") == 0) {
+			char *self = g_canonicalize_filename (argv[0], NULL);
+
+			check_windows (self, path);
+			g_free (self);
+		} else {
+			check_inflight (path, line);
 		}
 		g_remove (path);
 		g_free (line);

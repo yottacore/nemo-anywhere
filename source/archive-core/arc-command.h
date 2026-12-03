@@ -100,6 +100,12 @@ char  **arc_build_extract_command (const ArcSettings *settings,
 				   const char        *destination_path,
 				   const char        *password);
 
+/* Whether a password can be handed to 7-Zip or rar on their command line
+   and arrive as typed. On Windows neither has any way to take a " in one,
+   so it's FALSE there, with why set. */
+gboolean arc_password_fits_command (const char  *password,
+				    GError     **why);
+
 /* Switches a command line from the settings gets at run time, whatever was
    typed there: -spd when it runs 7-Zip and lacks it, and -r0 last when it
    runs rar to compress. The saved line is never changed. Takes argv and

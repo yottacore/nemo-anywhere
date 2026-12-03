@@ -56,4 +56,9 @@ void                   nemo_mime_activate_file                        (GtkWindow
 									   const char              *launch_directory,
 									   NemoWindowOpenFlags  flags);
 
+/* Runs a launcher with the files given, asking first when it isn't trusted. */
+void                   nemo_mime_launch_desktop_file                  (GtkWindow               *parent_window,
+									   NemoFile            *file,
+									   const GList             *parameter_uris);
+
 #endif /* NEMO_MIME_ACTIONS_H */
