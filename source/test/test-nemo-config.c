@@ -719,6 +719,47 @@ test_bad_utf8_refused (NemoConfigGroup *prefs)
 	nemo_config_flush ();
 }
 
+/* A hand edit saved as Latin-1 isn't UTF-8, which SHCL's parser assumes: the byte for e-acute swallowed the escape after it, so the value changed, its line stopped reading on the next load, and the other keys read from the file anyway. The file is refused as SHCL's own reader refuses it, and isn't saved over until it reads. */
+static void
+test_not_utf8_file_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
+{
+	char       *path = nemo_config_get_path ();
+	const char  latin1[] = "preferences:\n\tshow-hidden-files: false\n\tbulk-rename-tool: \"caf\xe9\xe2\x97\x89" "DOUBLE_QUOTE\xe2\x97\x89x\"\n";
+	char       *text = NULL;
+	gsize       len = 0;
+
+	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
+	nemo_config_flush ();
+
+	/* The flush reads the file first, since it isn't the last one written, so no wait on the monitor. */
+	check (g_file_set_contents (path, latin1, sizeof (latin1) - 1, NULL));
+	nemo_config_set_int (window_state, "sidebar-width", 446);
+	nemo_config_flush ();
+
+	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
+	check (g_file_get_contents (path, &text, &len, NULL));
+	check (text != NULL && len == sizeof (latin1) - 1 && memcmp (text, latin1, len) == 0);
+	g_free (text);
+
+	/* Fixed by hand, it reads, and saves go on. */
+	rewrite_and_wait (prefs, "show-hidden-files",
+	                  "preferences:\n\tshow-hidden-files: false\n\tbulk-rename-tool: \"caf\xc3\xa9\xe2\x97\x89" "DOUBLE_QUOTE\xe2\x97\x89x\"\n");
+	text = nemo_config_get_string (prefs, "bulk-rename-tool");
+	check (g_strcmp0 (text, "caf\xc3\xa9\"x") == 0);
+	g_free (text);
+	nemo_config_set_int (window_state, "sidebar-width", 447);
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "sidebar-width: 447") != NULL);
+	g_free (text);
+
+	nemo_config_reset (prefs, "bulk-rename-tool");
+	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_flush ();
+	g_free (path);
+}
+
 /* A change is saved a couple of seconds after it is made. An external edit
  * arriving inside that window used to reload the file over it, so the change
  * was lost. It's kept across the reload and saved with the rest. */
@@ -1211,6 +1252,7 @@ main (int argc, char *argv[])
 	test_oversized_file_refused (prefs);
 	test_duplicate_key_falls_back (prefs, list_view);
 	test_bad_utf8_refused (prefs);
+	test_not_utf8_file_kept (prefs, window_state);
 	test_pending_change_survives_reload (prefs, window_state);
 	test_hand_edit_survives_save (prefs, window_state);
 	test_hand_delete_and_newer_before_save (prefs, window_state);

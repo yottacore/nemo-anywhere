@@ -491,7 +491,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 28. A settings file with a byte that isn't UTF-8 can lose or change a value on the next save.
 	- ID: 2026112815520028
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -504,7 +505,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the program reads the file itself and hands it to the parser with no UTF-8 check. The parser's decoder assumes valid input, so a bad lead byte swallows the next bytes.
 	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
 	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
-	- Test case: none yet.
+	- Actual fix: a settings file that isn't UTF-8 isn't read, and a warning names the first line that isn't. At startup it's handled as an unreadable file: defaults in memory, and no save over it. While running, the settings already read stay, and saves wait. Either way the first load that reads it lets saves go on.
+	- Decisions:
+		- Refused whole, as SHCL's own file reader refuses it. The check is SHCL's own, so the two can't disagree. Guessing Latin-1, or a replacement character, would write a value the file never held.
+		- While running, saves wait too, rather than going on as they do for a file that's only locked. A save would write the last good settings over the whole hand edit.
+	- Test case: dav3s `test-nemo-config` (`test_not_utf8_file_kept`), for a hand edit while running. dg3mv `test-nemo-config-unreadable latin1`, for such a file at startup. Both failed before the fix and pass after.
+	- Swept: every load of `settings.shcl` goes through the one read in `load_locked`. A save's check for a hand edit and the file monitor compare bytes only, and hand any change to that load. The other parses are of SHCL's own output. The shortcuts file uses SHCL only to write, and reads its own line format.
+	- Verified: 20261202, dav3s and dg3mv pass, and fail with the check taken out. The unreadable, oversized, old formats and defaults list tests pass, as do the format and lint gates. gcc's and clang's analyzers find nothing in the 3 changed .c files, gcc skipping nemo-config.c per its slow list.
+	- Branch: rc1d-2026112815520028
+	- Commit: 03407036
+	- Acceptance signoff: Self-closed: the fix does what the item's expected behavior names, and dav3s and dg3mv pin it.
+	- Closed: 20261202-155831
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030

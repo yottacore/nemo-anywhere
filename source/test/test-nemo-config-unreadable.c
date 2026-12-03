@@ -1,8 +1,4 @@
-/* A settings file that's there at startup but can't be read is never saved
- * over, until a load reads it. "mode" makes it unreadable by its mode,
- * "oversized" makes it bigger than the store reads. Each runs in a process
- * of its own, since only the first load is the one that matters. The
- * warnings each logs are expected. Runs against a throwaway config root. */
+/* A settings file that's there at startup but can't be read is never saved over, until a load reads it. "mode" makes it unreadable by its mode, "oversized" makes it bigger than the store reads, and "latin1" puts a byte in it that isn't UTF-8, as an editor saving Latin-1 does. Each runs in a process of its own, since only the first load is the one that matters. The warnings each logs are expected. Runs against a throwaway config root. */
 
 #include <config.h>
 
@@ -29,6 +25,7 @@
 #define OVER_CAP (9 * 1024 * 1024)   /* the store reads up to 8 MiB */
 
 static const char file_text[] = "preferences.show-hidden-files: true\n";
+static const char latin1_text[] = "preferences.show-hidden-files: true\npreferences.bulk-rename-tool: caf\xe9\n";
 
 /* Root reads a file whatever its mode says, unless it gives up the
  * capabilities that let it. */
@@ -86,14 +83,15 @@ main (int argc, char **argv)
 {
 	char            *tmp, *dir, *path, *blob = NULL;
 	gsize            blob_len = 0;
-	gboolean         oversized;
+	gboolean         oversized, latin1;
 	NemoConfigGroup *prefs, *windows;
 
-	if (argc < 2 || (strcmp (argv[1], "mode") != 0 && strcmp (argv[1], "oversized") != 0)) {
-		g_printerr ("Syntax: %s mode|oversized\n", argv[0]);
+	if (argc < 2 || (strcmp (argv[1], "mode") != 0 && strcmp (argv[1], "oversized") != 0 && strcmp (argv[1], "latin1") != 0)) {
+		g_printerr ("Syntax: %s mode|oversized|latin1\n", argv[0]);
 		return EXIT_FAILURE;
 	}
 	oversized = strcmp (argv[1], "oversized") == 0;
+	latin1 = strcmp (argv[1], "latin1") == 0;
 
 	tmp = test_scratch_config_home ("nemo-config-unreadable-XXXXXX");
 
@@ -106,6 +104,10 @@ main (int argc, char **argv)
 		blob_len = OVER_CAP;
 		blob = g_malloc (blob_len);
 		memset (blob, '#', blob_len);
+		check (g_file_set_contents (path, blob, (gssize) blob_len, NULL));
+	} else if (latin1) {
+		blob_len = sizeof (latin1_text) - 1;
+		blob = g_memdup2 (latin1_text, blob_len);
 		check (g_file_set_contents (path, blob, (gssize) blob_len, NULL));
 	} else {
 		char *text = NULL;
@@ -139,9 +141,9 @@ main (int argc, char **argv)
 	nemo_config_flush ();
 	check (nemo_config_get_boolean (prefs, "sort-directories-first") == FALSE);
 
-	if (oversized) {
+	if (oversized || latin1) {
 		check (same_file (path, blob, blob_len));
-		/* Back under the cap, by an edit the monitor hasn't reported. */
+		/* Back under the cap, or back to UTF-8, by an edit the monitor hasn't reported. */
 		check (g_file_set_contents (path, file_text, -1, NULL));
 	} else {
 		check (g_chmod (path, 0600) == 0);

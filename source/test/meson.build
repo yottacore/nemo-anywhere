@@ -176,6 +176,8 @@ test('dftyk Unreadable settings file not saved over test', configUnreadableTest,
   args: [ 'mode' ])
 test('dftym Oversized settings file not saved over test', configUnreadableTest,
   args: [ 'oversized' ])
+test('dg3mv Settings file not UTF-8 not saved over test', configUnreadableTest,
+  args: [ 'latin1' ])
 
 # One writer per SHCL release from before format 3, each built against that
 # release's header alone, so the old files come from the old code. 1.0.0 is
