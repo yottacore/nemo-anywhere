@@ -277,6 +277,19 @@ arc_backend_present (ArcBackend backend)
 static char    *extract_program[4];
 static gboolean extract_probed[4];
 
+void
+arc_set_extract_program (ArcBackend  backend,
+			 const char *program)
+{
+	g_return_if_fail (backend == ARC_BACKEND_7Z || backend == ARC_BACKEND_RAR);
+
+	g_mutex_lock (&probe_lock);
+	g_free (extract_program[backend]);
+	extract_program[backend] = g_strdup (program);
+	extract_probed[backend] = program != NULL;
+	g_mutex_unlock (&probe_lock);
+}
+
 /* Returns: (transfer none) */
 const char *
 arc_extract_program (ArcBackend backend)

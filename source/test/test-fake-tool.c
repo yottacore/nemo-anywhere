@@ -25,8 +25,8 @@
 /* Reads stdin to the end, unless it is a console, then writes <name>.report in
  * NEMO_FAKE_TOOL_DIR, or beside itself when that isn't set, named after the
  * program it was started as: whether it was given a console window, how many
- * bytes came in on its stdin, its folder, the program that started it, and its
- * arguments.
+ * bytes came in on its stdin, its folder, the program that started it, its
+ * command line as it came, and its arguments.
  *
  * Then, as rar or unrar ("a" or "x" first): creates the archive it was asked for, says
  * " 40%" on stdout, and with NEMO_FAKE_TOOL_FAIL says why on both outputs and
@@ -146,8 +146,8 @@ main (int argc, char *argv[])
 		snprintf (report_path, sizeof report_path, "%s\\%s.report", dir, name);
 		// codeql[cpp/world-writable-file-creation] a test's own scratch file
 		if ((report = fopen (report_path, "wb")) != NULL) {
-			fprintf (report, "window=%d\nbytes=%lu\ncwd=%s\nparent=%s\n", GetConsoleWindow () != NULL,
-				 (unsigned long) total, cwd, parent);
+			fprintf (report, "window=%d\nbytes=%lu\ncwd=%s\nparent=%s\nline=%s\n", GetConsoleWindow () != NULL,
+				 (unsigned long) total, cwd, parent, GetCommandLineA ());
 			for (i = 1; i < argc; i++) {
 				fprintf (report, "arg=%s\n", argv[i]);
 			}

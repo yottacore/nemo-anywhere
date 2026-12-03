@@ -270,6 +270,26 @@ move_before_stop (char **argv, GPtrArray *moved)
 	}
 }
 
+/* On Windows each program splits its own command line. 7-Zip drops every " and
+   has no escape for one, and rar's "" isn't the C runtime's \", so the
+   archive would be locked with another password (2026112815520031). */
+gboolean
+arc_password_fits_command (const char  *password,
+			   GError     **why)
+{
+#ifdef G_OS_WIN32
+	if (password != NULL && strchr (password, '"') != NULL) {
+		g_set_error_literal (why, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+				     _("7-Zip and RAR can't be handed a password with a \" in it on Windows."));
+		return FALSE;
+	}
+#else
+	(void) password;
+	(void) why;
+#endif
+	return TRUE;
+}
+
 /* Returns: (transfer full): free with g_strfreev, or NULL with why in error */
 char **
 arc_build_tool_command (const ArcSettings  *settings,
@@ -316,6 +336,9 @@ arc_build_tool_command (const ArcSettings  *settings,
 	g_return_val_if_fail (names != NULL, NULL);
 
 	has_password = options->password != NULL && options->password[0] != '\0';
+	if (has_password && !arc_password_fits_command (options->password, why)) {
+		return NULL;
+	}
 	links_v = g_ptr_array_new_with_free_func (g_free);
 	level = CLAMP (options->level, 0, ARC_LEVEL_MAX);
 	threads = (int) settings->threads;
@@ -544,6 +567,9 @@ arc_build_extract_command (const ArcSettings *settings,
 	g_return_val_if_fail (destination_path != NULL, NULL);
 
 	has_password = password != NULL && password[0] != '\0';
+	if (has_password && !arc_password_fits_command (password, NULL)) {
+		return NULL;
+	}
 
 	if (backend == ARC_BACKEND_7Z) {
 		line = ARC_LINE_EXTRACT_7Z;

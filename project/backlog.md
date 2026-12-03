@@ -550,7 +550,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 31. On Windows, a password with a double quote, or with a space and a trailing backslash, locks a 7z or rar archive with a different password.
 	- ID: 2026112815520031
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: ddkaz natively on b29w, before and after the fix, for the line rar is handed. dbjkh's Windows half already ran under wine.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -564,12 +565,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Possible cause: arguments are quoted by the C runtime's rules, and 7-Zip and rar parse their own command lines by other rules.
 	- Origin: 801ed014 20260821, with the quoting from 5bb4c8f1 20261006. Not seen by an earlier round. Plausible.
 	- Sweep: the extract lines pass the password the same way.
-	- Test case: none yet.
+	- Actual cause: as in Possible cause. 7-Zip's own split drops every `"` and has no escape for one, and takes a backslash as it is. rar's splits the same way, with `""` for a `"`. So `"-pa b\\"`, the C runtime's form for a space and a trailing backslash, reached both as `-pa b\\`.
+	- Actual fix: an argument with no `"` in it gets its trailing backslashes after the closing quote, which the C runtime, 7-Zip, and rar all read the same. On Windows a password with a `"` is refused for 7-Zip and rar, when compressing and when extracting, with a message saying why. Nothing is written or deleted then.
+	- Decisions:
+		- A `"` in a password is refused on Windows rather than passed, since 7-Zip can't take one on its command line at all. That's less than "arrives as typed", but nothing is locked with a password nobody typed. Linux passes it as is.
+		- The new quoting applies to every program the app starts, since every C runtime reads it the same as before. Arguments with a `"` keep the old form.
+	- Swept: every place an argument line is built for a program on Windows goes through `append_argument`, compress, extract, the links run, and the other tools. Batch files have their own quoting for cmd and were left alone. Both extract lines and both create lines check the password.
+	- Test case: dbjkh, Command template test: a `"` password is refused for 7z and rar, create and extract, on Windows and passed on Linux; a trailing backslash stays one argument. ddkaz, Tool start win32 test: a password with a space and a trailing backslash reaches rar as typed when its line is split by 7-Zip's rule, rar's rule, and the C runtime's, and a `"` password is refused before rar runs.
+	- Verified: 20261202, dbjkh's Windows half failed with the refusal taken out and passes with it under wine. dbjkh, dfy75, ddn29, dbj6x and ddx67 pass on Linux. ddkaz can't run under wine, where its first compress already stops at the scratch fence.
+	- Branch: rc1d-2026112815520031
+	- Commit: 58679f13
 
 - Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
 	- ID: 2026112815520032
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: dfy75 natively on b29w, before and after the fix. Only that run shows whether GLib's folder type let the old code walk into the junction.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -582,7 +593,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Possible cause: GLib reports a junction as a folder, and only the folder type decides whether to go in.
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Actual fix: what a tool left in staging is read without going through it, by the same check the delete check uses. Only a plain folder is walked. A link or junction is moved as itself, and one that can't be read stays in staging, which is removed without going through links. The check that a remembered folder is still a real one reads it the same way.
+	- Swept: the other folder-type checks in the extract code. Conflict handling's merge into a folder already there is left as it is, since a junction there is merged into by design, per the parent's Decided against list.
+	- Test case: dfy75, Extract safety test, `check_staged_junction`: a tool stand-in leaves a junction to a folder outside, and a file, in staging. The file is placed, the folder outside keeps its file, and the junction is placed as a junction or not at all. Windows only, and it skips where junctions can't be made, as under wine.
+	- Verified: 20261202, dfy75 passes on Linux and under wine, where the junction case skips.
+	- Branch: rc1d-2026112815520031
+	- Commit: fe6cfa09
 
 - Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
 	- ID: 2026112815520033

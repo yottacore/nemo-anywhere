@@ -15,9 +15,14 @@
 #ifndef G_OS_WIN32
 #include <sys/stat.h>
 #include <sys/types.h>
+#else
+#include <windows.h>
 #endif
 
+#include "arc-entry.h"
 #include "arc-extract.h"
+#include "arc-writer.h"
+#include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-archive-host.h>
 #include "test-check.h"
@@ -1112,6 +1117,104 @@ check_wrong_password_asked_again (void)
 	g_free (locked);
 }
 
+#ifdef G_OS_WIN32
+
+/* As 7z, run by the job on the file it was given: that file names a folder,
+   and a junction to it goes in the staging folder, as a tool that restores
+   links leaves one, with a plain file beside it. */
+static int
+stand_in_7z (int    argc,
+	     char **argv)
+{
+	const char *staging = NULL;
+	char *victim = NULL;
+	char *link;
+	char *kept;
+	int i;
+	gboolean ok;
+
+	for (i = 2; i < argc; i++) {
+		if (g_str_has_prefix (argv[i], "-o")) {
+			staging = argv[i] + 2;
+		}
+	}
+	if (staging == NULL || !g_file_get_contents (argv[argc - 1], &victim, NULL, NULL)) {
+		g_free (victim);
+		return 2;
+	}
+	link = g_build_filename (staging, "j", NULL);
+	kept = g_build_filename (staging, "kept.txt", NULL);
+	ok = nemo_link_create (victim, link, NULL, NEMO_LINK_JUNCTION, NULL) &&
+	     g_file_set_contents (kept, "kept", -1, NULL);
+	g_free (kept);
+	g_free (link);
+	g_free (victim);
+	return ok ? 0 : 2;
+}
+
+/* A junction a tool restored in its staging folder is moved as itself, and nothing is moved out of the folder it points at (2026112815520032). */
+static void
+check_staged_junction (void)
+{
+	static const Answer none[] = { { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	char *victim = at ("victim");
+	char *probe = at ("probe-junction");
+	char *archive = at ("junction.7z");
+	char *placed = at ("dest25/j");
+	char *target = NULL;
+	wchar_t self[MAX_PATH];
+	char *self8;
+	ArcEntry entry;
+	gboolean ok;
+
+	make_dir ("victim");
+	put ("victim/precious.txt", "the only copy");
+	if (!nemo_link_create (victim, probe, NULL, NEMO_LINK_JUNCTION, NULL) ||
+	    arc_entry_read (probe, &target) != ARC_ENTRY_JUNCTION) {
+		g_print ("# no junctions here, the staged junction isn't checked\n");
+		g_free (target);
+		g_free (placed);
+		g_free (archive);
+		g_free (probe);
+		g_free (victim);
+		return;
+	}
+	g_clear_pointer (&target, g_free);
+	check (g_rmdir (probe) == 0);
+
+	check (GetModuleFileNameW (NULL, self, MAX_PATH) > 0);
+	self8 = g_utf16_to_utf8 ((const gunichar2 *) self, -1, NULL, NULL, NULL);
+	/* Not an archive to the library, so the command has it. */
+	check (g_file_set_contents (archive, victim, -1, NULL));
+	arc_set_extract_program (ARC_BACKEND_7Z, self8);
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+
+	make_dir ("dest25");
+	ok = run_extract (archive, "dest25", none);
+
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	arc_set_extract_program (ARC_BACKEND_7Z, NULL);
+
+	check (ok);
+	check (holds ("victim/precious.txt", "the only copy"));
+	check (lists ("victim", "precious.txt"));
+	check (holds ("dest25/kept.txt", "kept"));
+	entry = arc_entry_read (placed, &target);
+	check (entry == ARC_ENTRY_JUNCTION || entry == ARC_ENTRY_MISSING);
+	if (entry == ARC_ENTRY_JUNCTION) {
+		check (g_rmdir (placed) == 0);
+	}
+
+	g_free (target);
+	g_free (self8);
+	g_free (placed);
+	g_free (archive);
+	g_free (probe);
+	g_free (victim);
+}
+
+#endif
+
 int
 main (int    argc,
       char **argv)
@@ -1119,8 +1222,14 @@ main (int    argc,
 	GError *error = NULL;
 	char *made;
 
+#ifdef G_OS_WIN32
+	if (argc > 1 && strcmp (argv[1], "x") == 0) {
+		return stand_in_7z (argc, argv);
+	}
+#else
 	(void) argc;
 	(void) argv;
+#endif
 
 	made = test_scratch_dir ("arc-extract-safety-XXXXXX", &error);
 	if (made == NULL) {
@@ -1142,7 +1251,9 @@ main (int    argc,
 	check_failed_replace_keeps_old ();
 	check_damaged_7z ();
 	check_staged_replace ();
-#ifndef G_OS_WIN32
+#ifdef G_OS_WIN32
+	check_staged_junction ();
+#else
 	check_cancel_midway ("dest10", FALSE);
 	check_cancel_midway ("dest11", TRUE);
 	check_hard_link_to_symlink ();

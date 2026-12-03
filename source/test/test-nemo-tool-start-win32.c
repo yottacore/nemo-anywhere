@@ -164,7 +164,7 @@ take_messages (void)
 }
 
 static gboolean
-compress (const char *name)
+compress_locked (const char *name, const char *password)
 {
 	g_autofree char *source = g_build_filename (scratch, "files", NULL);
 	g_autofree char *target = g_build_filename (scratch, name, NULL);
@@ -175,6 +175,7 @@ compress (const char *name)
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_RAR;
+	options.password = g_strdup (password);
 	check (nemo_archive_pick_backend (options.format, &options) == NEMO_ARCHIVE_BACKEND_RAR);
 
 	job_done = job_ok = FALSE;
@@ -184,6 +185,75 @@ compress (const char *name)
 	nemo_archive_options_clear (&options);
 	g_list_free (sources);
 	return job_ok;
+}
+
+static gboolean
+compress (const char *name)
+{
+	return compress_locked (name, NULL);
+}
+
+/* The next word of line as 7-Zip splits its own (CPP/Common/CommandLineParser.cpp,
+   SplitCommandLine): a " turns quoting on or off and is dropped, and a
+   backslash is only a backslash. With doubled, as rar does (unrar strfn.cpp,
+   GetCmdParam), "" is one ". NULL at the end. */
+static char *
+tool_word (const char **line, gboolean doubled)
+{
+	GString *word = g_string_new (NULL);
+	const char *p = *line;
+	gboolean quoted = FALSE;
+
+	while (*p == ' ' || *p == '\t') {
+		p++;
+	}
+	if (*p == '\0') {
+		*line = p;
+		return g_string_free (word, TRUE);
+	}
+	for (; *p != '\0' && (quoted || (*p != ' ' && *p != '\t')); p++) {
+		if (*p == '"' && doubled && p[1] == '"') {
+			g_string_append_c (word, '"');
+			p++;
+		} else if (*p == '"') {
+			quoted = !quoted;
+		} else {
+			g_string_append_c (word, *p);
+		}
+	}
+	*line = p;
+	return g_string_free (word, FALSE);
+}
+
+/* Whether the tool, splitting its own line either way, reads wanted as one word of it. */
+static gboolean
+tool_reads (const char *tool, const char *wanted)
+{
+	g_autofree char *text = report_of (tool);
+	g_autofree char *wanted_line = g_strdup_printf ("arg=%s\n", wanted);
+	const char *at = strstr (text, "\nline=");
+	g_autofree char *line = NULL;
+	gboolean found[2] = { FALSE, FALSE };
+
+	if (at == NULL) {
+		return FALSE;
+	}
+	line = g_strndup (at + 6, strcspn (at + 6, "\r\n"));
+	for (int doubled = 0; doubled < 2; doubled++) {
+		const char *rest = line;
+		char *word;
+
+		while ((word = tool_word (&rest, doubled)) != NULL) {
+			found[doubled] = found[doubled] || strcmp (word, wanted) == 0;
+			g_free (word);
+		}
+		if (!found[doubled]) {
+			g_printerr ("  %s split %s doesn't read \"%s\" from: %s\n", tool, doubled ? "as rar" : "as 7-Zip", wanted, line);
+		}
+	}
+
+	/* And the C runtime's own split, as the stand-in got it. */
+	return found[0] && found[1] && strstr (text, wanted_line) != NULL;
 }
 
 static void
@@ -208,6 +278,23 @@ check_compress (void)
 	said = take_messages ();
 	check (strstr (said, "fake out said no") != NULL);
 	check (strstr (said, "fake err said no") != NULL);
+	g_clear_pointer (&said, g_free);
+
+	/* A password arrives as typed. A space and a backslash at the end used to
+	   reach rar and 7-Zip with the backslash doubled, and a " can't reach
+	   either one, so it's refused before anything runs (2026112815520031). */
+	forget_report ("rar");
+	check (compress_locked ("locked.rar", "a b\\"));
+	check (tool_reads ("rar", "-pa b\\"));
+	g_free (take_messages ());
+
+	forget_report ("rar");
+	check (!compress_locked ("quoted.rar", "pa\"ss"));
+	said = take_messages ();
+	check (strstr (said, "password") != NULL);
+	g_clear_pointer (&said, g_free);
+	said = report_of ("rar");
+	check (said[0] == '\0');
 }
 
 static void
