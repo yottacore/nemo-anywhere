@@ -29,6 +29,9 @@
  *
  * NEMO_TRASHCLOSED_FOLDER names the folder and NEMO_TRASHCLOSED_TRASH the stand-in trash. Writes "ok"/"FAIL" lines and "done" to NEMO_TRASHCLOSED_OUT, at the end of the steps or at exit, whichever comes first. */
 
+/* Older glibc, such as the release image's 2.35, gives RTLD_NEXT only under _GNU_SOURCE. */
+#define _GNU_SOURCE
+
 #include <dlfcn.h>
 #include <malloc.h>
 #include <stdio.h>

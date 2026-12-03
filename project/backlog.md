@@ -33,6 +33,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- The Linux release build hides its compile errors, since release.bash keeps only the last line of ninja's output.
+	- ID: 2026120218160588
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261202-181605
+	- Opened by: work on 2026120111000655
+	- Related IDs: 2026120111000655
+	- Target version: rc.1
+	- Steps to reproduce: break a file the release build compiles, and run cicd/linux/release.bash.
+	- Expected behavior: the failing compile command and its error show in the step's log.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -5978,6 +5990,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1c-2026120111000655
 	- Commit: c39c245c, 595e601b
 	- Note: 20261201, dg28b failed in the sanitizer lane: the program exited at start with a segfault and no sanitizer report as soon as the probe was preloaded. The cause was the probe's own `free()` wrap, preloaded ahead of the sanitizer's. A sanitizer build of the probe leaves the wrap out now, and the plain build keeps it.
+	- Note: 20261202, the Linux release build failed on the probe, since glibc 2.35 gives `RTLD_NEXT` only under `_GNU_SOURCE`, and the probe didn't define it. The probe defines it now, as the other preloaded probes do (071a0fd3). The release build passes, and dg28b passes in the release image and the usual one.
 	- Acceptance signoff: Self-closed: dg28b passes in the sanitizer lane, where it failed.
 	- Closed: 20261201-190507
 
