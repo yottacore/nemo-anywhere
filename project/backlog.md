@@ -926,6 +926,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
 	- Test case: none yet.
 
+- Auto-update feature.
+	- ID: 2026120313243918
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-132439
+	- Opened by: t00mietum
+	- Requirements:
+		- After the next cut.
+		- Borrow code from other projects if possible.
+		- Settings:
+			- Check for updates on launch? Off by default. Works for all OS versions.
+				- Next major versions. Off by default.
+				- Pre-release versions. Off by default.
+				- Auto-install and restart? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
+	- Test case: none yet.
+
 - The Linux release build hides its compile errors, since release.bash keeps only the last line of ninja's output.
 	- ID: 2026120218160588
 	- Type: Bug
