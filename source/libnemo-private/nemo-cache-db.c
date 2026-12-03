@@ -349,7 +349,7 @@ nemo_cache_db_path (void)
 	if (dir == NULL)
 		return NULL;
 
-	return g_build_filename (dir, "files.db", NULL);
+	return g_build_filename (dir, NEMO_CACHE_DB_FILE_NAME, NULL);
 }
 
 /* Answers sqlite's code. A read that failed says nothing about the version,

@@ -400,42 +400,171 @@ nemo_get_user_cache_directory (void)
 	return dir;
 }
 
-/* Windows and macOS used to keep the config dir wherever GLib's XDG answer
- * put it. Move a dir left there by an older build rather than silently
- * starting from defaults; a partial or failed move leaves the old one alone. */
-static void
-migrate_legacy_user_directory (const char *user_directory)
+static const char *const user_data_subdirs[] = {
+	NEMO_USER_DATA_ACTIONS,
+	NEMO_USER_DATA_SCRIPTS,
+	NEMO_USER_DATA_SEARCH_HELPERS,
+};
+
+static gboolean
+is_user_data_subdir (const char *name)
 {
-	g_autofree char *legacy = NULL;
+	for (gsize i = 0; i < G_N_ELEMENTS (user_data_subdirs); i++) {
+		if (g_strcmp0 (name, user_data_subdirs[i]) == 0)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_get_user_data_subdir (const char *name)
+{
+	/* The settings move below leaves only these behind in a folder it shares with the data dir, so a new one has to be in the table or it moves off. */
+	g_return_val_if_fail (is_user_data_subdir (name), NULL);
+
+	return g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, name, NULL);
+}
+
+/* What stays in an old config folder that is also the data or cache folder. */
+static gboolean
+stays_in_shared_folder (const char *name)
+{
+	return is_user_data_subdir (name) || g_str_has_prefix (name, NEMO_CACHE_DB_FILE_NAME);
+}
+
+static gboolean
+same_dir (const char *a, const char *b)
+{
+	g_autoptr (GFile) fa = g_file_new_for_path (a);
+	g_autoptr (GFile) fb = g_file_new_for_path (b);
+
+	return g_file_equal (fa, fb);
+}
+
+/* Moves every entry of from into to, or only the ones that don't stay when shared is set. settings.shcl goes last, since it's what marks an old config. */
+static gboolean
+move_entries (const char *from, const char *to, gboolean shared)
+{
+	g_autoptr (GFile) dir = g_file_new_for_path (from);
+	g_autoptr (GFileEnumerator) children = NULL;
+	g_autoptr (GError) error = NULL;
+	gboolean ok = TRUE;
+	gboolean has_settings = FALSE;
+	GFileInfo *info;
+
+	children = nemo_enumerate_children (dir, G_FILE_ATTRIBUTE_STANDARD_NAME, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, &error);
+	if (children == NULL) {
+		g_warning ("couldn't read %s: %s", from, error->message);
+		return FALSE;
+	}
+
+	while (ok && (info = g_file_enumerator_next_file (children, NULL, &error)) != NULL) {
+		const char *name = g_file_info_get_name (info);
+
+		if (g_strcmp0 (name, "settings.shcl") == 0) {
+			has_settings = TRUE;
+		} else if (!shared || !stays_in_shared_folder (name)) {
+			g_autofree char *src = g_build_filename (from, name, NULL);
+			g_autofree char *dst = g_build_filename (to, name, NULL);
+
+			if (g_rename (src, dst) != 0) {
+				g_warning ("couldn't move %s to %s: %s", src, dst, g_strerror (errno));
+				ok = FALSE;
+			}
+		}
+		g_object_unref (info);
+	}
+
+	/* A listing cut short would move the settings without some of their kin. */
+	if (error != NULL) {
+		g_warning ("couldn't read %s: %s", from, error->message);
+		ok = FALSE;
+	}
+
+	if (ok && has_settings) {
+		g_autofree char *src = g_build_filename (from, "settings.shcl", NULL);
+		g_autofree char *dst = g_build_filename (to, "settings.shcl", NULL);
+
+		if (g_rename (src, dst) != 0) {
+			g_warning ("couldn't move %s to %s: %s", src, dst, g_strerror (errno));
+			ok = FALSE;
+		}
+	}
+
+	return ok;
+}
+
+/* Windows and macOS used to keep the config dir wherever GLib's XDG answer put it. Move a dir left there by an older build rather than silently starting from defaults; a failed move leaves the old one as it was. */
+static void
+move_old_config_dir (const char *legacy, const char *user_directory)
+{
 	g_autofree char *settings = NULL;
 	g_autofree char *parent = NULL;
+	g_autofree char *data = NULL;
+	g_autofree char *cache = NULL;
+	g_autofree char *staging = NULL;
 
-	if (g_strcmp0 (nemo_get_user_config_root (), g_get_user_config_dir ()) == 0)
-		return;
+	/* A side folder left by a start cut short goes back first. It may hold the settings file, which is what starts the move. */
+	staging = g_strconcat (user_directory, ".moving", NULL);
+	if (g_file_test (staging, G_FILE_TEST_IS_DIR)) {
+		move_entries (staging, legacy, FALSE);
+		g_rmdir (staging);
+	}
 
-	legacy = g_build_filename (g_get_user_config_dir (),
-				   NEMO_USER_DIRECTORY_NAME,
-				   NULL);
-
-	/* On Windows the XDG config dir is also the user data dir, where actions and
-	 * scripts live for good. Only a settings file marks an old config. */
+	/* Only a settings file marks an old config: a folder there may be nothing but data. */
 	settings = g_build_filename (legacy, "settings.shcl", NULL);
-
 	if (!g_file_test (settings, G_FILE_TEST_IS_REGULAR))
 		return;
 
-	/* rename(2) wants somewhere to rename into. The real config roots always
-	 * exist, but a fresh profile or a redirected one might not. */
+	/* rename(2) wants somewhere to rename into. The real config roots always exist, but a fresh profile or a redirected one might not. */
 	parent = g_path_get_dirname (user_directory);
 	g_mkdir_with_parents (parent, DEFAULT_NEMO_DIRECTORY_MODE);
 
-	if (g_rename (legacy, user_directory) != 0) {
-		g_warning ("couldn't move settings from %s to %s: %s",
-			   legacy, user_directory, g_strerror (errno));
+	/* On Windows the XDG config dir is also the user data dir and the cache root, so the old folder holds actions, scripts, search helpers and the file cache, which are read from there for good. Those stay, and only the rest moves. */
+	data = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, NULL);
+	cache = g_build_filename (nemo_get_user_cache_root (), NEMO_APP_SLUG, NULL);
+	if (!same_dir (legacy, data) && !same_dir (legacy, cache)) {
+		if (g_rename (legacy, user_directory) != 0) {
+			g_warning ("couldn't move settings from %s to %s: %s", legacy, user_directory, g_strerror (errno));
+			return;
+		}
+		g_message ("moved settings from %s to %s", legacy, user_directory);
+		return;
+	}
+
+	/* Fill a side folder and rename it into place last, since the new folder existing is what stops this running again. */
+	if (g_mkdir (staging, DEFAULT_NEMO_DIRECTORY_MODE) != 0) {
+		g_warning ("couldn't make %s: %s", staging, g_strerror (errno));
+		return;
+	}
+
+	if (!move_entries (legacy, staging, TRUE) || g_rename (staging, user_directory) != 0) {
+		g_warning ("couldn't move settings from %s to %s", legacy, user_directory);
+		move_entries (staging, legacy, FALSE);
+		g_rmdir (staging);
 		return;
 	}
 
 	g_message ("moved settings from %s to %s", legacy, user_directory);
+}
+
+void
+nemo_move_old_config_dir_for_test (const char *legacy, const char *user_directory)
+{
+	move_old_config_dir (legacy, user_directory);
+}
+
+static void
+migrate_legacy_user_directory (const char *user_directory)
+{
+	g_autofree char *legacy = NULL;
+
+	if (g_strcmp0 (nemo_get_user_config_root (), g_get_user_config_dir ()) == 0)
+		return;
+
+	legacy = g_build_filename (g_get_user_config_dir (), NEMO_USER_DIRECTORY_NAME, NULL);
+	move_old_config_dir (legacy, user_directory);
 }
 
 /**
@@ -509,7 +638,7 @@ nemo_get_legacy_accel_map_file (void)
 char *
 nemo_get_scripts_directory_path (void)
 {
-	return g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "scripts", NULL);
+	return nemo_get_user_data_subdir (NEMO_USER_DATA_SCRIPTS);
 }
 
 typedef struct {

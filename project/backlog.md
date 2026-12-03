@@ -652,7 +652,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 35. On Windows, the first start after beta2 moves the user's actions, scripts, and search helpers where the program no longer looks.
 	- ID: 2026112815520035
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -662,10 +662,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: a beta2 profile with `settings.shcl`, `actions\`, `scripts\` and `search-helpers\` under `%LOCALAPPDATA%\nemo-anywhere`. Start rc.1.
 	- Incorrect behavior: the whole folder moves to `%APPDATA%\nemo-anywhere`. Actions, scripts, and helpers are still read from `%LOCALAPPDATA%`, so they drop out of the menus with no message.
 	- Expected behavior: changelog, "An existing settings folder is moved to the new place on first run, so nothing is lost."
-	- Reproduced: no. Read only.
+	- Reproduced: 20261203, under wine and on Linux, with the whole-folder move put back: dbfh8 found actions, scripts, search helpers and the file cache moved off.
 	- Possible cause: the settings file triggers the move, and then the whole shared folder is moved.
-	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Plausible.
-	- Test case: none yet.
+	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Confirmed.
+	- Actual cause: as in Possible cause. The old folder is also the cache folder there, so the file cache would move too.
+	- Actual fix: when the old folder is also the data or cache folder, everything but actions, scripts, search helpers and the file cache moves, through a side folder that is renamed into place last. A move that fails puts everything back, and one cut short is finished on the next start. The 3 data folders are read through one table the move also reads, so a new one can't be missed by one and not the other.
+	- Decisions: move what isn't data or cache, rather than a list of settings files, since the settings side has more names and gains them faster. A folder that isn't shared, as on macOS, still moves whole. The old dbfh8 check that the old folder is gone now holds only where the folder isn't shared; on Windows it checks the split instead, since the folder staying was the point of the item.
+	- Sweep: every reader of `<user data dir>/nemo-anywhere`, and the cache files in the same folder.
+	- Swept: actions (manager and Settings folder button), scripts, and search helpers now go through `nemo_get_user_data_subdir`. Themes and thumbnailers are under the data dir itself, not this folder. The cache's `files.db` and its `-wal`, `-shm` and `.damaged` files share one name prefix. A grep for `g_get_user_data_dir ()` with `NEMO_APP_SLUG` finds no other reader.
+	- Needs external testing: dbfh8 natively on b29w.
+	- Test case: dbfh8 `test-nemo-config-root`: a shared folder splits, a move that can't start leaves it whole, a side folder left by a start cut short is finished, and on Windows the real first start splits a beta2 layout.
+	- Verified: dbfh8 fails with the whole-folder move put back and passes after, on Linux and under wine. dg1z8, dbxj2, dbwjj, dbes6, dfh5x, dg1z9 and dd5ey pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
+	- Branch: rc1d-2026112815520035
+	- Commit: dbd47422
 
 - Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
 	- ID: 2026112815520036

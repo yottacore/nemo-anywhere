@@ -137,7 +137,7 @@ get_cat_helper_directories (void)
         helper_dirs = g_list_prepend (helper_dirs, path);
     }
 
-    path = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "search-helpers", NULL);
+    path = nemo_get_user_data_subdir (NEMO_USER_DATA_SEARCH_HELPERS);
 
     if (!g_file_test (path, G_FILE_TEST_EXISTS)) {
         g_mkdir_with_parents (path, DEFAULT_NEMO_DIRECTORY_MODE);

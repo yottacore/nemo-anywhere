@@ -48,6 +48,19 @@ const char *nemo_get_user_cache_root             (void);
  * and NULL if the dir couldn't be made. */
 char *   nemo_get_user_cache_directory           (void);
 
+/* The file cache's database in that dir. Its journal files start with the same name. */
+#define NEMO_CACHE_DB_FILE_NAME "files.db"
+
+/* Folders under <user data dir>/nemo-anywhere. On Windows that is also where older builds kept settings, and the settings move leaves only these behind, so every one goes through nemo_get_user_data_subdir. Freed by the caller. */
+#define NEMO_USER_DATA_ACTIONS        "actions"
+#define NEMO_USER_DATA_SCRIPTS        "scripts"
+#define NEMO_USER_DATA_SEARCH_HELPERS "search-helpers"
+char *   nemo_get_user_data_subdir               (const char *name);
+
+/* The one-time move of an old config folder into the new one. */
+void     nemo_move_old_config_dir_for_test       (const char *legacy,
+                                                  const char *user_directory);
+
 /* These functions all return something something that needs to be
  * freed with g_free, isn't NULL, and is guaranteed to exist.
  */
