@@ -20,16 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Starting with no session bus has to bring a window up with nothing logged at
- * critical level. It used to log a dozen pairs of "invalid (NULL) pointer
- * instance" criticals: signals connected to settings groups that weren't open
- * yet, since the store never opened without a bus. With a bus, a start writes
- * the D-Bus activation file into the user's own service folder, naming the
- * program this copy runs from, and leaves one that already does alone.
- *
- * Needs the built program (argv[1]) and a display; without a display it skips.
- * The activation half needs a session bus, and starts one if the environment
- * has none. POSIX: the window is found through X by its pid. */
+/* Starting with no session bus has to bring a window up with nothing logged at critical level, and without making a Desktop folder in a home that has none. It used to log a dozen pairs of "invalid (NULL) pointer instance" criticals: signals connected to settings groups that weren't open yet, since the store never opened without a bus. With a bus, a start writes the D-Bus activation file into the user's own service folder, naming the program this copy runs from, and leaves one that already does alone. Needs the built program (argv[1]) and a display; without a display it skips. The activation half needs a session bus, and starts one if the environment has none. POSIX: the window is found through X by its pid. */
 
 #include <config.h>
 
@@ -219,6 +210,7 @@ check_no_bus (const char *exe)
 	char *root = test_scratch_dir ("nemo-startup-nobus-XXXXXX", NULL);
 	char *err_path = g_build_filename (root, "stderr.txt", NULL);
 	char *services = g_build_filename (root, "data", "dbus-1", NULL);
+	char *desktop = g_build_filename (root, "Desktop", NULL);
 	char *err = NULL;
 	GPid pid;
 
@@ -243,7 +235,11 @@ check_no_bus (const char *exe)
 	/* Nothing would read an activation file with no bus to read it. */
 	check (!g_file_test (services, G_FILE_TEST_EXISTS));
 
+	/* A home with no Desktop gets none from opening a window: the path bar and the sidebar both look it up. */
+	check (!g_file_test (desktop, G_FILE_TEST_EXISTS));
+
 	g_free (err);
+	g_free (desktop);
 	g_free (services);
 	g_free (err_path);
 	g_free (root);

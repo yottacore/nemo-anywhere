@@ -727,7 +727,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
 	- ID: 2026112815520056
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -739,7 +739,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes on Linux, 20261128. Windows was only read.
 	- Actual cause: the path bar calls the Desktop lookup that makes the folder. On Windows that lookup reads only the XDG file.
 	- Origin: inherited from upstream 6.6.4. The Windows half is the fork's. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dg5e0, Desktop folder lookup test: with an XDG file naming a Desktop that isn't there, the 3 lookups and the Desktop test agree on the XDG one off Windows and the shell's on Windows, and make no folder; Copy to's make does. dd5ez, Clean start test, checks that opening a window in a home with no Desktop makes none.
+	- Target OS: All
+	- Needs external testing: dg5e0 natively on b29w, since wine's Desktop is the profile's own.
+	- Actual fix: looking up the Desktop no longer makes it. Copy to and Move to the Desktop make it, since something is being put there. On Windows the Desktop is the shell's, the one the default bookmarks use. The sidebar leaves out its Desktop row when there's no such folder.
+	- Decisions: off Windows the XDG file is still the answer, with `~/Desktop` when it names none. On Windows that file isn't read for the Desktop, since the shell keeps it. A missing Desktop gets no sidebar row, as the default bookmarks skip a missing folder, rather than a row that opens to an error. That test is the stat the old lookup already made. `nemo_get_desktop_directory_uri_no_create` went, since nothing called it and the plain lookup no longer makes the folder.
+	- Swept: every caller of the 3 Desktop lookups: the path bar, the sidebar, the view's Copy to and Move to entries and their icons, and the desktop URI rewrites in the view, links, icon drops and action tokens. Only Copy to and Move to make the folder now. Other lookups that make a folder: Templates is made only from a Templates action, and the searches folder is our own. Templates on Windows still reads the XDG file and falls back to the profile's Templates, left as it is, since the shell's Templates folder is the New menu's. The path bar's other special folders and the file icons already ask GLib.
+	- Verified: dg5e0 and dd5ez fail on the old lookup on Linux, each on the folder being made, and pass after. Under wine dg5e0 fails with only the Windows half taken out, on the XDG path against the shell's Desktop, and passes after. The Linux suite passes, 306 tests.
+	- Branch: dec4-2026112815520056
+	- Note: ddhw4 makes a Desktop in its scratch home now, since it waits for Places to list one, and a home without one gets no row.
+	- Commit: cef7af65
 
 - Code review 20261128 item 57. After a display scale change, icons already seen come back at the old scale.
 	- ID: 2026112815520057

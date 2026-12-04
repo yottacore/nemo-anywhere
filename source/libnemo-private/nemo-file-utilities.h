@@ -69,9 +69,6 @@ void     nemo_move_old_config_dir_for_test       (const char *legacy,
  */
 char *   nemo_get_xdg_dir                        (const char *type);
 char *   nemo_get_user_directory                 (void);
-char *   nemo_get_desktop_directory              (void);
-GFile *  nemo_get_desktop_location               (void);
-char *   nemo_get_desktop_directory_uri          (void);
 char *   nemo_get_home_directory_uri             (void);
 gboolean nemo_is_desktop_directory_file          (GFile *dir,
 						      const char *filename);
@@ -101,9 +98,12 @@ char *   nemo_compute_search_title_for_location (GFile *location);
 void     nemo_note_process_start                 (void);
 gint64   nemo_get_uptime_seconds                 (void);
 char *   nemo_format_uptime                      (gint64 seconds);
-/* This function returns something that needs to be freed with g_free,
- * isn't NULL, but isn't garaunteed to exist */
-char *   nemo_get_desktop_directory_uri_no_create (void);
+/* Never NULL, freed by the caller, and not made here: a lookup that made the folder left a Desktop in every home a window opened in. */
+char *   nemo_get_desktop_directory              (void);
+GFile *  nemo_get_desktop_location               (void);
+char *   nemo_get_desktop_directory_uri          (void);
+/* For when the user sends something there. */
+void     nemo_ensure_desktop_directory           (void);
 
 /* Locate a file in either the uers directory or the datadir. */
 /* Installed data, translations and helper binaries, resolved against the

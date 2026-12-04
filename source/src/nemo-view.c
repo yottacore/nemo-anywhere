@@ -8077,6 +8077,7 @@ action_copy_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callb
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_COPY, dest_location);
 	g_free (dest_location);
@@ -8090,6 +8091,7 @@ action_move_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callb
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_MOVE, dest_location);
 	g_free (dest_location);

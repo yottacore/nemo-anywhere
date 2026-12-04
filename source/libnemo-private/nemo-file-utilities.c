@@ -958,40 +958,41 @@ get_desktop_path (void)
 {
 	if (nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_DESKTOP_IS_HOME_DIR)) {
 		return g_strdup (g_get_home_dir());
-	} else {
-		return nemo_get_xdg_dir ("DESKTOP");
 	}
+#ifdef G_OS_WIN32
+	{
+		/* The shell's own Desktop, which can be moved, into OneDrive or a share. GLib asks the shell, as the default bookmarks do; the XDG file means nothing here. */
+		const char *shell_desktop = g_get_user_special_dir (G_USER_DIRECTORY_DESKTOP);
+
+		if (shell_desktop != NULL && *shell_desktop != '\0') {
+			return g_strdup (shell_desktop);
+		}
+	}
+#endif
+	return nemo_get_xdg_dir ("DESKTOP");
 }
 
 /**
  * nemo_get_desktop_directory:
  *
- * Get the path for the directory containing files on the desktop.
+ * Get the path for the directory containing files on the desktop. It may not exist.
  *
  * Return value: (transfer full): the directory path. Free with g_free.
  **/
 char *
 nemo_get_desktop_directory (void)
 {
-	char *desktop_directory;
+	return get_desktop_path ();
+}
 
-	desktop_directory = get_desktop_path ();
+void
+nemo_ensure_desktop_directory (void)
+{
+	g_autofree char *desktop_directory = get_desktop_path ();
 
-	/* Don't try to create a home directory */
 	if (!nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_DESKTOP_IS_HOME_DIR)) {
-		if (!g_file_test (desktop_directory, G_FILE_TEST_EXISTS)) {
-			g_mkdir (desktop_directory, DEFAULT_DESKTOP_DIRECTORY_MODE);
-			/* FIXME bugzilla.gnome.org 41286:
-			 * How should we handle the case where this mkdir fails?
-			 * Note that nemo_application_startup will refuse to launch if this
-			 * directory doesn't get created, so that case is OK. But the directory
-			 * could be deleted after Nemo was launched, and perhaps
-			 * there is some bad side-effect of not handling that case.
-			 */
-		}
+		g_mkdir (desktop_directory, DEFAULT_DESKTOP_DIRECTORY_MODE);
 	}
-
-	return desktop_directory;
 }
 
 /* Returns: (transfer full): unref with g_object_unref */
@@ -1023,20 +1024,6 @@ nemo_get_desktop_directory_uri (void)
 	char *desktop_uri;
 
 	desktop_path = nemo_get_desktop_directory ();
-	desktop_uri = g_filename_to_uri (desktop_path, NULL, NULL);
-	g_free (desktop_path);
-
-	return desktop_uri;
-}
-
-/* Returns: (transfer full): free with g_free */
-char *
-nemo_get_desktop_directory_uri_no_create (void)
-{
-	char *desktop_path;
-	char *desktop_uri;
-
-	desktop_path = get_desktop_path ();
 	desktop_uri = g_filename_to_uri (desktop_path, NULL, NULL);
 	g_free (desktop_path);
 

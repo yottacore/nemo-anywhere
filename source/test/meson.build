@@ -2553,6 +2553,15 @@ test('dd5cc Uri under another test',
   args: []
 )
 
+test('dg5e0 Desktop folder lookup test',
+  executable('test-nemo-desktop-dir',
+    [ 'test-nemo-desktop-dir.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 test('dfybm Launcher trust by folder test',
   executable('test-nemo-system-dir',
     [ 'test-nemo-system-dir.c' ],

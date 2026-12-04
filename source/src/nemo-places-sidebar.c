@@ -925,9 +925,9 @@ update_places (NemoPlacesSidebar *sidebar)
     g_free (mount_uri);
     g_free (tooltip);
 
-    if (should_show_desktop ()) {
-        /* desktop */
-        desktop_path = nemo_get_desktop_directory ();
+    desktop_path = should_show_desktop () ? nemo_get_desktop_directory () : NULL;
+    /* Not made by looking any more, so a home without one gets no row, as the default bookmarks skip it. The same stat the lookup made before. */
+    if (desktop_path != NULL && g_file_test (desktop_path, G_FILE_TEST_IS_DIR)) {
         mount_uri = g_filename_to_uri (desktop_path, NULL, NULL);
         icon = get_icon_name (mount_uri);
         cat_iter = add_place (sidebar, PLACES_BUILT_IN,
@@ -940,8 +940,8 @@ update_places (NemoPlacesSidebar *sidebar)
         g_free (sidebar->top_bookend_uri);
         sidebar->top_bookend_uri = g_strdup (mount_uri);
         g_free (mount_uri);
-        g_free (desktop_path);
     }
+    g_free (desktop_path);
 
     /* add bookmarks */
     bookmark_count = nemo_bookmark_list_length (sidebar->bookmarks);
