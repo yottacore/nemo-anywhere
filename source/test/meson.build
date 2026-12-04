@@ -579,12 +579,17 @@ test('dfsfq Text around a NULL value test',
   args: []
 )
 
+# The file chooser's path bar leaks a GFile in GTK, which sanitizers.supp can
+# match only on a whole stack, so this one gets whole stacks in that lane.
+openWithBrowseEnv = environment()
+openWithBrowseEnv.append('ASAN_OPTIONS', 'fast_unwind_on_malloc=0', separator: ':')
 test('dg5b4 Open With browse fills a valid command test',
   executable('test-nemo-open-with-browse',
     [ 'test-nemo-open-with-browse.c' ],
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
+  env: openWithBrowseEnv,
   args: []
 )
 

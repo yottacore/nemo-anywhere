@@ -136,7 +136,7 @@ main (void)
 	check (nemo_open_as_root_argv (exe, "/srv", NULL, empty) == NULL);
 	check (nemo_open_as_root_argv (exe, "/srv", "", empty) == NULL);
 
-	test_scratch_remove_tree (root);
+	/* root itself goes at exit; test_scratch_remove_tree takes only what's inside a scratch folder */
 	g_free (root);
 	g_free (bin);
 	g_free (exe);

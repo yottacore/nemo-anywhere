@@ -390,9 +390,8 @@ custom_entry_changed_cb (GtkEditable *entry, gpointer user_data)
 
     if (!empty && validate_entry (GTK_ENTRY (entry), entry_text)) {
         GAppInfo *default_app;
-        gchar *cl = g_strdup_printf ("%s", entry_text);
-
-        GAppInfo *info = g_app_info_create_from_commandline (cl, get_nice_name (cl),
+        g_autofree gchar *nice_name = get_nice_name (entry_text);
+        GAppInfo *info = g_app_info_create_from_commandline (entry_text, nice_name,
                                                              G_APP_INFO_CREATE_NONE, NULL);
         default_app = default_app_for_type (chooser);
         gtk_widget_set_sensitive (chooser->details->set_as_default_button,

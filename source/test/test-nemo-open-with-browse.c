@@ -174,6 +174,8 @@ main (int argc, char **argv)
 		g_printerr ("FAIL: could not make a temp dir\n");
 		return 1;
 	}
+	/* the file chooser saves its own settings on close, and the suite has no dconf to take them */
+	g_setenv ("GSETTINGS_BACKEND", "memory", TRUE);
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
 		return 77;

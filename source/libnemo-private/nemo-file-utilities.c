@@ -1343,7 +1343,8 @@ nemo_open_as_root_argv (const char *exe, const char *folder, const char *display
 	if (exe == NULL || !g_path_is_absolute (exe) || folder == NULL) {
 		return NULL;
 	}
-	argv = g_ptr_array_new ();
+	/* the free func runs only on a TRUE free, so the refusal below frees "pkexec" and the success path hands the strings on */
+	argv = g_ptr_array_new_with_free_func (g_free);
 	g_ptr_array_add (argv, g_strdup ("pkexec"));
 	/* pkexec keeps the display only for an action whose policy allows a GUI. Packages leave the policy out, since polkit reads it only from the system's own folder, so name the display through env, or the root copy starts with none (2026112815520061). */
 	if (!root_policy_covers (exe, policy_dir)) {
