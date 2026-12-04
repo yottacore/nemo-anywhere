@@ -62,6 +62,27 @@ typedef struct {
 /* Through PrintNameLength - what precedes the 2 names in a mount point. */
 #define MOUNT_POINT_HEADER_BYTES 16
 
+/* Length of the "\\?\Volume{...}" a target starts with, in any of its spellings, or 0. A folder a volume is mounted at points at one, and it has no drive letter to place it by. */
+static gsize
+volume_name_length (const char *target)
+{
+	const char *close;
+
+	if (target == NULL || strlen (target) < 4 ||
+	    (strncmp (target, "\\??\\", 4) != 0 && strncmp (target, "\\\\?\\", 4) != 0 &&
+	     strncmp (target, "\\\\.\\", 4) != 0) ||
+	    g_ascii_strncasecmp (target + 4, "Volume{", 7) != 0) {
+		return 0;
+	}
+
+	close = strchr (target + 11, '}');
+	if (close == NULL || memchr (target + 11, '\\', (gsize) (close - (target + 11))) != NULL) {
+		return 0;
+	}
+
+	return (gsize) (close - target) + 1;
+}
+
 static gunichar2 *
 to_utf16 (const char *s)
 {
@@ -226,7 +247,10 @@ nemo_win32_link_read_target (const char  *link_path,
 		return FALSE;
 	}
 
-	if (print_length == 0 && g_str_has_prefix (*target, "\\??\\")) {
+	/* A volume keeps its prefix, in the spelling the rest of Windows takes, since without it the name reads as one in the link's own folder. */
+	if (print_length == 0 && volume_name_length (*target) > 0) {
+		(*target)[1] = '\\';
+	} else if (print_length == 0 && g_str_has_prefix (*target, "\\??\\")) {
 		char *stripped = g_strdup (*target + 4);
 		g_free (*target);
 		*target = stripped;
@@ -243,6 +267,24 @@ junction_target (const char *target_path)
 {
 	char *native;
 	gsize len;
+
+	/* A volume, or a folder on one, as a copy of the folder it's mounted at has. The volume's own name needs the separator after it. */
+	if (volume_name_length (target_path) > 0) {
+		native = to_native_separators (target_path);
+		native[1] = '\\';
+		native[2] = '?';
+		len = strlen (native);
+		if (len == volume_name_length (native)) {
+			char *rooted = g_strconcat (native, "\\", NULL);
+
+			g_free (native);
+			native = rooted;
+		}
+		while (len > volume_name_length (native) + 1 && native[len - 1] == '\\') {
+			native[--len] = '\0';
+		}
+		return native;
+	}
 
 	if (target_path == NULL || !g_ascii_isalpha (target_path[0]) || target_path[1] != ':') {
 		return NULL;
@@ -282,7 +324,8 @@ try_junction (const char *target_path,
 		return FALSE;
 	}
 
-	prefixed = g_strconcat ("\\??\\", native, NULL);
+	prefixed = volume_name_length (native) > 0 ? g_strconcat ("\\??\\", native + 4, NULL)
+						   : g_strconcat ("\\??\\", native, NULL);
 	substitute = to_utf16 (prefixed);
 	print_name = to_utf16 (native);
 	w_link = to_utf16 (link_path);
@@ -672,6 +715,17 @@ nemo_win32_link_leads_nowhere_here (const char *link_path)
 		}
 
 		rest = target;
+		if (volume_name_length (rest) > 0) {
+			/* A folder a volume is mounted at. Its root isn't in any listing, so it's taken as there, and the names after it are read as usual. */
+			gsize name_length = volume_name_length (rest);
+
+			g_free (walked);
+			walked = g_strdup_printf ("\\\\?\\%.*s\\", (int) (name_length - 4), rest + 4);
+			push_parts (&parts, rest + name_length, "\\/");
+			g_free (target);
+			g_free (candidate);
+			continue;
+		}
 		if (g_str_has_prefix (rest, "\\??\\") || g_str_has_prefix (rest, "\\\\?\\")) {
 			rest += 4;
 		}

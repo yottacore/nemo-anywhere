@@ -95,6 +95,34 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs hand testing: the wording of the error dialog and of the read-only line.
 	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
 
+- Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
+	- ID: 2026112815520037
+	- Type: Bug
+	- Status: Waiting on UAT
+		- Only the click on the shell's own warning is left, below.
+	- Needs hand testing: on Windows, trash a file on a drive with no Recycle Bin and answer No to the shell's warning. Nothing more is asked, and the file stays.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
+	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
+	- Expected behavior: a declined delete counts as a skip. The recycle code says the shell's warning is asked back, which means one question.
+	- Reproduced: 20261203, on Linux with the trash call giving the same canceled answer. The job offered the delete. After Delete all on an earlier file it deleted the declined one without asking.
+	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
+	- Actual cause: the trash job read any failure as the trash refusing the file, a canceled one too. So it offered Delete, or took the file under an earlier Delete all.
+	- Actual fix: the trash job counts a canceled trash as a skip, ahead of Skip all and Delete all. When every file is skipped, the job reads as called off, as a Skip does.
+	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
+	- Swept: the job's trash call is the only one, and the only place that offers a delete for a failed trash. The delete job's own loop and the copy and move jobs already go on quietly after a canceled call. A canceled trash on Linux, from the job's cancel, takes the same branch now.
+	- Decisions:
+		- The test stands in for the trash call rather than the Windows shell, so it runs off Windows. The shell's No coming back canceled is fa574390's.
+	- Branch: dec3-2026112815520037
+	- Commit: 12375ed1
+	- Test case: dg4xz and dg4y0, `test-nemo-trash-declined`, POSIX only. Both fail without the fix and pass with it.
+	- 20261130: Recycle now reports a declined warning as canceled (fa574390). Left: the trash job in nemo-file-operations.c still offers Delete on it, rather than counting a skip.
+
 - Remember sorting rules per-folder.
 	- ID: 2026112811341220
 	- Type: Enhancement
@@ -180,32 +208,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w: .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, watching for TCP 445 or a 20 s stall.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-
-- Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
-	- ID: 2026112815520073
-	- Type: Bug
-	- Status: Waiting on a partial CICD run
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026100512334934
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
-	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
-	- Expected behavior: the trash fix, an empty card reader can't bring up the shell's insert-disk prompt.
-	- Reproduced: no. Read only.
-	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
-	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
-	- Test case: none. Needs an empty card reader.
-	- Actual fix: the missing-path sweep runs with the insert-disk prompt off.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: ec679f6f
-	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
-	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w.
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
@@ -261,6 +264,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: on b29w, a link whose target is over 260 characters isn't read as dangling.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w with long paths off.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w with long paths off.
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
@@ -291,6 +295,62 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows, so the Windows check is still left. It needs a run by hand on b29w or vm925w.
 	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check is still a run by hand on b29w or vm925w.
+
+- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
+	- ID: 2026112815520036
+	- Type: Bug
+	- Status: Waiting on automated testing
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
+	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
+	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
+	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
+	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
+	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
+	- Needs external testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost. A run by hand. dc2dz passed natively on b29w on 20261203.
+	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
+	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
+	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
+	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
+	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
+	- Branch: dec3-2026112815520036
+	- Commit: 371bbe24
+
+- Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
+	- ID: 2026112815520073
+	- Type: Bug
+	- Status: Stalled
+		- Held for a box with a card reader that keeps its drive letter with no card in, such as a USB reader. b29w's reader is PCIe and has no letter until a card is in, so the sweep never reaches it, and vm925w has no removable drive.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100512334934
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
+	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
+	- Expected behavior: the trash fix, an empty card reader can't bring up the shell's insert-disk prompt.
+	- Reproduced: no. Read only.
+	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
+	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
+	- Test case: none. Needs an empty card reader.
+	- Actual fix: the missing-path sweep runs with the insert-disk prompt off.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: ec679f6f
+	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
+	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
+	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c has no test of this either.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -432,6 +492,57 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
+- On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
+	- ID: 2026120315261902
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-152619
+	- Opened by: 2026112815520046
+	- Related IDs: 2026112815520046
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: set an Open With custom command to a bare name, such as `myeditor %f`, and put a `myeditor.exe` in the folder of the file opened, or in the folder being browsed.
+	- Incorrect behavior: read only. `nemo_launch_win32_run_command` and `nemo_launch_win32_run` hand the line to the shell, or to `CreateProcessW` with no program path, and both look in a current folder before PATH.
+	- Expected behavior: a bare name is found the way `nemo_find_program` finds one, never in the current folder.
+	- Reproduced: no. Found while sweeping 2026112815520046, whose lookup these 2 paths don't go through. Plausible.
+	- Possible cause: `direct_start` and `nemo_launch_win32_via_shell` in `nemo-launch-win32.c` leave the search to Windows.
+	- Test case: none yet.
+
+- The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
+	- ID: 2026120314354749
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-143547
+	- Opened by: 2026112815520043
+	- Related IDs: 2026112815520043, 2026093010493450
+	- Target version: rc.1
+	- Steps to reproduce: a local folder shown in the tree has a symlink onto a mounted share that isn't answering. Let the tree check whether that folder has sub-folders.
+	- Incorrect behavior: the check reads each link's target to get its type, which waits on the share, about 20 s if it's dead, and holds up every other folder's check behind it. The type list a folder builds for its contents does the same.
+	- Expected behavior: design.md "Speed, memory and size", nothing goes to a share without someone asking. A link onto one is taken as a link.
+	- Reproduced: no, read only. Plausible.
+	- Possible cause: both list the folder with GLib's own walk, which follows every link, rather than the share-aware listing.
+	- Test case: none yet.
+
+- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
+	- ID: 2026120313444271
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-134442
+	- Opened by: backlog round dec3
+	- Related IDs: 2026112815520036
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
+	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
+	- Reproduced: no. Read only.
+	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
+	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Plausible.
+	- Test case: none yet.
+
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
 	- Type: Bug
@@ -458,171 +569,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the sanitizer lane runs each operation and lets LeakSanitizer judge it.
 	- Reproduced: no. Read only.
 	- Test case: none yet. Needs a sanitizer lane run.
-
-- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
-	- ID: 2026112815520036
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
-	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
-	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
-	- Reproduced: no. Read only.
-	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
-	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
-	- ID: 2026112815520037
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
-	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
-	- Expected behavior: a declined delete counts as a skip. The recycle code says the shell's warning is asked back, which means one question.
-	- Reproduced: no. Read only.
-	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
-	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-	- 20261130: Recycle now reports a declined warning as canceled (fa574390). Left: the trash job in nemo-file-operations.c still offers Delete on it, rather than counting a skip.
-
-- Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.
-	- ID: 2026112815520039
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: mount a VHD into an empty NTFS folder. Open its parent, double-click the folder, then copy it keeping links.
-	- Incorrect behavior: it reads as a broken link, and Enter on the next question moves it to the trash. The link copy is reported done and points at a path that doesn't exist.
-	- Expected behavior: a mounted volume opens as a folder. The link ends notes say a target that can't be placed, such as a volume path, isn't called broken.
-	- Reproduced: no. Read only.
-	- Possible cause: the volume path's prefix is cut off, and what's left is read as a name under the parent.
-	- Origin: 57918546 20260902 (copying links), with the walk from eea8dfbe 20261004. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
-	- ID: 2026112815520042
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026093010493450
-	- Target version: rc.1
-	- Steps to reproduce: a local folder has a symlink onto a mounted share. Rename it.
-	- Incorrect behavior: after the rename, its info is read again through the link, which waits on the share, about 20 s if it's dead. The link then shows as an opened folder.
-	- Expected behavior: design.md "Speed, memory and size", a link onto a share is listed as the link until someone opens it.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the rename and the set attributes callbacks were missed when the other info reads moved to the share-aware read.
-	- Origin: inherited query lines, left behind by cbd35596 20261005 (share follow-ups). A missed twin of 2026093010493450. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 43. A recursive search walks into network shares, through a link to one or into one mounted inside the folder.
-	- ID: 2026112815520043
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: in `~/work`, put a link `nas` to a mounted share. Search `~/work` recursively for any name.
-	- Incorrect behavior: the whole share is walked and its files come back as hits. A share that doesn't answer stalls the search for each call.
-	- Expected behavior: design.md, the program never goes to a share on its own.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the walk follows links and never asks whether a folder is on a share.
-	- Origin: inherited walk. The resolve of every child came back in the 20261122 code fixup. Not seen by an earlier round. Confirmed.
-	- Note: the skip list's link resolve went from upstream's to GLib's and back on 20261122, to catch links into `/proc`. Fix it with this item so the 2 don't flip again.
-	- Test case: none yet.
-
-- Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
-	- ID: 2026112815520045
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026103116284963
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: turn on the Permissions source column, off by default, and open a folder on a share, or one with a link to a dead share.
-	- Incorrect behavior: each row's first draw waits on the share, about 20 s per dead target, with the window frozen.
-	- Expected behavior: 2026103116284963, a file on a share doesn't get an owner lookup. The Owner column already skips shares.
-	- Reproduced: no. Read only.
-	- Possible cause: the share check went into the Owner column and not into its twin beside it.
-	- Origin: 3a454750 20260822 (columns and properties wording). The Owner check came in f533e0fc 20260918. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
-
-- Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
-	- ID: 2026112815520046
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: start the program with a downloads folder as its working folder, with a `7z.exe` or `pdftotext.bat` in it. Compress to 7z, or content search a PDF.
-	- Incorrect behavior: the planted program runs. Its presence also passes an action's or a helper's TryExec.
-	- Expected behavior: tools come from the program's folder, Program Files, or PATH.
-	- Reproduced: no for a real run. The lookup took a program from the current folder under wine.
-	- Possible cause: GLib's program lookup on Windows checks the current folder second, and takes `.bat` and `.cmd`.
-	- Origin: 6436ac6a 20261013 for the archive tools, 8be20bad 20260829 for helpers. Not seen by an earlier round. Plausible.
-	- Sweep: the archive tools, search helpers, action Exec and Dependencies, exec conditions, and the launcher's 3 lookups.
-	- Test case: none yet.
-
-- Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
-	- ID: 2026112815520048
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: with per-folder settings on and thumbnails for local files, untick Show thumbnails in a local folder. Then, with remembering off and thumbnails Never, tick it.
-	- Incorrect behavior: the first keeps showing thumbnails. The second writes a value nothing reads and changes nothing.
-	- Expected behavior: the choice applies. design.md "Per-folder view state", the window keeps what was picked in it until it closes.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the same default mismatch as item 18, and with remembering off there's no window-held state for it.
-	- Origin: c25c1a3b 20260725, and the per-folder settings work of 20260917. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 49. The action layout editor shows switched-off actions as on once the list of them is long.
-	- ID: 2026112815520049
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026110911301888
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: switch any action on or off in Settings, then open the layout editor.
-	- Incorrect behavior: the editor reads an empty list, and every action shows as on.
-	- Expected behavior: the editor shows the list the program reads.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the editor's own reader knows only a list on one line. Since 20261125 a long list is written one item per line.
-	- Origin: regression from 2026110911301888, f728bca6 20261125. Its sweep covered only the program's own save. Confirmed.
-	- Test case: none yet.
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052
@@ -942,6 +888,34 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 				- Pre-release versions. Off by default.
 				- Auto-install and restart? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
 	- Test case: none yet.
+
+- Tests: ddetk, the stopped 7z leak test, times out at its 30 s limit when the box is busy.
+	- ID: 2026120316450741
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261203-164507
+	- Opened by:
+	- Target version: rc.2
+	- Progress log:
+		- 20261203: timed out at 30.1 s in the dec3 gate run at load 67 on 32 cores. Alone 3 times right after, it passed at 24.2, 25.2 and 26.0 s. Older logs show about 9 s, or 0.2 s when 7z is missing. The round's 7z change is Windows only, so the Linux path didn't change.
+	- Test case: ddetk Stopped 7z leak test
+
+- A long list stacked under a group line in the settings file goes back to brackets once it's short.
+	- ID: 2026120316105467
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261203-161054
+	- Opened by: work on 2026112815520049
+	- Related IDs: 2026110911301888, 2026112815520049
+	- Target OS: Linux, macOS, FreeBSD, Windows
+	- Target version: rc.2
+	- Steps to reproduce: switch off enough actions in Settings that the list is written one item per line, then switch all but 2 back on.
+	- Incorrect behavior: `plugins.disabled-actions`, which the file keeps under a `plugins:` line, is written in brackets again.
+	- Expected behavior: it stays stacked, as 2026110911301888 asks and as `favorites` at the top level does.
+	- Reproduced: 20261203, Linux, in dg52y's run with the stacked check on for the short list. Only a key under a group line was tried; the cause, the app's save or SHCL, wasn't looked for.
+	- Test case: none yet. dg52y takes either form for the short list, and can check for stacked once this is fixed.
 
 - The Linux release build hides its compile errors, since release.bash keeps only the last line of ninja's output.
 	- ID: 2026120218160588
@@ -5640,6 +5614,32 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261022, round1022, the full Linux suite had 231 OK. The FreeBSD lane as `bsdtest` had 212 OK and 20 skipped, de8dm, de8ec, de8bd, ddy5f and dd5df among them.
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
+
+- Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
+	- ID: 2026112815520048
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: with per-folder settings on and thumbnails for local files, untick Show thumbnails in a local folder. Then, with remembering off and thumbnails Never, tick it.
+	- Incorrect behavior: the first keeps showing thumbnails. The second writes a value nothing reads and changes nothing.
+	- Expected behavior: the choice applies. design.md "Per-folder view state", the window keeps what was picked in it until it closes.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the same default mismatch as item 18, and with remembering off there's no window-held state for it.
+	- Origin: c25c1a3b 20260725, and the per-folder settings work of 20260917. Not seen by an earlier round. Confirmed.
+	- Test case: dg51j Show thumbnails test, through the folder call the menu makes: an untick stored and a tick back dropped, with inheriting on and off; with remembering off a tick in Never shows thumbnails in every folder and stores nothing; a new Settings default and Reset view drop the held pick; remembering on ignores it. It failed 14 checks on the old code and passes after.
+	- Closed reason: Done
+	- Decisions: With remembering off the pick holds for every folder in the window until it closes, as the window's view, zoom and sort do. It's held per process, since thumbnails are decided per file and files are shared by the windows of one process. When new windows share one process, that's every window in it. A new default in Settings and Reset view replace it, as a new default view replaces the held view.
+	- Actual fix: Show thumbnails passes the reader's fallback as the default, which is the nearest parent's pick with inheriting on, else what Settings gives the folder. So an untick is stored, and a tick back to the fallback takes the key out. With remembering off nothing is stored, and the pick is held and read in place of any folder's.
+	- Swept: the only reader of the key is nemo_file_should_show_thumbnail, and the writers are the menu and toolbar toggle, through nemo_directory_set_show_thumbnails, and Reset view. The other boolean metadata writers, keep aligned, auto layout and the horizontal grid, were checked by item 18.
+	- Verified: 20261203, dg51j, dg202, dcyh1 and ddhtb pass in the Linux build container.
+	- Branch: dec3-2026112815520048
+	- Acceptance signoff: Self-closed: dg51j fails on the old code and passes on the new.
+	- Closed: 20261203-155322
+	- Commit: 60fd9b5c
 
 - Code review 20261128 item 40. Dropping files onto an untrusted .desktop launcher runs it, with no question.
 	- ID: 2026112815520040
@@ -16948,6 +16948,192 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261127, `cicd/win/lane.bash` on b29w at the round's head, with `NEMO_WIN_DESKTOP_LIST` naming one test and the item's gate args. wintest's session was disconnected, which reads as locked. The gate passed, the log shows the locked warning and `SKIP Desktop tests`, with no `PASS Desktop tests`, and the lane exited 0.
 	- Acceptance signoff: Self-closed: the item's own lane run on b29w showed SKIP for the step.
 	- Closed: 20261127-111938
+
+- Code review 20261128 item 39. On Windows, a folder with a volume mounted in it shows as a broken link, opening it offers to trash it, and a link copy of it points nowhere.
+	- ID: 2026112815520039
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Needs external testing: none left. Both runs passed on b29w on 20261203.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: mount a VHD into an empty NTFS folder. Open its parent, double-click the folder, then copy it keeping links.
+	- Incorrect behavior: it reads as a broken link, and Enter on the next question moves it to the trash. The link copy is reported done and points at a path that doesn't exist.
+	- Expected behavior: a mounted volume opens as a folder. The link ends notes say a target that can't be placed, such as a volume path, isn't called broken.
+	- Reproduced: 20261203 natively on b29w, with the code from 99daf8b3: the mount point, its link copy and the missing volume read as broken, the target read lost the volume, and a junction to a folder on the volume couldn't be made.
+	- Possible cause: the volume path's prefix is cut off, and what's left is read as a name under the parent.
+	- Origin: 57918546 20260902 (copying links), with the walk from eea8dfbe 20261004. Not seen by an earlier round. Confirmed.
+	- Actual cause: a volume's mount point has only its NT name, `\??\Volume{...}\`. Reading the target cut the `\??\` off, so `Volume{...}\` read as a name in the mounted folder's own folder. The link end walk found nothing there and called it broken. A link copy made a junction to that name, and a junction couldn't be pointed at a volume at all.
+	- Actual fix: in `nemo-link-win32.c`, a volume target keeps its prefix, spelled `\\?\Volume{...}\`. The link end walk takes a volume as there and reads the names after it as usual. A junction can be made to a volume or a folder on one, so a link copy points at the same volume.
+	- Decisions:
+		- A mounted folder is still a junction to the link code, so a delete removes the mount point and never what's on the volume, and a copy keeping links makes another junction to the same volume.
+		- A volume that isn't there isn't called broken, since nothing in a folder listing can say whether a volume exists.
+	- Swept: every caller of the target read, which are the copy job, the link editor and the link end walk. The archive core reads mount points on its own, with `arc_target_is_volume`, and already kept volumes apart. The share check of a target reads a volume as local. Nothing else strips the `\??\` prefix.
+	- Verified: 20261203, the changed files build in the Windows cross build with the build's own flags, and gcc's analyzer is clean on both. The quick format and lint run passed. Nothing ran natively.
+	- Note: 20261203, the first native gate failed ddg9f at its 2 reads of `sub\target.txt` through the mount point and its link copy. That was the test, not the fix. Those paths hold the test's folder twice, which past a deep temp folder goes over MAX_PATH, and the test exe isn't long path aware. The test now reads in the `\\?\` form.
+	- Verified: 20261203 natively on b29w with a temp folder deeper than the full gate's. ddg9f passes with the fix. With the test from before this note it fails at the same 2 reads, and with `nemo-link-win32.c` from 99daf8b3 it fails 9 checks in the volume rows. The quick format and lint run passed, and gcc's and clang's analyzers are clean on the test.
+	- Test case: ddg9f, Link end test, Windows only. New rows: a raw volume mount point of the test's own volume opens and isn't broken, its target reads as the volume, a link copy of it and a junction to a folder on the volume lead somewhere, a mount point of a volume that isn't there isn't broken, and with symlinks allowed, links through the mount point to a file there and to a missing one.
+	- Branch: dec3-2026112815520039, then dec3-2026112815520039-fix
+	- Commit: d6a5e3e5, then cb06aeb2
+	- Acceptance signoff: Self-closed: ddg9f's volume rows fail with the code from before the fix and pass with it, natively.
+	- Closed: 20261203-170932
+
+- Code review 20261128 item 42. Renaming a link onto a network share goes to the share.
+	- ID: 2026112815520042
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493450
+	- Target version: rc.1
+	- Steps to reproduce: a local folder has a symlink onto a mounted share. Rename it.
+	- Incorrect behavior: after the rename, its info is read again through the link, which waits on the share, about 20 s if it's dead. The link then shows as an opened folder.
+	- Expected behavior: design.md "Speed, memory and size", a link onto a share is listed as the link until someone opens it.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the rename and the set attributes callbacks were missed when the other info reads moved to the share-aware read.
+	- Origin: inherited query lines, left behind by cbd35596 20261005 (share follow-ups). A missed twin of 2026093010493450. Confirmed.
+	- Actual fix: both read the file again the way the listing does, following a link only once someone has opened it. On Windows that read doesn't follow links, the same as the listing there.
+	- Swept: every place that hands a fresh read to a file's info. The folder listing, new files, and the single-file read already went through the share-aware read. These 2 were the only others.
+	- Test case: ddhtb, Share visits test: a link onto the share stays a plain link after a rename, and after a permission change.
+	- Verified: 20261203, both checks fail on the old code and pass after, and the permission one fails with only its own half put back. dg3n7, de1ba and the search tests pass. Both analyzers report nothing on the 2 changed files.
+	- Branch: dec3-2026112815520042
+	- Commit: bbff356b
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
+	- Closed: 20261203-144023
+
+- Code review 20261128 item 43. A recursive search walks into network shares, through a link to one or into one mounted inside the folder.
+	- ID: 2026112815520043
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: none left. dg1zf passed natively on b29w on 20261203.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026120314354749
+	- Target version: rc.1
+	- Steps to reproduce: in `~/work`, put a link `nas` to a mounted share. Search `~/work` recursively for any name.
+	- Incorrect behavior: the whole share is walked and its files come back as hits. A share that doesn't answer stalls the search for each call.
+	- Expected behavior: design.md, the program never goes to a share on its own.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the walk follows links and never asks whether a folder is on a share.
+	- Origin: inherited walk. The resolve of every child came back in the 20261122 code fixup. Not seen by an earlier round. Confirmed.
+	- Note: the skip list's link resolve went from upstream's to GLib's and back on 20261122, to catch links into `/proc`. Fix it with this item so the 2 don't flip again.
+	- Actual fix: the walk lists each folder without following links. A link onto a share other than the folder's is kept as the link: it's still a hit by name, but it isn't walked or content searched. Any other link is followed as before. A folder mounted from a share isn't walked either. Both are read from the link's text and the mount table. After the skip list resolves a link, a chain that ends on a share isn't walked.
+	- Decisions:
+		- The skip list keeps resolving links with realpath off Windows, so a link into `/proc` or `/run` is still skipped. The share test runs first and the resolve only runs when it says no, since resolving goes to the share. The order is in design.md "Speed, memory and size", with a comment at the site.
+		- A search started on a share walks it, links onto that same share included, since someone went there.
+		- A chain whose first link is local still gets resolved once off Windows, as the listing does. It's only kept from being walked. On Windows the resolve is by text, so a junction to a junction onto a share is still walked. Left alone, as a rare case.
+	- Swept: the other walks that follow every link in a folder. The tree's sub-folder check and a folder's type list do, filed as 2026120314354749. The delete, copy and permission walks don't follow links. The Windows index search doesn't walk.
+	- Test case: dg1zf, Search skip list test: a link onto the share, a share mounted inside the folder, and a chain ending on the share aren't walked. The link is still a hit by name. A search started on the share walks it. With no shares, every link is followed. The chain case is POSIX only.
+	- Verified: 20261203, on Linux. The link and mount checks fail on the old code, and the chain check fails with only the chain test taken out. All pass after. The other search tests pass. Both analyzers report nothing on the changed files, and the Windows cross build is clean.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dg1zf passes, its junction cases included.
+	- Branch: dec3-2026112815520042
+	- Commit: 46bc0622
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg1zf passed natively on b29w, after failing on the old code on Linux.
+	- Closed: 20261203-171246
+
+- Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
+	- ID: 2026112815520045
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026103116284963
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: turn on the Permissions source column, off by default, and open a folder on a share, or one with a link to a dead share.
+	- Incorrect behavior: each row's first draw waits on the share, about 20 s per dead target, with the window frozen.
+	- Expected behavior: 2026103116284963, a file on a share doesn't get an owner lookup. The Owner column already skips shares.
+	- Reproduced: yes in part, 20261203, by dd5hw's new share case under wine in the cross build: the column read the ACL of a file in a folder counted as a share, and of a file described as a link to a dead share. The 20 s wait itself was only read.
+	- Possible cause: the share check went into the Owner column and not into its twin beside it.
+	- Origin: 3a454750 20260822 (columns and properties wording). The Owner check came in f533e0fc 20260918. Not seen by an earlier round. Plausible.
+	- Test case: dd5hw, Permissions source test: a file in a folder counted as a share, and a file described as a link to a dead share, are blank, after the first reads as having an ACL.
+	- Actual cause: the share check went into the Owner column and not into the Permissions source column beside it.
+	- Actual fix: the Permissions source column is left blank for a file on a share or a link to one, without reading its ACL. It's asked on each draw rather than kept, since the share list can change before the next info load.
+	- Swept: the other per-file Windows reads in nemo-file.c the draw path reaches, the owner's full name and whether a link leads nowhere, already skip shares. No other caller of nemo_security_win32_permissions_source.
+	- Verified: 20261203, under wine in the cross build, dd5hw's share case fails on the code before the fix in both cases and passes after. The rest of dd5hw skips under wine. Quick run format and lint passed. Both analyzers report nothing on the 2 changed files in the Windows lane.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dd5hw passes, with real ACLs, so none of it skips there.
+	- Needs external testing: none left. dd5hw passed natively on b29w on 20261203.
+	- Branch: dec3-2026112815520045
+	- Commit: 3a6a88c5
+	- Decisions: a file on a share is left blank, by 2026103116284963's rule for the owner, rather than read on a worker thread.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dd5hw passed natively on b29w, after its share case failed on the old code under wine.
+	- Closed: 20261203-171246
+
+- Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
+	- ID: 2026112815520046
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: start the program with a downloads folder as its working folder, with a `7z.exe` or `pdftotext.bat` in it. Compress to 7z, or content search a PDF.
+	- Incorrect behavior: the planted program runs. Its presence also passes an action's or a helper's TryExec.
+	- Expected behavior: tools come from the program's folder, Program Files, or PATH.
+	- Reproduced: yes, 20261203, under wine in the cross build. dbhae's new case found a planted `rar.exe`, `7z.exe` and a `.bat` helper in the current folder, and the launcher ran a planted `.bat` condition there. A whole compress or search run wasn't tried.
+	- Possible cause: GLib's program lookup on Windows checks the current folder second, and takes `.bat` and `.cmd`.
+	- Origin: 6436ac6a 20261013 for the archive tools, 8be20bad 20260829 for helpers. Not seen by an earlier round. Confirmed under wine.
+	- Sweep: the archive tools, search helpers, action Exec and Dependencies, exec conditions, and the launcher's 3 lookups.
+	- Test case: dbhae, Archive options test, check_no_current_folder (Windows only): with a planted `rar.exe`, `7z.exe` and 2 `.bat` files in the current folder and PATH on an empty folder, then on `.;;`, the archive tool and helper lookups find nothing and a planted condition doesn't run. The same folder put on PATH is found and runs. Lint dg509 keeps GLib's lookup out of the app.
+	- Actual cause: GLib's program lookup on Windows checks the exe's own folder, then the current folder, and takes `.bat` and `.cmd`. Every lookup by name went through it.
+	- Actual fix: one lookup, `arc_find_program` in the archive core (`arc-program-win32.c` on Windows), used through `nemo_find_program` everywhere else. On Windows it searches the exe's own folder, the system folders, then PATH's absolute entries, never the current folder. Off Windows it's GLib's, as before. Lint dg509 fails on a GLib lookup anywhere else.
+	- Swept: every GLib lookup by name in the app now goes through it: the archive tools (`arc_find_command`), search helper TryExec and converters, action Dependencies, the launcher's 3 lookups that start action commands, conditions, tools and thumbnailers, ImageMagick, thumbnailer TryExec, the Windows terminal candidates and chosen terminal, the Open With custom command check, the bulk renamer check and the File Roller check. Left on GLib's: the 2 terminal lookups in `eel-gnome-extensions.c`, which Windows never calls. Grep: `g_find_program_(in|for)_path` in source/, outside tests. The shell route and `direct_start` don't go through a lookup, filed as 2026120315261902.
+	- Related IDs: 2026120315261902
+	- Decisions:
+		- On Windows a name with a folder part that isn't absolute, such as `.\tool.exe` or `bin\tool.exe`, finds nothing, since it could only be read against the current folder. PATH's empty, `.` and other relative entries are skipped for the same reason.
+		- Off Windows the lookup still follows PATH as the user set it, `.` included, since a shell does the same there.
+		- The lookup lives in the archive core, which can't use the app, so the app reaches it through `nemo_find_program`.
+	- Needs external testing: none left. dbhae passed natively on b29w on 20261203.
+	- Verified: 20261203, under wine in the cross build, dbhae's new case fails 9 checks with GLib's lookup put back and passes with the fix. ddmhe passes. ddkaz, ddkem, ddkf6, ddmbc and ddn29 fail the same checks with and without the fix in this ad hoc wine run, on console window, broker and scratch folder checks, so they say nothing either way. On Linux dbhae, ddn29 and dd5ey pass. Lint dg509 failed with one GLib lookup put back, and passes. Both analyzers report nothing on the changed archive files and the test, in both lanes.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dbhae passes, check_no_current_folder included.
+	- Branch: dec3-2026112815520046
+	- Commit: 5da2c1e7
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dbhae passed natively on b29w, after failing 9 checks with GLib's lookup put back under wine.
+	- Closed: 20261203-171246
+
+- Code review 20261128 item 49. The action layout editor shows switched-off actions as on once the list of them is long.
+	- ID: 2026112815520049
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026110911301888
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: switch any action on or off in Settings, then open the layout editor.
+	- Incorrect behavior: the editor reads an empty list, and every action shows as on.
+	- Expected behavior: the editor shows the list the program reads.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the editor's own reader knows only a list on one line. Since 20261125 a long list is written one item per line.
+	- Origin: regression from 2026110911301888, f728bca6 20261125. Its sweep covered only the program's own save. Confirmed.
+	- Test case: dg52y, Layout editor settings reader test. The config store writes the switched-off list, short in brackets, long and stacked, and with names that need quotes or escapes, and the editor's reader has to give back what was set and what SHCL reads. Hand-written files under a group line, with comments, and with a key after the list are checked the same way.
+	- Closed reason: Done
+	- Decisions: the reader moved out of the editor into `lesettings.py`, which needs no GTK, so a test can run the same file the editor imports. It reads the stacked `- ` form, quoted names and SHCL's escapes, and the schema's default in either form. Asking the app for the value was weighed, but that needs a new command line option, and the editor watches the file and rereads it on each change.
+	- Actual fix: the editor's reader takes a list written one `- ` item per line, under a group line or flat, and quoted names with escapes, as well as a list in brackets.
+	- Swept: every reader of the settings file outside SHCL, from details.md's list under Settings and SHCL and a grep for `settings.shcl` and `.shcl` in scripts. The editor's `DisabledActions` was the only one that reads a list the app writes. `lint-demo-script.py` reads the recorder's own values, the demo recorder only writes the file, and dbsx7 and the schema readers use SHCL or read the checked-in schema. The editor's schema default now reads the stacked form too.
+	- Verified: 20261203, Linux: dg52y fails with the old reader, on the 2 stacked lists and the 3 hand-written files, and passes with the new one. dav3s and dbsx7 pass. The installed editor module, imported with a stacked list in the settings file, gives that list, and with no file the schema's 8 defaults. `--backlog-run-quick format lint` passes. gcc's and clang's analyzers find nothing in the new test.
+	- Branch: dec3-2026112815520049
+	- Acceptance signoff: Self-closed: dg52y fails without the change and passes with it.
+	- Closed: 20261203-162524
+	- Commit: 2ad8f7c9
 
 - Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
 	- ID: 2026112815520026

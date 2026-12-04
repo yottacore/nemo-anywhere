@@ -121,6 +121,104 @@ raw_format (IDataObject *data, UINT format, gsize *len)
 	return out;
 }
 
+/* What a drop target reports with SetData once it's done, handing the block over or keeping it. */
+static void
+say_performed (IDataObject *data, DWORD effect, BOOL hand_over)
+{
+	FORMATETC fmt = wanted (RegisterClipboardFormatW (L"Performed DropEffect"));
+	STGMEDIUM medium;
+	DWORD *at;
+
+	memset (&medium, 0, sizeof (medium));
+	medium.tymed = TYMED_HGLOBAL;
+	medium.hGlobal = GlobalAlloc (GMEM_MOVEABLE, sizeof (DWORD));
+	g_assert (medium.hGlobal != NULL);
+	at = GlobalLock (medium.hGlobal);
+	*at = effect;
+	GlobalUnlock (medium.hGlobal);
+
+	check (SUCCEEDED (IDataObject_SetData (data, &fmt, &medium, hand_over)));
+
+	if (!hand_over) {
+		ReleaseStgMedium (&medium);
+	}
+}
+
+/* Each row is one drop's end: what DoDragDrop gave back, what the target put in Performed DropEffect, if anything, and whether we remove the originals. Per Microsoft's "Handling Optimized Move Operations" only Move and Move means delete. */
+typedef struct {
+	const char *what;
+	DWORD effect;
+	gboolean said;
+	DWORD performed;
+	gboolean removes;
+} RemoveCase;
+
+static const RemoveCase remove_cases[] = {
+	{ "unoptimized move, as a zip folder or a phone does", DROPEFFECT_MOVE, TRUE, DROPEFFECT_MOVE, TRUE },
+	{ "optimized move with the effect left at Move", DROPEFFECT_MOVE, TRUE, DROPEFFECT_NONE, FALSE },
+	{ "optimized move, effect Copy", DROPEFFECT_COPY, TRUE, DROPEFFECT_NONE, FALSE },
+	{ "optimized move, effect None", DROPEFFECT_NONE, TRUE, DROPEFFECT_NONE, FALSE },
+	{ "Performed Move with the effect Copy", DROPEFFECT_COPY, TRUE, DROPEFFECT_MOVE, FALSE },
+	{ "Performed Copy with the effect Move", DROPEFFECT_MOVE, TRUE, DROPEFFECT_COPY, FALSE },
+	{ "plain OLE target, Move", DROPEFFECT_MOVE, FALSE, 0, TRUE },
+	{ "plain OLE target, Copy", DROPEFFECT_COPY, FALSE, 0, FALSE },
+	{ "plain OLE target, nothing", DROPEFFECT_NONE, FALSE, 0, FALSE },
+};
+
+static void
+check_source_removes (const char *uri_list)
+{
+	IDataObject *data;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (remove_cases); i++) {
+		const RemoveCase *c = &remove_cases[i];
+		gboolean got;
+
+		data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+		check (data != NULL);
+		if (data == NULL) {
+			continue;
+		}
+
+		if (c->said) {
+			say_performed (data, c->performed, (i % 2) == 0);
+		}
+
+		got = nemo_dnd_win32_source_removes (data, c->effect);
+		if (got != c->removes) {
+			g_printerr ("source removes: %s: got %d, want %d\n", c->what, got, c->removes);
+			failures++;
+		}
+
+		IDataObject_Release (data);
+	}
+
+	/* The last word counts, and None after Move means the target moved them in the end. */
+	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	check (data != NULL);
+	if (data != NULL) {
+		say_performed (data, DROPEFFECT_MOVE, TRUE);
+		say_performed (data, DROPEFFECT_NONE, TRUE);
+		check (!nemo_dnd_win32_source_removes (data, DROPEFFECT_MOVE));
+		IDataObject_Release (data);
+	}
+
+	/* Another nemo read its own list and moved them itself, whatever it reported. */
+	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	check (data != NULL);
+	if (data != NULL) {
+		gsize len = 0;
+
+		g_free (raw_format (data, RegisterClipboardFormatW (L"text/uri-list"), &len));
+		say_performed (data, DROPEFFECT_MOVE, TRUE);
+		check (!nemo_dnd_win32_source_removes (data, DROPEFFECT_MOVE));
+		IDataObject_Release (data);
+	}
+
+	check (!nemo_dnd_win32_source_removes (NULL, DROPEFFECT_MOVE));
+}
+
 static char *
 uri_for (const char *path)
 {
@@ -201,6 +299,8 @@ main (void)
 
 		IDataObject_Release (data);
 	}
+
+	check_source_removes (uri_list);
 
 	/* A place with no local path can't go to another program, and saying so is
 	 * what sends the caller back to the toolkit's own drag. */

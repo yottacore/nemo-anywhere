@@ -59,7 +59,7 @@ gboolean nemo_launch_win32_via_service (const gchar *command_line,
 /* Runs @argv with no console window, with the file at @input_path as its stdin,
  * or NUL when that is NULL, and hands back what it wrote to stdout, or drops it
  * when @output is NULL. A bare program name is looked up beside our exe, then on
- * PATH. Ends it after @timeout_seconds, setting *@timed_out, or once
+ * PATH, never in the current folder. Ends it after @timeout_seconds, setting *@timed_out, or once
  * @cancellable is canceled, or when the app ends. FALSE if it couldn't start,
  * was ended or didn't exit 0.
  * @output: (out) (optional) (transfer full): unref with g_bytes_unref */

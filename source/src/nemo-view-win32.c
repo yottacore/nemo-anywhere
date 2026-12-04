@@ -14,6 +14,7 @@
 #include "nemo-view-win32.h"
 
 #include <libnemo-private/nemo-config.h>
+#include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-launch-win32.h>
 #include <libnemo-private/nemo-program-choosing.h>
 
@@ -171,7 +172,7 @@ nemo_view_win32_split_terminal_command (const gchar *command, gchar **args)
 		}
 	}
 
-	found = g_find_program_in_path (command);
+	found = nemo_find_program (command);
 	if (found != NULL) {
 		return found;
 	}
@@ -207,7 +208,7 @@ nemo_view_win32_open_terminal (const gchar *path)
 		candidates = nemo_config_get_strv (nemo_config_get_group ("windows"), "terminal-candidates");
 
 		for (i = 0; candidates != NULL && candidates[i] != NULL; i++) {
-			exe = g_find_program_in_path (candidates[i]);
+			exe = nemo_find_program (candidates[i]);
 			if (exe != NULL) {
 				break;
 			}

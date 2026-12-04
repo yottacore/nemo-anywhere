@@ -970,6 +970,33 @@ fCheckGlibSpawn(){
 }
 fRun fCheckGlibSpawn
 
+## GLib's program lookup on Windows checks the current folder right after the
+## exe's own, and takes a .bat or .cmd there, so a program planted in a browsed
+## folder would run. Every lookup goes through arc_find_program, directly or as
+## nemo_find_program, unless it's on this list with why Windows never reaches it.
+## Test ID: dg509
+fCheckProgramLookup(){
+	local allowed=' '
+	allowed+='arc-writer.c:arc_find_program '								# the one lookup; GLib's only off Windows
+	allowed+='eel-gnome-extensions.c:eel_gnome_get_fallback_terminal_exec '	# Linux terminals, and open_in_terminal isn't built on Windows
+	allowed+='eel-gnome-extensions.c:eel_gnome_terminal_argv '				# not called on Windows, which runs a terminal through nemo-launch-win32.c
+	local bad
+
+	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel source/archive-core \( -name '*.c' -o -name '*.h' \) -exec awk -v allowed="${allowed}" '
+		FNR == 1 { fn = ""; base = FILENAME; sub(/.*\//, "", base) }
+		/^[a-zA-Z_][a-zA-Z0-9_]* *\(/ { fn = $1; sub(/\(.*/, "", fn) }
+		/(^|[^A-Za-z0-9_])g_find_program_(in|for)_path *\(/ {
+			if (index(allowed, " " base ":" fn " ") == 0) print FILENAME ":" FNR ": " $0
+		}
+	' {} +)"
+	if [[ -n "${bad}" ]]; then
+		fEcho "FAIL: a program looked up with GLib, which takes one from the current folder on Windows; use nemo_find_program or arc_find_program, or add it to the list in lint-c.bash"
+		printf '%s\n' "${bad}"
+		exit 2
+	fi
+}
+fRun fCheckProgramLookup
+
 ## A relocated install puts its own folders on XDG_DATA_DIRS, PATH and
 ## GSETTINGS_SCHEMA_DIR. A program of the user's gets those as they were, so
 ## every function that starts a program or makes a launch context either asks

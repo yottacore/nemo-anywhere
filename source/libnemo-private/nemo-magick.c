@@ -23,6 +23,7 @@
 #include <config.h>
 
 #include "nemo-magick.h"
+#include "nemo-file-utilities.h"
 
 #include <string.h>
 
@@ -102,14 +103,14 @@ static const struct {
 static gpointer
 find_program (G_GNUC_UNUSED gpointer data)
 {
-	char *found = g_find_program_in_path ("magick");
+	char *found = nemo_find_program ("magick");
 
 #ifndef G_OS_WIN32
 	/* ImageMagick 6, which several distributions still ship, has no magick.
 	 * On Windows convert.exe is the system's FAT to NTFS converter, so the
 	 * old name is never tried there. */
 	if (found == NULL) {
-		found = g_find_program_in_path ("convert");
+		found = nemo_find_program ("convert");
 	}
 #endif
 

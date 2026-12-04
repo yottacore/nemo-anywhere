@@ -637,6 +637,8 @@ Measured on 2026-09-20 with the Linux release build on a desktop machine. Each i
 	- On Windows a share is a UNC path or a drive letter mapped to one. On Linux and the BSDs it's a mount of a network file system, read from the mount table rather than asked. A link counts when it leads onto a share other than the one it's on. The share with the home folder counts as local, since the program works there from its first window on.
 	- A folder on a share counts as one too, wherever it was reached from, so item counts and thumbnails there are off by default, as "Local files only" says.
 	- On Linux and the BSDs a folder is listed by following each link in it, to show what it points at. A link onto a share is the exception. It's listed as the link itself, a plain link that sorts with the files, until someone opens it. Windows lists every link that way already and still gets its type.
+		- A rename of such a link, or a change to its permissions, reads it again the same way, so it stays a plain link.
+	- A recursive search doesn't go into a share it wasn't started on. A link onto one is found by its name and no more, and a share mounted inside the folder isn't walked. The share test comes first, before the skip list looks at where a link really goes, since that look goes to the share.
 	- A folder gvfs serves, such as an smb or sftp one, is listed by gvfs, which follows its links on the server. While gvfsd-fuse runs such a folder has a local path too, under `/run/user/<uid>/gvfs`, but that doesn't make it local.
 	- On Windows the side pane names and draws a mapped drive from its letter and what Windows keeps for it locally, and the trash state asks only the local drives' bins.
 

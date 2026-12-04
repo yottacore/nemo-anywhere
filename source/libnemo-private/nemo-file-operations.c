@@ -2493,6 +2493,12 @@ trash_files (CommonJob *job, GList *files, guint *files_skipped)
 		error = NULL;
 
 		if (!trash_one_file (file, job->cancellable, &error)) {
+			/* A No already given, such as to the shell's warning on a drive with no Recycle Bin. Ahead of Delete all, which would take the file anyway. */
+			if (IS_IO_ERROR (error, CANCELLED)) {
+				(*files_skipped)++;
+				goto skip;
+			}
+
 			if (job->skip_all_error) {
 				(*files_skipped)++;
 				goto skip;

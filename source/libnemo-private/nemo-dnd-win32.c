@@ -76,7 +76,8 @@ typedef struct {
 	IDataObject iface;
 	LONG ref;
 	GArray *formats;	/* DragFormat, in the order they are offered */
-	DWORD performed;	/* what the target said it did, if it said */
+	DWORD performed;	/* what the target said it did */
+	gboolean performed_said;	/* whether it said at all, since 0 is DROPEFFECT_NONE */
 	gboolean read_own;	/* whether the target asked for one of nemo's formats */
 } DataObject;
 
@@ -466,6 +467,7 @@ data_set_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *medium, BOOL take
 
 		if (said != NULL) {
 			self->performed = *said;
+			self->performed_said = TRUE;
 		}
 		GlobalUnlock (mine.hGlobal);
 	}
@@ -932,6 +934,19 @@ remove_moved_sources (GtkWidget *widget, const char *uri_list)
 	g_list_free_full (files, g_object_unref);
 }
 
+/* Microsoft's "Handling Optimized Move Operations": the source deletes only when DoDragDrop's effect and Performed DropEffect are both Move. Any other Performed value means the target moved them itself (an optimized move), even with Move as the effect, since some targets set that wrong. A target that never sets the format is a plain OLE one, and its Move effect alone means delete. */
+gboolean
+nemo_dnd_win32_source_removes (gpointer data_object, guint32 effect)
+{
+	const DataObject *self = data_object;
+
+	if (self == NULL || (effect & DROPEFFECT_MOVE) == 0 || self->read_own) {
+		return FALSE;
+	}
+
+	return !self->performed_said || (self->performed & DROPEFFECT_MOVE) != 0;
+}
+
 /* Returns: (transfer full): an IDataObject; drop it with IDataObject_Release */
 gpointer
 nemo_dnd_win32_data_object (const char    *uri_list,
@@ -1077,7 +1092,7 @@ nemo_dnd_win32_drag (GtkWidget       *widget,
 	DropSource *source;
 	DWORD effect = DROPEFFECT_NONE;
 	HRESULT hr;
-	gboolean own, moved_by_target;
+	gboolean removes;
 	guint button;
 
 	if (performed != NULL) {
@@ -1120,8 +1135,7 @@ nemo_dnd_win32_drag (GtkWidget       *widget,
 
 	hr = DoDragDrop (data, &source->iface, effects_from_actions (actions), &effect);
 
-	own = source->over_own || ((DataObject *) data)->read_own;
-	moved_by_target = ((DataObject *) data)->performed == DROPEFFECT_MOVE;
+	removes = hr == DRAGDROP_S_DROP && !source->over_own && nemo_dnd_win32_source_removes (data, effect);
 
 	if (performed != NULL && hr == DRAGDROP_S_DROP) {
 		*performed = action_from_effect (effect);
@@ -1132,7 +1146,7 @@ nemo_dnd_win32_drag (GtkWidget       *widget,
 
 	release_grab (widget, button);
 
-	if (hr == DRAGDROP_S_DROP && (effect & DROPEFFECT_MOVE) && !own && !moved_by_target) {
+	if (removes) {
 		remove_moved_sources (widget, uri_list);
 	}
 

@@ -30,6 +30,7 @@
 #include "nemo-mime-application-chooser.h"
 
 #include "nemo-file.h"
+#include "nemo-file-utilities.h"
 #include "nemo-signaller.h"
 #include "nemo-user-text.h"
 #ifdef G_OS_WIN32
@@ -318,7 +319,7 @@ validate_entry (GtkEntry *entry, const gchar *str)
     gboolean ret = FALSE;
     if (nemo_user_text_split_command (str, &argcp, &argvp, NULL)) {
         if (argcp > 0) {
-            gchar *path_exec = g_find_program_in_path (argvp[0]);
+            gchar *path_exec = nemo_find_program (argvp[0]);
             if (path_exec) {
                 ret = TRUE;
             } else {

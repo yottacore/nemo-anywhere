@@ -2029,7 +2029,7 @@ rename_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		directory = op->file->details->directory;
 
@@ -2103,12 +2103,13 @@ rename_callback (GObject *source_object,
 								      new_file);
 		}
 
-		g_file_query_info_async (new_file,
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 rename_get_info_callback, op);
+		/* Read the way the listing does, or a renamed link onto a share gets followed (2026112815520042). */
+		nemo_query_listing_info_async (new_file,
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       rename_get_info_callback, op);
 		g_object_unref (new_file);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
@@ -2691,6 +2692,8 @@ static guint64 cached_thumbnail_limit;
 int cached_thumbnail_size;
 double scaled_cached_thumbnail_size;
 static int show_image_thumbs;
+/* Show thumbnails picked while remembering per folder is off, -1 for none. Process-wide, which is the window's lifetime with a process per window. */
+static int held_show_thumbnails = -1;
 
 static gboolean
 access_ok (const gchar *path)
@@ -5226,12 +5229,112 @@ is_local_favorite (NemoFile *file)
     return ret;
 }
 
+/* 1 or 0 for a stored Show thumbnails pick on dir, else -1. With inheriting on the nearest parent's counts too. */
+static int
+stored_show_thumbnails (NemoFile *dir)
+{
+    gboolean walk_up = nemo_global_preferences_get_inherit_show_thumbnails_preference ();
+    int pick = -1;
+
+    dir = nemo_file_ref (dir);
+    while (dir != NULL && pick < 0) {
+        g_autofree char *value = nemo_file_get_metadata (dir, NEMO_METADATA_KEY_SHOW_THUMBNAILS, NULL);
+        NemoFile *up;
+
+        if (value != NULL && g_ascii_strcasecmp (value, "true") == 0) {
+            pick = 1;
+        } else if (value != NULL && g_ascii_strcasecmp (value, "false") == 0) {
+            pick = 0;
+        }
+        up = walk_up ? nemo_file_get_parent (dir) : NULL;
+        nemo_file_unref (dir);
+        dir = up;
+    }
+    nemo_file_unref (dir);
+
+    return pick;
+}
+
+/* Settings' own answer, with no per-folder or held pick. */
+static gboolean
+show_thumbnail_by_default (NemoFile *file, GFilesystemPreviewType use_preview)
+{
+    if (show_image_thumbs == NEMO_SPEED_TRADEOFF_ALWAYS) {
+        return TRUE;
+    }
+    if (show_image_thumbs == NEMO_SPEED_TRADEOFF_NEVER) {
+        return FALSE;
+    }
+    if (use_preview == G_FILESYSTEM_PREVIEW_TYPE_IF_LOCAL) {
+        // favorites:/// can have local and non-local files.
+        // we check if each individual file is local (nemo_file_is_local()
+        // checks if the parent is native, which for favorites:///
+        // is false.)
+        if (nemo_file_is_in_favorites (file)) {
+            return is_local_favorite (file);
+        }
+
+        /* file system says we should treat file as if it's local */
+        return TRUE;
+    }
+    /* local files is the only left to check, and a share isn't local */
+    return nemo_file_is_local (file) && !nemo_file_is_on_a_share (file);
+}
+
+/* What the folder shows with no pick of its own, so a pick equal to it is dropped (design.md, Per-folder view state). It reads the folder as the Show thumbnails toggle does, so the toggle and the store agree. */
+static gboolean
+show_thumbnails_fallback (NemoFile *folder)
+{
+    int pick = -1;
+
+    if (nemo_global_preferences_get_inherit_show_thumbnails_preference ()) {
+        NemoFile *parent = nemo_file_get_parent (folder);
+
+        if (parent != NULL) {
+            pick = stored_show_thumbnails (parent);
+            nemo_file_unref (parent);
+        }
+    }
+    if (pick >= 0) {
+        return pick;
+    }
+
+    return show_thumbnail_by_default (folder, nemo_file_get_filesystem_use_preview (folder));
+}
+
+/* View, Show thumbnails. Kept per folder while remembering is on, else held until the process ends, as the window holds its other picks. The default passed to the writer is the reader's fallback; with a fixed FALSE an untick was dropped and the folder went on showing thumbnails (2026112815520048). */
+void
+nemo_file_set_show_thumbnails (NemoFile *folder, gboolean show)
+{
+    g_return_if_fail (NEMO_IS_FILE (folder));
+
+    if (nemo_global_preferences_get_remember_folder_settings ()) {
+        nemo_file_set_boolean_metadata (folder, NEMO_METADATA_KEY_SHOW_THUMBNAILS, show_thumbnails_fallback (folder), show);
+    } else {
+        held_show_thumbnails = show ? 1 : 0;
+        emit_change_signals_for_all_files_in_all_directories ();
+    }
+}
+
+/* Reset view to defaults. */
+void
+nemo_file_forget_show_thumbnails (NemoFile *folder)
+{
+    g_return_if_fail (NEMO_IS_FILE (folder));
+
+    nemo_file_set_metadata (folder, NEMO_METADATA_KEY_SHOW_THUMBNAILS, NULL, NULL);
+    if (held_show_thumbnails >= 0) {
+        held_show_thumbnails = -1;
+        emit_change_signals_for_all_files_in_all_directories ();
+    }
+}
+
 gboolean
 nemo_file_should_show_thumbnail (NemoFile *file)
 {
 	GFilesystemPreviewType use_preview;
     NemoFile *dir = NULL;
-    char* metadata_str = NULL;
+    int pick = -1;
 
     if (!NEMO_IS_FILE (file)) {
         return FALSE;
@@ -5258,80 +5361,19 @@ nemo_file_should_show_thumbnail (NemoFile *file)
     }
 
     if (nemo_global_preferences_get_remember_folder_settings ()) {
-        if (nemo_file_is_directory (file)) {
-            dir = nemo_file_ref (file);
-        } else {
-            dir = nemo_file_get_parent (file);
-        }
-
-        if (nemo_global_preferences_get_inherit_show_thumbnails_preference ()) {
-            NemoFile *tmp = NULL;
-
-            while (dir != NULL) {
-                metadata_str = nemo_file_get_metadata(dir,
-                                                    NEMO_METADATA_KEY_SHOW_THUMBNAILS,
-                                                    NULL);
-                if (metadata_str == NULL) { // do this here to avoid string comparisons with a NULL string
-                    tmp = nemo_file_get_parent (dir);
-                    nemo_file_unref (dir);
-                    dir = tmp;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "true") == 0) {
-                    g_free(metadata_str);
-                    nemo_file_unref (dir);
-                    return TRUE;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "false") == 0) {
-                    g_free(metadata_str);
-                    nemo_file_unref (dir);
-                    return FALSE;
-                }
-                else {
-                    g_free(metadata_str);
-                    tmp = nemo_file_get_parent (dir);
-                    nemo_file_unref (dir);
-                    dir = tmp;
-                }
-            }
-        } else {
-            metadata_str = nemo_file_get_metadata (dir,
-                                                   NEMO_METADATA_KEY_SHOW_THUMBNAILS,
-                                                   NULL);
+        dir = nemo_file_is_directory (file) ? nemo_file_ref (file) : nemo_file_get_parent (file);
+        if (dir != NULL) {
+            pick = stored_show_thumbnails (dir);
             nemo_file_unref (dir);
-            if (metadata_str != NULL ) {
-                if (g_ascii_strcasecmp (metadata_str, "true") == 0) {
-                    g_free(metadata_str);
-                    return TRUE;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "false") == 0) {
-                    g_free(metadata_str);
-                    return FALSE;
-                }
-            }
         }
+    } else {
+        pick = held_show_thumbnails;
+    }
+    if (pick >= 0) {
+        return pick;
     }
 
-    /* Use global preference */
-    if (show_image_thumbs == NEMO_SPEED_TRADEOFF_ALWAYS) {
-        return TRUE;
-    }
-    if (show_image_thumbs == NEMO_SPEED_TRADEOFF_NEVER) {
-        return FALSE;
-    }
-    if (use_preview == G_FILESYSTEM_PREVIEW_TYPE_IF_LOCAL) {
-        // favorites:/// can have local and non-local files.
-        // we check if each individual file is local (nemo_file_is_local()
-        // checks if the parent is native, which for favorites:///
-        // is false.)
-        if (nemo_file_is_in_favorites (file)) {
-            return is_local_favorite (file);
-        }
-
-        /* file system says we should treat file as if it's local */
-        return TRUE;
-    }
-    /* local files is the only left to check, and a share isn't local */
-    return nemo_file_is_local (file) && !nemo_file_is_on_a_share (file);
+    return show_thumbnail_by_default (file, use_preview);
 }
 
 /* A refresh. The file cache forgets its copy and the freedesktop one stops
@@ -6598,7 +6640,7 @@ set_attributes_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		if (nemo_file_update_info (op->file, new_info)) {
 			nemo_file_changed (op->file);
@@ -6630,12 +6672,12 @@ set_attributes_callback (GObject *source_object,
 					    &error);
 
 	if (res) {
-		g_file_query_info_async (G_FILE (source_object),
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 set_attributes_get_info_callback, op);
+		nemo_query_listing_info_async (G_FILE (source_object),
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       set_attributes_get_info_callback, op);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
 		g_error_free (error);
@@ -7504,6 +7546,11 @@ nemo_file_get_extension_as_string (NemoFile *file)
 static char *
 nemo_file_get_permissions_source_as_string (NemoFile *file)
 {
+	/* The ACL read follows a link and goes over the network for a share, up to 20 s for a dead one with the window waiting, so a share is left blank by the Owner column's rule. Asked each time rather than kept, since the share list can change before the next info load. */
+	if (nemo_file_is_on_a_share (file)) {
+		return NULL;
+	}
+
 	if (file->details->win32_perm_source == NEMO_WIN32_PERM_SOURCE_NOT_COMPUTED) {
 		char *path;
 
@@ -10169,6 +10216,14 @@ show_thumbnails_changed_callback (G_GNUC_UNUSED gpointer user_data)
 	emit_change_signals_for_all_files_in_all_directories ();
 }
 
+/* A new default in Settings beats the held pick, as it beats the window's held view. */
+static void
+show_thumbnails_default_changed_callback (gpointer user_data)
+{
+	held_show_thumbnails = -1;
+	show_thumbnails_changed_callback (user_data);
+}
+
 static void
 mime_type_data_changed_callback (G_GNUC_UNUSED GObject *signaller, G_GNUC_UNUSED gpointer user_data)
 {
@@ -10302,7 +10357,7 @@ nemo_file_class_init (NemoFileClass *class)
 	show_thumbnails_changed_callback (NULL);
 	g_signal_connect_swapped (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_SHOW_IMAGE_FILE_THUMBNAILS,
-				  G_CALLBACK (show_thumbnails_changed_callback),
+				  G_CALLBACK (show_thumbnails_default_changed_callback),
 				  NULL);
     g_signal_connect_swapped (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_INHERIT_SHOW_THUMBNAILS,

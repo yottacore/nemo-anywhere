@@ -37,6 +37,7 @@
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-file-private.h>
 #include <libnemo-private/nemo-security-win32.h>
+#include <libnemo-private/nemo-share.h>
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -116,6 +117,68 @@ column_text (const char *path)
 	return text;
 }
 
+/* The file read as a link that leads to a dead share, described the way the Windows listing describes a link. The ACL read would follow it. */
+static char *
+column_text_as_link (const char *path, const char *target)
+{
+	GFile *location = g_file_new_for_path (path);
+	NemoFile *file = nemo_file_get (location);
+	GFileInfo *info = g_file_info_new ();
+	g_autoptr (GIcon) icon = g_themed_icon_new ("text-x-generic");
+	g_autofree char *name = g_path_get_basename (path);
+	char *text;
+
+	g_file_info_set_name (info, name);
+	g_file_info_set_display_name (info, name);
+	g_file_info_set_icon (info, icon);
+	g_file_info_set_file_type (info, G_FILE_TYPE_REGULAR);
+	g_file_info_set_is_symlink (info, TRUE);
+	g_file_info_set_symlink_target (info, target);
+	nemo_file_update_info (file, info);
+	text = nemo_file_get_string_attribute (file, "permissions_source");
+
+	g_object_unref (info);
+	nemo_file_unref (file);
+	g_object_unref (location);
+	return text;
+}
+
+/* A file on a share, or a link to one, is left blank without its ACL being read, since that read goes over the network on the window's thread (2026112815520045). Each file has an ACL the column would show, checked first, so a blank means it was skipped. Wine's made-up descriptor will do for that. */
+static void
+check_share_skipped (const char *dir)
+{
+	g_autofree char *nas = g_build_filename (dir, "nas", NULL);
+	g_autofree char *on_share = g_build_filename (nas, "on-share.txt", NULL);
+	g_autofree char *link = g_build_filename (dir, "far-link.txt", NULL);
+	const char *roots[] = { nas, NULL };
+	char *text;
+
+	check (g_mkdir_with_parents (nas, 0700) == 0);
+	make_file (on_share);
+	make_file (link);
+	if (nemo_security_win32_permissions_source (on_share) == NEMO_WIN32_PERM_SOURCE_NONE ||
+	    nemo_security_win32_permissions_source (link) == NEMO_WIN32_PERM_SOURCE_NONE) {
+		g_printerr ("FAIL no ACL to read on %s, so a skip can't be told apart\n", dir);
+		failures++;
+		return;
+	}
+
+	/* Read before the folder counts as a share, so it isn't blank for some other reason. */
+	text = column_text (on_share);
+	check (text != NULL && text[0] != '\0');
+	g_free (text);
+
+	nemo_share_set_roots_for_test (roots);
+	text = column_text (on_share);
+	check (text == NULL || text[0] == '\0');
+	g_free (text);
+	nemo_share_set_roots_for_test (NULL);
+
+	text = column_text_as_link (link, "\\\\192.0.2.1\\share\\far.txt");
+	check (text == NULL || text[0] == '\0');
+	g_free (text);
+}
+
 /* Wine hands every file a made-up descriptor with no inherited entries, so
    there is nothing real to read there. */
 static gboolean
@@ -131,17 +194,20 @@ main (int argc, char *argv[])
 {
 	char *dir, *plain, *local, *mixed, *text;
 
-	if (under_wine ()) {
-		g_print ("SKIP: no real ACLs under wine\n");
-		return 77;
-	}
-
 	gtk_init_check (&argc, &argv);
 
 	dir = test_scratch_dir ("nemo-perm-source-XXXXXX", NULL);
 	if (dir == NULL) {
 		g_printerr ("FAIL could not make a temp dir\n");
 		return EXIT_FAILURE;
+	}
+
+	check_share_skipped (dir);
+
+	if (under_wine ()) {
+		g_print ("SKIP: no real ACLs under wine for the rest\n");
+		g_free (dir);
+		return failures == 0 ? 77 : EXIT_FAILURE;
 	}
 
 	plain = g_build_filename (dir, "plain.txt", NULL);

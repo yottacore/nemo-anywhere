@@ -25,6 +25,7 @@
 #include "nemo-search-engine-advanced.h"
 #include "nemo-global-preferences.h"
 #include "nemo-office.h"
+#include "nemo-share.h"
 #include "nemo-column-utilities.h"
 #include "nemo-tool-run.h"
 #include "nemo-user-text.h"
@@ -194,7 +195,7 @@ process_search_helper_file (const gchar *path)
     gboolean try_failed = FALSE;
 
     for (i = 0; i < g_strv_length (try_exec_list); i++) {
-        abs_try_path = g_find_program_in_path (try_exec_list[i]);
+        abs_try_path = nemo_find_program (try_exec_list[i]);
 
         if (!abs_try_path) {
             DEBUG ("Skipping search helper '%s' - program isn't available (%s)", path, try_exec_list[i]);
@@ -827,6 +828,11 @@ send_batch (SearchThreadData *data)
     G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
 	G_FILE_ATTRIBUTE_ID_FILE
 
+/* The walk follows links itself, so it can leave one onto a share alone. */
+#define WALK_LINK_ATTRIBUTES \
+	G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK "," \
+	G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET
+
 #define CONTENT_SEARCH_ATTRIBUTES \
     G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," \
     G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE
@@ -874,7 +880,7 @@ get_stream_from_helper (SearchHelper *helper,
 
     /* Resolve the program here: on Windows the converters sit beside the main
      * exe, which the lookup checks before PATH, and a bare name grows its .exe. */
-    resolved = g_find_program_in_path (argv[0]);
+    resolved = nemo_find_program (argv[0]);
     if (resolved != NULL) {
         g_free (argv[0]);
         argv[0] = resolved;
@@ -1167,8 +1173,32 @@ hash_func_check_skip_dir (gpointer key,
     return nemo_search_skip_name_equal (entry, basename);
 }
 
+/* A link onto a share other than the folder's, or a folder mounted from one. Read from the link's text and the mount table only, never the share (design.md, "Speed, memory and size"). */
 static gboolean
-should_skip_child (SearchThreadData *data, G_GNUC_UNUSED GFileInfo *info, GFile *file, gboolean is_dir)
+leads_onto_a_share (const gchar *folder, GFileInfo *info)
+{
+    g_autofree gchar *path = NULL;
+
+    if (folder == NULL) {
+        return FALSE;
+    }
+
+    if (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK)) {
+        return nemo_share_link_leaves_for_a_share (folder, g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET));
+    }
+
+    if (nemo_dir_enum_file_type (info) != G_FILE_TYPE_DIRECTORY) {
+        return FALSE;
+    }
+
+    /* The folder's own path placed as a link target would be. */
+    path = g_build_filename (folder, g_file_info_get_name (info), NULL);
+    return nemo_share_link_leaves_for_a_share (folder, path);
+}
+
+/* Only called once leads_onto_a_share said no, since resolving a path goes to wherever it leads. */
+static gboolean
+should_skip_child (SearchThreadData *data, const gchar *folder, GFile *file, gboolean is_dir)
 {
     const gchar *path = g_file_peek_path (file);
 #ifdef G_OS_WIN32
@@ -1179,6 +1209,12 @@ should_skip_child (SearchThreadData *data, G_GNUC_UNUSED GFileInfo *info, GFile 
 #endif
 
     DEBUG ("Skip check: '%s' realpath is '%s'", path, resolved_path);
+
+    /* A chain of links can still end on a share; don't walk it. */
+    if (resolved_path != NULL && folder != NULL && nemo_share_link_leaves_for_a_share (folder, resolved_path)) {
+        DEBUG ("Skip check: skipping '%s', it leads onto a share", path);
+        return TRUE;
+    }
 
     if (resolved_path != NULL) {
         GHRFunc func = is_dir ? hash_func_check_skip_dir : hash_func_check_skip_file;
@@ -1320,24 +1356,42 @@ visit_directory (GFile *dir, SearchThreadData *data)
 	GFileInfo *info;
     GFile *child;
 	const char *display_name;
-	gboolean hit, is_dir, skip_child;
+	gboolean hit, is_dir, skip_child, onto_share;
+    const gchar *folder = g_file_peek_path (dir);
 
     const gchar *attrs;
 
     if (data->content_search)
-        attrs = STD_ATTRIBUTES "," CONTENT_SEARCH_ATTRIBUTES;
+        attrs = STD_ATTRIBUTES "," WALK_LINK_ATTRIBUTES "," CONTENT_SEARCH_ATTRIBUTES;
     else
-        attrs = STD_ATTRIBUTES;
+        attrs = STD_ATTRIBUTES "," WALK_LINK_ATTRIBUTES;
 
+    /* A local link is looked at before it's followed (2026112815520043). gvfs follows links on the server. */
     enumerator = nemo_enumerate_children (dir,
                                             attrs,
-                                            0, data->cancellable, NULL);
+                                            folder != NULL ? G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS : G_FILE_QUERY_INFO_NONE,
+                                            data->cancellable, NULL);
 
 	if (enumerator == NULL) {
 		return;
 	}
 
 	while ((info = g_file_enumerator_next_file (enumerator, data->cancellable, NULL)) != NULL) {
+        /* Kept as the link itself, the way the folder lists it, so nothing goes to the share. */
+        onto_share = leads_onto_a_share (folder, info);
+
+        if (!onto_share && folder != NULL &&
+            g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK)) {
+            g_autoptr (GFile) link_file = g_file_get_child (dir, g_file_info_get_name (info));
+            GFileInfo *followed = g_file_query_info (link_file, attrs, G_FILE_QUERY_INFO_NONE, data->cancellable, NULL);
+
+            /* A link whose end is gone stays as itself, as GLib lists it. */
+            if (followed != NULL) {
+                g_object_unref (info);
+                info = followed;
+            }
+        }
+
 		if (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN) && !data->show_hidden) {
 			goto next;
 		}
@@ -1383,7 +1437,8 @@ visit_directory (GFile *dir, SearchThreadData *data)
          * Entering 'ccc':
          * - recursive filename search for 'aaa' finds 'aaachild' (a skip entry is ignored if we're in that directory or one of its descendants.)
          */
-        skip_child = should_skip_child (data, info, child, is_dir);
+        /* The share test has to come first, since resolving a path goes there (2026112815520043). */
+        skip_child = onto_share || should_skip_child (data, folder, child, is_dir);
 
         if (hit) {
             const gchar *content_type;

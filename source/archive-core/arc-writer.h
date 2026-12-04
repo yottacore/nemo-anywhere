@@ -101,6 +101,9 @@ gboolean    arc_format_from_id   (const char *id,
 gboolean    arc_format_available (ArcFormat format);
 ArcCaps     arc_format_caps      (ArcFormat format);
 
+/* Finds a program by name the way the app always does: on Windows the exe's own folder, the system folders and PATH, never the current folder. Off Windows, PATH. An absolute name is checked as is. */
+char       *arc_find_program (const char *name);
+
 /* Looks a command up on PATH, and on win32 also under Program Files, since
  * neither archiver's installer puts itself on PATH. Shared with the unpacking
  * side, which goes looking for the same 2 programs under other names. */

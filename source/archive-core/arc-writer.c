@@ -154,6 +154,17 @@ static gboolean seven_zip_keeps_links = FALSE;
 static gboolean seven_zip_keeps_links = TRUE;
 #endif
 
+/* The one program lookup in the app. Off Windows it's GLib's, which follows PATH as the user set it. arc-program-win32.c has the Windows one, which never looks in the current folder. */
+#ifndef G_OS_WIN32
+/* Returns: (transfer full): free with g_free */
+char *
+arc_find_program (const char *name)
+{
+	g_return_val_if_fail (name != NULL, NULL);
+	return g_find_program_in_path (name);
+}
+#endif
+
 /* Returns: (transfer full): free with g_free */
 char *
 arc_find_command (const char * const *names,
@@ -169,7 +180,7 @@ arc_find_command (const char * const *names,
 	for (i = 0; names[i] != NULL; i++) {
 		char *exe = g_strconcat (names[i], ".exe", NULL);
 
-		found = g_find_program_in_path (exe);
+		found = arc_find_program (exe);
 		g_free (exe);
 		if (found != NULL) {
 			return found;
@@ -208,7 +219,7 @@ arc_find_command (const char * const *names,
 
 	/* Anything PATH finds by the name, a wrapper script included. */
 	for (i = 0; names[i] != NULL; i++) {
-		found = g_find_program_in_path (names[i]);
+		found = arc_find_program (names[i]);
 		if (found != NULL) {
 			return found;
 		}

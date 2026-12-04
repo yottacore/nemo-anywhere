@@ -1,7 +1,9 @@
 /* The search skip list names folders, so an entry covers that folder and what's
  * under it, never a sibling that only starts with the same letters: /dev isn't
  * /devel. The walk is run end to end with a skip entry set, then the shared test
- * is asked directly, Windows' case and slash rules included. */
+ * is asked directly, Windows' case and slash rules included. The walk also
+ * stays off shares it wasn't started on: a link onto one is a hit by name and
+ * no more, and a share mounted inside the folder isn't entered. */
 
 #include <config.h>
 
@@ -11,6 +13,12 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
 #include <libnemo-private/nemo-query.h>
+#include <libnemo-private/nemo-share.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-link-win32.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "test-scratch.h"
 #include "test-check.h"
@@ -150,6 +158,94 @@ check_walk (const char *scratch_dir)
 	}
 }
 
+/* A junction on Windows, since that needs no rights there. */
+static gboolean
+make_link (const char *target, const char *path)
+{
+#ifdef G_OS_WIN32
+	GError *error = NULL;
+
+	if (!nemo_win32_link_create (target, path, NULL, NEMO_LINK_JUNCTION, &error)) {
+		g_print ("note: no junction here: %s\n", error->message);
+		g_clear_error (&error);
+		return FALSE;
+	}
+	return TRUE;
+#else
+	return symlink (target, path) == 0;
+#endif
+}
+
+/* Scratch folders stand in for the shares (2026112815520043). */
+static void
+check_shares (const char *scratch_dir)
+{
+#ifdef G_OS_WIN32
+	g_autofree char *dir = g_canonicalize_filename (scratch_dir, NULL);
+#else
+	char *resolved = realpath (scratch_dir, NULL);
+	g_autofree char *dir = g_strdup (resolved);
+#endif
+	g_autofree char *work = g_build_filename (dir, "work", NULL);
+	g_autofree char *nas = g_build_filename (dir, "nas", NULL);
+	g_autofree char *mounted = g_build_filename (work, "mnt", NULL);
+	g_autofree char *pics = g_build_filename (nas, "pics", NULL);
+	g_autofree char *other = g_build_filename (nas, "other", NULL);
+	g_autofree char *to_nas = g_build_filename (work, "to-nas", NULL);
+	g_autofree char *needle_link = g_build_filename (work, "needle-link", NULL);
+	g_autofree char *back = g_build_filename (pics, "back", NULL);
+	const char *roots[] = { nas, mounted, NULL };
+	const char *none[] = { NULL };
+
+#ifndef G_OS_WIN32
+	free (resolved);
+#endif
+	put (work, "needle-near.txt");
+	put (nas, "pics/needle-far.txt");
+	put (nas, "other/needle-other.txt");
+	put (mounted, "needle-mounted.txt");
+	if (!make_link (pics, to_nas)) {
+		return;
+	}
+	check (make_link (pics, needle_link));
+	check (make_link (other, back));
+#ifndef G_OS_WIN32
+	{
+		g_autofree char *hop = g_build_filename (work, "hop", NULL);
+
+		/* A chain: the first link is local, the second leads onto the share. */
+		check (symlink ("to-nas", hop) == 0);
+	}
+#endif
+
+	nemo_share_set_roots_for_test (roots);
+
+	if (search (work, none)) {
+		check (was_found ("needle-near.txt"));
+		check (was_found ("needle-link"));
+		check (!was_found ("needle-far.txt"));
+		check (!was_found ("needle-mounted.txt"));
+	}
+
+	/* Gone to by hand, a share is walked, a link onto itself included. */
+	if (search (pics, none)) {
+		check (was_found ("needle-far.txt"));
+		check (was_found ("needle-other.txt"));
+	}
+
+	if (search (mounted, none)) {
+		check (was_found ("needle-mounted.txt"));
+	}
+
+	nemo_share_set_roots_for_test (NULL);
+
+	/* A local folder behind a link is still followed. */
+	if (search (work, none)) {
+		check (was_found ("needle-far.txt"));
+		check (was_found ("needle-mounted.txt"));
+	}
+}
+
 static void
 check_rules (void)
 {
@@ -192,6 +288,9 @@ main (int argc, char *argv[])
 
 	dir = test_scratch_dir ("nemo-search-skip-XXXXXX", NULL);
 	check_walk (dir);
+	g_free (dir);
+	dir = test_scratch_dir ("nemo-search-share-XXXXXX", NULL);
+	check_shares (dir);
 
 	g_list_free_full (found, g_free);
 	g_free (dir);
