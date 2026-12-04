@@ -684,6 +684,7 @@ clear_keyboard_focus (NemoIconContainer *container)
 	}
 
 	container->details->keyboard_focus = NULL;
+	container->details->click_focus = NULL;
 }
 
 inline static void
@@ -2644,6 +2645,8 @@ keyboard_arrow_key (NemoIconContainer *container,
 					   direction == GTK_DIR_DOWN ||
 					   (direction == GTK_DIR_RIGHT && !rtl) ||
 					   (direction == GTK_DIR_LEFT && rtl));
+	} else if (from == NULL && keys_from_range_ends ()) {
+		from = container->details->click_focus;
 	}
 
 	if (from == NULL) {
@@ -5513,6 +5516,9 @@ handle_icon_button_press (NemoIconContainer *container,
 	 * the same way for contextual menu as it would be without.
 	 */
 	details->icon_selected_on_button_down = icon->is_selected;
+	if (keys_from_range_ends ()) {
+		details->click_focus = icon;
+	}
 
     GList *sel = nemo_icon_container_get_selected_icons (container);
     details->skip_rename_on_release = g_list_length (sel) > 1;
@@ -5876,7 +5882,8 @@ icon_a_page_away (NemoIconContainer *container, NemoIcon *from, gboolean forward
 static void
 keyboard_page (NemoIconContainer *container, GdkEventKey *event, gboolean forward)
 {
-	NemoIcon *from = container->details->keyboard_focus;
+	NemoIcon *from = container->details->keyboard_focus != NULL ?
+		container->details->keyboard_focus : container->details->click_focus;
 
 	if (from == NULL || (event->state & GDK_SHIFT_MASK) == 0) {
 		from = range_end_or_focus (container, forward);
@@ -5893,8 +5900,9 @@ keyboard_page (NemoIconContainer *container, GdkEventKey *event, gboolean forwar
 static void
 keyboard_toggle_focus (NemoIconContainer *container)
 {
-	NemoIcon *focus = container->details->keyboard_focus != NULL ?
-		container->details->keyboard_focus : container->details->range_selection_base_icon;
+	NemoIcon *focus = container->details->keyboard_focus != NULL ? container->details->keyboard_focus :
+		container->details->click_focus != NULL ? container->details->click_focus :
+		container->details->range_selection_base_icon;
 
 	if (focus == NULL) {
 		return;
@@ -6406,6 +6414,9 @@ icon_destroy (NemoIconContainer *container,
 		}
 	}
 
+	if (details->click_focus == icon) {
+		details->click_focus = NULL;
+	}
 	if (details->keyboard_rubberband_start == icon) {
 		clear_keyboard_rubberband_start (container);
 	}

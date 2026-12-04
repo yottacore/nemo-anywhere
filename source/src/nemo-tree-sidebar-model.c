@@ -898,7 +898,8 @@ destroy_by_function (FMTreeModel *model, FilePredicate f)
 /* Finds the folders with no sub-folders at all, so they can go without an
  * expander before anyone opens them. One folder at a time and at low priority,
  * since expanding a big folder queues every folder in it. Never on a share,
- * where one folder that isn't answering costs about 20 seconds. Hidden
+ * where one folder that isn't answering costs about 20 seconds, and a link
+ * onto one is read as the link, as the folder's own listing does. Hidden
  * folders count too, so a wrong answer only ever leaves an expander that goes
  * away once the folder is opened. */
 
@@ -977,7 +978,8 @@ probe_files_ready (GObject *source, GAsyncResult *result, gpointer user_data)
 
 	for (l = infos; l != NULL && !probe->found_shown; l = l->next) {
 		type = nemo_dir_enum_file_type (l->data);
-		if (type != G_FILE_TYPE_REGULAR && type != G_FILE_TYPE_SPECIAL) {
+		/* A link still a link here is dangling or onto a share, and the tree shows neither. */
+		if (type != G_FILE_TYPE_REGULAR && type != G_FILE_TYPE_SPECIAL && type != G_FILE_TYPE_SYMBOLIC_LINK) {
 			probe->found_any = TRUE;
 			if (probe->model->details->show_hidden_files
 			    || !g_file_info_get_is_hidden (l->data)) {
@@ -1050,11 +1052,11 @@ probe_next (gpointer user_data)
 	model->details->probe_cancellable = g_object_ref (probe->cancellable);
 
 	location = nemo_file_get_location (node->file);
-	nemo_enumerate_children_async (location,
-				       G_FILE_ATTRIBUTE_STANDARD_TYPE ","
-				       G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN,
-				       G_FILE_QUERY_INFO_NONE, G_PRIORITY_LOW,
-				       probe->cancellable, probe_enumerated, probe);
+	nemo_enumerate_listing_async (location,
+				      G_FILE_ATTRIBUTE_STANDARD_TYPE ","
+				      G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN,
+				      G_PRIORITY_LOW,
+				      probe->cancellable, probe_enumerated, probe);
 	g_object_unref (location);
 
 	return G_SOURCE_REMOVE;

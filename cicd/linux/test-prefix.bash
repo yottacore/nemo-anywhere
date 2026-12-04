@@ -6,7 +6,8 @@
 ##	  same check when dpkg-deb and rpm are on the box. And the action
 ##	  layout editor's launcher, copied into a prefix somewhere else, runs the
 ##	  editor beside it rather than the one it was configured with, under the
-##	  name the program spawns it by. And none of the tarball, .deb and .rpm has
+##	  name the program spawns it by, with the first python3 or python3.N on
+##	  PATH that has PyGObject. And none of the tarball, .deb and .rpm has
 ##	  the office programs and libgsf the app no longer includes, through
 ##	  cicd/utility/test-bundle-left-out.bash.
 ##	- A missing tarball skips with exit 77.
@@ -116,21 +117,40 @@ mkdir -p "${moved}/bin" "${moved}/share/${slug}"
 cp "${prefix}/bin/${editor}" "${moved}/bin/"
 cp -R "${prefix}/share/${slug}/layout-editor" "${moved}/share/${slug}/"
 stub="${moved}/share/${slug}/layout-editor/nemo_action_layout_editor.py"
-cat >"${stub}" <<'STUB'
-#!/bin/sh
-echo "$0"
-STUB
+## The stub keeps the real script's first line, so a launcher that runs it by its shebang, or takes a real python off PATH, gets the box's own python, which says so.
+{ head -n 1 "${prefix}/share/${slug}/layout-editor/nemo_action_layout_editor.py"; echo 'import sys; print("the real " + sys.executable)'; } >"${stub}"
 chmod +x "${stub}"
 want="$(realpath "${stub}")"
 
-## No display, in case a wrong turn starts a real editor installed on the box.
-ran="$(env -u DISPLAY -u WAYLAND_DISPLAY "${moved}/bin/${editor}" 2>&1 || true)"
-[[ "$(realpath -m "${ran}")" == "${want}" ]] || fFail "the moved launcher ran ${ran:-nothing}, not ${want}"
+## Stand-in pythons. One with PyGObject prints the script it was handed; one without it says so if it's ever run.
+fFakePython(){
+	local path="$1" body="$2"
+	mkdir -p "$(dirname "${path}")"
+	printf '#!/bin/sh\n%s\n' "${body}" >"${path}"
+	chmod +x "${path}"
+}
+# shellcheck disable=SC2016 # the stand-ins' own sh text
+readonly withGi='[ "$1" = -c ] && exit 0; echo "$1"' noGi='[ "$1" = -c ] && exit 1; echo "ran the python without gi"'
+fFakePython "${scratch}/py-gi/python3" "${withGi}"
+fFakePython "${scratch}/py-nogi/python3" "${noGi}"
+fFakePython "${scratch}/py-versioned/python3.12" "${withGi}"
+
+## $1 label; $2 PATH ahead of the box's own; $3 the launcher. No display, in case a wrong turn starts a real editor installed on the box.
+fRunLauncher(){
+	local label="$1" pathAhead="$2" launcher="$3" ran
+	ran="$(env -u DISPLAY -u WAYLAND_DISPLAY PATH="${pathAhead}:${PATH}" "${launcher}" 2>&1 || true)"
+	[[ "$(realpath -m "${ran}")" == "${want}" ]] || fFail "${label} ran ${ran:-nothing}, not ${want}"
+}
+
+fRunLauncher "the moved launcher" "${scratch}/py-gi" "${moved}/bin/${editor}"
 
 ## Run through a link, as it is from a folder on PATH.
 ln -s "${moved}/bin/${editor}" "${scratch}/${editor}"
-ran="$(env -u DISPLAY -u WAYLAND_DISPLAY "${scratch}/${editor}" 2>&1 || true)"
-[[ "$(realpath -m "${ran}")" == "${want}" ]] || fFail "the launcher through a link ran ${ran:-nothing}, not ${want}"
+fRunLauncher "the launcher through a link" "${scratch}/py-gi" "${scratch}/${editor}"
+
+## FreeBSD's pkg can leave only a versioned python3.N, and macOS has a /usr/bin/python3 without PyGObject ahead of Homebrew's (2026112815520062).
+fRunLauncher "the launcher with only python3.12" "${scratch}/py-versioned" "${moved}/bin/${editor}"
+fRunLauncher "the launcher with a python3 without gi first" "${scratch}/py-nogi:${scratch}/py-gi" "${moved}/bin/${editor}"
 
 if ((failures)); then
 	fEcho "FAILED: prefix check, ${failures} problem(s)"

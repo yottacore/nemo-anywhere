@@ -579,6 +579,20 @@ test('dfsfq Text around a NULL value test',
   args: []
 )
 
+# The file chooser's path bar leaks a GFile in GTK, which sanitizers.supp can
+# match only on a whole stack, so this one gets whole stacks in that lane.
+openWithBrowseEnv = environment()
+openWithBrowseEnv.append('ASAN_OPTIONS', 'fast_unwind_on_malloc=0', separator: ':')
+test('dg5b4 Open With browse fills a valid command test',
+  executable('test-nemo-open-with-browse',
+    [ 'test-nemo-open-with-browse.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  env: openWithBrowseEnv,
+  args: []
+)
+
 test('da8rh User input parse test',
   executable('test-eel-user-input',
     [ 'test-eel-user-input.c' ],
@@ -938,6 +952,18 @@ test('dbcw5 Terminal fallback test',
   ),
   args: []
 )
+
+# Windows elevates through UAC, not pkexec.
+if not is_windows
+  test('dg5f3 Open as Root display test',
+    executable('test-nemo-open-as-root',
+      [ 'test-nemo-open-as-root.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+endif
 
 test('dbcw6 Extension column test',
   executable('test-nemo-column',
@@ -2540,6 +2566,15 @@ test('dd5cc Uri under another test',
     [ 'test-nemo-uri-under.c' ],
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_fence ],
+  ),
+  args: []
+)
+
+test('dg5e0 Desktop folder lookup test',
+  executable('test-nemo-desktop-dir',
+    [ 'test-nemo-desktop-dir.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: []
 )

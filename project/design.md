@@ -638,6 +638,7 @@ Measured on 2026-09-20 with the Linux release build on a desktop machine. Each i
 	- A folder on a share counts as one too, wherever it was reached from, so item counts and thumbnails there are off by default, as "Local files only" says.
 	- On Linux and the BSDs a folder is listed by following each link in it, to show what it points at. A link onto a share is the exception. It's listed as the link itself, a plain link that sorts with the files, until someone opens it. Windows lists every link that way already and still gets its type.
 		- A rename of such a link, or a change to its permissions, reads it again the same way, so it stays a plain link.
+		- The tree's check for sub-folders and a folder's list of file types read links the same way. A link onto a share isn't a sub-folder there, since the tree shows only folders.
 	- A recursive search doesn't go into a share it wasn't started on. A link onto one is found by its name and no more, and a share mounted inside the folder isn't walked. The share test comes first, before the skip list looks at where a link really goes, since that look goes to the share.
 	- A folder gvfs serves, such as an smb or sftp one, is listed by gvfs, which follows its links on the server. While gvfsd-fuse runs such a folder has a local path too, under `/run/user/<uid>/gvfs`, but that doesn't make it local.
 	- On Windows the side pane names and draws a mapped drive from its letter and what Windows keeps for it locally, and the trash state asks only the local drives' bins.
@@ -769,7 +770,7 @@ Stock Debian 13 is the known-good baseline, in `cicd/linux/Dockerfile.dev`, whic
 
 - `-Dextension_library=static` builds the extension API into the program, the way the release does. The default, `shared`, installs it as a library with headers and a pkg-config file for extensions to build against.
 
-- The action layout editor is a separate PyGObject script rather than part of the program, so at run time it wants `python3-gi`, `python3-gi-cairo`, and `gir1.2-gtk-3.0`. Nothing else needs them, and without them only that one window is missing.
+- The action layout editor is a separate PyGObject script rather than part of the program, so at run time it wants `python3-gi`, `python3-gi-cairo`, and `gir1.2-gtk-3.0`. Nothing else needs them, and without them only that one window is missing. Its launcher runs the first `python3` or `python3.N` on PATH that has PyGObject, then tries Homebrew's and MacPorts' bin folders.
 
 Release builds don't use this container. They are built against an older glibc, for reasons under [Release artifacts and packaging](#release-artifacts-and-packaging).
 
@@ -801,7 +802,7 @@ FreeBSD 15.1 on amd64 is the known-good baseline. The build is native, with the 
 
 - The binary is at `build/src/nemo-anywhere`, as on Linux. It builds with no warnings under `-Dwerror=true`.
 
-- The action layout editor wants `py312-pygobject` at run time.
+- The action layout editor wants `py312-pygobject` at run time. Its launcher finds `python3.12` when the `python3` link isn't installed.
 
 - BMP, ICO, XPM, XBM, and PNM thumbnails want `gdk-pixbuf-extra` at run time. gdk-pixbuf has left those loaders out of a default build since 2.42.11, and FreeBSD's package follows that. Without it the app hands those formats to ImageMagick when it's installed, and otherwise they keep their plain icon.
 

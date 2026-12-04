@@ -177,6 +177,62 @@ register_type (HKEY root, const wchar_t *ext_key, const wchar_t *class_key,
 	return set_default (root, ext_key, class_name) && set_default (root, sub, command);
 }
 
+/* A program named without a folder, as an Open With command, the terminal or Explorer is, never comes from the current folder, ours or the one it's started in, through any of the 3 routes (2026120315261902). PATH names an empty folder, then "." and an empty entry. The same folder put on PATH by its absolute name runs, so the refusals aren't a start that can't work. */
+static void
+check_no_current_folder (const char *scratch, const char *dumper)
+{
+	g_autofree char *planted = g_build_filename (scratch, "planted", NULL);
+	g_autofree char *empty = g_build_filename (scratch, "empty", NULL);
+	g_autofree char *copy = g_build_filename (planted, "nemo-planted-open.exe", NULL);
+	g_autofree char *out = dump_path (scratch, "planted.txt");
+	g_autofree char *args = g_strdup_printf ("\"%s\"", out);
+	g_autofree char *line = g_strdup_printf ("nemo-planted-open %s", args);
+	g_autofree char *dotted = g_strdup_printf (".\\nemo-planted-open.exe %s", args);
+	g_autofree char *saved_path = g_strdup (g_getenv ("PATH"));
+	g_autofree char *cwd = g_get_current_dir ();
+	const char * const paths[] = { empty, ".;;" };
+	GList *files = g_list_prepend (NULL, g_file_new_for_path (out));
+	GError *error = NULL;
+	char *bytes = NULL;
+	gsize size = 0;
+	char **lines;
+
+	check (g_mkdir_with_parents (planted, 0700) == 0);
+	check (g_mkdir_with_parents (empty, 0700) == 0);
+	check (g_file_get_contents (dumper, &bytes, &size, NULL));
+	check (bytes != NULL && g_file_set_contents (copy, bytes, (gssize) size, NULL));
+	g_free (bytes);
+	check (g_chdir (planted) == 0);
+
+	for (guint i = 0; i < G_N_ELEMENTS (paths); i++) {
+		g_setenv ("PATH", paths[i], TRUE);
+		check (!nemo_launch_win32_run_command (line, planted, &error));
+		check (error != NULL);
+		g_clear_error (&error);
+		check (!nemo_launch_win32_run ("nemo-planted-open", args, planted, &error));
+		g_clear_error (&error);
+		check (!nemo_launch_win32_run ("nemo-planted-open.exe", args, planted, &error));
+		g_clear_error (&error);
+		check (!nemo_associations_win32_launch ("nemo-planted-open", files, &error));
+		g_clear_error (&error);
+		check (!nemo_launch_win32_run_command (dotted, planted, &error));
+		g_clear_error (&error);
+	}
+	g_usleep (G_USEC_PER_SEC);
+	check (!g_file_test (out, G_FILE_TEST_EXISTS));
+
+	g_setenv ("PATH", planted, TRUE);
+	check (nemo_launch_win32_run_command (line, planted, &error));
+	g_clear_error (&error);
+	lines = wait_for_dump (out);
+	check (lines != NULL);
+	g_strfreev (lines);
+
+	check (g_chdir (cwd) == 0);
+	g_setenv ("PATH", saved_path, TRUE);
+	g_list_free_full (files, g_object_unref);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -317,6 +373,9 @@ main (int argc, char *argv[])
 		g_strfreev (lines);
 		check_ours_still ();
 	}
+
+	check_no_current_folder (scratch, dumper);
+	check_ours_still ();
 
 	/* A helper keeps the app's settings. */
 	{

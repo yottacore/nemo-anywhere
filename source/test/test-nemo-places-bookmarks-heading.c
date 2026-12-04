@@ -136,7 +136,10 @@ main (int argc, char *argv[])
 
 	root = test_scratch_dir ("nemo-places-bmhead-XXXXXX", NULL);
 	home = g_build_filename (root, "home", NULL);
-	g_mkdir_with_parents (home, 0700);
+	/* A home with a Desktop, since Places lists none for a home without one. */
+	path = g_build_filename (home, "Desktop", NULL);
+	g_mkdir_with_parents (path, 0700);
+	g_free (path);
 	out = g_build_filename (root, "places.txt", NULL);
 	settings = g_build_filename (root, "config", "nemo-anywhere", "settings.shcl", NULL);
 

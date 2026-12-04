@@ -22,7 +22,7 @@
 */
 
 /* Preloaded into the program, which opens a folder containing sub/, a.txt,
-   b.txt, and c.txt. sub/ has a file in it, so it stays expanded. Deleting b.txt for good must leave a.txt, the one before it,
+   b.txt, bx.txt, c.txt and cx.txt. sub/ has a file in it, so it stays expanded. Deleting bx.txt and cx.txt for good together must leave b.txt, the one before the first, selected. Then deleting b.txt for good must leave a.txt, the one before it,
    selected, in the list view and in the icon view (NEMO_EDITKEYS_VIEW). In
    the list view it then copies c.txt, selects sub and expands it, and checks
    that Ctrl+V goes into sub while Ctrl+Shift+V goes into the viewed folder.
@@ -310,30 +310,76 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		break;
 	case 1:
-		/* The window's own first second, and the 4 items listed. */
-		if (waited - step_at < 20 || !find_pane () || item_count () < 4) {
+		/* The window's own first second, and the 6 items listed. */
+		if (waited - step_at < 20 || !find_pane () || item_count () < 6) {
 			if (waited - step_at > 200) {
-				report (FALSE, "the folder listed its 4 items");
+				report (FALSE, "the folder listed its 6 items");
 				finish ();
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "the folder listed its 4 items");
+		report (TRUE, "the folder listed its 6 items");
 		gtk_widget_grab_focus (pane);
 		break;
 	case 2:
+		/* sub, a.txt, b.txt, bx.txt, c.txt, cx.txt. bx.txt and cx.txt, with the focus on cx.txt, as a click then a Ctrl+click leave it (2026112815520052). */
+		if (list_mode) {
+			GtkTreePath *path = gtk_tree_path_new_from_indices (3, -1);
+
+			put_cursor (5);
+			gtk_tree_selection_select_path (gtk_tree_view_get_selection (GTK_TREE_VIEW (pane)), path);
+			gtk_tree_path_free (path);
+		} else {
+			put_cursor (3);
+			atk_selection_add_selection (ATK_SELECTION (gtk_widget_get_accessible (pane)), 5);
+		}
+		break;
+	case 3:
+		if (waited - step_at < 5) {
+			return G_SOURCE_CONTINUE;
+		}
+		report (is_selected (3) && is_selected (5) && selected_count () == 2, "bx.txt and cx.txt are selected");
+		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
+		break;
+	case 4:
+		if (!answer_delete_question ()) {
+			if (waited - step_at > 50) {
+				report (FALSE, "Shift+Delete asks about both");
+				finish ();
+				return G_SOURCE_REMOVE;
+			}
+			return G_SOURCE_CONTINUE;
+		}
+		break;
+	case 5:
+		if (item_count () != 4) {
+			if (waited - step_at > 100) {
+				report (FALSE, "bx.txt and cx.txt left the view");
+				finish ();
+				return G_SOURCE_REMOVE;
+			}
+			return G_SOURCE_CONTINUE;
+		}
+		/* A moment for the view to finish the change, longer if it's slow to. */
+		if (waited - step_at < 5 || (!(is_selected (2) && selected_count () == 1) && waited - step_at < 50)) {
+			return G_SOURCE_CONTINUE;
+		}
+		report (is_selected (2) && selected_count () == 1,
+			"deleting 2 apart left b.txt, the item before the first, selected");
+		break;
+	case 6:
 		/* sub, a.txt, b.txt, c.txt: folders first, so b.txt is third. */
 		put_cursor (2);
 		break;
-	case 3:
+	case 7:
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
 		report (is_selected (2) && selected_count () == 1, "b.txt is selected");
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		break;
-	case 4:
+	case 8:
 		if (!answer_delete_question ()) {
 			if (waited - step_at > 50) {
 				report (FALSE, "Shift+Delete asks the delete question");
@@ -344,7 +390,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		report (TRUE, "Shift+Delete asks the delete question");
 		break;
-	case 5:
+	case 9:
 		if (item_count () != 3) {
 			if (waited - step_at > 100) {
 				report (FALSE, "b.txt left the view");
@@ -355,7 +401,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		report (TRUE, "b.txt left the view");
 		break;
-	case 6:
+	case 10:
 		/* A moment for the view to finish the change, longer if it's slow to. */
 		if (waited - step_at < 5 || (!(is_selected (1) && selected_count () == 1) && waited - step_at < 50)) {
 			return G_SOURCE_CONTINUE;
@@ -370,7 +416,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		   has somewhere other than the viewed folder to go. */
 		key (GDK_KEY_End, 0);
 		break;
-	case 7:
+	case 11:
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
@@ -380,7 +426,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		put_cursor (0);
 		key (GDK_KEY_Right, 0);
 		break;
-	case 8:
+	case 12:
 		if (waited - step_at < 10) {
 			return G_SOURCE_CONTINUE;
 		}
@@ -388,7 +434,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK),
 			"Ctrl+V is bound");
 		break;
-	case 9:
+	case 13:
 		if (dolphin) {
 			if (entries_in (folder_path) < 4) {
 				if (waited - step_at > 100) {
@@ -414,7 +460,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		report (TRUE, "Ctrl+V pasted into the selected expanded folder");
 		break;
-	case 10:
+	case 14:
 		/* The paste left its copy selected, inside sub, so the plain
 		   target is still sub. */
 		if (waited - step_at < 10) {
@@ -441,7 +487,7 @@ tick (G_GNUC_UNUSED gpointer data)
 						   GDK_CONTROL_MASK | GDK_SHIFT_MASK),
 			"Ctrl+Shift+V is bound");
 		break;
-	case 11:
+	case 15:
 		if (dolphin) {
 			if (!in_folder ("sub/c.txt")) {
 				if (waited - step_at > 100) {

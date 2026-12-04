@@ -8077,6 +8077,7 @@ action_copy_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callb
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_COPY, dest_location);
 	g_free (dest_location);
@@ -8090,6 +8091,7 @@ action_move_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callb
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_MOVE, dest_location);
 	g_free (dest_location);
@@ -8361,16 +8363,17 @@ open_as_root (G_GNUC_UNUSED NemoView *view, const gchar *path)
         return;
     }
 
-    gchar *argv[4];
-    argv[0] = (gchar *)"pkexec";
-    argv[1] = (gchar *)NEMO_APP_SLUG;
-    argv[2] = g_strdup (path);
-    argv[3] = NULL;
+    g_autofree char *exe = nemo_get_exe_path ();
+    g_auto(GStrv) argv = nemo_open_as_root_argv (exe, path, gdk_display_get_name (gtk_widget_get_display (GTK_WIDGET (view))), NULL);
     GPid pid;
-    g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
-                  NULL, NULL, &pid, NULL);
-    g_child_watch_add(pid, (GChildWatchFunc)cb_open_as_root_watch, NULL);
-    g_free (argv[2]);
+
+    if (argv == NULL) {
+        g_warning ("Open as Root: can't name our own program or the display");
+        return;
+    }
+    if (g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, NULL)) {
+        g_child_watch_add (pid, (GChildWatchFunc) cb_open_as_root_watch, NULL);
+    }
 #endif
 }
 

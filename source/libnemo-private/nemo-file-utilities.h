@@ -69,9 +69,6 @@ void     nemo_move_old_config_dir_for_test       (const char *legacy,
  */
 char *   nemo_get_xdg_dir                        (const char *type);
 char *   nemo_get_user_directory                 (void);
-char *   nemo_get_desktop_directory              (void);
-GFile *  nemo_get_desktop_location               (void);
-char *   nemo_get_desktop_directory_uri          (void);
 char *   nemo_get_home_directory_uri             (void);
 gboolean nemo_is_desktop_directory_file          (GFile *dir,
 						      const char *filename);
@@ -101,9 +98,12 @@ char *   nemo_compute_search_title_for_location (GFile *location);
 void     nemo_note_process_start                 (void);
 gint64   nemo_get_uptime_seconds                 (void);
 char *   nemo_format_uptime                      (gint64 seconds);
-/* This function returns something that needs to be freed with g_free,
- * isn't NULL, but isn't garaunteed to exist */
-char *   nemo_get_desktop_directory_uri_no_create (void);
+/* Never NULL, freed by the caller, and not made here: a lookup that made the folder left a Desktop in every home a window opened in. */
+char *   nemo_get_desktop_directory              (void);
+GFile *  nemo_get_desktop_location               (void);
+char *   nemo_get_desktop_directory_uri          (void);
+/* For when the user sends something there. */
+void     nemo_ensure_desktop_directory           (void);
 
 /* Locate a file in either the uers directory or the datadir. */
 /* Installed data, translations and helper binaries, resolved against the
@@ -116,6 +116,13 @@ const char * nemo_get_bin_dir                    (void);
 const char * const * nemo_get_system_data_dirs   (void);
 /* The running executable itself. NULL when the platform gives no answer. */
 char *       nemo_get_exe_path                   (void);
+#ifndef G_OS_WIN32
+/* pkexec's argv to start @exe as root on @folder, shown on @display. @policy_dir is where polkit's actions are, NULL for the system's. NULL when it can't be done. */
+char **      nemo_open_as_root_argv              (const char *exe,
+                                                  const char *folder,
+                                                  const char *display,
+                                                  const char *policy_dir);
+#endif
 /* Point the runtime at our own prefix. Must be the first thing main does. */
 void         nemo_setup_runtime_environment      (void);
 /* Sets @var for this process only. A program of the user's, or a new copy of

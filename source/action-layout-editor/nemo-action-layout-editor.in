@@ -1,17 +1,43 @@
 #!/bin/sh
-# Resolve the data dir from this script's own location, so a relocated prefix
-# still finds the editor; fall back to where it was configured to install.
+# Resolve the data dir from this script's own location, so a relocated prefix still finds the editor; fall back to where it was configured to install.
 self="$0"
-while [ -L "$self" ]; do
-	link="$(readlink "$self")"
-	case "$link" in
-		/*) self="$link" ;;
-		 *) self="$(dirname "$self")/$link" ;;
+while [ -L "${self}" ]; do
+	link="$(readlink "${self}")"
+	case "${link}" in
+		/*) self="${link}" ;;
+		 *) self="$(dirname "${self}")/${link}" ;;
 	esac
 done
-prefix="$(cd "$(dirname "$self")/.." && pwd)"
+prefix="$(cd "$(dirname "${self}")/.." && pwd)"
 
 editor="${prefix}/share/@APP_SLUG@/layout-editor/nemo_action_layout_editor.py"
-[ -f "$editor" ] || editor="@PKG_DATADIR@/layout-editor/nemo_action_layout_editor.py"
+[ -f "${editor}" ] || editor="@PKG_DATADIR@/layout-editor/nemo_action_layout_editor.py"
 
-exec "$editor" "$@"
+# First python3 or python3.N that has PyGObject, by PATH order. FreeBSD's pkg often gives only python3.N, and macOS's /usr/bin/python3 has no gi; Homebrew and MacPorts come last, for a start from Finder with a bare PATH.
+find_python() {
+	dirs="${PATH}:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin"
+	while [ -n "${dirs}" ]; do
+		dir="${dirs%%:*}"
+		case "${dirs}" in
+			*:*) dirs="${dirs#*:}" ;;
+			  *) dirs="" ;;
+		esac
+		# An empty PATH entry means the current folder; don't run a python from there.
+		[ -n "${dir}" ] || continue
+		for py in "${dir}"/python3 "${dir}"/python3.[0-9]*; do
+			case "${py##*/}" in *-*) continue ;; esac
+			[ -f "${py}" ] && [ -x "${py}" ] || continue
+			if "${py}" -c 'import gi' >/dev/null 2>&1; then
+				echo "${py}"
+				return 0
+			fi
+		done
+	done
+	return 1
+}
+
+if ! python="$(find_python)"; then
+	echo "${0##*/}: needs Python 3 with PyGObject (gi), and no python3 found has it" >&2
+	exit 1
+fi
+exec "${python}" "${editor}" "$@"

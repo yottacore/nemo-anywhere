@@ -14,10 +14,13 @@
 #include <libnemo-private/nemo-directory-notify.h>
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-global-preferences.h>
+#include <libnemo-private/nemo-share.h>
 
 #include "nemo-tree-sidebar-model.h"
 #ifdef G_OS_WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 
 #include "test-scratch.h"
@@ -199,6 +202,9 @@ static gboolean hidden_back (void) { return has_child ("hidden-only"); }
 static gboolean secret_listed (void) { return iter_for ("hidden-only/" SECRET, &(GtkTreeIter){0}); }
 static gboolean reprobe_settled (void) { return !has_child ("reprobe"); }
 static gboolean reprobe_back (void) { return has_child ("reprobe"); }
+#ifndef G_OS_WIN32
+static gboolean linker_settled (void) { return !has_child ("linker"); }
+#endif
 
 /* A row that says it has children must have some, and the other way round. */
 static void
@@ -255,6 +261,31 @@ main (int argc, char *argv[])
 		g_free (file);
 		g_free (top);
 	}
+#ifndef G_OS_WIN32
+	/* linker holds only a link onto a share, and local-link only one to a
+	   local folder. The share's folder is real, so following the link would
+	   find a folder there. */
+	make_dir ("share/far");
+	make_dir ("tree/linker");
+	make_dir ("tree/local-link");
+	{
+		char *share = g_build_filename (root_dir, "share", NULL);
+		char *far = g_build_filename (share, "far", NULL);
+		char *nas = g_build_filename (root_dir, "tree", "linker", "nas", NULL);
+		char *parent = g_build_filename (root_dir, "tree", "parent", NULL);
+		char *near = g_build_filename (root_dir, "tree", "local-link", "near", NULL);
+		const char *roots[] = { share, NULL };
+
+		check (symlink (far, nas) == 0);
+		check (symlink (parent, near) == 0);
+		nemo_share_set_roots_for_test (roots);
+		g_free (near);
+		g_free (parent);
+		g_free (nas);
+		g_free (far);
+		g_free (share);
+	}
+#endif
 	{
 		char *tree_dir = g_build_filename (root_dir, "tree", NULL);
 		g_free (root_dir);
@@ -289,6 +320,15 @@ main (int argc, char *argv[])
 	/* Known to be empty before anyone opens them. */
 	check (wait_for (empty_settled));
 	check (has_child ("parent"));
+
+#ifndef G_OS_WIN32
+	/* The look-ahead takes a link onto a share as the link, which the tree
+	   doesn't show, so it never goes to the share. A link to a local folder
+	   is followed and counts. */
+	check (wait_for (linker_settled));
+	pump_for (200);
+	check (has_child ("local-link"));
+#endif
 
 	/* Hidden folders count for the look-ahead, so this one keeps its
 	 * expander until it is opened and found to show nothing. */
@@ -396,6 +436,7 @@ main (int argc, char *argv[])
 	gtk_widget_destroy (window);
 	g_object_unref (sort_model);
 	g_object_unref (model);
+	nemo_share_set_roots_for_test (NULL);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

@@ -133,6 +133,8 @@ struct NemoIconContainerDetails {
 
 	/* Current icon for keyboard navigation. */
 	NemoIcon *keyboard_focus;
+	/* Nemo Anywhere: the icon last clicked, where Ctrl and Shift keys count from while there's no keyboard focus. Never drawn, so a click shows no outline (2026112815520054). */
+	NemoIcon *click_focus;
 	NemoIcon *keyboard_rubberband_start;
 
 	/* Rubberbanding status. */

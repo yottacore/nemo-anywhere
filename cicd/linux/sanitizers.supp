@@ -25,6 +25,12 @@ leak:FcCharSetFindLeafCreate
 # and the rest of the lane runs with animations off.
 leak:gtk_css_value_calc_multiply
 
+# GTK 3.24's path bar takes a folder's parent twice in _gtk_path_bar_set_file
+# for a local folder, and the second overwrites the first without its unref, so
+# each folder a file chooser shows drops one GFile. Still on the gtk-3-24 branch.
+# Matches only on a whole stack, which dg5b4 has.
+leak:_gtk_path_bar_set_file
+
 # Mesa's GLX setup when GTK opens the display; nothing of ours calls into it,
 # and it's the user's own driver.
 leak:libGLX_mesa.so.0

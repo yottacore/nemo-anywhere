@@ -31,6 +31,8 @@
  * one: a drag that has CF_HDROP and none of the formats the toolkit reads gets
  * a text/uri-list beside it, and what the program allows is kept for the drop
  * code to read. The toolkit never takes its targets back, so neither do we.
+ *
+ * A move of files is ours to finish, so the program is told it was moved here, not left for it to delete.
  */
 
 #include <config.h>
@@ -49,6 +51,7 @@
 #define URI_LIST_FORMAT L"text/uri-list"
 #define ICON_LIST_FORMAT L"x-special/gnome-icon-list"
 #define SHELL_ID_LIST_FORMAT L"Shell IDList Array"
+#define PERFORMED_EFFECT_FORMAT L"Performed DropEffect"
 
 #define ALL_EFFECTS (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
 
@@ -378,6 +381,37 @@ readable (IDataObject *data)
 	return &self->iface;
 }
 
+/* Files, which the views move with a job of their own. Text or a picture they only read. */
+static gboolean
+carries_files (IDataObject *data)
+{
+	return offers (data, CF_HDROP) ||
+		offers (data, RegisterClipboardFormatW (SHELL_ID_LIST_FORMAT)) ||
+		offers (data, RegisterClipboardFormatW (URI_LIST_FORMAT)) ||
+		offers (data, RegisterClipboardFormatW (ICON_LIST_FORMAT));
+}
+
+/* Microsoft's "Handling Optimized Move Operations": an effect other than Move, plus Performed DropEffect set to None, tells the program the target moved the files itself and it mustn't delete them. */
+static void
+say_moved_here (IDataObject *data, DWORD *effect)
+{
+	FORMATETC fmt = hglobal_format (RegisterClipboardFormatW (PERFORMED_EFFECT_FORMAT));
+	STGMEDIUM medium;
+	DWORD none = DROPEFFECT_NONE;
+
+	*effect = DROPEFFECT_NONE;
+
+	memset (&medium, 0, sizeof (medium));
+	medium.tymed = TYMED_HGLOBAL;
+	medium.hGlobal = block_from (&none, sizeof (none));
+	if (medium.hGlobal == NULL) {
+		return;
+	}
+	if (FAILED (IDataObject_SetData (data, &fmt, &medium, TRUE))) {
+		ReleaseStgMedium (&medium);
+	}
+}
+
 /* The drop target Windows sees */
 
 static void
@@ -493,6 +527,11 @@ target_drop (IDropTarget *iface, IDataObject *data, DWORD keys, POINTL pt, DWORD
 	}
 
 	hr = IDropTarget_Drop (self->inner, shown, keys, pt, effect);
+
+	/* The toolkit says Move, but the move job runs after this returns, so a program that deletes on Move could delete what the job hasn't copied yet. */
+	if (SUCCEEDED (hr) && data != NULL && effect != NULL && (*effect & DROPEFFECT_MOVE) != 0 && carries_files (data)) {
+		say_moved_here (data, effect);
+	}
 
 	if (shown != NULL) {
 		IDataObject_Release (shown);
