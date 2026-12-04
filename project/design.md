@@ -770,7 +770,7 @@ Stock Debian 13 is the known-good baseline, in `cicd/linux/Dockerfile.dev`, whic
 
 - `-Dextension_library=static` builds the extension API into the program, the way the release does. The default, `shared`, installs it as a library with headers and a pkg-config file for extensions to build against.
 
-- The action layout editor is a separate PyGObject script rather than part of the program, so at run time it wants `python3-gi`, `python3-gi-cairo`, and `gir1.2-gtk-3.0`. Nothing else needs them, and without them only that one window is missing.
+- The action layout editor is a separate PyGObject script rather than part of the program, so at run time it wants `python3-gi`, `python3-gi-cairo`, and `gir1.2-gtk-3.0`. Nothing else needs them, and without them only that one window is missing. Its launcher runs the first `python3` or `python3.N` on PATH that has PyGObject, then tries Homebrew's and MacPorts' bin folders.
 
 Release builds don't use this container. They are built against an older glibc, for reasons under [Release artifacts and packaging](#release-artifacts-and-packaging).
 
@@ -802,7 +802,7 @@ FreeBSD 15.1 on amd64 is the known-good baseline. The build is native, with the 
 
 - The binary is at `build/src/nemo-anywhere`, as on Linux. It builds with no warnings under `-Dwerror=true`.
 
-- The action layout editor wants `py312-pygobject` at run time.
+- The action layout editor wants `py312-pygobject` at run time. Its launcher finds `python3.12` when the `python3` link isn't installed.
 
 - BMP, ICO, XPM, XBM, and PNM thumbnails want `gdk-pixbuf-extra` at run time. gdk-pixbuf has left those loaders out of a default build since 2.42.11, and FreeBSD's package follows that. Without it the app hands those formats to ImageMagick when it's installed, and otherwise they keep their plain icon.
 

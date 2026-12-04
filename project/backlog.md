@@ -826,7 +826,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
 	- ID: 2026112815520062
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -836,10 +836,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: on FreeBSD install the pkg and PyGObject as its message says, then press Layout editor in Settings.
 	- Incorrect behavior: nothing opens. FreeBSD has no `/usr/bin/python3`, and on macOS that one has no PyGObject.
 	- Expected behavior: it runs, as the FreeBSD pkg message promises.
-	- Reproduced: no. Read only, from the released FreeBSD tarball.
+	- Reproduced: 20261204, Linux, with stand-in pythons on PATH. The launcher ran the script by its first line, so it got `/usr/bin/python3` whatever PATH held. Not seen on a FreeBSD or macOS box.
 	- Possible cause: the script's first line names `/usr/bin/python3`.
 	- Origin: inherited from upstream 6.6.4. The pkg message is from 6f96777c 20261007. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Test case: dd5f0, Prefix check. The moved launcher, with only a `python3.12` that has PyGObject on PATH, and with a `python3` without it ahead of one with it, has to run the editor beside it.
+	- Needs external testing: on vmFreeBSD, the `-bsd-` tarball's launcher, with the default PyGObject package and no `python3` package, gets past Python to the editor. On b26, the launcher with Homebrew's `pygobject3` takes Homebrew's python over `/usr/bin/python3`.
+	- Actual cause: the launcher ran the script by its first line, `/usr/bin/python3`. FreeBSD has none, since its packages give `python3.N` and the plain `python3` link is a package of its own. macOS has one without PyGObject.
+	- Decisions: the python is found at run time, not at build time, since the Linux tarball is built in a container and runs on other distros. PATH order wins. Only `import gi` is tried, the editor's first import. A `python3.N-config` is skipped, and so is an empty PATH entry, so nothing runs from the current folder. With none found, the launcher says so on stderr and exits 1.
+	- Actual fix: the launcher runs the editor with the first `python3` or `python3.N` on PATH that imports `gi`, then tries Homebrew's and MacPorts' bin folders. The script's first line is `#!/usr/bin/env python3`.
+	- Swept: every installed Python script naming `/usr/bin/python3`. `myaction.py`, the sample action's script, is off by default and inherited, and left as is. The install scripts, `generate_additional_file` and the action string tools run at build time. `lesettings.py` already used `env python3`, and is imported, not run. Settings starts the editor only through the launcher; its unquoted command line is item 117.
+	- Verified: dd5f0 fails on the beta2 tarball's launcher, all 4 runs, and passes with the new launcher and script in that tarball. The launcher meson generates runs a `python3.12` found on PATH. dg52y passes. `--backlog-run-quick format lint` passes.
+	- Branch: dec4-2026112815520062
+	- Note: 20261204, dd5f0's stub editor keeps the real script's first line, and its moved and linked runs put a stand-in python with PyGObject first on PATH, since the launcher no longer runs the script by that line. What those 2 runs check is unchanged.
+	- Commit: 81babb71
 
 - Code review 20261128 item 63. After a switch of view type, the folder bars still use the old view, so "More info" in the scripts or actions folder crashes and Restore in the trash does nothing.
 	- ID: 2026112815520063
