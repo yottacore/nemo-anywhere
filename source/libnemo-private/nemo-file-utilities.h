@@ -116,6 +116,13 @@ const char * nemo_get_bin_dir                    (void);
 const char * const * nemo_get_system_data_dirs   (void);
 /* The running executable itself. NULL when the platform gives no answer. */
 char *       nemo_get_exe_path                   (void);
+#ifndef G_OS_WIN32
+/* pkexec's argv to start @exe as root on @folder, shown on @display. @policy_dir is where polkit's actions are, NULL for the system's. NULL when it can't be done. */
+char **      nemo_open_as_root_argv              (const char *exe,
+                                                  const char *folder,
+                                                  const char *display,
+                                                  const char *policy_dir);
+#endif
 /* Point the runtime at our own prefix. Must be the first thing main does. */
 void         nemo_setup_runtime_environment      (void);
 /* Sets @var for this process only. A program of the user's, or a new copy of

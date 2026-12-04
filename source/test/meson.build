@@ -948,6 +948,18 @@ test('dbcw5 Terminal fallback test',
   args: []
 )
 
+# Windows elevates through UAC, not pkexec.
+if not is_windows
+  test('dg5f3 Open as Root display test',
+    executable('test-nemo-open-as-root',
+      [ 'test-nemo-open-as-root.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: []
+  )
+endif
+
 test('dbcw6 Extension column test',
   executable('test-nemo-column',
     [ 'test-nemo-column.c' ],

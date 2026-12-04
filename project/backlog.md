@@ -796,7 +796,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
 	- ID: 2026112815520061
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on UAT
+		- Only the real prompt on an installed package is left, below.
+	- Needs hand testing: on X11, install the .deb or the tarball, choose Open as Root on a folder, and authenticate. A root window opens on that folder.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -806,10 +808,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: install the .deb, .rpm, or tarball, choose Open as Root, and authenticate.
 	- Incorrect behavior: the root copy starts with no display and no window appears.
 	- Expected behavior: design.md, "Hide or gray out what a platform can't do, rather than failing at it."
-	- Reproduced: no. Read only.
+	- Reproduced: in part, 20261204. The command Open as Root ran, given pkexec's cleared environment, reached the program with no display and no X authority. pkexec itself wasn't run.
 	- Possible cause: pkexec keeps the display only for an action whose policy allows a GUI, and that policy is installed only by a build into `/usr`.
+	- Actual cause: pkexec matches a policy by the exact program path. The packages leave the policy out, and polkit reads it only from the system's own folder, so a tarball, an install under `/opt`, or a `/usr/local` build never has one. Without it pkexec drops DISPLAY and XAUTHORITY.
 	- Origin: db7a551b 20260908 (trim the drop). Open as Root is inherited. Not seen by an earlier round. Plausible.
-	- Test case: none yet.
+	- Decisions:
+		- Open as Root works from every install, rather than being hidden. When our own policy names this exact program, pkexec runs it as before. Otherwise it runs it through `env` with DISPLAY and XAUTHORITY set, the 2 that the policy would keep.
+		- So the prompt there names `env` and the command line, not "Run Nemo Anywhere with elevated privileges".
+		- With no XAUTHORITY set, the home's `.Xauthority` is passed when it exists, since root's own would be wrong.
+		- Our own path with `=` in it isn't started, since `env` would read it as a variable and run the folder.
+	- Actual fix: the command is built in one place, `nemo_open_as_root_argv`, and always names our own program by its full path. A failed start no longer watches a stray process id.
+	- Swept: the other pkexec start, the thumbnail problem bar's Fix, is item 83 (2026112815520083), which removes it. Wayland goes through `admin://`, which starts no copy.
+	- Branch: dec4-2026112815520061
+	- Commit: 4643257c
+	- Test case: dg5f3 Open as Root display test. It fails on the old command and passes after.
 
 - Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
 	- ID: 2026112815520062

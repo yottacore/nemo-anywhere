@@ -1310,6 +1310,67 @@ nemo_get_exe_path (void)
 	return exe;
 }
 
+#ifndef G_OS_WIN32
+/* pkexec matches an action by the exact path it's given, not the real one, so this has to compare against what we pass. */
+static gboolean
+root_policy_covers (const char *exe, const char *policy_dir)
+{
+	static const char *const system_dirs[] = { "/usr/share/polkit-1/actions", "/usr/local/share/polkit-1/actions", NULL };
+	const char *const given[] = { policy_dir, NULL };
+	const char *const *dirs = policy_dir != NULL ? given : system_dirs;
+	g_autofree char *want = g_strdup_printf ("\"org.freedesktop.policykit.exec.path\">%s</annotate>", exe);
+	int i;
+
+	for (i = 0; dirs[i] != NULL; i++) {
+		g_autofree char *path = g_build_filename (dirs[i], "org.nemo-anywhere.root.policy", NULL);
+		g_autofree char *text = NULL;
+
+		if (g_file_get_contents (path, &text, NULL, NULL) && strstr (text, want) != NULL && strstr (text, "\"org.freedesktop.policykit.exec.allow_gui\">true</annotate>") != NULL) {
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_open_as_root_argv (const char *exe, const char *folder, const char *display, const char *policy_dir)
+{
+	GPtrArray *argv;
+	const char *xauth;
+	g_autofree char *home_xauth = NULL;
+
+	if (exe == NULL || !g_path_is_absolute (exe) || folder == NULL) {
+		return NULL;
+	}
+	argv = g_ptr_array_new ();
+	g_ptr_array_add (argv, g_strdup ("pkexec"));
+	/* pkexec keeps the display only for an action whose policy allows a GUI. Packages leave the policy out, since polkit reads it only from the system's own folder, so name the display through env, or the root copy starts with none (2026112815520061). */
+	if (!root_policy_covers (exe, policy_dir)) {
+		/* env takes every leading NAME=VALUE as a variable, so an = in our own path would make it run the folder instead */
+		if (display == NULL || display[0] == '\0' || strchr (exe, '=') != NULL) {
+			g_ptr_array_free (argv, TRUE);
+			return NULL;
+		}
+		xauth = g_getenv ("XAUTHORITY");
+		if (xauth == NULL || xauth[0] == '\0') {
+			/* X's default is the home's file, and root's home isn't ours */
+			home_xauth = g_build_filename (g_get_home_dir (), ".Xauthority", NULL);
+			xauth = g_file_test (home_xauth, G_FILE_TEST_EXISTS) ? home_xauth : NULL;
+		}
+		g_ptr_array_add (argv, g_strdup ("/usr/bin/env"));
+		g_ptr_array_add (argv, g_strconcat ("DISPLAY=", display, NULL));
+		if (xauth != NULL) {
+			g_ptr_array_add (argv, g_strconcat ("XAUTHORITY=", xauth, NULL));
+		}
+	}
+	g_ptr_array_add (argv, g_strdup (exe));
+	g_ptr_array_add (argv, g_strdup (folder));
+	g_ptr_array_add (argv, NULL);
+	return (char **) g_ptr_array_free (argv, FALSE);
+}
+#endif
+
 /* The compiled-in prefix is only right for an install that stayed where it was
  * built. A relocated Linux prefix and every Windows layout put the data beside
  * the executable instead, which is why translations and the info-bar docs went
