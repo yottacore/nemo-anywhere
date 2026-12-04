@@ -33,6 +33,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- Tests: ddetk, the stopped 7z leak test, times out at its 30 s limit when the box is busy.
+	- ID: 2026120316450741
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261203-164507
+	- Opened by:
+	- Target version: rc.2
+	- Progress log:
+		- 20261203: timed out at 30.1 s in the dec3 gate run at load 67 on 32 cores. Alone 3 times right after, it passed at 24.2, 25.2 and 26.0 s. Older logs show about 9 s, or 0.2 s when 7z is missing. The round's 7z change is Windows only, so the Linux path didn't change.
+	- Test case: ddetk Stopped 7z leak test
+
 - A long list stacked under a group line in the settings file goes back to brackets once it's short.
 	- ID: 2026120316105467
 	- Type: Bug
