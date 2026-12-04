@@ -41,6 +41,8 @@
 
 import collections
 import concurrent.futures
+import ctypes
+import ctypes.util
 import json
 import os
 import re
@@ -238,14 +240,17 @@ def ctu_prepare(runs: Sequence[Run], clang: str | None, tmp: str, jobs: int) -> 
             bad += rc != 0
             for u in usrs:
                 where[u].add(full)
-    once = sorted((u, next(iter(f))) for u, f in where.items() if len(f) == 1)
+    # A preload probe defines libc's own functions, such as free, to watch them; indexed, the analyzer reads that body instead of libc's model and every free reads as a leak.
+    libc = ctypes.CDLL(ctypes.util.find_library("c"))
+    interposed = {u for u in where if (m := re.fullmatch(r"c:@F@(\w+)", u)) and hasattr(libc, m.group(1))}
+    once = sorted((u, next(iter(f))) for u, f in where.items() if len(f) == 1 and u not in interposed)
     with open(os.path.join(tmp, "externalDefMap.txt"), "w", encoding="utf-8") as f:
         f.writelines(f"{len(u)}:{u} {path}\n" for u, path in once)
     # JSON is YAML, which the invocation list is read as.
     with open(os.path.join(tmp, "invocations.yaml"), "w", encoding="utf-8") as f:
         json.dump({full: [clang, full] + flags(full, e) for full, e in firsts.items()}, f)
-    print(f"### CTU index: {len(firsts)} files, {len(once)} functions, {len(where) - len(once)} defined in more"
-          f" than one file, {bad} files not indexed")
+    print(f"### CTU index: {len(firsts)} files, {len(once)} functions, {len(where) - len(once) - len(interposed)} defined in more"
+          f" than one file, {len(interposed)} of libc's left to its model, {bad} files not indexed")
     sys.stdout.flush()
     return [x for kv in ("experimental-enable-naive-ctu-analysis=true", "ctu-dir=" + tmp,
                          "ctu-invocation-list=" + os.path.join(tmp, "invocations.yaml"))
