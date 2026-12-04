@@ -228,8 +228,7 @@ click_place (guint button)
 	return TRUE;
 }
 
-/* Each step waits for what the one before set going. Up to 10 seconds each,
- * and a few ticks more once it is there, so the widths have settled. */
+/* Each step waits for what the one before set going. Up to 30 seconds each, since the sanitizer build under load has passed 10, and a few ticks more once it is there, so the widths have settled. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -239,8 +238,11 @@ tick (G_GNUC_UNUSED gpointer data)
 	char *line;
 	int width;
 
-	if (++waited > 100) {
-		report (FALSE, "timed out waiting");
+	if (++waited > 300) {
+		char *what = g_strdup_printf ("timed out waiting at step %d", step);
+
+		report (FALSE, what);
+		g_free (what);
 		finish ();
 		return G_SOURCE_REMOVE;
 	}
