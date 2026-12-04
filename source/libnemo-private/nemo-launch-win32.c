@@ -386,6 +386,21 @@ set_failed_line (GError      **error,
 	g_free (reason);
 }
 
+/* Every start here takes its program from this. A bare name is found the way the rest of the app finds one, the exe's own folder before PATH, and never the current folder. The shell and CreateProcess both look in a current folder first, ours or the one the program starts in, so a name is never handed to them as it is (2026120315261902). A relative path finds nothing.
+ * Returns: (transfer full): free with g_free */
+static gchar *
+program_or_fail (const gchar  *exe,
+		 GError      **error)
+{
+	gchar *program = g_path_is_absolute (exe) ? g_strdup (exe) : nemo_find_program (exe);
+
+	if (program == NULL) {
+		SetLastError (ERROR_FILE_NOT_FOUND);
+		set_failed (error, exe);
+	}
+	return program;
+}
+
 static GMutex                    failed_lock;
 static GHashTable               *failed_programs;
 static NemoLaunchWin32FailedFunc failed_func;
@@ -593,19 +608,26 @@ nemo_launch_win32_run (const gchar  *exe,
 		       const gchar  *workdir,
 		       GError      **error)
 {
-	gchar *line;
+	gchar *program, *line;
 	gboolean started;
 	DWORD failure;
 
 	g_return_val_if_fail (exe != NULL, FALSE);
 
-	if (nemo_launch_win32_via_shell (exe, args, workdir)) {
+	program = program_or_fail (exe, error);
+	if (program == NULL) {
+		return FALSE;
+	}
+
+	if (nemo_launch_win32_via_shell (program, args, workdir)) {
+		g_free (program);
 		return TRUE;
 	}
 
 	line = args != NULL && args[0] != '\0'
-		? g_strdup_printf ("\"%s\" %s", exe, args)
-		: g_strdup_printf ("\"%s\"", exe);
+		? g_strdup_printf ("\"%s\" %s", program, args)
+		: g_strdup_printf ("\"%s\"", program);
+	g_free (program);
 
 	nemo_launch_win32_user_environ_enter ();
 	started = nemo_launch_win32_via_service (line, workdir) || direct_start (line, workdir);
@@ -627,33 +649,50 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 			       GError      **error)
 {
 	gchar *args = NULL;
-	gchar *exe;
+	gchar *exe, *program, *line;
 	gboolean started;
 	DWORD failure;
 
 	g_return_val_if_fail (command_line != NULL, FALSE);
 
 	exe = nemo_launch_win32_split_command (command_line, &args);
-	started = nemo_launch_win32_via_shell (exe, args, workdir);
+	program = program_or_fail (exe, error);
+	if (program == NULL) {
+		g_free (args);
+		g_free (exe);
+		return FALSE;
+	}
+
+	started = nemo_launch_win32_via_shell (program, args, workdir);
+
+	/* The line as it was built, not as it was split, so nothing about the quoting has to survive a round trip. Only a name that was looked up goes back in front, as its path, with the rest of the line as it came. */
+	if (strcmp (program, exe) == 0) {
+		line = g_strdup (command_line);
+	} else {
+		line = args != NULL
+			? g_strdup_printf ("\"%s\" %s", program, args)
+			: g_strdup_printf ("\"%s\"", program);
+	}
 	g_free (args);
 	g_free (exe);
+	g_free (program);
 
 	if (started) {
+		g_free (line);
 		return TRUE;
 	}
 
-	/* The line as it was built, not as it was split, so nothing about the
-	 * quoting has to survive a round trip. */
 	nemo_launch_win32_user_environ_enter ();
-	started = nemo_launch_win32_via_service (command_line, workdir) || direct_start (command_line, workdir);
+	started = nemo_launch_win32_via_service (line, workdir) || direct_start (line, workdir);
 	failure = GetLastError ();
 	nemo_launch_win32_user_environ_leave ();
 
 	if (!started) {
 		SetLastError (failure);
-		set_failed_line (error, command_line);
+		set_failed_line (error, line);
 	}
 
+	g_free (line);
 	return started;
 }
 
@@ -916,12 +955,8 @@ spawn_hidden (const gchar * const  *argv,
 	gboolean started = FALSE;
 	DWORD failure = 0;
 
-	/* A bare name is found the way the rest of the app finds one, the exe's
-	 * own folder before PATH, and never the current folder. */
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
+	program = program_or_fail (argv[0], error);
 	if (program == NULL) {
-		SetLastError (ERROR_FILE_NOT_FOUND);
-		set_failed (error, argv[0]);
 		return FALSE;
 	}
 
@@ -1189,10 +1224,8 @@ nemo_launch_win32_spawn (const gchar * const  *argv,
 
 	g_return_val_if_fail (argv != NULL && argv[0] != NULL, FALSE);
 
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
+	program = program_or_fail (argv[0], error);
 	if (program == NULL) {
-		SetLastError (ERROR_FILE_NOT_FOUND);
-		set_failed (error, argv[0]);
 		return FALSE;
 	}
 
@@ -1254,10 +1287,8 @@ nemo_launch_win32_new_copy (const gchar * const  *argv,
 
 	g_return_val_if_fail (argv != NULL && argv[0] != NULL, FALSE);
 
-	program = g_path_is_absolute (argv[0]) ? g_strdup (argv[0]) : nemo_find_program (argv[0]);
+	program = program_or_fail (argv[0], error);
 	if (program == NULL) {
-		SetLastError (ERROR_FILE_NOT_FOUND);
-		set_failed (error, argv[0]);
 		return FALSE;
 	}
 

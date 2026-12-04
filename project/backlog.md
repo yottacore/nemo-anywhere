@@ -33,6 +33,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- On Windows, an Open With custom command with a field code such as `%f` opens the file with its default program, not the command.
+	- ID: 2026120321044944
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-210449
+	- Opened by: 2026120315261902
+	- Related IDs: 2026120315261902
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Open With, type `"C:\Program Files\Viewer\viewer.exe" %f` in the custom command box, and press OK.
+	- Incorrect behavior: read only. `needs_the_shell` in `nemo-associations-win32.c` takes any `%` and a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
+	- Expected behavior: the command runs with the file in place of `%f`, as on Linux, or the box says the field code isn't taken there.
+	- Reproduced: no. Plausible. Found while fixing 2026120315261902.
+	- Test case: none yet.
+
 - Option to write xattrs for files on external devices with filesystems that support it.
 	- ID: 2026112709525243
 	- Type: Enhancement
@@ -495,19 +511,28 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
 	- ID: 2026120315261902
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261203-152619
 	- Opened by: 2026112815520046
-	- Related IDs: 2026112815520046
+	- Related IDs: 2026112815520046, 2026120321044944
 	- Target OS: Windows
 	- Target version: rc.1
 	- Steps to reproduce: set an Open With custom command to a bare name, such as `myeditor %f`, and put a `myeditor.exe` in the folder of the file opened, or in the folder being browsed.
 	- Incorrect behavior: read only. `nemo_launch_win32_run_command` and `nemo_launch_win32_run` hand the line to the shell, or to `CreateProcessW` with no program path, and both look in a current folder before PATH.
 	- Expected behavior: a bare name is found the way `nemo_find_program` finds one, never in the current folder.
-	- Reproduced: no. Found while sweeping 2026112815520046, whose lookup these 2 paths don't go through. Plausible.
+	- Reproduced: yes, 20261203, under wine in the cross build. With a copy of a test program planted in the current folder and the folder it starts in, and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command each started the planted copy. Steps to reproduce with `%f` go another way, filed as 2026120321044944.
 	- Possible cause: `direct_start` and `nemo_launch_win32_via_shell` in `nemo-launch-win32.c` leave the search to Windows.
-	- Test case: none yet.
+	- Test case: ddqm2, Launch environment win32 test, check_no_current_folder: with the planted copy in the current folder and the start folder and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command all fail to start and nothing is written. With that folder on PATH by its full name the same line runs.
+	- Origin: the shell and service routes of the Windows launcher, which never looked a name up. Missed by the sweep of 2026112815520046. Confirmed under wine.
+	- Actual cause: `nemo_launch_win32_run` and `nemo_launch_win32_run_command` passed the name as it was to the shell, the management service and `CreateProcessW`, and each of them looks in a current folder first, ours or the one the program starts in.
+	- Actual fix: every start in `nemo-launch-win32.c` takes its program from one helper, which uses `nemo_find_program` for anything not absolute and fails with "Couldn't start" when it finds nothing. A name that was looked up goes back on the front of the line as its full path, and the rest of the line stays as it came.
+	- Decisions: a relative path with a folder part, such as `.\tool.exe`, isn't started, as in 2026112815520046. A name Windows would find only through its App Paths list, and not on PATH, isn't found either, the same as in the Open With box's own check. An absolute path goes on as it is.
+	- Swept: every program start in `nemo-launch-win32.c` now goes through the helper: `nemo_launch_win32_run`, `nemo_launch_win32_run_command`, the hidden start, `nemo_launch_win32_spawn` and `nemo_launch_win32_new_copy`. The callers that hand them a bare name: Explorer for Show in folder, the terminal and its `cmd.exe` fallback in `nemo-view-win32.c`, and Open With commands through `nemo_associations_win32_launch`. `nemo_launch_win32_open_path` and `nemo_launch_win32_open_uri` take a file or a link, never a program. In `nemo-view-win32.c`, "Open as Administrator" starts our own exe by its full path, and Explore hands the shell a folder. Grep: `CreateProcess`, `ShellExecute`, `via_shell`, `via_service` and `direct_start` in source/, outside tests.
+	- Verified: 20261203, under wine in the cross build, ddqm2 fails 13 checks with the old launcher and passes with the fix. dbzqh and dbedz pass. ddmbc fails its console broker check under wine, the same with the old launcher, so it says nothing either way. dbxjs fails 6 checks of names read from the registry under wine, none of which starts a program. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
+	- Needs external testing: ddqm2 in the native Windows gate on b29w.
+	- Branch: dec4-2026120315261902
+	- Commit: f198de12
 
 - The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
 	- ID: 2026120314354749
@@ -663,7 +688,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
 	- ID: 2026112815520059
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -673,10 +698,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: Open With, browse, and pick `C:\Program Files\Viewer\viewer.exe`.
 	- Incorrect behavior: the box gets the path in single quotes, the stop icon shows, and OK stays off.
 	- Expected behavior: the box's own tip, a path with spaces goes in double quotes. The browse button fills it that way.
-	- Reproduced: no for the dialog. The split of a single-quoted path was shown on Linux, 20261128.
+	- Reproduced: yes, 20261203, under wine in the cross build. dg5b4 picked `viewer.exe` under a `Program Files` folder with the real browse dialog. The box got the path in single quotes, its icon stayed on stop, and OK stayed off.
 	- Possible cause: the browse result is quoted the POSIX way.
 	- Origin: the quote is upstream's. It became a fault with the Windows paths work. A missed twin of that sweep. Plausible.
-	- Test case: none yet.
+	- Test case: dg5b4, Open With browse fills a valid command test: the browse button's own dialog picks a program in a folder with a space in its name. The box holds the path quoted the platform's way, splits back to that one path, shows the ok icon, OK comes on, and GLib reports no critical. Runs on Linux and Windows.
+	- Actual cause: the browse result was quoted with `g_shell_quote`, the POSIX way, while the box reads its line with the Windows rules.
+	- Actual fix: the browse result is quoted with `nemo_user_text_quote`, the one the box's split reads back, so on Windows the path goes in double quotes. Linux keeps the shell quoting. A separate commit stops the box comparing a typed or picked command with a NULL default when the type has no program set, which GLib reported as 2 criticals.
+	- Swept: the 4 other `g_shell_quote` calls in source/. One is `nemo_user_text_quote`'s own branch off Windows. The other 3 are in branches Windows doesn't build: the file manager's own exe for Open With, launching an executable in `nemo-mime-actions.c`, and the bulk renamer in `nemo-view.c`. None is left on a Windows path. The NULL default had one twin, `application_selected_cb`, which already allowed for it.
+	- Verified: 20261203, under wine in the cross build, dg5b4 fails 4 checks with the old quoting and passes with the fix. On Linux, dg5b4 failed on the NULL default's criticals before that fix and passes after, and dfsfq passes. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
+	- Needs external testing: dg5b4 in the native Windows gate on b29w.
+	- Branch: dec4-2026120315261902
+	- Commit: 314c3109, with 1d12b509 for the NULL default
 
 - Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
 	- ID: 2026112815520061

@@ -396,12 +396,12 @@ custom_entry_changed_cb (GtkEditable *entry, gpointer user_data)
                                                              G_APP_INFO_CREATE_NONE, NULL);
         default_app = default_app_for_type (chooser);
         gtk_widget_set_sensitive (chooser->details->set_as_default_button,
-                      !g_app_info_equal (info, default_app));
+                      default_app == NULL || !g_app_info_equal (info, default_app));
 
         gtk_widget_set_sensitive (chooser->details->add_button,
                       app_info_can_add (info, chooser->details->content_type));
 
-        g_object_unref (default_app);
+        g_clear_object (&default_app);
         if (chooser->details->custom_info != NULL) {
             g_object_unref (chooser->details->custom_info);
             chooser->details->custom_info = NULL;
@@ -438,7 +438,7 @@ custom_app_set (NemoMimeApplicationChooser *chooser,
                 GtkFileChooser             *dialog)
 {
     gchar *unquoted = gtk_file_chooser_get_filename (dialog);
-    gchar *quoted = g_shell_quote (unquoted);
+    gchar *quoted = nemo_user_text_quote (unquoted);
 
     gtk_entry_set_text (GTK_ENTRY (chooser->details->custom_entry), quoted);
     gtk_widget_grab_focus (chooser->details->custom_entry);

@@ -579,6 +579,15 @@ test('dfsfq Text around a NULL value test',
   args: []
 )
 
+test('dg5b4 Open With browse fills a valid command test',
+  executable('test-nemo-open-with-browse',
+    [ 'test-nemo-open-with-browse.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 test('da8rh User input parse test',
   executable('test-eel-user-input',
     [ 'test-eel-user-input.c' ],

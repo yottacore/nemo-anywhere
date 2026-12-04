@@ -17,7 +17,7 @@ gboolean nemo_launch_win32_open_path   (const gchar  *path,
 					const gchar  *workdir,
 					GError      **error);
 
-/* A named program. @args is a command tail the program parses itself, or NULL. */
+/* A named program. @args is a command tail the program parses itself, or NULL. A bare name is looked up as nemo_find_program does, never in a current folder, and a relative path isn't started. */
 gboolean nemo_launch_win32_run         (const gchar  *exe,
 					const gchar  *args,
 					const gchar  *workdir,
