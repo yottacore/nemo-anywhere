@@ -636,7 +636,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -649,12 +650,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux. The icon view is right.
 	- Actual cause: each removal overwrites the row to select, so the last one wins.
 	- Origin: inherited, with the change to "before" from ca8dfd8e 20261107. Its tests cover a single delete only. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- The icon view is left as it is. Removals come in view order, and the first one's hand-off unselects the rest, so it already picks the one before the first.
+		- A file of our own delete counts as selected once another in the same batch has handed off, since GTK can unselect the rest when the cursor leaves a removed row.
+	- Actual fix: the list view keeps one row to select for each batch of removals: the one before the first deleted row, or the one after it when that row was first. A pick that is itself deleted later in the batch gives way to the next one.
+	- Swept: the icon container's hand-off on removal, which was right. The list view's other removal path, which keeps the selection and hands nothing on. A later batch, after the cursor was already set, finds the rest unselected and hands nothing on.
+	- Verified: 20261203, df037 fails on the old code (the check that 2 apart leave b.txt selected) and passes with the fix. dezmt passes on both. dfpm1, dfpmc, dg1y4, dg1y5 and dg20g pass.
+	- Branch: dec4-2026112815520052
+	- Commit: aff5d23b
+	- Test case: df037 and dezmt, Edit keys test, list and icon views: bx.txt and cx.txt, 2 apart, with the focus on cx.txt, deleted together leave b.txt selected. dfpm1 and dfpmc run the same steps.
+		- 20261203: the counts went from 13 to 15 (df037), 14 to 16 (dfpm1), 11 to 13 (dfpmc) and 5 to 7 (dezmt). The first check reads "listed its 6 items", not 4, for the 2 files added.
+	- Acceptance signoff: Self-closed: df037 and dezmt pass.
+	- Closed: 20261203-222300
 
 - Code review 20261128 item 53. A plain click on an item that's already selected leaves the focus behind, so Shift+arrow and Ctrl+Space act from the old place.
 	- ID: 2026112815520053
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -666,12 +679,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the release moves the selection but not the cursor.
 	- Origin: inherited lines. A missed twin of 65d0964d 20261110, which fixed the Ctrl branch of the same function. Confirmed.
-	- Test case: none yet.
+	- Decisions:
+		- v1 and Classic keep theirs, since v1 is pinned as found (2026102016594100).
+	- Actual fix: under Nemo Anywhere the release after a plain click on a selected row sets the cursor there, which selects the row alone and moves the anchor with it. It's `click_moves_focus` in the list view's rules table.
+	- Swept: the middle button, which takes the same path. The icon container's release twin counts from the clicked icon through item 54's click focus.
+	- Verified: 20261203, dec8w fails on the old code (2 list view checks) and passes with the fix. de8bd and de8dm pass.
+	- Branch: dec4-2026112815520052
+	- Commit: 5a43196d
+	- Test case: dec8w, Selection rules test, Nemo Anywhere: in the list view Shift+Down and Ctrl+Space after a plain click on a row of a run, and in the icon view Shift+Right after the same.
+		- 20261203: dec8w's counts under Nemo Anywhere went from 104 to 108 in the list view, 114 to 118 in the icon view and 116 to 117 in the compact view, with item 54's checks.
+	- Acceptance signoff: Self-closed: dec8w passes.
+	- Closed: 20261203-222300
 
 - Code review 20261128 item 54. In the icon views, arrow keys after a Ctrl+click or a Shift+click start from the far end of the selection, not from the icon clicked.
 	- ID: 2026112815520054
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -686,7 +710,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: inherited start point. e0c59af7 20261109 didn't cover clicks. Not seen by an earlier round. Confirmed.
 	- Note: 2026102412041969 has clicks clear the focus so no outline shows. A fix needs a focus that isn't drawn.
 	- Sweep: Page Up and Page Down start from the same place. The list view has a similar fault after a Ctrl+click.
-	- Test case: none yet.
+	- Decisions:
+		- A focus of its own that is never drawn, so a click still shows no outline (2026102412041969), and plain keys after a Ctrl+click that takes an icon out still count from the range ends (2026111012592994).
+		- Ctrl+Space after a Shift+click toggles the icon clicked rather than the anchor, since the focus moved there.
+		- A press with any button sets it, the right button's too.
+	- Actual fix: under Nemo Anywhere the icon container keeps the icon last pressed as a click focus. Arrow keys with Ctrl or Shift, Shift with Page Up and Page Down, and Ctrl+Space start from it while there's no keyboard focus. A press elsewhere, Escape, a keyboard focus or the icon's removal clears it. Plain keys still count from the range ends.
+	- Swept: the arrow keys, Page Up and Page Down, Ctrl+Space, the icon's removal and the container's clear. The compact view shares the handler. The list view after a Shift+click or a Ctrl+click runs from the row clicked, since GTK moves its cursor there. The review's list view case came after a plain click on a selected row, which is item 53.
+	- Not covered by a test yet: Shift with Page Up and Page Down from the click focus, which differ only in a folder longer than a page.
+	- Verified: 20261203, dec8w fails on the old code (3 icon view checks and 1 compact view check) and passes with the fix. The 2 new list view checks pass with the fix and don't reach the changed lines. de8bd, de8dm, dec8v, ddy5f and de8ec pass.
+	- Branch: dec4-2026112815520052
+	- Commit: 5a43196d
+	- Test case: dec8w, Selection rules test, Nemo Anywhere: in the icon view Shift+Down after a Shift+click, Ctrl+Space after a Shift+click, and Ctrl+Shift+Down after Ctrl+clicks; in the compact view Shift+Down after a Shift+click; in the list view the same Shift+click and Ctrl+click cases. Counts are on 2026112815520053.
+	- Acceptance signoff: Self-closed: dec8w passes.
+	- Closed: 20261203-222300
 
 - Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
 	- ID: 2026112815520056

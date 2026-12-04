@@ -101,7 +101,7 @@ struct NemoListViewDetails {
 
 	GtkTreePath *double_click_path[2]; /* Both clicks in a double click need to be on the same row */
 
-	GtkTreePath *new_selection_path;   /* Path of the new selection after removing a file */
+	GtkTreeRowReference *new_selection; /* Row the selection goes to once a batch of removals ends */
 
 	GtkTreePath *hover_path;
 
@@ -876,6 +876,7 @@ button_event_modifies_selection (GdkEventButton *event)
 }
 
 static gboolean ctrl_click_moves_focus (void);
+static gboolean click_moves_focus (void);
 static gboolean ctrl_click_sets_anchor (void);
 static gboolean ctrl_band_adds (void);
 static gboolean shift_click_on_release (void);
@@ -925,7 +926,10 @@ nemo_list_view_did_not_drag (NemoListView *view,
 		    && ((event->state & eel_gtk_primary_mask (event->window)) != 0 ||
 			(event->state & GDK_SHIFT_MASK) == 0)
 		    && view->details->row_selected_on_button_down) {
-			if (!button_event_modifies_selection (event)) {
+			if (!button_event_modifies_selection (event) && click_moves_focus ()) {
+				/* Selects the row alone and moves the focus and the anchor there too (2026112815520053). */
+				gtk_tree_view_set_cursor (tree_view, path, NULL, FALSE);
+			} else if (!button_event_modifies_selection (event)) {
 				gtk_tree_selection_unselect_all (selection);
 				gtk_tree_selection_select_path (selection, path);
 			} else if (ctrl_click_moves_focus () &&
@@ -5345,6 +5349,9 @@ typedef struct {
 	/* A Ctrl+click that takes a row out moves the focus there, where v1's
 	   stays where it was. */
 	gboolean ctrl_click_moves_focus;
+	/* A plain click on a row of a selection moves the focus there as it
+	   selects the row alone, where v1's stays where it was. */
+	gboolean click_moves_focus;
 	/* Every band with Ctrl held adds to what was selected before the press,
 	   the right and middle buttons' too. v1's right and middle bands
 	   replace, and its Ctrl+Shift band keeps the run its press added. */
@@ -5385,6 +5392,7 @@ static const ListViewRules rules_anywhere = {
 	.band_end_takes_focus = TRUE,
 	.ctrl_click_sets_anchor = TRUE,
 	.ctrl_click_moves_focus = TRUE,
+	.click_moves_focus = TRUE,
 	.ctrl_band_adds = TRUE,
 	.shift_click_on_release = TRUE,
 };
@@ -5419,6 +5427,12 @@ static gboolean
 ctrl_click_moves_focus (void)
 {
 	return list_view_rules ()->ctrl_click_moves_focus;
+}
+
+static gboolean
+click_moves_focus (void)
+{
+	return list_view_rules ()->click_moves_focus;
 }
 
 static gboolean
@@ -6506,13 +6520,36 @@ nemo_list_view_end_file_changes (NemoView *view)
 
 	list_view = NEMO_LIST_VIEW (view);
 
-	if (list_view->details->new_selection_path) {
-		gtk_tree_view_set_cursor (list_view->details->tree_view,
-					  list_view->details->new_selection_path,
-					  NULL, FALSE);
-		gtk_tree_path_free (list_view->details->new_selection_path);
-		list_view->details->new_selection_path = NULL;
+	if (list_view->details->new_selection != NULL) {
+		GtkTreePath *path = gtk_tree_row_reference_get_path (list_view->details->new_selection);
+
+		if (path != NULL) {
+			gtk_tree_view_set_cursor (list_view->details->tree_view, path, NULL, FALSE);
+			gtk_tree_path_free (path);
+		}
+		g_clear_pointer (&list_view->details->new_selection, gtk_tree_row_reference_free);
 	}
+}
+
+/* Several of our own deletes in one batch each name a neighbor, and the one before the first deleted row wins, or the one after it when that row was first (2026112815520052). Removals come in view order, but the earliest row is kept whatever the order, and a pick that was itself deleted gives way. */
+static void
+keep_first_hand_off (NemoListView *view, GtkTreeRowReference *pick)
+{
+	GtkTreePath *had, *path;
+
+	if (pick == NULL) {
+		return;
+	}
+	had = view->details->new_selection != NULL ? gtk_tree_row_reference_get_path (view->details->new_selection) : NULL;
+	path = gtk_tree_row_reference_get_path (pick);
+	if (had != NULL && (path == NULL || gtk_tree_path_compare (had, path) <= 0)) {
+		gtk_tree_row_reference_free (pick);
+	} else {
+		g_clear_pointer (&view->details->new_selection, gtk_tree_row_reference_free);
+		view->details->new_selection = pick;
+	}
+	gtk_tree_path_free (had);
+	gtk_tree_path_free (path);
 }
 
 /* TRUE when the cursor is on path or a row under it. */
@@ -6607,8 +6644,9 @@ nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 		selection = gtk_tree_view_get_selection (list_view->details->tree_view);
 		file_path = gtk_tree_model_get_path (tree_model, &iter);
 
+		/* GTK can unselect the rest of a batch when the cursor leaves a removed row, so one already handing off counts the rest as selected. */
 		if (nemo_view_take_own_delete (view, file) &&
-		    gtk_tree_selection_path_is_selected (selection, file_path)) {
+		    (gtk_tree_selection_path_is_selected (selection, file_path) || list_view->details->new_selection != NULL)) {
 			/* The row before the one going takes the selection, or the one after it when it was first. Alone in the view, nothing does. */
 			temp_iter = iter;
 			path = gtk_tree_model_get_path (tree_model, &temp_iter);
@@ -6631,16 +6669,7 @@ nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 		gtk_tree_path_free (file_path);
 		drop_name_sample (list_view, file);
 
-		if (gtk_tree_row_reference_valid (row_reference)) {
-			if (list_view->details->new_selection_path) {
-				gtk_tree_path_free (list_view->details->new_selection_path);
-			}
-			list_view->details->new_selection_path = gtk_tree_row_reference_get_path (row_reference);
-		}
-
-		if (row_reference) {
-			gtk_tree_row_reference_free (row_reference);
-		}
+		keep_first_hand_off (list_view, row_reference);
 	}
 
 	/* The last match gone means the folder row has nothing left to say. */
@@ -7369,9 +7398,7 @@ nemo_list_view_finalize (GObject *object)
 	if (list_view->details->double_click_path[1]) {
 		gtk_tree_path_free (list_view->details->double_click_path[1]);
 	}
-	if (list_view->details->new_selection_path) {
-		gtk_tree_path_free (list_view->details->new_selection_path);
-	}
+	g_clear_pointer (&list_view->details->new_selection, gtk_tree_row_reference_free);
 	g_clear_pointer (&list_view->details->click_anchor, gtk_tree_row_reference_free);
 
 	g_list_free (list_view->details->cells);

@@ -994,6 +994,7 @@ anywhere_icon_keys (void)
 	int r2 = next_item (1, 1, 0);
 	int r3 = next_item (r2, 1, 0);
 	int r4 = next_item (r3, 1, 0);
+	char *run;
 
 	if (b1 < 0 || b2 < 0 || c1 < 0 || r4 < 0) {
 		report (FALSE, "there are 3 rows of 5 icons or more");
@@ -1059,6 +1060,30 @@ anywhere_icon_keys (void)
 	click (2, GDK_CONTROL_MASK);
 	key (GDK_KEY_space, GDK_CONTROL_MASK);
 	want (items (2, 4, -1), "Ctrl+Space after a Ctrl+click took an icon out puts it back");
+
+	/* #2026112815520054 */
+	click (c1, 0);
+	click (1, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want (run_of (b1, c1, -1), "Shift+Down after a Shift+click runs from the anchor to the icon below the one clicked");
+	click (c1, 0);
+	click (1, GDK_SHIFT_MASK);
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (run_of (1, c1, 1), "Ctrl+Space after a Shift+click takes the icon clicked out");
+	click (1, 0);
+	click (c1, GDK_CONTROL_MASK);
+	click (2, GDK_CONTROL_MASK);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	run = run_of (2, b2, -1);
+	want (g_strdup_printf ("1,%s,%d", run, c1), "Ctrl+Shift+Down after a Ctrl+click adds the run from the icon clicked");
+	g_free (run);
+	/* #2026112815520053 */
+	click (1, 0);
+	key (GDK_KEY_Right, GDK_SHIFT_MASK);
+	key (GDK_KEY_Right, GDK_SHIFT_MASK);
+	click (1, 0);
+	key (GDK_KEY_Right, GDK_SHIFT_MASK);
+	want (run_of (1, r2, -1), "a click on an icon of a run moves the focus there, for Shift+Right");
 
 	key (GDK_KEY_Escape, 0);
 	want (g_strdup (""), "Escape clears the selection");
@@ -1170,6 +1195,12 @@ anywhere_compact_keys (void)
 	key (GDK_KEY_space, GDK_CONTROL_MASK);
 	want (items (2, 4, -1), "Ctrl+Space after a Ctrl+click took an item out puts it back");
 
+	/* #2026112815520054 */
+	click (3, 0);
+	click (1, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want (run_of (2, 3, -1), "Shift+Down after a Shift+click runs from the anchor to the item below the one clicked");
+
 	key (GDK_KEY_Escape, 0);
 	want (g_strdup (""), "Escape clears the selection");
 	report (!outline_shown (), "and shows no focus outline");
@@ -1235,6 +1266,28 @@ anywhere_list_keys (void)
 	click (2, GDK_CONTROL_MASK);
 	key (GDK_KEY_space, GDK_CONTROL_MASK);
 	want (items (2, 4, -1), "a Ctrl+click that takes a row out moves the focus there, for Ctrl+Space");
+
+	/* #2026112815520053 */
+	click (1, 0);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	click (1, 0);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want (run_of (1, 2, -1), "a click on a row of a run moves the focus there, for Shift+Down");
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	click (1, 0);
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (g_strdup (""), "and for Ctrl+Space");
+	/* #2026112815520054 */
+	click (7, 0);
+	click (1, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want (run_of (2, 7, -1), "Shift+Down after a Shift+click runs from the anchor to the row below the one clicked");
+	click (1, 0);
+	click (7, GDK_CONTROL_MASK);
+	click (2, GDK_CONTROL_MASK);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	want (items (1, 2, 3, 7, -1), "Ctrl+Shift+Down after a Ctrl+click adds the run from the row clicked");
 
 	key (GDK_KEY_Escape, 0);
 	want (g_strdup (""), "Escape clears the selection");

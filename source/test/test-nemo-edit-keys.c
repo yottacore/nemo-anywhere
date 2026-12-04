@@ -21,10 +21,10 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Opens a folder of sub/, a.txt, b.txt, and c.txt in the view argv[3] names,
+/* Opens a folder of sub/, a.txt, b.txt, bx.txt, c.txt and cx.txt in the view argv[3] names,
  * list-view unless it's icon-view, with test-nemo-edit-keys-probe preloaded.
  * sub/ has inner.txt in it.
- * The probe deletes b.txt for good and checks a.txt is left selected. In the
+ * The probe deletes bx.txt and cx.txt together and checks b.txt is left selected, then deletes b.txt for good and checks a.txt is left selected. In the
  * list view it then copies c.txt and, with sub selected and expanded, checks
  * that Ctrl+V pastes into sub and Ctrl+Shift+V into the viewed folder.
  * argv[4], when given, is the target setting. Under macos-dolphin Ctrl+V goes
@@ -51,10 +51,10 @@
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
-#define LIST_RESULTS 13
-#define DOLPHIN_RESULTS 14
-#define CLASSIC_RESULTS 11
-#define ICON_RESULTS 5
+#define LIST_RESULTS 15
+#define DOLPHIN_RESULTS 16
+#define CLASSIC_RESULTS 13
+#define ICON_RESULTS 7
 
 static gboolean
 alive (GPid pid)
@@ -160,6 +160,8 @@ main (int argc, char *argv[])
 	make_file (folder, "a.txt");
 	make_file (folder, "b.txt");
 	make_file (folder, "c.txt");
+	make_file (folder, "bx.txt");
+	make_file (folder, "cx.txt");
 	body = g_strdup_printf ("preferences.default-folder-viewer: %s\npreferences.paste-target: %s\n", view, target);
 	check (g_file_set_contents (settings, body, -1, NULL));
 	g_free (body);
@@ -225,9 +227,12 @@ main (int argc, char *argv[])
 		failures++;
 	}
 
-	/* On disk: b.txt is gone, and in the list view sub has the plain
+	/* On disk: b.txt and cx.txt are gone, and in the list view sub has the plain
 	   paste while the viewed folder took the other. */
 	path = g_build_filename (folder, "b.txt", NULL);
+	check (!g_file_test (path, G_FILE_TEST_EXISTS));
+	g_free (path);
+	path = g_build_filename (folder, "cx.txt", NULL);
 	check (!g_file_test (path, G_FILE_TEST_EXISTS));
 	g_free (path);
 	if (list_mode) {
