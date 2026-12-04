@@ -169,6 +169,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - On Windows, a file dragged in from a program other than Explorer was often refused, since only Explorer's own kind of file drag was read. A drag that only allows a copy was refused too, wherever a move would have been picked. Both drop now.
 
+- On Windows, moving files by dragging them in from some other programs let that program delete the originals while Nemo Anywhere was still copying them to another drive. The program is now told the move is done in Nemo Anywhere, so it leaves them alone.
+
 - An owner whose account has an empty display name showed as the user name followed by a stray " - ".
 
 - The bottom scrollbar flashed at every step of a resize, could stay after one when nothing needed it, and now and then strobed along with the vertical one.

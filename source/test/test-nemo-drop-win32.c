@@ -55,12 +55,15 @@
 
 #define ALL (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
 
-/* A data object with one format in it, as a plain program would make. */
+/* A data object with one format in it, as a plain program would make. It keeps the Performed DropEffect a target sets, unless it refuses to. */
 typedef struct {
 	IDataObject iface;
 	LONG ref;
 	UINT cf;
 	HGLOBAL block;
+	gboolean refuses_set;
+	gboolean performed_said;
+	DWORD performed;
 } Plain;
 
 static FORMATETC
@@ -160,10 +163,25 @@ plain_get_canonical_format_etc (G_GNUC_UNUSED IDataObject *iface, G_GNUC_UNUSED 
 }
 
 static HRESULT STDMETHODCALLTYPE
-plain_set_data (G_GNUC_UNUSED IDataObject *iface, G_GNUC_UNUSED FORMATETC *want,
-		G_GNUC_UNUSED STGMEDIUM *medium, G_GNUC_UNUSED BOOL take)
+plain_set_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *medium, BOOL take)
 {
-	return E_NOTIMPL;
+	Plain *self = (Plain *) iface;
+	const DWORD *said;
+
+	if (self->refuses_set || want->cfFormat != RegisterClipboardFormatW (L"Performed DropEffect") ||
+	    medium->tymed != TYMED_HGLOBAL || GlobalSize (medium->hGlobal) < sizeof (DWORD)) {
+		return E_NOTIMPL;
+	}
+
+	said = GlobalLock (medium->hGlobal);
+	self->performed = *said;
+	self->performed_said = TRUE;
+	GlobalUnlock (medium->hGlobal);
+	if (take) {
+		ReleaseStgMedium (medium);
+	}
+
+	return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE
@@ -366,6 +384,7 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
 	}
 
 	effect = allowed;
+	((Plain *) data)->performed_said = FALSE;
 	check (IDropTarget_Drop (target, data, 0, pt, &effect) == S_OK);
 	*done = effect;
 	/* drag-data-received can come after 50 ms on a busy box */
@@ -434,20 +453,34 @@ main (int argc, char *argv[])
 	pt.x = at.x;
 	pt.y = at.y;
 
-	/* CF_HDROP alone, everything allowed: a move, as within one folder. */
+	/* CF_HDROP alone, everything allowed: a move, as within one folder. The
+	   move job runs after the drop returns, so the program is told it was
+	   moved here (None, and Performed DropEffect None), never to delete. */
 	data = hdrop_only (file);
 	drag (target, data, ALL, pt, &entered, &done);
 	check (entered == DROPEFFECT_MOVE);
-	check (done == DROPEFFECT_MOVE);
+	check (done == DROPEFFECT_NONE);
+	check (((Plain *) data)->performed_said);
+	check (((Plain *) data)->performed == DROPEFFECT_NONE);
 	check (g_strcmp0 (dropped, file_uri) == 0);
 	check ((nemo_drop_win32_offered_actions () & GDK_ACTION_MOVE) != 0);
 
-	/* Copy is all the program allows, so copy it is. */
+	/* Copy is all the program allows, so copy it is, and the program hears
+	   nothing more. */
 	drag (target, data, DROPEFFECT_COPY, pt, &entered, &done);
 	check (entered == DROPEFFECT_COPY);
 	check (done == DROPEFFECT_COPY);
+	check (!((Plain *) data)->performed_said);
 	check (g_strcmp0 (dropped, file_uri) == 0);
 	check (nemo_drop_win32_offered_actions () == GDK_ACTION_COPY);
+
+	/* A program that can't take Performed DropEffect still gets None back. */
+	((Plain *) data)->refuses_set = TRUE;
+	drag (target, data, ALL, pt, &entered, &done);
+	check (entered == DROPEFFECT_MOVE);
+	check (done == DROPEFFECT_NONE);
+	check (!((Plain *) data)->performed_said);
+	check (g_strcmp0 (dropped, file_uri) == 0);
 	IDataObject_Release (data);
 
 	/* Text is no file, and is still refused. */

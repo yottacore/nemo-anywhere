@@ -581,7 +581,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
 	- ID: 2026120313444271
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: ddyn6 natively in vm925w's desktop session, since b29w's session 0 has no monitor and skips it.
+	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
 	- Priority|Severity: Avg
 	- Opened: 20261203-134442
 	- Opened by: backlog round dec3
@@ -591,10 +593,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
 	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
 	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
 	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
-	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Plausible.
-	- Test case: none yet.
+	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
+	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed that on, though the folder views do the whole move with a job of their own.
+	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
+	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag with files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
+	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
+	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
+		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
+	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
+	- Branch: dec4-2026120313444271
+	- Commit: 9b6e555b
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002
