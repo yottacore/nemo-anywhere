@@ -468,6 +468,10 @@ listing_close (GFileEnumerator  *enumerator,
 {
 	NemoListingEnumerator *self = NEMO_LISTING_ENUMERATOR (enumerator);
 
+	/* GFileEnumerator closes one never closed from its own finalize, after ours dropped inner, which closes itself as it goes. */
+	if (self->inner == NULL) {
+		return TRUE;
+	}
 	return g_file_enumerator_close (self->inner, cancellable, error);
 }
 
@@ -515,7 +519,8 @@ listing_opened (GObject      *source,
 
 	self = g_object_new (NEMO_TYPE_LISTING_ENUMERATOR, "container", source, NULL);
 	self->inner = inner;
-	self->attributes = g_strdup (g_task_get_task_data (task));
+	/* GLib's own listing always names each entry, and a query of the link's target names it only when asked. */
+	self->attributes = g_strconcat (g_task_get_task_data (task), ",", G_FILE_ATTRIBUTE_STANDARD_NAME, NULL);
 	self->folder = g_strdup (native_path (G_FILE (source)));
 
 	g_task_return_pointer (task, self, g_object_unref);

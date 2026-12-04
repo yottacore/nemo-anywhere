@@ -33,6 +33,24 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
+	- ID: 2026120321281108
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261203-212811
+	- Opened by: 2026120314354749
+	- Related IDs: 2026120314354749
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: on Windows, with dot-files hidden, open Properties on a folder that holds a file named with a leading dot.
+	- Incorrect behavior: the type list skips the dot-file and frees its info, then frees it again with the rest. The second free is a use after free.
+	- Expected behavior: each info is freed once.
+	- Reproduced: no, read only. Plausible. Off Windows nothing is skipped, since the dot-file test is Windows only and the type list never asks for the hidden flag.
+	- Possible cause: `mime_list_one` in nemo-directory-async.c unrefs a skipped info, and its caller `mime_list_callback` unrefs every info. Inherited from upstream.
+	- Note: the type list never asks for the hidden or backup flags its skip test reads, so hidden files are counted on every platform.
+	- Test case: none yet.
+
 - On Windows, an Open With custom command with a field code such as `%f` opens the file with its default program, not the command.
 	- ID: 2026120321044944
 	- Type: Bug
@@ -537,7 +555,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
 	- ID: 2026120314354749
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261203-143547
 	- Opened by: 2026112815520043
@@ -546,9 +564,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: a local folder shown in the tree has a symlink onto a mounted share that isn't answering. Let the tree check whether that folder has sub-folders.
 	- Incorrect behavior: the check reads each link's target to get its type, which waits on the share, about 20 s if it's dead, and holds up every other folder's check behind it. The type list a folder builds for its contents does the same.
 	- Expected behavior: design.md "Speed, memory and size", nothing goes to a share without someone asking. A link onto one is taken as a link.
-	- Reproduced: no, read only. Plausible.
+	- Reproduced: yes, 20261203, Linux, with a scratch folder standing in for the share. The new checks in dcr4f and ddhtb fail on the old code.
 	- Possible cause: both list the folder with GLib's own walk, which follows every link, rather than the share-aware listing.
-	- Test case: none yet.
+	- Test case: dcr4f Tree folders test: a folder holding only a link onto the share loses its expander, and one holding a link to a local folder keeps it, POSIX only. ddhtb Share visits test: the type list of a folder with a link onto the share has a link type and no folder type, a link to a local file counts as its target, the listing names every entry, and dropping it unclosed logs no error.
+	- Actual cause: both listed the folder through GLib's own walk, which follows every link. The tree's check also counted any entry still typed as a link as a sub-folder.
+	- Actual fix: both list the folder the way the folder view does, so a link onto a share is described as the link itself. The tree's check doesn't count a link that's still a link after that, which is dangling or onto a share, since the tree shows neither. The listing also names an entry reached through a followed link, as GLib's own listing does, which the type list reads. Dropping a listing without closing it no longer logs a GLib error.
+	- Decisions: on Windows both now list links without following them, as the folder view there already does. The tree's check gets a folder link's type from the link itself there, so it's unchanged. The type list counts a link as a link there, as the view shows it. A folder holding only a dangling link loses its expander, since opening it shows nothing.
+	- Swept: every other `nemo_enumerate_children` and `g_file_enumerate_children` caller in source/. All pass NOFOLLOW, or ask only for names, which needs no look at a target: the name collision check in nemo-file-utilities.c and the copy job's in nemo-file-operations.c. The favorites' walk passes its caller's flags. The Windows-only probe in nemo-directory-async.c lists only names of the folder itself. Filed 2026120321281108, an inherited double free in the type list, found here.
+	- Branch: dec4-2026120314354749
+	- Closed reason: Done
+	- Verified: 20261203, on Linux. dcr4f's and ddhtb's new checks fail on the old code, and the tree check fails with only the link type test taken out. The name and close checks each fail without their fix. All pass after, with ddytk, dg1zf and df066, and their log has no GLib errors. Quick run format and lint passed. Both analyzers report nothing on the 5 changed files, and the Windows cross build is clean.
+	- Commit: 33db361e
+	- Acceptance signoff: Self-closed: the new checks fail on the old code and pass after.
+	- Closed: 20261203-213914
 
 - On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
 	- ID: 2026120313444271

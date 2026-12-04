@@ -25,7 +25,7 @@
  * questions behind a link onto it, a bookmark's existence check, an action's
  * folder test on the selection, a custom icon read for a draw, and the folder
  * listing following a link onto it, or reading it again after a rename or a
- * change to its attributes. The share paths named here mostly don't
+ * change to its attributes, and a folder's type list doing the same. The share paths named here mostly don't
  * exist, so a check that does go and look comes out differently from one that
  * doesn't. A folder on the share counts as a share too, so counts and
  * thumbnails are off there by default. The prune's case is in
@@ -361,6 +361,102 @@ check_listing (void)
 	nemo_directory_unref (directory);
 }
 
+static GFileEnumerator *opened_listing;
+
+static void
+listing_opened (GObject *source, GAsyncResult *result, G_GNUC_UNUSED gpointer data)
+{
+	opened_listing = nemo_enumerate_children_finish (G_FILE (source), result, NULL);
+	loaded = TRUE;
+}
+
+static void
+count_critical (G_GNUC_UNUSED const char *domain, G_GNUC_UNUSED GLogLevelFlags level, const char *message, gpointer data)
+{
+	g_printerr ("%s\n", message);
+	(*(int *) data)++;
+}
+
+/* Every entry has its name, as in GLib's own listing, though only the type
+   was asked for. A followed link's info comes from a query of its target,
+   which names it only when asked. Dropping the listing without closing it,
+   as the tree's look-ahead does when it has its answer, is no error. */
+static void
+check_listing_names (const char *dir)
+{
+	g_autoptr (GFile) folder = g_file_new_for_path (dir);
+	GFileInfo *info;
+	int named = 0;
+
+	opened_listing = NULL;
+	loaded = FALSE;
+	nemo_enumerate_listing_async (folder, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE, G_PRIORITY_DEFAULT, NULL, listing_opened, NULL);
+	wait_loaded ();
+	check (opened_listing != NULL);
+	if (opened_listing == NULL) {
+		return;
+	}
+	while ((info = g_file_enumerator_next_file (opened_listing, NULL, NULL)) != NULL) {
+		if (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_NAME)) {
+			named++;
+		} else {
+			g_printerr ("FAIL an entry of %s has no name\n", dir);
+			failures++;
+		}
+		g_object_unref (info);
+	}
+	check (named == 2);
+	{
+		int criticals = 0;
+		guint handler = g_log_set_handler ("GLib-GIO", G_LOG_LEVEL_CRITICAL, count_critical, &criticals);
+
+		g_clear_object (&opened_listing);
+		g_log_remove_handler ("GLib-GIO", handler);
+		check (criticals == 0);
+	}
+}
+
+/* A folder's type list, as Properties shows, reads a link onto the share as
+   a link. One to a local file still counts as what it points at. */
+static void
+check_type_list (void)
+{
+	g_autofree char *dir = g_build_filename (scratch, "types", NULL);
+	g_autofree char *pics = g_build_filename (nas, "pics", NULL);
+	g_autofree char *note = g_build_filename (local, "note.txt", NULL);
+	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
+	g_autofree char *to_note = g_build_filename (dir, "to-note", NULL);
+	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
+	NemoFile *file;
+	GList *types = NULL;
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_mkdir_with_parents (pics, 0700) == 0);
+	check (g_file_set_contents (note, "plain words\n", -1, NULL));
+	check (symlink (pics, to_nas) == 0);
+	check (symlink (note, to_note) == 0);
+	check_listing_names (dir);
+
+	file = nemo_file_get_by_uri (uri);
+	loaded = FALSE;
+	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_MIME_TYPES, file_ready, NULL);
+	wait_loaded ();
+
+	check (nemo_file_get_directory_item_mime_types (file, &types));
+	check (g_list_find_custom (types, "inode/symlink", (GCompareFunc) g_strcmp0) != NULL);
+	check (g_list_find_custom (types, "inode/directory", (GCompareFunc) g_strcmp0) == NULL);
+	check (g_list_find_custom (types, "text/plain", (GCompareFunc) g_strcmp0) != NULL);
+	if (failures > 0) {
+		GList *l;
+		for (l = types; l != NULL; l = l->next) {
+			g_printerr ("type list: %s\n", (const char *) l->data);
+		}
+	}
+	g_list_free_full (types, g_free);
+
+	nemo_file_unref (file);
+}
+
 static void
 check_bookmarks (void)
 {
@@ -565,6 +661,7 @@ main (int argc, char *argv[])
 	check_counts ();
 	check_folders ();
 	check_listing ();
+	check_type_list ();
 	check_changed_link ();
 	check_bookmarks ();
 	check_action ();

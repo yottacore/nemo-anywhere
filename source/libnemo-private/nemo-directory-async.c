@@ -3242,13 +3242,13 @@ mime_list_start (NemoDirectory *directory,
 	}
 #endif	
 	
-	nemo_enumerate_children_async (location,
-					 G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
-					 0, /* flags */
-					 G_PRIORITY_LOW, /* prio */
-					 state->cancellable,
-					 list_mime_enum_callback,
-					 state);
+	/* The listing's own rule for links, so one onto a share counts as a link rather than going there. */
+	nemo_enumerate_listing_async (location,
+				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
+				      G_PRIORITY_LOW,
+				      state->cancellable,
+				      list_mime_enum_callback,
+				      state);
 	g_object_unref (location);
 }
 
