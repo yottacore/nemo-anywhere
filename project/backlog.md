@@ -708,7 +708,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
 	- ID: 2026112815520048
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -720,7 +720,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the same default mismatch as item 18, and with remembering off there's no window-held state for it.
 	- Origin: c25c1a3b 20260725, and the per-folder settings work of 20260917. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dg51j Show thumbnails test, through the folder call the menu makes: an untick stored and a tick back dropped, with inheriting on and off; with remembering off a tick in Never shows thumbnails in every folder and stores nothing; a new Settings default and Reset view drop the held pick; remembering on ignores it. It failed 14 checks on the old code and passes after.
+	- Closed reason: Done
+	- Decisions: With remembering off the pick holds for every folder in the window until it closes, as the window's view, zoom and sort do. It's held per process, since thumbnails are decided per file and files are shared by the windows of one process. When new windows share one process, that's every window in it. A new default in Settings and Reset view replace it, as a new default view replaces the held view.
+	- Actual fix: Show thumbnails passes the reader's fallback as the default, which is the nearest parent's pick with inheriting on, else what Settings gives the folder. So an untick is stored, and a tick back to the fallback takes the key out. With remembering off nothing is stored, and the pick is held and read in place of any folder's.
+	- Swept: the only reader of the key is nemo_file_should_show_thumbnail, and the writers are the menu and toolbar toggle, through nemo_directory_set_show_thumbnails, and Reset view. The other boolean metadata writers, keep aligned, auto layout and the horizontal grid, were checked by item 18.
+	- Verified: 20261203, dg51j, dg202, dcyh1 and ddhtb pass in the Linux build container.
+	- Branch: dec3-2026112815520048
+	- Acceptance signoff: Self-closed: dg51j fails on the old code and passes on the new.
+	- Closed: 20261203-155322
+	- Commit: 60fd9b5c
 
 - Code review 20261128 item 49. The action layout editor shows switched-off actions as on once the list of them is long.
 	- ID: 2026112815520049

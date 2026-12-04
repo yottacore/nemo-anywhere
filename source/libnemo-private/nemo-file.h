@@ -267,6 +267,9 @@ NemoRequestStatus   nemo_file_get_deep_counts                   (NemoFile       
 									 goffset                         *total_size,
 									 gboolean                        force);
 gboolean                nemo_file_should_show_thumbnail             (NemoFile                   *file);
+void                    nemo_file_set_show_thumbnails               (NemoFile                   *folder,
+                                                                     gboolean                    show);
+void                    nemo_file_forget_show_thumbnails            (NemoFile                   *folder);
 void                    nemo_file_delete_thumbnail                  (NemoFile                   *file);
 gboolean                nemo_file_has_loaded_thumbnail              (NemoFile                   *file);
 void                    nemo_file_count_thumbnail                   (NemoFile                   *file,

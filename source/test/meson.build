@@ -1269,6 +1269,16 @@ test('dg202 Pin File test',
   args: []
 )
 
+test('dg51j Show thumbnails test',
+  executable('test-nemo-show-thumbnails',
+    [ 'test-nemo-show-thumbnails.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: []
+)
+
 if is_windows
   test('dbnf4 Dot-file switch test',
     executable('test-nemo-dot-files-win32',
