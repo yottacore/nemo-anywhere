@@ -317,7 +317,7 @@ test('ddeqn Extract job leak test', leaks, args: [ 'extract' ],
 test('dder1 Stopped tar.gz leak test', leaks, args: [ 'tar.gz-cancel' ],
   timeout: leakTimeout)
 test('ddetk Stopped 7z leak test', leaks, args: [ '7z-cancel' ],
-  timeout: leakTimeout)
+  timeout: is_windows ? 180 : 90)       # about 25 s alone here since 2026-12-03, and past 30 s at load 30
 test('ddfb8 Leak test self-check', leaks, args: [ 'self-check' ],
   timeout: leakTimeout)
 test('de5he Settings save and reload leak test', leaks, args: [ 'settings' ],

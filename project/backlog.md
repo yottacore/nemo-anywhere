@@ -931,6 +931,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Progress log:
 		- 20261203: timed out at 30.1 s in the dec3 gate run at load 67 on 32 cores. Alone 3 times right after, it passed at 24.2, 25.2 and 26.0 s. Older logs show about 9 s, or 0.2 s when 7z is missing. The round's 7z change is Windows only, so the Linux path didn't change.
+		- 20261204: timed out again at load 30 in a full run. Its limit is 90 s now, so the full run isn't held by it. Still open for why it went from about 9 s to 25 s.
 	- Test case: ddetk Stopped 7z leak test
 
 - A long list stacked under a group line in the settings file goes back to brackets once it's short.
