@@ -259,11 +259,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w: .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, watching for TCP 445 or a 20 s stall.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w.
 
 - Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
 	- ID: 2026112815520073
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
+	- Status: Stalled
+		- Held for a box with a card reader that keeps its drive letter with no card in, such as a USB reader. b29w's reader is PCIe and has no letter until a card is in, so the sweep never reaches it, and vm925w has no removable drive.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -285,6 +287,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c has no test of this either.
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
@@ -340,6 +343,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: on b29w, a link whose target is over 260 characters isn't read as dangling.
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w with long paths off.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w with long paths off.
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
@@ -370,6 +374,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows, so the Windows check is still left. It needs a run by hand on b29w or vm925w.
 	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
 	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check is still a run by hand on b29w or vm925w.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -555,13 +560,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
 	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
 	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
-	- Needs external testing: dc2dz natively on b29w. On vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost.
+	- Needs external testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost. A run by hand. dc2dz passed natively on b29w on 20261203.
 	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
 	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
 	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
 	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
 	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
 	- Branch: dec3-2026112815520036
+	- Commit: 371bbe24
 
 - Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
 	- ID: 2026112815520037
@@ -653,9 +660,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 43. A recursive search walks into network shares, through a link to one or into one mounted inside the folder.
 	- ID: 2026112815520043
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
-		- Waits on dg1zf in the native Windows gate. Linux passed.
-	- Needs external testing: dg1zf on b29w, for the junction cases. The Windows walk now lists a link as itself and follows it only when it doesn't lead onto a share.
+	- Status: Closed
+	- Needs external testing: none left. dg1zf passed natively on b29w on 20261203.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -677,13 +683,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the other walks that follow every link in a folder. The tree's sub-folder check and a folder's type list do, filed as 2026120314354749. The delete, copy and permission walks don't follow links. The Windows index search doesn't walk.
 	- Test case: dg1zf, Search skip list test: a link onto the share, a share mounted inside the folder, and a chain ending on the share aren't walked. The link is still a hit by name. A search started on the share walks it. With no shares, every link is followed. The chain case is POSIX only.
 	- Verified: 20261203, on Linux. The link and mount checks fail on the old code, and the chain check fails with only the chain test taken out. All pass after. The other search tests pass. Both analyzers report nothing on the changed files, and the Windows cross build is clean.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dg1zf passes, its junction cases included.
 	- Branch: dec3-2026112815520042
 	- Commit: 46bc0622
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dg1zf passed natively on b29w, after failing on the old code on Linux.
+	- Closed: 20261203-171246
 
 - Code review 20261128 item 45. On Windows, the Permissions source column reads each file's permissions over a share on the window's thread.
 	- ID: 2026112815520045
 	- Type: Bug
-	- Status: Waiting on a partial CICD run
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -702,15 +712,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: the Permissions source column is left blank for a file on a share or a link to one, without reading its ACL. It's asked on each draw rather than kept, since the share list can change before the next info load.
 	- Swept: the other per-file Windows reads in nemo-file.c the draw path reaches, the owner's full name and whether a link leads nowhere, already skip shares. No other caller of nemo_security_win32_permissions_source.
 	- Verified: 20261203, under wine in the cross build, dd5hw's share case fails on the code before the fix in both cases and passes after. The rest of dd5hw skips under wine. Quick run format and lint passed. Both analyzers report nothing on the 2 changed files in the Windows lane.
-	- Needs external testing: dd5hw on b29w, natively. Wine is a stand-in here.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dd5hw passes, with real ACLs, so none of it skips there.
+	- Needs external testing: none left. dd5hw passed natively on b29w on 20261203.
 	- Branch: dec3-2026112815520045
 	- Commit: 3a6a88c5
 	- Decisions: a file on a share is left blank, by 2026103116284963's rule for the owner, rather than read on a worker thread.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dd5hw passed natively on b29w, after its share case failed on the old code under wine.
+	- Closed: 20261203-171246
 
 - Code review 20261128 item 46. On Windows, 7-Zip, rar, search helpers, and action programs are looked for in the current folder before PATH.
 	- ID: 2026112815520046
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -733,10 +747,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- On Windows a name with a folder part that isn't absolute, such as `.\tool.exe` or `bin\tool.exe`, finds nothing, since it could only be read against the current folder. PATH's empty, `.` and other relative entries are skipped for the same reason.
 		- Off Windows the lookup still follows PATH as the user set it, `.` included, since a shell does the same there.
 		- The lookup lives in the archive core, which can't use the app, so the app reaches it through `nemo_find_program`.
-	- Needs external testing: dbhae natively on b29w. Wine is a stand-in here.
+	- Needs external testing: none left. dbhae passed natively on b29w on 20261203.
 	- Verified: 20261203, under wine in the cross build, dbhae's new case fails 9 checks with GLib's lookup put back and passes with the fix. ddmhe passes. ddkaz, ddkem, ddkf6, ddmbc and ddn29 fail the same checks with and without the fix in this ad hoc wine run, on console window, broker and scratch folder checks, so they say nothing either way. On Linux dbhae, ddn29 and dd5ey pass. Lint dg509 failed with one GLib lookup put back, and passes. Both analyzers report nothing on the changed archive files and the test, in both lanes.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dbhae passes, check_no_current_folder included.
 	- Branch: dec3-2026112815520046
 	- Commit: 5da2c1e7
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dbhae passed natively on b29w, after failing 9 checks with GLib's lookup put back under wine.
+	- Closed: 20261203-171246
 
 - Code review 20261128 item 48. View and Show thumbnails can't turn thumbnails off for a folder, and with remembering off it does nothing but still saves.
 	- ID: 2026112815520048
