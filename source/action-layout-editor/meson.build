@@ -31,3 +31,8 @@ install_data(
     install_dir: nemoDataPath / 'layout-editor',
     install_mode: 'rwxr-xr-x'
 )
+
+install_data(
+    'lesettings.py',
+    install_dir: nemoDataPath / 'layout-editor',
+)

@@ -3084,6 +3084,18 @@ test('dbsx7 Config schema drift test',
   args: [ meson.current_source_dir() / '..' / 'data' / 'nemo-anywhere.schema.shcl' ]
 )
 
+# The layout editor reads the switched-off actions with its own reader. The store writes each list, and the reader gives it back. Not on Windows, where there's no editor.
+if not is_windows
+  test('dg52y Layout editor settings reader test',
+    executable('test-layout-editor-settings',
+      [ 'test-layout-editor-settings.c' ],
+      include_directories: [ rootInclude, shclInclude, ],
+      dependencies: [ gtk, json, nemo_private, test_scratch ],
+    ),
+    args: [ py.full_path(), files('../action-layout-editor/lesettings.py'), files('../data/nemo-anywhere.schema.shcl') ],
+  )
+endif
+
 if is_windows
   # The exe needs the app's own manifest or every long-path call fails on the
   # file not being there, which isn't what is under test.

@@ -33,6 +33,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ## Issues
 
+- A long list stacked under a group line in the settings file goes back to brackets once it's short.
+	- ID: 2026120316105467
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261203-161054
+	- Opened by: work on 2026112815520049
+	- Related IDs: 2026110911301888, 2026112815520049
+	- Target OS: Linux, macOS, FreeBSD, Windows
+	- Target version: rc.2
+	- Steps to reproduce: switch off enough actions in Settings that the list is written one item per line, then switch all but 2 back on.
+	- Incorrect behavior: `plugins.disabled-actions`, which the file keeps under a `plugins:` line, is written in brackets again.
+	- Expected behavior: it stays stacked, as 2026110911301888 asks and as `favorites` at the top level does.
+	- Reproduced: 20261203, Linux, in dg52y's run with the stacked check on for the short list. Only a key under a group line was tried; the cause, the app's save or SHCL, wasn't looked for.
+	- Test case: none yet. dg52y takes either form for the short list, and can check for stacked once this is fixed.
+
 - On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
 	- ID: 2026120315261902
 	- Type: Bug
@@ -734,7 +750,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 49. The action layout editor shows switched-off actions as on once the list of them is long.
 	- ID: 2026112815520049
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -748,7 +764,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the editor's own reader knows only a list on one line. Since 20261125 a long list is written one item per line.
 	- Origin: regression from 2026110911301888, f728bca6 20261125. Its sweep covered only the program's own save. Confirmed.
-	- Test case: none yet.
+	- Test case: dg52y, Layout editor settings reader test. The config store writes the switched-off list, short in brackets, long and stacked, and with names that need quotes or escapes, and the editor's reader has to give back what was set and what SHCL reads. Hand-written files under a group line, with comments, and with a key after the list are checked the same way.
+	- Closed reason: Done
+	- Decisions: the reader moved out of the editor into `lesettings.py`, which needs no GTK, so a test can run the same file the editor imports. It reads the stacked `- ` form, quoted names and SHCL's escapes, and the schema's default in either form. Asking the app for the value was weighed, but that needs a new command line option, and the editor watches the file and rereads it on each change.
+	- Actual fix: the editor's reader takes a list written one `- ` item per line, under a group line or flat, and quoted names with escapes, as well as a list in brackets.
+	- Swept: every reader of the settings file outside SHCL, from details.md's list under Settings and SHCL and a grep for `settings.shcl` and `.shcl` in scripts. The editor's `DisabledActions` was the only one that reads a list the app writes. `lint-demo-script.py` reads the recorder's own values, the demo recorder only writes the file, and dbsx7 and the schema readers use SHCL or read the checked-in schema. The editor's schema default now reads the stacked form too.
+	- Verified: 20261203, Linux: dg52y fails with the old reader, on the 2 stacked lists and the 3 hand-written files, and passes with the new one. dav3s and dbsx7 pass. The installed editor module, imported with a stacked list in the settings file, gives that list, and with no file the schema's 8 defaults. `--backlog-run-quick format lint` passes. gcc's and clang's analyzers find nothing in the new test.
+	- Branch: dec3-2026112815520049
+	- Acceptance signoff: Self-closed: dg52y fails without the change and passes with it.
+	- Closed: 20261203-162524
+	- Commit: 2ad8f7c9
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052

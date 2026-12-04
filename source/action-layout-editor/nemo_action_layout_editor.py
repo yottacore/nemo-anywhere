@@ -14,6 +14,7 @@ import os
 import xml.etree.ElementTree as ElementTree
 
 import leconfig
+import lesettings
 
 # The configured paths are only right for an install that stayed where it was
 # built, so work them out from this file first: it's in
@@ -58,24 +59,6 @@ def new_builder():
 def new_hash():
     return uuid.uuid4().hex
 
-
-
-def read_text(path):
-    """A whole file as text, or None when it isn't there."""
-    try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-
-
-def split_list(value):
-    """An SHCL list value as plain strings. Only ever names here, so a comma
-    split and a strip is the whole job. SHCL 3 writes [a, b]; older files and
-    the schema before it wrote a, b."""
-    value = value.split("#", 1)[0].strip()
-    if value.startswith("[") and value.endswith("]"):
-        value = value[1:-1]
-    return [part.strip().strip("\"'") for part in value.split(",") if part.strip()]
 
 
 def action_data_dirs():
@@ -190,48 +173,14 @@ class DisabledActions:
 
     def from_settings(self):
         """The list as set in the config file, or None when it isn't set there."""
-        text = read_text(CONFIG_FILE)
-        if text is None:
-            return None
-
-        # Enough SHCL to find one list of plain names. A value is written either
-        # flat (group.key) or under a group header, and a name never needs quoting.
-        group = ""
-        for raw in text.splitlines():
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-
-            name, sep, value = stripped.partition(":")
-            if not sep:
-                continue
-
-            name = name.strip()
-            indented = raw[:1] in (" ", "\t")
-            full = "%s.%s" % (group, name) if indented and group else name
-
-            if full == self.KEY:
-                return split_list(value)
-            if not indented and not value.strip():
-                group = name
-
-        return None
+        text = lesettings.read_text(CONFIG_FILE)
+        return lesettings.read_list(text, self.KEY) if text is not None else None
 
     def from_schema(self):
         """The built-in default, out of the schema that sits beside the app."""
-        text = read_text(Path(PKG_DATADIR).joinpath(leconfig.APP_SLUG + ".schema.shcl"))
-        if text is None:
-            return []
-
-        in_field = False
-        for raw in text.splitlines():
-            stripped = raw.strip()
-            if stripped.startswith("field:"):
-                in_field = stripped.partition(":")[2].strip() == self.KEY
-            elif in_field and stripped.startswith("default:"):
-                return split_list(stripped.partition(":")[2])
-
-        return []
+        text = lesettings.read_text(Path(PKG_DATADIR).joinpath(leconfig.APP_SLUG + ".schema.shcl"))
+        values = lesettings.schema_default(text, self.KEY) if text is not None else None
+        return values if values is not None else []
 
 
 
