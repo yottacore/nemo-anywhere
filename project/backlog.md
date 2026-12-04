@@ -786,18 +786,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: the quote is upstream's. It became a fault with the Windows paths work. A missed twin of that sweep. Plausible.
 	- Test case: dg5b4, Open With browse fills a valid command test: the browse button's own dialog picks a program in a folder with a space in its name. The box holds the path quoted the platform's way, splits back to that one path, shows the ok icon, OK comes on, and GLib reports no critical. Runs on Linux and Windows.
 		- 20261204: in the sanitizer lane it also checks that the box's check frees what it makes. It runs there with whole stacks, since GTK's file chooser leaks a GFile that `sanitizers.supp` can name only on one.
+		- 20261204: the pick waits until the chooser's path bar shows the Home button with its icon. GTK 3.24's path bar frees a button whose icon lookup is still out, and the lookup then aborts on the freed button. The chooser shows another folder before home, so an early pick under load hit it.
 	- Actual cause: the browse result was quoted with `g_shell_quote`, the POSIX way, while the box reads its line with the Windows rules.
 	- Actual fix: the browse result is quoted with `nemo_user_text_quote`, the one the box's split reads back, so on Windows the path goes in double quotes. Linux keeps the shell quoting. A separate commit stops the box comparing a typed or picked command with a NULL default when the type has no program set, which GLib reported as 2 criticals.
 		- 20261204: the box's check leaked the command line and the program's name on each change. Both are freed now. The leak was upstream's.
+		- GTK's path bar also frees a Home button with its icon lookup still out, which the test now waits past. A patch for that is drafted in the same place.
 		- GTK's path bar drops the parent folder it looks up first in `_gtk_path_bar_set_file`, one GFile per folder a file chooser shows. It's suppressed by that function's name, and a patch for GTK's gtk-3-24 branch is drafted in the upstream drafts under this ID.
 	- Swept: the 4 other `g_shell_quote` calls in source/. One is `nemo_user_text_quote`'s own branch off Windows. The other 3 are in branches Windows doesn't build: the file manager's own exe for Open With, launching an executable in `nemo-mime-actions.c`, and the bulk renamer in `nemo-view.c`. None is left on a Windows path. The NULL default had one twin, `application_selected_cb`, which already allowed for it.
 		- 20261204: the other `g_app_info_create_from_commandline` call, in `nemo-associations-win32.c`, has strings its caller owns. `get_nice_name` has no other caller.
 	- Verified: 20261203, under wine in the cross build, dg5b4 fails 4 checks with the old quoting and passes with the fix. On Linux, dg5b4 failed on the NULL default's criticals before that fix and passes after, and dfsfq passes. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
 		- 20261204: in the sanitizer lane, dg5b4 failed in the full run on 263 bytes in 4 blocks, and passes with the fix. With only the suppression it still fails on the box's 2 leaks. It passes in the plain lane, and the analyzers report nothing on the changed file.
+		- 20261204: under CPU load, dg5b4 aborted in GTK's path bar 3 times in about 520 runs before the wait. A copy that picks as soon as the path bar shows any folder aborted 4 times in 64. With the wait it passed 480 runs at loads 100 to 200, and 10 in the sanitizer lane.
 	- Needs external testing: dg5b4 in the native Windows gate on b29w.
 	- Branch: dec4-2026120315261902
 	- Commit: 314c3109, with 1d12b509 for the NULL default
-		- 20261204: dec368d1 for the box's leaks, on dec4-fix.
+		- 20261204: 2ad347b4 for the box's leaks. The path bar wait is on dec4-fix.
 
 - Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
 	- ID: 2026112815520061
@@ -828,7 +831,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the other pkexec start, the thumbnail problem bar's Fix, is item 83 (2026112815520083), which removes it. Wayland goes through `admin://`, which starts no copy.
 	- Branch: dec4-2026112815520061
 	- Commit: 4643257c
-		- 20261204: 803e516b for the refused command's leak, on dec4-fix.
+		- 20261204: 2ad347b4 for the refused command's leak.
 	- Test case: dg5f3 Open as Root display test. It fails on the old command and passes after.
 		- 20261204: in the sanitizer lane it also checks that a refused command frees what it made.
 	- Verified: 20261204, in the sanitizer lane dg5f3 failed in the full run on 21 bytes in 3 blocks, one per refused command, and passes with the fix, without the scratch refusal. It passes in the plain lane, and the analyzers report nothing on the changed files.

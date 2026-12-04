@@ -62,7 +62,54 @@ file_chooser_dialog (void)
 	return found;
 }
 
-/* The chooser reads its folder in the background, so the pick is made once it shows, and OK pressed once the chooser says the program is the one picked. */
+/* A Home or Desktop button holds its icon beside its label, in a box. counts[0] is those with the icon in, counts[1] those still waiting for it. */
+static void
+count_path_bar_icons (GtkWidget *widget, gpointer data)
+{
+	guint *counts = data;
+
+	if (GTK_IS_IMAGE (widget) && GTK_IS_BOX (gtk_widget_get_parent (widget))) {
+		counts[gtk_image_get_storage_type (GTK_IMAGE (widget)) == GTK_IMAGE_EMPTY]++;
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		gtk_container_forall (GTK_CONTAINER (widget), count_path_bar_icons, data);
+	}
+}
+
+static GtkWidget *
+find_by_type_name (GtkWidget *widget, const char *name)
+{
+	GtkWidget *found = NULL;
+
+	if (g_strcmp0 (G_OBJECT_TYPE_NAME (widget), name) == 0) {
+		return widget;
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		GList *children = gtk_container_get_children (GTK_CONTAINER (widget));
+
+		for (GList *l = children; l != NULL && found == NULL; l = l->next) {
+			found = find_by_type_name (l->data, name);
+		}
+		g_list_free (children);
+	}
+	return found;
+}
+
+/* GTK 3.24's path bar looks up the Home button's icon in the background the first time it shows one, and keeps it after. A button that goes while its lookup is out is freed without the lookup being cancelled, and the lookup's callback then asserts on the freed button. The chooser can show another folder first, such as "/", before the home folder it was asked for, and a pick while the home folder's buttons are being made drops them, so under load an early pick raced the Home icon. The pick waits until the path bar shows the Home button with its icon in. */
+static gboolean
+path_bar_settled (GtkWidget *dialog)
+{
+	GtkWidget *bar = find_by_type_name (dialog, "GtkPathBar");
+	guint counts[2] = { 0, 0 };
+
+	if (bar == NULL) {
+		return FALSE;
+	}
+	gtk_container_forall (GTK_CONTAINER (bar), count_path_bar_icons, counts);
+	return counts[0] > 0 && counts[1] == 0;
+}
+
+/* The chooser reads its folder in the background, so the pick is made once it shows and its path bar has settled, and OK pressed once the chooser says the program is the one picked. */
 static gboolean
 pick_cb (gpointer data)
 {
@@ -84,6 +131,9 @@ pick_cb (gpointer data)
 	}
 
 	if (!pick->asked) {
+		if (!path_bar_settled (dialog)) {
+			return G_SOURCE_CONTINUE;
+		}
 		pick->asked = gtk_file_chooser_set_filename (GTK_FILE_CHOOSER (dialog), pick->program);
 		return G_SOURCE_CONTINUE;
 	}
