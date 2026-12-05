@@ -926,7 +926,7 @@ update_places (NemoPlacesSidebar *sidebar)
     g_free (tooltip);
 
     desktop_path = should_show_desktop () ? nemo_get_desktop_directory () : NULL;
-    /* Not made by looking any more, so a home without one gets no row, as the default bookmarks skip it. The same stat the lookup made before. */
+    /* Looking up the desktop folder no longer creates it, so a home without one gets no row, the same as in the default bookmarks. This is the stat the lookup used to make. */
     if (desktop_path != NULL && g_file_test (desktop_path, G_FILE_TEST_IS_DIR)) {
         mount_uri = g_filename_to_uri (desktop_path, NULL, NULL);
         icon = get_icon_name (mount_uri);

@@ -1842,7 +1842,7 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
 
    	g_object_unref (action);
 
-    /* Shipped in the bundled icon set, unlike the photo icons. */
+    /* In the bundled icon set, unlike the photo icons. */
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_IMAGE_VIEW,
                          _("Image thumbnails"),
                          _("Image thumbnail view"),

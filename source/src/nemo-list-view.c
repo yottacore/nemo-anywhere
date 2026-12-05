@@ -1401,11 +1401,7 @@ count_change (G_GNUC_UNUSED GtkTreeSelection *selection, gpointer data)
 	(*(int *) data)++;
 }
 
-/* GtkTreeView has no call that gives its anchor, but its Shift+click runs
-   from it. This lets it run one to path, leaves that run selected alone and
-   the focus on path, and gives the end of the run that wasn't clicked. NULL
-   when GTK didn't run it, as on a press it counts as a second click.
-   Nothing has changed then. The caller blocks the selection signal. */
+/* GtkTreeView has no call that returns its anchor, but its Shift+click selects from it. This lets GTK select a run to path, leaves that run selected alone with the focus on path, and returns the end of the run that wasn't clicked. Returns NULL with nothing changed when GTK didn't select a run, as on a press it counts as a second click. The caller blocks the selection signal. */
 static GtkTreePath *
 gtk_click_anchor (NemoListView *view, GtkWidget *widget,
 		  GdkEventButton *event, GtkTreePath *path)
@@ -2424,7 +2420,7 @@ button_press_callback (GtkWidget *widget, GdkEventButton *event, gpointer callba
 			view->details->double_click_path[0] = NULL;
 		}
 		/* Deselect if people click outside any row, unless Ctrl is
-		   held for a band that adds. Nemo Anywhere's right one puts the
+		   held for a band that adds. Under Nemo Anywhere a right-button band puts the
 		   rows back once it moves, so a click still gets the folder's menu. It's OK to
 		   let default code run; it won't reselect anything. */
 		if (!primary || event->button != 1) {
@@ -5624,7 +5620,7 @@ create_and_set_up_tree_view (NemoListView *view)
 	nemo_list_model_set_drag_view (NEMO_LIST_MODEL (view->details->model),
 				     view->details->tree_view,  0, 0);
 
-	/* Widths follow the contents, so every row that arrives or changes is folded into the widest seen. One row through a handful of columns, never a walk of the whole folder. After the tree view's own handlers, since the row shading asks it where the row is, and every clear sets the model on it again, which puts its handlers last. */
+	/* Widths follow the contents, so each row that's added or changed is measured against the widest seen, rather than walking the whole folder. Connected after the tree view's own handlers, because the row shading asks the tree view where the row is, and every clear sets the model on it again, which puts its handlers last. */
 	g_signal_connect_object (view->details->model, "row-inserted",
 				 G_CALLBACK (measure_row), view, G_CONNECT_AFTER);
 	g_signal_connect_object (view->details->model, "row-changed",
@@ -6644,10 +6640,10 @@ nemo_list_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 		selection = gtk_tree_view_get_selection (list_view->details->tree_view);
 		file_path = gtk_tree_model_get_path (tree_model, &iter);
 
-		/* GTK can unselect the rest of a batch when the cursor leaves a removed row, so one already handing off counts the rest as selected. */
+		/* GTK can unselect the rest of a batch when the cursor leaves a removed row, so once a hand-off has started, the rest count as selected. */
 		if (nemo_view_take_own_delete (view, file) &&
 		    (gtk_tree_selection_path_is_selected (selection, file_path) || list_view->details->new_selection != NULL)) {
-			/* The row before the one going takes the selection, or the one after it when it was first. Alone in the view, nothing does. */
+			/* The row before the removed one takes the selection, or the row after it when it was first. When it was the only row, nothing does. */
 			temp_iter = iter;
 			path = gtk_tree_model_get_path (tree_model, &temp_iter);
 			if (gtk_tree_path_prev (path)) {

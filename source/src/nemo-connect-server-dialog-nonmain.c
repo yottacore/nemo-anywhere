@@ -31,8 +31,7 @@
  * nemo-connect-server-dialog-main.c for the standalone version.
  */
 
-/* The result travels as user_data, so 2 dialogs open at once each finish
- * their own. */
+/* The result is passed as user_data, so 2 dialogs open at once each finish their own. */
 static void
 window_go_to_cb (G_GNUC_UNUSED NemoWindow *window,
 		 GError *error,

@@ -1,9 +1,7 @@
 # Schema for the nemo-anywhere config file.
 # Declares every setting's type, default and (where closed) allowed values.
 # Plain SHCL - nothing compiles it. See vendor/shcl for the language.
-# A "# aliases: [a, b]" row under a field lists other words the Settings
-# search finds it by, read into a table when the app is built. It's a comment
-# because SHCL refuses a schema key it doesn't know.
+# Settings search also finds a field by the words in its "# aliases: [a, b]" row, which the build turns into a table. The row is a comment because SHCL refuses a schema key it doesn't know.
 
 field: favorites
 	type: string-array
@@ -166,7 +164,7 @@ field: file-cache.drop-missing
 field: file-cache.checksum-full-reads
 	type: bool
 	default: true
-	desc: "Keep the checksum of a file in the file cache whenever the whole file is read anyway. Thumbnails always keep theirs. Off also stops save-checksum"
+	desc: "Keep a file's checksum in the file cache whenever the whole file is read anyway. A thumbnail's checksum is always kept. When this is off, save-checksum doesn't write anything either"
 	# aliases: [blake3, hash, checksum]
 
 field: file-cache.save-checksum
@@ -178,7 +176,7 @@ field: file-cache.save-checksum
 field: file-cache.save-checksum-external
 	type: bool
 	default: false
-	desc: "Write checksums onto files on external drives too, such as USB sticks and disks and SD cards, while save-checksum is on. Off leaves those files as they are, and their checksums still go in the file cache"
+	desc: "Write checksums onto files on external drives too, such as USB sticks, USB disks, and SD cards, while save-checksum is on. When this is off, those files are left as they are, but their checksums still go in the file cache"
 	# aliases: [blake3, hash, xattr, extended attributes, alternate data streams, usb, removable]
 
 field: file-cache.prune-min-hours
@@ -524,7 +522,7 @@ field: preferences.remember-folder-settings
 field: preferences.remember-folder-sort
 	type: bool
 	default: false
-	desc: "Each folder keeps its own sort, else the sort of the nearest parent folder that has one"
+	desc: "Each folder keeps its own sort. A folder without one takes the sort of the nearest parent folder that has one"
 	# aliases: [per-folder sort, folder sort memory, sort order]
 
 field: preferences.rename-selects-whole-name
@@ -549,7 +547,7 @@ field: preferences.paste-target
 field: preferences.quick-renames-with-pause-in-between
 	type: bool
 	default: false
-	desc: 2 slow clicks on a name start a rename
+	desc: Start a rename with 2 slow clicks on a name
 
 field: preferences.selection-model
 	type: string

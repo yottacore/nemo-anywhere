@@ -84,7 +84,7 @@ wheel_to_page (GtkWidget *widget, G_GNUC_UNUSED GdkEvent *event, G_GNUC_UNUSED g
 	return GDK_EVENT_PROPAGATE;
 }
 
-/* Every change is in at once, so Enter means done, as Close does. */
+/* Every change takes effect at once, so Enter means done, as Close does. */
 static void
 enter_is_close (GtkWidget *field)
 {

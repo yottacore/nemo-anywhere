@@ -434,7 +434,7 @@ templates_added (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean
 {
     NemoTemplateConfigWidget *widget = user_data;
 
-    /* Nothing watching to list it. */
+    /* Nothing is watching the folder to list it. */
     if (widget->dir_monitors == NULL && widget_window (widget) != NULL) {
         refresh_widget (widget);
     }

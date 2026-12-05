@@ -2317,9 +2317,7 @@ default_icon_size_changed_callback (gpointer callback_data)
 	if (nemo_view_supports_zooming (NEMO_VIEW (icon_view))) {
 		file = nemo_view_get_directory_as_file (NEMO_VIEW (icon_view));
 
-        /* A new default is about the folder in front, so its window lets go of
-         * the zoom it held. A folder that remembers its own settings keeps them.
-         */
+        /* A new default is meant for the folder in front, so its window drops the zoom it had. A folder that remembers its own settings keeps them. */
         if (view_is_frontmost (NEMO_VIEW (icon_view)) &&
             !nemo_global_preferences_get_remember_folder_settings ()) {
             nemo_window_forget_ignore_meta_icon_sizes (nemo_view_get_nemo_window (NEMO_VIEW (icon_view)));

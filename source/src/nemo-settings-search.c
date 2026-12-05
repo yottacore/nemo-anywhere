@@ -219,8 +219,7 @@ match_fuzzy (const char *text, const Query *query, int *score, GArray *marks)
 	for (k = 1; k < qlen; k++) {
 		const gint *prev = best + (k - 1) * tlen;
 		gint *row = best + k * tlen;
-		/* The skip penalty is linear, so the best earlier letter can be
-		   carried along as one running value. */
+		/* The skip penalty is linear, so the best earlier letter can be kept as one running value. */
 		gint run = FUZZY_NONE;
 		glong run_at = -1;
 
@@ -455,7 +454,7 @@ nemo_settings_entry_free (NemoSettingsEntry *entry)
 	g_free (entry);
 }
 
-/* The window's side of it. */
+/* The Settings window's part of the search. */
 
 typedef struct {
 	GtkWidget *dialog;

@@ -1968,8 +1968,7 @@ anywhere_select_focus (GtkTreeView *tree_view, FMTreeView *view)
 	return GDK_EVENT_STOP;
 }
 
-/* The space key's checkmark rules go here (2026102019174514). Until then
-   it's the key it is with the switch off. */
+/* The space key's checkmark rules go here (2026102019174514). Until then it works as it does with the switch off. */
 static gboolean
 space_checkmarks (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
 {

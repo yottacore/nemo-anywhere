@@ -1643,8 +1643,7 @@ nemo_list_model_search_group_is_empty (NemoListModel *model,
 	return file_entry->search_group && g_sequence_get_length (file_entry->files) == 0;
 }
 
-/* A group row is a heading, not a result: its file is the folder, which holds
-   files that didn't match too. */
+/* A group row is a heading rather than a result. Its file is the folder, which also contains files that didn't match. */
 gboolean
 nemo_list_model_iter_is_search_group (NemoListModel *model, GtkTreeIter *iter)
 {
