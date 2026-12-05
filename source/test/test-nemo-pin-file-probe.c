@@ -182,7 +182,7 @@ row_is (int index, const char *name)
 	if (!gtk_tree_model_iter_nth_child (model, &iter, NULL, index)) {
 		return FALSE;
 	}
-	/* By the value's own type, since a column can claim string and hold something else. */
+	/* By the value's own type, since a column can be declared string and have something else in it. */
 	for (column = 0; column < gtk_tree_model_get_n_columns (model) && !found; column++) {
 		GValue value = G_VALUE_INIT;
 
