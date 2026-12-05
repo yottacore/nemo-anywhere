@@ -1018,7 +1018,7 @@ main (int argc, char *argv[])
 	db = nemo_cache_db_get ();
 	/* a fresh scratch dir, so a store that won't open is the fault, not the box */
 	if (db == NULL) {
-		g_printerr ("FAIL: could not open a file cache in %s\n", scratch);
+		g_printerr ("FAIL: couldn't open a file cache in %s\n", scratch);
 		return EXIT_FAILURE;
 	}
 

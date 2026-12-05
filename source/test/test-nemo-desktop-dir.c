@@ -20,7 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* The Desktop lookup made the folder, and the path bar asks for it in every window, so a home with none got one. On Windows it read only the XDG file, so a Desktop the shell keeps elsewhere, such as in OneDrive, was missed for an empty one in the profile, while the default bookmarks asked the shell. Here the XDG file names a Desktop that isn't there: off Windows that is the answer, on Windows the shell's is. */
+/* The Desktop lookup made the folder, and the path bar asks for it in every window, so a home with none got one. On Windows it read only the XDG file, so a Desktop the shell keeps elsewhere, such as in OneDrive, was missed for an empty one in the profile, while the default bookmarks asked the shell. Here the XDG file names a Desktop that isn't there: off Windows that's the path returned, and on Windows the shell's is. */
 
 #include <config.h>
 

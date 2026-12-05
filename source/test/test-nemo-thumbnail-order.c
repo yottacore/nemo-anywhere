@@ -274,7 +274,7 @@ test_same_size_and_time (const char *dir_uri)
 	nemo_file_set_load_deferred_attrs (red, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
 	check (wait_for_thumbnail (red));
 
-	/* The draw path in a folder that isn't queued has no checksum, so it may show red's picture for blue. That guess must not stick (2026112815520014). */
+	/* The draw path in a folder that isn't queued has no checksum, so it may show red's picture for blue. That guess mustn't stick (2026112815520014). */
 	nemo_thumbnail_file_id (blue, &id);
 	nemo_thumbnail_load (uri_blue, &id, NULL, 128, &loaded);
 	g_clear_object (&loaded.pixbuf);
@@ -288,7 +288,7 @@ test_same_size_and_time (const char *dir_uri)
 	check (red->details->thumbnail != NULL && red_of (red) > 200);
 	check (blue->details->thumbnail != NULL && red_of (blue) < 50);
 
-	/* What the store holds for each, as the draw path reads it back. */
+	/* What the store has for each, as the draw path reads it back. */
 	nemo_thumbnail_file_id (red, &id);
 	nemo_thumbnail_load (uri_red, &id, NULL, 128, &loaded);
 	check (loaded.pixbuf != NULL && gdk_pixbuf_read_pixels (loaded.pixbuf)[0] > 200);

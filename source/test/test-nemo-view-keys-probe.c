@@ -423,8 +423,7 @@ probe_start (void)
 	// codeql[cpp/world-writable-file-creation] a test's own scratch file
 	out = fopen (path, "w");
 	images = g_getenv ("NEMO_VIEWKEYS_IMAGES") != NULL;
-	/* A thumbnailer the program starts loads this too, and would empty the
-	   file again. */
+	/* A thumbnailer the program starts loads this too, and would empty the file again. */
 	g_unsetenv ("NEMO_VIEWKEYS_OUT");
 	g_unsetenv ("NEMO_VIEWKEYS_IMAGES");
 	if (out == NULL) {

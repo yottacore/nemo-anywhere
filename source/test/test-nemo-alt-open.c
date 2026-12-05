@@ -20,14 +20,9 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* The icon view's alternate open, Shift+Return or a middle click, read the
- * current event without a NULL check and never freed it. The built program
- * runs in the icon view with test-nemo-alt-open-probe preloaded, which sends
- * Shift+Return from a timeout, where GTK has no current event. The program
- * has to live and open the folder.
+/* The icon view's alternate open, Shift+Return or a middle click, read the current event without a NULL check and never freed it. The built program runs in the icon view with test-nemo-alt-open-probe preloaded, which sends Shift+Return from a timeout, where GTK has no current event. The program has to stay up and open the folder.
  *
- * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux
- * and FreeBSD only, since it works by LD_PRELOAD. */
+ * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
 #include <config.h>
 

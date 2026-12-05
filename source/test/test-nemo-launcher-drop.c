@@ -20,7 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* A mode 644 Type=Application .desktop file, such as one in a downloaded folder, ran its Exec line with no question when a file was dropped on it. A double-click asks "Untrusted application launcher" first. The built program opens a folder holding such a launcher and a photo, with test-nemo-shortcut-run-probe preloaded to drop the photo on the launcher and answer the question. Cancel has to leave the program unrun. Launch anyway has to run it with the photo. A launcher with its exec bit runs with the photo and no question.
+/* A mode 644 Type=Application .desktop file, such as one in a downloaded folder, ran its Exec line with no question when a file was dropped on it. A double-click asks "Untrusted application launcher" first. The built program opens a folder with such a launcher and a photo in it, with test-nemo-shortcut-run-probe preloaded to drop the photo on the launcher and answer the question. Cancel has to leave the program unrun. Launch anyway has to run it with the photo. A launcher with its exec bit runs with the photo and no question.
  *
  * Needs the built program (argv[1]), the probe (argv[2]), the payload program (argv[3]) and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
@@ -98,7 +98,7 @@ run_case (const char *exe, const char *probe, const char *payload, gboolean trus
 	    !g_file_set_contents (settings,
 				  "preferences.default-folder-viewer: icon-view\n"
 				  "preferences.always-use-browser: true\n", -1, NULL)) {
-		g_printerr ("FAIL %s: cannot write the folder in %s\n", label, root);
+		g_printerr ("FAIL %s: can't write the folder in %s\n", label, root);
 		failures++;
 		goto out;
 	}

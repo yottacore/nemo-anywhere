@@ -580,7 +580,7 @@ case_link_renamed (const Run *run)
 	check (there (from, "l") == !run->is_move);
 }
 
-/* "." and ".." are refused by the dialog, and by the job when pressed anyway. Then asked again, and skipped. The folder that holds both from and to stays. */
+/* "." and ".." are refused by the dialog, and by the job when pressed anyway. Then asked again, and skipped. The folder with both from and to in it stays. */
 static void
 case_rename_dot_names (const Run *run)
 {
@@ -640,7 +640,7 @@ case_rename_onto_source_folder (const Run *run)
 
 /* Skip leaves nothing to undo, and the last undo stays as it was. */
 static void
-case_skip_leaves_no_undo (const Run *run)
+case_skip_undo (const Run *run)
 {
 	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
@@ -732,7 +732,7 @@ run_all (Run *run)
 		case_link_renamed (run);
 		case_rename_dot_names (run);
 		case_rename_onto_source_folder (run);
-		case_skip_leaves_no_undo (run);
+		case_skip_undo (run);
 	}
 }
 

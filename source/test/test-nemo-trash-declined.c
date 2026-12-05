@@ -60,7 +60,7 @@ delete_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean user_cancel, G_GN
 static gboolean
 give_up (G_GNUC_UNUSED gpointer data)
 {
-	g_printerr ("FAIL: the job did not finish within %d seconds\n", JOB_TIMEOUT_SECONDS);
+	g_printerr ("FAIL: the job didn't finish within %d seconds\n", JOB_TIMEOUT_SECONDS);
 	failures++;
 	gtk_main_quit ();
 	return G_SOURCE_REMOVE;

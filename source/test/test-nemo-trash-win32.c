@@ -445,7 +445,7 @@ test_real_bin_roundtrip (void)
 		}
 
 		/* Formatted from a 64-bit shell timestamp; a truncated one falls
-		 * outside this century rather than merely being wrong. Read back the way undo reads it, it is within minutes of now, or undo's match misses it. */
+		 * outside this century rather than merely being wrong. Read back the way undo reads it, it has to be within minutes of now, or undo's match misses it. */
 		date = g_file_info_get_attribute_string (info, "trash::deletion-date");
 		check (date != NULL);
 		if (date != NULL) {

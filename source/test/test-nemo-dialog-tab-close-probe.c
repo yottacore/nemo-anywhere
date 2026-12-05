@@ -296,7 +296,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (c->keep) {
 			gboolean up = dialog != NULL && gtk_widget_get_visible (dialog);
 
-			/* the weak pointer clears only at finalize, so a hidden or destroyed one still held would pass */
+			/* the weak pointer clears only at finalize, so a hidden or destroyed dialog that still has a ref would pass */
 			report (up, c->what, up ? "the dialog stays up" : "the dialog closed with another tab");
 		} else {
 			report (dialog == NULL, c->what, dialog == NULL ? "the dialog closed with its tab" : "the dialog stays up after its tab closed");

@@ -848,8 +848,7 @@ test_checksum_section (GtkWidget *dialog)
 	check (!gtk_widget_get_sensitive (external));
 }
 
-/* The default view lists the views in the View menu's order, and each row
-   writes its own view. */
+/* The default view lists the views in the View menu's order, and each row writes its own view. */
 static void
 test_default_view (GtkWidget *dialog)
 {
@@ -1255,7 +1254,7 @@ test_search_aliases (GtkWidget *dialog)
 	settle ();
 }
 
-/* Changes reach the controls at once, so only what's queued needs to run. */
+/* A settings change shows in the controls at once, so only queued events need to run. */
 static void
 drain (void)
 {
@@ -1356,8 +1355,7 @@ shown_now (GtkWidget *control, GPtrArray *radios)
 	return NULL;
 }
 
-/* Moves the control off what it shows, as a person would. FALSE when it has
-   nothing else to show. */
+/* Moves the control off what it shows, as a person would. FALSE when it has nothing else to show. */
 static gboolean
 change (GtkWidget *control, GPtrArray *radios)
 {
@@ -1562,8 +1560,7 @@ test_revert_arrows (GtkWidget *dialog)
 	g_ptr_array_free (controls, TRUE);
 }
 
-/* A button pressed from the keyboard clicks a moment later, or on the key's
-   release, which nothing sends here. */
+/* A button pressed from the keyboard clicks a moment later, or on the key's release, which nothing sends here. */
 static void
 wait_for_dim (GtkWidget *arrow)
 {
@@ -1765,8 +1762,7 @@ test_revert_tooltips (GtkWidget *dialog)
 	g_ptr_array_free (controls, TRUE);
 }
 
-/* Whether the tip starts with why, then a blank line, then rest, or is why
-   alone when rest is NULL. */
+/* Whether the tip starts with why, then a blank line, then rest, or is why alone when rest is NULL. */
 static gboolean
 tip_is (GtkWidget *widget, const char *why, const char *rest)
 {
@@ -1820,8 +1816,7 @@ check_every_grayed_says_why (GtkWidget *widget, guint *grayed)
 {
 	GList *children, *l;
 
-	/* Its move buttons gray with the row picked in its list, which is no
-	   setting. */
+	/* Its move buttons gray with the row picked in its list, which isn't a setting. */
 	if (!gtk_widget_get_visible (widget) || NEMO_IS_COLUMN_CHOOSER (widget)) {
 		return;
 	}
@@ -1903,8 +1898,7 @@ test_grayed_rows (GtkWidget *dialog)
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS);
 	drain ();
 
-	/* The arrow of a grayed control stays live, and putting the value back
-	   leaves it grayed. */
+	/* The arrow of a grayed control stays live, and putting the value back leaves it grayed. */
 	arrow = nemo_settings_revert_arrow_for (inherit);
 	check (arrow != NULL);
 	if (arrow != NULL) {
@@ -2096,8 +2090,7 @@ test_grayed_tip_shows (GtkWidget *dialog)
 	g_free (grayed);
 }
 
-/* The field's own window, the widest one, where GTK sends what the pointer
-   does over the text. */
+/* The field's own window, the widest one, where GTK sends what the pointer does over the text. */
 static GdkWindow *
 text_window (GtkWidget *field)
 {
@@ -2155,8 +2148,7 @@ send_pointer (GtkWidget *field, GdkEventType type, gdouble x)
 	drain ();
 }
 
-/* Past the double click time, which GTK counts on the clock rather than by
-   the events' times. */
+/* Past the double click time, which GTK counts on the clock rather than by the events' times. */
 static void
 pause_past_double_click (void)
 {
@@ -2309,8 +2301,7 @@ wheel (GtkWidget *widget, GdkScrollDirection direction)
 	drain ();
 }
 
-/* The wheel over a number field or a dropdown goes to the page, focused or
-   not, and the value stays. */
+/* The wheel over a number field or a dropdown goes to the page, focused or not, and the value stays. */
 static void
 test_wheel_guard (GtkWidget *dialog)
 {
@@ -2364,8 +2355,7 @@ noop (void)
 {
 }
 
-/* Like a window's menus: a key loaded from the file before the actions are
-   added, which is the order the app does it in. */
+/* Like a window's menus, with a key loaded from the file before the actions are added, which is the order the app does it in. */
 static const GtkActionEntry kb_entries[] = {
 	{ "Menu", NULL, "_Menu", NULL, NULL, NULL },
 	{ "Cut", NULL, "Cu_t", "<control>x", "Cut the selection", G_CALLBACK (noop) },

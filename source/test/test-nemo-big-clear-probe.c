@@ -30,7 +30,7 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
-/* Old code moved the cursor once per row. Setting the model back, and the cursor after a reload, are a handful. */
+/* The old code moved the cursor once per row. Setting the model back and placing the cursor after a reload take only a few moves. */
 #define MAX_CURSOR_MOVES 10
 
 static FILE         *out;

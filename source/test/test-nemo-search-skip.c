@@ -62,7 +62,7 @@ put (const char *dir, const char *rel)
 
 	g_mkdir_with_parents (parent, 0755);
 	if (!g_file_set_contents (path, "x", -1, NULL)) {
-		g_printerr ("FAIL: could not write %s\n", path);
+		g_printerr ("FAIL: couldn't write %s\n", path);
 		exit (1);
 	}
 }

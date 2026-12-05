@@ -3,7 +3,7 @@
  * .bad, so the file has to stay where it is and nothing may be saved over it.
  * "unreadable" has a bookmarks file that's there but can't be read, which
  * no change may save over until a load reads it.
- * "snapshot" holds a save while bookmarks are deleted and moved. The save
+ * "snapshot" holds up a save while bookmarks are deleted and moved. The save
  * writes the list as it was asked for, and its thread never reads the list.
  * "windows" runs a copy of this program as a second window, which adds a bookmark after this one saved one it hasn't seen. Neither is lost.
  * "inflight" adds a bookmark while a load of another window's save is still reading. Both are kept.
@@ -25,8 +25,7 @@
 #include "test-check.h"
 #include "nemo-bookmark-list.h"
 
-/* Root reads a file whatever its mode says, and so does Windows with mode 0,
-   so there the bookmarks file's read fails here instead. */
+/* Root reads a file whatever its mode says, and so does Windows with mode 0, so for those the test fails the bookmarks file's read itself. */
 static gboolean fail_bookmarks_read = FALSE;
 /* "inflight": the next read of the bookmarks file waits to be let go. */
 static gint hold_next_load = 0;
@@ -64,7 +63,7 @@ test_load_contents (GFile *file, GCancellable *cancellable, char **contents,
 	return g_file_load_contents (file, cancellable, contents, length, etag_out, error);
 }
 
-/* "snapshot": the save thread may not read the list or a bookmark, and one save holds while the window deletes and moves. */
+/* "snapshot": the save thread may not read the list or a bookmark, and one save is held up while the window deletes and moves bookmarks. */
 static GThread *main_thread;
 static gint off_thread_reads = 0;
 static gint hold_next_save = 0;
@@ -124,8 +123,7 @@ test_replace_contents (GFile *file, const char *contents, gsize length, const ch
 					cancellable, error);
 }
 
-/* For the static helpers and the pending op queue. Only its own calls are
-   renamed, since gio.h and the bookmark header are already in. */
+/* Included for its static helpers and the pending op queue. Only the calls in it are renamed, since gio.h and the bookmark header are already in. */
 #define g_file_load_contents test_load_contents
 #define g_file_replace_contents test_replace_contents
 #define nemo_bookmark_get_name test_get_name
@@ -149,7 +147,7 @@ wait_for_ops (NemoBookmarkList *bookmarks)
 
 	while (!g_queue_is_empty (bookmarks->pending_ops)) {
 		if (g_get_monotonic_time () > give_up_at) {
-			g_printerr ("FAIL: a bookmarks load or save did not finish within %d seconds\n",
+			g_printerr ("FAIL: a bookmarks load or save didn't finish within %d seconds\n",
 				    OP_TIMEOUT_SECONDS);
 			failures++;
 			return;

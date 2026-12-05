@@ -204,7 +204,7 @@ check_source_removes (const char *uri_list)
 		IDataObject_Release (data);
 	}
 
-	/* Another nemo read its own list and moved them itself, whatever it reported. */
+	/* Another Nemo Anywhere read its own list and moved them itself, whatever it reported. */
 	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
 	check (data != NULL);
 	if (data != NULL) {

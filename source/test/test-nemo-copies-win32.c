@@ -303,7 +303,7 @@ run_once (const char *option)
 	if (copy == NULL) {
 		return -1;
 	}
-	/* a hung one would hold its folders, and Windows then can't remove the scratch tree */
+	/* a hung one would keep its folders open, and Windows then can't remove the scratch tree */
 	if (!wait_for_exit (copy, WAIT_SECONDS * 3)) {
 		g_subprocess_force_exit (copy->process);
 		wait_for_exit (copy, WAIT_SECONDS);

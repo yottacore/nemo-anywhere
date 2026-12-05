@@ -210,7 +210,7 @@ check_windows_rules (void)
 	check (quote_comes_back (""));
 	check (quote_comes_back ("it's"));
 
-	/* A key file can't hold a leading blank or a line break as written, and GKeyFile's escapes for them would read back as written. */
+	/* A key file can't store a leading blank or a line break as written, and GKeyFile's escapes for them would read back as written. */
 	check (stored_is ("C:\\x y\\z", "C:\\x y\\z"));
 	check (stored_is ("a\\\\b", "a\\\\b"));
 	check (stored_is (" My link", "My link"));

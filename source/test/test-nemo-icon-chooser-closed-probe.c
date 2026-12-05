@@ -22,7 +22,7 @@
 
 /* Preloaded into the real program by test-nemo-icon-chooser-closed. Once the window shows $NEMO_ICONCHOOSER_FOLDER it opens Properties on its one
  * file, presses the icon button and, with the chooser up and a picture picked, closes Properties, as the window manager or the file going away does.
- * The chooser has to close with it, and the program carry on. One "ok" or "FAIL" line per check goes to $NEMO_ICONCHOOSER_OUT, and "done" at the end.
+ * The chooser has to close with it, and the program keep running. One "ok" or "FAIL" line per check goes to $NEMO_ICONCHOOSER_OUT, and "done" at the end.
  *
  * No symbol of the program is used. */
 
@@ -113,7 +113,7 @@ click_icon_button (gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-/* Up to sixty seconds in all. */
+/* Up to 60 seconds in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -210,7 +210,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		report (chooser_run_ended, "the chooser's run ended");
-		report (find_toplevel ("NemoWindow") == window, "the program carries on");
+		report (find_toplevel ("NemoWindow") == window, "the program is still running");
 		finish ();
 		return G_SOURCE_REMOVE;
 	}

@@ -1,4 +1,4 @@
-/* Open as Root through pkexec has to reach our own program with the display named (2026112815520061). pkexec clears the environment and keeps DISPLAY and XAUTHORITY only for an action whose policy allows a GUI, and the packages install no policy. Each case runs the command pkexec would run, through the real env, with pkexec's cleared environment, and a fake of our program reports what it got. */
+/* Open as Root through pkexec has to start our own program with the display named (2026112815520061). pkexec clears the environment and keeps DISPLAY and XAUTHORITY only for an action whose policy allows a GUI, and the packages install no policy. Each case runs the command pkexec would run, through the real env, with pkexec's cleared environment, and a fake of our program reports what it got. */
 
 #include <config.h>
 
@@ -102,7 +102,7 @@ main (void)
 	expect ("no policy", argv, FALSE, ":7.0", "/run/user/1000/xauth_x", ":7.0|/run/user/1000/xauth_x|/srv/My Folder");
 	g_strfreev (argv);
 
-	/* A policy for some other path, as a /usr install's beside a copy under /opt, covers nothing here. */
+	/* A policy for some other path, as a /usr install's beside a copy under /opt, doesn't apply here. */
 	write_policy (policies, "/usr/bin/nemo-anywhere");
 	argv = nemo_open_as_root_argv (exe, "/srv", ":7.0", policies);
 	expect ("other path's policy", argv, FALSE, ":7.0", "/run/user/1000/xauth_x", ":7.0|/run/user/1000/xauth_x|/srv");
@@ -129,7 +129,7 @@ main (void)
 	expect ("no xauthority", argv, FALSE, ":7.0", NULL, ":7.0||/srv");
 	g_strfreev (argv);
 
-	/* Nothing that can't reach our program, or can't name a display. */
+	/* Nothing that can't start our program, or can't name a display. */
 	check (nemo_open_as_root_argv (eq_exe, "/srv", ":7.0", empty) == NULL);
 	check (nemo_open_as_root_argv ("nemo-anywhere", "/srv", ":7.0", empty) == NULL);
 	check (nemo_open_as_root_argv (NULL, "/srv", ":7.0", empty) == NULL);

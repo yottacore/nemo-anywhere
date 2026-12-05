@@ -267,7 +267,7 @@ test_markup (void)
 	g_free (markup);
 }
 
-/* Item 64, Code review 20261128: Enter on a match whose widget a list freed since does nothing, and one still there is gone to. */
+/* Item 64, Code review 20261128: Enter on a match whose widget a list has freed since does nothing, and Enter on one still there goes to it. */
 static void
 test_enter_after_rebuild (void)
 {

@@ -51,7 +51,7 @@ mark_one (const char *dir, const char *name, const char *before, const char *aft
 	check (!timed_out);
 	check (g_file_get_contents (path, &got, NULL, NULL));
 	if (g_strcmp0 (got, after) != 0) {
-		g_printerr ("FAIL: %s holds \"%s\"\n", name, got ? got : "(null)");
+		g_printerr ("FAIL: %s has \"%s\"\n", name, got ? got : "(null)");
 		failures++;
 	}
 #ifndef G_OS_WIN32

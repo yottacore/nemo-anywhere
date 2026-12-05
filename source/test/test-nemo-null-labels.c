@@ -77,7 +77,7 @@ main (int argc, char **argv)
 	NemoFile *unread;
 
 	if (home == NULL) {
-		g_printerr ("FAIL: could not make a temp dir\n");
+		g_printerr ("FAIL: couldn't make a temp dir\n");
 		return 1;
 	}
 	nemo_global_preferences_init ();

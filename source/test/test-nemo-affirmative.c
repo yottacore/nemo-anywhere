@@ -20,10 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* The tunable is off, so under every model every place goes the off way and
- * the wording is the "Switch off" column, the file operation messages too. Each place is asked about at least
- * once in the source, so none of the design doc's list is left without its
- * conditional. Takes the source root as its argument. */
+/* The tunable is off, so under every model every place goes the off way, and the wording is the "Switch off" column, the file operation messages too. Each place is asked about at least once in the source, so none of the design doc's list is left without its conditional. Takes the source root as its argument. */
 
 #include <config.h>
 

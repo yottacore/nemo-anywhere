@@ -21,7 +21,7 @@
 */
 
 /* Every token, under every Quote, with and without quotes of the action's own
- * around it, has to reach the program as one argument per file, as it is.
+ * around it, has to get to the program as one argument per file, unchanged.
  * Only paths were escaped, so an apostrophe stopped %U and a space split %N.
  * A label shows names as they are. An action run in a terminal from its own
  * folder has a space in its path. POSIX: the programs are shell scripts. */
@@ -276,8 +276,7 @@ main (int argc, char *argv[])
 		}
 		g_free (exec);
 
-		/* Quotes of the action's own, the way set-as-background writes "%U",
-		   around one file. */
+		/* Quotes of the action's own around one file, the way set-as-background writes "%U". */
 		{
 			GList *one = g_list_append (NULL, selection->next->data);
 			char *dq = g_strdup_printf ("<dump.sh \"%s\">", tokens[i].token);

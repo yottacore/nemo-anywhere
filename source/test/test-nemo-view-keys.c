@@ -20,15 +20,9 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* The View menu and the toolbar list Detailed, Compact, Icon and Image thumbnail
- * view in that order, and Ctrl+1 to Ctrl+4 switch to them. Image thumbnail view
- * shows the icons bigger than icon view. A folder of pictures opens in Image
- * thumbnail view, with its toolbar button pressed, and icon view keeps the plain
- * size there. The built program runs
- * with test-nemo-view-keys-probe preloaded to look and press the keys.
+/* The View menu and the toolbar list Detailed, Compact, Icon and Image thumbnail view in that order, and Ctrl+1 to Ctrl+4 switch to them. Image thumbnail view shows the icons bigger than icon view. A folder of pictures opens in Image thumbnail view, with its toolbar button pressed, and icon view keeps the plain size there. The built program runs with test-nemo-view-keys-probe preloaded to look and press the keys.
  *
- * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux
- * and FreeBSD only, since it works by LD_PRELOAD. */
+ * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
 #include <config.h>
 

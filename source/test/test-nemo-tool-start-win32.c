@@ -280,9 +280,7 @@ check_compress (void)
 	check (strstr (said, "fake err said no") != NULL);
 	g_clear_pointer (&said, g_free);
 
-	/* A password arrives as typed. A space and a backslash at the end used to
-	   reach rar and 7-Zip with the backslash doubled, and a " can't reach
-	   either one, so it's refused before anything runs (2026112815520031). */
+	/* A password is passed as typed. A space and a backslash at the end used to get to rar and 7-Zip with the backslash doubled, and a " can't get to either one, so it's refused before anything runs (2026112815520031). */
 	forget_report ("rar");
 	check (compress_locked ("locked.rar", "a b\\"));
 	check (tool_reads ("rar", "-pa b\\"));

@@ -55,7 +55,7 @@
 
 #define ALL (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
 
-/* A data object with one format in it, as a plain program would make. It keeps the Performed DropEffect a target sets, unless it refuses to. */
+/* A data object with one format in it, as a plain program would make. It stores the Performed DropEffect a target sets, unless it refuses to. */
 typedef struct {
 	IDataObject iface;
 	LONG ref;

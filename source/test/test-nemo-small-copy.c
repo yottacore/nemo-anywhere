@@ -357,9 +357,7 @@ both_cached_as (const char *from, const char *to, const guint8 *want)
 
 #define MANY 300
 
-/* A copy job's checksums go into the cache a batch at a time. Each write is a
-   transaction, and a write each made a copy of many small files about 30 times
-   slower. */
+/* A copy job's checksums go into the cache a batch at a time. Each write is a transaction, and a write per copy made copying many small files about 30 times slower. */
 static void
 check_checksums_batched (void)
 {
@@ -396,8 +394,7 @@ check_checksums_batched (void)
 	nemo_small_copy_sums_free (sums);
 	writes = nemo_cache_db_commits () - before;
 
-	/* 600 names make 2 batches. The held-too-long rule can add a few on a
-	   slow box, never one a name. */
+	/* 600 names make 2 batches. On a slow box a batch held too long can add a few more, but never one per name. */
 	g_print ("note: %d copies kept in %d cache writes\n", MANY, writes);
 	check (writes >= 2 && writes <= MANY / 10);
 

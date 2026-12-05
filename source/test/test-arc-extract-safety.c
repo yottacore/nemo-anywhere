@@ -380,8 +380,7 @@ archive_done (struct archive *a)
 	archive_write_free (a);
 }
 
-/* A one-entry zip. Returns FALSE when this libarchive can't write the options
-   asked for, such as an encryption it was built without. */
+/* A one-entry zip. Returns FALSE when this libarchive can't write the options asked for, such as an encryption it was built without. */
 static gboolean
 write_zip (const char *path,
 	   const char *options,
@@ -476,8 +475,7 @@ check_link_over_made_folder (void)
 
 	check (lists ("outside1", "b"));
 	check (lists ("outside1/b", ""));
-	/* What took the folder's place was asked about like anything else in
-	   the way, and Replace made it a folder again. */
+	/* What took the folder's place was asked about like anything else in the way, and Replace made it a folder again. */
 	check (is_real_dir ("dest1/a"));
 	check (holds ("dest1/a/pwned.txt", "written through the link"));
 	check (holds ("dest1/a/b/deep.txt", "written through the link, 2 down"));
@@ -520,9 +518,7 @@ check_link_over_folder_other_case (void)
 	g_free (outside);
 }
 
-/* The same through a hard link: its source is found through the folders the
-   archive made, and one of them is a link now. A renamed source goes the same
-   way, through the name it went in under. */
+/* The same through a hard link. Its source is found through the folders the archive made, and one of them is a link now. A renamed source is found the same way, through the name it went in under. */
 static void
 check_hard_link_through_replaced_folder (void)
 {
@@ -600,9 +596,7 @@ check_rename_out_of_folder (void)
 	g_free (tar);
 }
 
-/* Item 23, Code review 20261128: an entry that fails after Replace was
-   answered leaves the old file as it was, and one that fails with nothing in
-   the way leaves nothing under its name. Neither leaves a part file. */
+/* Item 23, Code review 20261128: an entry that fails after Replace was picked leaves the old file as it was, and one that fails with nothing in the way doesn't leave anything under its name. Neither leaves a part file. */
 static void
 check_failed_replace_keeps_old (void)
 {
@@ -750,8 +744,7 @@ check_damaged_7z (void)
 
 #ifndef G_OS_WIN32
 
-/* Feeds a tar through a pipe, so the job can be canceled while an entry is
-   half written. */
+/* Feeds a tar through a pipe, so the job can be canceled while an entry is half written. */
 typedef struct {
 	char   *fifo;
 	char   *bytes;
@@ -1119,9 +1112,7 @@ check_wrong_password_asked_again (void)
 
 #ifdef G_OS_WIN32
 
-/* As 7z, run by the job on the file it was given: that file names a folder,
-   and a junction to it goes in the staging folder, as a tool that restores
-   links leaves one, with a plain file beside it. */
+/* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
 static int
 stand_in_7z (int    argc,
 	     char **argv)
