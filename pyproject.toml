@@ -28,7 +28,7 @@ extend-exclude = [
 # is on for the rules named here only.
 # ANN: every signature typed, so a wrong argument shows in the editor.
 # UP031, UP032: f-strings, not % or .format().
-# BLE001, E722: catch what can actually happen, so a real bug isn't swallowed.
+# BLE001, E722: catch only what can happen, so a real bug isn't swallowed.
 select = ["W191", "E101", "E7", "E9", "F", "PLW1514", "ANN", "UP031", "UP032", "BLE001", "E722"]
 preview = true
 explicit-preview-rules = true

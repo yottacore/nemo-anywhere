@@ -13,8 +13,8 @@
 ##	  cicd/artifacts/heap-soak/last/, and each real run also keeps its report
 ##	  as cicd/artifacts/heap-soak/report_<stamp>.txt, GFS-rotated.
 ##	- Env: SOAK_ROUNDS (N, even, default 12), SOAK_MARGIN (default 393216),
-##	  SOAK_PLANT (default 98304). A leak smaller than the margin is the leak
-##	  cases' to find.
+##	  SOAK_PLANT (default 98304). A leak smaller than the margin is left for
+##	  the leak tests to find.
 ##	- The heap the probe reads during the run swung by a megabyte under load,
 ##	  -500 KB to 2 MB on 2026-11-29 at load 40 to 75, with nothing planted. What
 ##	  is left at exit after 24 rounds stayed between 7.06 and 7.20 MB from

@@ -9,11 +9,11 @@
 ##	  codeql-cpp/ has our own, such as missing-null-test taught about GLib,
 ##	  non-constant-format taught the translation calls, and memory-never-freed
 ##	  taught GLib's frees.
-##	- Fails when the C queries miss the planted leak or null dereference in
-##	  either container, or report the planted GLib and gettext idioms (test de8ep),
-##	  when codeql is missing from an image, when a lane fails, when the
-##	  count can't read a lane's SARIF, or on a bad or stale entry in
-##	  codeql-vendored.txt, or on any finding left (backlog 2026112310062942).
+##	- Fails on any finding left (backlog 2026112310062942). Also fails when the
+##	  C queries miss the planted leak or null dereference in either container,
+##	  or report the planted GLib and gettext idioms (test de8ep). So does a
+##	  lane that fails or has no codeql in its image, a lane's SARIF that the
+##	  count can't read, and a bad or stale entry in codeql-vendored.txt.
 ##	  Findings are counted per area and kept. Ours and inherited ones are
 ##	  suppressed at the line with a codeql[<rule>] comment, and vendored ones
 ##	  listed in codeql-vendored.txt count as suppressed.
@@ -89,7 +89,7 @@ if ((${#only[@]})) || ((matchSet)); then
 fi
 failed=0
 
-## In a container of the lane's own, by label, as analyze.bash does.
+## Runs in the lane's own container, by label, as analyze.bash does.
 fInBox(){
 	local container="$1" step="$2"; shift 2
 	case "${container}" in

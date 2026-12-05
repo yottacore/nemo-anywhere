@@ -152,8 +152,7 @@ fSafeRm_Under "${work}" "${app}/share/icons"
 ## binary in the prefix links directly.
 fLinkedPackages(){
 	local elf lib path owner links magic name arrow libPath
-	## Per path, since most binaries here link the same few dozen libraries and
-	## pkg is slow to start. An ELF is told by its magic, not a file per binary.
+	## Cached per path, since most binaries here link the same few dozen libraries and pkg is slow to start. An ELF is told by its magic bytes rather than a file call per binary.
 	local -A seenElf=() pkgOf=() where=()
 	while IFS= read -r elf; do
 		[[ -z "${seenElf[${elf}]:-}" ]] || continue

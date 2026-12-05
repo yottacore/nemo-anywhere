@@ -55,9 +55,10 @@
 ##	   --leakcheck         run the slow leak and static checks (CodeQL, the
 ##	                       clang analyzer across files, the heap growth soak
 ##	                       test). On in a plain run and off under --quick, so
-##	                       this adds them back there. The analyzer across
-##	                       files takes about 20 min, and CodeQL about 12, so a
-##	                       plain run leaves them to --long or this flag
+##	                       this adds them back there. A plain run still
+##	                       leaves out the analyzer across files, about 20
+##	                       min, and CodeQL, about 12, unless this flag or
+##	                       --long is given
 ##	   --no-leakcheck      leave those out of a plain run. Whichever of the 2
 ##	                       comes last on the command line wins
 ##	   --no-dogfood        skip installing the native release locally
@@ -90,7 +91,7 @@
 ##	   --long              everything, the arm64 release build and the demo
 ##	                       video included, which a plain run leaves out to stay
 ##	                       near an hour. The static analyzers get 15 min a
-##	                       file, not 2
+##	                       file instead of 2
 ##	   --slow              same as --long
 ##	   --backlog-run-quick [<area>...]
 ##	                       what a backlog worker runs before a commit, about 4
@@ -256,7 +257,7 @@ while (($#)); do case "$1" in
 	*) echo "unknown option: $1 (try --help)" >&2; exit 2 ;;
 esac; done
 [[ -z "${alias_note}" ]] || echo "[ ${alias_note} ]"
-((! long)) || DEMO_ENABLE=1                                     ## before checks only, which wins
+((! long)) || DEMO_ENABLE=1                                     ## ahead of the checks-only block, so that block wins
 
 ## Checks only: a round or the pre-push hook runs these, so nothing may change
 ## the tree, the box, or the remote, and nobody is there to answer a prompt.
@@ -493,8 +494,7 @@ in_use(){
 	local inside=""
 	[[ -d "${bin}" ]] && inside="${bin}/"
 	local exe exes=()
-	## One readlink for every pid. A readlink, or a realpath before it, per pid
-	## forked hundreds of times per candidate. /proc/*/exe is already resolved.
+	## One readlink for all pids, since a readlink or realpath per pid forked hundreds of times per candidate. /proc/*/exe is already resolved.
 	mapfile -t exes < <(readlink /proc/[0-9]*/exe 2>/dev/null || true)
 	for exe in "${exes[@]}"; do
 		[[ "${exe}" == "${bin}" ]] && return 0
@@ -957,7 +957,7 @@ fi
 ## reviewed after the fact. Rotate the older logs first.
 if [[ -n "${LINT_LOG_DIR:-}" ]] && mkdir -p "${root}/${LINT_LOG_DIR}" 2>/dev/null; then
 	gfs_rotate "${root}/${LINT_LOG_DIR}" run log >/dev/null 2>&1 || true
-	## tee shrugs off Ctrl+C, or it dies first and the EXIT trap's cleanup writes into a closed pipe. -i as well as the trap, since under MSYS2 the ignore it inherits doesn't hold here and Ctrl+C to the group still killed it.
+	## tee ignores Ctrl+C, or it dies first and the EXIT trap's cleanup writes into a closed pipe. -i as well as the trap, since under MSYS2 the inherited ignore doesn't hold and Ctrl+C to the group still killed tee.
 	exec > >(trap '' INT TERM; exec tee -i "${root}/${LINT_LOG_DIR}/run_${stamp}.log") 2>&1
 fi
 

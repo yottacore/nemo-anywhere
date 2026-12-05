@@ -18,11 +18,11 @@
 #            when nothing matches.
 #   planted  Inside a build container. Fails unless the C queries report both
 #            a planted leak and a planted null dereference, built with the
-#            lane's compiler, so the tracer is shown to see it. Fails too on
-#            a report at the planted GLib idioms the NULL query is taught,
-#            or at a format from a translation call, or none at a NULL passed
-#            to a function that's NULL only for a NULL argument, or at a
-#            format from a function with no body.
+#            lane's compiler, which shows the tracer sees the build. Also
+#            fails on a report at a planted GLib idiom the NULL query is
+#            taught, or at a format from a translation call. And fails on no
+#            report at a NULL passed to a function that returns NULL only for
+#            a NULL argument, or at a format from a function with no body.
 #   count    Counts results per area from the lanes' SARIF, as analyze.py does
 #            for the analyzers. A vendored result listed in codeql-vendored.txt
 #            counts as suppressed. Exits 1 on any result left, 2 on SARIF it
@@ -122,14 +122,9 @@ int planted_gnew_leak (int n) {
 }
 void planted_taken (void *array) { char *s = g_malloc (8); g_ptr_array_add (array, s); } /* quiet */
 """
-# Lines GLib's idioms make look like a NULL dereference, which
-# codeql-cpp/MissingNullTest.ql is taught to pass, formats from the
-# translation calls codeql-cpp/NonConstantFormat.ql is taught, and GLib's
-# frees codeql-cpp/MemoryNeverFreed.ql is taught.
+# Lines our queries in codeql-cpp/ are taught to pass: GLib idioms that look like a NULL dereference, formats from the translation calls, and GLib's frees.
 PLANTED_QUIET = {i + 1 for i, line in enumerate(PLANTED.splitlines()) if line.endswith("/* quiet */")}
-# And a NULL argument to a function that's NULL only for a NULL argument, a
-# format from a function it knows nothing about, and an optimized g_new never
-# freed, which they still have to report.
+# Lines they still have to report: a NULL argument to a function that returns NULL only for a NULL argument, a format from a function with no body, and an optimized g_new never freed.
 PLANTED_LOUD = {i + 1: rule for i, line in enumerate(PLANTED.splitlines())
                 for mark, rule in (("/* loud */", "cpp/missing-null-test"), ("/* loud format */", "cpp/non-constant-format"),
                                    ("/* loud leak */", "cpp/memory-never-freed"))

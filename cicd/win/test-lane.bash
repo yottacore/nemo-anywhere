@@ -243,7 +243,7 @@ if ((laneRc == 0)); then
 	grep -q 'WARNING: wintest has no session on b29w' "${scratch}/out.log" || fFail "no warning for wintest with no session"
 	! grep -q 'if exist .*desktop.rc' "${log}" || fFail "desktop.rc was waited for with no session"
 	grep -q 'Windows 4 of 4; SKIP Desktop tests ]' "${scratch}/out.log" || fFail "no SKIP line for the desktop tests with no session"
-	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the desktop tests were called passed with no session"
+	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the desktop tests were marked PASS with no session"
 	fEcho "OK: with no wintest session, a warning, a SKIP, and the gate's pass"
 else
 	fFail "no wintest session gave exit ${laneRc}, not 0: $(tail -3 "${scratch}/out.log")"
@@ -254,7 +254,7 @@ if ((laneRc == 0)); then
 	grep -q "WARNING: wintest's session on b29w is locked" "${scratch}/out.log" || fFail "no warning for a locked wintest session"
 	! grep -q 'if exist .*desktop.rc' "${log}" || fFail "desktop.rc was waited for in a locked session"
 	grep -q 'Windows 4 of 4; SKIP Desktop tests ]' "${scratch}/out.log" || fFail "no SKIP line for the desktop tests in a locked session"
-	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the desktop tests were called passed in a locked session"
+	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the desktop tests were marked PASS in a locked session"
 	fEcho "OK: with wintest's session locked, a warning, a SKIP, and the gate's pass"
 else
 	fFail "a locked wintest session gave exit ${laneRc}, not 0: $(tail -3 "${scratch}/out.log")"
@@ -266,7 +266,7 @@ fLane "${scratch}/x_vm-state.bash" FAKE_RC=0 FAKE_LOCKED=1 NEMO_WIN_DESKTOP_LIST
 if ((laneRc == 0)); then
 	grep -q "WARNING: wintest's session on b29w is locked" "${scratch}/out.log" || fFail "no warning for the named tests in a locked session"
 	grep -q 'Windows 4 of 4; SKIP Desktop tests ]' "${scratch}/out.log" || fFail "no SKIP line for the named tests in a locked session"
-	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the named tests were called passed in a locked session"
+	! grep -q 'PASS Desktop tests' "${scratch}/out.log" || fFail "the named tests were marked PASS in a locked session"
 	fEcho "OK: tests named in NEMO_WIN_DESKTOP_LIST, in a locked session, are a SKIP"
 else
 	fFail "named tests in a locked session gave exit ${laneRc}, not 0: $(tail -3 "${scratch}/out.log")"
@@ -316,7 +316,7 @@ else
 	fFail "an empty NEMO_WIN_DESKTOP_LIST gave exit ${laneRc}, not 1: $(tail -3 "${scratch}/out.log")"
 fi
 
-## ssh failing as the gate or the desktop tests start: said so, and the folder still goes.
+## When ssh fails as the gate or the desktop tests start, the lane says so and still removes the folder.
 for what in START DESKTOP; do
 	fLane "${scratch}/x_vm-state.bash" FAKE_RC=0 "FAKE_${what}_FAIL=1" -- b29w
 	if ((laneRc != 1)); then fFail "ssh failing at ${what}: exit ${laneRc}, not 1"
