@@ -46,7 +46,7 @@
 #define SAMPLES 6
 #define SAMPLE_MS 500
 #define START_TIMEOUT_MS 60000
-/* Ctrl+T tries a round, one a step. */
+/* Ctrl+T tries per round, one each step. */
 #define TAB_TRIES 20
 
 static FILE      *out;
