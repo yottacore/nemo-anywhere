@@ -11323,7 +11323,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- Done 20261007, in the existing `search.search-sort-column` and `search.search-reverse-sort` keys. No new key.
 		- Use default in the column menu puts find mode's sort back too, as Reset view does. In a folder Use default still only resets the columns.
 		- With no sort saved, find results take the default sort order and its direction, as a folder does. Before, the direction was always ascending there. Picking the default itself saves nothing, so a later change of the default still applies to find results.
-	- Signoff: the columns part, 20261006.
+	- Note: the columns part was signed off 20261006.
 	- Done:
 		- Find mode reads and saves its columns through one place in `nemo-column-utilities.c`. A pick, a drag, Use default, and Reset view all go there in find mode, and no longer touch the window's own column choice.
 		- New defaults as listed. Type and the other 2 dates are hidden.
@@ -11475,7 +11475,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: dcy08 passes natively on b29w.
 	- Closed: 20261201-183029
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 
 - Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
 	- ID: 2026112815520088
@@ -11502,7 +11502,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: dbxjs passes natively on b29w.
 	- Closed: 20261201-183029
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
+	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 
 - Code review 20261128 item 81. Restore from Trash can use a closed window.
 	- ID: 2026112815520081
@@ -11517,7 +11517,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
 	- Expected behavior: no use of a freed window.
 	- Reproduced: yes, 20261201, Linux. With the window closed before the folder check ended, the move job was handed the freed window, and GLib and the program logged criticals on it.
-	- Possible cause: no reference or weak pointer on the window.
+	- Possible cause: nothing holds a reference or a weak pointer on the window.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Test case: dg28a, Restore after its window closed test: the window closes right after Restore from Trash starts, and the item has to come back with no critical.
 	- Closed reason: Done
@@ -11546,7 +11546,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a tar with `s` linked to a private file outside, and a hard link `h` to `s`. Extract it.
 	- Incorrect behavior: `h` is a plain file with the outside file's contents. tar makes `h` another link.
-	- Expected behavior: matches tar, and never reads outside the folder on the archive's say-so.
+	- Expected behavior: Extract matches tar, and never reads outside the folder on the archive's say-so.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the copy follows the source link.
 	- Origin: copy flags from 855a49c7 20260821. Reachable since b9328564 20261122, the tar hard link fix. Confirmed.
@@ -11576,7 +11576,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: a folder entry's mode and date are never applied.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
 	- Test case: dfy75, check_folder_mode_and_date.
-	- Actual fix: folder modes and dates go on once everything is in, deepest first, and only on folders the extract made. Both the libarchive and the 7-Zip and rar paths.
+	- Actual fix: folder modes and dates go on once everything is in, deepest first, and only on folders the extract made. That covers the libarchive path and the 7-Zip and rar paths.
 	- Verified: 20261130, dfy75 fails on the old code and passes after.
 	- Branch: fixup3
 	- Commit: e2d4c010
@@ -11594,8 +11594,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
 	- Steps to reproduce: extract an encrypted zip and type the wrong password.
-	- Incorrect behavior: about 6 s, libarchive's own message, and no second prompt.
-	- Expected behavior: "wrong password", and ask again.
+	- Incorrect behavior: it takes about 6 s, shows libarchive's own message, and doesn't ask again.
+	- Expected behavior: The message says the password is wrong, and the extract asks again.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the password callback gives the same password every time it is asked, and libarchive asks 10,000 times.
 	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
@@ -11604,7 +11604,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261130, dfy75 fails on the old code and passes after.
 	- Branch: fixup3
 	- Commit: e2d4c010
-	- The ask again doesn't say the last password was wrong. That needs the app's password host to take a hint; filed as 2026113013150001.
+	- Note: the second ask doesn't say the last password was wrong. That needs the app's password host to take a hint, filed as 2026113013150001.
 	- Acceptance signoff: Self-closed: the test fails before the fix and passes after.
 	- Closed: 20261130-131500
 
@@ -11621,7 +11621,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: Edit link on `Doc.LNK`, leave the name, Save.
 	- Incorrect behavior: the file is renamed to `Doc.lnk`.
-	- Expected behavior: 2026102220565281, "a name already ending in .lnk in any case is kept".
+	- Expected behavior: Per 2026102220565281, "a name already ending in .lnk in any case is kept".
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the shown name drops the extension, and a lower-case one is put back.
 	- Origin: 1866e564 20260925. A missed site of 2026102220565281's sweep. Confirmed.
@@ -11694,7 +11694,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: set the cache size to 3 in Settings, then back to 2, the default.
 	- Incorrect behavior: `max-size-gib: 2` stays in the file, so a later change to the default never reaches this user.
-	- Expected behavior: the settings design, "A value equal to its default is dropped."
+	- Expected behavior: Per the settings design, "A value equal to its default is dropped."
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the setter for decimal values never drops a default. The others do.
 	- Origin: fa8f6530 20260804 (shcl config layer). Not seen by an earlier round. Confirmed.
@@ -11718,9 +11718,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: show a .psb large enough that a cell's sum passes 4 GB.
 	- Incorrect behavior: the 32-bit sums wrap, so the scaled picture is wrong.
-	- Expected behavior: a right thumbnail, or none.
+	- Expected behavior: The thumbnail is right, or there's none.
 	- Reproduced: no. Read only.
-	- Possible cause: 32-bit sums per cell.
+	- Possible cause: the sums per cell are 32-bit.
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
 	- Test case: dcyh0, Photoshop reader test.
 	- Actual fix: the shrink factor is capped at 4104, so a cell's sum fits 32 bits.
@@ -11746,10 +11746,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Possible fix: take the date once into a variable and use it for both.
 	- Test case: ddmn7 itself. A run with the date pinned across a second boundary would show it.
 	- Actual cause: the young folder's name and its run.pid path each took their own date, so a second ticking over between them named a folder that wasn't there.
-	- Actual fix: the date is taken once into youngDir, and both the mkdir and the run.pid write use it. Swept: no other script under cicd/ builds a folder name from date twice.
+	- Actual fix: the date is taken once into youngDir, and both the mkdir and the run.pid write use it.
+	- Swept: no other script under cicd/ builds a folder name from date twice.
 	- Commit: 73b71111
 	- Verified: 20261125, ddmn7 (bash cicd/bsd/test-lane.bash) passed, and shellcheck is clean. The second-boundary case is fixed by reading only.
-	- Closed: 20261125
+	- Closed: 20261125-133518
 
 - Nemo Anywhere: a Shift drag from a selected object takes the run to it, rather than the selection as it was.
 	- ID: 2026111913460865
@@ -11795,7 +11796,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: call gtk_tree_model_iter_n_children with no parent on the tree pane's model, with Computer, Home and File system showing.
 	- Incorrect behavior: it returns 1, so code that takes the last top-level row as the count less one gets the first row instead.
-	- Expected behavior: the number of top-level rows.
+	- Expected behavior: It returns the number of top-level rows.
 	- Reproduced: 20261110, in df066's probe, which then walks the rows with gtk_tree_model_iter_next instead.
 	- Actual cause:
 		- fm_tree_model_iter_n_children returned 1 for a NULL parent rather than counting the roots, inherited from upstream.
@@ -11848,8 +11849,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux, BSD
 	- Target version: rc.1
 	- Steps to reproduce: on a desktop with the adwaita-icon-theme package installed, set `appearance` `icon-theme` to a bundled set such as Mica in the settings file, and open a folder with a subfolder and a text file.
-	- Incorrect behavior: likely Adwaita's blue folder and plain text icon, not the set's own.
-	- Expected behavior: the picked set's own icons, as on Windows.
+	- Incorrect behavior: likely Adwaita's blue folder and plain text icon, rather than the set's own.
+	- Expected behavior: The picked set draws its own icons, as on Windows.
 	- Reproduced: 20261119 on Linux with Adwaita installed. With the bundled set loaded and Mica picked, the folder, text, and home icons came from the installed Adwaita. A default Linux or BSD build has no bundled set, since `bundled_themes` is off there, so a Mica pick in one draws the desktop's Adwaita by design. A Mica dropped into the `icons` folder beside the settings file draws its own icons.
 	- Possible cause: the one found in 2026102515500000. GTK 3 looks in an Adwaita theme on disk before hicolor, and the bundled sets sit in hicolor. Here the system's Adwaita is on disk. design.md says Linux and the BSDs use the desktop's themes, so this is only for a pick in the settings file.
 	- Actual cause: as above. The app handed GTK the set's own name, which GTK can't find on disk, so the lookup went on to the installed Adwaita before it reached hicolor.
