@@ -228,8 +228,8 @@ nemo_win32_link_read_target (const char  *link_path,
 		length = subst_length;
 	}
 
-	/* The offsets are the file's word, and nothing past what came back is
-	   ours to read. */
+	/* The offsets come from the file, so they aren't trusted, and nothing
+	   past what came back is ours to read. */
 	if ((gsize) ((const char *) names - buffer) + offset + length > returned) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't read the link."));
