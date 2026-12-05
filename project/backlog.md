@@ -12679,7 +12679,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261024: the fix didn't hold. In the native gate on vm925w from a bundle of round1024 (`6e3974d0`), dd5dc failed lines 243 and 246 again, the first pop-up: 204 OK, 7 skipped, 1 failed. The 4 tests that now run alone ran after it, each alone. Beside it were 6 eel tests that only show a plain window: dbwjv, ddgdf, dd5db, ddgf5, dd5dd, and ddwjs. So a window forcing its way to the front isn't the whole cause. It wasn't checked whether its own window gets the front at all when another test's window came up just before it. It wasn't rerun alone, since vm925w went off right after the run.
 			- Filed as 2026102409082700. Left for a later round.
 		- 20261024: second fix for the same failure, on 2026102409082700. The first rested on a cause seen only with windows that force their way to the front.
-	- Self-closed: 20261024, dd5dc in the native gate on vm925w.
+	- Acceptance signoff: Self-closed: dd5dc passed in the native gate on vm925w, 20261024.
 	- Closed: 20261024-134601
 
 - The round1024 fix for dd5dc didn't hold in the native suite.
@@ -12711,7 +12711,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261024, the native gate on vm925w as wintest in the desktop session, from a bundle of round1024b at c7194950: dd5dc passes, run alone, with 205 OK, 7 skipped, and none failed. The gate then stopped on scratch folders 7 other tests left, filed as 2026102413432225.
 	- Swept: every test file in `source/test` that pops up a menu, a popover or a combo box: only `test-eel-context-menu.c`. A test that opens a menu through the app's own code isn't seen by the rule, as with the foreground calls.
 	- Branch: round1024b
-	- Self-closed: 20261024, dd5dc in the native gate on vm925w.
+	- Acceptance signoff: Self-closed: dd5dc passed alone in the native gate on vm925w, 20261024.
 	- Closed: 20261024-134601
 
 - On Windows a shortcut named `x.LNK` is saved as `x.LNK.lnk`.
@@ -12820,7 +12820,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: `cicd/cicd.bash -y --no-sync --no-dogfood --no-publish` on dev `4b5a9b75`, load about 8, 20 GB of swap in use.
 	- Incorrect behavior: the long, head and 7z archives couldn't be read, "Header CRC error", so `z.txt` wasn't extracted from any of them. The check added in 2026101916300276 for an archive written short didn't fire.
-	- Expected behavior: passes in the suite, as it does alone.
+	- Expected behavior: The test passes in the suite, as it does alone.
 	- Reproduced: once, 20261023. Alone in the same container right after, it passed 6 of 6.
 		- 20261023: 2 of 400 writes of the same 3 files did it, with libarchive 3.7.4 and rar 7.20. Every write did it with the file times pinned to one of those 2.
 	- Possible cause: not known. The archives were whole enough to list but not to extract, so it's not the short write seen before.
@@ -12828,7 +12828,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: a long rar link handed back by an affected libarchive is a stop too. The link isn't placed, and rar or 7-Zip takes the archive over as for the usual stop. The check before a delete counts such a link as unreadable whether it was listed or not. It refused the delete before too, with a less clear reason.
 	- Swept: every libarchive reader. The check before a delete is fixed as above, and `nemo-office.c` reads zip only.
 	- Test case: ddx67, with a fourth rar written from files with pinned times that rar 7.20 turns into this case, extracted with rar, with only 7-Zip and with neither. It fails too if the affected reader stops handing back the link in that rar.
-	- Verified: 20261023: ddx67 failed on the old extract code with the pinned rar, with the same rows and messages as in the suite, and passed 3 of 3 after. The pinned rar's check fails with the time 2 ns off. dd42v, dbj83, dbj6x, dbj6w, ddn29 and ddx6z pass. The gate passed, 231 OK and 1 skipped.
+	- Verified: 20261023, ddx67 failed on the old extract code with the pinned rar, with the same rows and messages as in the suite, and passed 3 of 3 after. The pinned rar's check fails with the time 2 ns off. dd42v, dbj83, dbj6x, dbj6w, ddn29 and ddx6z pass. The gate passed, 231 OK and 1 skipped.
 	- Progress log:
 		- 20261023: back to Queued. In the FreeBSD lane on round1023, with libarchive 3.8.7 and rar 7.23, ddx67 fails only its own pin check, "the reader no longer hands back the link in the pinned rar". Every extract row passed. No file time can fix that there, because 3.8.7 never hands the link back. It stopped at the link in 300 of 300 rars written with other times, and the pinned rar written by rar 7.20, which 3.7.4 hands back, stops 3.8.7 at the link with "unsupported structure of file header extra data". So the check should ask for the hand-back only from a reader seen doing it, such as 3.7.x, and say it's left out elsewhere.
 		- 20261023: done. The pin check asks for the hand-back only from libarchive 3.7.x, and elsewhere prints a note that it's left out.
@@ -12895,7 +12895,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the whole-tree lint is clean on both.
 	- Reproduced: 20261022 on vm925w, `lint-c.bash` over all 800 files.
 	- Actual fix: the log read in dd42v's failure report checks the result, and says "nothing" when the log can't be read.
-	- Verified: 20261022: cppcheck 2.21 with the lint's options finds `ignoredReturnValue` at line 2074 before the fix and nothing after, on vm925w. The Linux C lint, cppcheck 2.17.1, is clean on the file, and dd42v passes in `nemo-build`.
+	- Verified: 20261022, cppcheck 2.21 with the lint's options finds `ignoredReturnValue` at line 2074 before the fix and nothing after, on vm925w. The Linux C lint, cppcheck 2.17.1, is clean on the file, and dd42v passes in `nemo-build`.
 	- Swept: other first-party calls that drop the result of `g_file_get_contents`, `g_file_set_contents` or `g_file_replace_contents`. Calls to `g_file_replace_contents` drop it in 3 places, and cppcheck 2.21 doesn't flag that function. The vm925w whole-tree run named only this line.
 	- Test case: the whole-tree C lint.
 	- Closed: 20261022-201336
@@ -12912,7 +12912,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows, Linux (Wayland)
 	- Target version: rc.1
 	- Incorrect behavior: not seen. GTK's icon window takes the same stray ref on the drag window whatever the backend, so Windows and Wayland probably keep one per drag as well. The app drops it only on X11, since the check that GDK's done with the window reads GDK's X11 table.
-	- Expected behavior: nothing kept after a drag on any backend.
+	- Expected behavior: Nothing is kept after a drag on any backend.
 	- Reproduced: 20261021. Wayland (sway, GTK 3.24.49): a window GDK makes and then destroys keeps 1 ref and is never freed. The same window on X11 is freed. Windows under wine, GTK 3.24.52: with GTK's own drag protocol each drag's window is freed within 100 ms of its context going, with the hook or without it. With OLE drag on, as the app runs, see 2026102112223038.
 	- Possible cause: as in 2026101916044103. On Windows GDK keeps its own ref in its HWND table until the window's destroy message.
 	- Actual cause:
@@ -12925,7 +12925,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: de5hg, unchanged. Off X11 it still drops a ref itself after the drag's context goes, if the window's still alive. On Windows that may be GDK's ref rather than GTK's, so the native run should watch for a critical there.
 	- Verified: de5hg on X11 passes, 720 bytes over 64 rounds. Linux and Windows cross builds pass with -Werror.
 	- Verified: 20261022, on vm925w in the desktop session: de5hg passes natively, the heap 9184 bytes smaller over 64 rounds, with no critical. In the single exe, 4 tab drags and a file dragged onto a tab, with OLE drag on, didn't log any critical. Nothing was stray, so the win32 hook on `wip/round1021-2026102020234500` isn't needed.
-	- Self-closed: de5hg natively in the desktop session, and the drags above.
+	- Acceptance signoff: Self-closed: de5hg passes natively in the desktop session, and the drags above logged no critical.
 	- Closed: 20261022-195427
 
 - The tree pane removes a timer that already ran, after a key moves its selection.
@@ -12940,7 +12940,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in the folder tree, press Down, wait a second, then press Up.
 	- Incorrect behavior: `GLib-CRITICAL: Source ID <n> was not found when attempting to remove it`, once per keyboard move after the first.
-	- Expected behavior: no warning.
+	- Expected behavior: The tree pane doesn't log a warning.
 	- Reproduced: 20261021 on Linux, in de8bd's output.
 	- Possible cause: `selection_changed_timer_callback` in `nemo-tree-sidebar.c` returns FALSE and never clears `selection_changed_timer`, so the next selection change removes a source that's gone.
 	- Actual cause: as above. Every return in the callback ends the timeout, and the stored ID stayed set.
@@ -12967,7 +12967,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: `test-nemo-link-copy.c:185` fails. `nemo_link_kinds_supported` leaves out file symlinks, since `nemo_win32_link_symlinks_allowed` couldn't make one in its own temp folder, but `nemo_link_create` then makes one in the test's folder. dd3y3 says symlinks aren't permitted on the same run. The code page bail-out in 2026101416533991 used to hide this.
 	- Expected behavior: the probe and a real create agree.
 	- Reproduced: 20261020 under wine. dc3p6 passes natively on vm925w and b29w.
-	- Possible cause: something in wine that differs between the 2 calls, such as the temp folder from `g_dir_make_tmp` or the probe running first. It isn't looked into yet.
+	- Possible cause: something in wine that differs between the 2 calls, such as the temp folder from `g_dir_make_tmp` or the probe running first. It wasn't looked into then.
 	- Actual cause: wine's `CreateSymbolicLinkW` returns success and makes nothing, for file and folder symlinks alike. The temp folder check said yes too. The no came from the volume flags, since wine leaves `FILE_SUPPORTS_REPARSE_POINTS` out, and that result is right. So the create was the side that was wrong, and the app trusted it.
 	- Actual effort: Low
 	- Decisions:
@@ -12979,7 +12979,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: under wine, dc3p6 failed at line 185 before the fix and passes after. dd3y3 passes. The Link end test went from 26 failures to 4, all of them junctions, which wine refuses with error 50. The Shortcut test went from 26 to 22: its folder link now fails when it's made, instead of in the checks after it, since wine has no junctions either.
 	- Swept: junctions, which wine refuses with an error, hard links, which wine makes, folder symlinks, which go through the same call, and GLib's `g_file_make_symbolic_link`, which refuses on win32. The direct `CreateSymbolicLinkW` helpers in the Link end and Metadata ready tests are left alone.
 	- Verified: 20261022, on vm925w with symlinks allowed: dc3p6, dd3y3, the Link end test (ddg9f), the Shortcut test (daqzg), dd29z, dd2a0, dbzb3 and dd42s pass natively, and ddzwv's link case runs. As a user without the privilege, dc3p6 skips its symlink checks and passes, and the Link end test skips.
-	- Self-closed: the native link tests above.
+	- Acceptance signoff: Self-closed: the native link tests above pass.
 	- Closed: 20261022-195427
 
 - dd3y3 exits 3 under wine with 0 failures.
@@ -12995,7 +12995,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run dd3y3 under wine.
 	- Incorrect behavior: it reports 0 failures and exits 3, after a GLib warning about the console code page.
-	- Expected behavior: exit 0.
+	- Expected behavior: The test exits 0.
 	- Reproduced: 20261014 under wine. It wasn't seen natively. Again 20261020, when dc3p6 bailed out the same way.
 	- Actual cause: a wine difference, rather than a fault in the app or the test. With no console, wine-10.0's `GetConsoleOutputCP` fails with `ERROR_INVALID_ACCESS`. Windows gives `ERROR_INVALID_HANDLE`, the one error GLib 2.88 takes quietly. GLib looks up the console code page the first time `g_strerror` sees an errno, and whenever the default log writer formats a line, so it warns there unless `LANG` names a charset. `g_test_init` makes every warning fatal, so the test aborts with exit 3 after its last line. The wine suite logged the warning 253 times, and it was fatal in dd3y3 and dc3p6.
 	- Actual fix: the cross file's exe wrapper runs wine with `LANG=C.UTF-8`, so GLib reads the charset from `LANG` and never asks the console. Wine's Windows locale stays en-US with code pages 1252 and 437, the same as with `LANG` unset. A test exe run by hand under wine needs the same `LANG`.
@@ -13040,7 +13040,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: All
 	- Target version: rc.1
 	- Incorrect behavior: `gtk_settings_reset_property` in GTK 3.24 never frees the value it reads back, when a settings.ini named that setting. `platform_theme_name` in `nemo-appearance.c` calls it when the theme setting goes back to following the platform. The Windows bundle's settings.ini names its theme, so it should leak a theme name there on each such change. It wasn't tried on Windows. The bug is still there on GTK's `gtk-3-24` branch.
-	- Expected behavior: no leak on a reset, or no reset. Upstream: GNOME's GTK issue tracker, `gtk-3-24` branch.
+	- Expected behavior: A reset doesn't leak, or the app doesn't call it. Upstream is GNOME's GTK issue tracker, on the `gtk-3-24` branch.
 	- Reproduced: 20261019, dbes6 in the sanitizer lane, 11 bytes from `_gtk_settings_parse_convert` under `gtk_settings_reset_property`.
 	- Decisions:
 		- dbes6 runs with leak checks off in the lane until this is fixed, with this ID beside it in meson.
@@ -13064,7 +13064,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux, BSD
 	- Target version: rc.1
 	- Incorrect behavior: every drag out of a view keeps its GDK drag window, about 1.5 KB, for the life of the app. `gtk_drag_set_icon_widget_internal` hands GDK's drag window to the icon window with `gtk_window_set_hardcoded_window`, which takes a ref, and `gtk_window_unrealize` sets the pointer to NULL without dropping it. The bug is still there on GTK's `gtk-3-24` branch.
-	- Expected behavior: nothing kept after a drag. Upstream: GNOME's GTK issue tracker, `gtk-3-24` branch.
+	- Expected behavior: Nothing is kept after a drag. Upstream is GNOME's GTK issue tracker, on the `gtk-3-24` branch.
 	- Reproduced: 20261019, de5hg under heaptrack, 4 sites under `create_drag_window` at 128 calls each, 1 per counted round.
 	- Options: drop the stray ref in the views' own drag-end handlers, the way de5hg does, only while the window is still alive.
 	- Actual cause: as above. At drag-end the drag window still has 6 refs, so it can't be dropped there. GTK's is the only one left once the drag's context is gone and GDK has handled the window's DestroyNotify.
@@ -13088,7 +13088,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: with the delete test guard on, move `a.txt` to a folder on another drive that has an `a.txt`, and pick Replace.
 	- Incorrect behavior: from reading the code, the guard is asked once before the rename is tried and again before the copy.
-	- Expected behavior: one question.
+	- Expected behavior: The guard asks once.
 	- Reproduced: No. It's from reading the code.
 	- Actual cause: as above. The rename and the copy it falls back to each kept their own note of having asked.
 	- Actual fix: a job keeps the targets the guard let it overwrite, and doesn't ask about one again.
@@ -13109,7 +13109,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run dbj6x.
 	- Incorrect behavior: "'never-queue-file-ops' read before the config store was opened" in its log. The test passes.
-	- Expected behavior: no such line. Either the test opens the store first, or the code path reads the setting too early.
+	- Expected behavior: The line isn't logged. Either the test opens the store first, or the code path reads the setting too early.
 	- Reproduced: 20261014 on Linux, on dev before 2026101319265113's fix and after.
 	- Actual cause: the test opened the config store but never set up `nemo_preferences`, which the job queue watches from when it's made. The app always sets it up first, so only tests were hit. dbj83, ddx67 and the copy test 3z0xv did the same, and dbj83 opened the store only for its last check.
 	- Actual fix: the 4 tests set up the preferences before their first job, the way the app does. A new lint check fails any test that starts a file job without it.
@@ -13131,7 +13131,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: rename a template in Settings where the rename fails on disk, such as a read-only templates folder.
 	- Incorrect behavior: from reading the code, nothing is shown, since `nemo-template-config-widget.c` renames without a callback.
-	- Expected behavior: the usual rename error.
+	- Expected behavior: The usual rename error is shown.
 	- Reproduced: No. It's from reading the code.
 	- Actual cause: as above. Adding a template dropped its copy error the same way, and opening one to edit it on Linux dropped a start error.
 	- Actual fix: the rename shows the usual rename error, adding one says "The template couldn't be added." with the reason, and a failed open shows the usual start error. The list is refreshed once the copy is done, rather than before it.
@@ -13184,7 +13184,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: the waits for an exit are 60 s, scaled for a slow box, and the test's own limit is 300 s. The test doesn't time the quit, so nothing is lost.
 	- Branch: loadflake
 	- Test case: ddc84 itself.
-	- Verified: 2 of 2 in the plain suite at load 21.
+	- Verified: ddc84 passes 2 of 2 in the plain suite at load 21.
 	- Acceptance signoff: Self-closed: a fix to a test.
 	- Closed: 20261020-191637
 
@@ -13207,7 +13207,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: each copy reports when it made the change, and the 1.5 s count from the later one, the way each save does. A set more than 100 ms late is printed.
 	- Branch: loadflake
 	- Test case: ddqa7 itself.
-	- Verified: 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21.
+	- Verified: ddqa7 passes 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21.
 	- Acceptance signoff: Self-closed: a fix to a test, checked under load here. If it comes back, its log says how late each set was.
 	- Closed: 20261020-191637
 
@@ -13230,7 +13230,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: when only the times miss the bar, the program is started again, up to 3 runs in all. Each run gets a home of its own, so none of them finds the thumbnails an earlier one made. The old timer still misses on every run.
 	- Branch: loadflake
 	- Test case: ddyv6 itself.
-	- Verified: 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21, none needing a second run.
+	- Verified: ddyv6 passes 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21, none needing a second run.
 	- Acceptance signoff: Self-closed: a fix to a test, checked under load here.
 	- Closed: 20261020-191637
 
@@ -13253,7 +13253,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: the test lists each archive after writing it. One that's missing a name is written again, and a second miss fails with a line that says `rar` wrote it wrong, before any extraction is checked.
 	- Branch: loadflake
 	- Test case: ddx67 itself.
-	- Verified: 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21.
+	- Verified: ddx67 passes 4 of 4 in the sanitizer lane and 2 of 2 in the plain suite at load 21.
 	- Acceptance signoff: Self-closed: a fix to a test. If `rar` does it again, the log says so.
 	- Closed: 20261020-191637
 
@@ -13276,7 +13276,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dragleak
 	- Test case: de5hg itself.
 	- Acceptance signoff: Self-closed: the case fails on a planted libegg leak and passes 6 of 6 under load.
-	- Closed: 20261019
+	- Closed: 20261019-162243
 
 - ddymm leaks in the sanitizer lane.
 	- ID: 2026101613053692
@@ -13289,7 +13289,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Incorrect behavior: the test passes all its checks, then LeakSanitizer finds 314 bytes in 7 allocations and the test fails. The stacks stop at `g_malloc` and `g_malloc0`.
-	- Expected behavior: no leak.
+	- Expected behavior: The test doesn't leak.
 	- Reproduced: 20261016, once, in the full pipeline's sanitizer stage. It failed every time when run alone from the sanitizer build.
 	- Actual cause: every rename leaked its undo record and the renamed file's new GFile. The undo manager takes its own ref on a record, and the rename never dropped the one it made. Setting permissions, owner or group leaked a record the same way. Copies, moves and the rest in `nemo-file-operations.c` were already right.
 	- Actual fix: the op drops its own ref once the manager has the record, in all 4 places, and the rename's new GFile is freed.
@@ -13381,7 +13381,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run the sanitizer suite, as the full pipeline does.
 	- Incorrect behavior: LeakSanitizer reports 24 bytes in 1 allocation. The test's own checks all pass.
-	- Expected behavior: no leak.
+	- Expected behavior: The test doesn't leak.
 	- Reproduced: 20261014, every run, in the sanitizer suite.
 	- Actual cause: a GTK 3.24 bug. The shortcuts window has a popover, and when the window is destroyed while still realized, GTK drops the popover's window without taking it off the window's list. It leaks the same with the helper call taken out.
 	- Actual fix: the test unrealizes the shortcuts window before destroying it. The app's own shortcuts window leaks the same 24 bytes once per open, which is left alone.
@@ -13404,7 +13404,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run the sanitizer suite, as the full pipeline does.
 	- Incorrect behavior: LeakSanitizer reports 331 bytes in 11 allocations, 192 bytes direct in 3 objects. The stack stops at `g_malloc`, so where it comes from isn't shown. The test's own checks all pass.
-	- Expected behavior: no leak.
+	- Expected behavior: The test doesn't leak.
 	- Reproduced: 20261013, once, in the full pipeline at dev 5ca50b7, and again 20261014 at b01d499. The last full pipeline with sanitizers, 20261007 at 7c1debd, was clean.
 	- Test case: ddqa7 itself, in the sanitizer suite.
 	- Actual cause: the leak was in the test. Each copy it starts gets a queue and a thread that reads its output, and neither was freed, the killed copy's included.
@@ -13435,20 +13435,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: a grep for `gtk_widget_draw` in the tests found no other test that draws a window that way.
 	- Test case: ddq85, Connecting sign while a share mounts test, itself.
 	- Verified: under the same load, 3 of 48 runs failed before and 0 of 96 after, without any GTK warning. It passed 3 of 3 alone. The full Linux suite passed 195 of 195. In the sanitizer lane, 2 of 2 failed before and 3 of 3 passed after, without any leak.
+	- Progress log:
+		- 20261013: back to Queued. It failed in the sanitizer suite of the full pipeline at dev 5ca50b7, on "the window fades while it waits", after the fix. That build runs much slower, so the fix didn't cover every timing. It wasn't looked into then.
+		- 20261014: done. The sanitizer lane has animations off, which the test never set back.
 	- Branch: relenv, sanleak
 	- Commit: 51be82a, 6c516f1
 	- Acceptance signoff: Self-closed: only the test changed, and the failure seen before is gone after under the same load.
 	- Closed: 20261014-111000
-	- Progress log:
-		- 20261013: back to Queued. It failed in the sanitizer suite of the full pipeline at dev 5ca50b7, on "the window fades while it waits", after the fix. That build runs much slower, so the fix doesn't cover every timing. It isn't looked into yet.
-		- 20261014: done. The sanitizer lane has animations off, which the test never set back.
 
 - On Linux and the BSDs, programs a relocated install starts get its own folders in their search paths.
 	- ID: 2026100916102200
 	- Type: Bug
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 195 of 195.
-	- Needs external testing: done 20261013, passed. It was: ddwp3 in the FreeBSD lane. The code is the same there.
+	- Needs external testing: done 20261013, and ddwp3 passed in the FreeBSD lane. The code is the same there.
 	- Priority|Severity: Low
 	- Opened: 20261009-161022
 	- Opened by: 2026100912374782
@@ -13521,7 +13521,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run the full Linux suite, 8 at once, with a Windows cross build running beside it.
 	- Incorrect behavior: ddqa7 failed once at 35.6 s, at `test-nemo-config-share.c:557` and `:573`: the second copy didn't have the value the first one set.
-	- Expected behavior: it passes.
+	- Expected behavior: The test passes.
 	- Reproduced: once, 20261009, on the `nogsf` branch, which doesn't touch settings. It passed in the full suite on the same branch earlier that day, and 3 runs of 3 alone, at 31 to 34 s each.
 	- Reproduced: 20261009, Linux, 80 runs, 8 at once, with the CPUs and the disk kept busy. Of those, 7 failed, with 4 in the same-key rounds, where the 2 copies were left swapped as in the first report, and 3 in the stale save case.
 	- Actual cause: there were 2 causes.
@@ -13608,7 +13608,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Bug
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 188 of 188.
-	- Needs external testing: done 20261009 on vm925w. It was: a whole-tree `lint-c.bash` on vm925w, with MSYS2's cppcheck 2.21, as in Steps to reproduce. It had no findings.
+	- Needs external testing: done 20261009 on vm925w, with a whole-tree `lint-c.bash` and MSYS2's cppcheck 2.21, as in Steps to reproduce. It had no findings.
 	- Priority|Severity: Low
 	- Opened: 20261009-143501
 	- Opened by: 2026100815215479
@@ -13619,7 +13619,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: both lints pass the same tree.
 	- Reproduced: 20261009 on vm925w.
 		- 20261009, also on Linux, with cppcheck 2.21.1 run over the whole tree the way `lint-c.bash` runs it, it found the same 3, and one more at `test-nemo-office-ole.c:918`, which came in after the vm925w run. The line in `test-nemo-office.c` is 563 now.
-	- Note: b29w's MSYS2 doesn't have `cmp`, so ddmap fails 2 cases there and its lint stage stops. diffutils needs to go on that box.
+	- Note: b29w's MSYS2 didn't have `cmp`, so ddmap failed 2 cases there and its lint stage stopped. diffutils went on that box on 20261014, per 2026101317434254.
 	- Actual cause: 2.21's GLib config marks `g_file_set_contents` as a call whose result must be used, and says `g_idle_add` doesn't take the data it's handed. So any allocation passed to it reads as a leak, the GLib way with `g_idle_add_full` and `g_free` included.
 	- Actual fix: the stand-in helper in both office tests now exits 1 when it can't write its mark. The 2 `g_idle_add` lines in the shared settings test get an inline suppression with the reason, which is that `run_command` frees the line on every path.
 	- Swept: the whole tree under 2.21.1, which finds only these 4. There are 2 more bare `g_file_set_contents` calls, the crash marker in `nemo-crash.c` and the shortcuts file `--reset` empties in `nemo-main-application.c`. Neither version reports them, at the normal or the exhaustive check level, so they stay as they are. Only these 2 hand a `g_strdup` straight to `g_idle_add`.
@@ -13695,7 +13695,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: 20261007 on vmFreeBSD, once. `fc-list` run with an empty cache dir wrote a user font cache there.
 	- Possible cause: fontconfig writes its user cache under XDG_CACHE_HOME, which the tests point at a scratch dir, and pango sets up its fonts in a thread of its own. A cache write that comes while the scratch dir is being removed at exit leaves it behind. That wasn't shown.
 	- Note: `fc-cache -s` as root brought vmFreeBSD's system cache up to date, and the next run left nothing.
-	- Reproduced 20261007 on vmFreeBSD, with a font config that has no usable system cache. With the emblems and link copy tests 4 at a time, each of 2 batches of 120 link copy runs left a few `nemo-link-job-home-*` folders holding only `fontconfig`.
+	- Reproduced: 20261007 on vmFreeBSD, with a font config that has no usable system cache. With the emblems and link copy tests 4 at a time, each of 2 batches of 120 link copy runs left a few `nemo-link-job-home-*` folders holding only `fontconfig`.
 	- Actual cause: GTK 3.24.52, the FreeBSD one, makes pango's font map inside `gtk_init`, and pango runs fontconfig's setup in a thread of its own. Without a usable system font cache, that thread writes a user cache under XDG_CACHE_HOME, which the tests point at a scratch dir. A short test got to its exit cleanup while the thread was still going. Fontconfig then made the removed folder again for its next cache file, or a file was written after the cleanup had listed the folder, so the folder couldn't be removed.
 		- On Debian 13, with GTK 3.24.49, these 2 tests don't set up any fonts, so Linux never showed it. About 30 other tests there do write a user font cache, and none of them left anything behind.
 	- Actual fix: the scratch cleanup, and the early removal helper, wait for pango's font setup to finish before removing anything. A test that never made a font map isn't given one.
@@ -13722,7 +13722,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: open a folder with an OpenDocument file that has a thumbnail inside it, in the icon view.
 	- Incorrect behavior: this is from reading the code. The file gets its plain icon, though the gsf-office thumbnailer is in the exe.
-	- Expected behavior: the thumbnail from inside the file, as on Linux.
+	- Expected behavior: The file shows the thumbnail from inside it, as on Linux.
 	- Reproduced: no. It's from reading the code.
 	- Possible cause: on Windows a file's type is its extension, such as `.odt`. The thumbnail code looks thumbnailers up by that, but their list is by real type, such as `application/vnd.oasis.opendocument.text`, so nothing matches. Pictures get theirs another way.
 	- Reproduced: 20261006 on vm925w. ddkf6 fails natively and under wine. The packed exe from that morning showed an OpenDocument file with a thumbnail inside it as a plain icon in the icon view.
@@ -13756,7 +13756,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: stage a native build with `stage-native.bash`, as the release build does, and read `share/thumbnailers/gdk-pixbuf-thumbnailer.thumbnailer`.
 	- Incorrect behavior: `TryExec` and `Exec` are `/mingw64/bin/gdk-pixbuf-thumbnailer`, so the app skips them with "Ignoring thumbnailer with missing binary". The cross build's sysroot gets them rewritten to a bare name by `fetch-sysroot.bash`. The staging step copies them as MSYS2 has them.
-	- Expected behavior: a bare name, as in the cross build.
+	- Expected behavior: The descriptors name the program bare, as in the cross build.
 	- Reproduced: 20261006 on vm925w, in the staged folder and in the app's debug output.
 	- Possible cause: `stage-native.bash` doesn't rewrite them. Pictures and SVG files still get thumbnails from the app's own image loading, so little of it shows.
 	- Actual cause: as in Possible cause.
@@ -13894,7 +13894,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: put `tidy.cmd`, `tidy.ps1` and `TIDY.BAT` in the scripts folder and open the Scripts menu.
 	- Incorrect behavior: from reading the code, none of the 3 is listed.
-	- Expected behavior: anything Windows runs as a program is listed, whatever the case of its extension.
+	- Expected behavior: Anything Windows runs as a program is listed, whatever the case of its extension.
 	- Reproduced: no. From reading the code, the menu takes a file only when the app calls it launchable, and on Windows GLib calls a type executable only for those 3 extensions, compared as written.
 	- Possible cause: as in Reproduced. The `PATHEXT` list is what Windows itself uses.
 	- Reproduced: 20261007 under wine, by ddmdx. `tidy.cmd`, `TIDY.BAT`, `Tool.EXE`, `old.Com`, `hello.vbs`, `Build.JS` and `snap.msc` weren't launchable, and `plain.exe` was.
@@ -13927,7 +13927,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run ddkn3 on the arm64 debug build in the jammy image.
 	- Incorrect behavior: `test-nemo-user-text.c:217`, where a value with a single backslash comes back without an error, and `:222`, the translated name, fail. It wasn't tried on an x86_64 jammy build.
-	- Expected behavior: it passes, as on trixie.
+	- Expected behavior: The test passes, as on trixie.
 	- Reproduced: 20261007, arm64 jammy debug build, in the full suite, 4 at once.
 		- 20261007, on an x86_64 jammy build too, both checks failed without a language set. With `LANG=C.UTF-8` only the first failed. So the release suite would fail here at rc.1.
 	- Possible cause: jammy's GLib 2.72 reads key files differently from trixie's 2.84, in escapes or in locale names. It wasn't looked at.
@@ -13990,14 +13990,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: open a folder with a BMP in it on FreeBSD 15.1.
 	- Incorrect behavior: from reading the code, the picture keeps its plain icon.
-	- Expected behavior: a thumbnail, as on Linux and Windows.
+	- Expected behavior: The picture gets a thumbnail, as on Linux and Windows.
 	- Reproduced: 20261007 on FreeBSD 15.1, with ImageMagick installed. The thumbnail factory didn't make a picture for a BMP, ICO, XPM or PPM file.
 	- Possible cause: gdk-pixbuf 2.44 as packaged there has loaders for GIF, HEIF, JPEG, JPEG XL, PNG, TIFF, SVG and WMF only. The ImageMagick list in `nemo-magick.c` doesn't include any of the missing ones.
 	- Actual cause: gdk-pixbuf has left the ANI, BMP, ICO, ICNS, PNM, QTIF, TGA, XBM and XPM loaders out of its default build since 2.42.11. FreeBSD has them in a package of their own, `gdk-pixbuf-extra`, which wasn't installed. Any other system on a default build has the same gap.
 	- Decisions:
 		- ImageMagick gets these formats only when gdk-pixbuf doesn't have a loader for the extension, rather than after a loader fails on a file. Linux and Windows, which have the loaders, are unchanged.
 		- ANI, ICNS and QTIF are left out, since ImageMagick doesn't read them. TGA was already on its list.
-	- Actual fix: both of those. BMP, ICO, CUR, XPM, XBM, and the PNM family go to ImageMagick when gdk-pixbuf doesn't have a loader for the extension. gdk-pixbuf is asked once, at run time, which extensions it reads, so nothing depends on the OS. design.md "Building on FreeBSD" names `gdk-pixbuf-extra` as a run-time package, and the thumbnails design doc has the rule.
+	- Actual fix: as in Decisions. BMP, ICO, CUR, XPM, XBM, and the PNM family go to ImageMagick when gdk-pixbuf doesn't have a loader for the extension. gdk-pixbuf is asked once, at run time, which extensions it reads, so nothing depends on the OS. design.md "Building on FreeBSD" names `gdk-pixbuf-extra` as a run-time package, and the thumbnails design doc has the rule.
 	- Swept: every ImageMagick check in the thumbnail factory, for can make and make, goes through `nemo_magick_type_ok`, which uses the same lookup. Windows uses the same list.
 	- Verified: ddmb4 fails before the fix and passes after, on Linux and on FreeBSD 15.1. The new case in dczra failed before on FreeBSD too. On FreeBSD the app showed BMP, ICO, PGM and PPM thumbnails. With `gdk-pixbuf-extra` installed there afterward, both tests pass and gdk-pixbuf reads those formats itself. The FreeBSD suite had 161 OK and 14 skipped. The Linux suite passed 175 of 175, and the Windows cross build is clean.
 	- Note: the FreeBSD package, 2026100517134081, should depend on `gdk-pixbuf-extra`.
@@ -14019,7 +14019,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: on vm925w, in the MSYS2 shell, run `cicd/utility/lint-c.bash` with a base old enough to take in the files below, such as the box's `dogfood` branch.
 	- Incorrect behavior: cppcheck 2.21 there reports `leakNoVarFunctionCall` at `nemo-archive.c:2657`, `invalidPrintfArgType_sint` at `test-heap.c:253`, and `ignoredReturnValue` twice in `test-nemo-tab-move-probe.c`. cppcheck on Linux doesn't report any of them. The lint on `dev`, which covers the whole tree, should fail there the same way. It wasn't tried.
-	- Expected behavior: a clean lint on both.
+	- Expected behavior: The lint is clean on both.
 	- Reproduced: 20261007 on vm925w, against `dogfood`.
 	- Possible cause: the printf one is cppcheck's GTK library file reading `G_GINT64_FORMAT` as `%li`, where a 64-bit number is `long long` on Windows. The same 2 in `nemo-desktop-thumbnail.c` were suppressed under 2026100702343600. The others are newer checks.
 	- Reproduced: 20261007 on vm925w, over the whole tree, with 73 findings in 33 files. There were 32 `invalidPrintfArgType_sint` and 10 `_uint`, 20 `ignoredReturnValue`, 2 `syntaxError`, 3 `doubleFree`, 2 `leakNoVarFunctionCall`, 2 `nullPointerRedundantCheck`, a `nullPointer` and a `memleak`.
@@ -14093,6 +14093,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: smallwin
 	- Commit: 19cf1e1
 	- Test case: ddkdv, Bookmark name and icon test. Home gets "Home" and the home icon, the system drive's root gets `C:\` on Windows, and a folder on a share isn't asked about.
+	- Closed: 20261006-203749
 
 - On Windows, custom actions and the window's Open in terminal start programs through GLib, not the launcher.
 	- ID: 2026100615255305
@@ -14124,6 +14125,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: winacts
 	- Commit: efc89d0, 8444910
 	- Test case: ddkem, Action start win32 test, Windows only. Stand-ins in the action's folder report whether they got a console window and what started them. It runs conditions with a program, a batch file, and a missing program, then a command, a terminal command, and a command with windows of its own. Lint ddkd4 keeps the window menu's terminal off GLib.
+	- Closed: 20261006-203749
 
 - On Windows, a GLib critical about `g_strv_length` shows in the tool start test.
 	- ID: 2026100615255231
@@ -14139,7 +14141,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run ddkaz natively on vm925w with the box's full PATH.
 	- Incorrect behavior: the test passes, but its log has `g_strv_length: assertion 'str_array != NULL' failed` once, after the extract step.
-	- Expected behavior: no critical.
+	- Expected behavior: The test doesn't log a critical.
 	- Reproduced: 20261006, in 2 runs of 2 on vm925w with the full PATH. It wasn't looked for with the gate's own PATH or under wine.
 	- Possible cause: not traced. The new launcher code doesn't have any such call. The search engine, the thumbnail code and the data folder lookup all have one, and none of the lists they read looks like it can be NULL.
 	- Note: the PATH plays no part. It shows with MSYS2's own PATH as well, every run.
@@ -14236,10 +14238,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddj38, Mapped drive not asked, Windows only. A free drive letter is pointed at a share for the run. It checks the letter reads as remote, its share path and name, its icons, and times the mount list and the trash state.
 	- Test case: ddj3k, a lint that fails on any mount list or bin query that asks every drive.
 	- Verified: ddj38 passes in the cross build under wine, and its glib mode fails there on the name and icon. The timing there proves nothing, since the fake share fails fast. ddj3k failed on a reverted call site and a NULL bin root, and passes on the branch.
-	- Verified 20261006 on vm925w: ddj38 and dd5ht pass in the native gate, and again with a share address that nothing responds on, a new one each run. The mount list took under 0.01 s and the trash state under 0.04 s.
-	- Verified 20261006 on vm925w: with a dead mapped drive X:, which is remembered, shown Unavailable by `net use`, and a drive letter in the session, the window came up in about 1 s with its side pane. X: is under Devices as `share (\\192.168.1.<n>) (X:)` with the network drive icon, beside the box's own mapped drives named the same way. The trash row is right. Touching X:\ itself took 21 s, so the share was dead.
-	- Note 20261006: it wasn't reproduced on real Windows. ddj38's glib mode, on GLib's own list, took about 1 s and passed every check. With the dead X: in the desktop session, the shell gave its name in 0.03 s and its icon at once, and the recycle bin query over all drives took 0.04 s. So GLib's list doesn't wait on a dead mapped drive on vm925w either, and ddj38 doesn't fail on the old code there. Under wine its glib mode still fails on the name and icon. What the change still gives is Explorer's naming and the network icon.
-	- Note 20261006: vm925w already has real mapped drives Q: and R:. The steps above must use a free letter, or deleting the key afterward removes one of them.
+	- Verified: 20261006 on vm925w, ddj38 and dd5ht pass in the native gate, and again with a share address that nothing responds on, a new one each run. The mount list took under 0.01 s and the trash state under 0.04 s.
+	- Verified: 20261006 on vm925w, with a dead mapped drive X:, which is remembered, shown Unavailable by `net use`, and a drive letter in the session, the window came up in about 1 s with its side pane. X: is under Devices as `share (\\192.168.1.<n>) (X:)` with the network drive icon, beside the box's own mapped drives named the same way. The trash row is right. Touching X:\ itself took 21 s, so the share was dead.
+	- Note: 20261006, it wasn't reproduced on real Windows. ddj38's glib mode, on GLib's own list, took about 1 s and passed every check. With the dead X: in the desktop session, the shell gave its name in 0.03 s and its icon at once, and the recycle bin query over all drives took 0.04 s. So GLib's list doesn't wait on a dead mapped drive on vm925w either, and ddj38 doesn't fail on the old code there. Under wine its glib mode still fails on the name and icon. What the change still gives is Explorer's naming and the network icon.
+	- Note: 20261006, vm925w already has real mapped drives Q: and R:. The steps above must use a free letter, or deleting the key afterward removes one of them.
 	- Acceptance signoff: 20261006, kept and closed.
 	- Closed: 20261006-213000
 
@@ -14280,7 +14282,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux.
 	- Target version: rc.1
 	- Incorrect behavior: each release build prints "lto-wrapper: warning: using serial compilation of 9 LTRANS jobs".
-	- Expected behavior: no warning, and the link uses the cores it was given.
+	- Expected behavior: The build doesn't warn, and the link uses the cores it was given.
 	- Reproduced: yes, 20261005, on every release build.
 	- Actual cause: there were 2 things. The release image didn't have `make`, which gcc runs those jobs through. And the image's meson 0.61 gives the thread count to the compile only, so the link got a bare `-flto`, which gcc 11 runs on one core even with `make` there.
 	- Actual fix: `make` is added to the release image and its Dockerfile, from the same pinned packages. The release setup passes `-flto=4` to the link too, and stops if any link with link-time optimization is missing it.
@@ -14301,15 +14303,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026100219523841
 	- Target OS: Linux
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- Start without any bookmarks, then change any setting, such as striped rows, by editing settings.shcl while the window is open.
-	- Incorrect behavior [Bug]: a Bookmarks heading with nothing under it appears in Places.
-	- Expected behavior [Bug]: no Bookmarks heading while there are no bookmarks.
-	- Reproduced [Bug]: seen 20261005 on Linux, during the demo. It was reproduced on its own the same day. It takes an edit that leaves out the `window-state.sidebar-bookmark-breakpoint` line, which the demo's rewrite of the whole file did.
-	- Actual cause [Bug]:
+	- Incorrect behavior: a Bookmarks heading with nothing under it appears in Places.
+	- Expected behavior: The Bookmarks heading is hidden while there are no bookmarks.
+	- Reproduced: seen 20261005 on Linux, during the demo. It was reproduced on its own the same day. It takes an edit that leaves out the `window-state.sidebar-bookmark-breakpoint` line, which the demo's rewrite of the whole file did.
+	- Actual cause:
 		- Places saves where its own Bookmarks section starts. An edit without that line puts it back to -1, its "never set" value. The reload handler took -1 as a position, so 0 bookmarks counted as more than the split and the heading showed.
 		- The share audit didn't cause it. Its changes to Places and to how a bookmark is checked don't affect the heading.
-	- Actual fix [Bug]: the split is read in one place, which takes -1 as after the last bookmark, as startup already did. Places and the Bookmarks window both read it there.
+	- Actual fix: the split is read in one place, which takes -1 as after the last bookmark, as startup already did. Places and the Bookmarks window both read it there.
 	- Swept: the other Places headings. My computer always has Home under it. Devices is added with its first row only. Network is added only when it lists something. The Bookmarks window read the same value raw when saving an edited bookmark, where -1 would have edited the wrong row, and it now uses the same reading. That one doesn't have a test of its own.
 	- Branch: bmhead
 	- Commit: c1a8698
@@ -14397,7 +14399,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: a menu made for one open is destroyed once it closes, after the chosen item has run. The toolbar buttons make a menu only for Back and Forward.
 	- Swept: the view's file, background and path bar menus, and the places and tree sidebar menus, are made once from the window's menu definitions and kept, so they don't pile up. The keyboard menu opens those same menus. The drop menu that asks Move, Copy or Link is freed after the choice. The rename field keeps one menu and replaces it on each open. A grep for `gtk_menu_new` doesn't find any other menu made on demand.
 	- Test case: ddgh6, Menus freed after closing test. It opens and closes the tab menu, the Back history menu, the column menu, and a right-click on Up 5 times each, and counts what is left over. It failed before the fix on all 4 and passes after. dd5dc gained 3 sub-cases, which check that a menu is freed once it closes, picked from or not, with the picked item still run, and that the drop menu is freed after the choice. Each failed with its freeing taken out.
-	- Verified: full Linux suite 168 of 168, lint clean, Windows cross build clean.
+	- Verified: the full Linux suite passed 168 of 168, and lint and the Windows cross build are clean.
 	- Branch: tabmenu
 	- Commit: fdb03bb
 	- Acceptance signoff: Self-closed: it was reproduced, its test failed before the fix and passes after, and nothing changes on screen.
@@ -14479,7 +14481,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: all
 	- Target version: rc.1
 	- Incorrect behavior: an EelEditableLabel given its size before it is realized logs a critical, since its size code moves its text window, which is only made on realize.
-	- Expected behavior: no critical. The text window takes its size when it is made.
+	- Expected behavior: The field doesn't log a critical. The text window takes its size when it is made.
 	- Reproduced: yes, 20261004, Linux, with the field put in a window before the window is shown. A rename in the program puts it in a view already on screen, and wasn't seen logging it.
 	- Possible cause: `eel_editable_label_size_allocate` calls `gdk_window_move_resize` on `text_area` without checking that the widget is realized.
 	- Actual cause: as above. GTK sizes a window's widgets before it realizes them, so a field in a window that isn't yet shown is sized first, and the text window isn't there to move.
