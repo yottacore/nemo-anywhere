@@ -15979,8 +15979,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- rar is refused for `*` or `?` in any name it would be handed, which now includes what it's told to leave out. A link that leads nowhere with one is passed over, as before.
 			- The note for links left out now reads "It can't go in as a link with these options:" for any of them, as well as those that lead nowhere.
 	- Done: 7z and rar write from the job's own list, the same pre-scan the library uses, by every link and filesystem choice. On Windows a rar can follow symlinks while it keeps junctions. The delete check walks the same way for every writer. The 2-box rules and the 7z leave-out list are gone.
-	- Swept: one archive and Compress each, both runs, the 2 public line builders the tests use, the delete check, and both places that took the 2 boxes. The rule for a link that leads nowhere and the warnings both programs give for one.
-	- Verified: 20261013, the full Linux suite at 196 of 196, the archive tests under ASan and UBSan, the Windows cross build, and lint clean apart from ddagc. On b29w natively, dd42v passed all 317 runs started outside the ssh session, with the other archive tests. On Linux both programs read list files with spaces, non-ASCII, a leading dash, `@`, `#` and `;` in names. On b29w both read them, rar with a non-ASCII name and names starting with `@`. Each new check failed with a fault in the code, which were no names left out, a folder walked again not left out, and no run ahead for kept links.
+	- Swept: one archive and Compress each, both runs, the 2 public line builders the tests use, the delete check, and both places that took the 2 boxes. The sweep also took in the rule for a link that leads nowhere, and the warnings both programs give for one.
+	- Verified: 20261013, the full Linux suite passed 196 of 196, and so did the archive tests under ASan and UBSan, the Windows cross build, and lint apart from ddagc. On b29w natively, dd42v passed all 317 runs started outside the ssh session, with the other archive tests. On Linux both programs read list files with spaces, non-ASCII, a leading dash, `@`, `#` and `;` in names. On b29w both read them, rar with a non-ASCII name and names starting with `@`. Each new check failed with a fault in the code, which were no names left out, a folder walked again not left out, and no run ahead for kept links.
 	- Branch: arcprog
 	- Commit: 6436ac6
 	- Test case: dd42v, Archive option combinations: the crossed rows for 7z and rar go by every Symlinks choice, both filesystem options, and on Windows each Junctions choice, so rar rows mix following symlinks with keeping junctions. check_link_choice and check_dangling now run for every writer, check_loop has a followed link back up, and check_dangling_deep and check_at_names run under Follow. ddn4x, Archive scan test: a folder walked again is named, and a link that leads nowhere is marked.
@@ -16014,7 +16014,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- For 7z and rar with links kept beside links followed, the links run now pulses the job's bar, so the bar fills once, for the rest. Before, it filled for the links and then went back to empty.
 	- Done: while the job's pre-scan runs past half a second, the progress window shows a second bar above the job's own, with a running count of the files and bytes found. The core's scan hands the count to the job as it walks. Every writer and both ways of compressing go through the same pre-scan.
 	- Swept: both callers of the core's list walk, the job and the scan test, and every writer, through the one pre-scan. The progress window is the only place that draws a job's progress.
-	- Verified: 20261013, the full Linux suite at 196 of 196, the archive tests under ASan and UBSan, the Windows cross build, and dbj83, dd5dm, ddn4x, ddn29, and dbhae under wine. Lint is clean apart from ddagc. The new checks failed with the pre-scan not marked as started, with the core's reports not passed on, and without a delay before the bar.
+	- Verified: 20261013, the full Linux suite passed 196 of 196, and so did the archive tests under ASan and UBSan, the Windows cross build, and dbj83, dd5dm, ddn4x, ddn29, and dbhae under wine. Lint is clean apart from ddagc. The new checks failed with the pre-scan not marked as started, with the core's reports not passed on, and without a delay before the bar.
 	- Branch: scanbar
 	- Commit: cc3c0b0
 	- Test case: dbj83, Archive job test. In check_prescan_reports, the pre-scan reports at its start, midway through the core's walk, and at its end with the full count and size, all before the archive exists, for zip and for rar where it's installed, and is over once the job is. In check_prescan_bar, a pre-scan over within half a second never shows the bar, one still going shows it with the count found, never sooner than half a second, and the bar goes when it ends.
@@ -16087,10 +16087,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- The groups are labeled lists of radio buttons. The group's access key goes to the choice that's on, and arrows change it.
 	- Done: Symlinks and, on Windows, Junctions are radio groups in place of the 2 boxes, shown only when a link or a folder is selected. Follow nested filesystems, Linux only, and Follow other filesystems are below them and are grayed for plain files. Junctions shows its default from Symlinks by the table until it's changed by hand. Follow's flyover says a `.lnk` always goes in as itself, and Store as symlinks says when it takes a 7z onto one thread. Only the Symlinks choice is passed to the job yet, as the 2 boxes did, until 2026100516274423. The remembered values were already mapped over by 2026100516274163.
 	- Swept: both callers of the dialog, the view and the test, and every place that read the 2 boxes, which was only the dialog. The 7-Zip-on-Windows rule is now one switch in `nemo-archive.c`, the only place that had it.
-	- Verified: 20261013, the full Linux suite at 196 of 196 with warnings as errors, the Windows cross build, and lint clean apart from ddagc. dd5dm, dbhae, and dcwjb pass under wine, dd5dm with and without a stand-in for 7-Zip. Each new check went red against a fault put in the code.
+	- Verified: 20261013, the full Linux suite passed 196 of 196 with warnings as errors, and the Windows cross build and lint pass apart from ddagc. dd5dm, dbhae, and dcwjb pass under wine, dd5dm with and without a stand-in for 7-Zip. Each new check went red against a fault put in the code.
 	- Branch: arcdlg
 	- Commit: c80c671
 	- Test case: dd5dm, Compress dialog height test, for which groups show and what is grayed for a plain file or a folder, the store choices per format and with a password or volumes, the one-thread flyover, a grayed choice coming back, the group's access key, and on Windows the Junctions defaults and a hand change sticking. dbhae, Archive options test, for the store choices per format and options, and when storing links costs threads.
+	- Closed: 20261015-122209
 
 - Compression reset: live size totals in the Compress dialog.
 	- ID: 2026100516274498
@@ -16127,6 +16128,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: livesize
 	- Commit: 9fc96be
 	- Test case: dd5dm, Compress dialog height test, check_scan_sizes runs on a scratch tree with made-up mounts, links, and a share. The total and each Follow control's change match the core's own numbers for the defaults, widened, widened with a format change, narrowed, and with a store choice. Plain files don't count anything followed. A selection on a share isn't walked. Cancel frees the scan, a Compress that comes back keeps it, and the parent closing mid-scan frees it without any critical.
+	- Closed: 20261015-122209
 
 - Compression reset: move the compress code into the archive core.
 	- ID: 2026100516274683
@@ -16165,6 +16167,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: arcmove
 	- Commit: 6fe9214, a6ee2ed, c97da18
 	- Test case: none new. dbhae, dcwjb, dbj83, ddav1, ddeqt, dd42v, dd5dm and the core tests stay as they are, and pass before and after.
+	- Closed: 20261015-122209
 
 - Compression reset: move the extract code into the archive core.
 	- ID: 2026100516275399
@@ -16200,7 +16203,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: xmove
 	- Commit: 93d44bc, f180fe4
 	- Test case: dbj6w, dbj6x and the extract leak test ddeqn stay as they are, and pass before and after. ddx67 is from 2026101312094706. ddx6z, Archive core build test, checks for no GTK or app folder or define on a core file's compile line, and no call into GTK, GDK or nemo in the core library.
-	- Acceptance signoff: Left at signoff for the GTK-layer reading and the alias list, as 2026100516274683.
+	- Acceptance signoff: closed 20261015, after waiting at signoff for the GTK-layer reading and the alias list, as 2026100516274683 did.
+	- Closed: 20261015-122209
 
 - Compression reset: volume sizes say what each is for.
 	- ID: 2026100516274609
@@ -16258,13 +16262,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual effort: High
 	- Progress log:
 		- 20261007-213500: built in the core, with the app's walk and share check in its host. Left at signoff for the 2 calls under Decisions.
-		- 20261009: back to Queued. ddn4x fails natively on vm925w and b29w, the first native run it's had. Totals come out 8192 bytes high for several mixes, such as `mix 15, sub-mix 9: 31487 for 23295`, and the file count for the mix is off. Each run fails 6 checks. It isn't looked into yet. The by-hand VHD check waits on this.
+		- 20261009: back to Queued. ddn4x fails natively on vm925w and b29w, the first native run it's had. Totals come out 8192 bytes high for several mixes, such as `mix 15, sub-mix 9: 31487 for 23295`, and the file count for the mix is off. Each run fails 6 checks. It wasn't looked into then. The by-hand VHD check waited on this.
 		- 20261013: the 8192 bytes were `p.bin` on the made-up share, reached by the link whose second hop leads onto it. Only the app's own share check missed it, and only on Windows. It left a `..` in an absolute path as it was, so `outside\..\sel\share\inner` wasn't placed under the share. It now folds the dots there, as it already did on Linux. Wine doesn't make links, so this never ran there.
 		- 20261013: the volume check found a second thing. A name the system lists but won't give the kind or size of, such as a file in System Volume Information, was counted as an empty file, with GLib warnings. It counts as unreadable now. Linux does the same for anything in a folder that can be read but not searched.
 	- Done: `source/archive-core/arc-scan.h`. It walks on its own thread and reports changed totals to the thread that started it, at most every 0.25 s. A folder is known by its file ID, keeps the first path it's found by, and isn't walked again by a path that needs no fewer options, which is what ends a loop. A link's target is read a name at a time and checked for a share at each link on the way. Turning an option off backs the walk out of what needs it, and turning one on starts it again unless a finished walk already included it. Freeing it stops it and frees the list and totals. `arc-entry-win32.c` reads a reparse point to tell a junction, a symlink and a volume's mount point apart. The host gained a share check, which nemo implements through `nemo-share.c`, and `nemo_archive_host_init` fills in nemo's walk and share check.
 	- Note: the count of what was left out for being on a share goes by where it leads, so 2 links to one place count once.
 	- Swept: nothing walked for the size totals before. The job's own walks in `nemo-archive.c`, for its list of what goes in and for the delete check, move onto this scan in 2026100516274423. The share check's other callers, the link checks in `nemo-file.c` and `nemo-dir-enum.c`, go through the same function. Every read of a listed name's kind or size in `arc-scan.c` now comes after the check that they are there.
-	- Verified: 20261007, the Linux build with warnings as errors, the Windows cross build, and lint clean apart from ddagc. ddn4x and ddn29 pass on Linux, under ASan and UBSan with the leak check, with 12 copies of ddn4x at once, and under wine. The 19 archive, config, share and scratch tests pass.
+	- Verified: 20261007, the Linux build with warnings as errors, the Windows cross build, and lint pass apart from ddagc. ddn4x and ddn29 pass on Linux, under ASan and UBSan with the leak check, with 12 copies of ddn4x at once, and under wine. The 19 archive, config, share and scratch tests pass.
 	- Verified: 20261013 on b29w: ddn4x fails before the fix, with the 6 checks above, and passes after, 4 runs, with the symlinks, the junction and the junction loop made. ddn29 and dd5ht pass there too. With a small volume mounted at a folder inside itself and scanned with every option on, the scan ends, each file counts once, and the system's own file in it counts as unreadable. ddn4x's new row fails before and passes after on Linux, and dd5ht's new row fails before and passes after under wine. ddn4x and ddn29 pass on Linux, under wine, and under ASan and UBSan with the leak check. The full Linux suite passed 196 of 196.
 	- Branch: arcscan, then scan8k
 	- Commit: 47a9ad0, then e5f6cd8 and 2e10ab6
@@ -16281,6 +16285,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026092910143202
 	- Prereq IDs: 2026100516274126
 	- Target OS: Linux, Windows
+	- Target version: rc.1
 	- Design: [Link options](design_docs/20260929-101432_compression.md#link-options) and [Junction defaults](design_docs/20260929-101432_compression.md#junction-defaults).
 	- Requirements:
 		- Symlinks: Ignore, the default, Follow, or Store as symlinks.
@@ -16303,9 +16308,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Acceptance signoff: 20261009, interim default included. Item 2026100516274423 replaces it.
 	- Done: the choices are in the core, `arc-link-options.h`, with the junction defaults table and the fall back to Ignore. A choice the writer can't do reads as Ignore for that writer but is kept, so a format that can do it gets it back. The remembered values are new settings `last-symlinks`, `last-junctions` and `last-follow-nested`. `nemo-archive-host.c` reads and writes them and maps the old 2 over. The old dialog and job go on through the Symlinks choice, where Store is the store box and Follow the follow box.
 	- Swept: every place that read or wrote the old 2 keys, which was only the Compress dialog and the settings test. The only defaults the job takes come through the dialog. Junctions and the filesystem options aren't passed to the job yet.
-	- Verified: 20261007, the Linux build with warnings as errors, the full Linux suite at 181 of 181, the Windows cross build, and lint clean apart from ddagc. ddn29, dcwjb and the schema test pass under wine.
+	- Verified: 20261007, the Linux build with warnings as errors, the full Linux suite at 181 of 181, the Windows cross build, and lint pass apart from ddagc. ddn29, dcwjb and the schema test pass under wine.
 	- Needs external testing: what rar and the library do with a junction when storing links is from their docs and code, and wasn't seen on Windows. Item 2026100516274423 is where it gets used.
-	- Target version: rc.1
 	- Branch: arclinks2
 	- Commit: 9f5b8c6
 	- Test case: ddn29, Archive core test, for the junction defaults table, the fall back to Ignore, a hand change sticking, and the follow bits. dcwjb, Archive settings test, for the old values mapped over and dropped in each mix, what is and isn't remembered, and the fall back agreeing with each writer's claim for every format.
@@ -16316,7 +16320,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 180 of 180.
-	- Needs external testing: done 20261009 on vm925w and b29w. It was: dbhae and dd42v natively on vm925w, with 7-Zip installed. There a 7z that stores links goes to the library and has to keep them.
+	- Needs external testing: done 20261009 on vm925w and b29w, with dbhae and dd42v natively on vm925w and 7-Zip installed. There a 7z that stores links goes to the library and has to keep them.
 	- Opened: 20261005-162747
 	- Opened by: compression reset split
 	- Parent ID: 2026092910143202
@@ -16338,7 +16342,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: both builders that turn a settings line into a command, the compress one for the real run and the links run, and the extract one. The tests that wanted the library's 7z writer, which are ddeqt, ddetk, and the library rows of dd42v, now hide 7-Zip to get to it.
 	- Branch: runflags
 	- Commit: f079fde
-	- Note: 20261007, in the pipeline's native suite on b29w at 7c1debd, dbhae and dbj6x passed, and dd42v failed only its rar row, per 2026100516274349. Whether b29w has 7-Zip wasn't checked, so this stays here.
+	- Note: 20261007, in the pipeline's native suite on b29w at 7c1debd, dbhae and dbj6x passed, and dd42v failed only its rar row, per 2026100516274349. Whether b29w had 7-Zip wasn't checked, so the item stayed open.
 	- Note: 20261009, both vm925w and b29w have 7-Zip installed, in `C:\Program Files\7-Zip`, with a shim for it on PATH. So the b29w run above had it too.
 	- Verified: 20261009, natively on vm925w at 398c999, dbhae passes and dd42v's 7z rows pass, the library 7z row that stores links included. dd42v failed only its rar row, per 2026100516274349. At 49a54f8 both pass whole, on vm925w and on b29w.
 	- Test case: dbhae, Archive options test, for which writer gets 7z and for the added `-spd`, directly and through edited lines. dd42v, the `*` and `?` rows again with a 7-Zip line without `-spd`, and a library 7z row that stores links. dbj6x, an `s?.7z` extracted with an edited 7-Zip line.
@@ -16367,7 +16371,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the compress builder handles the real run and the links run. The extract lines don't get `-r0`.
 	- Branch: runflags, wintests
 	- Commit: f079fde, 49a54f8
-	- Note: 20261007, reopened. In the pipeline's native suite on b29w at 7c1debd, dd42v failed its `beside-rar` row on both passes: rar there took `sub/a.txt` beside the picked `a.txt`. That row passed natively before `-r0` went in. It's not fixed yet.
+	- Note: 20261007, reopened. In the pipeline's native suite on b29w at 7c1debd, dd42v failed its `beside-rar` row on both passes: rar there took `sub/a.txt` beside the picked `a.txt`. That row passed natively before `-r0` went in.
 	- Reproduced: 20261009, natively on vm925w and b29w at 398c999, the same row on both passes.
 	- Actual cause: on both boxes PATH finds a `rar.cmd` wrapper, and WinRAR's own folder isn't on PATH. The check for which program a line runs only took `.exe` off the name, so `rar.cmd` didn't count as rar and `-r0` didn't go in. rar 7.23 itself takes `-r0` on Windows as it does on Linux, run directly and through the wrapper.
 	- Actual fix: on Windows, any `PATHEXT` extension comes off the program's name before it is matched, so a `rar.cmd` or `7z.bat` counts as the program it wraps. Elsewhere only `.exe` comes off, as before. The same check picks 7-Zip lines for `-spd`.
@@ -16544,10 +16548,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddj38, see 2026100512334934.
 	- Test case: none for the side pane free space, since a test can't make the volume list show a fake share.
 	- Verified: ddhtb and dcy2e fail before the fix, in every case that names a share, and pass after, on Linux. With only the action change taken out, its case alone fails. The full Linux suite passed 170 of 170. The Windows cross build is clean, and dd5ht and dcy2e pass under wine. Lint is clean.
-	- Verified on sharefollow: ddhtb fails with each change taken out on its own, for the listing, folder check, mount point, and thumbnails, only in that change's cases, and passes with all in. dd5ht fails with the folder check taken out and passes with it, under wine. The full Linux suite passed 171 of 171. The Windows cross build is clean, and its window comes up under wine. Lint is clean.
-	- Verified 20261006 on vm925w: dd5ht and ddj38 pass in the native gate, and again with a share address that nothing responds on.
-	- Verified 20261006 on vm925w: with a dead mapped drive X:, a local folder with a folder symlink to `X:\` listed in about 1 s from launch, and the link shows `--` for its item count.
-	- Verified 20261006 on vm925w: on a live mapped drive, its folders show `--` and its pictures the plain picture icon, with the default settings. The same folder on local disk shows `3 items` and thumbnails. Going into the dead X: itself waits on the share, since that is a user action, so the live drive stood in for it.
+	- Verified: 20261005 on sharefollow, ddhtb fails with each change taken out on its own, for the listing, folder check, mount point, and thumbnails, only in that change's cases, and passes with all in. dd5ht fails with the folder check taken out and passes with it, under wine. The full Linux suite passed 171 of 171. The Windows cross build is clean, and its window comes up under wine. Lint is clean.
+	- Verified: 20261006 on vm925w, dd5ht and ddj38 pass in the native gate, and again with a share address that nothing responds on.
+	- Verified: 20261006 on vm925w, with a dead mapped drive X:, a local folder with a folder symlink to `X:\` listed in about 1 s from launch, and the link shows `--` for its item count.
+	- Verified: 20261006 on vm925w, on a live mapped drive, its folders show `--` and its pictures the plain picture icon, with the default settings. The same folder on local disk shows `3 items` and thumbnails. Going into the dead X: itself waits on the share, since that is a user action, so the live drive stood in for it.
 	- Acceptance signoff: Self-closed: both points were decided and done as decided, the tests pass on Linux and natively on Windows, and the Windows paths were seen on screen.
 	- Closed: 20261006-104500
 
@@ -16588,6 +16592,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: wextra1, wextra2, wextra3, wextra4
 	- Commit: df8a8a5, a0e0ed6, e316e67, 459d24c, f8aff1f, 6d67e06, ff68a3f, a87b584, b15b7c1
 	- Test case: the `-Werror` build in every pipeline lane, where a warning put back in a source file fails the gate build. ddhrc checks that each lane passes and reads back `-Dwerror=true`, and that the defaults don't. ddf98 also checks the release dir comes out with it. ddhse is the ownership check's self-test over made-up files, and the check then runs over the whole tree in the lint stage, where a missing line fails it.
+	- Closed: 20261005-164327
 
 - Demo gif: show best features first.
 	- ID: 2026100219523841
@@ -16904,8 +16909,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- ID: 2026092813381435
 	- Type: Enhancement
 	- Status: Done
-	- Needs local test suite run?: one full `cicd.bash` run, to see the stage in its place. Its command ran on its own, and the help test passes.
-	- Needs external testing: one Windows launch with a folder and an option on the command line, since the option parse changed. The cross build is clean.
+	- Needs local test suite run?: done 20261005, one full `cicd.bash` run with the stage in its place.
+	- Needs external testing: done 20261005 on vm925w, one Windows launch with a folder and an option on the command line, since the option parse changed.
 	- Opened: 20260928-133814
 	- Opened by: code review 20260928
 	- Parent ID: 2026092813381400
@@ -16948,7 +16953,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20260928-133814: Filed 33 defects and 12 enhancements. Of the defects, 4 are regressions or missed twins of an earlier fix, in items 4, 12, 21, and 22, item 15 reopens 3 closures, and the rest are new ground. Of all of them, 19 were reproduced, some only in part. The others were only read, and each says so.
 	- Decisions:
-		- It's not release-ready. Items 1, 3, 5, 6, 7, and 16 give a wrong result without any error, or change files the user didn't ask to change.
+		- It wasn't release-ready then. Items 1, 3, 5, 6, 7, and 16 gave a wrong result without any error, or changed files the user didn't ask to change.
 		- Handlers that outlive their widget have come back a third time (20260919 items 3 and 10, now item 22). Per the fix rules, that class wants a table in design.md.
 		- Decided against: a same-size, same-time twin showing another file's picture. It's already recorded as designed.
 		- Decided against: shortcut reads on the main thread when opening one, and an edited shortcut losing its item ID list. Both are recorded as known gaps.
