@@ -802,9 +802,9 @@ load_locked (gboolean at_start)
 
 		/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. Refused as SHCL's file reader refuses it, and never saved over until it reads, even while running: a save would drop the whole hand edit. */
 		if (bad_line > 0) {
-			g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text; "
-			           "the file isn't read, and settings changed here won't be "
-			           "saved until it is", config_path, bad_line);
+			g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text, so the file "
+			           "isn't read, and settings changed here won't be saved "
+			           "until it's fixed", config_path, bad_line);
 			g_free (text);
 			if (at_start) {
 				hold_unread_locked ();

@@ -1565,7 +1565,7 @@ nemo_trash_win32_recycle (GFile *file, GError **error)
 
 	if (res != 0) {
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-			     _("The Recycle Bin refused it (error %d)."), res);
+			     _("The item couldn't be moved to the Recycle Bin (error %d)."), res);
 		return FALSE;
 	}
 

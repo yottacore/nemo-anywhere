@@ -1897,7 +1897,7 @@ nemo_lnk_write (const char  *lnk_path,
 	if (!ok) {
 		char *shown = g_filename_display_name (target_path);
 
-		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("A shortcut can't hold the name of \"%s\"."), shown);
+		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The name \"%s\" can't be stored in a shortcut."), shown);
 		g_free (shown);
 	} else {
 		if (flags & FLAG_HAS_RELATIVE_PATH) {
@@ -2181,7 +2181,7 @@ nemo_lnk_set_paths (const char  *lnk_path,
 			g_free (local);
 		}
 		if (!written) {
-			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The absolute path isn't text a shortcut can hold."));
+			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The full path has characters a shortcut can't store."));
 			goto out;
 		}
 	}

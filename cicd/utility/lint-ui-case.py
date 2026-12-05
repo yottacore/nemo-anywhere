@@ -109,7 +109,7 @@ KEEP = set([
     "absolute one can lead to that computer's own disk, and Windows skips symlinks "
     "on shares by default. Making one needs Developer Mode or admin rights.",
     "Only a file on this computer can go to the Recycle Bin.",
-    "The Recycle Bin refused it (error %d).",
+    "The item couldn't be moved to the Recycle Bin (error %d).",
     # A window title: the file's name, then what the window is.
     "%s - File browser",
     # A selection model named after upstream, which behaves as it does.

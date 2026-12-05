@@ -400,7 +400,7 @@ read_file_locked (GPtrArray *changes)
 	switch (read_store_file (path, &now, &error)) {
 	case READ_OK:
 		if (unreadable) {
-			g_message ("nemo-metadata: %s reads again, so metadata saves again", path);
+			g_message ("nemo-metadata: %s can be read again, so metadata is saved again", path);
 		}
 		unreadable = FALSE;
 		take_file_locked (now, changes);

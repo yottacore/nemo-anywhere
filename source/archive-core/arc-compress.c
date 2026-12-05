@@ -1614,7 +1614,7 @@ destination_trouble (ArcCompress *job)
 		if (volume != NULL) {
 			char *name = g_file_get_basename (volume);
 
-			trouble = g_strdup_printf (_("\"%s\" is already there, from an earlier split. Older volumes aren't replaced. Choose another name, or move them first."), name);
+			trouble = g_strdup_printf (_("\"%s\" is already there from an earlier split, and older volumes aren't replaced. Choose another name, or move the old volumes first."), name);
 			g_free (name);
 			g_object_unref (volume);
 		}

@@ -280,7 +280,7 @@ arc_password_fits_command (const char  *password,
 #ifdef G_OS_WIN32
 	if (password != NULL && strchr (password, '"') != NULL) {
 		g_set_error_literal (why, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-				     _("7-Zip and RAR can't be handed a password with a \" in it on Windows."));
+				     _("7-Zip and RAR on Windows can't take a password that has a \" in it."));
 		return FALSE;
 	}
 #else
