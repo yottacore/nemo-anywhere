@@ -579,8 +579,7 @@ test('dfsfq Text around a NULL value test',
   args: []
 )
 
-# The file chooser's path bar leaks a GFile in GTK, which sanitizers.supp can
-# match only on a whole stack, so this one gets whole stacks in that lane.
+# The file chooser's path bar leaks a GFile in GTK, which sanitizers.supp can match only on a whole stack, so this test gets whole stacks in that lane.
 openWithBrowseEnv = environment()
 openWithBrowseEnv.append('ASAN_OPTIONS', 'fast_unwind_on_malloc=0', separator: ':')
 test('dg5b4 Open With browse fills a valid command test',
@@ -817,9 +816,7 @@ test('dd2sk Row hover tint test',
   args: []
 )
 
-# gresources brings the app's own sheet, read from where the app reads it.
-# The themes are read from the source tree, which a Windows test box doesn't
-# have; GTK draws the line the same way there.
+# gresources brings in the app's own style sheet, read from where the app reads it. Not on Windows, since the themes are read from the source tree, which a Windows test box doesn't have, and GTK draws the line the same way there.
 if not is_windows
   drop_mark_exe = executable('test-nemo-places-drop-line',
     [ 'test-nemo-places-drop-line.c' ] + gresources,
@@ -2159,7 +2156,7 @@ if not is_windows
     timeout: 180
   )
 
-  # Preloaded too; it closes the window while a trash job waits, and keeps the freed view's memory back.
+  # Preloaded too; it closes the window while a trash job waits, and wraps free() so the view's block isn't really freed.
   trash_closed_view_probe = shared_module('test-nemo-trash-closed-view-probe',
     [ 'test-nemo-trash-closed-view-probe.c' ],
     dependencies: [ gtk, cc.find_library('dl', required: false) ],
@@ -2295,8 +2292,7 @@ if not is_windows
     timeout: 120
   )
 
-  # Preloaded too; each changes the selection under a command, and the runner
-  # takes the case that says which.
+  # Preloaded too; each case changes the selection under a command, and the runner's argument picks the case.
   acts_on_runner = executable('test-nemo-acts-on-files',
     [ 'test-nemo-acts-on-files.c' ],
     include_directories: [ rootInclude, ],
