@@ -84,7 +84,7 @@ fHelp(){
 		  ~/.local/bin. A system install goes to /opt/${EXE_NAME} (/usr/local on BSD)
 		  and needs sudo; the plan says so before anything happens.
 
-		  Covers Linux, BSD, and WSL, and macOS once there's a build for it.
+		  It runs on Linux, BSD, and WSL, and on macOS once there's a build for it.
 		  install.ps1 is the same installer for PowerShell, and adds Windows.
 
 	EOF
@@ -231,7 +231,7 @@ fRmPrefix(){
 #••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 # Functions
 
-## What's at the symlink's path, when it isn't ours. Ours points into the prefix, as uninstall judges it. A folder stops before the plan, since ln -sfn would put the link inside it.
+## Names what's at the symlink's path when it isn't ours. Ours points into the prefix, the same test uninstall uses. A folder there fails before the plan, since ln -sfn would put the link inside it.
 fCheckSymlink(){
 	local dest
 	symlinkOther=""
@@ -606,4 +606,4 @@ fEcho_Clean ""
 ##		  replaces the folder it points at and keeps the link, and --uninstall
 ##		  empties that folder and leaves both.
 ##		- 2026-11-21 JC: --help no longer claims macOS before there's a build.
-##		- 2026-12-01 JC: A file or link of someone else's where the symlink goes is named in the plan, and -y stops rather than replace it. A folder there stops before the plan.
+##		- 2026-12-01 JC: A file or link of someone else's where the symlink goes is named in the plan, and -y fails rather than replacing it. A folder there fails before the plan.
