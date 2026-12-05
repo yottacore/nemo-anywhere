@@ -129,7 +129,7 @@ nemo_shortcuts_window_take (GtkBuilder *builder)
 			g_object_get (row, "accelerator", &shown, NULL);
 			g_object_set_data_full (row, SHOWN, shown, g_free);
 		}
-		/* The rows go with the window, so they aren't held. */
+		/* The window owns the rows, so no ref is taken. */
 		g_ptr_array_add (found, row);
 	}
 	g_object_set_data_full (G_OBJECT (window), ROWS, found, (GDestroyNotify) g_ptr_array_unref);

@@ -1995,8 +1995,7 @@ model_primary_i (GtkAction *action, gpointer callback_data)
 	view_select_rules ()->primary_i (action, callback_data);
 }
 
-/* A dialog that isn't modal can outlive its tab, and its answer goes to the
-   view. So it goes when the view does. */
+/* A dialog that isn't modal can outlive its tab, and its answer goes to the view, so the dialog is closed with the view. */
 static void
 dialog_close_with_view (GtkWidget *dialog, NemoView *view)
 {
@@ -3510,7 +3509,7 @@ status_line_selected (const char *selected, const char *free_space)
 }
 
 /* The first 2 lines, for checked items and the note when the selection
-   differs, go here (2026102019174514). Until then it's the third. */
+   differs, go here (2026102019174514). Until then only the third shows. */
 static char *
 status_line_checked (const char *selected, const char *free_space)
 {
@@ -7413,8 +7412,7 @@ action_copy_files_callback (G_GNUC_UNUSED GtkAction *action,
 	nemo_file_list_free (selection);
 }
 
-/* A recent or favorites item has a virtual uri nothing else understands, so it
-   copies the file it stands for. */
+/* A recent or favorites item has a virtual uri that nothing else understands, so the path of the file it stands for is copied instead. */
 static void
 copy_paths_to_clipboard (NemoView *view,
 			 GList    *files,
@@ -7871,7 +7869,7 @@ browse_extract_to_response_cb (GtkDialog *dialog,
 		GList *locations = g_object_get_data (G_OBJECT (dialog), "nemo-extract-files");
 		GFile *destination = gtk_file_chooser_get_file (GTK_FILE_CHOOSER (dialog));
 
-		/* Not the view: its tab can be closed while the chooser is up. */
+		/* Not the view, because its tab can be closed while the chooser is up. */
 		if (locations != NULL && destination != NULL) {
 			nemo_extract_files (locations, destination, NEMO_EXTRACT_HERE,
 					    gtk_window_get_transient_for (GTK_WINDOW (dialog)), NULL, NULL);
@@ -8103,9 +8101,7 @@ transfer_uris_free (gpointer data)
     g_list_free_full (data, g_free);
 }
 
-/* The files were taken when the chooser opened, not now: it isn't modal, so
-   the selection can have moved on. The view is still wanted, to select what
-   the move or copy made and to record the undo. */
+/* The files were taken when the chooser opened, because it isn't modal and the selection can have changed since. The view is still needed, to select what the move or copy made and to record the undo. */
 static void
 browse_move_copy_to_response (GtkDialog *dialog, gint response, NemoView *view, int copy_action)
 {
@@ -12033,8 +12029,7 @@ schedule_pop_up_location_context_menu (NemoView *view,
 		}
 	}
 
-	/* Now, inside the press, so the grab stays tied to it. Waiting for the
-	   load popped it after the release, and it flashed shut. */
+	/* Popped up now, inside the press, so the grab stays tied to it. When it waited for the load, it popped up after the release and flashed shut. */
 	real_pop_up_location_context_menu (view);
 }
 

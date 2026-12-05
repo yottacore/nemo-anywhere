@@ -24,7 +24,7 @@
  * contents themselves grew, so the same files stay in view. The toolbars,
  * side panes and status bar keep their size.
  *
- * Nothing but arithmetic lives here, so it can be checked without a screen.
+ * There's nothing but arithmetic here, so it can be tested without a display.
  */
 
 #ifndef NEMO_ZOOM_RESIZE_H
