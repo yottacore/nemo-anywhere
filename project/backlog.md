@@ -10019,8 +10019,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261025: split into children 2026102516403466 (the run folder in `cicd.bash`), 2026102516403471 (the bash scripts), 2026102516403476 (`cicd-win.ps1` and the PowerShell scripts), and 2026102516403481 (the test VMs).
 		- 20261107: every child closed.
 	- Test case: defnq and detts, plus the children's own tests.
-	- Closed: 20261107-005219
 	- Acceptance signoff: Self-closed: children 2026102516403466, 2026102516403471, 2026102516403476, and 2026102516403481 are Done.
+	- Closed: 20261107-005219
 
 - Temp files: `cicd-win.ps1` and the PowerShell scripts.
 	- ID: 2026102516403476
@@ -10351,8 +10351,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log); the gate and the sanitizer suite passed in the run before it at 3c855be9. The packages step, the profiler, and the Windows pack passed.
 	- Verified: 20261028, the native lint on b29w at 2964120b, with defmw and dehzr left out of the list for 2026102822580271 and 2026102823073182: every test script ran under MSYS2 and the step passed, with no trap refusing or leaving a folder. defnq passed.
 	- Swept: every `rm -r` in tracked bash scripts. The rest are on the list in defnq, for the next 2 children.
-	- Closed: 20261028-231647
 	- Note: 20261028, the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
+	- Closed: 20261028-231647
 
 - CICD reset: CICD process gaps.
 	- ID: 2026102416300008
@@ -11063,7 +11063,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Both kinds of tab: the list on the left and the Views tabs. Tab goes past both, and a click on either never leaves the focus on it.
 		- With the list out of the keyboard's reach, Ctrl+Page Up and Ctrl+Page Down step through its pages and wrap round, as the main window's tabs do. With the focus inside the Views tabs, the keys step those tabs, as before. Ctrl+Tab is left for 2026101009150770. The UX style guide says so too.
 	- Swept: the main window's tabs already kept the focus off. The Properties window's tab buttons still take it, but they're outside Settings, so they were left alone.
-	- Swept later: Properties and every other tab strip, in 2026101319204761.
+		- Properties and every other tab strip were swept later, in 2026101319204761.
 	- Verified: dd5df fails on dev's code: the list's rows take the focus, Tab stops on a row, the Views tabs keep the focus, and Ctrl+Page Down does nothing. It passes after, 3 runs, and under wine. Checked in the app on Linux: Tab never stops on a tab, a click opens a page from the list, and Ctrl+Page Down moves to the next page. The full Linux suite passed 189 of 191, with one skip, and ddq85 failed once under load and passes alone, 3 of 3. The Windows cross build is clean with warnings as errors. Lint is clean.
 	- Branch: settings
 	- Commit: 07b76a2, dcdce6d
@@ -11473,9 +11473,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: fa574390
 	- Closed reason: Done
+	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 	- Acceptance signoff: Self-closed: dcy08 passes natively on b29w.
 	- Closed: 20261201-183029
-	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 
 - Code review 20261128 item 88. On Windows, Open With a program whose command has an empty `""` argument passes the wrong arguments.
 	- ID: 2026112815520088
@@ -11500,9 +11500,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: 20ffca9a
 	- Closed reason: Done
+	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 	- Acceptance signoff: Self-closed: dbxjs passes natively on b29w.
 	- Closed: 20261201-183029
-	- Note: 20261201, an earlier b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached then.
 
 - Code review 20261128 item 81. Restore from Trash can use a closed window.
 	- ID: 2026112815520081
@@ -11515,7 +11515,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: restore an item whose folder is on a slow or sleeping disk, and close the window before the folder check finishes.
 	- Incorrect behavior: the restore keeps the window with no reference and hands it to the move job.
-	- Expected behavior: no use of a freed window.
+	- Expected behavior: The freed window is never used.
 	- Reproduced: yes, 20261201, Linux. With the window closed before the folder check ended, the move job was handed the freed window, and GLib and the program logged criticals on it.
 	- Possible cause: nothing holds a reference or a weak pointer on the window.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -12016,9 +12016,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1111a
 	- Commit: db39bd1d
 	- Test case: ddqjk (`test-bundle-left-out.bash`), the Windows bundle check in the packages stage, and its self-test in lint.
-	- Verified 20261111: ddqjk passes on a zip packed from 181fb8ff, which has db39bd1d, with only hicolor under share/icons. It fails on the published beta2 zip.
-	- Note 20261111: under wine the published beta2 zip and the 181fb8ff zip draw the same light tan folders, Places bookmarks included, and the same lined text icon, in the list and icon views. So wine doesn't show this bug, and the wine reading above doesn't hold. Only vm925w can judge the look.
-	- Verified 20261111 on vm925w: the zip packed from 181fb8ff and a single exe packed from the same cross build open the same folder with the same tan folder and lined text icon, in the list and icon views, and the same tan bookmark folders. The published beta2 zip draws a blue folder and a plain text icon there, and the same beta2 tree without its Adwaita and AdwaitaLegacy folders draws tan and lined.
+	- Verified: 20261111, ddqjk passes on a zip packed from 181fb8ff, which has db39bd1d, with only hicolor under share/icons. It fails on the published beta2 zip.
+	- Note: 20261111, under wine the published beta2 zip and the 181fb8ff zip draw the same light tan folders, Places bookmarks included, and the same lined text icon, in the list and icon views. So wine doesn't show this bug, and the wine reading above doesn't hold. Only vm925w can judge the look.
+	- Verified: 20261111 on vm925w, the zip packed from 181fb8ff and a single exe packed from the same cross build open the same folder with the same tan folder and lined text icon, in the list and icon views, and the same tan bookmark folders. The published beta2 zip draws a blue folder and a plain text icon there, and the same beta2 tree without its Adwaita and AdwaitaLegacy folders draws tan and lined.
 	- Acceptance signoff: Self-closed: the vm925w check above.
 	- Closed: 20261110-232922
 
@@ -12031,18 +12031,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: item 2026110911251998
 	- Related IDs: 2026110911251998, 2026110520234226
 	- Target version: rc.1
-	- Steps to reproduce [Bug]: with a dev or dogfood build from 20260925 to 20261105, set a value with a tab in it, such as `archive.create-with-rar` to `rar<tab>a`. Then start this build on the same settings.
-	- Incorrect behavior [Bug]: it reads as `rar\ta`, a backslash and a t. The same goes for a newline, and for `\\` and `\"` in a double-quoted value, which those builds wrote for text with a backslash and both kinds of quote.
-	- Expected behavior [Bug]: every value reads as that build read it.
-	- Reproduced [Bug]: yes, 20261109, Linux. ddf4w's dev case has the tab, marked as read another way.
-	- Possible cause [Bug]: those builds read `\t \n \\ \" \'` as escapes inside double quotes. SHCL 3.0.0-beta1 reads a backslash there as text, and writes a tab as a named escape. The file says format 3 either way, so a double-quoted backslash in it can't be told from one typed for today's rules, such as `"C:\temp #1"`, which is how it writes that text now. Only a file with a bare list is known to be from such a build.
-	- Actual cause [Bug]: as above. Those builds read `\t \n \\ \" \'` as escapes in double quotes, and 3.0.0-beta1 reads a backslash there as text.
+	- Steps to reproduce: with a dev or dogfood build from 20260925 to 20261105, set a value with a tab in it, such as `archive.create-with-rar` to `rar<tab>a`. Then start this build on the same settings.
+	- Incorrect behavior: it reads as `rar\ta`, a backslash and a t. The same goes for a newline, and for `\\` and `\"` in a double-quoted value, which those builds wrote for text with a backslash and both kinds of quote.
+	- Expected behavior: Every value reads as that build read it.
+	- Reproduced: yes, 20261109, Linux. ddf4w's dev case has the tab, marked as read another way.
+	- Possible cause: those builds read `\t \n \\ \" \'` as escapes inside double quotes. SHCL 3.0.0-beta1 reads a backslash there as text, and writes a tab as a named escape. The file says format 3 either way, so a double-quoted backslash in it can't be told from one typed for today's rules, such as `"C:\temp #1"`, which is how it writes that text now. Only a file with a bare list is known to be from such a build.
+	- Actual cause: as above. Those builds read `\t \n \\ \" \'` as escapes in double quotes, and 3.0.0-beta1 reads a backslash there as text.
 	- Decisions:
 		- Only a file with a bare list on a list key is taken as from such a build, as for the brackets. A file without one keeps today's reading, since today's app writes `C:\temp #1` as `"C:\temp #1"`.
 		- The cost: a current file with a bare list typed in while the app was closed is converted too, so a double-quoted backslash in it reads the old way. The file as written goes to the backup first.
 		- It converts only text and list keys, on key lines. A stacked item, on its own line after a `-`, isn't converted, since those builds never wrote one.
 		- A converted line isn't warned about at load for what today's rules find wrong with it, since its value is set as the old build read it.
-	- Actual fix [Bug]: at startup, in a format 3 file with a bare list, each text or list value with a double-quoted item with a backslash is set as that build read it. The file is then backed up as `format-v3` and rewritten, as for the bare lists.
+	- Actual fix: at startup, in a format 3 file with a bare list, each text or list value with a double-quoted item with a backslash is set as that build read it. The file is then backed up as `format-v3` and rewritten, as for the bare lists.
 	- Verified: 20261110, Linux: ddf4w fails before the fix on a tab, a line break, and `\"` with `\\` in a text value and in a list item, in the plain, hand, and no-backup cases, and passes after. The quick gate passed (242 OK, 1 skipped). clang's analyzer finds nothing in the 3 changed C files, and gcc's nothing in the 2 test files.
 	- Swept: the conversion has one call, in `load_locked`, from startup and from `reload_locked` while the startup file couldn't be saved over. The other readers of settings text without SHCL read today's files.
 	- Branch: round1110b
@@ -12101,6 +12101,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1110a
 	- Commit: 9d9cbf6b
 	- Test case: dct7k on b29w over ssh.
+	- Acceptance signoff: Self-closed: dct7k failed before the fix and passes after, on b29w as an elevated login.
 	- Closed: 20261109-195742
 
 - dd26k logged GTK criticals once in the sanitizer lane, from the window whose only tab was closed.
@@ -12115,7 +12116,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a full run's sanitizer stage at load 45 to 72.
 	- Incorrect behavior: "FAIL the window whose only tab was closed logged criticals", with `gtk_tree_view_get_visible_rect: assertion 'GTK_IS_TREE_VIEW (tree_view)' failed` and the same for `gtk_tree_view_convert_tree_to_bin_window_coords`, from the copy whose only tab was closed from the tab menu.
-	- Expected behavior: the copy ends cleanly.
+	- Expected behavior: The copy ends cleanly.
 	- Reproduced: once, 20261025 at f4c13824, in full run 1 of round1025. It passed 3 of 3 alone right after in the same sanitizer build, at load about 40. The round didn't change the list view or the tab code.
 	- Possible cause: those 2 calls are together only in the list view's `mark_visible_files`, run from its `update_visible_icons` timer. A timer queued after the tree view went, and before the view's own dispose, would make them. That wasn't looked into.
 	- Test case: dd26k itself, in the sanitizer lane.
@@ -12198,9 +12199,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 27aff862
 	- Test case: dcd70, and dec6j for the rule.
 	- Verified: 20261107, dec6j fails on the old `meson.build`, naming dcd70 only, and passes after. The old rule passed both. `--backlog-run-quick` passes, dcd70 included. On vm925w as wintest, dcd70 with 10 other windowed tests, 4 at a time after a `-NoTests` build: all 11 passed in 2 of 2 runs at 678b8445, without the fix, so it didn't come back there, and in 1 of 1 at 27aff862, where dcd70 ran alone. vm925w was put back to off.
-	- Closed: 20261107
+	- Note: 20261107, dcd70 now runs alone on Windows, so no other test's window can take the focus while its menu is up. The run on vm925w with 10 other windowed tests passed, and dec6j now catches the class.
 	- Acceptance signoff: Self-closed: dcd70 passed on vm925w alongside 10 windowed tests, and runs alone there since 27aff862.
-	- 20261107: dcd70 now runs alone on Windows, so no other test's window can take the focus while its menu is up. The run on vm925w with 10 other windowed tests passed, and dec6j now catches the class.
+	- Closed: 20261107-025732
 
 - The native Windows gate never runs the PowerShell tests in its lint step.
 	- ID: 2026110412543196
@@ -12244,13 +12245,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026110410593292
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- On Windows, set `HOST_TEMP` to the temp folder with a short name in it, such as `C:\Users\RUNNER~1\AppData\Local\Temp`, and call `Remove-SafeTree` on `<long form of it>\nemo-anywhere`.
-	- Incorrect behavior [Bug]: unverified, and from reading only. The temp root rule compares strings, and `Resolve-SafeRmPath` keeps short names as they are, so the 2 forms don't match and the folder goes.
-	- Expected behavior [Bug]: refused, as `fSafeRm` does with `-ef`.
-	- Reproduced [Bug]: 20261106 on b29w, which makes 8.3 names on C:. With either side in short form, `Remove-SafeTree` removed a project's whole folder and the temp root.
-	- Actual cause [Bug]: as above. The temp root rule compared strings, and nothing turned a short name into the long one.
-	- Actual fix [Bug]: the temp root rule compares long forms too, of both `HOST_TEMP` (as set and its real path) and the path and its parent, through `GetLongPathNameW`.
+	- Incorrect behavior: the temp root rule compares strings, and `Resolve-SafeRmPath` keeps short names as they are, so the 2 forms don't match and the folder goes.
+	- Expected behavior: The removal is refused, as `fSafeRm` refuses it with `-ef`.
+	- Reproduced: 20261106 on b29w, which makes 8.3 names on C:. With either side in short form, `Remove-SafeTree` removed a project's whole folder and the temp root.
+	- Actual cause: as above. The temp root rule compared strings, and nothing turned a short name into the long one.
+	- Actual fix: the temp root rule compares long forms too, of both `HOST_TEMP` (as set and its real path) and the path and its parent, through `GetLongPathNameW`.
 	- Decisions:
 		- Only a name with a `~` goes through the native call, since every short name Windows makes has one. A short name set by hand without a `~` would still get through. Off Windows nothing changes.
 		- A name that isn't there stays as it was, and so does one the call fails on. A path that isn't there has nothing to remove.
@@ -12284,7 +12285,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: grep for the Bubbles line across the repo outside vendor, and the same file names in the sister projects.
 	- Branch: round1107a
 	- Test case: none, a comment line.
-	- Closed: 20261106-1905
+	- Closed: 20261106-190500
 
 - lint-report counts a test's OK line that names a warning as a warning.
 	- ID: 2026110220410883
@@ -12296,14 +12297,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: `python3 cicd/utility/lint-report.py --check` after the 20261102 full run.
 	- Incorrect behavior: it lists depg0's lines `[ OK: with no wintest session, a warning and the gate's pass ]` and `[ OK: with wintest's session locked, a warning and the gate's pass ]` as new warnings.
-	- Expected behavior: an OK, PASS or SKIP line is never a warning line.
+	- Expected behavior: An OK, PASS or SKIP line is never a warning line.
 	- Actual cause: the flag word match ran on every line, and a test's OK line can have the word in its name.
 	- Actual fix: a line that starts with `[ OK`, `[ SKIP`, `PASS ` or `SKIP ` is left out before the match.
 	- Swept: lint-report.py is the only reader of the lint logs for warnings.
 	- Branch: round1107a
 	- Test case: dehzr, lint-report.py --self-test, now with OK, PASS, and SKIP lines that name a warning, an error, or a deprecation, and a real WARNING line.
 	- Verified: 20261107, dehzr passes, and fails with the new check taken out.
-	- Closed: 20261106-1905
+	- Closed: 20261106-190500
 
 - Middle-clicking a bookmark to open it in a new tab leaves the Name column too narrow.
 	- ID: 2026103113431790
@@ -12335,7 +12336,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261028-225802
-	- Opened: 20261028-225802
 	- Opened by: 2026102517333373
 	- Target OS: Windows
 	- Target version: rc.1
@@ -12366,16 +12366,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261104-164542
 	- Opened by: t00mietum
 	- Target version: rc.1
-	- Closed: 20261104-170200
 	- Steps to reproduce: a full run on a busy box, load 73 on 32 CPUs.
 	- Incorrect behavior: the sanitizer suite passes, 221 OK and 15 skipped, then ddgt8 fails with "tests left these behind" for test-nemo-rename-photo-busy. Its temp dir has one `.nemo_desktop_thumbnail.XXXXXX` file.
-	- Expected behavior: nothing left behind, and the step passes.
+	- Expected behavior: Nothing is left behind, and the step passes.
 	- Actual cause: the test stops the app with a signal while a thumbnail helper is still running. The app makes the helper's output file in TMPDIR and removes it when the helper ends, so a killed app leaves it. There are 6 tests that start the app on a folder of pictures and stop it that way.
-	- Fix: `test_scratch_tmp_environ` and `test_scratch_point_tmp_at` in test-scratch.c give the started app a temp dir inside the test's scratch dir, which the exit cleanup removes. The 6 tests use them.
+	- Actual fix: `test_scratch_tmp_environ` and `test_scratch_point_tmp_at` in test-scratch.c give the started app a temp dir inside the test's scratch dir, which the exit cleanup removes. The 6 tests use them.
 	- Verified: 20261104. With a thumbnail helper that waits 20 s, ddzyz left 5 files in its temp dir before the fix and none after. The 8 tests from those 6 files pass in the plain and sanitizer suites.
 	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and the suite's leftover check tests it.
 	- Test case: ddgt8 and the suite's leftover check, over ddzyz, ddwjw, ddzzq, ddg79, ddyv6, de025, de55s, ddc84, and dfpqj.
 		- 20261129: dfpqj, added later, left 5 of these in a full run. It uses the same temp dir now.
+	- Closed: 20261104-170200
 
 - de025, ddyv6, and ddc84 still fail in the sanitizer lane on a loaded box.
 	- ID: 2026102411433800
@@ -12432,12 +12432,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: t00mietum
 	- Related IDs: 2026102412254361
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- With a screen reader or an accessibility inspector on, delete or move a file out of a folder shown in an icon view.
-	- Incorrect behavior [Bug]: no `children_changed::remove` is sent for the icon.
-	- Expected behavior [Bug]: the accessible parent says which child went.
-	- Reproduced [Bug]: Yes, 20261102, Linux. With the removal check in ddgd0 and the old order, no `children_changed::remove` arrives.
-	- Possible cause [Bug]: `nemo_icon_container_accessible_icon_removed_cb` looks the icon up in `icon_set`, but `icon_removed` is sent after `icon_destroy` has taken it out, so the lookup always misses. Until `...4361` the signal was also sent the icon in place of its data, the wrong key.
+	- Incorrect behavior: no `children_changed::remove` is sent for the icon.
+	- Expected behavior: The accessible parent says which child went.
+	- Reproduced: yes, 20261102, Linux. With the removal check in ddgd0 and the old order, no `children_changed::remove` arrives.
+	- Possible cause: `nemo_icon_container_accessible_icon_removed_cb` looks the icon up in `icon_set`, but `icon_removed` is sent after `icon_destroy` has taken it out, so the lookup always misses. Until `...4361` the signal was also sent the icon in place of its data, the wrong key.
 	- Estimated effort: Low
 	- Actual cause: as above.
 	- Actual effort: Low
@@ -12470,7 +12470,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The job's task, freed when its thread hands it back to the main loop. That comes a moment after the job's done callback, and on a busy box it could come after the round's main loop had gone quiet.
 	- Progress log:
 		- 20261028: with 16 copies at once and 8 busy loops, at load 6 to 18, 12 of 16 final readings were off by 768 to 1584 bytes before the fix. After it, 30 of 32 grew 0 bytes and 2 grew 16. With only the handlers held, 4 of 32 were still off by about 820.
-		- A hold of 384 handlers put de5hg, which keeps a few objects a round, at 1008 to 1024 against its 1024 limit. At 96 and 1024 it grew 736 to 752, the same as before.
+		- 20261028: a hold of 384 handlers put de5hg, which keeps a few objects a round, at 1008 to 1024 against its 1024 limit. At 96 and 1024 it grew 736 to 752, the same as before.
 	- Decisions:
 		- The fix is in the shared reading, not the zip case, since every case that runs a job or connects a signal can move the same table.
 	- Actual fix: the fix is in `test-heap.c`, for every leak case. The readings connect 1024 extra handlers on as many objects, so every rebuild comes out the same size. And each reading on Linux first runs the main loop until it's empty and no other thread is running, as Windows already did, up to 5 s.
@@ -12482,8 +12482,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: both callers of `test_heap_growth`, the leak cases and the rename probe in `test-nemo-leaks.c`. `test-nemo-config.c` reads the heap but takes no readings through it.
 	- Verified: 20261028, full run 20261028-104801: PASS ddepg, PASS de5hg. Native Windows was still to run.
 	- Verified: 20261028, native Windows on b29w at 2964120b (`cicd-win.ps1 -Gate -Yes -NoFmt`): ddepg passes, and so do 10 of the other 12 leak cases and ddfb8, the self-check. de5hg and de5he skipped, since the run had no desktop to draw on.
+	- Note: 20261028, the native gate on vm925w wasn't run. vm925w-iommu wouldn't start, since the paused vmKt6m had its SPICE port 5900.
 	- Closed: 20261028-230114
-	- 20261028: the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
 
 - dcxzr read fewer than 3 draws once in the gate's suite, in the timed draw count case.
 	- ID: 2026102516081782
@@ -12509,8 +12509,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261028, dcxzr fails with the pause before the fix and passes with it after, and passes in the plain build without it.
 	- Verified: 20261028, `cicd.bash --backlog-run-quick` passes at 776666f9.
 	- Swept: the only other test that notes a draw, the prune test, writes it with a flush, not the timed writer.
-	- Closed: 20261028
 	- Verified: 20261028, full run 20261028-104801 on round1028a: PASS dcxzr.
+	- Closed: 20261028-115710
 
 - On Windows, the trash icon leaves out removable drives.
 	- ID: 2026100708294146
