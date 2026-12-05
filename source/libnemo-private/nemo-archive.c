@@ -270,7 +270,7 @@ nemo_archive_create_each (GList                    *sources,
 	}
 	g_ptr_array_unref (destinations);
 
-	/* Still answers, or a caller waiting on the callback waits for good. */
+	/* Still calls back, or a caller waiting on the callback waits forever. */
 	if (job == NULL) {
 		if (done_callback != NULL) {
 			done_callback (NULL, FALSE, done_callback_data);

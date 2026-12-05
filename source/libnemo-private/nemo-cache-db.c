@@ -651,7 +651,7 @@ file_by_digest (NemoCacheDb *db, const NemoFileId *id)
 	return step_id (stmt);
 }
 
-/* What this uri held last time, as long as the file under it hasn't changed. A row with a checksum that contradicts the one in hand isn't it either, whatever the size and time say. A guessed link counts only for a draw with no checksum, which is all a guess is good for. */
+/* What this uri had last time, as long as the file under it hasn't changed. A row with a checksum that contradicts the one in hand isn't it either, whatever the size and time say. A guessed link counts only for a draw with no checksum, which is all a guess is good for. */
 static gint64
 file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id, gboolean take_guess)
 {
@@ -2145,7 +2145,7 @@ drop_missing_paths (NemoCacheDb *db, GCancellable *cancellable)
 #ifdef G_OS_WIN32
 	DWORD    old_mode = 0;
 
-	/* An empty card reader must not bring up the insert-disk prompt. */
+	/* An empty card reader mustn't bring up the insert-disk prompt. */
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old_mode);
 #endif
 	ok = drop_missing_walk (db, cancellable);

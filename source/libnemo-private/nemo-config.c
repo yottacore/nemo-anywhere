@@ -727,9 +727,9 @@ dev_value_on_line (GPtrArray *values, gsize line)
 	return FALSE;
 }
 
-/* Startup couldn't read a file that's there, so the doc doesn't have what
- * it holds and a save would write defaults over it. Saves wait for a load
- * that reads it. */
+/* Startup couldn't read a file that's there, so the doc doesn't have its
+ * settings and a save would write defaults over them. Saves wait until a
+ * load reads the file. */
 static void
 hold_unread_locked (void)
 {
@@ -800,7 +800,7 @@ load_locked (gboolean at_start)
 		GPtrArray      *dev_values = NULL;
 		gsize           bad_line = first_line_not_utf8 (text, len);
 
-		/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. Refused as SHCL's file reader refuses it, and never saved over until it reads, even while running: a save would drop the whole hand edit. */
+		/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. It's refused as SHCL's file reader refuses it, and never saved over until it can be read, even while running, since a save would drop the whole hand edit. */
 		if (bad_line > 0) {
 			g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text, so the file "
 			           "isn't read, and settings changed here won't be saved "
