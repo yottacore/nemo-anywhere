@@ -6395,7 +6395,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1107a
 	- Test case: dez8j, `demo-video.py --self-test`: a made-up click after 0.16 s of quiet starts within 10 ms, a click that starts at once is left alone, the real click files start within 50 ms, and each Mouse event is logged before its `click`, `mousedown` and `mouseup`.
 	- Verified: 20261107, dez8j passes, and fails with the trim and the click order put back as they were (3 problems).
-	- Closed: 20261106-1905
+	- Closed: 20261106-190500
 
 - `fSafeRm` removes a whole project temp folder.
 	- ID: 2026110410593292
@@ -6425,7 +6425,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: `fSafeRm_Under` in `run-temp.bash`, `install.bash`, `install.ps1` and `n8runfm.ps1` take one named parent, and the installers' only temp root removal is the `mktemp` folder they made, so none of them has the hole. `Remove-SafeTree` had it through a link. Every `fSafeRm` caller that passes `HOST_TEMP` (`box-wrap.bash`, `fRunTemp_Done`, `fRunTemp_Sweep`, dee6e) removes a run folder, one level further down.
 	- Test case: dee6e (`HOST_TEMP`, a project's folder and another project's in it, with a trailing slash on either, and through a link to `HOST_TEMP`, all refused, and a run folder in it removed), detts (a project's whole folder and the temp root, with `HOST_TEMP` through a link).
 	- Verified: 20261104, dee6e fails 8 checks on `run-temp.bash` as it was, and 3 with the check made a string compare, and passes now. detts fails its 2 new checks on `run-temp.ps1` as it was, and passes now. `--backlog-run-quick format lint` and `--backlog-run-quick tests` passed.
-	- Closed: 20261104
+	- Closed: 20261104-111445
 
 - The hosted Windows build stops at its MSYS2 step: pacman doesn't have `mingw-w64-x86_64-desktop-file-utils` anymore.
 	- ID: 2026102618560000
@@ -6452,7 +6452,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1028a
 	- Test case: dehzp `cicd/win/test-msys2-pins.bash`, in the lint stage. It checks that the workflow doesn't name any packages of its own, so a dropped one can only break a pins move. The hosted run is the real test.
 	- Verified: dehzp passes, and fails on the workflow as it was, on 5 checks. All 86 pinned files are on the MSYS2 repo under those names.
-	- Closed: 20261028
+	- Closed: 20261028-115710
 	- Verified: 20261028, release-win.yml run 40737555415 on round1028a at 313352b1 passed both MSYS2 steps, the build, the pack and the upload.
 	- Verified: 20261110, hosted run 42768444473 on round1110a passed with the pinned packages, the first green hosted run since 20260804.
 
@@ -7207,6 +7207,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 41adfa7, 114c595, 358ef85
 	- Test case: ddq85, Connecting sign while a share mounts test. An `smb://` mount responds only when the test says so. It checks the sign and the host it names, the pointer, that nothing is grayed, that a shortcut, a click and a drop do nothing while it waits and work again after, Escape, closing the window mid-attempt, and the sign going away after a stop and after a failed mount. It also checks the host named for a set of addresses, and that a local folder doesn't show a sign. dd5ht checks the server named for a UNC path on Windows.
 		- 20261010: "nothing is grayed" there means nothing is made insensitive. It also checks that the window fades while it waits, that the fade stops and the window looks as before after Escape and after a failed mount, that nothing of it runs on after a close, and that with animations off the window stays grayed and still.
+	- Closed: 20261015-122209
 
 - Expanding folders can take too long.
 	- ID: 2026101417352261
@@ -7252,6 +7253,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: expandfast
 	- Commit: e62f6e7f
 	- Test case: ddyv6, List view expander time test. Opens 4 folders of 120 varied files, pictures among them, by their expanders, and 2 more whose listing comes a second per batch. The quickest of the 4, and the first, must show all rows in under 180 ms, and the quickest slow one its first row. The old wait can't come in under 200.
+	- Closed: 20261015-122209
 
 - Leaving an empty search page from history and searching again searches the whole disk.
 	- ID: 2026101406405845
@@ -7277,6 +7279,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: findhist
 	- Commit: 2ee7d8b
 	- Test case: ddy51, Search in history test. It searches a folder, goes Back and Forward, leaves find mode, goes Back into the search, leaves again, searches for something else, then jumps to the first search through Back's history menu. On dev it failed at Forward, and the leave after it stayed on the empty page. It passes after. Without the search bar part of the fix, the history menu check fails. dcnvg, Search folder test, also checks that a search page made again for an old address searches what it did, and that one handed a query with no folder searches nothing. Both fail with the fix taken out and pass with it.
+	- Closed: 20261015-122209
 
 - Search view and regular view need to remember their own column settings.
 	- ID: 2026101405542816
@@ -7304,6 +7307,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: colsplit
 	- Commit: 0d17dd2
 	- Test case: ddy4d, Find mode view test. It puts a folder in icon view, searches, picks compact view for the results, searches again, and leaves, with per-folder settings off and on. Before the fix it failed 3 checks: icons in find mode and compact left on the folder with them off, and the list view back after a new query with them on. It passes after.
+	- Closed: 20261015-122209
 
 - When a copy's name has to change for the drive it goes to, every non-ASCII letter turns into `_` along with the bad characters.
 	- ID: 2026101416533880
@@ -7482,7 +7486,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: the list no longer reads the queue. Each copy also takes the first free slot name, `org.NemoAnywhere.Slot0` and up, and queues on every slot below it. When a copy ends, even by a crash, its slot passes up to a live copy, so the taken slots never have a gap. The list asks who owns each slot in turn, up to the first free one. It works one way on every platform, using only what both buses get right. The shared name is as it was, so a caller from outside still gets the oldest copy.
 	- Verified: ddmt8 fails with the old queue read under wine and natively on vm925w, and passes with the fix there and on Linux. On Linux it also failed with the lower slots taken without queueing. In the desktop session on vm925w, the release zip from this branch with 2 copies running: `--reset` refused and kept the settings, `--quit` from a third copy closed both, and Close all windows in one copy closed both. `--reset` and `--quit` did the same under wine. The full Linux suite passed 180 of 180. The Windows cross build and lint are clean.
 	- Note: the tab menu on Windows listed no window of another copy, for the same reason. It hasn't been checked there since the fix.
-	- Verified 20261007: in the desktop session on vm925w, with 2 copies of a native build of dev open, the tab menu's Move tab to list in one copy showed the other copy's window.
+	- Verified: 20261007, in the desktop session on vm925w, with 2 copies of a native build of dev open, the tab menu's Move tab to list in one copy showed the other copy's window.
 	- Swept: every reader of the list. `--quit`, Close all windows, the `--reset` check, and the tab menu's list of other copies' windows, all through the one function. The tab move test reads the queue itself, but runs on Linux only, where the queue is right.
 	- Branch: qlist
 	- Commit: 7403892
@@ -7535,7 +7539,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: Name shrinks to fit the shortest `column-fit-percent` of the names, like it does in a plain folder.
 	- Reproduced: 20261006, Linux. The tree had 40 folders, each with one long file name, and 10 short names beside it. In a narrow window Name stayed at the whole long name and pushed Location off the edge. With the fix it shrinks to the short names, with an ellipsis.
 	- Possible cause: the rule counts every file for Name. A plain folder can't have one name twice, but find results can, in different folders. So a repeated name gets counted many times and pulls the share its way.
-	- Suggested fix:
+	- Possible fix:
 		- In find mode, count each distinct name once for Name.
 		- Location already counts each distinct value once, per design.md. Check the code does the same in find mode.
 		- design.md "List view column widths" is the canonical rule, so it changes with the fix.
@@ -7549,7 +7553,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: findfix
 	- Commit: fa73670
 	- Test case: dbjq9 (Column layout test), its new tally checks.
-	- Acceptance signoff: Self-closes as Done once the full suite passes. It was reproduced, and its test failed before the fix and passes after.
+	- Acceptance signoff: Self-closed: reproduced, and its test failed before the fix and passes after. The full suite passed 20261007.
+	- Closed: 20261006-203749
 
 - On Windows, programs started through GLib with pipes open a console window each, and may never start in the packed exe.
 	- ID: 2026100612483725
@@ -7582,6 +7587,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: toolpipes
 	- Commit: 00770f3 to 303409c
 	- Test case: ddkaz, Tool start win32 test, Windows only. Stand-ins first on PATH say whether they got a console window, what came in on stdin, and which arguments they had. Through the real jobs it compresses to rar, fails with both outputs in the error, stops a compress while the tool says nothing, extracts a rar only the tool reads, searches through a converter, and makes a thumbnail through a thumbnailer program. Lint ddkd4 keeps new GLib program starts off Windows.
+	- Closed: 20261006-203749
 
 - On Windows, a link drop moves the files instead of opening Make link.
 	- ID: 2026100610503900
