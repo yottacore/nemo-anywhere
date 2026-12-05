@@ -390,8 +390,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
 	- ID: 2026120313444271
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: ddyn6 natively in vm925w's desktop session, since b29w's session 0 has no monitor and skips it.
+	- Status: Waiting for testing
 	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
 	- Priority|Severity: Avg
 	- Opened: 20261203-134442
@@ -412,6 +411,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
 		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
 	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
+	- Verified: 20261205, ddyn6 passes natively in wintest's desktop session on b29w at 785e37fb.
 	- Branch: dec4-2026120313444271
 	- Commit: 9b6e555b
 
