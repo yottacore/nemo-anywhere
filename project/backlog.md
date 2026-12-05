@@ -15606,7 +15606,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- Each small copy now takes a blake3 sum and makes 2 file cache writes in the copy job's thread. Time 10k small files with `file-cache.checksum-full-reads` on and off, by user plus system CPU and by wall time. If the cost is real, batch the writes or move them off the copy thread.
 	- Estimated effort: Low
-	- Test case: its children's: 2026112513133832: dd24j, Small file copy test, the batch case, Linux only. One copy kept at once is 1 cache write. 300 copies through a batch take 2 writes rather than 600, and every source and copy is in the cache after.
+	- Test case: dd24j, Small file copy test, from child 2026112513133832. Its batch case runs on Linux only. It checks that 300 copies through a batch take 2 cache writes rather than 600, and that every source and copy is in the cache after.
 	- Progress log:
 		- 20261125: timed. 10k small files, from 0 to 64 KiB, mostly under 4 KiB, through the copy job's small copy steps, 3 rounds in turn, at load 8 on 32 cores. Off: 0.22 s user, 0.52 s sys, 0.75 s wall. On: 2.63 s user, 1.95 s sys, 23.8 s wall. On with `save-checksum`: 2.86 s user, 2.32 s sys, 23.2 s wall. That's about 0.38 ms of CPU and 2.3 ms of wall time more per file. The cost is real, so the fix is child 2026112513133832.
 	- Decisions:
@@ -16964,17 +16964,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: open 2 windows, which are 2 processes. Add a note to a file in window A. Then change any metadata in window B.
 	- Incorrect behavior: B's save writes its whole copy of `metadata.json` over the file, and A's note is gone. B also keeps showing A's folders with their old settings.
-	- Expected behavior: design.md, "One process per window": the copies stay in step. Settings already do.
+	- Expected behavior: The copies stay in step, as design.md's "One process per window" says. Settings already do.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: each process reads the file once and writes its whole copy back on every save, with no re-read, merge, or lock.
 	- Origin: 5d96d9b4 20260722 (metadata store). Made worse by the one-process-per-window default. Not seen by an earlier round. Confirmed.
 	- Sweep: `bookmark-metadata` has the same load-once pattern. Nothing shows it, so nothing is lost there.
-	- Note: on Windows, a read during another copy's save may hit a sharing violation, which counts as a damaged file and sets a good one aside. Read only.
+	- Note: On Windows, a read during another copy's save could hit a sharing violation, which counted as a damaged file and set a good one aside. This was found by reading only.
 	- Actual fix: the store keeps the file as it last read or wrote it. Each save takes the file lock `metadata.json.lock`, reads the file, takes in each value another window changed or took out since then, and writes the result. Each window also watches the file and takes in other windows' saves as they happen, and a file already shown gets the new value. A read that fails is tried again, then blocks saves until a read works, rather than setting the file aside. Only a file that reads and doesn't parse is set aside.
 	- Decisions:
 		- A value another window saved beats one here that isn't saved yet, since it's the newer one. The same rule as the shared shortcuts file.
-		- A lock file rather than a database. SQLite would change the file format, and the move to SHCL is planned for these files. The lock waits about 2 seconds, then the save goes ahead without it, so a stuck window can't hang the others.
-		- Not reusing the settings route over the bus: the file watch reaches every copy, Windows included, with no new calls.
+		- The store uses a lock file rather than a database. SQLite would change the file format, and the move to SHCL is planned for these files. The lock waits about 2 seconds, then the save goes ahead without it, so a stuck window can't hang the others.
+		- The settings route over the bus isn't reused, since the file watch works in every copy, Windows included, with no new calls.
 	- Test case: dg3ka `test-nemo-metadata-store windows`, dg3kb `burst` and dg3kc `unreadable`. All 3 failed before the fix and pass after. dg3kb also fails with the lock taken out, losing 2 to 16 of 40 saves.
 	- Swept: every whole-file write in source/. `accels` already merges, and settings have their own watch. `bookmarks` and `bookmark-metadata` are item 50, 2026112815520050. The rest write markers, generated files, or files only one action writes.
 	- Needs external testing: No. Passed natively on b29w on 20261202.
@@ -16996,7 +16996,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a text file with "le café noir" in the usual spelling. Search its folder for the content "café".
 	- Incorrect behavior: no hit. Only a file with the decomposed spelling is found.
-	- Expected behavior: README advertises content search, and nothing limits it to ASCII.
+	- Expected behavior: The file is found. README advertises content search, and nothing limits it to ASCII.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the search text is normalized to the decomposed form, and the file text isn't normalized at all. Name search normalizes both sides and works.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -17057,7 +17057,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the cache keeps a second reference, so its cleanup never runs. Its clock also wraps after 72 minutes of uptime. Emblemed thumbnails get a new key on every draw.
 	- Origin: inherited from upstream 6.6.4. The fork's free zoom sizes make every size a new key, where upstream had 7. Not seen by an earlier round. Confirmed.
 	- Decisions:
-		- An entry goes 30 s after it was last asked for, not 30 s after the last view drops its picture. A view keeps its own ref, so nothing on screen is freed, and asking again for a theme icon still on screen gets GTK's same picture back. Watching the picture's refs, as the old code meant to, can't work when GTK hands one picture to 2 entries.
+		- An entry goes 30 s after it was last asked for, rather than 30 s after the last view drops its picture. A view keeps its own ref, so nothing on screen is freed, and asking again for a theme icon still on screen gets GTK's same picture back. Watching the picture's refs, as the old code meant to, can't work when GTK hands one picture to 2 entries.
 		- What the cache holds is kept under 64 MB, least recently used out first. The 30 s alone still let a sweep at large sizes climb past 300 MB first.
 		- A key built on a picture is cached only when the cache made that picture. An emblem over a theme icon is still cached. One over a thumbnail, or over a list row's scaled copy, isn't. The rule is in the lookup, so every caller gets it.
 		- A cached entry is let go with an unref rather than freed, so a caller still holding one keeps a good one.
@@ -17084,7 +17084,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a .desktop file with `Name[de]`, `Name[fr]`, `Comment[de]` and some comment lines. Change Comment in Properties and press Enter.
 	- Incorrect behavior: every comment line and every translation not for the current locale is gone. Under a German locale the new value is written as `GenericName[de_DE.UTF-8]`.
-	- Expected behavior: only the edited key changes. design.md, "Make it hard to lose a file by accident."
+	- Expected behavior: Only the edited key changes, per design.md's "Make it hard to lose a file by accident."
 	- Reproduced: yes, 20261128, Linux, under 2 locales.
 	- Actual cause: the file is loaded without keeping comments and translations, then written back whole.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -17117,7 +17117,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: No. 20261126, on Linux under the default model, in dec8v's new checks. A plain drag from the checkmark column out into Size, from a row not selected and from a selected one, and one straight across a row, each banded and dragged no files. That held with real pointer input as well as with GTK's own events.
 	- Possible cause:
 		- Read only: once a press in that column arms a band, every move goes to the band until the release, wherever the pointer is. GTK's own row drag isn't set up in the list view, so nothing else can start a file drag there.
-		- Not tried: Windows, since dec8v isn't built there. A Linux copy from before 20261110, where a plain drag from the checkmark column of a selected row still dragged files. A press just right of the thin checkmark column, which lands in Name and drags files by design.
+		- Not tried: Windows, since dec8v isn't built there. A Linux copy from before 20261110, where a plain drag from the checkmark column of a selected row still dragged files. A press just right of the thin checkmark column, which is in Name and drags files by design.
 	- Progress log:
 		- 20261126: not reproduced on Linux. Added the checks below, so the case stays pinned whatever the answer turns out to be.
 		- 20261127: seen on b23 on an older build, and not on the current one. Fits the pre-20261110 behavior.
@@ -17129,8 +17129,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261126, dec8v passes, and its new checks fail with the checkmark column's band turned off. ddy5f and de8ec pass. The format and lint gate passes, and neither analyzer reports anything on the changed files.
 	- Commit: 000f2aad
 	- Closed reason: Done
+	- Acceptance signoff: Self-closed: seen on b23 on an older build, before 20261110's checkmark drag rule, and not seen on the current build. dec8v pins it.
 	- Closed: 20261127-094629
-	- Acceptance signoff: Self-closed: seen on b23 on an older build, before 20261110's checkmark drag rule, and not seen on the current build; dec8v pins it.
 
 - On b29w, the Windows lane marks the Desktop tests step PASS when wintest's session is locked and nothing ran.
 	- ID: 2026112612344381
@@ -17149,7 +17149,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the lane's desktop step returns early on a locked or missing session and leaves its step open. The exit trap then closes any open step as PASS when the lane exits 0.
 	- Actual fix: the lane closes the Desktop tests step as SKIP before it returns in both cases. The change is in `lane.bash`, with `test-lane.bash`, the `echo.bash` usage line and design.md's native gate bullet.
 	- Decisions:
-		- SKIP rather than a failure. A locked session is the box's state, not the app's, per 2026110216323705, and the lane's exit code stays 0.
+		- The step is a SKIP rather than a failure. A locked session is the box's state rather than the app's, per 2026110216323705, and the lane's exit code stays 0.
 		- The same holds when the tests came from `NEMO_WIN_DESKTOP_LIST` after a `-NoTests` build, though then no test ran on the lane at all. The step line says so, and cicd.bash's handling of the lane's exit codes is left as it is.
 	- Swept: the `nosession` branch, which left its step open the same way and is fixed too. The other early return, "the gate skipped no tests", has nothing to run and stays a PASS. The FreeBSD and arm64 lanes have no step that returns early with nothing run.
 	- Branch: nov27-2026112612344381
@@ -17171,7 +17171,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a local folder shown in the tree has a symlink onto a mounted share that isn't answering. Let the tree check whether that folder has sub-folders.
 	- Incorrect behavior: the check reads each link's target to get its type, which waits on the share, about 20 s if it's dead, and holds up every other folder's check behind it. The type list a folder builds for its contents does the same.
-	- Expected behavior: design.md "Speed, memory and size", nothing goes to a share without someone asking. A link onto one is taken as a link.
+	- Expected behavior: Nothing goes to a share without someone asking, per design.md's "Speed, memory and size". A link onto one is taken as a link.
 	- Reproduced: yes, 20261203, Linux, with a scratch folder standing in for the share. The new checks in dcr4f and ddhtb fail on the old code.
 	- Possible cause: both list the folder with GLib's own walk, which follows every link, rather than the share-aware listing.
 	- Test case: dcr4f Tree folders test: a folder holding only a link onto the share loses its expander, and one holding a link to a local folder keeps it, POSIX only. ddhtb Share visits test: the type list of a folder with a link onto the share has a link type and no folder type, a link to a local file counts as its target, the listing names every entry, and dropping it unclosed logs no error.
@@ -17232,7 +17232,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a local folder has a symlink onto a mounted share. Rename it.
 	- Incorrect behavior: after the rename, its info is read again through the link, which waits on the share, about 20 s if it's dead. The link then shows as an opened folder.
-	- Expected behavior: design.md "Speed, memory and size", a link onto a share is listed as the link until someone opens it.
+	- Expected behavior: A link onto a share is listed as the link until someone opens it, per design.md's "Speed, memory and size".
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the rename and the set attributes callbacks were missed when the other info reads moved to the share-aware read.
 	- Origin: inherited query lines, left behind by cbd35596 20261005 (share follow-ups). A missed twin of 2026093010493450. Confirmed.
@@ -17258,7 +17258,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in `~/work`, put a link `nas` to a mounted share. Search `~/work` recursively for any name.
 	- Incorrect behavior: the whole share is walked and its files come back as hits. A share that doesn't answer stalls the search for each call.
-	- Expected behavior: design.md, the program never goes to a share on its own.
+	- Expected behavior: The program never goes to a share on its own, per design.md.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the walk follows links and never asks whether a folder is on a share.
 	- Origin: inherited walk. The resolve of every child came back in the 20261122 code fixup. Not seen by an earlier round. Confirmed.
@@ -17267,7 +17267,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- The skip list keeps resolving links with realpath off Windows, so a link into `/proc` or `/run` is still skipped. The share test runs first and the resolve only runs when it says no, since resolving goes to the share. The order is in design.md "Speed, memory and size", with a comment at the site.
 		- A search started on a share walks it, links onto that same share included, since someone went there.
-		- A chain whose first link is local still gets resolved once off Windows, as the listing does. It's only kept from being walked. On Windows the resolve is by text, so a junction to a junction onto a share is still walked. Left alone, as a rare case.
+		- A chain whose first link is local still gets resolved once off Windows, as the listing does. It's only kept from being walked. On Windows the resolve is by text, so a junction to a junction onto a share is still walked. That's left alone, as a rare case.
 	- Swept: the other walks that follow every link in a folder. The tree's sub-folder check and a folder's type list do, filed as 2026120314354749. The delete, copy and permission walks don't follow links. The Windows index search doesn't walk.
 	- Test case: dg1zf, Search skip list test: a link onto the share, a share mounted inside the folder, and a chain ending on the share aren't walked. The link is still a hit by name. A search started on the share walks it. With no shares, every link is followed. The chain case is POSIX only.
 	- Verified: 20261203, on Linux. The link and mount checks fail on the old code, and the chain check fails with only the chain test taken out. All pass after. The other search tests pass. Both analyzers report nothing on the changed files, and the Windows cross build is clean.
@@ -17291,14 +17291,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: turn on the Permissions source column, off by default, and open a folder on a share, or one with a link to a dead share.
 	- Incorrect behavior: each row's first draw waits on the share, about 20 s per dead target, with the window frozen.
-	- Expected behavior: 2026103116284963, a file on a share doesn't get an owner lookup. The Owner column already skips shares.
+	- Expected behavior: A file on a share isn't looked up, by 2026103116284963's rule for the owner. The Owner column already skips shares.
 	- Reproduced: yes in part, 20261203, by dd5hw's new share case under wine in the cross build: the column read the ACL of a file in a folder counted as a share, and of a file described as a link to a dead share. The 20 s wait itself was only read.
 	- Possible cause: the share check went into the Owner column and not into its twin beside it.
 	- Origin: 3a454750 20260822 (columns and properties wording). The Owner check came in f533e0fc 20260918. Not seen by an earlier round. Plausible.
 	- Test case: dd5hw, Permissions source test: a file in a folder counted as a share, and a file described as a link to a dead share, are blank, after the first reads as having an ACL.
 	- Actual cause: the share check went into the Owner column and not into the Permissions source column beside it.
 	- Actual fix: the Permissions source column is left blank for a file on a share or a link to one, without reading its ACL. It's asked on each draw rather than kept, since the share list can change before the next info load.
-	- Swept: the other per-file Windows reads in nemo-file.c the draw path reaches, the owner's full name and whether a link leads nowhere, already skip shares. No other caller of nemo_security_win32_permissions_source.
+	- Swept: the other per-file Windows reads in nemo-file.c that the draw path reaches already skip shares. They're the owner's full name and whether a link leads nowhere. Nothing else calls nemo_security_win32_permissions_source.
 	- Verified: 20261203, under wine in the cross build, dd5hw's share case fails on the code before the fix in both cases and passes after. The rest of dd5hw skips under wine. Quick run format and lint passed. Both analyzers report nothing on the 2 changed files in the Windows lane.
 	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dd5hw passes, with real ACLs, so none of it skips there.
 	- Needs external testing: none left. dd5hw passed natively on b29w on 20261203.
@@ -17328,13 +17328,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Sweep: the archive tools, search helpers, action Exec and Dependencies, exec conditions, and the launcher's 3 lookups.
 	- Test case: dbhae, Archive options test, check_no_current_folder (Windows only): with a planted `rar.exe`, `7z.exe` and 2 `.bat` files in the current folder and PATH on an empty folder, then on `.;;`, the archive tool and helper lookups find nothing and a planted condition doesn't run. The same folder put on PATH is found and runs. Lint dg509 keeps GLib's lookup out of the app.
 	- Actual cause: GLib's program lookup on Windows checks the exe's own folder, then the current folder, and takes `.bat` and `.cmd`. Every lookup by name went through it.
-	- Actual fix: one lookup, `arc_find_program` in the archive core (`arc-program-win32.c` on Windows), used through `nemo_find_program` everywhere else. On Windows it searches the exe's own folder, the system folders, then PATH's absolute entries, never the current folder. Off Windows it's GLib's, as before. Lint dg509 fails on a GLib lookup anywhere else.
+	- Actual fix: There's one lookup, `arc_find_program` in the archive core, and everything else calls it through `nemo_find_program`. Its Windows half is in `arc-program-win32.c`. On Windows it searches the exe's own folder, the system folders, then PATH's absolute entries, never the current folder. Off Windows it's GLib's, as before. Lint dg509 fails on a GLib lookup anywhere else.
 	- Swept: every GLib lookup by name in the app now goes through it: the archive tools (`arc_find_command`), search helper TryExec and converters, action Dependencies, the launcher's 3 lookups that start action commands, conditions, tools and thumbnailers, ImageMagick, thumbnailer TryExec, the Windows terminal candidates and chosen terminal, the Open With custom command check, the bulk renamer check and the File Roller check. Left on GLib's: the 2 terminal lookups in `eel-gnome-extensions.c`, which Windows never calls. Grep: `g_find_program_(in|for)_path` in source/, outside tests. The shell route and `direct_start` don't go through a lookup, filed as 2026120315261902.
 	- Related IDs: 2026120315261902
 	- Decisions:
 		- On Windows a name with a folder part that isn't absolute, such as `.\tool.exe` or `bin\tool.exe`, finds nothing, since it could only be read against the current folder. PATH's empty, `.` and other relative entries are skipped for the same reason.
 		- Off Windows the lookup still follows PATH as the user set it, `.` included, since a shell does the same there.
-		- The lookup lives in the archive core, which can't use the app, so the app reaches it through `nemo_find_program`.
+		- The lookup is in the archive core, which can't use the app, so the app calls it through `nemo_find_program`.
 	- Needs external testing: none left. dbhae passed natively on b29w on 20261203.
 	- Verified: 20261203, under wine in the cross build, dbhae's new case fails 9 checks with GLib's lookup put back and passes with the fix. ddmhe passes. ddkaz, ddkem, ddkf6, ddmbc and ddn29 fail the same checks with and without the fix in this ad hoc wine run, on console window, broker and scratch folder checks, so they say nothing either way. On Linux dbhae, ddn29 and dd5ey pass. Lint dg509 failed with one GLib lookup put back, and passes. Both analyzers report nothing on the changed archive files and the test, in both lanes.
 	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dbhae passes, check_no_current_folder included.
@@ -17368,9 +17368,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: every reader of the settings file outside SHCL, from details.md's list under Settings and SHCL and a grep for `settings.shcl` and `.shcl` in scripts. The editor's `DisabledActions` was the only one that reads a list the app writes. `lint-demo-script.py` reads the recorder's own values, the demo recorder only writes the file, and dbsx7 and the schema readers use SHCL or read the checked-in schema. The editor's schema default now reads the stacked form too.
 	- Verified: 20261203, Linux: dg52y fails with the old reader, on the 2 stacked lists and the 3 hand-written files, and passes with the new one. dav3s and dbsx7 pass. The installed editor module, imported with a stacked list in the settings file, gives that list, and with no file the schema's 8 defaults. `--backlog-run-quick format lint` passes. gcc's and clang's analyzers find nothing in the new test.
 	- Branch: dec3-2026112815520049
+	- Commit: 2ad8f7c9
 	- Acceptance signoff: Self-closed: dg52y fails without the change and passes with it.
 	- Closed: 20261203-162524
-	- Commit: 2ad8f7c9
 
 - Code review 20261128 item 26. A deleted file's note, emblems, custom icon, pin, and view settings come back on a new file of the same name.
 	- ID: 2026112815520026
@@ -17384,7 +17384,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: add a note and an emblem to `report.txt`, delete it in the program, then make a new `report.txt`.
 	- Incorrect behavior: the new file shows the old note and emblem. The metadata file also grows with every deleted name.
-	- Expected behavior: design.md calls it the per-file metadata store, and it follows a file when it moves.
+	- Expected behavior: A new file starts with no metadata. design.md calls it the per-file metadata store, and it follows a file when it moves.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: nothing removes a file's entry when the program deletes or trashes it.
 	- Origin: 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
@@ -17393,7 +17393,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- A trashed file's entry is set aside rather than dropped, so a restore or an undo keeps it. It's kept in the file, not in memory, since the restore can come from another window's process or a later run. Changed my mind 20261203: they go in the file cache instead, with its pruning, in 2026120307491800.
 		- A permanent delete of one item out of the trash doesn't drop what was set aside, since the trash item doesn't say its old name here. The next Empty Trash does. Emptying one volume's trash on unmount drops nothing, for the same reason.
-		- A copy or move that replaces a file keeps the replaced file's entry, as an editor's save by rename does. Left alone.
+		- A copy or move that replaces a file keeps the replaced file's entry, as an editor's save by rename does. That's left alone.
 	- Test case: dg3ma `test-nemo-metadata-store deleted`, dg3mb `test-nemo-link-delete-job metadata-delete` and dg3mc `metadata-trash`. dg3mb and dg3mc run the real delete and trash jobs. All 3 failed before the fix and pass after. dg3mc skips on Windows, where the job's trash is the real Recycle Bin.
 	- Swept: every place the file jobs report a file removed. The delete job's file and folder steps and the trash job are covered. Also left alone: the replace steps of copy and move, the nested New folder's fresh and undone folders, which the app made empty, and removals the folder monitors see. The undo of a trash is a plain move outside the move hook, so it brings the entry back itself.
 	- Verified: 20261202, dg3ma, dg3mb and dg3mc pass, and fail with the fix taken out. The metadata, link delete, delete from trash and window sync tests pass, as do the format and lint gates. gcc's and clang's analyzers find nothing in the 5 changed .c files.
@@ -17419,10 +17419,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the program reads the file itself and hands it to the parser with no UTF-8 check. The parser's decoder assumes valid input, so a bad lead byte swallows the next bytes.
 	- Origin: SHCL v3.0.0-beta1, vendored in 9c3e3b0d 20261106. No round has read shcl.h. Confirmed.
-	- Note: also SHCL feedback, a silent wrong answer. Detail is in the private notes.
+	- Note: This is also SHCL feedback, as a silent wrong answer. The detail is in the private notes.
 	- Actual fix: a settings file that isn't UTF-8 isn't read, and a warning names the first line that isn't. At startup it's handled as an unreadable file: defaults in memory, and no save over it. While running, the settings already read stay, and saves wait. Either way the first load that reads it lets saves go on.
 	- Decisions:
-		- Refused whole, as SHCL's own file reader refuses it. The check is SHCL's own, so the two can't disagree. Guessing Latin-1, or a replacement character, would write a value the file never held.
+		- The file is refused whole, as SHCL's own file reader refuses it. The check is SHCL's own, so the two can't disagree. Guessing Latin-1, or a replacement character, would write a value the file never held.
 		- While running, saves wait too, rather than going on as they do for a file that's only locked. A save would write the last good settings over the whole hand edit.
 	- Test case: dav3s `test-nemo-config` (`test_not_utf8_file_kept`), for a hand edit while running. dg3mv `test-nemo-config-unreadable latin1`, for such a file at startup. Both failed before the fix and pass after.
 	- Swept: every load of `settings.shcl` goes through the one read in `load_locked`. A save's check for a hand edit and the file monitor compare bytes only, and hand any change to that load. The other parses are of SHCL's own output. The shortcuts file uses SHCL only to write, and reads its own line format.
@@ -17445,7 +17445,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: compress to 7z with password `pa"ss`, with Delete originals ticked.
 	- Incorrect behavior: the tool gets `pa\ss`. The delete check reads only headers, so it passes, and the originals go to the trash. The archive won't open with the typed password.
-	- Expected behavior: the compression design, "A password is handed over as a value." It arrives as typed.
+	- Expected behavior: The password arrives as typed. The compression design says "A password is handed over as a value."
 	- Reproduced: no. Read only.
 	- Possible cause: arguments are quoted by the C runtime's rules, and 7-Zip and rar parse their own command lines by other rules.
 	- Origin: 801ed014 20260821, with the quoting from 5bb4c8f1 20261006. Not seen by an earlier round. Plausible.
@@ -17456,15 +17456,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A `"` in a password is refused on Windows rather than passed, since 7-Zip can't take one on its command line at all. That's less than "arrives as typed", but nothing is locked with a password nobody typed. Linux passes it as is.
 		- The new quoting applies to every program the app starts, since every C runtime reads it the same as before. Arguments with a `"` keep the old form.
 	- Swept: every place an argument line is built for a program on Windows goes through `append_argument`, compress, extract, the links run, and the other tools. Batch files have their own quoting for cmd and were left alone. Both extract lines and both create lines check the password.
-	- Test case: dbjkh, Command template test: a `"` password is refused for 7z and rar, create and extract, on Windows and passed on Linux; a trailing backslash stays one argument. ddkaz, Tool start win32 test: a password with a space and a trailing backslash reaches rar as typed when its line is split by 7-Zip's rule, rar's rule, and the C runtime's, and a `"` password is refused before rar runs.
+	- Test case: dbjkh, Command template test: a `"` password is refused for 7z and rar, create and extract, on Windows and passed on Linux. A trailing backslash stays one argument. ddkaz, Tool start win32 test: a password with a space and a trailing backslash reaches rar as typed when its line is split by 7-Zip's rule, rar's rule, and the C runtime's, and a `"` password is refused before rar runs.
 	- Verified: 20261202, dbjkh's Windows half failed with the refusal taken out and passes with it under wine. dbjkh, dfy75, ddn29, dbj6x and ddx67 pass on Linux. ddkaz can't run under wine, where its first compress already stops at the scratch fence.
-	- Verified: 20261202, ddkaz pass natively on b29w in the Windows gate run of 1a123912.
+	- Verified: 20261202, ddkaz passes natively on b29w in the Windows gate run of 1a123912.
+	- Note: The pre-fix half of the native run wasn't done. dbjkh failed under wine with the refusal taken out, which covers the failing side.
 	- Branch: rc1d-2026112815520031
 	- Commit: 58679f13
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: the native b29w run of ddkaz passed.
 	- Closed: 20261202-191302
-	- The pre-fix half of the native run wasn't done. dbjkh failed under wine with the refusal taken out, which covers the failing side.
 
 - Code review 20261128 item 32. On Windows, extracting through 7-Zip or rar can follow a junction in the staging folder and move the files it points at.
 	- ID: 2026112815520032
@@ -17479,7 +17479,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: an archive the library can't open, such as an encrypted 7z, that has a junction, extracted with a tool that restores it.
 	- Incorrect behavior: the move from staging goes into the junction and moves its target's files into the destination.
-	- Expected behavior: README, never outside the folder. A link is placed as a link or left out.
+	- Expected behavior: Nothing outside the destination folder is touched, as README says. A link is placed as a link or left out.
 	- Reproduced: no. Read only.
 	- Possible cause: GLib reports a junction as a folder, and only the folder type decides whether to go in.
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Plausible.
@@ -17487,13 +17487,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the other folder-type checks in the extract code. Conflict handling's merge into a folder already there is left as it is, since a junction there is merged into by design, per the parent's Decided against list.
 	- Test case: dfy75, Extract safety test, `check_staged_junction`: a tool stand-in leaves a junction to a folder outside, and a file, in staging. The file is placed, the folder outside keeps its file, and the junction is placed as a junction or not at all. Windows only, and it skips where junctions can't be made, as under wine.
 	- Verified: 20261202, dfy75 passes on Linux and under wine, where the junction case skips.
-	- Verified: 20261202, dfy75 pass natively on b29w in the Windows gate run of 1a123912.
+	- Verified: 20261202, dfy75 passes natively on b29w in the Windows gate run of 1a123912.
+	- Note: The pre-fix code wasn't run natively, so whether GLib's folder type let the old code into a junction is unconfirmed. The fix is right either way, since it reads each entry itself.
 	- Branch: rc1d-2026112815520031
 	- Commit: fe6cfa09
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: the native b29w run of dfy75 passed.
 	- Closed: 20261202-191302
-	- Closed without a native run of the pre-fix code, so whether GLib's folder type let the old code into a junction stays unconfirmed. The fix is right either way, since it reads each entry itself.
 
 - Code review 20261128 item 33. On Windows, changing any field of a shortcut in Properties wipes its target when the target isn't a file.
 	- ID: 2026112815520033
@@ -17521,7 +17521,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the only other shortcut writer, Edit link, already writes paths only when they changed. `nemo_shortcut_win32_update` has no other caller. Other target reads need the path expanded, so they stay as they were.
 	- Test case: daqzg, Shortcut win32 test, `test_edit_keeps_target`: a Comment edit on a Recycle Bin shortcut, on one made off Windows, and on one with a `%VAR%` path leaves each target as it was. A changed target takes a new relative path.
 	- Verified: 20261202, daqzg fails on the old code, at the Recycle Bin check, and passes after, under wine. The Windows cross build has no warnings, and the quick format and lint run passes.
-	- Verified: 20261202, daqzg pass natively on b29w in the Windows gate run of 1a123912.
+	- Verified: 20261202, daqzg passes natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520033
 	- Commit: 88d89b4c
 	- Closed reason: Done
@@ -17542,7 +17542,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a folder with a shortcut `STRASSE` and a separate file `Straße`. Edit link on `STRASSE`, set the name to `Straße`, Save.
 	- Incorrect behavior: the other file is replaced.
-	- Expected behavior: a taken name is refused unless it's the same file. design.md, "Make it hard to lose a file by accident."
+	- Expected behavior: A taken name is refused unless it's the same file, per design.md's "Make it hard to lose a file by accident."
 	- Reproduced: no. Read only.
 	- Possible cause: the same-file test folds case the full Unicode way, which matches "ss" to "ß", and NTFS doesn't.
 	- Origin: 1866e564 20260925. The POSIX twin was fixed in 20260928 item 14 by comparing the files themselves. Plausible.
@@ -17550,7 +17550,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: 20261202, under wine. Renaming shortcut `STRASSE` to `Straße` replaced the file `Straße`.
 	- Actual cause: on Windows the same-file test compared the names with a full Unicode case fold, which makes "ss" of "ß". NTFS keeps them apart, so a different file passed as the same one and the rename replaced it. The relative path builder folded folder names the same way, so a link from `Straße` to a file in `STRASSE` skipped a folder.
 	- Actual fix: on Windows the same-file test compares the files' ids, links not followed, as the POSIX twin compares inodes. Where a file system gives no id, it compares the names with case ignored the way NTFS ignores it. The relative path builder compares folder names that way too.
-	- Decisions: file ids rather than a better name compare, since a folder can be case-sensitive on Windows and no name rule covers that.
+	- Decisions: The test compares file ids rather than names, since a folder can be case-sensitive on Windows and no name rule covers that.
 	- Swept: Edit link's symlink and shortcut renames both go through the one same-file test. The relative path builder is the only other name compare in link making. Other full case folds on Windows were left alone, since none decides whether a write replaces a file: the delete guard's home check, where a false match only guards more, the planted data folder filter, the shortcut target lookup, a shortcut's share name, and the failed program list.
 	- Test case: dd3y3, Link edit test: a shortcut renamed to a name that differs only as "ss" and "ß" is refused and the other file is kept, and a case-only rename still goes through. dc3p6, Link copy test: a relative path from `Straße` to `STRASSE` goes through the parent, and one that differs only in case doesn't.
 	- Verified: 20261202, dd3y3 and dc3p6 fail on the old code and pass after, under wine. Both pass on Linux. The Windows cross build has no warnings, gcc's and clang's analyzers are clean on the changed files, and `--backlog-run-quick format lint` passes.
@@ -17575,19 +17575,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a beta2 profile with `settings.shcl`, `actions\`, `scripts\` and `search-helpers\` under `%LOCALAPPDATA%\nemo-anywhere`. Start rc.1.
 	- Incorrect behavior: the whole folder moves to `%APPDATA%\nemo-anywhere`. Actions, scripts, and helpers are still read from `%LOCALAPPDATA%`, so they drop out of the menus with no message.
-	- Expected behavior: changelog, "An existing settings folder is moved to the new place on first run, so nothing is lost."
+	- Expected behavior: Actions, scripts, and helpers keep working. The changelog says "An existing settings folder is moved to the new place on first run, so nothing is lost."
 	- Reproduced: 20261203, under wine and on Linux, with the whole-folder move put back: dbfh8 found actions, scripts, search helpers and the file cache moved off.
 	- Possible cause: the settings file triggers the move, and then the whole shared folder is moved.
 	- Origin: 7e75b866 20260819. The 20260829 fix covered only a folder with no settings file in it. Confirmed.
 	- Actual cause: as in Possible cause. The old folder is also the cache folder there, so the file cache would move too.
 	- Actual fix: when the old folder is also the data or cache folder, everything but actions, scripts, search helpers and the file cache moves, through a side folder that is renamed into place last. A move that fails puts everything back, and one cut short is finished on the next start. The 3 data folders are read through one table the move also reads, so a new one can't be missed by one and not the other.
-	- Decisions: move what isn't data or cache, rather than a list of settings files, since the settings side has more names and gains them faster. A folder that isn't shared, as on macOS, still moves whole. The old dbfh8 check that the old folder is gone now holds only where the folder isn't shared; on Windows it checks the split instead, since the folder staying was the point of the item.
+	- Decisions: Everything that isn't data or cache moves, rather than a list of settings files, since the settings side has more names and gains them faster. A folder that isn't shared, as on macOS, still moves whole. The old dbfh8 check that the old folder is gone now holds only where the folder isn't shared. On Windows it checks the split instead, since the folder staying was the point of the item.
 	- Sweep: every reader of `<user data dir>/nemo-anywhere`, and the cache files in the same folder.
 	- Swept: actions (manager and Settings folder button), scripts, and search helpers now go through `nemo_get_user_data_subdir`. Themes and thumbnailers are under the data dir itself, not this folder. The cache's `files.db` and its `-wal`, `-shm` and `.damaged` files share one name prefix. A grep for `g_get_user_data_dir ()` with `NEMO_APP_SLUG` finds no other reader.
 	- Needs external testing: No. Passed natively on b29w on 20261202.
 	- Test case: dbfh8 `test-nemo-config-root`: a shared folder splits, a move that can't start leaves it whole, a side folder left by a start cut short is finished, and on Windows the real first start splits a beta2 layout.
 	- Verified: dbfh8 fails with the whole-folder move put back and passes after, on Linux and under wine. dg1z8, dbxj2, dbwjj, dbes6, dfh5x, dg1z9 and dd5ey pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
-	- Verified: 20261202, dbfh8 pass natively on b29w in the Windows gate run of 1a123912.
+	- Verified: 20261202, dbfh8 passes natively on b29w in the Windows gate run of 1a123912.
 	- Branch: rc1d-2026112815520035
 	- Commit: dbd47422
 	- Closed reason: Done
@@ -17645,7 +17645,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261201, Properties puts only a page's label text on its stack. The page holds its label without sinking it, so the image page's floating label leaked with each window. It's inherited, and dg29m's sanitizer lane run found it, since dg29m took the pages the same way. Both drop a floating label now, as a container would. dg29m failed natively on b29w in session 0, which has no monitor, on GDK's and the Windows backend's own messages.
 	- Decisions: the cancel moved from finalize to dispose, since a call holding the page keeps finalize from running until it's back. Properties drops a floating tab label itself, rather than the property page sinking it, since an extension may hand over a label it then unrefs. That site has no test of its own, since no test opens Properties on a picture in the sanitizer lane. dg29m skips with no monitor, as the other windowed tests do, rather than leaving the Windows backend's own messages out of its count.
 	- Test case: dg29m, Image tab closed while loading test. A stand-in address holds the open and each read until the test lets it go. Properties closes during the open, during the open with a stream still handed back, and during a read. The page has to outlive the call, then go, with nothing added to it and nothing logged. It also checks a full load fills the tab, and a read error names the file.
-	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone. Every place that takes an extension's property pages: Properties is the only one.
+	- Swept: every file call in the Properties pages. The launcher tab's load already holds a reference to its box. When Properties closes first, it builds its fields into the closed box, which is wasted work but not a freed one, so it's left alone. Properties is the only place that takes an extension's property pages.
 	- Verified: 20261201, dg29m fails before the fix, with the page freed while its open was out and then a crash, and passes after. dfyb0, ddxes, de55r and dg29n pass. gcc's and clang's analyzers find nothing in the changed files, and lint passes.
 	- Verified: 20261201, dg29m passes in the sanitizer lane and the plain suite. In the lane it fails on the old code with the tab labels leaked. Natively on b29w in session 0 it now skips, as it should with no monitor. The windowed run didn't happen, since wintest's sessions on b29w and vm925w were both locked.
 	- Branch: rc1c-2026112815520066
@@ -17756,7 +17756,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Only Places has this kind of drop. The frame around a row a file drops into has the same faint color in those themes, and is 2026112310420234.
 	- Done: the app's own style sheet draws the line for Places over the theme's.
 	- Swept: Places is the only view that drops between rows. The list view and the tree pane only drop into a row.
-	- Verified: dfpnp fails before the change, with no line or only 1px in all 11 themes it draws, the 9 bundled sheets and Adwaita light and dark, and passes after, at 2px with contrast 3.77 or better. dd2sk, ddg79 and ddhw4 still pass. format and lint pass.
+	- Verified: dfpnp fails before the change, with no line or only 1px in all 11 themes it draws, the 9 bundled sheets and Adwaita light and dark, and passes after, at 2px with contrast 3.77 or better. dd2sk, ddg79 and ddhw4 still pass. The format and lint gate passes.
 	- Branch: nov23-2026101613053686
 	- Commit: 1bbffa05
 	- Test case: dfpnp Places drop line test. A Places tree view is drawn in each bundled theme with and without a drop spot, before and after a row and next to the selected row. The line has to be at least 2px, on the right edge of the right row, with at least 3:1 contrast.
@@ -17776,20 +17776,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- The keyboard shortcuts window shows the keys in use, not the defaults.
 		- Shortcuts of a view the window hasn't opened yet, such as Icon view's, are listed too.
-	- Note: the keyboard shortcuts window's keys are fixed in `nemo-shortcuts.ui`, and only Ctrl+I, Properties, and Ctrl+Shift+V are set when it opens. Its rows don't name the action they stand for, so each needs that before it can show the key in use. The Keyboard tab lists only what `nemo_shortcuts_note_*` recorded as each view made its actions.
+	- Note: Before this item, the keyboard shortcuts window's keys were fixed in `nemo-shortcuts.ui`, and only Ctrl+I, Properties, and Ctrl+Shift+V were set when it opened. Its rows didn't name the action they stand for, so each needed that before it could show the key in use. The Keyboard tab listed only what `nemo_shortcuts_note_*` recorded as each view made its actions.
 	- Done: each row of the keyboard shortcuts window names the shortcuts it stands for, and shows the key each has now in place of the one it started with. A key that isn't a menu shortcut, such as Return for Open or F5 for Refresh, stays as written. A row whose shortcuts are all off is hidden, and the window follows a change made while it's open. Icon view's actions are noted the first time the list is wanted, so the Keyboard tab lists them before an icon view is opened.
 	- Decisions:
 		- A row with no key in use is hidden rather than left with an empty key, since the window shows only keys.
 		- A shortcut with no key to start with, such as Move to Trash, whose Delete key is a key binding, shows a key it's given beside the binding.
-		- Icon view's actions are noted when the list is first wanted, not at startup, so a window that never opens Settings or the shortcuts window pays nothing for them.
+		- Icon view's actions are noted when the list is first wanted, rather than at startup, so a window that never opens Settings or the shortcuts window pays nothing for them.
 		- The rows' ids and the shortcuts they stand for are a table in `nemo-shortcuts-window.c`. Switch to tab and Show/hide action menu stand for no menu shortcut, so they stay as written.
 	- Swept: every row of the shortcuts window has an id in the table, except the 2 above. Every action name in the table is one the shell or folder view actions add. Icon view's are the only view's actions with their own group, since the list view adds none and the folder view's are made with every view.
-	- Test case: dfrca, Keyboard shortcuts window test: a group noted only when the list is first wanted, once; a row's key following a change, turned off, a key binding kept beside it, a key given to one with none, and 2 shortcuts on one row; and the window from the app's own file, with every row id there, a change while it's open, a row hidden when off, Ctrl+I by the model, and a row left out.
+	- Test case: dfrca, Keyboard shortcuts window test. It checks that a group is noted once, when the list is first wanted. It checks that a row's key follows a change, is turned off, keeps a key binding beside it, is given to a row with none, and that 2 shortcuts can share one row. It also loads the window from the app's own file, and checks every row id there, a change while it's open, a row hidden when off, Ctrl+I by the model, and a row left out.
 	- Verified: 20261124, dfrca passes, and fails with the key text left as written and the list not noting its sources. dd5df, dbnfq, and dfpt0 pass. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
-	- Not covered by a test: that the app's own icon view registers its actions this way, and the window's wiring in the app.
+	- Note: No test covers the app's own icon view registering its actions this way, or the window's wiring in the app.
 	- Branch: nov24-2026112312455787
 	- Commit: 58f56886
-	- Acceptance signoff: Self-closed: dfrca.
+	- Acceptance signoff: Self-closed: dfrca passes.
 	- Closed: 20261124-155200
 
 - Reenable the option to rename the whole file with F2. But label it "Swap behavior of F2 and Shift+F2".
@@ -17805,8 +17805,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- Before the next cut.
 		- Label: "Swap behavior of F2 and Shift+F2".
-	- Notes:
-		- Today the "Include the extension when a rename starts" box is grayed under Nemo Anywhere, per 2026102218380001.
+	- Note: Before this item, the "Include the extension when a rename starts" box was grayed under Nemo Anywhere, per 2026102218380001.
 	- Progress log:
 		- 20261124: under Nemo Anywhere, Settings > Behavior has "Swap behavior of F2 and Shift+F2", off by default. On, F2 selects the whole name and Shift+F2 leaves the extension out. A folder is still selected whole. The design docs and the changelog say so.
 	- Decisions:
@@ -17820,7 +17819,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261124: dd5df's rename check, which wanted the whole-name box grayed under Nemo Anywhere, now wants it hidden and the swap box shown.
 	- Swept: every caller of the 2 rename actions, and the other F2 handlers: the tree and Places rename folders and bookmarks whole, so the swap doesn't touch them. The list and icon views get the choice through the view's actions.
 	- Verified: 20261124, dd5c8, dd5df, dbnfq and dbsx7 pass.
-	- Acceptance signoff: Self-closed: dd5c8 and dd5df.
+	- Acceptance signoff: Self-closed: dd5c8 and dd5df pass.
 	- Closed: 20261124-163838
 
 - Build the "Where pasted and new items go" setting and its 3 target models.
@@ -17864,7 +17863,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A test per row of the table and model.
 	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md#where-pasted-and-new-items-go), "The 3 target models" and "The target setting".
 	- Progress log:
-		- 20261123: `preferences.paste-target` with `nemo-anywhere`, `nemo-classic` and `macos-dolphin`, and its dropdown under the selection model. The list view works out the folder from the selected rows, per model. Under Nemo Classic it gives what it gave before.
+		- 20261123: Added `preferences.paste-target` with `nemo-anywhere`, `nemo-classic` and `macos-dolphin`, and its dropdown under the selection model. The list view works out the folder from the selected rows, per model. Under Nemo Classic it gives what it gave before.
 	- Decisions:
 		- The dropdown's tooltip is the picked entry's, since a combo box has no tooltip per entry.
 		- A drop on the list view's empty space follows the setting too, since it asks for the same folder.
@@ -17908,7 +17907,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: aa2d9a2a
 	- Test case: dfpkx, where the 3 commands put things for each row of the table under each model, and what Ctrl+Shift+V is under each. dfpm1, Ctrl+Shift+V pastes into the selected folder under macOS/Dolphin. dfpmc, Ctrl+Shift+V does nothing under Nemo Classic. df037 still pastes into the viewed folder under the default.
 	- Verified: 20261123, dfpkx fails with the 3 commands using the paste rule, and dfpm1 and dfpmc fail with Ctrl+Shift+V doing the Nemo Anywhere thing under every model. All 3 pass as committed, with df037, dezmt, dd5df, dbsx7, dbnfq, dfh4e, dcy7j, dd5dc and dcd70. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
-	- Swept: every caller of `nemo_view_get_backing_uri` in nemo-view.c. Duplicate, Extract to (a file chooser's starting folder), the drops and New folder keep the target folder. Both places that set the key's action sensitive.
+	- Swept: every caller of `nemo_view_get_backing_uri` in nemo-view.c, and both places that set the key's action sensitive. Duplicate, Extract to, the drops and New folder keep the target folder. For Extract to, that's the file chooser's starting folder.
 	- Acceptance signoff: Self-closed: dfpkx, dfpm1 and dfpmc pass.
 	- Closed: 20261123-100000
 
@@ -17922,13 +17921,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: t00mietum
 	- Parent ID: 2026102018234904
 	- Target version: rc.1
-	- Requirements: the parent's order and keys for the 3 views there are now. The menus, toolbar, shortcuts window and Settings list them in that order.
+	- Requirements: Use the parent's order and keys for the 3 views that exist now. The menus, toolbar, shortcuts window and Settings list them in that order.
 	- Done: the View menu, the toolbar, the keyboard shortcuts window, Settings' view dropdown and the toolbar buttons on its Toolbar tab go Detailed, Compact, Icon. Ctrl+1, Ctrl+2 and Ctrl+3 follow. List view is called Detailed view in all of those, in the Settings section headings, and in the name a screen reader gives the view. The changelog says so.
 	- Decisions:
 		- The rename reaches the Settings headings now, rather than waiting for 2026102018234905, so the dropdown and the section under it don't disagree. Where those sections go is still that item's.
 		- The view's internal ID and the settings file value stay `list-view`, so saved settings and per-folder views still read.
 		- The view's error texts, which say "list view", were left as they are.
-	- Swept: every place that lists the 3 views: the View menu's radio entries and menu file, the toolbar's buttons and their actions, the shortcuts window, the dropdown's rows and the 2 tables that map its rows to values, on Default and on Current, and the Toolbar tab's buttons. The tooltip focus test and the heap soak, which pressed the old keys, and the find mode view test's menu label.
+	- Swept: every place that lists the 3 views: the View menu's radio entries and menu file, the toolbar's buttons and their actions, the shortcuts window, the dropdown's rows and the 2 tables that map its rows to values, on Default and on Current, and the Toolbar tab's buttons. The tooltip focus test and the heap soak pressed the old keys, and the find mode view test read the old menu label, so all 3 were updated.
 	- Verified: 20261123, dfpqj fails on the old order and keys: the menu, the toolbar, and Ctrl+3 not showing Icon view. dd5df fails there on the dropdown's rows and values. Both pass after, with dbnfq, dd5dh, ddy4d, ddwk9, ddgh6, dfpm1 and dfpq4. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
 	- Test case: dfpqj, View order and keys test: the View menu and toolbar order, and Ctrl+3, Ctrl+2 and Ctrl+1 each showing their view. dd5df, Settings dialog test, now checks the view dropdown's rows and what each writes.
 	- Acceptance signoff: Self-closed: dfpqj and dd5df pass.
@@ -17947,13 +17946,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102018234904
 	- Target version: rc.1
 	- Prereq IDs: 2026112311283203
-	- Requirements: the parent's. First-class in the View menu, the shortcuts window and the default view in Settings. It shows icons at the picture size icon view uses today for a folder of mostly images. Its settings section is 2026102018234905's. Opening such a folder in it, and its toolbar button, are 2026112311463795.
+	- Requirements: As in the parent. Make it a first-class view in the View menu, the shortcuts window and the default view in Settings. It shows icons at the picture size that icon view used for a folder of mostly images. Its settings section is 2026102018234905's. Opening such a folder in it, and its toolbar button, are 2026112311463795.
 	- Done: Image thumbnail view is the icon view kept at the picture size, whatever is in the folder. It's last in the View menu, on Ctrl+4, in the keyboard shortcuts window, and in the view dropdown on Default and Current in Settings. The settings file takes `image-view` as the default view, and a folder can keep it as its own. The changelog, design.md and the Settings design doc say so.
 	- Decisions:
 		- It's the icon view with a flag, as the compact view is, so it shares the icon view's code, sort and F2 handling.
 		- It uses the picture size and its saved and held values, the ones a folder of mostly images uses in icon view, so zooming in either changes the same size. The design doc's Image thumbnails section has one Thumbnail size.
 		- A folder of mostly images still opens in icon view at that size until 2026112311463795, so there's no gap in between.
-	- Swept: every place that names a view or maps one: the view factory, the View menu's radio entries and its callback, the default view's enum, its mapping to a view, the schema, the 2 dropdown tables, and the shortcuts window. The toolbar sets none of its 3 buttons for it. The image folder switch only acts from the list and compact views, so it leaves this view alone. The view's own load and its check for a folder of images.
+	- Swept: every place that names a view or maps one: the view factory, the View menu's radio entries and its callback, the default view's enum, its mapping to a view, the schema, the 2 dropdown tables, and the shortcuts window. The toolbar sets none of its 3 buttons for it. The image folder switch only acts from the list and compact views, so it leaves this view alone. The view's own load and its check for a folder of images were swept too.
 	- Verified: 20261123, dfpqj passes with Ctrl+4 and the menu order. With the view not held at the picture size it fails: the icons were laid out 234 high in both views. dd5df, dbnfq, dd5dh, dav3s, dbsx7, dcx3q, ddwjw, dcx2w and dfpq4 pass. Neither analyzer reports anything on the changed .c files.
 	- Test case: dfpqj, View order and keys test, now also checks Ctrl+4, the menu entry, and that the view shows icons bigger than icon view. dd5df, Settings dialog test, checks the dropdown's fourth row and `image-view`.
 	- Acceptance signoff: Self-closed: dfpqj and dd5df pass.
@@ -17972,8 +17971,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102018234904
 	- Prereq IDs: 2026112311283221
 	- Target version: rc.1
-	- Requirements: the parent's. The image folder switch picks Image thumbnail view, and icon view no longer grows in such a folder. A toolbar button with the others, and its checkbox on the Toolbar tab. Its settings section is 2026102018234905's.
-	- Note: the switch, its saved and held views, the F2 fixes in 2026101009150764 and the shared sort in 2026101613053691 all assume icon view today.
+	- Requirements: As in the parent. The image folder switch picks Image thumbnail view, and icon view no longer grows in such a folder. Add a toolbar button with the others, and its checkbox on the Toolbar tab. Its settings section is 2026102018234905's.
+	- Note: Before this item, the switch, its saved and held views, the F2 fixes in 2026101009150764 and the shared sort in 2026101613053691 all assumed icon view.
 	- Done: a folder that's mostly images opens in Image thumbnail view, from Detailed, Compact or Icon view, unless it has a view of its own. Icon view no longer grows in such a folder and keeps its own size there. Image thumbnail view has a toolbar button after Icon view, with a checkbox on the Toolbar tab in Settings and `preferences.show-image-view-icon-toolbar` in the settings file, on by default. The changelog, design.md and the Settings design doc say so.
 	- Decisions:
 		- The switch now also acts from icon view, since icon view used to grow in such a folder and a default of icon view would otherwise never show pictures at the picture size. Picking icon view there by hand is saved on the folder, or held by the window with per-folder settings off, the same as picking Detailed view was before.
