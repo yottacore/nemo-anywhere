@@ -3340,7 +3340,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026101715252256, 2026101715252257
 	- Target OS: Linux arm64
 	- Target version: rc.1
-	- Steps to reproduce: `bash cicd/linux/release-arm64.bash`.
+	- Steps to reproduce: run `bash cicd/linux/release-arm64.bash`.
 	- Incorrect behavior: `blake3_dispatch.c:115: 'get_cpu_features' defined but not used [-Werror=unused-function]`, under jammy's gcc 11 on aarch64, with every x86 path and NEON turned off. The build stops on its second step, so there's no arm64 tarball and no arm64 packages.
 	- Expected behavior: the arm64 build is clean with -Werror.
 	- Reproduced: 20261022 on vmDebARM64.
@@ -3367,8 +3367,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Target version: rc.1
 	- Steps to reproduce: open a folder of `IMG_1001.JPG` style files, as cameras name them.
-	- Incorrect behavior: plain picture icons, still no thumbnail after 40 seconds. The same file named `.jpg` gets its thumbnail in a second or two. EXIF has nothing to do with it.
-	- Expected behavior: thumbnails whatever the case of the extension.
+	- Incorrect behavior: the files show plain picture icons, with no thumbnail even after 40 seconds. The same file named `.jpg` gets its thumbnail in a second or two. EXIF has nothing to do with it.
+	- Expected behavior: a picture gets a thumbnail whatever the case of its extension.
 	- Reproduced: 20261022 on vm925w, with the single exe and with the unpacked tree. It also happened under wine, without thumbnailer descriptors on the data dirs, as in the bundle. `.JPG`, `.Jpg`, `.JPEG`, `.PNG`, and even a lower-case `.jpeg` didn't get anything.
 	- Possible cause: not looked into.
 	- Actual cause: on Windows a file's type is its extension as written. The table of types gdk-pixbuf reads was keyed by MIME type plus the one extension the registry gives back for it, `.jpg` for image/jpeg, compared case-sensitively. So only that exact spelling matched. In a build tree or an MSYS2 install the gdk-pixbuf thumbnailer descriptor matches by MIME type and hid it. The bundle doesn't have one.
@@ -3403,7 +3403,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A delete of something that isn't there goes through, on every platform. It harms nothing and fails on its own. A present `.uuid` outside the test's folders is still refused, so library upkeep goes through only where there's nothing to remove.
 		- On Windows a move of the test's own item onto a new `$R` name in this user's bin is let through, and that item and its `$I` twin are the test's own from then on, to restore or clear. Anything else in the bin is still refused, as is another user's bin or an existing name.
 		- The fuzz build keeps the fence, since fuzz-lnk-edit writes and replaces files and a stray delete there should be a finding. `fuzz.bash` names each target's corpus copy as its own through `NEMO_TEST_SCRATCH`.
-	- Actual fix: `source/test/test-fence.c` (both rules), `cicd/linux/fuzz.bash` (the corpus copy).
+	- Actual fix: `source/test/test-fence.c` has both rules, and `cicd/linux/fuzz.bash` names the corpus copy.
 	- Test case: de5kb, extended: a delete of a missing file and folder outside goes through, and on Windows a child's own recycled item can be cleared from the bin while another process's can't be deleted or moved. The bin cases skip under wine, which keeps its trash elsewhere.
 	- Verified: 20261022. de5kb's new cases fail without the fix on Linux and natively on Windows, as do ddmry on FreeBSD and the lone fuzz-lnk-edit run. All pass with it.
 		- Linux, `nemo-build`: de5kb, ddmry, dd42v, and the jail check de5kv. The lint stage passed, de5kw included. The Windows cross build passed, and so did de5kb under wine.
@@ -3436,7 +3436,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: werrq
 	- Test case: ddhrc. It gained Windows-style build dirs: a quoted `"-Werror"` that has to pass, and a quoted `"-Werror=address"` and a quoted `"-Werror -std=c17"` that have to fail.
 	- Verified: ddhrc failed before the fix, on the quoted `"-Werror"` case, and passes after, under both GNU grep and ugrep. The check passes on the Linux `/build` dir, and on an `ARGS` line quoted by meson's own Windows quoting code, which the old check refuses.
-	- Verified 20261006: the native gate on vm925w passed its werror check and went on to build, test and smoke the app.
+	- Verified: 20261006, the native gate on vm925w passed its werror check and went on to build, test and smoke the app.
 	- Acceptance signoff: Self-closed: a mechanical fix to a check, ddhrc pins it, and the Windows gate it blocked now passes.
 	- Closed: 20261006-102538
 
@@ -3450,7 +3450,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20260928
 	- Parent ID: 2026092813381400
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- Show the tree sidebar, click a folder in it, press Shift+F10.
 	- Reproduced: yes, 20260928, Linux.
 	- Actual cause: the keyboard path doesn't pass a mouse event, and the menu code reads the pointer position from it.
@@ -3506,19 +3506,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Before the next cut.
 		- Like SilkTerm's.
 		- Search bar in an unscrollable top area.
-	- Design: [Search](design_docs/20261020-121842_settings.md#search). Match order, aliases, fuzzy matching, and how a match is shown are there.
+		- Design: [Search](design_docs/20261020-121842_settings.md#search). Match order, aliases, fuzzy matching, and how a match is shown are there.
 	- Progress log:
 		- 20261117: raised to High.
 		- 20261119: split into children 2026111912460963 (the field, label and fuzzy matches, and going to a setting) and 2026111912460983 (aliases, Done).
-		- 20261119: children 2026111912460963 wait on UAT, and the rest are closed
+		- 20261119: child 2026111912460963 waited on UAT, and the rest were closed.
 	- Test case: its children's: 2026111912460963: dfh5x, Settings search matching test: the design doc's 3 examples, the order of the groups and within each, the fuzzy rules, and the markup. dd5df, Settings dialog test, now checks the field is over the pages and outside the scrolling, a search's first match and its path and marks, a fuzzy match, no match, Enter going to the setting, a tab click leaving the search, Ctrl+F, and that the first Escape only empties the field.; 2026111912460983: dfh5x, Settings search matching test: the alias table has a setting's aliases and nothing for a key without a row. dd5df, Settings dialog test: every setting with aliases has a control in the window that the search finds, and gets them on exactly one entry, and an alias typed lists its setting with the alias after the label. The file cache page is stubbed in that test, so its key is left out there.
-	- Stand-in: none (20261123). It closes with its child 2026111912460963, which waits on the look.
+	- Acceptance signoff: Signed off 20261126, with its child 2026111912460963.
+	- Closed: 20261126-101356
 
 - Settings search: a search field over the tabs, with label and fuzzy matches, each shown with its path and marked letters, that goes to the setting picked.
 	- ID: 2026111912460963
 	- Type: Enhancement
 	- Status: Done
-		- For the look of the field, the match list, and the marks. The behavior is pinned by dfh5x and dd5df.
 	- Priority|Severity: High
 	- Opened: 20261119-124609
 	- Opened by: t00mietum
@@ -3543,7 +3543,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 43d3c4fb
 	- Test case: dfh5x, Settings search matching test: the design doc's 3 examples, the order of the groups and within each, the fuzzy rules, and the markup. dd5df, Settings dialog test, now checks the field is over the pages and outside the scrolling, a search's first match and its path and marks, a fuzzy match, no match, Enter going to the setting, a tab click leaving the search, Ctrl+F, and that the first Escape only empties the field.
 	- Verified: dfh5x and dd5df pass, and each fails with part of the fix taken out: dfh5x without the word-start weight, and dd5df without the tab being shown. dbnfq, ddwqt, dd5dh and ddqa7 pass. Format and lint pass, and both analyzers are clean on the 4 C files touched.
-	- Stand-in: none (20261123). Only the look is left, and that turns on taste.
+	- Acceptance signoff: Signed off 20261126, for the look of the field, the match list, and the marks.
+	- Closed: 20261126-101356
 
 - Static analyzers and a heap growth check in the pipeline.
 	- ID: 2026101619020505
@@ -3577,7 +3578,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Each new gate fails on a planted fault before it's trusted: a leak, a null dereference, and a loop that grows the heap.
 		- Coverity Scan and Infer aren't used. Coverity uploads the build to a third party.
 	- Estimated effort: High
-	- Notes:
+	- Note:
 		- About 125 findings were expected from the 2 analyzers on today's tree. Many will be GLib ref-count false positives.
 		- Traps:
 			- `-fanalyzer` does nothing under `-fsyntax-only`. Compile with `-c -o /dev/null`.
@@ -3588,7 +3589,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261021: Split into children: `2026102114400584` (the stage, report only), `...586` vendored, `...587` inherited, `...588` ours, `...589` tests, `...591` (the gate goes live), `...592` (CodeQL and cross-file clang), `...593` (heap soak), and `2026101911105600` (the flag).
 		- 20261021 counts, unique findings by where they are (vendored, inherited, ours, tests, system headers): gcc on the Linux list 2, 12, 0, 7, 1, total 22, with 3 files not analyzed; gcc on the Windows list 3, 21, 6, 7, 3, total 40; clang on the Linux list 3, 34, 15, 17, 0, total 69; clang on the Windows list not run, since `nemo-winbuild` doesn't have clang. That's 120 unique across the 3. The 5 in system headers are GLib macros, and count toward their callers.
-	- Test case: its children's: 2026102114400592: its children's: 2026111915091061: its children's: 2026112310061005: its children's: 2026112418311521: dfsfq: undo text with no target name and between remote folders, "Open with" for a file with no extension, and the tooltip of a file not read yet have no "(null)". A whole run of both C lanes has no missing-null-test result left in inherited code.; 2026112418310199: a whole run of both C lanes has none of these left.; 2026112418311481: de8ep: the planted read after a function that's NULL only for a NULL argument isn't reported, and a planted NULL passed to it is.; 2026112310061029: de8ep: a planted format from a translation call isn't reported, and one from a function with no body is. Whole runs of both C lanes have no non-constant-format result left.; 2026112310061055: its children's: 2026112511380986: whole runs of both C lanes have none of these rules left in ours or tests. de5kb, dcz6w, ddah8 and dec8v pass.; 2026112511381004: de8ep: a planted g_autofree, an optimized g_new freed by its caller, and a pointer handed to g_ptr_array_add aren't reported, and an optimized g_new never freed is. Whole runs of both C lanes have no memory-never-freed or memory-may-not-be-freed result left in ours or tests.; 2026112310061079: dfsky: Shift+Return in the icon view with no current event opens the folder. dfskz (C lint): a function that calls `gtk_get_current_event` frees the copy. Whole runs of both C lanes have no result left in inherited code. The ellipsis limit fix has no test, since the limits are private to the icon view container and show only as how many lines a name takes.; 2026112310062942: dfha3: one finding left in a system header, or one in the Python lane, with the rest suppressed, fails the count. de8ep is unchanged.; 2026112310055921: dfha3, and both C lanes have no vendored finding left.; 2026112310055945: de8ep: the planted NULL is still found, and the planted g_strdup, g_return_val_if_fail and g_assert_nonnull reads aren't, in both images. Whole runs of both C lanes have no missing-null-test result left in ours or tests.; 2026112310054779: dfha3 (`codeql.py --self-test`): a listed vendored result counts as suppressed; a stale entry, a bad line, an entry outside vendored code and a list it can't read exit 3; `--no-stale` lets a stale entry by; `--match` keeps only the entries it matches.; 2026112310055896: the Python lane run alone, `codeql.bash --lane python`, has no findings left.; 2026110920251244: its children's: 2026111022135419: de8eq, and de8en for the count it then fails on. dfhbg for the icon bounds crash.; 2026111022134952: de8eq, now with a NULL read the other file suppresses, which has to stay quiet.; 2026110920250293: de8ep (`codeql.bash --self-test`, the planted pair in both images), dfha3 (`codeql.py --self-test`, the count, in lint), desha for when the step runs, and dejma and depf5 for the pins.; 2026110920250275: de8eq (`analyze.bash --ctu`, the planted pair in both containers), and desha for when the step runs.; 2026102114400584: de8es (`analyze.bash --self-test`, the planted faults in both containers) and de8em (`analyze.py --self-test`, run by lint). de54r and dddq3 cover the stage's place in the run.; 2026102114400588: da8rb (the bad escape case: both prefix checks, and the parent). The rest is the gate in 2026102114400591, once live.; 2026102114400589: the gate in 2026102114400591, once live. There's no real bug in the app here, so there's no new test.; 2026102114400591: de8en, `test-analyze-gate.bash` in the lint stage. A planted finding in our code, in a system header, and in gcc's `-Werror` form each fail, and so does a stale entry. A listed finding alone passes. de8em tests `count` itself.; 2026102114400593: de8er (`cicd/utility/heap-soak.bash`, the Heap soak step), with its planted heap growth. de54r checks when the step runs.; 2026101911105600: desha (`cicd/utility/test-cicd-leakcheck.bash`, in the lint stage): each flag, both in either order, with `--quick` and with `-q`, and both in `--help`.; 2026102114400587: the gate in 2026102114400591, once live. A real bug fixed here gets its own test: ddamj, dd5ew and dbcw3.; 2026102114400586: de8em (`analyze.py --self-test`) checks the match, stale entries, bad lines, and that the list itself parses. The gate in 2026102114400591, once live, fails on a vendored finding that isn't listed.
+	- Test case: its children's.
+	- Detail: detail_backlog.md, 2026101619020505
 	- Closed: 20261125-141945
 
 - CICD step output: the FreeBSD and arm64 lanes and the private runner.
@@ -3606,7 +3608,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- `cicd/utility/include/echo.bash`, which the lanes and the release scripts use, still draws a 74-dot rule.
 	- Progress log:
 		- 20261028: the FreeBSD and arm64 lanes and `echo.bash` are done. The private runner is in child 2026102820110989.
-		- It waits on children 2026102820110989 and 2026102820110967. Until then the private runner doesn't print any step lines or a b26 jobs line.
+		- It waited on children 2026102820110989 and 2026102820110967. Until then the private runner didn't print any step lines or a b26 jobs line.
+		- 20261102: the full run at fdce4acd passed every step, `--long` included. The FreeBSD suite (1 to 3 of 3), the FreeBSD release (1 to 4 of 4), and the arm64 release (1 to 4 of 4) printed their steps the same way. The private runner passed but didn't print any step lines of its own, so this item waited on 2026102820110989.
+		- 20261103: the full run at 92fc2c77 passed the private runner, still without any step lines of its own. The lanes' steps printed as before at d9733893.
 	- Decisions:
 		- A lane's steps print as `FreeBSD N of M` or `arm64 N of M`, under the same 79-dot rule, time stamp and `Starting`, `PASS` and `FAIL` words as `cicd.bash`.
 		- The steps are Box ready (the login and clock waits), Send, then Build and suite, or Release build and Bring back. The build step opens with the box's jobs line.
@@ -3619,8 +3623,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261028, ddmn7 and ddmmv pass, and fail on the lanes before the change, with a 78-dot rule, and with no `FAIL` close on a failure.
 	- Verified: 20261029, full run 20261028-214801 at 2964120b (`--backlog-run-full --no-private --long`), all 13 steps passed. The FreeBSD suite (FreeBSD 1 to 3 of 3), the FreeBSD release (1 to 4 of 4), and the arm64 release (arm64 1 to 4 of 4) each printed their own steps inside the run's step, under the rule, with `Starting` and `PASS`.
 	- Closed: 20261117-135150
-	- 20261102: the full run at fdce4acd passed every step, `--long` included. The FreeBSD suite (1 to 3 of 3), the FreeBSD release (1 to 4 of 4), and the arm64 release (1 to 4 of 4) printed their steps the same way. The private runner passed but didn't print any step lines of its own, so this item waits on 2026102820110989.
-	- 20261103: the full run at 92fc2c77 passed the private runner, still without any step lines of its own. The lanes' steps printed as before at d9733893.
 
 - CICD CPU: the FreeBSD and arm64 lanes and the private runner.
 	- ID: 2026102517333362
@@ -3637,7 +3639,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261028: the FreeBSD and arm64 lanes are done. The private runner is in child 2026102820110967.
 		- 20261028: ddmn7's job count for the suite went from 4 to 6, since the fixed 4 is gone and its stand-in box has 12 CPUs.
-		- It waits on children 2026102820110989 and 2026102820110967. Until then the private runner doesn't print any step lines or a b26 jobs line.
+		- It waited on children 2026102820110989 and 2026102820110967. Until then the private runner didn't print any step lines or a b26 jobs line.
+		- 20261102: the full run at fdce4acd passed every step. The lanes printed "jobs 4 (load 1.40 on 8 cpus on bsdtest@vmFreeBSD)" and "jobs 4 (load 3.07 on 8 cpus on tester@vmDebARM64)". The private runner printed only this box's jobs line and not one for b26, so this item waited on 2026102820110967.
+		- 20261103: the full run at 92fc2c77 was the same, with only this box's jobs line before the private runner and not one for b26. The FreeBSD lanes printed "jobs 4 (load 3.18 on 8 cpus on bsdtest@vmFreeBSD)" and "jobs 4 (load 1.06 ...)" at d9733893.
 	- Decisions:
 		- Each lane reads its box's CPU count and 1-minute load over ssh, right before the build or suite, and works the count out by the same rules as this box, in `include/jobs.bash`. It prints the count the way a step of `cicd.bash` does, naming the box.
 		- `NEMO_BSD_JOBS` and `NEMO_ARM_JOBS` now pin the count, with no fixed default. A pin that isn't a count fails the lane.
@@ -3651,8 +3655,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261028, ddmn7, ddmmv and dee7t pass. ddmn7 and ddmmv fail on the lanes before the change, which had a fixed 4, no nice, and no jobs line.
 	- Verified: 20261029, full run 20261028-214801 at 2964120b (`--backlog-run-full --no-private --long`), all 13 steps passed. The FreeBSD suite and release printed "jobs 4 (load 1.65 on 8 cpus on bsdtest@vmFreeBSD)" and "jobs 4 (load 0.85 ...)", and the arm64 release "jobs 4 (load 1.31 on 8 cpus on tester@vmDebARM64)". nice and the container caps there are checked by ddmn7 and ddmmv, which passed in the same run.
 	- Closed: 20261117-135150
-	- 20261102: the full run at fdce4acd passed every step. The lanes printed "jobs 4 (load 1.40 on 8 cpus on bsdtest@vmFreeBSD)" and "jobs 4 (load 3.07 on 8 cpus on tester@vmDebARM64)". The private runner printed only this box's jobs line and not one for b26, so this item waits on 2026102820110967.
-	- 20261103: the full run at 92fc2c77 was the same, with only this box's jobs line before the private runner and not one for b26. The FreeBSD lanes printed "jobs 4 (load 3.18 on 8 cpus on bsdtest@vmFreeBSD)" and "jobs 4 (load 1.06 ...)" at d9733893.
 
 - CICD step output: `cicd-win.ps1` and the lanes on other boxes.
 	- ID: 2026102517333373
