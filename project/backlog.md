@@ -51,7 +51,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Off by default.
 		- With a warning icon that this is not a good idea, and that they'll still go in the local file cache if/when read normally.
 	- Progress log:
-		- 20261127: built. Advanced, Blake3 checksum, has `[ ] Also on external drives.` under the xattrs box, with a warning icon after it.
+		- 20261127: built. The Advanced tab's Blake3 checksum section has `[ ] Also on external drives.` under the xattrs box, with a warning icon after it.
 		- 20261127: fixed. The thumbnail queue asked the new check before taking a checksum at all, rather than before writing it onto the file. With `save-checksum` off, the default, the cache lost the checksum that tells same-size-and-time twins apart, and a twin got the other's thumbnail. The check is now only on the write onto the file.
 	- Decisions:
 		- A new key, `file-cache.save-checksum-external`, off by default. With it off, `save-checksum` no longer writes onto a file on an external drive, which it did before. The checksum still goes in the file cache.
@@ -85,7 +85,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
 		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
-		- The same failed text is told once on leaving the field, since the dialog taking the focus is itself a leave. Enter tells again.
+		- A failed save of the same text is reported once when the field loses the focus, since the dialog taking the focus counts as leaving it. Enter reports it again.
 	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
 	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
 	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
@@ -109,7 +109,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
 	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
-	- Expected behavior: a declined delete counts as a skip. The recycle code says the shell's warning is asked back, which means one question.
+	- Expected behavior: a declined delete counts as a skip, so the shell's own warning is the only question.
 	- Reproduced: 20261203, on Linux with the trash call giving the same canceled answer. The job offered the delete. After Delete all on an earlier file it deleted the declined one without asking.
 	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
 	- Actual cause: the trash job read any failure as the trash refusing the file, a canceled one too. So it offered Delete, or took the file under an earlier Delete all.
@@ -121,7 +121,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dec3-2026112815520037
 	- Commit: 12375ed1
 	- Test case: dg4xz and dg4y0, `test-nemo-trash-declined`, POSIX only. Both fail without the fix and pass with it.
-	- 20261130: Recycle now reports a declined warning as canceled (fa574390). Left: the trash job in nemo-file-operations.c still offers Delete on it, rather than counting a skip.
+	- Progress log:
+		- 20261130: Recycle reports a declined warning as canceled (fa574390). The trash job in nemo-file-operations.c still offered Delete on it, rather than counting a skip.
 
 - Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
 	- ID: 2026112815520061
@@ -137,7 +138,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: install the .deb, .rpm, or tarball, choose Open as Root, and authenticate.
 	- Incorrect behavior: the root copy starts with no display and no window appears.
-	- Expected behavior: design.md, "Hide or gray out what a platform can't do, rather than failing at it."
+	- Expected behavior: a root window opens. Per design.md, what a platform can't do is hidden or grayed out rather than left to fail.
 	- Reproduced: in part, 20261204. The command Open as Root ran, given pkexec's cleared environment, reached the program with no display and no X authority. pkexec itself wasn't run.
 	- Possible cause: pkexec keeps the display only for an action whose policy allows a GUI, and that policy is installed only by a build into `/usr`.
 	- Actual cause: pkexec matches a policy by the exact program path. The packages leave the policy out, and polkit reads it only from the system's own folder, so a tarball, an install under `/opt`, or a `/usr/local` build never has one. Without it pkexec drops DISPLAY and XAUTHORITY.
@@ -148,7 +149,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- With no XAUTHORITY set, the home's `.Xauthority` is passed when it exists, since root's own would be wrong.
 		- Our own path with `=` in it isn't started, since `env` would read it as a variable and run the folder.
 	- Actual fix: the command is built in one place, `nemo_open_as_root_argv`, and always names our own program by its full path. A failed start no longer watches a stray process id.
-		- 20261204: a refused command no longer leaks its first word. The test no longer removes its scratch folder early. That remove takes only what's inside one, so it refused, and the exit cleanup takes the folder.
+		- 20261204: a refused command no longer leaks its first word. The test doesn't remove its scratch folder early anymore. That call removes only what's inside a folder, so it refused, and the exit cleanup removes the folder.
 	- Swept: the other pkexec start, the thumbnail problem bar's Fix, is item 83 (2026112815520083), which removes it. Wayland goes through `admin://`, which starts no copy.
 	- Branch: dec4-2026112815520061
 	- Commit: 4643257c
@@ -156,6 +157,63 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dg5f3 Open as Root display test. It fails on the old command and passes after.
 		- 20261204: in the sanitizer lane it also checks that a refused command frees what it made.
 	- Verified: 20261204, in the sanitizer lane dg5f3 failed in the full run on 21 bytes in 3 blocks, one per refused command, and passes with the fix, without the scratch refusal. It passes in the plain lane, and the analyzers report nothing on the changed files.
+
+- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
+	- ID: 2026112815520036
+	- Type: Bug
+	- Status: Waiting on UAT
+		- Only the drags by hand on vm925w are left. dc2dz passed natively on b29w on 20261203.
+	- Needs hand testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
+	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
+	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
+	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
+	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
+	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
+	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
+	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
+	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
+	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
+	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
+	- Branch: dec3-2026112815520036
+	- Commit: 371bbe24
+
+- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
+	- ID: 2026120313444271
+	- Type: Bug
+	- Status: Waiting on UAT
+		- Only the drags by hand on vm925w are left. ddyn6 passed natively on b29w on 20261205.
+	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
+	- Priority|Severity: Avg
+	- Opened: 20261203-134442
+	- Opened by: backlog round dec3
+	- Related IDs: 2026112815520036
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
+	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
+	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
+	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
+	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
+	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed that on, though the folder views do the whole move with a job of their own.
+	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
+	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag with files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
+	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
+	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
+		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
+	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
+	- Verified: 20261205, ddyn6 passes natively in wintest's desktop session on b29w at 785e37fb.
+	- Branch: dec4-2026120313444271
+	- Commit: 9b6e555b
 
 - Remember sorting rules per-folder.
 	- ID: 2026112811341220
@@ -173,12 +231,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Inherit from parent.
 	- Decisions:
 		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
-		- One box, "Remember sorting per folder", under the two per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
+		- One box, "Remember sorting per folder", under the 2 per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
 		- The new box is grayed while "Remember per-folder settings" is on, since that set keeps the sort already.
 		- The sort is saved in the same keys as the set's sort, so turning the whole set on later keeps each folder's sort. A folder with a saved sort then counts as having a set of its own.
 		- A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there.
 		- The Current tab stays grayed with only the sort kept. The sort is changed from the view.
-	- Done: `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
+	- Progress log:
+		- 20261128: built as `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
 	- Swept: every place a view reads, saves or resets the window's sort. The list view's header click, direction, load and Reset view, and the icon and compact views' load, pick and reset. Find results keep their own sort, as before. The Current tab and the other per-folder settings are left alone.
 	- Verified: dcraj passes with a new section for the sort alone: inheriting through 2 levels with the inherit setting off, the default picked in a child stopping the parent's, Reset, an old icon view sort, and the set counting the saved sort. de55s passes a third run with only the sort kept. Both fail with the sort-per-folder check forced off. dbnfq, dd5df, dd5dh, dbsx7, ddmb5, ddka3 and dfh5x still pass. The format and lint gate passes.
 	- Branch: nov28-2026112811341220
@@ -214,35 +273,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Stand-in: none (20261124). The wording of the names.
 	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix
 	- Commit: 7b27a3d3
-	- 20261125: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording settled here should cover both.
-
-- Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
-	- ID: 2026112815520041
-	- Type: Bug
-	- Status: Waiting on a partial CICD run
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026093010493389
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a .lnk whose icon path is `\\.\UNC\srv\share\x.ico` or `\??\UNC\...`, or one whose icon comes from its environment block. Open its folder.
-	- Incorrect behavior: the share test says no, so the shell is asked for the icon and goes to the share. A dead host stalls, and a crafted file makes an outbound SMB connection.
-	- Expected behavior: 2026093010493389, "the share is never visited for an icon".
-	- Reproduced: yes for the share test's answer, 20261128, Linux. The fetch was only read.
-	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
-	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
-	- Sweep: the list of share spellings is kept in 3 places.
-	- Test case: none. Needs a share.
-	- Actual fix: COM init and uninit are balanced, and the shell's icon lookup skips a shortcut whose icon is on a share.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: 93cfc33f
-	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access.
-	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w: .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, watching for TCP 445 or a 20 s stall.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w.
+	- Note: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording picked here has to fit both.
 
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
@@ -261,8 +292,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Note: the direct permission boxes follow links, so the 2 paths disagree.
-	- Fixed: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
+	- Note: the direct permission boxes followed links, so before the fix the 2 paths disagreed.
+	- Actual fix: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
 	- Decisions:
 		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
 		- Links inside the tree are left alone, since their targets can be anywhere.
@@ -273,32 +304,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: dg3n7 in the macOS suite. The FreeBSD lane passed it on 20261202.
 	- Branch: rc1d-2026112815520030
 	- Commit: 454519e9
-
-- Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
-	- ID: 2026112815520118
-	- Type: Bug
-	- Status: Waiting on a partial CICD run
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.2
-	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
-	- Incorrect behavior: the link reads as dangling.
-	- Expected behavior: a link that leads somewhere is treated as one.
-	- Reproduced: no. Read only.
-	- Possible cause: the target is opened by its plain path, not the long form.
-	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
-	- Test case: none.
-	- Actual fix: the link check opens the long `\\?\` form.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: 2e0816bd
-	- Needs external testing: on b29w, a link whose target is over 260 characters isn't read as dangling.
-	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on b29w with long paths off.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-	- 20261203: the b29w gate at 7a49c39c passed its tests but has no test of this, so it's still a run by hand on b29w with long paths off.
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
@@ -326,160 +331,41 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1a-2026112815520011
 	- Commit: aa4a5938
 	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
-	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows, so the Windows check is still left. It needs a run by hand on b29w or vm925w.
-	- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box. The Windows `Type=Link` check and the question's wording are still left.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-	- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check is still a run by hand on b29w or vm925w.
+	- Progress log:
+		- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box.
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check needs a run of its own on b29w or vm925w.
 
-- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
-	- ID: 2026112815520036
+- Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
+	- ID: 2026112815520041
 	- Type: Bug
 	- Status: Waiting on automated testing
+		- The native Windows lane has no test of this, so it needs a run of its own on b29w.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493389
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
-	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
-	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
-	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
-	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
-	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
-	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
-	- Needs external testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost. A run by hand. dc2dz passed natively on b29w on 20261203.
-	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
-	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
-	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
-	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
-	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
-	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
-	- Branch: dec3-2026112815520036
-	- Commit: 371bbe24
-
-- On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
-	- ID: 2026120315261902
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261203-152619
-	- Opened by: 2026112815520046
-	- Related IDs: 2026112815520046, 2026120321044944
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: set an Open With custom command to a bare name, such as `myeditor %f`, and put a `myeditor.exe` in the folder of the file opened, or in the folder being browsed.
-	- Incorrect behavior: read only. `nemo_launch_win32_run_command` and `nemo_launch_win32_run` hand the line to the shell, or to `CreateProcessW` with no program path, and both look in a current folder before PATH.
-	- Expected behavior: a bare name is found the way `nemo_find_program` finds one, never in the current folder.
-	- Reproduced: yes, 20261203, under wine in the cross build. With a copy of a test program planted in the current folder and the folder it starts in, and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command each started the planted copy. Steps to reproduce with `%f` go another way, filed as 2026120321044944.
-	- Possible cause: `direct_start` and `nemo_launch_win32_via_shell` in `nemo-launch-win32.c` leave the search to Windows.
-	- Test case: ddqm2, Launch environment win32 test, check_no_current_folder: with the planted copy in the current folder and the start folder and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command all fail to start and nothing is written. With that folder on PATH by its full name the same line runs.
-	- Origin: the shell and service routes of the Windows launcher, which never looked a name up. Missed by the sweep of 2026112815520046. Confirmed under wine.
-	- Actual cause: `nemo_launch_win32_run` and `nemo_launch_win32_run_command` passed the name as it was to the shell, the management service and `CreateProcessW`, and each of them looks in a current folder first, ours or the one the program starts in.
-	- Actual fix: every start in `nemo-launch-win32.c` takes its program from one helper, which uses `nemo_find_program` for anything not absolute and fails with "Couldn't start" when it finds nothing. A name that was looked up goes back on the front of the line as its full path, and the rest of the line stays as it came.
-	- Decisions: a relative path with a folder part, such as `.\tool.exe`, isn't started, as in 2026112815520046. A name Windows would find only through its App Paths list, and not on PATH, isn't found either, the same as in the Open With box's own check. An absolute path goes on as it is.
-	- Swept: every program start in `nemo-launch-win32.c` now goes through the helper: `nemo_launch_win32_run`, `nemo_launch_win32_run_command`, the hidden start, `nemo_launch_win32_spawn` and `nemo_launch_win32_new_copy`. The callers that hand them a bare name: Explorer for Show in folder, the terminal and its `cmd.exe` fallback in `nemo-view-win32.c`, and Open With commands through `nemo_associations_win32_launch`. `nemo_launch_win32_open_path` and `nemo_launch_win32_open_uri` take a file or a link, never a program. In `nemo-view-win32.c`, "Open as Administrator" starts our own exe by its full path, and Explore hands the shell a folder. Grep: `CreateProcess`, `ShellExecute`, `via_shell`, `via_service` and `direct_start` in source/, outside tests.
-	- Verified: 20261203, under wine in the cross build, ddqm2 fails 13 checks with the old launcher and passes with the fix. dbzqh and dbedz pass. ddmbc fails its console broker check under wine, the same with the old launcher, so it says nothing either way. dbxjs fails 6 checks of names read from the registry under wine, none of which starts a program. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
-	- Needs external testing: ddqm2 in the native Windows gate on b29w.
-	- Branch: dec4-2026120315261902
-	- Commit: f198de12
-	- Verified: 20261204, ddqm2 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
-	- Acceptance signoff: Self-closed: ddqm2 passes natively on b29w, and fails under wine on the old launcher.
-	- Closed: 20261204-184200
-
-- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
-	- ID: 2026120313444271
-	- Type: Bug
-	- Status: Waiting for testing
-	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
-	- Priority|Severity: Avg
-	- Opened: 20261203-134442
-	- Opened by: backlog round dec3
-	- Related IDs: 2026112815520036
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
-	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
-	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
-	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
-	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
-	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
-	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed that on, though the folder views do the whole move with a job of their own.
-	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
-	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag with files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
-	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
-	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
-		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
-	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
-	- Verified: 20261205, ddyn6 passes natively in wintest's desktop session on b29w at 785e37fb.
-	- Branch: dec4-2026120313444271
-	- Commit: 9b6e555b
-
-- Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
-	- ID: 2026112815520056
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: a home with no Desktop and no `user-dirs.dirs`. Open a window. On Windows, use a profile whose Desktop is in OneDrive.
-	- Incorrect behavior: `~/Desktop` is made. On Windows an empty `%USERPROFILE%\Desktop` is made, and the sidebar's Desktop and the path bar point at it.
-	- Expected behavior: design.md goals, belong to no desktop, and fit each platform natively. The sidebar and bookmarks agree on one Desktop.
-	- Reproduced: yes on Linux, 20261128. Windows was only read.
-	- Actual cause: the path bar calls the Desktop lookup that makes the folder. On Windows that lookup reads only the XDG file.
-	- Origin: inherited from upstream 6.6.4. The Windows half is the fork's. Not seen by an earlier round. Confirmed.
-	- Test case: dg5e0, Desktop folder lookup test: with an XDG file naming a Desktop that isn't there, the 3 lookups and the Desktop test agree on the XDG one off Windows and the shell's on Windows, and make no folder; Copy to's make does. dd5ez, Clean start test, checks that opening a window in a home with no Desktop makes none.
-	- Target OS: All
-	- Needs external testing: dg5e0 natively on b29w, since wine's Desktop is the profile's own.
-	- Actual fix: looking up the Desktop no longer makes it. Copy to and Move to the Desktop make it, since something is being put there. On Windows the Desktop is the shell's, the one the default bookmarks use. The sidebar leaves out its Desktop row when there's no such folder.
-	- Decisions: off Windows the XDG file is still the answer, with `~/Desktop` when it names none. On Windows that file isn't read for the Desktop, since the shell keeps it. A missing Desktop gets no sidebar row, as the default bookmarks skip a missing folder, rather than a row that opens to an error. That test is the stat the old lookup already made. `nemo_get_desktop_directory_uri_no_create` went, since nothing called it and the plain lookup no longer makes the folder.
-	- Swept: every caller of the 3 Desktop lookups: the path bar, the sidebar, the view's Copy to and Move to entries and their icons, and the desktop URI rewrites in the view, links, icon drops and action tokens. Only Copy to and Move to make the folder now. Other lookups that make a folder: Templates is made only from a Templates action, and the searches folder is our own. Templates on Windows still reads the XDG file and falls back to the profile's Templates, left as it is, since the shell's Templates folder is the New menu's. The path bar's other special folders and the file icons already ask GLib.
-	- Verified: dg5e0 and dd5ez fail on the old lookup on Linux, each on the folder being made, and pass after. Under wine dg5e0 fails with only the Windows half taken out, on the XDG path against the shell's Desktop, and passes after. The Linux suite passes, 306 tests.
-	- Branch: dec4-2026112815520056
-	- Note: ddhw4 makes a Desktop in its scratch home now, since it waits for Places to list one, and a home without one gets no row.
-	- Commit: cef7af65
-	- Verified: 20261204, dg5e0 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
-	- Acceptance signoff: Self-closed: dg5e0 passes natively on b29w, and dg5e0 and dd5ez fail before and pass after on Linux.
-	- Closed: 20261204-184200
-
-- Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
-	- ID: 2026112815520059
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Open With, browse, and pick `C:\Program Files\Viewer\viewer.exe`.
-	- Incorrect behavior: the box gets the path in single quotes, the stop icon shows, and OK stays off.
-	- Expected behavior: the box's own tip, a path with spaces goes in double quotes. The browse button fills it that way.
-	- Reproduced: yes, 20261203, under wine in the cross build. dg5b4 picked `viewer.exe` under a `Program Files` folder with the real browse dialog. The box got the path in single quotes, its icon stayed on stop, and OK stayed off.
-	- Possible cause: the browse result is quoted the POSIX way.
-	- Origin: the quote is upstream's. It became a fault with the Windows paths work. A missed twin of that sweep. Plausible.
-	- Test case: dg5b4, Open With browse fills a valid command test: the browse button's own dialog picks a program in a folder with a space in its name. The box holds the path quoted the platform's way, splits back to that one path, shows the ok icon, OK comes on, and GLib reports no critical. Runs on Linux and Windows.
-		- 20261204: in the sanitizer lane it also checks that the box's check frees what it makes. It runs there with whole stacks, since GTK's file chooser leaks a GFile that `sanitizers.supp` can name only on one.
-		- 20261204: the pick waits until the chooser's path bar shows the Home button with its icon. GTK 3.24's path bar frees a button whose icon lookup is still out, and the lookup then aborts on the freed button. The chooser shows another folder before home, so an early pick under load hit it.
-	- Actual cause: the browse result was quoted with `g_shell_quote`, the POSIX way, while the box reads its line with the Windows rules.
-	- Actual fix: the browse result is quoted with `nemo_user_text_quote`, the one the box's split reads back, so on Windows the path goes in double quotes. Linux keeps the shell quoting. A separate commit stops the box comparing a typed or picked command with a NULL default when the type has no program set, which GLib reported as 2 criticals.
-		- 20261204: the box's check leaked the command line and the program's name on each change. Both are freed now. The leak was upstream's.
-		- GTK's path bar also frees a Home button with its icon lookup still out, which the test now waits past. A patch for that is drafted in the same place.
-		- GTK's path bar drops the parent folder it looks up first in `_gtk_path_bar_set_file`, one GFile per folder a file chooser shows. It's suppressed by that function's name, and a patch for GTK's gtk-3-24 branch is drafted in the upstream drafts under this ID.
-	- Swept: the 4 other `g_shell_quote` calls in source/. One is `nemo_user_text_quote`'s own branch off Windows. The other 3 are in branches Windows doesn't build: the file manager's own exe for Open With, launching an executable in `nemo-mime-actions.c`, and the bulk renamer in `nemo-view.c`. None is left on a Windows path. The NULL default had one twin, `application_selected_cb`, which already allowed for it.
-		- 20261204: the other `g_app_info_create_from_commandline` call, in `nemo-associations-win32.c`, has strings its caller owns. `get_nice_name` has no other caller.
-	- Verified: 20261203, under wine in the cross build, dg5b4 fails 4 checks with the old quoting and passes with the fix. On Linux, dg5b4 failed on the NULL default's criticals before that fix and passes after, and dfsfq passes. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
-		- 20261204: in the sanitizer lane, dg5b4 failed in the full run on 263 bytes in 4 blocks, and passes with the fix. With only the suppression it still fails on the box's 2 leaks. It passes in the plain lane, and the analyzers report nothing on the changed file.
-		- 20261204: under CPU load, dg5b4 aborted in GTK's path bar 3 times in about 520 runs before the wait. A copy that picks as soon as the path bar shows any folder aborted 4 times in 64. With the wait it passed 480 runs at loads 100 to 200, and 10 in the sanitizer lane.
-	- Needs external testing: dg5b4 in the native Windows gate on b29w.
-	- Branch: dec4-2026120315261902
-	- Commit: 314c3109, with 1d12b509 for the NULL default
-		- 20261204: 2ad347b4 for the box's leaks. The path bar wait is on dec4-fix.
-	- Verified: 20261204, dg5b4 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
-	- Acceptance signoff: Self-closed: dg5b4 passes natively on b29w, and fails under wine on the old quoting.
-	- Closed: 20261204-184200
+	- Steps to reproduce: a .lnk whose icon path is `\\.\UNC\srv\share\x.ico` or `\??\UNC\...`, or one whose icon comes from its environment block. Open its folder.
+	- Incorrect behavior: the share test says no, so the shell is asked for the icon and goes to the share. A dead host stalls, and a crafted file makes an outbound SMB connection.
+	- Expected behavior: 2026093010493389, "the share is never visited for an icon".
+	- Reproduced: yes for the share test's answer, 20261128, Linux. The fetch was only read.
+	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
+	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
+	- Sweep: the list of share spellings is kept in 3 places.
+	- Test case: none. Needs a share.
+	- Actual fix: COM init and uninit are balanced, and the shell's icon lookup skips a shortcut whose icon is on a share.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 93cfc33f
+	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access. Use .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, and watch for TCP 445 or a 20 s stall.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
 
 - Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
 	- ID: 2026112815520062
@@ -508,6 +394,34 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: 20261204, dd5f0's stub editor keeps the real script's first line, and its moved and linked runs put a stand-in python with PyGObject first on PATH, since the launcher no longer runs the script by that line. What those 2 runs check is unchanged.
 	- Commit: 81babb71
 
+- Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
+	- ID: 2026112815520118
+	- Type: Bug
+	- Status: Waiting on automated testing
+		- The native Windows lane has no test of this, so it needs a run of its own on b29w.
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
+	- Incorrect behavior: the link reads as dangling.
+	- Expected behavior: a link that leads somewhere is treated as one.
+	- Reproduced: no. Read only.
+	- Possible cause: the target is opened by its plain path, not the long form.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none.
+	- Actual fix: the link check opens the long `\\?\` form.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 2e0816bd
+	- Needs external testing: on b29w with long paths off, a link whose target is over 260 characters isn't read as dangling.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
+
 - Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
 	- ID: 2026112815520073
 	- Type: Bug
@@ -522,7 +436,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
 	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
-	- Expected behavior: the trash fix, an empty card reader can't bring up the shell's insert-disk prompt.
+	- Expected behavior: as with the trash fix, an empty card reader doesn't bring up the shell's insert-disk prompt.
 	- Reproduced: no. Read only.
 	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
 	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
@@ -531,21 +445,23 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261130, the Windows cross build compiles it.
 	- Branch: fixup3
 	- Commit: ec679f6f
-	- Needs external testing: on b29w with an empty card reader, the cache sweep brings up no prompt.
-	- Note: 20261201, cicd/win/lane.bash b29w at e6884a43 has no test of this, so it's still left. It needs a run by hand on a box with an empty card reader.
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
-	- 20261203: the b29w gate at 7a49c39c has no test of this either.
+	- Needs external testing: on a box with an empty card reader, the cache sweep doesn't bring up any prompt.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c has no test of this either.
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
 	- Type: Task
 	- Status: Stalled
-		- Held for the rc.1 cut, per its Requirements.
+		- Held until after the rc.1 cut, per its Requirements.
 	- Priority|Severity: Avg
 	- Opened: 20261109-200042
 	- Opened by: 2026102809292776
 	- Related IDs: 2026102809292776, 2026101913541100, 2026102112223038
 	- Target OS: Windows
+	- Target version: rc.2
 	- Requirements:
 		- MSYS2 deprecated MINGW64 on 2026-03-15, and since 2026-10-24 drops it from leaf packages as they update. The hosted build's pins hold until they're moved, but a move, such as for the GLib or GTK fixes, can find a package gone.
 		- UCRT64 links the exe and every DLL to Windows' UCRT in place of msvcrt, so all lanes move together: the hosted build, the pins, the cross build image and its sysroot, the wine runner, the analyzer's clang-win lane, and both Windows boxes.
@@ -554,29 +470,29 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- It waits until after the rc.1 cut, since the release build works as it is.
 		- Split it before starting. It doesn't fit one worker's time cap.
 	- Estimated effort: High
-	- 20261110: if the patched gtk3 of 2026102112223038 (children 2026111011404145 on) is in by then, it has to be rebuilt for UCRT64 too.
+	- Note: if the patched gtk3 of 2026102112223038 and its children is in by then, it has to be rebuilt for UCRT64 too.
 
 - On Windows, GLib leaks the new name of every rename in a watched folder.
 	- ID: 2026101913541100
 	- Type: Bug
 	- Status: Stalled
-		- It waits until a GLib release has `8bd4d6c2` and MSYS2 packages it. Then `cicd/win/msys2-pins.bash update` and a native gate run close it.
-		- Held for a GLib release with 8bd4d6c2, once MSYS2 packages it.
-	- Needs external testing: de5he in the native gate once the pins have a GLib with the fix. It should run the settings case and pass, as it did on b29w 20261104.
+		- Held for a GLib release with `8bd4d6c2`, once MSYS2 packages it. Then `cicd/win/msys2-pins.bash update` and a native gate run close it.
+	- Needs external testing: de5he in the native gate once the pins have a GLib with the fix. It should run the settings case and pass, as it did on b29w on 20261104.
 	- Priority|Severity: Low
 	- Opened: 20261019-135411
 	- Opened by: t00mietum
 	- Related IDs: 2026101715252260
 	- Target OS: Windows
-	- Incorrect behavior: GLib's Windows file monitor copies the new name of a rename and never frees it. A settings save is 2 renames, so each save loses a few dozen bytes. It's still so in GLib 2.90.1, which is the newest release, and in MSYS2's 2.90.1-1.
+	- Target version: rc.2
+	- Incorrect behavior: GLib's Windows file monitor copies the new name of a rename and never frees it. A settings save is 2 renames, so each save loses a few dozen bytes. GLib 2.90.1 and MSYS2's 2.90.1-1 still leak.
 	- Expected behavior: a save leaves the heap where it was.
-	- Possible fix: free the copy after the event is handed on, since the handler copies it. Report it upstream with that patch. Nothing in the app can work around it.
+	- Note: the upstream fix frees the copy after the event is handed on, since the handler makes its own copy. Nothing in the app can work around the leak.
 	- Actual cause: `g_win32_fs_monitor_handle_event` in `gio/win32/gwin32fsmonitorutils.c` converts the new name for `FILE_ACTION_RENAMED_OLD_NAME` and never frees it. It's the same in the sysroot's 2.88.2, and on main on 20261021. The handler takes the name as const and copies what it keeps.
 		- A settings save goes through `ReplaceFileW` in SHCL, which moves `settings.shcl` to its backup name, so the backup name leaks. The case's own hand edit through `g_file_set_contents` leaks `settings.shcl`, since its temp name `settings.shcl.XXXXXX` passes GLib's name check, which compares only the watched name's length.
 	- Decisions:
 		- There's no way around it in the app. Every folder view watches with the same code, so a rename in any open folder leaks too. Watching the folder instead of the file goes through the same call. A save that writes in place gives up the atomic replace, and a poll monitor or one of our own would be a second monitor to keep for a few dozen bytes a save.
 		- The case doesn't subtract a known loss. An allowance would hide an app leak of the same size, and go stale once GLib is fixed.
-		- Instead the case checks the GLib that's loaded. It renames a watched file away and back 64 times and reads the heap. It returns 77 only while that grows, so that way it runs again by itself once the box has the fix. Linux skips the check.
+		- Instead the case checks the GLib that's loaded. It renames a watched file away and back 64 times and reads the heap. It returns 77 only while the heap grows, so it runs again by itself once the box has the fix. Linux skips the check.
 		- Wait for a GLib release with the fix. No patch goes to MSYS2's package, and the bundle doesn't get a GLib build of our own. The loss is about 32 bytes a rename, freed when the window closes, which isn't worth a GLib build to keep up.
 	- Progress log:
 		- 20261021: upstream patch and issue text written, not filed.
@@ -584,8 +500,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261022: filed as GLib MR [!5427](https://gitlab.gnome.org/GNOME/glib/-/merge_requests/5427), with no separate issue, since GLib takes a tested fix as an MR alone.
 		- 20261021: de5he under wine: the watched renames grew the heap 16720 bytes over 64 rounds and the case returned 77. With the monitor canceled and without any wait for its events, it grew 0 bytes. On Linux the case passes as before.
 		- 20261104: the fix is on GLib main as `8bd4d6c2`, but not in any release yet. The pins moved to 2.90.1 meanwhile, which still leaks.
-		- 20261104: de5he natively on b29w with GLib 2.90.1 plus `8bd4d6c2`. The renames didn't grow the heap, so the settings case ran and passed with 0 bytes over 64 rounds, 3 runs of 3. With 2.90.1 as released and with the box's 2.88.3, it grew 4096 bytes and returned 77.
-		- It waits for a GLib release with the rename leak fixed.
+		- 20261104: de5he ran natively on b29w with GLib 2.90.1 plus `8bd4d6c2`. The renames didn't grow the heap, so the settings case ran and passed with 0 bytes over 64 rounds, 3 runs of 3. With 2.90.1 as released and with the box's 2.88.3, it grew 4096 bytes and returned 77.
 	- Swept: the other `g_file_monitor_*` users in the app go through the same win32 code, which is why there's no app-side fix. `nemo-config.c` is the only one with a leak case.
 	- Branch: round1021
 	- Commit: 2da98315
@@ -602,6 +517,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: t00mietum
 	- Related IDs: 2026101916300276, 2026101310525452
 	- Target OS: Linux
+	- Target version: rc.2
 	- Incorrect behavior: in one full suite run on 20261019, dd42v failed one rar row with a password and links kept: `all.rar` listed `twin1.bin twin2.bin a.txt big.bin`, without `dir-link` and `file-link`. It passed alone right after. The box was loaded.
 	- Reproduced: No. dd42v ran 16 times at once at load 35, and listing each archive `rar` wrote again with `rar` didn't find any short one. All 780 passworded archives of the same files listed whole, so the random salt isn't it.
 	- Possible cause: the same libarchive limit as 2026101310525452, on a link target of 128 bytes or more, if a target there is still a whole path. It wasn't looked into.
@@ -628,14 +544,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261124-150021
 	- Opened by: t00mietum
 	- Related IDs: 2026111912460983
+	- Target version: rc.2
 	- Requirements:
-		- The request to SHCL for `x-` keys came back as one known schema key, `meta`, on a `field`. It takes any value and any lines under it, and SHCL reads none of it. Any other key SHCL doesn't know is still V090.
+		- In place of `x-` keys, SHCL is adding one known schema key, `meta`, on a `field`. It takes any value and any lines under it, and SHCL reads none of it. Any other key SHCL doesn't know is still V090.
 		- Each `# aliases: [a, b]` comment row in `source/data/nemo-anywhere.schema.shcl` becomes an `aliases: [a, b]` line under that field's `meta:`.
 		- `source/src/gen-settings-aliases.py` reads the rows from `meta`, in place of the comment text.
 		- The installed schema still passes `shcl check --schema` with the SHCL the app is built with.
 		- The search lists the same aliases for the same settings as before.
 	- Decisions:
-		- Decided: wait for `meta`, and write no `x-` keys. SHCL decided against a name prefix, so an `x-aliases` row would stay V090.
+		- Decided: wait for `meta`, and don't write any `x-` keys. SHCL has no name prefix for them, so an `x-aliases` row would stay V090.
 		- The comment rows stay until then. They work, and the installed schema passes with them.
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
@@ -5676,6 +5593,101 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261022, round1022, the full Linux suite had 231 OK. The FreeBSD lane as `bsdtest` had 212 OK and 20 skipped, de8dm, de8ec, de8bd, ddy5f and dd5df among them.
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
+
+- On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
+	- ID: 2026120315261902
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261203-152619
+	- Opened by: 2026112815520046
+	- Related IDs: 2026112815520046, 2026120321044944
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: set an Open With custom command to a bare name, such as `myeditor %f`, and put a `myeditor.exe` in the folder of the file opened, or in the folder being browsed.
+	- Incorrect behavior: a program of that name in the current folder, or in the folder the program starts in, runs ahead of the one on PATH.
+	- Expected behavior: a bare name is found the way `nemo_find_program` finds one, never in the current folder.
+	- Reproduced: yes, 20261203, under wine in the cross build. With a copy of a test program planted in the current folder and the folder it starts in, and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command each started the planted copy. Steps to reproduce with `%f` go another way, filed as 2026120321044944.
+	- Possible cause: `direct_start` and `nemo_launch_win32_via_shell` in `nemo-launch-win32.c` leave the search to Windows.
+	- Test case: ddqm2, Launch environment win32 test, check_no_current_folder: with the planted copy in the current folder and the start folder and PATH on an empty folder, then on `.;;`, a bare name, the name with `.exe`, `.\` and the name, and an Open With command all fail to start and nothing is written. With that folder on PATH by its full name the same line runs.
+	- Origin: the shell and service routes of the Windows launcher, which never looked a name up. Missed by the sweep of 2026112815520046. Confirmed under wine.
+	- Actual cause: `nemo_launch_win32_run` and `nemo_launch_win32_run_command` passed the name as it was to the shell, the management service and `CreateProcessW`, and each of them looks in a current folder first, ours or the one the program starts in.
+	- Actual fix: every start in `nemo-launch-win32.c` takes its program from one helper, which uses `nemo_find_program` for anything not absolute and fails with "Couldn't start" when it finds nothing. A name that was looked up goes back on the front of the line as its full path, and the rest of the line stays as it came.
+	- Decisions: a relative path with a folder part, such as `.\tool.exe`, isn't started, as in 2026112815520046. A name Windows would find only through its App Paths list, and not on PATH, isn't found either, the same as in the Open With box's own check. An absolute path goes on as it is.
+	- Swept: every program start in `nemo-launch-win32.c` now goes through the helper: `nemo_launch_win32_run`, `nemo_launch_win32_run_command`, the hidden start, `nemo_launch_win32_spawn` and `nemo_launch_win32_new_copy`. The callers that hand them a bare name: Explorer for Show in folder, the terminal and its `cmd.exe` fallback in `nemo-view-win32.c`, and Open With commands through `nemo_associations_win32_launch`. `nemo_launch_win32_open_path` and `nemo_launch_win32_open_uri` take a file or a link, never a program. In `nemo-view-win32.c`, "Open as Administrator" starts our own exe by its full path, and Explore hands the shell a folder. Grep: `CreateProcess`, `ShellExecute`, `via_shell`, `via_service` and `direct_start` in source/, outside tests.
+	- Verified: 20261203, under wine in the cross build, ddqm2 fails 13 checks with the old launcher and passes with the fix. dbzqh and dbedz pass. ddmbc fails its console broker check under wine, the same with the old launcher, so it says nothing either way. dbxjs fails 6 checks of names read from the registry under wine, none of which starts a program. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
+	- Needs external testing: ddqm2 in the native Windows gate on b29w.
+	- Branch: dec4-2026120315261902
+	- Commit: f198de12
+	- Verified: 20261204, ddqm2 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: ddqm2 passes natively on b29w, and fails under wine on the old launcher.
+	- Closed: 20261204-184200
+
+- Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
+	- ID: 2026112815520056
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: a home with no Desktop and no `user-dirs.dirs`. Open a window. On Windows, use a profile whose Desktop is in OneDrive.
+	- Incorrect behavior: `~/Desktop` is made. On Windows an empty `%USERPROFILE%\Desktop` is made, and the sidebar's Desktop and the path bar point at it.
+	- Expected behavior: looking up the Desktop makes no folder, since design.md's goals are to belong to no desktop and to fit each platform. The sidebar and bookmarks agree on one Desktop.
+	- Reproduced: yes on Linux, 20261128. Windows was only read.
+	- Actual cause: the path bar calls the Desktop lookup that makes the folder. On Windows that lookup reads only the XDG file.
+	- Origin: inherited from upstream 6.6.4. The Windows half is the fork's. Not seen by an earlier round. Confirmed.
+	- Test case: dg5e0, Desktop folder lookup test: with an XDG file naming a Desktop that isn't there, the 3 lookups and the Desktop test agree on the XDG one off Windows and the shell's on Windows, and make no folder; Copy to's make does. dd5ez, Clean start test, checks that opening a window in a home with no Desktop makes none.
+	- Target OS: All
+	- Needs external testing: dg5e0 natively on b29w, since wine's Desktop is the profile's own.
+	- Actual fix: looking up the Desktop no longer makes it. Copy to and Move to the Desktop make it, since something is being put there. On Windows the Desktop is the shell's, the one the default bookmarks use. The sidebar leaves out its Desktop row when there's no such folder.
+	- Decisions: off Windows the XDG file is still the answer, with `~/Desktop` when it names none. On Windows that file isn't read for the Desktop, since the shell keeps it. A missing Desktop gets no sidebar row, as the default bookmarks skip a missing folder, rather than a row that opens to an error. That test is the stat the old lookup already made. `nemo_get_desktop_directory_uri_no_create` went, since nothing called it and the plain lookup no longer makes the folder.
+	- Swept: every caller of the 3 Desktop lookups: the path bar, the sidebar, the view's Copy to and Move to entries and their icons, and the desktop URI rewrites in the view, links, icon drops and action tokens. Only Copy to and Move to make the folder now. Other lookups that make a folder: Templates is made only from a Templates action, and the searches folder is our own. Templates on Windows still reads the XDG file and falls back to the profile's Templates, left as it is, since the shell's Templates folder is the New menu's. The path bar's other special folders and the file icons already ask GLib.
+	- Verified: dg5e0 and dd5ez fail on the old lookup on Linux, each on the folder being made, and pass after. Under wine dg5e0 fails with only the Windows half taken out, on the XDG path against the shell's Desktop, and passes after. The Linux suite passes, 306 tests.
+	- Branch: dec4-2026112815520056
+	- Note: ddhw4 makes a Desktop in its scratch home now, since it waits for Places to list one, and a home without one gets no row.
+	- Commit: cef7af65
+	- Verified: 20261204, dg5e0 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: dg5e0 passes natively on b29w, and dg5e0 and dd5ez fail before and pass after on Linux.
+	- Closed: 20261204-184200
+
+- Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
+	- ID: 2026112815520059
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Open With, browse, and pick `C:\Program Files\Viewer\viewer.exe`.
+	- Incorrect behavior: the box gets the path in single quotes, the stop icon shows, and OK stays off.
+	- Expected behavior: the browse button fills the box the way its tip says, with a path that has spaces in double quotes.
+	- Reproduced: yes, 20261203, under wine in the cross build. dg5b4 picked `viewer.exe` under a `Program Files` folder with the real browse dialog. The box got the path in single quotes, its icon stayed on stop, and OK stayed off.
+	- Possible cause: the browse result is quoted the POSIX way.
+	- Origin: the quote is upstream's. It became a fault with the Windows paths work. A missed twin of that sweep. Plausible.
+	- Test case: dg5b4, Open With browse fills a valid command test: the browse button's own dialog picks a program in a folder with a space in its name. The box holds the path quoted the platform's way, splits back to that one path, shows the ok icon, OK comes on, and GLib reports no critical. Runs on Linux and Windows.
+		- 20261204: in the sanitizer lane it also checks that the box's check frees what it makes. It runs there with whole stacks, since GTK's file chooser leaks a GFile that `sanitizers.supp` can name only on one.
+		- 20261204: the pick waits until the chooser's path bar shows the Home button with its icon. GTK 3.24's path bar frees a button whose icon lookup is still out, and the lookup then aborts on the freed button. The chooser shows another folder before home, so an early pick under load hit it.
+	- Actual cause: the browse result was quoted with `g_shell_quote`, the POSIX way, while the box reads its line with the Windows rules.
+	- Actual fix: the browse result is quoted with `nemo_user_text_quote`, the one the box's split reads back, so on Windows the path goes in double quotes. Linux keeps the shell quoting. A separate commit stops the box comparing a typed or picked command with a NULL default when the type has no program set, which GLib reported as 2 criticals.
+		- 20261204: the box's check leaked the command line and the program's name on each change. Both are freed now. The leak was upstream's.
+		- GTK's path bar also frees a Home button with its icon lookup still out, which the test now waits past. A patch for that is drafted with the one below.
+		- GTK's path bar drops the parent folder it looks up first in `_gtk_path_bar_set_file`, one GFile per folder a file chooser shows. It's suppressed by that function's name, and a patch for GTK's gtk-3-24 branch is drafted in the upstream drafts under this ID.
+	- Swept: the 4 other `g_shell_quote` calls in source/. One is `nemo_user_text_quote`'s own branch off Windows. The other 3 are in branches Windows doesn't build: the file manager's own exe for Open With, launching an executable in `nemo-mime-actions.c`, and the bulk renamer in `nemo-view.c`. None is left on a Windows path. The NULL default had one twin, `application_selected_cb`, which already allowed for it.
+		- 20261204: the other `g_app_info_create_from_commandline` call, in `nemo-associations-win32.c`, has strings its caller owns. `get_nice_name` has no other caller.
+	- Verified: 20261203, under wine in the cross build, dg5b4 fails 4 checks with the old quoting and passes with the fix. On Linux, dg5b4 failed on the NULL default's criticals before that fix and passes after, and dfsfq passes. gcc's and clang's analyzers report nothing on the changed files, in both lanes.
+		- 20261204: in the sanitizer lane, dg5b4 failed in the full run on 263 bytes in 4 blocks, and passes with the fix. With only the suppression it still fails on the box's 2 leaks. It passes in the plain lane, and the analyzers report nothing on the changed file.
+		- 20261204: under CPU load, dg5b4 aborted in GTK's path bar 3 times in about 520 runs before the wait. A copy that picks as soon as the path bar shows any folder aborted 4 times in 64. With the wait it passed 480 runs at loads 100 to 200, and 10 in the sanitizer lane.
+	- Needs external testing: dg5b4 in the native Windows gate on b29w.
+	- Branch: dec4-2026120315261902
+	- Commit: 314c3109, with 1d12b509 for the NULL default
+		- 20261204: 2ad347b4 for the box's leaks. The path bar wait is on dec4-fix.
+	- Verified: 20261204, dg5b4 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: dg5b4 passes natively on b29w, and fails under wine on the old quoting.
+	- Closed: 20261204-184200
 
 - Code review 20261128 item 52. Deleting 2 files that aren't next to each other selects the file before the last one deleted, not the first.
 	- ID: 2026112815520052
