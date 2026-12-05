@@ -18782,6 +18782,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Stalled
 		- Held for: a release tag with the signing secrets set. The repo still has no secrets or variables (20261111).
 	- Opened: 20260826-103001
+	- Target version: rc.2
 	- Done: the test suite now runs and passes on a Windows box, through the pipeline and the gate. The 2 paths below are still open.
 	- Note: the signing path only runs in the hosted release workflow on a tag. The repo has no secrets and no variables set at all, so the signing step is skipped and a release cut today publishes an unsigned exe. That's the documented fallback, but it should be known before a build is announced.
 	- Note: the UAC consent prompt itself hasn't been seen. This box elevates without prompting, and the session is already elevated. The relaunch is proven to start an elevated copy at the right folder, but the consent dialog isn't.
@@ -18803,12 +18804,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: the Windows gate runs the suite natively, plus `cicd/win/gui-launch-smoke.ps1`. Signing and the UAC prompt don't have one.
 	- Stand-in: none (20261028). Signing runs only in the hosted release workflow on a tag, with secrets the repo doesn't have, and the consent prompt needs a person at the screen.
 	- Note 20261108: this is still left for a person. The repo still has no secrets or variables, so signing can't run, and the consent prompt can't be checked unattended.
-	- Acceptance signoff: the UAC prompt part, self-closed 20261111. The prompt is Windows' own for any unelevated runas start. The relaunch is checked to start an elevated copy at the right folder, and a No to the prompt is taken as an answer, not an error. Signing is all that's left.
+	- Acceptance signoff: Self-closed 20261111 for the UAC prompt. Windows shows its own prompt for any start that asks for elevation. The relaunch is checked to start an elevated copy at the right folder, and a No to the prompt is handled as an answer rather than an error. Only signing is left.
 
 - 🔘 Target: macOS
 	- Status: Stalled
 		- Held for the macOS port, which is planned and tracked elsewhere.
 	- Opened: 20260730-185314
+	- Target version: rc.2
 	- Test case: none yet, not started.
 
 - **Stop here (in old format) for a next release**.
@@ -18825,18 +18827,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 - 🛠️ Windows: Need to figure out a way to do GUI testing and demo recording, without interrupting the live console session.
 	- Opened: 20260829-071437
+	- Target version: rc.2
 	- Note: GUI testing in a throwaway sandbox is done, and is under Done.
 	- Left: demo recording, and anything spanning a reboot, which still needs the Hyper-V guest.
 	- Test case: `cicd/win/gui-launch-smoke.ps1` for GUI launch. None for demo recording.
 
 - 🛠️ Enable the disabled pipeline stages as the build matures.
 	- Opened: 20260725-153058
+	- Target version: rc.2
 	- Done: the Windows cross build runs on every full run now, so the zip is never packed from an older exe. `--quick` skips it.
 	- Done: the demo recorder runs with `--demo`. The stage that refreshes the README images is still off.
 	- Test case: none, pipeline setup.
 
 - 🔘 Move the 2 side stores to SHCL: `metadata.json` -> `metadata.shcl` and `bookmark-metadata` -> `bookmark-metadata.shcl`. They stay separate files, and neither is folded into `settings.shcl`.
 	- Opened: 20260905-112900
+	- Target version: rc.2
 	- UPDATE 20260908-111214: Don't do this if it breaks compatibility with plugins or addons.
 	- First, on its own: bump the vendored `shcl.h` to the release with the coming fix, and run the config tests against it.
 		- Done 20260925: the vendored `shcl.h` is SHCL 3, taken ahead of its beta tag. Config tests pass.
@@ -18848,6 +18853,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 - 🔘 Windows code signing, and reducing AV false positives.
 	- Opened: 20260804-095855
+	- Target version: rc.2
 	- Design: [20260930-145641_windows_exe_packing.md](design_docs/20260930-145641_windows_exe_packing.md).
 	- Note: a paid signing service, around $10 a month for 5,000 signatures, is the option on the table now.
 	- Note: SignPath Foundation, which is free for open source, was applied for and refused, so releases put out an unsigned exe with the `.zip` as the fallback. The release-only workflow at `.github/workflows/release-win.yml` still builds, packs, and publishes. Its submission step is left dormant behind the token gate. That workflow existed because SignPath would only sign CI-built artifacts, so with it gone nothing forces a release into hosted CI and a local cut is viable again.
@@ -18858,9 +18864,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 - 🔘 Take out the rest of the Nemo desktop code.
 	- Opened: 20260917-191500
+	- Target version: rc.2
 	- Note: the desktop itself went long ago, but the icon view still has a desktop mode, desktop orphans, and desktop sort order, and `--no-desktop` is still accepted and ignored. None of it runs, and none of it deletes anything.
 	- Note: removing it touches about 20 files, mostly the icon view, so it wants its own pass and a look on screen after.
-	- Note: code review 20261128 found the icon view's grid container and the centered placement grid can't run either, about 2,000 lines between them.
+	- Note: code review 20261128 found that the icon view's grid container and its centered placement grid can't run either. Together they're about 2,000 lines.
 	- Test case: none yet, not started.
 
 ### Done
@@ -18875,6 +18882,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Done 20260925: moved to a newer `dev` copy, with the calls asked for here. Neither replaces the app's own code yet. Clearing a comment would also take a note written above a key, and the info block call misses a block that isn't at the end of the file any more.
 	- Note: a later SHCL may back up and convert a file in an older format itself. Look for a call that does or helps with that before taking a new version. If it does the job, use it in place of ours in `nemo-config.c`. Never run both on the same file.
 		- Decided: keep ours. beta1's `shcl_upgrade_file` keeps keys the app drops, and it and `shcl_write_backup` refuse a backup name that's taken, where 2 copies started in the same second each need one.
+	- Closed: 20261106-110337
 	- Test case: ddf4w and the config tests, as in 2026110520234226.
 
 #### Done - Bugs
@@ -18920,41 +18928,47 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd42v `test-nemo-archive-combos`, and `check_backends` plus the 7z switch checks in dbhae `test-nemo-archive`.
 
 - ✅ A shortcut made off Windows that points at itself was opened again and again on Windows.
-	- Opened: 20260926-190245. Closed: 20260926-190245.
+	- Opened: 20260926-190245
+	- Closed: 20260926-190245
 	- Target version: rc.1
 	- Cause: the chain of shortcuts ended on the shortcut itself, and that was then opened as if it were the target.
 	- Fixed: a shortcut is never opened as the end of its own chain.
 	- Test case: daqzg `test-nemo-shortcut-win32` (the open decision), Windows only.
 
 - ✅ `install.ps1` didn't give back the PATH it found on uninstall when it had empty entries.
-	- Opened: 20260926-175808. Closed: 20260926-175808.
+	- Opened: 20260926-175808
+	- Closed: 20260926-175808
 	- Target version: rc.1
 	- Cause: an install folded a doubled trailing `;` into one, and an uninstall dropped every empty entry.
 	- Fixed: both keep the value as found, apart from the install folder.
 	- Test case: dd5fw `cicd/utility/test-install-path.ps1`.
 
 - ✅ Extract to a folder failed on a split 7z with "The archive could not be read."
-	- Opened: 20260926-190000. Closed: 20260926-190000.
+	- Opened: 20260926-190000
+	- Closed: 20260926-190000
 	- Target version: rc.1
 	- Cause: making the folder counted as having written something, so the 7z program was never tried after the built-in reader gave up.
 	- Fixed: only files from the archive count.
 	- Test case: dbj6x `test-extract-job` (`check_split_volumes`), skips without 7z.
 
 - ✅ A canceled split 7z left its volumes behind.
-	- Opened: 20260926-190000. Closed: 20260926-190000.
+	- Opened: 20260926-190000
+	- Closed: 20260926-190000
 	- Target version: rc.1
 	- Cause: 7z names the volumes it hasn't finished `<volume>.tmp`, and the cleanup stopped at the first volume it couldn't find.
 	- Fixed: the cleanup also removes the unfinished names.
 	- Test case: dbj83 `test-archive-job` (`check_cancel`).
 
 - ✅ A canceled zip logged a GLib warning about an error set twice.
-	- Opened: 20260926-190000. Closed: 20260926-190000.
+	- Opened: 20260926-190000
+	- Closed: 20260926-190000
 	- Target version: rc.1
 	- Fixed: only the first write error is kept.
 	- Test case: dbj83 `test-archive-job` (`check_cancel`), which fails on any GLib warning.
 
 - ✅ A setting changed from a background job could run its change handlers on that job's thread, where they touch widgets.
-	- Opened: 20260926-150000. Closed: 20260926-160000.
+	- Opened: 20260926-150000
+	- Closed: 20260926-160000
 	- Target version: rc.1
 	- Cause: the hand-off to the main thread ran the handler on the spot whenever the main thread was outside its loop at that moment.
 	- Fixed: the change is always queued for the main thread.
@@ -18988,7 +19002,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, release workflow only. It runs on a release tag.
 
 - ✅ "Preparing" dialog appears, when viewing trash/delete/move debug dialog.
-	- Opened: 20260924-140642. Closed: 20260924-184032.
+	- Opened: 20260924-140642
+	- Closed: 20260924-184032
 	- Target version: rc.1
 	- Cause: a job's progress window comes up 2 seconds after the job starts, unless the job is paused. The job's own questions pause it, but the test guard asked without doing so.
 	- Fixed: the guard pauses the progress of the job that asked, while it waits for an answer.
@@ -18996,7 +19011,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd2q6 `test-nemo-guard-pause`.
 
 - ✅ A folder's modified date in the list stays old after a file is moved into it.
-	- Opened: 20260924-083500. Closed: 20260924-093600.
+	- Opened: 20260924-083500
+	- Closed: 20260924-093600
 	- Target version: rc.1
 	- Reproduced: in list view, dragging a file onto a folder row and moving it. The row's item count goes up, but its date doesn't change, even after the folder is opened in place.
 	- Cause: a file added to a folder, taken out or moved in only refreshed the folder's item count. Nothing watching the folder's parent reports its new date.
@@ -19005,7 +19021,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd248 `test-nemo-folder-mtime`.
 
 - ✅ After every file in a folder was removed by another program, icon view's status bar still counted 4 items.
-	- Opened: 20260923. Closed: 20260923-161106.
+	- Opened: 20260923-152316
+	- Closed: 20260923-161106
 	- Target version: rc.1
 	- Seen once, with 60 files removed one at a time. The view itself was empty. A delete from inside the app, in list view, counted 0 as it should.
 	- Note: seen on Linux.
@@ -19017,7 +19034,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 - ✅ After deleting all the contents of a view, the horizontal scrollbar appears.
 	- And it still appears seemingly randomly (when not looking), even though the view has plenty of room in the rules for shrinking content.
-	- Opened: 20260923-144941. Closed: 20260923.
+	- Opened: 20260923-144941
+	- Closed: 20260923-152233
 	- Target version: rc.1
 	- Cause: column widths only ever grew while a folder was open. A file that left took its name with it and nothing else, so a wide size or type from a file already gone still kept its column wide. Enough of that and the least the columns could take was more than the view, so it scrolled with nothing on screen needing it. Emptying a folder is the plain case, and files coming and going in the background is the random one.
 	- Fixed: once files have left, a layout that would scroll measures the folder again from what is there. It only walks the folder in that case, so a big folder pays nothing while it fits.
@@ -19025,7 +19043,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd13y `fCheckStaleSamples` in the C lint.
 
 - ✅ With the tab bar set to show for a single tab, closing a tab down to one hid it anyway.
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-140058
+	- Closed: 20260922-140058
 	- Target version: rc.1
 	- Found while adding the Preferences checkbox. Closing a tab reset the tab bar from the tab count alone and skipped the setting.
 	- Test case: dd5dk `test-nemo-notebook` (`test_visibility`).
@@ -19040,17 +19059,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dczgz `fCheckToolbarStack` in the C lint.
 
 - ✅ Thumbnails "jump" up, then back down (and also in width), when entering an image folder.
-	- Opened: 20260922
+	- Opened: 20260922-090733
 	- Target version: rc.1
-	- Closed: 20260922.
+	- Closed: 20260922-090733
 	- A picture that came back shorter or wider than the type icon before it kept the old spot until the next full layout. Its name moved up under it, then dropped back down.
 	- An icon whose picture changes size is now laid out again before the next frame is drawn.
 	- Test case: dczb7 `fCheckIconRelayout` in the C lint.
 
 - ✅ Scrolling down can still cause the last already cached thumbnails to render (e.g. if you scroll to the bottom soon after entering the folder), while none of the ones above (as judged by scrolling up) aren't yet rendered in the file view.
-	- Opened: 20260922
+	- Opened: 20260922-074237
 	- Target version: rc.1
-	- Closed: 20260922.
+	- Closed: 20260922-074237
 	- ✅ Expected behavior: Render all thumbnails to the view in approximate order of the current sort order. (Only varying by threads that return earlier.)
 	- The pictures were made in order, but one never on screen was only kept in the store and read back once it scrolled in. So scrolling back up showed type icons for a moment.
 	- Each picture is now kept in memory as it's made or found, up to a new "Keep in memory" setting on the Preview page, 1 GiB by default. Past it, the pictures within 2 screens of the view are read back ahead, and the one drawn longest ago makes room.
@@ -19060,7 +19079,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ Thumbnail rendering is still trying to follow the thumbnails in the view.
 	- Opened: 20260921
 	- Target version: rc.1
-	- Closed: 20260922.
+	- Closed: 20260922-064811
 	- Observed incorrect behavior:
 		- If you immediately scroll to the bottom of a long list of thumbnails, it starts rendering those, long before the "top-down" would get there.
 		- If you scroll up (to previously unrendered thumbnails), even before the bottom ones finish rendering, it will begin rendering those ones new to "in-view", immediately.
@@ -19084,7 +19103,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ Startup logs a dozen pairs of "invalid (NULL) pointer instance" / `g_signal_connect_data` criticals on this host. Harmless so far - the window comes up fine - and not tied to the release build; the day-to-day container build does the same thing here.
 	- Opened: 20260804-133646
 	- Target version: rc.1
-	- Closed: 20260921. No longer reproduces.
+	- Closed: 20260921-175912
+	- It no longer reproduces.
 	- Note: the Windows half, and a second warning logged once per file, are fixed and filed under Done. Whether the Linux host case has the same cause as the Windows one is untested.
 	- Found: what produces that exact pair is a signal connected to a settings group that isn't open yet. The group handles are NULL until the settings are read, and about 70 places connect to one. It was reproduced on demand by starting with no session bus, which is what leaves the store unopened.
 	- It wasn't reproduced in the build container, which already has the full cinnamon schema set. None of these produced a single critical: with and without a session bus, with and without the desktop's own settings present, with a home full of bookmarks including missing and remote ones, bare launch and with a location, and with and without the desktop flag.
@@ -19104,18 +19124,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcyf0 `fCheckNoSessionRegister` in the C lint.
 
 - ✅ Bug: When changing to list view after being in an image folder, the zoom level still doesn't reliably change back to defined.
+	- Opened: 20260921-170804
+	- Opened by: JC
 	- Target version: rc.1
-	- Created 20260921-170804 by JC. Closed: 20260921.
+	- Closed: 20260921-173702
 	- With per-folder settings off, list view and icon view shared one stored size on the window, even though their sizes and defaults differ. Whichever view wrote it first decided what the other one opened at. List view has its own size now.
 	- Test case: dcyap `fCheckHeldIconSize` in the C lint.
 
 - ✅ The Windows test box built with link-time optimization one job at a time, because its MSYS2 had no `make`. `make` is installed there now, and the Windows pipeline stops with the fix named if it is missing.
-	- Opened: 20260921. Closed: 20260921.
+	- Opened: 20260921-173702
+	- Closed: 20260921-173702
 	- Target version: rc.1
 	- Test case: `cicd/cicd-win.ps1` stops when MSYS2 has no `make`. It's a pipeline check, which has no test ID.
 
 - ✅ The Windows dogfood build was 18 days old. Only a run of the Windows pipeline by hand ever updated it.
-	- Opened: 20260921. Closed: 20260921.
+	- Opened: 20260921-164726
+	- Closed: 20260921-164726
 	- Target version: rc.1
 	- A full pipeline run now also builds, tests, and packs on whichever Windows test box is up, and drops the exe into the synced app folder. It takes the shared lock on the box first. A quick run skips it.
 	- The first run found 2 more bugs, which were fixed with it. A Windows build dir couldn't update a library that had lost a source file. And a folder of pictures was never seen as one on Windows, since the type check there never matched an image.
@@ -19132,7 +19156,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Is this just an inherent limitation of dynamic file listing? If so:
 			- Maybe folders one level down can be pre-scanned in a background thread, to know in advance if they are image-heavy.
 			- Keep a list in memory of last N folders that are known to contain images, to avoid having to re-scan.
-	- Closed: 20260921.
+	- Closed: 20260921-154608
 	- With per-folder settings off, the window kept one icon size that list view shared. A list folder left its own size there, which the picture folder read as a zoom and so skipped the % setting. Changing the % in a picture folder then wrote the picture size back into it, and the next list folder picked that up. The window now stores a picture size apart from the plain one, the same pair a folder keeps when per-folder settings are on.
 	- The picture default is 250% now.
 	- The flash is gone for any folder seen lately, and for the folders one level down from the one in front. The result is kept in memory for the last 512 folders. When a folder finishes loading, its sub-folders are counted in the background, so opening one of them picks icon view first time. Shares, links, and non-local folders aren't counted ahead, and a big folder is judged on its first 1000 entries. The real count after loading still has the last word.
@@ -19140,7 +19164,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcx3q `test-nemo-image-folder`, dcyap `fCheckHeldIconSize` and dcx3r `fCheckImageDefault` in the C lint.
 
 - ✅ The About box license text says "or (at your option) any later version", but the project is GPL-2.0-only.
-	- Opened: 20260921. Closed: 20260921.
+	- Opened: 20260921-141308
+	- Closed: 20260921-144529
 	- Target version: rc.1
 	- Upstream Nemo is or-later, which can be narrowed to version 2 only. A few files written for the fork are version 2 only, so the whole program has to be. The text now says version 2 only.
 	- The file headers inherited from upstream still say or-later. That's right for those files, so they were left alone.
@@ -19149,7 +19174,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: `cicd/utility/lint-identity.bash`. It's a lint check, which has no test ID.
 
 - ✅ The "expand" Chevron next to folders should more reliably appear when a formerly empty folder gains content, especially after user-initiated actions (like drag and drop contents into a previously empty folder).
-	- Opened: 20260919-125440. Closed: 20260920.
+	- Opened: 20260919-125440
+	- Closed: 20260920-163952
 	- Target version: rc.1
 	- Both views only ever took the expander away. The list view dropped the placeholder row once a folder's item count came back as zero and had no branch for the count going the other way. The tree pane's look-ahead could mark a folder as having no sub-folders but never unmark one, and nothing sent it back to look.
 	- It's fixed in both views. The list view puts the placeholder back when the count rises off zero, and the tree pane looks again whenever a folder it had written off reports a change.
@@ -19160,7 +19186,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwzb `test-nemo-list-expander`, dcr4f `test-nemo-tree-folders`.
 
 - ✅ A theme change doesn't send the list back to measure its columns.
-	- Opened: 20260920-234500. Closed: 20260920.
+	- Opened: 20260920-154931
+	- Closed: 20260920-161609
 	- Target version: rc.1
 	- The handler for it only dropped the cached separator and indent sizes. Every width worked out before the change stayed, so a theme with a wider font left values cut off until a zoom or a folder change forced a remeasure.
 	- Fixed: the handler keeps the font and the 2 theme sizes as one string and compares it. Where it moved, every row is measured again. Where it didn't, nothing happens.
@@ -19170,7 +19197,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwym `fCheckStyleRemeasure` in the C lint.
 
 - ✅ Half of what's left of a big folder load is measuring text for the column widths.
-	- Opened: 20260920-233000. Closed: 20260920.
+	- Opened: 20260920-151424
+	- Closed: 20260920-154931
 	- Target version: rc.1
 	- Cause: every row asked every column for a full text layout, and most of those layouts were of text the column had already seen. A type, an owner, a group, or a set of permissions is the same string down the whole folder.
 	- Fixed: each column remembers the width it worked out for a piece of text and hands it back rather than laying it out again. Name is left out, since no two files in a folder share a name, and a column stops remembering past a couple of thousand distinct values, which is where a date would otherwise keep one entry per row.
@@ -19182,7 +19210,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwxs `fCheckMeasureCache` in the C lint.
 
 - ✅ Listing a large folder costs about 0.4 ms a file, and nothing in the list view accounts for it.
-	- Opened: 20260920-160000. Closed: 20260920.
+	- Opened: 20260920-085331
+	- Closed: 20260920-151424
 	- Target version: rc.1
 	- The earlier reading was wrong. The cost is in the list view after all. The pass that cut per-row drawing work missed it because the cost is in measuring rather than drawing.
 	- Cause: the tree view was measuring every row to find out how tall it is. It only has to do that when a column is left to size itself, and none of ours are, since the widths are worked out for the whole row and handed over. So it was redundant work the whole time.
@@ -19193,7 +19222,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwwp `fCheckFixedHeight` in the C lint.
 
 - ✅ Re-vendoring the themes would drop 53 icons.
-	- Opened: 20260920-230000. Closed: 20260920.
+	- Opened: 20260920-140308
+	- Closed: 20260920-145640
 	- Target version: rc.1
 	- It wasn't upstream drift, which is what it was filed as. Of the 4 themes, 2 are still at the exact commit they were taken from, so nothing upstream could have moved. The vendoring script had stopped finding the aliases.
 	- Cause: every one of Qogir's 17,202 aliases under `links/` points at a sibling name that only exists under `src/`, so each one dangles where it sits. `-type f` skipped them for being symlinks and `-xtype f` skipped them for dangling. Neither is a reason to drop one. The resolver wants the name an alias points at, and `readlink` gives that whether or not anything is there.
@@ -19203,7 +19233,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwhs `cicd/utility/vendor-themes.bash --self-test`.
 
 - ✅ Horizontal scrollbar frequently shows up when not needed.
-	- Opened: n/a. Closed: 20260920.
+	- Opened: n/a
+	- Closed: 20260920-144140
 	- Target version: rc.1
 	- Settled first: the scrollbar mustn't appear while anything is left to shrink, so this was a fault rather than the rule being right.
 	- Cause: Name was the tree view's expanding column. The layout hands out widths that come to exactly the row, so there was nothing for GTK to expand into. But GTK kept the share it had worked out while the view was wider, and it hands that back only when some width changes. Name sat 346px over the width it had been given, which is what the scrollbar was for.
@@ -19215,7 +19246,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwvn `fCheckColumnExpand` in the C lint.
 
 - ✅ A theme icon that exists only as a symlink is never found.
-	- Opened: 20260920-170000. Closed: 20260920.
+	- Opened: 20260920-092541
+	- Closed: 20260920-140308
 	- Target version: rc.1
 	- `vendor-themes.bash` indexed with `find -type f`, which skips symlinks, so nothing under a theme's `links/` directory was ever a candidate on Linux. The resolver has code to follow an alias and the scorer has code to rank one, but neither could run.
 	- Fixed: the index is built with `-xtype f`, which takes a link pointing at a regular file and leaves a dangling one out. The self-test's pinned case is turned around and a dangling-link case is new.
@@ -19226,7 +19258,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcwhs `cicd/utility/vendor-themes.bash --self-test`.
 
 - ✅ The PowerShell scripts have 14 `catch { }` blocks that swallow whatever went wrong.
-	- Opened: 20260920-190000. Closed: 20260920.
+	- Opened: 20260920-121740
+	- Closed: 20260920-135750
 	- Target version: rc.1
 	- They're in `cicd-win.ps1`, `install.ps1`, `n8runfm.ps1`, and `pack-portable.ps1`. All are best-effort cleanup, and several read better as `-ErrorAction SilentlyContinue` on the one call inside.
 	- Fixed: 13 are gone. Of those, 6 became an `-ErrorAction` or a plain guard on the call that could fail. Another 5 now say what went wrong, which is the part that was missing. They report no transcript for the run, a PATH change that running programs won't see, a packer that had already exited, a message box that couldn't come up, and a log that couldn't be trimmed.
@@ -19237,7 +19270,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddkm6 `cicd/utility/lint-powershell.bash`, skips without pwsh.
 
 - ✅ Code review 20260919.
-	- Opened: 20260919-175254. Closed: 20260920.
+	- Opened: 20260919-175254
+	- Closed: 20260920-135209
 	- Target version: rc.1
 	- It was a style, performance, and prose pass over the whole tree, first-party and inherited, aimed at areas the 2 earlier rounds didn't cover. Items are listed worst first. Technical detail is kept out of this file.
 	- Test case: none, since it's a review. Each item under it names its own.
@@ -19583,7 +19617,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcr4f `test-nemo-tree-folders`.
 
 - ✅ The tree pane keeps its width when the window is resized, instead of sharing the change in proportion.
-	- Opened: 20260916-210500
+	- Opened: 20260916-140856
 	- Target version: rc.1
 	- Closed: 20260916-193258
 	- Places is right, since it keeps the width it was given. The content pane then takes the whole change on its own, so at 800px wide it's a 60px sliver beside a 500px tree.
@@ -20819,6 +20853,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 #### Done - Features and enhancements
 
+- ✅ Make regular delete/recycle/overwrite confirmation dialogs default to OK.
+	- Opened: 20260917-125804
+	- Target version: rc.1
+	- Design: [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md).
+	- This reverses the earlier design intended to guard against an apparent spontaneous deletion bug.
+	- Don't alter the code that optionally provides ultra-protection by showing what will be deleted, how it was invoked, what files, etc.
+	- Only do this once nemo-anywhere has been in reliable use for many days or weeks, including archiving.
+	- Note: done under 2026101816495207, which is newer and makes OK the default in every dialog, delete and replace included. Only the test guard's dialog still starts on Cancel.
+	- Closed: 20261107-104006
+	- Test case: df05h, as in 2026101816495207.
+
 - ✅ A fractional display scale is only applied to text, so widgets, icons, and spacing stay at the whole step below it.
 	- Opened: 20260821-150232
 	- Target version: rc.1
@@ -20897,6 +20942,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Done 20260925: `install.bash` checks it can write where a user install goes before asking, and a failed download says so in a sentence.
 	- Verified: both installers install, reinstall, and uninstall the Linux tarball into a scratch home, in the pipeline's new installer check.
 	- Verified 20261005: install.ps1 runs on Windows in both PowerShell 5.1 and 7, as a user without admin rights. Version, help, install, reinstall, and uninstall all exit 0, and the folder, the PATH entry, and the Start menu entry come and go as they should.
+	- Closed: 20261005-075307
 	- Test case: dd3s7 `cicd/linux/test-installers.bash`, dd5fv `cicd/linux/test-install-download.bash`, dd5fw `cicd/utility/test-install-path.ps1`, dd5hz `cicd/win/test-install-holders.ps1`. PowerShell 5.1 isn't covered.
 
 - ✅ "Make link" dialog:
@@ -20993,7 +21039,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dav3s `test-nemo-config` (`test_backslash_paths_round_trip`, `test_many_reloads`, `test_oversized_file_refused`), dc8tz `test-nemo-config-catalog` (`test_older_banner_replaced`, `test_line_after_banner`).
 
 - ✅ Mouse cursor color change over the row underneath the cursor, needs to be a different color than "different shade of gray". Ideally something theme-based (per-OS), but adjusted to be more subtle if it's not. And not conflicting or confusable with actual current selected row color. And not confusable with alternating row colors. Whether using light or dark mode. And the most subtle-but-visible color difference of all the current row color differences. Possibly even a subtle text-only effect similar to SilkTerm's "scrim"?
-	- Opened: 20260919-125440. Closed: 20260924-195639.
+	- Opened: 20260919-125440
+	- Closed: 20260924-195639
 	- Target version: rc.1
 	- Done: hover takes the theme's selection hue rather than gray, in the list and both sidebars. It's fainter than a shaded row and well short of a selected one, on light and dark themes alike. A theme that selects in gray gets a soft blue.
 	- Near white there is little room for color, so on a white row the tint is also a little darker. It still reads as pale blue.
@@ -21002,7 +21049,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd2sk `test-nemo-row-hover` (`test_bundled_themes`, `test_gray_selection`, `test_tree_view`).
 
 - ✅ Dialogs shouldn't have titles in the dialogs themselves. The titles belong on the window decoration.
-	- Opened: 20260924-184213. Closed: 20260924-193625.
+	- Opened: 20260924-184213
+	- Closed: 20260924-193625
 	- Target version: rc.1
 	- Note: every dialog with a heading of its own now has its title in the title bar. What's left are alerts, which by long habit have an empty title bar and a bold first line, usually a question such as "Replace file?". Those stay as they are, and only title-style headings move.
 	- Test case: none, a layout convention with no code change of its own to pin.
@@ -21011,14 +21059,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Use the updated URL at the end.
 	- The icons in icon view are WAY too big for the view. Use smaller thumbnails.
 	- Use real images in the image view. Modern fighter jets, puppies, beautiful green nature at hazy golden hour.
-	- Opened: 20260924-184213. Closed: 20260924-191200.
+	- Opened: 20260924-184213
+	- Closed: 20260924-191200
 	- Target version: rc.1
 	- Done: the ending shows github.com/yottacore/nemo-anywhere. A folder that's mostly pictures opens at 1.5 times instead of 5, so all 9 photos fit. The photos are public domain or CC0, from Wikimedia Commons.
 	- Note: the product default for such folders is still 5 times. That may need its own look.
 	- Test case: none, demo asset. `cicd/utility/lint-demo-script.py` checks its settings.
 
 - ✅ Valid shortcuts to folders sort with folders.
-	- Opened: 20260924-184213. Closed: 20260924-185919.
+	- Opened: 20260924-184213
+	- Closed: 20260924-185919
 	- Target version: rc.1
 	- Done: a shortcut sorts with the folders when it records a folder as its target, which is also what gives it the folder icon. That's on every platform.
 	- Note: "valid" is taken as a shortcut that reads and says folder. The target itself isn't checked, since that can stall on a share that isn't responding, so a shortcut whose folder is gone still sorts as a folder until opened.
@@ -21026,7 +21076,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd2qs `test-nemo-lnk-sort`, POSIX only.
 
 - ✅ New tab: CTRL+Shift+T should work too.
-	- Opened: 20260924-184213. Closed: 20260924-185428.
+	- Opened: 20260924-184213
+	- Closed: 20260924-185428
 	- Target version: rc.1
 	- Done: with no folder selected it opens a new tab. With folders selected it opens them in new tabs, as it did before. A selected file used to open in its program. Now it gets a new tab.
 	- Test case: `cicd/utility/lint-accels.py` (one action per key, NewTabAccel owns Ctrl+Shift+T). It's a lint check, which has no test ID.
@@ -21037,7 +21088,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Don't show "Symlink path:" row when it's not applicable. (But reserve the vertical space for it.)
 	- Remove "Shortcut paths" options. That wasn't a good idea. Always create all three.
 	- Symlink path: "Absolute" comes before "Relative".
-	- Opened: 20260924-184213. Closed: 20260924-185000.
+	- Opened: 20260924-184213
+	- Closed: 20260924-185000
 	- Target version: rc.1
 	- Done: the first 4 in the linkdlg chunk, and Absolute now comes before Relative.
 	- Note: the "goes in" line comes back for a drop, which can be onto another folder.
@@ -21048,7 +21100,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Symlink: "<original name> - symlink[ 2 etc]"
 		- Hardlink: "<original name> - hardlink[ 2 etc]"
 		- Shortcut: "<original name> - shortcut[ 2 etc]"
-	- Opened: 20260924-184213. Closed: 20260924-185000.
+	- Opened: 20260924-184213
+	- Closed: 20260924-185000
 	- Target version: rc.1
 	- Done: the kind goes before the extension, "photo - symlink.jpg", so the link still opens as its type. A shortcut follows Explorer, "photo.jpg - shortcut.lnk". A junction is "folder - junction".
 	- Done: a link made in another folder keeps the original's name, with " 2" and on for a clash. It used to be "Link to ...".
@@ -21056,7 +21109,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd29z, dd2a0, dd2a1, dd2ds, dd2gv, dd2qg, dec73, dd42t, dd8e1 and dd2a2 `test-nemo-make-link-job` (`check_names`, `check_every`).
 
 - ✅ Dragging one or more files and dropping with "Alt" held, and user selects "Make link" - should open the new links dialog, rather than "Cancel/OK".
-	- Opened: 20260924-184213. Closed: 20260924-185000.
+	- Opened: 20260924-184213
+	- Closed: 20260924-185000
 	- Target version: rc.1
 	- Done: every link drop opens the Make link dialog, from the Alt menu ("Link here...") or with the link keys held, in any view or sidebar. The drop question leaves links out, since the dialog asks.
 	- Verified: both kinds of drop open the dialog, and the link is made in the drop folder.
@@ -21135,7 +21189,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd29h `test-nemo-lnk` (parse, resolve, `test_follow`, `test_write`, `test_portable`, `test_icon`), dd29z, dd2a0, dd2a1, dd2ds, dd2gv, dd2qg, dec73, dd42t, dd8e1 and dd2a2 `test-nemo-make-link-job`, dd3y3 `test-nemo-link-edit`, dc3p6 `test-nemo-link-copy`.
 
 - ✅ Allow moving tabs to other nemo-anywhere windows.
-	- Opened: 20260922. Closed: 20260924-095019.
+	- Opened: 20260922-140058
+	- Closed: 20260924-095019
 	- Target version: rc.1
 	- Each window is its own process by default, and GTK can only move a tab within one process. A move between windows has to be handed over as the tab's location instead.
 	- Done: a tab's right-click menu has "Move tab to", which lists every other window by its title, and a new window. A tab dragged off its tab bar and dropped on another window goes to that window. Dropped anywhere else, it gets a new window, as before.
@@ -21146,7 +21201,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd26k `test-nemo-tab-move`, dd26j `test-nemo-window-at-point`, dc7gq `test-nemo-new-process`, dcrx7 `fCheckBusMethods` in the C lint.
 
 - ✅ Copying a tiny file makes a CoW clone of it, where a plain copy would do better.
-	- Opened: 20260923-114627. Closed: 20260924-100500.
+	- Opened: 20260923-114627
+	- Closed: 20260924-100500
 	- Target version: rc.1
 	- A copy tries a clone first at any size, then a plain copy. A clone of a tiny file can cost more than it saves.
 	- Pick a size below which a copy skips the clone. See [20260930-145641_moving_and_copying.md](design_docs/20260930-145641_moving_and_copying.md#clone-copies).
@@ -21157,7 +21213,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd24j `test-nemo-small-copy` (`check_not_cloned`, `check_modes_and_links`).
 
 - ✅ Put the drag-move scene back in the demo once the delete test guard's compile-time arm is at 0.
-	- Opened: 20260919-161500. Closed: 20260924-083500.
+	- Opened: 20260919-161500
+	- Closed: 20260924-083500
 	- Target version: rc.1
 	- The drag question is one of the better features to show, but while the guard is armed a move on camera brings up its dialog and call stack instead.
 	- The demo lint fails if a drag goes back in while the guard is still at 1, so this can't be forgotten.
@@ -21166,7 +21223,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, demo content. `cicd/utility/lint-demo-script.py` fails if a drag goes back in while the guard would arm.
 
 - ✅ RE Delete/move test guard:
+	- Opened: 20260917-125536
 	- Target version: rc.1
+	- Closed: 20260923-162417
 	- ✅ Originally opened 20260917-125536:
 		- `NEMO_TESTGUARD_ALL_DELETES` in `nemo-delete-testguard.h` is 1 while the removal that took home on b23 is still unexplained, so every build asks about every delete and the normal confirmations stay out of the way.
 		- The define only ever arms. At 1 nothing turns it off. At 0 the `NEMO_TESTGUARD_ALL_DELETES` environment variable and the `debug.testguard-all-deletes` setting arm it instead, so a release build can still be armed when needed.
@@ -21196,7 +21255,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcrhe `test-nemo-delete-testguard` (default, variable and setting, `check_caps`), dc54g `test-nemo-drag-confirm` (`check_armed`).
 
 - ✅ For macOS, many actions that require CTRL+[something] in Linux or Windows, would more naturally be Command+[something] in macOS. (E.g. keyboard mod behavior in Finder.) Account for these combo key differences. But don't go overboard, e.g. don't require "Cmd+down arrow" to enter a folder. Keep the current keyboard behavior, just remap the sensible things from Ctrl to Cmd on macOS where it makes sense.
-	- Opened: 20260919-125440. Closed: 20260922.
+	- Opened: 20260919-125440
+	- Closed: 20260922-164745
 	- Target version: rc.1
 	- Settled 20260920: write it now rather than wait for a macOS target. There's no way to run it here, so it goes in behind a platform check and stays unverified until there is a machine to try it on.
 	- Menu shortcuts use GTK's "Primary" key, which is Cmd on macOS and Control everywhere else. The same key now adds to a selection by click, opens a new tab or window by click, zooms by scroll, and does cut, copy, paste, and select all while renaming.
@@ -21210,7 +21270,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Raw files including .dng
 	- jp2 (JPEG 2000 in general)
-	- Closed: 20260922.
+	- Closed: 20260922-160620
 	- Raw files: a small reader of our own draws the JPEG preview each camera stores in the file, so nothing new is linked. It covers DNG, CR2, CR3, NEF, ARW, RAF, RW2, ORF, PEF, SRW, and most other TIFF based raws.
 	- jp2 and more: these go to ImageMagick when it's installed, one file per run in the background. That also covers HEIC, AVIF, EXR, DDS, TGA, FITS, and the older raw containers, and any format on the list that a later ImageMagick learns. Nothing new is linked.
 	- Test case: dczqq and dddq7 `test-nemo-raw`, dczra `test-nemo-magick`, and the raw fuzz target in `cicd/linux/fuzz.bash`.
@@ -21225,7 +21285,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 				- Which will require gathering the list first, which is fine.
 					- That will at least allow "File count" to populate early.
 	- Remove "Help" button
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-090733
+	- Closed: 20260922-152416
 	- Target version: rc.1
 	- "Contents" is now 2 lines, Folders and Files, each with its hidden count beside it, as in "12 (and 3 hidden)". Both count up live while the folder is walked, and so does Size.
 	- Largest first was left out. The size of each file comes with the listing, so the total is final the moment the listing is, and a second pass in size order would only make it later.
@@ -21235,7 +21296,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 - ✅ Change window title to path (with quotes if it has spaces), then "Nemo Anywhere". Formally:
 	`["][preceeding path/][folder]["] - Nemo Anywhere`
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-151633
+	- Closed: 20260922-151633
 	- Target version: rc.1
 	- The title now reads `Documents - Nemo Anywhere`, or `"My Documents" - Nemo Anywhere` with a space. With the full path shown, it's the whole path in the same place, quoted if any part of it has a space.
 	- This reverses the order settled on 20260917 ("Nemo Anywhere - 'PATH'"). The folder first is the usual order for a window title, and a narrow taskbar button cuts from the end.
@@ -21243,13 +21305,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcrph `test-nemo-window-title`.
 
 - ✅ New option in Preferences: "Always show at least one tab".
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-140058
+	- Closed: 20260922-140058
 	- Target version: rc.1
 	- The setting was already in the settings file. It now has a checkbox under Behavior, "Show the tab bar even with only one tab".
 	- Test case: dbnfq `test-nemo-prefs-widgets` for the checkbox.
 
 - ✅ Anytime a new window is spawned from an existing window (e.g. Ctrl+N or dragging a second tab off the window to open it in a new one), it should be in its own process.
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-140058
+	- Closed: 20260922-140058
 	- Target version: rc.1
 	- It's been the case since 20260905, with "Open each new window as its own process" on under Behavior, which is the default. It was checked again for Ctrl+N and for a tab dragged off the window, and each comes up as a new process.
 	- With the setting off, both stay in the one process, as before.
@@ -21258,7 +21322,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ Thumbnail scan progress bars:
 	- Currently wrong: The "displayed" bar goes to 100% quickly, based on what is currently shown, and changes upon scrolling.
 	- Fix to be correct: The displayed bar should use the total image count as the denominator, and should never be ahead of the "scanning" progress bar.
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-090733
+	- Closed: 20260922-090733
 	- Target version: rc.1
 	- The bottom bar counts every picture in the folder now, on screen or not, and never reads further along than the top one. In list view it follows the top bar.
 	- Test case: dcz99 `test-nemo-thumbnail-jobs` (`test_rendered_never_ahead`).
@@ -21268,14 +21333,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Building  # I.e. reading files and caching them
 		- Rendering # I.e. painting the thumbnails to the view
 	- Placement: Between the "places|treeview|contents" buttons, and the [item count + other info] info in the middle.
-	- Opened: 20260922. Closed: 20260922.
+	- Opened: 20260922-074613
+	- Closed: 20260922-080550
 	- Target version: rc.1
 	- The top bar is how much of the current run of thumbnails is made. The bottom one is how many of the pictures on screen are drawn, in icon view. Hovering over either gives the counts.
 	- They come up only when a run lasts more than a moment, and go away shortly after it ends. The space stays reserved, so the status text doesn't jump sideways.
 	- Test case: dcz99 `test-nemo-thumbnail-jobs` for the counts. When the bars show is look only.
 
 - ✅ Thumbnails:
-	- Opened: 20260921-172249
+	- Opened: 20260921-170804
+	- Opened by: JC
 	- Target version: rc.1
 	- ✅ Feature: Show thumbnails for PSD format if possible. IIRC the layers are TIFF format, but maybe a special reader is needed.
 		- It's a small reader of our own. It reads the flattened copy of the picture a .psd or .psb keeps after its layers, so the layers are never read. It handles grayscale, indexed, RGB, and CMYK, 8 or 16 bit. Lab and 32 bit files still show the type icon.
@@ -21283,18 +21350,20 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- There were 2 causes. While a thumbnail was made the icon switched to a "loading" icon, which most themes don't have, so a stand-in flashed in between. And an edited file dropped its old thumbnail for the type icon until the new one was ready. Now the type icon stays until the picture is there, and an edited file keeps its old picture until then.
 	- ✅ For photo folders, render a whole folder from top-down (in order listed in the view), rather than on-demand.
 		- A folder of pictures on a local disk gets every thumbnail made once it loads, in view order, behind whatever is on screen. Ones not yet shown go into the cache without being kept in memory.
-	- Created 20260921-170804 by JC. Closed: 20260921.
+	- Closed: 20260921-190756
 	- Test case: dcyh0 `test-nemo-psd`, dcyh1 `test-nemo-thumbnail-hold`, dcz6w `test-nemo-thumbnail-order`, dcz8j `test-nemo-thumbnail-memory`.
 
 - ✅ Add a small "Close" button (alt+C) in the right side of an "always visible" bar at the bottom of the Preferences dialog. (Both Enter and Esc activates.) It should be independent of the scrollbar area.
-	- Opened: 20260921-172249
+	- Opened: 20260921-170804
+	- Opened by: JC
 	- Target version: rc.1
-	- Created 20260921-170804 by JC. Closed: 20260921.
+	- Closed: 20260921-175044
 	- A bar under every page has Close, outside the scrolling. Close is the default button, so Enter closes unless the focused control uses the key itself, and Escape closes too. On the Context menus page Alt+C also reaches the Copy box, so there it takes a second press.
 	- Test case: dd5df `test-nemo-prefs-dialog` (Close default, Escape), dbnfq `test-nemo-prefs-widgets`.
 
 - ✅ The Compress dialog is taller than a 540px screen once Options is expanded, and its buttons fall off the bottom.
-	- Opened: 20260919-161500. Closed: 20260921.
+	- Opened: 20260919-161500
+	- Closed: 20260921-175044
 	- Target version: rc.1
 	- It was found while writing the demo, at 960x540. The preferences dialog was checked down to 1024x600 and fits, but this one wasn't.
 	- The options scroll when the screen is too short for them, so the buttons stay on screen. On a taller screen nothing changes.
@@ -21303,7 +21372,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ On Linux, the new nemo-anywhere icon isn't shown for the desktop launcher. And the running program shows a generic "Folder" icon.
 	- Opened: 20260921-165228
 	- Target version: rc.1
-	- Closed: 20260921.
+	- Closed: 20260921-170212
 	- The app icons were still the old folder-and-submarine. The logo changed on 20260919 and the icons cut from it were never redone. They're redone now, the Windows exe icon too, and the lint fails if they drift from the logo again.
 	- Every window used to take the icon of the folder it showed, as upstream did. Windows now all show the program's icon.
 	- The dogfood menu entry picks up the new icon on the next dogfood run.
@@ -21312,7 +21381,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ No step in CICD should consume more than 50% CPU.
 	- Opened: 20260921-165228
 	- Target version: rc.1
-	- Closed: 20260921.
+	- Closed: 20260921-170212
 	- Job counts were already half the cores, but link-time optimization and rar run threads of their own past that. A full run now goes inside a user scope with a CPU quota of half the machine, and the 3 build containers have the same cap.
 	- The Windows pipeline still only caps its job counts.
 	- Test case: none, pipeline setup.
@@ -21320,26 +21389,28 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - ✅ New default "mostly images" icon size: 320.
 	- Opened: 20260921-165228
 	- Target version: rc.1
-	- Closed: 20260921.
+	- Closed: 20260921-170212
 	- That's 500%, which is 320 pixels.
 	- Test case: dav3s, `test_product_defaults` in the config store test. The size math is in dcx2w `test-nemo-icon-size`.
 
 - ✅ Remove Nemo authors from the actual Help|About|License button-expanded text. That text is only for the license title, link, and text.
 	- Opened: 20260921-153217
 	- Target version: rc.1
-	- Closed: 20260921.
+	- Closed: 20260921-154855
 	- The contributors line is gone. The license text opens with the license and its link, and the upstream credit stays on the copyright line.
 	- Test case: none, wording only.
 
 - ✅ Include uptime for the current nemo-anywhere session, in the Help|About dialog.
-	- Opened: n/a. Closed: 20260921.
+	- Opened: 20260921-131506
+	- Closed: 20260921-141308
 	- Target version: rc.1
 	- The About box says "Running for 2 hours, 5 minutes." under the description. Every window is its own process by default, so this is how long that copy has been up.
 	- It shows days, hours, and minutes, with any zero part left out. Under a minute reads "less than a minute".
 	- Test case: dcy7s `test-nemo-uptime`.
 
 - ✅ Put archive extraction menu items nested into a "Extract ..." item.
-	- Opened: n/a. Closed: 20260921.
+	- Opened: 20260921-131506
+	- Closed: 20260921-140637
 	- Target version: rc.1
 	- The 3 extract items are under one Extract submenu, in the right-click menu and the Edit menu. It shows only when every selected item is an archive, and the menu setting that hid the 3 items hides the submenu.
 	- Mount archive stays beside it rather than inside. It browses an archive rather than unpacking one.
@@ -21347,7 +21418,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcy7j `test-nemo-menu-paths`.
 
 - ✅ Create a demo GIF at 50 fps (<60 seconds) and demo video (<3 minutes) at 60 fps. Use creation and script harness from project 'silkterm'.
-	- Opened: 20260804-230307. Closed: 20260919.
+	- Opened: 20260804-230307
+	- Closed: 20260919-165804
 	- Target version: rc.1
 	- The gif is 58 seconds and 1.6 MiB, at the top of the README. The video is the same script at 1080p60 with sound, kept out of the repo.
 	- There are 6 scenes: the window opens with Places alone, then the folder tree opens beside it and closes again; F3 opens a second content pane and closes it; icon view thumbnails; search flat then grouped by folder; and Compress to 7z.
@@ -21362,7 +21434,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20260921-131506
 	- Target version: rc.1
 	- Store the tunables that define "mostly images" in the config file.
-	- Closed: 20260921.
+	- Closed: 20260921-134427
 	- A folder that's mostly images opens in icon view, at the image size, unless it has a view of its own. It's on by default, with a checkbox under Icon view on the Views page.
 	- The 2 limits are in the settings file: at least 2 images, and at least 50% of the files. Sub-folders aren't counted.
 	- Going back to list view by hand in such a folder is saved on it and sticks. With per-folder settings off, the switch lasts for that visit, and the next folder opens in the window's own view.
@@ -21402,7 +21474,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- "Empty cache", erases the entire database.
 	- Use the proper OS-specific cache locations for the database thumbnail cache.
 	- Statically link SQLite3 into all executables. (It will also come in handy for future features.)
-	- Opened: 20260921. Started: 20260921. Closed: 20260921.
+	- Opened: 20260921-083505
+	- Closed: 20260921-114713
 	- Target version: rc.1
 	- Done: the store itself, its tests, the build dependency, drawing from it, pruning, and the settings.
 	- There are 3 tables. A file's contents are one record, the names it is known by are another, and a thumbnail hangs off the contents. So a file that moved keeps its thumbnail, and a file nothing can draw is still a record, which is what a duplicate finder would read.
@@ -21410,10 +21483,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- The checksum is blake3 rather than SHA-256. GChecksum's SHA-256 is plain C at 291 MB/s, and OpenSSL's is fast but adds 4.8 MB to the Windows exe for one call. blake3 is vendored under `vendor/blake3`, runs at 2459 MB/s and builds to 65,716 bytes. It checks out against the numbers blake3 publishes, which matters because a checksum written to a file outlives this program.
 	- The cache location is its own choice rather than the config one. It's local AppData on Windows, so a thumbnail database doesn't sync between machines.
 	- WebP is out, since the Windows sysroot doesn't have a webp pixbuf loader, and gdk-pixbuf only ever writes png, jpeg, tiff, ico, and bmp. Transparency means PNG.
-	- The checksum goes on the file in the 3 attributes asked for, checked from outside the program to confirm the names are `user.blake3.b64u`, `.bytes` and `.mtime`. On Windows they are alternate data streams, and that half passes on an NTFS drive. It passes under wine too, but for the wrong reason. A colon is an ordinary character in a Linux filename, so wine writes a second file beside the first.
+	- The checksum goes on the file in the 3 attributes listed above, checked from outside the program to confirm the names are `user.blake3.b64u`, `.bytes` and `.mtime`. On Windows they are alternate data streams, and that half passes on an NTFS drive. It passes under wine too, but for the wrong reason. A colon is an ordinary character in a Linux filename, so wine writes a second file beside the first.
 	- Thumbnails are read from the store and written to it. The freedesktop cache is still read when the store has nothing, and never written. Each one is kept at the largest size it has been shown at, and made again bigger when a zoom asks for more.
 	- A file that couldn't be drawn is remembered, so it isn't tried again every launch.
-	- The settings are on the Preview page, under Thumbnail cache: the 4 asked for, a line saying how many thumbnails there are and the space they take, and the 2 buttons. Emptying asks first. The pruning schedule stays in the config file.
+	- The settings are on the Preview page, under Thumbnail cache: the 4 listed above, a line saying how many thumbnails there are and the space they take, and the 2 buttons. Emptying asks first. The pruning schedule stays in the config file.
 	- [save checksum] is off by default. Its tooltip says it's fairly cheap, and that the changed ctime can wake a backup tool, though most ignore it (settled 20260921).
 	- With it on, a checksum is written onto a file when its thumbnail is made. Files already in the cache get one the next time they are drawn again.
 	- On Windows, writing a checksum moved the file's modified time, since NTFS counts a write to any stream as a change to the file. That made each checksum stale as soon as it was written. That's fixed.
@@ -21441,7 +21514,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcxzr `test-nemo-cache-db`, dcy2e `test-nemo-cache-prune`, dcy1f `test-nemo-thumbnail-store`, dcy08 `test-nemo-file-xattr` (`check_write_keeps_file_time`), dcy00 `test-nemo-file-digest`.
 
 - ✅ Problem: Currently, thumbnails are made at 256px at the largest, so a big icon size shows one scaled up.
-	- Opened: 20260920-234500. Closed: 20260921.
+	- Opened: 20260920-234500
+	- Closed: 20260921-114713
 	- Target version: rc.1
 	- The file cache solved it. A thumbnail is made at the size it is drawn at, rounded up to a step of 128, up to 640.
 	- `nemo-desktop-thumbnail.c` offers 2 sizes, 128 and 256, which is the older half of what the shared thumbnail spec now names. The spec has gone on to add 512 and 1024.
@@ -21451,7 +21525,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcy1f `test-nemo-thumbnail-store` (`check_size_step`).
 
 - ✅ Icon view:
-	- Opened: 20260919-083140. Closed: 20260920.
+	- Opened: 20260919-083140
+	- Closed: 20260920-200254
 	- Target version: rc.1
 	- ✅ If folder is mostly images, increase default size to [max height or width = DPI-independent 320px].
 		- Expose a separate adjustment for image thumbnail size. default 320px.
@@ -21601,7 +21676,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd5df `test-nemo-prefs-dialog` (size cap and text scale).
 
 - ✅ Make extra sure that deleting symlinks, junctions, and [.desktop, and .lnk] files only delete or trash the links, and NEVER the contents inside (e.g. never the contents inside a Windows junction). A strict "Don't follow" policy, no matter where they are encountered in a tree to be deleted, and not a user setting that can be changed.
-	- Opened: 20260908-021923 by JC.
+	- Opened: 20260908-021923
+	- Opened by: JC
 	- Target version: rc.1
 	- Closed: 20260918-213000
 	- Note: clearing an extract's staging folder on Windows went into a junction and deleted what it pointed at. That's fixed, with a check. The delete job itself hasn't been checked against a junction yet.
@@ -21678,7 +21754,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dbjq9 `test-nemo-column-layout` (`check_fit`, `check_primaries_share_the_surplus`, `check_classes`), dcraj `test-nemo-folder-settings`, dcwvn `fCheckColumnExpand` in the C lint. Which class a column belongs to is still decided in the view.
 
 - ✅ Changes to Preferences|Views:
-	- Opened: 20260916-120139
+	- Opened: 20260916-120249
+	- Opened by: JC
 	- Target version: rc.1
 	- Fine-tuning the requirements:
 		- "Views" section:
@@ -21695,7 +21772,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- If there are no sub-folders, don't show the "expand" chevron.
 				- And don't show (Empty) when an "empty" bottom-leaf node is expanded (which now shouldn't be possible anyway).
 	- Note: design.md's "List view column widths" section depends on "Remember per-folder settings" existing. A hand-resized minor variable-width column is meant to persist per folder only while it's on.
-	- Created: 20260916-120249 by JC.
 	- Closed: 20260917-093148
 	- Note: the tree view part is its own item, under Done.
 	- Decided 20260917:
@@ -21729,7 +21805,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dcr4f `test-nemo-tree-folders`.
 
 - ✅ Places and TreeView can both exist at the same time.
-	- Opened: 20260916-113649
+	- Opened: 20260916-112242
+	- Opened by: JC
 	- Target version: rc.1
 	- Both remember their unique horizontal user sizing.
 	- When the window is resized, "Places" remains fixed size, but the remaining horizontal space is proportionally grown or shrunk among:
@@ -21741,7 +21818,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Bring back the buttons for both views on the bottom-left.
 		- Also the "Hide/show the sidebar" button, but rename it "Show contents only"/"Full view".
 		- The "Tree view" and "Places" buttons should no longer act as mutually-exclusive radio buttons, but as individual on/off toggles.
-	- Created: 20260916-112242 by JC.
 	- Closed: 20260916-193258
 	- Done: both panes show at once, each with its own remembered width. Places keeps its width when the window is resized. The tree opens at twice the places width. The 2 buttons are back on the bottom-left as independent on/off toggles, with "Show contents only"/"Full view" beside them, and the View menu entries are toggles now rather than a radio pair.
 	- Left: the tree doesn't share a resize in proportion with the content panes. It was filed as a bug under Bugs, and has been fixed since.
@@ -22662,7 +22738,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: This contradicts the latest canonical column-sizing definition in 'design.md' under the section "List view column widths", as of 20260916-113519.
 	- Test case: dbjq9 `test-nemo-column-layout`.
 
-- ✅ The picker gets 12 more icon sets, all of them asked for by name: BeautyLine, the 6 Simply Circles colors, Lime Numix 2021, MB Lime Suru GLOW, Material Black Pistachio Suru, Avidity Dusk Mixed Suru, FF-BlackGreen, and FF-Flamengo-RJ-BR. That's 23 sets in the picker now.
+- ✅ The picker gets 12 more icon sets, each one picked by name: BeautyLine, the 6 Simply Circles colors, Lime Numix 2021, MB Lime Suru GLOW, Material Black Pistachio Suru, Avidity Dusk Mixed Suru, FF-BlackGreen, and FF-Flamengo-RJ-BR. That's 23 sets in the picker now.
 	- Opened: 20260819-124028
 	- Target version: rc.1
 	- Closed: 20260819-160351
@@ -23265,14 +23341,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Deferred: Need to decide whether this is "convention" or a "bug".
 	- Test case: none, all 3 items are deferred.
 
-- ✋ Make regular delete/recycle/overwrite confirmation dialogs default to OK.
-	- Opened: 20260917-125804
-	- Design: [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md).
-	- This reverses the earlier design intended to guard against an apparent spontaneous deletion bug.
-	- Don't alter the code that optionally provides ultra-protection by showing what will be deleted, how it was invoked, what files, etc.
-	- Only do this once nemo-anywhere has been in reliable use for many days or weeks, including archiving.
-	- Test case: none, deferred.
-
 ### Canceled
 
 - 🚫 Menu: "Snapshot ..."
@@ -23307,7 +23375,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- If anything fails:
 			- Try to delete the wip folder.
 			- Warn the user that the operation failed and was backed out, but the original files are safe.
-	- Opened: 20260924 by JC.
+	- Opened: 20260924-184213
+	- Opened by: JC
 	- Closed: 20260925-062731
 	- Canceled: 20260925-062731. For these inherent problems we don't want to be unfairly blamed for:
 		- The first option, CoW clone, can already be accomplished just by copy-and-paste on a supported filesystem.
@@ -23317,7 +23386,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, canceled.
 
 - 🚫 In list view, a folder of pictures shows a horizontal scrollbar even when every column fits. A folder of text files the same size doesn't.
-	- Opened: 20260921. Closed: 20260921.
+	- Opened: 20260921-134427
+	- Closed: 20260921-140118
 	- Why canceled: it isn't a bug. The columns didn't fit. The pictures were 327 bytes against 4 KiB, and "327 bytes" is wider than "4.0 KiB". "Image" is wider than "Text", and the names were a character longer.
 	- Every name in that folder is the same width, so Name doesn't have anything it can cut short. With every column at its least, the row ran about 24px past the view. design.md says to scroll then.
 	- Text files of 327 bytes with shorter names fit, and showed no scrollbar.
