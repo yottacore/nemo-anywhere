@@ -10352,7 +10352,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261028, the native lint on b29w at 2964120b, with defmw and dehzr left out of the list for 2026102822580271 and 2026102823073182: every test script ran under MSYS2 and the step passed, with no trap refusing or leaving a folder. defnq passed.
 	- Swept: every `rm -r` in tracked bash scripts. The rest are on the list in defnq, for the next 2 children.
 	- Closed: 20261028-231647
-	- 20261028: the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
+	- Note: 20261028, the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
 
 - CICD reset: CICD process gaps.
 	- ID: 2026102416300008
@@ -10384,7 +10384,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1028a
 	- Test case: dehzp `cicd/win/test-msys2-pins.bash` and dehzr `lint-report.py --self-test`, both in the lint stage.
 	- Verified: dehzp and dehzr pass, and each fails with the change it checks taken out. `lint-report.py --check` over the logs here lists 29 lines from the newest run that no older one has.
-	- Closed: 20261028
+	- Closed: 20261028-115710
 	- Verified: 20261028, release-win.yml run 40737555415 on round1028a at 313352b1 passed both MSYS2 steps, the build, the pack, and the upload.
 
 - Temp files: the run folder in `cicd.bash`.
@@ -10411,7 +10411,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- `<temp>` is `HOST_TEMP`, then `TMPDIR`, then `/tmp`, resolved once.
 	- Test case: dee6e (run folder, signals, `--keep-temp`, stale sweep, the guard's refusals), and de54r checks that no run leaves its folder and the plan names it.
 	- Verified: 20261025, dee6e, de54r, ddmmw, and dddq3 pass. `--backlog-run-quick` passes with format, lint, and tests, and leaves nothing in `<temp>/nemo-anywhere/`.
-	- Closed: 20261025
+	- Closed: 20261025-200506
 	- Verified: 20261025, full run `cicd/cicd.bash --backlog-run-full --no-sanitize --no-bsd` at a61c4f91 passed all 10 steps; the sanitizer suite passed in the run before it at the same code. It left nothing of its own in the temp folder. de54r passed under MSYS2 on vm925w after b652a8e0.
 
 - Static analyzers: fix or suppress the findings in inherited upstream code.
@@ -10574,11 +10574,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261018: detail to be written later.
 		- 20261021: Dolphin 25.04, details view with expandable folders: plain paste always goes into the viewed folder, whatever is selected or expanded. Its right-click "Paste" on a folder goes into that folder, with no key. macOS 15 Finder, list view: the same, plain paste always into the viewed folder, for every selection and expand state. Finder has no paste-into-folder at all.
 		- 20261021: written up as 3 target models in the design doc, which the selection doc was renamed to and merged into.
-	- Test case: none yet. One per case in the design doc's table, per model, once built.
-	- Notes:
+	- Test case: none here, since it's a design task. One per case in the design doc's table, per model, goes on the items that build them.
+	- Note:
 		- Inherent contradictions:
 			- If a first level folder is randomly selected, it would be surprising if pasted contents went into that folder.
 			- If a folder is selected within an expanded tree (or one or more files in that folder), it makes sense for pasted content to go in that selected folder (or the parent folder if files are selected).
+	- Closed: 20261023-180156
 
 - The separate highlight and selection is causing too many problems. Need to rethink how to multi-select with keyboard without the "selection", or do without it.
 	- ID: 2026101816495208
@@ -10598,8 +10599,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- The order: Nemo Anywhere v1 carved out first (2026102016594100), then Nemo Classic (2026102016594200), then the Nemo Anywhere model with the affirmative switch off (2026102019174440), then the switch and the places it plugs into, with nothing behind them (2026102019174477).
 		- The affirmative checkmarks themselves aren't built for now (2026102019174514).
-	- Test case: none yet.
+	- Test case: none here, since its prereq items name their own.
 	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md). It covers the checkmark model, its terms, and the 3 other models behind the setting.
+	- Closed: 20261023-180156
 
 - On Windows, every bundle has only the app's own exe, so no form of the app starts a program from inside its bundle.
 	- ID: 2026100917220603
@@ -10675,13 +10677,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: settings
 	- Commit: 07b76a2
 	- Test case: dd5dh, Settings Current tab test. Its 2 checks that the switch is refused are commented out with the reason. It now checks that the tab opens on grayed controls, and stays up when remembering is turned off.
+	- Acceptance signoff: Signed off 20261015, for the look.
+	- Closed: 20261015-122209
 
 - Allow creating folders with path separators in the name, to make a nested structure in one go.
 	- ID: 2026101009150766
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 193 of 194. The one failure, ddq85, is the connecting sign's look with animations off, and it passed on its own. On tabkeys, 200 of 200.
-	- Needs external testing: by hand on Windows, New folder in a window, then a path with backslashes typed into the box. Then the same with "Accept a forward slash as a separator in typed locations" off and a path with `/`, which is refused with the usual rename error. It hasn't been tried. ddwn7 passed natively on b29w, with the setting on and off.
 	- Priority|Severity: Avg
 	- Opened: 20261010-091507
 	- Opened by: t00mietum
@@ -10708,7 +10711,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: nestdir, tabkeys
 	- Commit: bcdd716, a0f3752
 	- Test case: ddwn7, New folder named with a path: the split on each platform, and the job itself, with folders already there, the last one there, a file on the way, a trailing separator, the backslash, undo, and redo. On Windows, both states of the `/` setting: with it off `/` doesn't split, a name with one is left to the plain rename and refused there, and `\` still nests. ddwn8 and ddwn9, the same in the icon view and the list view: New folder, a path typed in the box, the top folder selected, and undo. Linux and FreeBSD only.
-	- Acceptance signoff: Left at signoff for the error messages and the calls under Decisions.
+	- Acceptance signoff: Signed off 20261015, for the error messages and the calls under Decisions.
+	- Closed: 20261015-122209
 
 - Settings: the dialog is too long.
 	- ID: 2026101009150767
@@ -10731,6 +10735,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: subtabs
 	- Commit: 3c069b3
 	- Test case: dd5df, Settings dialog test: Behavior has 2 to 4 sub-tabs, and at the size the dialog opens no page needs a scrollbar. dbnfq, Settings widgets test, walks the sub-tabs and wants every page to be a scrolled window, since that's what the sizing measures.
+	- Acceptance signoff: Signed off 20261015, for the grouping and the sub-tab names.
+	- Closed: 20261015-122209
 
 - Settings: show nested tabs in the tab list on the left.
 	- ID: 2026101009150769
@@ -10761,6 +10767,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: subtabs
 	- Commit: 3c069b3
 	- Test case: ddwqt, Settings tab list test: 3 levels deep, indent per level, a parent and its showing sub-tab lit at every depth, hidden pages and their sub-tabs dropped, pages added and retitled later, and sub-tabs under a switch they share. dd5df, Settings dialog test: the rows, the lit pair, and the parent's last sub-tab in the real dialog. dd5dh, Settings Current tab test.
+	- Acceptance signoff: Signed off 20261015, for the look, and for gray text on the lit Current row with remembering off.
+	- Closed: 20261015-122209
 
 - Flyover tip text for "Command to open a terminal" (label and control): "If empty, uses your default terminal."
 	- ID: 2026101405543039
@@ -10778,14 +10786,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: tipsfix
 	- Commit: 64f69e1
 	- Test case: dbnfq, Settings widgets test: the tip on the label and on the entry, word for word.
-	- Acceptance signoff: Left at signoff for the old tip's notes on arguments, quoting, and the working folder, which went with it. Options: keep it as is, or add them back after the new sentence.
+	- Acceptance signoff: Signed off 20261015, as is. It was left at signoff for the old tip's notes on arguments, quoting, and the working folder, which went with it. Options were keeping it as is, or adding them back after the new sentence.
+	- Closed: 20261015-122209
 
 - When clicking anywhere on a row in list view, even when the program doesn't have focus, it should be immediately selected.
 	- ID: 2026101405542891
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: done 20261014 on dev at 54239d1, passed 206 of 206.
-	- Needs external testing: Windows, on vm925w once it's on. A right drag from an item still moves files with the drop menu, a right drag from empty space bands, and the menus in both views, Places, and the tree open when the button comes up. The Windows cross build is clean.
 	- Priority|Severity: Avg
 	- Opened: 20261014-055428
 	- Opened by: t00mietum
@@ -10818,14 +10826,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dragsel
 	- Commit: 54bbf66
 	- Test case: ddy5f, Drag select test. In each view: a plain drag from a row or icon moves files and selects it at once, a plain drag from a selected item keeps the whole selection, Ctrl or Shift from an unselected item bands, Ctrl from a selected one moves files, a drag below the rows bands, a right press opens no menu until the release, and a right drag bands with no menu. It also checks Places and the tree menus on the release, and a drag in the pane that isn't active. It fails before the change and passes after. ddg88's right click sends the release as well now.
-	- Acceptance signoff: Left at signoff for the Windows right drag from an item.
+	- Acceptance signoff: Signed off 20261015, for the Windows right drag from an item.
+	- Closed: 20261015-122209
 
 - Pre-populate the "Bulk rename" command.
 	- ID: 2026101405543076
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: done 20261014 on dev at 6276301, passed 204 of 204.
-	- Needs external testing: on vm925w, ddy4b and dd5df in the native suite. Then by hand, with the single exe: the settings field and its tooltip, and F2 on several files, folders, and a name with a space, with ReNamer and then Ant Renamer installed.
 	- Priority|Severity: Avg
 	- Opened: 20261014-055430
 	- Opened by: t00mietum
@@ -10865,13 +10873,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: c319d75
 	- Test case: ddy4b, Bulk rename default test: the pick by what's installed and by desktop, the tooltip's list, nothing written for the default, an empty value kept. ddy4e, Bulk renamer gets paths test: F2 on 3 files hands the renamer their paths, with a space, a percent sign, and a quote in them. dd5df, Settings dialog test: the field shows the default without storing it, and the label and field have the tooltip.
 	- Acceptance signoff: Signed off 20261014. KRename first on Qt desktops, and Ant Renamer with `-af`.
+	- Closed: 20261015-122209
 
 - Drag-to-select works as it currently does in the other two views.
 	- ID: 2026101405542928
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: done 20261014 with 2026101405542891, passed.
-	- Needs external testing: Windows, with 2026101405542891.
 	- Priority|Severity: Avg
 	- Opened: 20261014-055428
 	- Opened by: t00mietum
@@ -10890,13 +10898,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 54bbf66
 	- Test case: ddy5f, Drag select test, its icon and compact view runs. It fails before the change and passes after.
 	- Acceptance signoff: Signed off 20261014. Ctrl adds and Shift replaces.
+	- Closed: 20261015-122209
 
 - Additional ways to get right-click menu.
 	- ID: 2026101405542965
 	- Type: Enhancement
 	- Status: Done
 	- Needs local test suite run?: done 20261014 on dev at 99e8595, passed 207 of 207.
-	- Needs external testing: Windows, on vm925w once it's on. A long press opens the menu on an item and on empty space in the list and icon views, in Places and in the tree, and the menu stays up once the button comes up. The Windows cross build is clean.
 	- Priority|Severity: Avg
 	- Opened: 20261014-055428
 	- Opened by: t00mietum
@@ -10921,6 +10929,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 0925ff7
 	- Test case: ddy6j, Long press menu test. In each view: a long press on a selected item waits for GTK's long-press time and opens the menu with all 3 selected kept, the menu stays up after the release, a long press as the second slow click starts no rename, a quick click only selects, a long press on empty space opens a menu, and a band, a press that went out and came back, or a file drag held still opens none. It also checks Places, where the release opens nothing, and the tree. It fails before the change and passes after.
 	- Acceptance signoff: Signed off 20261014, GTK's long-press time.
+	- Closed: 20261015-122209
 
 - Take libgsf, the gsf-office thumbnailer and the 4 search converters out of every bundle and the build.
 	- ID: 2026100909260549
@@ -10964,6 +10973,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: nogsf, tipsfix
 	- Commit: 7c4e340, 6748a54, 64f69e1
 	- Test case: ddqjk, Bundle check: no libgsf, gsf-office thumbnailer, converter, or their definitions in the tarball, deb, rpm, zip, or FreeBSD pkg, and no Depends, Requires, or pkg dep on libgsf. catdoc's definition is let through. The prefix check dd5f0 runs it on each arch's Linux files, and its self-test runs in the lint stage. ddq92 and ddqhc: files with a picture or text get it from the reader, and the stand-in thumbnailer and search helper installed for these types aren't run. Files with no picture inside, a metafile preview, and files that don't read get nothing from the reader, and then the stand-ins run. ddkf6 and dbxj2 as in Progress log.
+	- Closed: 20261015-122209
 
 - Escape should exit out of search view.
 	- ID: 2026101405542853
@@ -10990,7 +11000,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: c319d75
 	- Test case: ddy3x, Escape in find mode test. In the list and icon views: Escape in the search box goes back to the folder and closes the bar. In the results, the first Escape clears a selection and stays, and the next goes back to the folder. Escape in a rename of a result ends the rename and stays in the results.
 	- Acceptance signoff: Signed off 20261014, with 2 presses.
-	- Closed: 20261014
+	- Closed: 20261014-173852
 
 - Rename "Ask again before every delete, move or overwrite" -> "Paranoid mode for move, overwrite, trash, and delete".
 	- ID: 2026101405543002
@@ -10998,7 +11008,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261014-055430
-	- Closed: 20261014-061714
 	- Opened by: t00mietum
 	- Target OS: All
 	- Target version: rc.1
@@ -11013,6 +11022,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 64f69e1
 	- Test case: dbnfq, Settings widgets test: the checkbox's label and tip, word for word.
 	- Acceptance signoff: Self-closed: the text is as given, word for word, and dbnfq pins it.
+	- Closed: 20261014-061714
 
 - Settings: Ctrl+PgUp, Ctrl+PgDn, Ctrl+Tab and Ctrl+Shift+Tab step through sub-tabs.
 	- ID: 2026101009150770
