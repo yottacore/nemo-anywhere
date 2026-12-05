@@ -361,7 +361,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
 	- ID: 2026120315261902
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261203-152619
 	- Opened by: 2026112815520046
@@ -383,6 +383,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Needs external testing: ddqm2 in the native Windows gate on b29w.
 	- Branch: dec4-2026120315261902
 	- Commit: f198de12
+	- Verified: 20261204, ddqm2 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: ddqm2 passes natively on b29w, and fails under wine on the old launcher.
+	- Closed: 20261204-184200
 
 - On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
 	- ID: 2026120313444271
@@ -415,7 +418,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 - Code review 20261128 item 56. Opening a window makes a Desktop folder in the home folder, and on Windows it ignores a Desktop moved elsewhere.
 	- ID: 2026112815520056
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -437,11 +440,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dec4-2026112815520056
 	- Note: ddhw4 makes a Desktop in its scratch home now, since it waits for Places to list one, and a home without one gets no row.
 	- Commit: cef7af65
+	- Verified: 20261204, dg5e0 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: dg5e0 passes natively on b29w, and dg5e0 and dd5ez fail before and pass after on Linux.
+	- Closed: 20261204-184200
 
 - Code review 20261128 item 59. On Windows, a program picked with Open With's browse button is always refused as not a valid program.
 	- ID: 2026112815520059
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -471,6 +477,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dec4-2026120315261902
 	- Commit: 314c3109, with 1d12b509 for the NULL default
 		- 20261204: 2ad347b4 for the box's leaks. The path bar wait is on dec4-fix.
+	- Verified: 20261204, dg5b4 passes natively on b29w in cicd/win/lane.bash b29w at 5fcaa316.
+	- Acceptance signoff: Self-closed: dg5b4 passes natively on b29w, and fails under wine on the old quoting.
+	- Closed: 20261204-184200
 
 - Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
 	- ID: 2026112815520062
