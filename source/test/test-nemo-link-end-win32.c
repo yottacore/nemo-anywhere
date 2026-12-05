@@ -124,7 +124,7 @@ static char *
 read_through (const char *name)
 {
 	char *path = at (name);
-	/* A path through a mount point of the test's own volume holds the test's folder twice, which goes past MAX_PATH in a deep temp folder, and this exe isn't long path aware. */
+	/* A path through a mount point of the test's own volume has the test's folder in it twice, which goes past MAX_PATH in a deep temp folder, and this exe isn't long path aware. */
 	char *long_path = g_strconcat ("\\\\?\\", path, NULL);
 	char *contents = NULL;
 

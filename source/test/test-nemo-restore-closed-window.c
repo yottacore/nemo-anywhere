@@ -103,11 +103,11 @@ main (int argc, char *argv[])
 	GList *files;
 	guint poll_id, timeout_id;
 
-	/* The move asks the delete test guard otherwise, and nobody is here to answer. Read once, so before anything asks. */
+	/* The move asks the delete test guard otherwise, and nobody is here to answer. It's read once, so it's set before anything asks. */
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 	config = test_scratch_config_home ("nemo-restore-closed-home-XXXXXX");
 	test_init (&argc, &argv);
-	/* GDK logs criticals of its own with no monitor, as in a service session on Windows, and this counts them. The windowed run takes it. */
+	/* GDK logs criticals of its own with no monitor, as in a service session on Windows, and this counts them. The windowed run tests it. */
 	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
 		g_print ("SKIP: no monitor\n");
 		g_free (config);

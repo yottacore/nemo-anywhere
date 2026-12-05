@@ -347,7 +347,7 @@ test_edit_keeps_target (const char *dir)
 	check (target != NULL && same_path (target, doc));
 	g_clear_pointer (&target, g_free);
 
-	/* A variable covers the folder, as in test_parts. Wine's shell writes no variable and no relative path. */
+	/* A variable stands for the folder, as in test_parts. Wine's shell writes no variable and no relative path. */
 	g_setenv ("LOCALAPPDATA", dir, TRUE);
 	check (nemo_shortcut_win32_create_paths (doc, env_lnk, TRUE, NULL));
 	if (!test_under_wine ()) {

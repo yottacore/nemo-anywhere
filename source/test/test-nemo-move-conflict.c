@@ -580,7 +580,7 @@ case_link_renamed (const Run *run)
 	check (there (from, "l") == !run->is_move);
 }
 
-/* "." and ".." are refused by the dialog, and by the job when pressed anyway. Then asked again, and skipped. The folder that holds both from and to stays. */
+/* "." and ".." are refused by the dialog, and by the job when pressed anyway. Then asked again, and skipped. The folder with both from and to in it stays. */
 static void
 case_rename_dot_names (const Run *run)
 {
