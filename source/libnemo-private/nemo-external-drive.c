@@ -148,7 +148,7 @@ file_says (const char *dir, const char *name, const char *want)
 	return strcmp (text, want) == 0;
 }
 
-/* A FireWire disk sits under a node named fw and a number, such as fw1/fw1.0. */
+/* A FireWire disk is under a node named fw and a number, such as fw1/fw1.0. */
 static gboolean
 has_firewire_node (const char *path)
 {

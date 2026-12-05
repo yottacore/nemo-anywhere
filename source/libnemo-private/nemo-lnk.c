@@ -268,7 +268,7 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 	g_free (suffix);
 }
 
-/* The path in an environment variable or icon block, or NULL when it's empty. block holds ENV_BLOCK_SIZE bytes. */
+/* The path in an environment variable or icon block, or NULL when it's empty. block is ENV_BLOCK_SIZE bytes. */
 static char *
 env_block_path (const guint8 *block)
 {

@@ -339,7 +339,7 @@ try_junction (const char *target_path,
 		return FALSE;
 	}
 
-	/* Both names sit in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
+	/* Both names are in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
 	substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
 	print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
 	total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);

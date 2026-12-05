@@ -741,7 +741,7 @@ hold_unread_locked (void)
 	last_written_len = 0;
 }
 
-/* First line of @text that isn't UTF-8, from 1, or 0 when it all is. SHCL's own check, so it refuses what SHCL's file reader refuses, NUL included as text. A newline can't sit inside a sequence, so checking a line at a time comes out the same. */
+/* First line of @text that isn't UTF-8, from 1, or 0 when it all is. SHCL's own check, so it refuses what SHCL's file reader refuses, NUL included as text. A newline can't be part of a multibyte sequence, so checking a line at a time comes out the same. */
 static gsize
 first_line_not_utf8 (const char *text, gsize len)
 {

@@ -441,7 +441,7 @@ entry_kind (GFile     *file,
 #endif
 }
 
-/* Whether a folder dir_map holds is still a real folder in parent, rather than a link or anything else that took its place since. */
+/* Whether a folder in dir_map is still a real folder in parent, rather than a link or anything else that took its place since. */
 static gboolean
 still_in_place (ExtractJob *job,
 		GFile      *parent,
@@ -464,7 +464,7 @@ still_in_place (ExtractJob *job,
 	return in_place;
 }
 
-/* The real folder an archive's folder path turned into, created on the way. The answer is remembered, so a folder renamed once keeps every later entry underneath it without any path rewriting at the call sites. After a Replace cleared a place, a remembered folder is checked again, its parents first, since the archive may have put a link where it was. One that isn't a real folder in place any more is asked about like anything else in the way (2026112815520001). */
+/* The real folder an archive's folder path turned into, created on the way. The result is remembered, so a folder renamed once keeps every later entry underneath it without any path rewriting at the call sites. After a Replace cleared a place, a remembered folder is checked again, its parents first, since the archive may have put a link where it was. One that isn't a real folder in place any more is asked about like anything else in the way (2026112815520001). */
 static GFile *
 dir_for_rel (ExtractJob *job,
 	     const char *rel_dir)

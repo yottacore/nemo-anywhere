@@ -506,7 +506,7 @@ move_old_config_dir (const char *legacy, const char *user_directory)
 	g_autofree char *cache = NULL;
 	g_autofree char *staging = NULL;
 
-	/* A side folder left by a start cut short goes back first. It may hold the settings file, which is what starts the move. */
+	/* A side folder left by a start cut short goes back first. It may contain the settings file, which is what starts the move. */
 	staging = g_strconcat (user_directory, ".moving", NULL);
 	if (g_file_test (staging, G_FILE_TEST_IS_DIR)) {
 		move_entries (staging, legacy, FALSE);
@@ -522,7 +522,7 @@ move_old_config_dir (const char *legacy, const char *user_directory)
 	parent = g_path_get_dirname (user_directory);
 	g_mkdir_with_parents (parent, DEFAULT_NEMO_DIRECTORY_MODE);
 
-	/* On Windows the XDG config dir is also the user data dir and the cache root, so the old folder holds actions, scripts, search helpers and the file cache, which are read from there for good. Those stay, and only the rest moves. */
+	/* On Windows the XDG config dir is also the user data dir and the cache root, so the old folder contains actions, scripts, search helpers and the file cache, which are read from there for good. Those stay, and only the rest moves. */
 	data = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, NULL);
 	cache = g_build_filename (nemo_get_user_cache_root (), NEMO_APP_SLUG, NULL);
 	if (!same_dir (legacy, data) && !same_dir (legacy, cache)) {

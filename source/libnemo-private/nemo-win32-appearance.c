@@ -35,7 +35,7 @@ nemo_win32_prefers_dark (void)
 	return value == 0;
 }
 
-/* Marshalled onto the main loop by the watcher thread. The key also holds transparency and accent color, and a theme change writes several values at once, so only a move between light and dark goes on, once. */
+/* Marshalled onto the main loop by the watcher thread. The key also has transparency and accent color, and a theme change writes several values at once, so only a move between light and dark goes on, once. */
 static gboolean
 notify_on_main (G_GNUC_UNUSED gpointer data)
 {
