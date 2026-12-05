@@ -7,8 +7,8 @@
 ##	  A run removes the project's run folders older than 2 days whose run.pid
 ##	  names no live process, and leaves the rest. fSafeRm refuses what it
 ##	  should, HOST_TEMP and a project's whole folder in it included. A copy
-##	  of cicd.bash runs in a scratch dir with a stand-in step. No script makes
-##	  its temp files under a fixed /tmp, but the few that run in a container.
+##	  of cicd.bash runs in a scratch dir with a stand-in step. Only the few
+##	  scripts that run in a container make temp files under a fixed /tmp.
 ##	- Runs in the lint stage.
 ##	- Syntax: cicd/utility/test-cicd-temp.bash
 ##	- Test ID: dee6e
@@ -198,7 +198,7 @@ fi
 HOST_TEMP="${ht}" projectName=proj fSafeRm "${ht}/proj/run" > /dev/null || fFail "fSafeRm refused a run folder under HOST_TEMP"
 [[ ! -e "${ht}/proj/run" ]] || fFail "fSafeRm left a run folder under HOST_TEMP"
 
-## A fixed /tmp skips the run folder, and on a box the lane's too. Only these may.
+## A fixed /tmp bypasses the run folder, and the lane's folder on a box. Only these scripts may use one.
 declare -A fixedTmpOk=(
 	[cicd/linux/run-tests.bash]="the Xvfb log stays out of the leftover count"
 	[cicd/linux/test-fuzz-exit.bash]="runs inside the build container"

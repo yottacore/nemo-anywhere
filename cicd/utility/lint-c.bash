@@ -990,7 +990,7 @@ fCheckProgramLookup(){
 		}
 	' {} +)"
 	if [[ -n "${bad}" ]]; then
-		fEcho "FAIL: a program looked up with GLib, which takes one from the current folder on Windows; use nemo_find_program or arc_find_program, or add it to the list in lint-c.bash"
+		fEcho "FAIL: a program is looked up with GLib, which can take one from the current folder on Windows; use nemo_find_program or arc_find_program, or add it to the list in lint-c.bash"
 		printf '%s\n' "${bad}"
 		exit 2
 	fi
