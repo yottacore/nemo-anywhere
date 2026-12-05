@@ -930,6 +930,26 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 				- Auto-install and restart? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
 	- Test case: none yet.
 
+- Windows lane: unlock the test user's locked session itself, rather than skip the desktop tests.
+	- ID: 2026120511171100
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261205-111711
+	- Opened by:
+	- Related IDs: 2026120313444271
+	- Target OS: Windows
+	- Target version: rc.2
+	- Requirements:
+		- When `-Desktop` finds the test user's session locked, the lane reconnects it to the console from a task run as SYSTEM, `tsdiscon <id>` then `tscon <id> /dest:console`, checks it reads as unlocked, and goes on with the desktop tests. A session still locked after that is the same SKIP and warning as now.
+		- No session at all stays a SKIP. Signing a user in from nothing is a separate step.
+		- A session the lane unlocked is locked again when the desktop tests end, a failure and a TERM included, so the box's own screen isn't left open.
+		- The SYSTEM task has a name the stale sweep finds, and is removed at the end like the run task.
+		- `NEMO_WIN_UNLOCK=0` leaves the session as it is found.
+	- Progress log:
+		- 20261205: wintest on b29w's console idle-locks after the display turns off, so every lane run skipped its 26 desktop tests. The same steps by hand unlocked it with no password, and the desktop tests then passed.
+	- Test case: a test-lane.bash case with `FAKE_LOCKED=1` where the fake unlock succeeds: the lane runs the unlock, then the desktop tests, then the lock. Another where it fails: a SKIP as now.
+
 - Tests: ddetk, the stopped 7z leak test, times out at its 30 s limit when the box is busy.
 	- ID: 2026120316450741
 	- Type: Bug
