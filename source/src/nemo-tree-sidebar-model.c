@@ -978,7 +978,7 @@ probe_files_ready (GObject *source, GAsyncResult *result, gpointer user_data)
 
 	for (l = infos; l != NULL && !probe->found_shown; l = l->next) {
 		type = nemo_dir_enum_file_type (l->data);
-		/* A link still a link here is dangling or onto a share, and the tree shows neither. */
+		/* A link that's still a link here is dangling or points to a share, and the tree shows neither. */
 		if (type != G_FILE_TYPE_REGULAR && type != G_FILE_TYPE_SPECIAL && type != G_FILE_TYPE_SYMBOLIC_LINK) {
 			probe->found_any = TRUE;
 			if (probe->model->details->show_hidden_files

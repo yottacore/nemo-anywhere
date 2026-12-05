@@ -43,7 +43,7 @@ typedef struct ItemEntry {
 	const char *field;
 	const char *description;
 	char *current_value; /* what the file has */
-	char *failed_value; /* last text that couldn't be saved, told once */
+	char *failed_value; /* last text that couldn't be saved, so its error shows once */
 	gboolean localized;
 	gboolean filename;
 } ItemEntry;
@@ -297,7 +297,7 @@ save_entry (GtkEntry *entry, const char *uri, gboolean told_by_enter)
 		return;
 	}
 
-	/* current_value stays, so leaving the field tries again. The dialog takes the focus, and that focus-out mustn't open a second one for the same text. */
+	/* current_value stays, so leaving the field tries again. The dialog takes the focus, and the focus-out from that mustn't open a second dialog for the same text. */
 	if (told_by_enter || g_strcmp0 (val, item_entry->failed_value) != 0) {
 		GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (entry));
 		g_autofree char *primary = g_strdup_printf (_("The change to \"%s\" wasn't saved."), item_entry->description);

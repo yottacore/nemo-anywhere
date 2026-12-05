@@ -126,7 +126,7 @@ find_dialog (gboolean want_chooser)
 	return found;
 }
 
-/* Answers Select items matching, which selects in the window as a click would. */
+/* Fills in the Select items matching dialog, which selects in the window as a click would. */
 static gboolean
 select_by_pattern (const char *pattern)
 {

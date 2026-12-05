@@ -17,7 +17,7 @@
 
 static const char *python, *reader, *schema;
 
-/* What the reader prints for the file at path, as a NULL-ended list, or NULL for its null. */
+/* What the reader prints for the file at path, as a NULL-ended list, or NULL when it prints null. */
 static char **
 reader_says (const char *path)
 {

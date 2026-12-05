@@ -63,9 +63,7 @@ test_fallback_scan (void)
 	g_free (dir);
 }
 
-/* Each known terminal, alone on PATH, gets the command as arguments of its
-   own after its run switch. A backslash before each space reached the
-   program as part of the path in a quoted line (2026112815520060). */
+/* Each known terminal, alone on PATH, gets the command as arguments of its own after its run switch. A backslash before each space was passed to the program as part of the path in a quoted line (2026112815520060). */
 static void
 test_terminal_argv (void)
 {

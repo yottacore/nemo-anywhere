@@ -135,7 +135,7 @@ fRoundReadOnly(){
 	return 0
 }
 
-## Someone's own file, or a link to somewhere else, where the symlink goes is named in the plan, and -y stops rather than replace it, with nothing installed. A folder there stops before the plan. With a terminal to ask at, a yes replaces the file. $1 label, $2 the answer flag to drop for the asked case, or - to skip it, rest the command.
+## When someone else's file or link is where the symlink goes, the plan names it, and -y stops rather than replacing it, with nothing installed. A folder there stops the install before the plan. With a terminal to ask at, a yes replaces the file. $1 label, $2 the answer flag to drop for the asked case, or - to skip it, rest the command.
 fRoundForeign(){
 	local label="$1" yesFlag="$2"; shift 2
 	local home="${scratch}/${label}" kind log before="${failures}"

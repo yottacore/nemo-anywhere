@@ -518,7 +518,7 @@ main (void)
 	g_autoptr (GFile) dir = NULL;
 
 	if (scratch == NULL) {
-		g_printerr ("FAIL could not make a scratch dir\n");
+		g_printerr ("FAIL couldn't make a scratch dir\n");
 		return EXIT_FAILURE;
 	}
 

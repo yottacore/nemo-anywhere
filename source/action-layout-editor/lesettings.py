@@ -67,7 +67,7 @@ def resolve_escapes(text: str) -> str:
 
 
 def split_items(text: str, one: bool = False) -> list[str]:
-    """The items of a list value, in brackets or bare, as plain strings, or with one set the single value of a `- ` item, where a comma is text. An unquoted `#` starts a comment."""
+    """Splits a list value, bracketed or bare, into plain strings. With one set, it reads the single value of a `- ` item instead, where a comma is part of the text. An unquoted `#` starts a comment."""
     stops = "\"'`#" if one else "\"'`,]#"
     items = []
     piece = None
@@ -135,7 +135,7 @@ def read_list(text: str, key: str) -> list[str] | None:
 
 
 def stacked_items(lines: list[str], number: int) -> list[str]:
-    """The `- ` items under the key on line number. Each is one value, quoted or bare."""
+    """The `- ` items under the key at lines[number]. Each is one value, quoted or bare."""
     items = []
     depth = indent_of(lines[number])
     for raw in lines[number + 1:]:

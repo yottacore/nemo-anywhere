@@ -1,4 +1,4 @@
-/* View, Show thumbnails, as the menu sets it on a folder. With remembering on an untick is stored and a tick back to what the folder would show anyway takes the key out. With remembering off nothing is stored, and the pick holds for every folder until the process ends, or a new default in Settings or Reset view replaces it. */
+/* View, Show thumbnails, as the menu sets it on a folder. With remembering on, an untick is stored, and a tick back to what the folder would show anyway takes the key out. With remembering off, nothing is stored, and the pick stays for every folder until the process ends, or a new default in Settings or Reset view replaces it. */
 
 #include <config.h>
 

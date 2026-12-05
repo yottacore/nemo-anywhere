@@ -20,9 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* The Image tab opens and reads the file with calls that kept no ref on the page, and a canceled call still came back, so a load that ended after
- * Properties closed wrote to the freed page (2026112815520066). A slowtest: address stands in for a slow disk: its open and its reads wait until
- * the test lets each one go, and a read writes into the page's own buffer, as a real one does. */
+/* The Image tab opened and read the file with calls that didn't keep a ref on the page, and a canceled call still came back, so a load that ended after Properties closed wrote to the freed page (2026112815520066). A slowtest: address stands in for a slow disk. Its open and its reads wait until the test lets each one go, and a read writes into the page's own buffer, as a real one does. */
 
 #include <config.h>
 
@@ -318,7 +316,7 @@ fake_info_init (G_GNUC_UNUSED FakeInfo *info)
 {
 }
 
-/* The page, in a window the way Properties holds it. */
+/* The page, in a window the way Properties shows it. */
 
 typedef struct {
 	GtkWidget *window;
@@ -411,7 +409,7 @@ show_page (Shown *shown)
 	}
 	nemo_module_extension_list_free (providers);
 	g_list_free (files);
-	/* The page copies what it needs; nothing holds the file info after this. */
+	/* The page copies what it needs, so it doesn't use the file info after this. */
 	g_object_unref (info);
 
 	g_assert (shown->page != NULL);
@@ -583,7 +581,7 @@ main (int argc, char **argv)
 		g_free (tmp);
 		return 77;
 	}
-	/* GDK and the Windows backend log messages of their own with no monitor, as in a service session, and this counts them. The windowed run takes it. */
+	/* GDK and the Windows backend log messages of their own when there's no monitor, as in a service session, and this test counts log messages. The run in a desktop session checks it instead. */
 	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
 		g_print ("SKIP: no monitor\n");
 		g_free (tmp);

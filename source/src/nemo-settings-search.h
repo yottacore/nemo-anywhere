@@ -52,8 +52,7 @@ typedef struct {
 	GArray                *marks;  /* guint character offsets into text. */
 } NemoSettingsHit;
 
-/* Text holding query as typed, case aside. Fills marks, if given, with the
-   characters that matched. */
+/* TRUE when text contains query as typed, ignoring case. Fills marks, if given, with the characters that matched. */
 gboolean    nemo_settings_search_literal (const char *text,
 					  const char *query,
 					  int        *score,

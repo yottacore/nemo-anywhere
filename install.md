@@ -37,7 +37,7 @@ Both packages install to `/opt/nemo-anywhere` with a menu entry and `nemo-anywhe
 
 It's one command. It downloads the right build for the machine, verifies its checksum, tells you exactly what it is about to do, and waits for a yes. The defaults suit most people. Add `--help` (`-Help` in PowerShell) to see the options.
 
-This one is for Linux, BSD, and WSL, and for macOS once that's built:
+This one is for Linux, BSD, and WSL:
 
 ~~~bash
 bash <(curl -fsSL https://raw.githubusercontent.com/yottacore/nemo-anywhere/main/install.bash)
@@ -62,9 +62,7 @@ This is where it goes:
 | Linux   | ~/.local/share/nemo-anywhere/          | ~/.local/share/applications/nemo-anywhere.desktop, ~/.local/bin/nemo-anywhere       | /opt/nemo-anywhere/             | /usr/local/share/applications/nemo-anywhere.desktop, /usr/local/bin/nemo-anywhere
 | Windows | %LOCALAPPDATA%\Programs\Nemo Anywhere\ | %APPDATA%\Microsoft\Windows\Start Menu\Programs\Nemo Anywhere.lnk, and a PATH entry | C:\Program Files\Nemo Anywhere\ | %ProgramData%\Microsoft\Windows\Start Menu\Programs\Nemo Anywhere.lnk, and a PATH entry
 | BSD     | ~/.local/share/nemo-anywhere/          | ~/.local/share/applications/nemo-anywhere.desktop, ~/.local/bin/nemo-anywhere       | /usr/local/nemo-anywhere/       | /usr/local/share/applications/nemo-anywhere.desktop, /usr/local/bin/nemo-anywhere
-| macOS   | *pending a macOS build*                |                                                                                     |                                 |
-
-Settings go in per-platform standard locations: `~/.config/nemo-anywhere` on Linux and BSD, `%APPDATA%\nemo-anywhere` on Windows, `~/Library/Application Support/nemo-anywhere` on macOS - and are left alone by an uninstall.
+Settings go in per-platform standard locations: `~/.config/nemo-anywhere` on Linux and BSD, `%APPDATA%\nemo-anywhere` on Windows - and are left alone by an uninstall.
 
 ## DIY
 

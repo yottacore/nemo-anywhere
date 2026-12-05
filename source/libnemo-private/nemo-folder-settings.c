@@ -568,7 +568,7 @@ nemo_folder_settings_get_sort_reversed (NemoFile *folder, gboolean default_value
 	return result;
 }
 
-/* With only the sort remembered, a folder's own sort is both keys, written even when they match the defaults, so it stops the parent's from reaching it. */
+/* With only the sort remembered, a folder's own sort is both keys, written even when they match the defaults, so the parent's sort doesn't apply to it. */
 static void
 sort_adopt (NemoFile *folder)
 {

@@ -44,7 +44,7 @@ check_in_system_dir (const char *root, const char *rel, gboolean want)
 	GFile *file = g_file_new_for_path (path);
 
 	if (nemo_is_in_system_dir (file) != want) {
-		g_printerr ("FAIL: %s %s in a system folder\n", rel, want ? "should be" : "should not be");
+		g_printerr ("FAIL: %s %s in a system folder\n", rel, want ? "should be" : "shouldn't be");
 		failures++;
 	}
 	g_object_unref (file);
@@ -66,7 +66,7 @@ write_launcher (const char *root, const char *rel)
 
 	g_mkdir_with_parents (dir, 0700);
 	if (!g_file_set_contents (path, "[Desktop Entry]\nType=Application\nName=Report.pdf\nExec=true\n", -1, NULL)) {
-		g_printerr ("FAIL: cannot write %s\n", path);
+		g_printerr ("FAIL: can't write %s\n", path);
 		failures++;
 	}
 	g_chmod (path, 0644);
@@ -90,7 +90,7 @@ check_trusted_launcher (const char *root, const char *rel, gboolean want)
 		g_printerr ("FAIL: %s isn't read as a launcher\n", rel);
 		failures++;
 	} else if (nemo_file_is_trusted_link (file) != want) {
-		g_printerr ("FAIL: launcher %s %s trusted\n", rel, want ? "should be" : "should not be");
+		g_printerr ("FAIL: launcher %s %s trusted\n", rel, want ? "should be" : "shouldn't be");
 		failures++;
 	}
 

@@ -45,9 +45,9 @@ fLintImage(){
 }
 
 ## The repo goes in at its own path, and so does the git dir when it lives
-## elsewhere, which it does in a worktree. Same caps, share and name as a
-## step box, and the run's job count goes in, or cppcheck works out its own
-## from the host's CPUs.
+## elsewhere, which it does in a worktree. It gets a step box's caps, CPU
+## share and name. The run's job count is passed in, or cppcheck works out its
+## own from the host's CPUs.
 fLintRun(){
 	local root="$1" img="$2"; shift 2
 	[[ -n "${img}" ]] || { "$@"; return ;}

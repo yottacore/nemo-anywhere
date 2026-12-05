@@ -1,6 +1,6 @@
 /* -*- Mode: C; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 
-/* test-nemo-command-launch.c - names reach a started program as they are.
+/* test-nemo-command-launch.c - a started program gets names as they are.
 
    Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
@@ -20,11 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Scripts, Run, Run in Terminal, the tree and a drop on an archive all start
- * a program through the shared command start. A % in a name was read as a
- * desktop file field code, so 100%done.txt reached a script as 100one.txt and
- * Run on run%fme.sh started runme.sh. In a terminal a space in the path got a
- * backslash inside a quoted line. POSIX: the Windows side is ddmbc. */
+/* Scripts, Run, Run in Terminal, the tree and a drop on an archive all start a program through the shared command start. A % in a name was read as a desktop file field code, so a script got 100%done.txt as 100one.txt, and Run on run%fme.sh started runme.sh. In a terminal a space in the path got a backslash inside a quoted line. POSIX only, since ddmbc tests the Windows side. */
 
 #include <config.h>
 

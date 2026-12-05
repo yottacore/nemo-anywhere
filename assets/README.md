@@ -12,12 +12,12 @@ python3 cicd/utility/gen-app-icon.py
 
 ## icons
 
-There are 2 icon themes here, `Luna` for Windows XP and `Aero` for Windows 7. `cicd/utility/gen-icon-theme.py` draws them, and they're committed so no build step depends on the script. Re-run it after changing a shape or a palette:
+There are 4 icon themes here: `Luna` for Windows XP, `Aero` for Windows 7, `Metro` for Windows 10, and `Mica` for Windows 11. `cicd/utility/gen-icon-theme.py` draws them, and they're committed so no build step depends on the script. Re-run it after changing a shape or a palette:
 
 ~~~sh
 python3 cicd/utility/gen-icon-theme.py
 ~~~
 
-They exist because there's no cleanly licensed SVG icon set in either style. What's out there is Microsoft's own shell art, extracted and repackaged, sometimes under a license the repackager had no right to grant. That can't go in this project, so both styles are drawn from scratch. They share one set of glyphs and base shapes, such as folder, page, disc, drive, monitor, and bin, recolored per theme.
+They exist because there's no cleanly licensed SVG icon set in any of these styles. What's out there is Microsoft's own shell art, extracted and repackaged, sometimes under a license the repackager had no right to grant. That can't go in this project, so all 4 styles are drawn from scratch. They share one set of glyphs and base shapes, such as folder, page, disc, drive, monitor, and bin, recolored per theme.
 
 The themes cover folders, file types, and devices, which is where the look shows. Toolbar and status glyphs are left out on purpose and fall through `Inherits` to Adwaita, which is what the freedesktop fallback chain is for.

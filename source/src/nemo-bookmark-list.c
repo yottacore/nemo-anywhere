@@ -1039,7 +1039,7 @@ split_lines (const char *text)
     return lines;
 }
 
-/* The disk's lines with the lines this window took out or added since @base put on top. An added line goes after the line before it here, or first. A move here isn't kept when the disk changed too.
+/* Returns the disk's lines with this window's removals and additions since @base put on top. An added line goes after the line before it here, or first. A move here isn't kept when the disk changed too.
    Returns: (transfer full) */
 static gchar *
 merge_lines (const char *base_text, const char *local_text, const char *disk_text)
@@ -1122,7 +1122,7 @@ key_file_from (const char *text)
     return kfile;
 }
 
-/* Each bookmark's emblems as changed here since @base, or else as on disk.
+/* Returns each bookmark's emblems as changed here since @base, or else as they are on disk.
    Returns: (transfer full) */
 static gchar *
 merge_metadata (const char *base_text, const char *local_text, const char *disk_text)
@@ -1161,7 +1161,7 @@ merge_metadata (const char *base_text, const char *local_text, const char *disk_
     return text;
 }
 
-/* Main thread, from an op's finish, so a save it queues runs next. Takes in the files as just read. A change here that isn't saved yet stays, put on top of what another window saved since this one last read or wrote them. Takes the result's list when it uses it. */
+/* Runs on the main thread from an op's finish, so a save it queues runs next. It takes in the files as just read. A change here that isn't saved yet is kept, and put on top of what another window saved since this one last read or wrote the files. It takes the result's list when it uses it. */
 static void
 take_files (NemoBookmarkList *bookmarks, LoadResult *result)
 {
@@ -1179,7 +1179,7 @@ take_files (NemoBookmarkList *bookmarks, LoadResult *result)
                     (g_strcmp0 (local->bookmarks_text, bookmarks->known_bookmarks) != 0 ||
                      g_strcmp0 (local->metadata_text, bookmarks->known_metadata) != 0);
 
-    /* Its own save coming back, or a change here whose save is queued. */
+    /* Either this window's own save came back, or a change here has its save queued. */
     if (!disk_changed && (local_changed || !mounts)) {
         save_snapshot_free (disk);
         save_snapshot_free (local);

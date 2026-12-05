@@ -21,7 +21,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* A .lnk named "Invoice.pdf.lnk", or a Type=Link file named "Invoice.pdf", that leads to a hidden program with its exec bit, ran the program on a double-click with no question. The built program opens a folder holding one such shortcut, with test-nemo-shortcut-run-probe preloaded to open it and answer the question. Cancel has to leave the program unrun, and Run has to run it. A Type=Link file that leads to a trusted launcher asks too.
+/* A .lnk named "Invoice.pdf.lnk", or a Type=Link file named "Invoice.pdf", that leads to a hidden program with its exec bit, ran the program on a double-click with no question. The built program opens a folder with one such shortcut in it, with test-nemo-shortcut-run-probe preloaded to open it and answer the question. Cancel has to leave the program unrun, and Run has to run it. A Type=Link file that leads to a trusted launcher asks too.
  *
  * Needs the built program (argv[1]), the probe (argv[2]), the payload program (argv[3]) and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
@@ -82,7 +82,7 @@ static gboolean
 write_file (const char *path, const char *text, int mode)
 {
 	if (!g_file_set_contents (path, text, -1, NULL)) {
-		g_printerr ("FAIL: cannot write %s\n", path);
+		g_printerr ("FAIL: can't write %s\n", path);
 		failures++;
 		return FALSE;
 	}
@@ -90,7 +90,7 @@ write_file (const char *path, const char *text, int mode)
 	return TRUE;
 }
 
-/* The folder holds the hidden program and one shortcut to it, which is all select all takes. */
+/* The folder has the hidden program and one shortcut to it, so select all takes only the shortcut. */
 static gboolean
 make_folder (const char *folder, const char *payload_src, Via via)
 {
@@ -106,7 +106,7 @@ make_folder (const char *folder, const char *payload_src, Via via)
 	     g_chmod (payload, 0755) == 0;
 	g_free (contents);
 	if (!ok) {
-		g_printerr ("FAIL: cannot copy the program to %s\n", payload);
+		g_printerr ("FAIL: can't copy the program to %s\n", payload);
 		failures++;
 		g_free (payload);
 		return FALSE;
@@ -118,7 +118,7 @@ make_folder (const char *folder, const char *payload_src, Via via)
 		path = g_build_filename (folder, "Invoice.pdf.lnk", NULL);
 		ok = nemo_lnk_write (path, payload, FALSE, &error);
 		if (!ok) {
-			g_printerr ("FAIL: cannot write %s: %s\n", path, error->message);
+			g_printerr ("FAIL: can't write %s: %s\n", path, error->message);
 			g_clear_error (&error);
 			failures++;
 		} else {

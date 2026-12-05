@@ -62,7 +62,7 @@ file_chooser_dialog (void)
 	return found;
 }
 
-/* A Home or Desktop button holds its icon beside its label, in a box. counts[0] is those with the icon in, counts[1] those still waiting for it. */
+/* A Home or Desktop button has its icon beside its label, in a box. counts[0] is those with the icon in, counts[1] those still waiting for it. */
 static void
 count_path_bar_icons (GtkWidget *widget, gpointer data)
 {
@@ -221,7 +221,7 @@ main (int argc, char **argv)
 	guint source;
 
 	if (home == NULL || scratch == NULL) {
-		g_printerr ("FAIL: could not make a temp dir\n");
+		g_printerr ("FAIL: couldn't make a temp dir\n");
 		return 1;
 	}
 	/* the file chooser saves its own settings on close, and the suite has no dconf to take them */

@@ -2232,7 +2232,7 @@ only_file_text (const char *path, char **name_out)
 	return text != NULL ? g_string_free (text, FALSE) : NULL;
 }
 
-/* Item 4, Code review 20261128: compressed separately with the originals deleted, 2 items of one name from 2 folders, as search results can show them, and 2 that differ only in case from one folder. Each gets an archive of its own that holds it, so every original that goes is in one. */
+/* Item 4, Code review 20261128: compressed separately with the originals deleted, 2 items of one name from 2 folders, as search results can show them, and 2 that differ only in case from one folder. Each gets an archive of its own with it inside, so every original that goes is in one. */
 static void
 check_same_names (const char *tmp, NemoArchiveFormat format,
 		  GtkWidget *window, NemoProgressInfoManager *manager)
@@ -2297,7 +2297,7 @@ check_same_names (const char *tmp, NemoArchiveFormat format,
 	if (job_finished) {
 		g_source_remove (timeout_id);
 	} else {
-		g_printerr ("FAIL: compressing did not finish within %u seconds\n", job_timeout);
+		g_printerr ("FAIL: compressing didn't finish within %u seconds\n", job_timeout);
 		failures++;
 	}
 	asked = wait_for_jobs (manager);

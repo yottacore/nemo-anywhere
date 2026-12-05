@@ -20,15 +20,9 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Move to, Copy to and Select items matching aren't modal, and answer to the
- * view they were opened from. Closing its tab while one was up left the
- * dialog to answer a view that was gone. The built program runs with
- * test-nemo-dialog-tab-close-probe preloaded, which opens each one in a tab
- * of its own and closes the tab. Each dialog has to close with its tab, and
- * a dialog opened in another tab has to stay up.
+/* Move to, Copy to and Select items matching aren't modal, and act on the view they were opened from. Closing its tab while one was up left the dialog acting on a view that was gone. The built program runs with test-nemo-dialog-tab-close-probe preloaded, which opens each one in a tab of its own and closes the tab. Each dialog has to close with its tab, and a dialog opened in another tab has to stay up.
  *
- * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux
- * and FreeBSD only, since it works by LD_PRELOAD. */
+ * Needs the built program (argv[1]), the probe (argv[2]) and a display. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
 #include <config.h>
 

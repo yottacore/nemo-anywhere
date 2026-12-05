@@ -44,7 +44,7 @@ readonly lockWaitSec=1800
 ## 8s was too short for a VM that had just booted on a busy host.
 sshOpts=(-o ConnectTimeout=30 -o BatchMode=yes -o LogLevel=ERROR)
 
-## Global, so a failed bundle, scp or ssh under set -e still takes it away.
+## Global, so the EXIT trap still removes the scratch folder after a failed bundle, scp or ssh under set -e.
 scratch=""
 fDropScratch(){ [[ -z "${scratch}" ]] || { rm -f "${scratch}/${bundleName}"; rmdir "${scratch}" 2> /dev/null || true; scratch=""; }; }
 trap fDropScratch EXIT

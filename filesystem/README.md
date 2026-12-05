@@ -27,7 +27,7 @@ One icon theme is one folder with an `index.theme` in it. That's the ordinary fr
 
 ## Optional lines in index.theme
 
-The picker only offers themes drawn for the light or dark mode in use, and it can swap between both halves of a pair when the mode changes. It reads 2 keys of ours from `index.theme` for that, and guesses from the folder name when they're missing:
+The picker only offers themes drawn for the light or dark mode in use, and it can swap between both halves of a pair when the mode changes. It reads 3 keys of ours from `index.theme` for that, and guesses from the folder name when they're missing:
 
 ~~~ini
 X-Nemo-Style=Circles Blue

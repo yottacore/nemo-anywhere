@@ -88,8 +88,7 @@ nemo_status_bar_get_property (GObject      *object,
 /* And it stays up a moment once it ends, full, rather than vanish. */
 #define THUMB_LINGER_TICKS 4
 
-/* One bar, for the thumbnails built so far. One for pictures drawn in the
- * view ran at about the same rate. */
+/* One bar, for the thumbnails made so far. A second one for pictures drawn in the view moved at about the same rate. */
 static void
 set_bar (GtkWidget *bar, const char *format, guint done, guint total)
 {

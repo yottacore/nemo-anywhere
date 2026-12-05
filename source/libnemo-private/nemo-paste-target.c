@@ -28,7 +28,7 @@
 #include "nemo-paste-target.h"
 
 /* The deepest row that is a parent of every selected row, or NULL when that's
-   the viewed folder. A row's parent is the row above it in the tree, so that way an
+   the viewed folder. A row's parent is the row above it in the tree, so an
    "(Empty)" row counts as inside its folder. */
 static GtkTreePath *
 lowest_common_parent (GList *paths, gboolean same_folder_only)

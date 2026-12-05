@@ -83,8 +83,8 @@ conf.set10('HAVE_BACKTRACE', have_backtrace)
 # gnu17 gave, with no GNU language extensions.
 add_project_arguments('-D_DEFAULT_SOURCE', language: 'c')
 
-# Missing declarations catch a function that wants static, or a header that
-# lost its prototype.
+# -Wmissing-declarations catches a function that should be static, or a header
+# that lost its prototype.
 add_project_arguments(cc.get_supported_arguments([
     '-Wvla',
     '-Wshadow',

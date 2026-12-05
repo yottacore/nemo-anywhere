@@ -103,7 +103,7 @@ test_damaged_file_aside_fails (void)
 	check (g_strcmp0 (contents, damaged) == 0);
 	g_free (contents);
 
-	/* The change still holds for this run. */
+	/* The change still applies for this run. */
 	value = info_string ("file:///tmp/new", "new-key");
 	check (g_strcmp0 (value, "n") == 0);
 	g_free (value);
@@ -169,7 +169,7 @@ file_has (const char *text)
 	return found;
 }
 
-/* A file that won't read isn't damaged, so it stays where it is and nothing is saved over it, until a read works. A folder in its place fails the read for root too. On Windows a scanner holding the file after another window's save failed the read the same way, and the good file went to .bad. */
+/* A file that won't read isn't damaged, so it stays where it is and nothing is saved over it, until a read works. A folder in its place fails the read for root too. On Windows a scanner that had the file open after another window's save failed the read the same way, and the good file went to .bad. */
 static void
 test_unreadable_file (void)
 {
@@ -191,7 +191,7 @@ test_unreadable_file (void)
 	check (g_strcmp0 (value, "n") == 0);
 	g_free (value);
 
-	/* Once it reads, the change held here is saved. */
+	/* Once the file reads, the change made here is saved. */
 	check (g_remove (inside) == 0 && g_rmdir (store_file) == 0);
 	nemo_metadata_store_set_string ("file:///tmp/new", "other-key", "o");
 	nemo_metadata_store_flush ();

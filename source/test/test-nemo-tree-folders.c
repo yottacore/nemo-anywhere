@@ -262,9 +262,7 @@ main (int argc, char *argv[])
 		g_free (top);
 	}
 #ifndef G_OS_WIN32
-	/* linker holds only a link onto a share, and local-link only one to a
-	   local folder. The share's folder is real, so following the link would
-	   find a folder there. */
+	/* linker has only a link onto a share in it, and local-link only one to a local folder. The share's folder is real, so following the link would find a folder there. */
 	make_dir ("share/far");
 	make_dir ("tree/linker");
 	make_dir ("tree/local-link");

@@ -5,9 +5,9 @@
 <!-- markdownlint-disable MD041 -- First line in a file should be a top-level heading -->
 <div align="center">
 
+[![Release](https://img.shields.io/github/v/release/yottacore/nemo-anywhere?include_prereleases&label=release)](https://github.com/yottacore/nemo-anywhere/releases)
 ![Made with](https://img.shields.io/badge/Made%20with-C-1f425f.svg)
 ![License: GPL v2](https://img.shields.io/badge/License-GPLv2-blue.svg)
-[![Release](https://img.shields.io/github/v/release/yottacore/nemo-anywhere?include_prereleases&label=release)](https://github.com/yottacore/nemo-anywhere/releases)
 
 </div>
 <!--
@@ -33,7 +33,7 @@
 <table style="border: none; border-collapse: collapse;">
 	<tr style="border: none; border-collapse: collapse;">
 		<td style="border: none; border-collapse: collapse;"><img src="assets/logo.png" alt="Logo" width="160"/></td>
-		<td style="border: none;">This is the legendary Nemo file manager, ported to Windows and FreeBSD, with macOS to follow - as well as to Linux without the Cinnamon dependency. It also has several major new convenience features.</td>
+		<td style="border: none;">This is the legendary Nemo file manager, ported to Windows and FreeBSD, and to any Linux desktop without needing Cinnamon. It also has a lot of new features, most of them about getting everyday file work done with fewer surprises.</td>
 	</tr>
 </table>
 
@@ -43,6 +43,8 @@
 
 <!-- [![Video](https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg)](https://www.youtube.com/watch?v=VIDEO_ID) -->
 
+[Download](https://github.com/yottacore/nemo-anywhere/releases) | [Install](#installation) | [What's new](changelog.md) | [Report a problem](https://github.com/yottacore/nemo-anywhere/issues)
+
 </div>
 
 <!-- TOC ignore:true -->
@@ -51,12 +53,23 @@
 <!-- TOC -->
 
 - [Why](#why)
-- [Existing features](#existing-features)
+	- [Who it's for](#who-its-for)
+- [What Nemo already does well](#what-nemo-already-does-well)
 - [What this fork adds or improves](#what-this-fork-adds-or-improves)
+	- [Runs anywhere](#runs-anywhere)
+	- [On Windows](#on-windows)
+	- [Safer moves and deletes](#safer-moves-and-deletes)
+	- [Archives](#archives)
+	- [Links and shortcuts](#links-and-shortcuts)
+	- [Thumbnails](#thumbnails)
+	- [Search](#search)
+	- [Views and everyday use](#views-and-everyday-use)
+	- [Settings](#settings)
 - [Status](#status)
 - [Icon themes](#icon-themes)
 	- [Add your own theme](#add-your-own-theme)
 - [Installation](#installation)
+- [Contributing](#contributing)
 - [Longer-term roadmap](#longer-term-roadmap)
 - [Copyright and license](#copyright-and-license)
 
@@ -64,193 +77,197 @@
 
 ## Why
 
-Nemo is one of the best file managers going. It (and its ancestors) has decades of development work and polish.
+Nemo is one of the best file managers around. It and its ancestors have decades of development and polish behind them. But it's tied closely to the Cinnamon desktop on Linux.
 
-But: it's tightly integrated into the Linux Cinnamon desktop.
+Nemo Anywhere removes the Cinnamon dependency, and the Linux one too, along with any heavy desktop integration. It doesn't replace the file manager or desktop you have now. It can run beside either of them, the original Nemo included, since the two don't conflict.
 
-This project removes the Cinnamon (and even Linux) dependency, and also removes any heavy desktop integration. Your existing file and desktop manager is unaffected. (Which can even be the original Nemo, since they don't conflict.)
+- **Linux**: It runs on any desktop, or none. It doesn't need any of the Cinnamon stack, but it runs fine on Cinnamon too. It never tries to draw the desktop or take it over from whatever does.
 
-It's installable (almost) anywhere/everywhere, or at least to every desktop OS.
+- **Windows**: It's a real native build rather than a compatibility layer.
 
-That means, in order:
+- **FreeBSD**: It's a native build too, with a `.pkg` package.
 
-- **Linux**:
+There's one codebase for every platform.
 
-	- Runs standalone on any desktop.
+Nemo Anywhere is opinionated. It manages files and folders and nothing else, but it builds in more of the file work you need, the same on every platform. So nothing depends on third-party programs, plugins, or extensions that exist on only one of them.
 
-	- No Cinnamon stack dependencies. (But it runs on the Cinnamon desktop just fine.)
+This is an independent, unofficial hard fork of [linuxmint/nemo](https://github.com/linuxmint/nemo), taken at the 6.6.4 release. It isn't affiliated with, endorsed by, or supported by Linux Mint, the Cinnamon team, or GNOME. Report issues here, never upstream. Provenance details are in [fork.md](fork.md).
 
-	- It doesn't try to compete with existing desktop managers for control of desktop rendering.
+### Who it's for
 
-- **Windows**: A real native build, not a compatibility shim. Inclusion in the Windows app store, winget, and choco are underway.
+It's a good fit if you want the same file manager on Linux, Windows, and FreeBSD, or you like Nemo but don't run Cinnamon.
 
-- **BSD**: A native FreeBSD build, with a `.pkg` package.
+It probably isn't the right pick yet if you need any of these:
 
-- **macOS**: Buildable, with an app store build underway.
+- A file manager that draws desktop icons. That part of Nemo was removed on purpose.
 
-There is one codebase for all platforms.
+- A macOS build. There isn't one yet.
 
-Nemo Anywhere is opinionated: It manages files and folders, nothing else. And it does more of the file management functions you need, built in, on every platform, so nothing depends on third-party programs, plugins or extensions that only exist on one of them.
+- A code-signed Windows exe. Windows may warn the first time it runs.
 
-This is an independent, unofficial hard fork of [linuxmint/nemo](https://github.com/linuxmint/nemo), taken at the 6.6.4 release. It is not affiliated with, endorsed by, or supported by Linux Mint, the Cinnamon team, or GNOME.
-
-Report issues here, never upstream. Provenance details live in [fork.md](fork.md).
-
-## Existing features
+## What Nemo already does well
 
 These are the features that make Nemo worth porting:
 
-- Navigation is fast and no-nonsense. Back, forward, up and refresh are there, with breadcrumbs or a path box, whichever you pick.
+- Navigation is fast and no-nonsense. Back, forward, up, and refresh are there, with breadcrumbs or a path box, whichever you pick.
 
-- File operations show real progress. You can see what is happening, and how far along it is.
+- File operations show real progress, so you can see what's happening and how far along it is.
 
-- Folder contents merging is intuitive. No more accidental clobbering.
+- Merging folder contents is easy to follow, so nothing gets overwritten by accident.
 
 - Open in terminal is built in.
 
 - It has proper bookmarks.
 
-- Copies use near-instant and near-zero-size CoW copies automatically, if the underlying filesystem allows it.
+- Copies are near instant and take almost no extra space, where the filesystem supports copy-on-write.
 
 ## What this fork adds or improves
 
-- **Cinnamon Desktop isn't required**.
+### Runs anywhere
 
-- **Linux isn't required**. Windows is a real native build, not a compatibility layer. (So is FreeBSD.) You can install it from here, and Windows Store and Apple Store downloads are underway.
+- Cinnamon isn't required, and neither is Linux.
 
-- On Windows it's one executable. The whole runtime is packed inside it, so there's nothing to install and nothing to keep in sync. Copy it where you like and run it.
+- On Windows it's one executable. The whole runtime is packed inside it, so there's nothing to install and nothing to keep in sync. Copy it where you like and run it. Starting with the release after 1.0.0-beta2 there's an installer too, for a Start menu entry.
 
 	- It's the same idea as an AppImage or a Flatpak, without the runtime or the sandbox.
 
-	- On Linux it stays a small folder that uses the GTK3 your distro already has, because that's what a Linux user expects, and it keeps the download tiny.
+	- On Linux it stays a small folder that uses the GTK3 your distro already has. That's what a Linux user expects, and it keeps the download small.
 
-- **Windows features**:
+- Each new window is its own process, so if one crashes, the rest keep going. It's a setting, on by default. If Nemo Anywhere does crash, a crash report is written next to the settings file.
 
-	- A conscious decision was made to avoid Explorer integration at any cost, since we can't let an Explorer crash bring Nemo Anywhere down with it. Nemo Anywhere only links to shell32.dll in its own process space, which provides most native Windows functionality.
-
-	- The native Windows Recycle Bin can be browsed, restored from, and emptied.
-
-	- Alt+Enter opens the same Properties sheet Explorer shows, tabs from other programs included.
-
-	- `.lnk` shortcuts can be made, edited and opened the same way Explorer does. Shortcuts, symlinks and junctions each get their own overlay, so they are easy to tell apart. (You can make hardlinks too.)
-
-	- Each fixed drive shows in the sidebar with a usage bar.
-
-	- Dot files and files with the hidden attribute each have a switch. Ctrl+H flips both. (They can also be independently hidden.)
-
-	- Includes right-click options like "Open in Windows Terminal", "Open as Administrator", "Open with Explorer", and "Copy path" with either kind of slash.
-
-	- Light or dark follows the Windows setting. There are 4 icon sets drawn to match XP, 7, 10, and 11.
-
-	- Per-monitor DPI-aware.
-
-	- File associations are read from the registry and never written to it. "Set as default" saves its choice in the settings file.
-
-- Every instance gets its own process. (Optional, on by default.) Unlike with most file managers - e.g. Windows Explorer, macOS Finder, Nautilus, Gnome, etc. - if one instance crashes, the rest keep going.
-
-	- If Nemo Anywhere does crash, a crash report gets written next to the settings file.
-
-- Archive handling is integrated, and more advanced. No more third-party GUI application dependencies that don't feel integrated, and don't support the archive format's best options.
-
-	- Create and extract zip, tar and 7z natively. Features like split volumes, 7z passwords, and all rar features are automatically enabled if the native 7z and/or rar CLI programs are installed.
-
-	- Right-click Extract reads most archive types, with real progress and a question when a file already exists. Nothing in an archive can be written outside the folder it's extracted into.
-
-	- Compress can delete the original contents afterward (off by default). It reads the finished archive back first and checks every file and size, and only then sends the originals to the trash.
-
-- Comprehensive link creation options:
-
-	- "Make link" asks what to make: a symlink, a hardlink, or a Windows shortcut.
-
-	- Reading and creating Windows `.lnk` shortcuts work on Linux and macOS too. (But unfortunately, on those platforms, the Windows shortcut format only works in Nemo Anywhere.) The nuances of behavioral differences between symlinks and shortcuts work on Linux and macOS just as they do on Windows.
-
-	- On Windows, directory junctions are also offered as a (generally superior) option.
-
-	- For symlinks, you can choose relative or absolute path.
-
-		- Note: Shortcuts, by Microsoft definition, handily contain both relative and absolute paths, plus a portable path such as `%USERPROFILE%\Documents`. This helps the shortcut format overcome the limitations of relative vs absolute symbolic links.
-
-- Windows environment variables and backslashes work on Linux and macOS. Linux and macOS variables and forward slashes work on Windows.
-
-- The thumbnail-caching engine has been modernized:
-
-	- A folder of pictures has all its thumbnails generated as soon as it opens - top down, to minimize I/O contention and maximize total speed.
-
-	- It no longer gets confused by showing the wrong thumbnail for renamed files that have the same filename and size but different content.
-
-	- Photoshop, HEIC, and most camera raw files get thumbnails too. If ImageMagick is installed, thumbnails also work for JPEG 2000, EXR, and a few dozen more.
-
-	- The thumbnail cache is cleaned up once in a while in the background, rather than growing forever.
-
-	- Image thumbnails get their own (larger) thumbnail size, and folders with mostly images auto-switch to large thumbnail view (which can be disabled), while regular folders maintain their normal view.
-
-- List view column sizing is no longer a mess. They intelligently size themselves by priority to what is in them, and the space given. A scrollbar appears before columns get squeezed too narrow to read.
-
-- There's a handy new "extension" column, in addition to "file type".
-
-- Moves and deletes are safer:
-
-	- A drag that moves files alerts you to what it's about to do first. (One of the easiest ways to lose track of a file in any graphical file manager is an accidental drag to some folder you didn't see it drop in.) A copy goes through without a word unless you opt in to that check also. A dropped link opens a "Make link" dialog, so you can pick what kind (or cancel).
-
-	- A large delete, or one generated with no user input, prompts even with confirmation turned off.
-
-	- Trash and delete operations record what they did: how many items, which folder, the first name in the batch, and what set it off.
-
-	- Links are never followed on a delete or move. Only the link itself goes. Copying a link asks whether to keep it as a link, or copy what it points to.
-
-	- Only a window can trash, delete or move files. Another program on the session bus can't (which Nemo's old desktop interface allowed).
-
-- Alternate rows can be shaded, off by default. Selection and hover still show through it.
-
-- Places and the folder tree can now both open at the same time. The tree lists folders only, and a folder with nothing under it gets no expander.
-
-- Tabs are as wide as their title. With full paths on, a path too long to fit is shortened a step at a time, and the name of the folder itself is always kept. The active tab shows as much of the path as possible.
-
-- Every folder follows one set of view defaults, unless per-folder settings are turned on.
-
-- Going to a network address, such as `smb://`, `sftp://`, or a `\\server\share` path, shows a spinner and "Connecting to server..." in the path bar until the server responds or the attempt times out. Meanwhile that window takes no other input, so nothing done in it is lost when the share opens, and it slowly fades between grayed out and normal so it's clear it's busy rather than frozen. With animations turned off it stays grayed instead. Escape stops the attempt, and other windows stay usable.
-
-- Window size and zoom are remembered for each monitor, by its resolution and DPI. A window dragged to another monitor takes the size and zoom last used there. (Coming soon.)
-
-- Search has several improvements:
-
-	- Search results can be grouped under the folder they came from. A flat list of thirty files all called `notes.txt` tells you nothing; a row per folder with the matches under it tells you where to look. It's one toggle in the search bar, and the results are the same either way.
-
-	- Search results keep the columns you pick, the order you drag them into, and how they are sorted. By default they show Name, Ext, Size, Date modified, and Location. They open in the list view, whatever view the folder is in, and switching views there leaves the folder's view alone.
-
-	- Content search reads Word, Excel, PowerPoint, OpenDocument, and EPUB files by itself. It needs no helper scripts and no office suite.
-
-	- On Windows, the search index can be used for faster searches. It is off by default, since it only knows the folders it was told to watch.
-
-	- Escape leaves search and goes back to the folder, from the search box or from the results. In the results a selection is cleared first, so it takes a second Escape.
-
-- F2 on several files at once opens a bulk renamer, and the setting comes filled in with one that's installed: Thunar's or KRename on Linux, ReNamer or Ant Renamer on Windows. Any program that takes a list of files will do.
-
-- Settings live in one plain text file you can read and edit. There's no registry, no dconf and no compiled schema. Editing it by hand does the same thing as changing the setting in the dialog.
+- Windows environment variables and backslashes work on Linux and BSD. Linux variables, `~`, and forward slashes work on Windows.
 
 - Copy, paste, and drag work with the platform's own file manager, in both directions.
 
-- Features that a platform can't do are either hidden or visually disabled.
+- Features that a platform can't do are hidden or grayed out.
 
-- Releases can be checked. Every download is published with checksums, and the Linux builds can be rebuilt from their commit to the same bytes. That starts with the release after 1.0.0-beta2.
+### On Windows
 
-- Dozens of "minor papercut" fixes and "quality-of-life" improvements.
+- It stays out of Explorer on purpose, so an Explorer crash can't take Nemo Anywhere down with it. Nemo Anywhere still uses the Windows shell inside its own process, which gives it most of the native Windows features.
+
+- The Windows Recycle Bin can be browsed, restored from, and emptied.
+
+- Alt+Enter opens the same Properties sheet Explorer shows, with tabs from other programs included.
+
+- `.lnk` shortcuts can be made, edited, and opened the way Explorer does it. Shortcuts, symlinks, and junctions each get their own overlay, so they're easy to tell apart. Hardlinks can be made too.
+
+- Each fixed drive shows in the sidebar with a usage bar.
+
+- Dot files and files with the hidden attribute each have their own switch, and Ctrl+H flips both.
+
+- The right-click menu has "Open in Windows Terminal", "Open as Administrator", "Open with Explorer", and "Copy path" with either kind of slash.
+
+- Light or dark follows the Windows setting. There are 4 icon sets drawn to match XP, 7, 10, and 11.
+
+- It's per-monitor DPI aware, so it stays sharp on a scaled display.
+
+- File associations are read from the registry and never written to it. "Set as default" saves its choice in the settings file.
+
+- Searches can use the Windows Search index to go faster. That's off by default, since the index only knows the folders it was told to watch.
+
+### Safer moves and deletes
+
+- A drag that moves files says what it's about to do and asks first. A drag to the wrong folder is one of the easiest ways to lose track of a file in any graphical file manager. Copies go through without asking, unless you turn that on too.
+
+- A large delete, or one that nobody clicked or typed, asks first even with confirmation turned off.
+
+- Every trash and delete is logged with how many items, which folder, the first name, and what started it.
+
+- Links are never followed on a delete or a move, so only the link itself goes. Copying a link asks whether to keep it as a link or copy what it points to.
+
+- Only a window can trash, delete, or move files. Another program on the session bus can't, which the old Nemo desktop interface allowed.
+
+### Archives
+
+Archive handling is built in, so there's no separate archive program to install or switch to.
+
+- Zip, tar, and 7z are created and extracted natively. Split volumes, 7z passwords, and full rar support turn on by themselves when the 7z or rar command-line programs are installed.
+
+- Right-click Extract reads most archive types, with real progress and a question when a file already exists. Nothing in an archive can be written outside the folder it's extracted into.
+
+- Compress can delete the originals afterward, which is off by default. It reads the finished archive back first and checks every file and size, and only then sends the originals to the trash.
+
+### Links and shortcuts
+
+- "Make link" asks what to make: a symlink, a hardlink, or a Windows shortcut. On Windows, folders also get a directory junction, which is usually the better choice there.
+
+- A symlink can use a relative or an absolute path.
+
+- Windows `.lnk` shortcuts can be read and made on Linux and BSD too, and they behave the same as on Windows. Only Nemo Anywhere opens them there, though.
+
+	- A shortcut stores a relative path, an absolute path, and a portable one such as `%USERPROFILE%\Documents`, so it keeps working in cases where a symlink of either kind would break.
+
+### Thumbnails
+
+- A folder of pictures gets all its thumbnails made as soon as it opens, from the top down, so the disk reads in order and the whole folder finishes sooner.
+
+- A renamed file never shows the wrong thumbnail, even when another file once had the same name and size.
+
+- Photoshop files and most camera raw files get thumbnails. If ImageMagick is installed, so do HEIC, JPEG 2000, EXR, and a few dozen more formats.
+
+- The thumbnail cache is cleaned up in the background now and then, rather than growing forever.
+
+- A folder that's mostly pictures opens in Image thumbnail view, at a larger size, and other folders keep their normal view. That can be turned off.
+
+### Search
+
+- Search results can be grouped under the folder they came from. A flat list of 30 files all called `notes.txt` doesn't tell you much, but a row per folder with the matches under it tells you where to look. It's one toggle in the search bar, and the results are the same either way.
+
+- Search results keep the columns you pick, the order you drag them into, and how they're sorted. They open in Detailed view, whatever view the folder is in, and switching views there leaves the folder's view alone.
+
+- Content search reads Word, Excel, PowerPoint, OpenDocument, and EPUB files by itself. It doesn't need any helper scripts or an office suite.
+
+- Escape leaves search and goes back to the folder, from the search box or from the results. In the results a selection is cleared first, so it takes a second Escape.
+
+### Views and everyday use
+
+- Detailed view sizes its columns by what's in them and the space there is, so they're no longer a mess. A scrollbar shows up before a column gets too narrow to read.
+
+- There's a new Ext column for the extension, beside File type.
+
+- There's a fourth view, Image thumbnail view, on Ctrl+4.
+
+- Each selected item has a faint checkmark, so it's always clear what a command will act on. The selection model is a setting, with upstream Nemo's behavior as one of the choices.
+
+- Places and the folder tree can both be open at once. The tree lists only folders, and a folder with nothing under it gets no expander.
+
+- Going to a network address, such as `smb://`, `sftp://`, or a `\\server\share` path, shows "Connecting to server..." in the path bar until the server responds or the attempt times out. The window fades in and out so it's clear it's busy rather than frozen, and it doesn't take input meanwhile, so nothing typed is lost. Escape stops the attempt, and other windows stay usable.
+
+- Tabs are as wide as their title. With full paths on, a path too long to fit is shortened a step at a time, and the folder's own name is always kept.
+
+- Alternate rows can be shaded, which is off by default. Selection and hover still show through.
+
+- A new folder's name can be a path, such as `photos/2026/june`, and every folder in it is made.
+
+- F2 on several files at once opens a bulk renamer. The setting comes filled in with one that's installed, such as Thunar's or KRename on Linux, or ReNamer or Ant Renamer on Windows. Any program that takes a list of files will do.
+
+- Dozens of smaller fixes and quality-of-life changes.
+
+### Settings
+
+- Settings are in one plain text file you can read and edit. There's no registry, no dconf, and no compiled schema. Editing the file by hand does the same thing as changing the setting in the dialog.
+
+- A search field at the top of Settings finds a setting as you type, including by other names for it, such as "recycle bin".
+
+- The menu shortcuts can be changed on the Keyboard tab.
+
+- Every folder follows one set of view defaults, unless per-folder settings are turned on. Sorting can be remembered per folder on its own.
 
 ## Status
 
-Currently beta - for options tuning and visual polish. But the guts and stability are safe, solid, and ready for everyday use.
+It's in beta, for tuning options and visual polish. The core is stable and ready for everyday use.
 
-Every build goes through exhaustive static and dynamic analysis for security and memory leaks (including fuzz-testing), a full regression test suite, and comprehensive checks that guard against losing files. Finally, every build performs performance profiling.
+Before a release, the code goes through static analyzers, memory and leak checks under sanitizers, fuzzing, a full regression test suite, and checks that guard against losing files. There's a profiling run as well.
 
-Linux release builds are reproducible. A rebuild of a release's tag gives the same bytes, and every release comes with a sha256 checksums file.
+Every release comes with a sha256 checksums file. Starting with the release after 1.0.0-beta2, Linux release builds are reproducible, so a rebuild of a release's tag gives the same bytes.
 
 Current limitations:
 
-- All prerelease builds, as a build rule, enable the option "Paranoid mode for move, overwrite, trash, and delete". It's built into all possible trash/delete/move code paths (replacing the existing dialogs where possible), as an extra safety net for all prereleases - whether needed or not. It can be safely turned off in Settings.
+- Prereleases turn on "Paranoid mode for move, overwrite, trash, and delete" by default. It sends every such action through a confirmation that's hard to OK by accident, even when nobody started the action by hand. That's a release rule for every prerelease, rather than a sign of a known problem. It can be turned off in Settings.
 
 - The Windows exe isn't code-signed yet, so Windows may warn the first time it runs.
 
-- macOS isn't built yet.
+- There's no macOS build yet.
 
 Details are in these docs:
 
@@ -264,35 +281,55 @@ Details are in these docs:
 
 ## Icon themes
 
-24 icon sets, light and dark, are built into the Windows build, so there's nothing to download. Linux and BSD builds use the icon themes the desktop already has. Pick one in **Settings -> Appearance**; the Style picker moves the Icons picker to match, so a Windows 11 window frame doesn't come with macOS icons unless you ask for it.
+The Windows build comes with a couple dozen icon sets, light and dark, so there's nothing to download. Linux and BSD builds use the icon themes the desktop already has. Pick one in **Settings -> Appearance**. The Style picker moves the Icons picker to match, so a Windows 11 window frame doesn't come with macOS icons unless you ask for it.
 
 ![Icon themes](assets/icon-gallery.png)
 
-Each set is shown twice, on a light background and a dark one, because half of them are drawn for a dark desktop. The 4 Windows looks for XP, 7, 10, and 11 are drawn in-house. There's no cleanly licensed set for any of them, and every set out there draws blue folders, which Windows has never had. The rest are trimmed to the roughly 180 names a file manager asks for, which limits a set to a few hundred kilobytes. Anything not drawn falls through to Adwaita.
+Each set is shown twice, on a light background and a dark one, because half of them are drawn for a dark desktop. The 4 Windows sets for XP, 7, 10, and 11 are drawn for this project, since there's no cleanly licensed set for any of them. The rest are trimmed to the icons a file manager uses, which keeps each set to a few hundred kilobytes. Anything a set doesn't have falls back to Adwaita.
 
 Provenance and license for every vendored set are in [vendor/README.md](vendor/README.md).
 
 ### Add your own theme
 
-On Linux and BSD, Nemo Anywhere inherits whatever widget and icon theme is set at the desktop level (as one would expect).
+On Linux and BSD, Nemo Anywhere uses the widget and icon themes set for the desktop, as you'd expect.
 
-But on Windows, you can drop a theme folder into the icons directory beside your settings file, and it appears in the picker on the next launch - `~/.config/nemo-anywhere/icons/` on Linux and BSD, `%APPDATA%\nemo-anywhere\icons\` on Windows, `~/Library/Application Support/nemo-anywhere/icons/` on macOS. Widget themes work the same way in `themes/` beside it. Both folders are created empty on first run.
+On any platform, you can also drop an icon theme folder into the `icons` folder beside your settings file, and it shows up in the picker on the next launch. That's `~/.config/nemo-anywhere/icons/` on Linux and BSD, and `%APPDATA%\nemo-anywhere\icons\` on Windows. Widget themes work the same way, in `themes` beside it. Both folders are created empty on first run.
 
-[filesystem/README.md](filesystem/README.md) covers the layout, the two optional `index.theme` keys that tell the picker which modes a theme suits, and one-line fetch commands for Buuf - a set worth having that can't be bundled, because its NonCommercial license rules it out of anything distributed.
+[filesystem/README.md](filesystem/README.md) covers the layout, the 3 optional `index.theme` keys that tell the picker what to call a theme and which modes it suits, and one-line fetch commands for Buuf. Buuf is a set worth having, but its NonCommercial license rules it out of anything distributed, so it can't be bundled.
 
 ## Installation
 
-Packages, installers, the one-line install scripts, and the plain tarball are in [install.md](install.md). To build it and work on it, see [building.md](building.md).
+Downloads are on the [releases page](https://github.com/yottacore/nemo-anywhere/releases): a portable Windows exe, `.deb` and `.rpm` packages, and a plain Linux tarball. A Windows installer and a FreeBSD `.pkg` start with the release after 1.0.0-beta2.
+
+Or install with one command. It downloads the right build, checks its checksum, says what it's about to do, and waits for a yes.
+
+On Linux, BSD, or WSL:
+
+~~~bash
+bash <(curl -fsSL https://raw.githubusercontent.com/yottacore/nemo-anywhere/main/install.bash)
+~~~
+
+On Windows, in PowerShell:
+
+~~~powershell
+& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/yottacore/nemo-anywhere/main/install.ps1')))
+~~~
+
+[install.md](install.md) has the details for each package, the script options, where everything goes, and how to remove it. To build it and work on it, see [building.md](building.md).
+
+## Contributing
+
+Bug reports and ideas are welcome in [issues](https://github.com/yottacore/nemo-anywhere/issues). [contributing.md](contributing.md) says how to report a bug or send a change, and the [backlog](project/backlog.md) shows what's already planned.
 
 ## Longer-term roadmap
 
-For maximum cross-platform portability, Nemo Anywhere needs to move off of not just GTK+ v3, but GTK+ period. While GTK+ v3 works and looks nice, it's no longer actively developed, is basically stuck with C, and is not as reliable on Windows and macOS as, say, Qt. That's what the sister project [Captain Nemo](https://github.com/t00mietum/captain-nemo) is for, once this project reaches a few stable rounds.
+For the widest cross-platform reach, the app eventually needs to move off GTK. GTK 3 works and looks nice, but it's no longer actively developed, it ties the code to C, and it isn't as dependable on Windows and macOS as some other toolkits. That's what the sister project [Captain Nemo](https://github.com/t00mietum/captain-nemo) is for, once this project has had a few stable releases.
 
 ## Copyright and license
 
-The [original Nemo](https://github.com/linuxmint/nemo) is the work of the Linux Mint project and [many contributors](https://github.com/linuxmint/nemo/graphs/contributors), and is itself a hard fork from 2012 of [GNOME Files aka Nautilus](https://github.com/GNOME/nautilus).
+The [original Nemo](https://github.com/linuxmint/nemo) is the work of the Linux Mint project and [many contributors](https://github.com/linuxmint/nemo/graphs/contributors). It's itself a hard fork, from 2012, of [GNOME Files, also known as Nautilus](https://github.com/GNOME/nautilus).
 
-This repository, although also a hard fork, retains all original copyright and license notices; see `license.txt` (originally 'COPYING'), `license-lib.txt` (originally 'COPYING.LIB'), `license-docs.txt` (originally 'COPYING-DOCS'), and `license-for-extensions.txt` (originally 'COPYING.EXTENSIONS').
+This repository is a hard fork too, and keeps all the original copyright and license notices. They're in `license.txt` (originally `COPYING`), `license-lib.txt` (originally `COPYING.LIB`), `license-docs.txt` (originally `COPYING-DOCS`), and `license-for-extensions.txt` (originally `COPYING.EXTENSIONS`).
 
 The sound files the demo recorder mixes into its video are third-party, under their own terms, and aren't part of the application. Sources and licenses are in `cicd/utility/demo-video/sounds/LICENSES.txt`.
 
@@ -300,4 +337,4 @@ The design docs in `project/design_docs/` are under [CC BY 4.0](https://creative
 
 > Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)<br>
 > Upstream code Copyrights © [Nemo authors](https://github.com/linuxmint/nemo/graphs/contributors).<br />
-> Licensed under [GNU GPL v2](https://opensource.org/license/GPL-2.0) license. No warranty.
+> Licensed under [GNU GPL v2](https://opensource.org/license/GPL-2.0) license. Most of `source/libnemo-extension/` is under the GNU LGPL v2 instead, as each file says. No warranty.

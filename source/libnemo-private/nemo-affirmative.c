@@ -28,7 +28,7 @@
 
 #include "nemo-global-preferences.h"
 
-/* Switch on is NULL until 2026102019174514 fills it in. */
+/* The "Switch on" words stay NULL until 2026102019174514 is done. */
 static const struct {
 	const char *off;
 	const char *on;

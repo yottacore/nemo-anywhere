@@ -32,7 +32,7 @@ The license is GPL-2.0-only, version two and not "or later". Anything contribute
 
 ## Reporting a bug
 
-Useful reports have four things:
+Useful reports have 4 things:
 
 - Which build, from `nemo-anywhere --version`.
 

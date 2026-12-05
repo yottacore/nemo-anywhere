@@ -41,9 +41,7 @@ typedef struct {
 void        nemo_settings_revert_set_hooks (GtkWidget                     *control,
 					    const NemoSettingsRevertHooks *hooks);
 
-/* An arrow after every control under pages that writes a settings key, and the
-   key's description as the tooltip of any that has none. Call once every
-   control is bound. */
+/* Puts an arrow after every control under pages that writes a settings key, and gives any of them without a tooltip the key's description. Call once every control is bound. */
 void        nemo_settings_revert_setup     (GtkWidget *pages);
 
 /* Returns: (transfer none) the control's arrow, or NULL */
@@ -58,8 +56,7 @@ GtkWidget  *nemo_settings_revert_placed    (GtkWidget *control);
    or NULL */
 char       *nemo_settings_revert_tooltip   (GtkWidget *control);
 
-/* Why the widget can't be used, put first in its tooltip and in those of what's
-   in it while the widget itself is grayed. Copied. NULL takes it off. */
+/* Sets why the widget can't be used. While the widget is grayed, the reason goes first in its tooltip and in the tooltips of its children. The text is copied, and NULL takes it off. */
 void        nemo_settings_revert_set_why   (GtkWidget  *widget,
 					    const char *why);
 

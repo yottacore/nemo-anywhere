@@ -869,8 +869,8 @@ set_or_update_root_metadata (const gchar        *attr_name,
         t_n_v = g_strsplit (old_metadata[i], "==", 3);
 
         /* Same guard as the remove path: a row with no "==" has no t_n_v[1].
-         * A second row for the same name, written by hand, goes: entry can only
-         * be in the list once, or it is freed twice. */
+         * A second row for the same name, written by hand, is dropped, since
+         * entry can only be in the list once or it's freed twice. */
         if (t_n_v[0] != NULL && t_n_v[1] != NULL &&
             g_strcmp0 (t_n_v[1], attr_name) == 0)
         {

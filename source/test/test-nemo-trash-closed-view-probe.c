@@ -274,7 +274,7 @@ item_count (void)
 	return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
 }
 
-/* Up to sixty seconds in all. */
+/* Up to 60 seconds in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -373,8 +373,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		gtk_dialog_response (GTK_DIALOG (guard), GTK_RESPONSE_CANCEL);
 		break;
 	case 5:
-		/* The job ends on the next turns of the loop. The program may quit
-		   then too, and finish runs at exit. */
+		/* The job ends on the next turns of the loop. The program may quit then too, and finish runs at exit. */
 		if (waited - step_at < 30) {
 			return G_SOURCE_CONTINUE;
 		}

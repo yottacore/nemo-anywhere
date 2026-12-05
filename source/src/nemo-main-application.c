@@ -561,8 +561,7 @@ show_window_early (NemoWindow *window)
 	nemo_splash_note (_("Opening the window"));
 	gtk_widget_show (GTK_WIDGET (window));
 
-	/* Shown isn't activated. Behind the splash, a window left one place back
-	 * reads as nothing having opened. */
+	/* Showing a window doesn't activate it, and a window left one place back, behind the splash, looks like nothing opened. */
 	gtk_window_present (GTK_WINDOW (window));
 }
 

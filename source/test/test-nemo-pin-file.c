@@ -1,6 +1,6 @@
 /* Pin File stores the pin, the file says it's pinned right away and after its
  * info reloads, and it sorts first. Unpin takes the key out again. A metadata
- * write also has to reach the kept favorite answer. */
+ * write also has to update the kept favorite answer. */
 
 #include <config.h>
 
@@ -115,7 +115,7 @@ main (int argc, char *argv[])
 	reload (b);
 	check (!nemo_file_get_pinning (b));
 
-	/* The favorite answer is kept the same way, so a write has to reach it too. */
+	/* The favorite answer is kept the same way, so a write has to update it too. */
 	check (!nemo_file_get_is_favorite (a));
 	nemo_file_set_boolean_metadata (a, NEMO_METADATA_KEY_FAVORITE, FALSE, TRUE);
 	favorite = nemo_file_get_is_favorite (a);

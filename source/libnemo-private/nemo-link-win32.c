@@ -228,8 +228,8 @@ nemo_win32_link_read_target (const char  *link_path,
 		length = subst_length;
 	}
 
-	/* The offsets are the file's word, and nothing past what came back is
-	   ours to read. */
+	/* The offsets come from the file, so they aren't trusted, and nothing
+	   past what came back is ours to read. */
 	if ((gsize) ((const char *) names - buffer) + offset + length > returned) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't read the link."));
@@ -339,7 +339,7 @@ try_junction (const char *target_path,
 		return FALSE;
 	}
 
-	/* Both names sit in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
+	/* Both names are in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
 	substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
 	print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
 	total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);

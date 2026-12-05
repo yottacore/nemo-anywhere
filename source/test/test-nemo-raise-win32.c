@@ -306,7 +306,7 @@ main (int argc, char *argv[])
 		int other_took = ask (&other, "r");
 		int wanted_took = ask (&wanted, "r");
 
-		/* a copy that never answered is broken, not a desktop that won't play */
+		/* a copy that never replied is broken, rather than a desktop that won't cooperate */
 		if (other_took < 0 || wanted_took < 0) {
 			g_printerr ("FAIL: a copy didn't reply\n");
 			finish (&wanted, &other, own);

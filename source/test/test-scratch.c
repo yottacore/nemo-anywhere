@@ -296,7 +296,7 @@ test_scratch_remove_tree (const char *path)
 
 	wait_for_font_setup ();
 	if (!reached_without_links (g_ptr_array_index (made, made_dir_holding (canon)), canon, &device)) {
-		g_printerr ("scratch: refused to remove %s, the way there isn't plain directories\n", path);
+		g_printerr ("scratch: refused to remove %s, since the path to it isn't all plain directories\n", path);
 		g_free (canon);
 		return FALSE;
 	}

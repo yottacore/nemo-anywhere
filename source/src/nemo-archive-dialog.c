@@ -414,7 +414,7 @@ link_choice_toggled (GtkToggleButton *button,
 	}
 
 	choice = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (button), "nemo-link-choice"));
-	/* symlinks has no slot for Store as junctions. */
+	/* self->symlinks has no button for Store as junctions. */
 	if (choice <= ARC_LINK_STORE_SYMLINK && GTK_WIDGET (button) == self->symlinks[choice]) {
 		arc_link_options_set_symlinks (&self->chosen.links, choice);
 	} else {
@@ -1232,9 +1232,7 @@ confirm_overwrite (ArchiveDialog *self,
 	return response == 1;
 }
 
-/* The archives separate mode would write. Worked out here as well as in the
-   job, by the same call, so that what is already there can be asked about
-   before it starts. */
+/* Returns the archives that separate mode would write. The job works them out with the same call, but they're worked out here too, so the user can be asked about existing ones before the job starts. */
 static GList *
 each_destinations (ArchiveDialog     *self,
 		   GFile             *folder,

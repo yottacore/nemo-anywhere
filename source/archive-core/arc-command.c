@@ -280,7 +280,7 @@ arc_password_fits_command (const char  *password,
 #ifdef G_OS_WIN32
 	if (password != NULL && strchr (password, '"') != NULL) {
 		g_set_error_literal (why, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-				     _("7-Zip and RAR can't be handed a password with a \" in it on Windows."));
+				     _("7-Zip and RAR on Windows can't take a password that has a \" in it."));
 		return FALSE;
 	}
 #else
@@ -647,8 +647,8 @@ names_skipped (const char *path,
 	return FALSE;
 }
 
-/* "WARNING: Cannot open 2 files", which both end on under Windows. It names
-   nothing, so it says only how many names have to be there. */
+/* Both tools end on "WARNING: Cannot open 2 files" under Windows. The line
+   doesn't name any file, so all it gives is how many there are. */
 static gboolean
 open_count (const char *line,
 	    guint      *count)
