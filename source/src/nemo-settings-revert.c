@@ -376,8 +376,7 @@ nemo_settings_revert_tooltip (GtkWidget *control)
 	return add_why (control, out);
 }
 
-/* Run first, so the tip a control has, set in the layout or changed in code
-   since, is what the default goes after. */
+/* Connected first, so the default goes after the control's current tip, whether the layout set it or code changed it since. */
 static gboolean
 query_tooltip (GtkWidget  *control,
 	       G_GNUC_UNUSED gint x,
@@ -427,8 +426,7 @@ nemo_settings_revert_set_why (GtkWidget *widget, const char *why)
 	if (why == NULL || g_object_get_data (G_OBJECT (widget), TIP_KEY) != NULL) {
 		return;
 	}
-	/* What's in it with a tip of its own shows that, so it needs the why
-	   too. The rest falls through to the widget's. */
+	/* A child with a tip of its own shows that tip, so it needs the why too. The other children fall through to the widget's tip. */
 	hook_tipped (widget, NULL);
 	hook_tooltip (widget);
 }
@@ -438,7 +436,7 @@ update_arrow (GtkWidget *arrow)
 {
 	Item *item = g_object_get_data (G_OBJECT (arrow), NEMO_SETTINGS_REVERT_ITEM);
 
-	/* Live by the value alone, so a grayed control can still be put back. */
+	/* Only the value decides whether the arrow is live, so a grayed control can still be put back. */
 	gtk_widget_set_sensitive (arrow, !item_is_default (item));
 }
 

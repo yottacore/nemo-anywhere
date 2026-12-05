@@ -301,7 +301,7 @@ update_buttons (CurrentTab *tab)
 	gtk_widget_set_sensitive (tab->copy_to_current_button, usable);
 	gtk_widget_set_sensitive (tab->copy_to_default_button, usable);
 	gtk_widget_set_sensitive (tab->forget_button, usable && nemo_folder_settings_has_own (tab->folder));
-	/* Grayed with the page, the page says why. */
+	/* While it's grayed with the page, the page says why. */
 	nemo_settings_revert_set_why (tab->forget_button, usable ? _("This folder has no settings of its own.") : NULL);
 }
 

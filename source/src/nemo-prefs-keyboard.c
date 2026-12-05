@@ -404,7 +404,7 @@ nemo_prefs_keyboard_setup (GtkBuilder *builder)
 	top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
 	reset_all = gtk_button_new_with_mnemonic (_("_Reset all"));
 	gtk_widget_set_name (reset_all, "keyboard_reset_all");
-	gtk_widget_set_tooltip_text (reset_all, _("Put every shortcut back to the key it starts with."));
+	gtk_widget_set_tooltip_text (reset_all, _("Put every shortcut back to its default keys."));
 	gtk_box_pack_start (GTK_BOX (top), reset_all, FALSE, FALSE, 0);
 	gtk_box_pack_start (GTK_BOX (box), top, FALSE, FALSE, 0);
 

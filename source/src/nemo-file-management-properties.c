@@ -1403,7 +1403,7 @@ connect_rename_selects (GtkBuilder *builder)
 {
 	GtkWidget *check = GTK_WIDGET (W (NEMO_FILE_MANAGEMENT_PROPERTIES_RENAME_SELECTS_WHOLE_NAME_WIDGET));
 
-	/* Both live in the same box, so the swap box lasts as long as this one. */
+	/* Both are in the same box, so the swap box lasts as long as this one. */
 	g_object_set_data (G_OBJECT (check), "swap-keys-box",
 			   W (NEMO_FILE_MANAGEMENT_PROPERTIES_RENAME_SWAP_KEYS_WIDGET));
 	g_signal_connect_object (nemo_preferences,
