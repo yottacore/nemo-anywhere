@@ -555,7 +555,7 @@ nemo_file_update_metadata_from_info (NemoFile *file,
 	return changed;
 }
 
-/* Pinned and favorite are read once and kept. Metadata writes no longer come back as an info update, so a write has to forget them too, or the menu and the sort keep the old answer. */
+/* Pinned and favorite are read once and kept. Metadata writes no longer come back as an info update, so a write has to forget them too, or the menu and the sort keep the old value. */
 static void
 forget_cached_metadata (NemoFile *file)
 {
@@ -5229,7 +5229,7 @@ is_local_favorite (NemoFile *file)
     return ret;
 }
 
-/* 1 or 0 for a stored Show thumbnails pick on dir, else -1. With inheriting on the nearest parent's counts too. */
+/* 1 or 0 for a stored Show thumbnails pick on dir, else -1. With inheriting on, the nearest parent's counts too. */
 static int
 stored_show_thumbnails (NemoFile *dir)
 {
@@ -5255,7 +5255,7 @@ stored_show_thumbnails (NemoFile *dir)
     return pick;
 }
 
-/* Settings' own answer, with no per-folder or held pick. */
+/* What Settings says, ignoring any per-folder or held pick. */
 static gboolean
 show_thumbnail_by_default (NemoFile *file, GFilesystemPreviewType use_preview)
 {

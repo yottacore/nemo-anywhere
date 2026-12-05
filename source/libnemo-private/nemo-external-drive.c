@@ -98,7 +98,7 @@ path_is_external (const char *path)
 		return FALSE;
 	}
 
-	/* An empty card reader must not bring up the insert-disk prompt. */
+	/* An empty card reader mustn't bring up the insert-disk prompt. */
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old_mode);
 	if (GetVolumePathNameW (wpath, root, G_N_ELEMENTS (root))) {
 		switch (GetDriveTypeW (root)) {
