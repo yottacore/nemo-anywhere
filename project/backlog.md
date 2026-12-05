@@ -14876,7 +14876,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026092813381400
 	- Target version: rc.1
 	- Incorrect behavior: a relative symlink hardlinked into another folder ends up dangling.
-	- Expected behavior: the hardlink warning, the same file under a second name.
+	- Expected behavior: After the hardlink warning, the hardlink is the same file under a second name.
 	- Reproduced: yes, 20260928, Linux.
 	- Actual cause: the hardlink is made of the symlink itself. Windows does the same, per its documentation.
 	- Origin: 73ec92e, 20260924 (makelink). New ground. Confirmed.
@@ -14979,7 +14979,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026092813381400
 	- Target version: rc.1
 	- Incorrect behavior: a box without the image builds it from current Ubuntu 22.04 updates, so later compilers give other bytes.
-	- Expected behavior: per design.md, the same bytes on any box on any day, and per README, dependency versions are pinned.
+	- Expected behavior: The image builds the same bytes on any box on any day, per design.md, and its dependency versions are pinned, per README.
 	- Reproduced: pinned 20261003 by ddf7w, which fails on the old Dockerfile. `ubuntu:22.04` and the live archive both move, and the image on this box was built from them on 20260804.
 	- Origin: d2b180e and 860904d, before 20260917. Not seen by an earlier review. Plausible.
 	- Actual fix: the Dockerfile pins the base by digest, jammy-20260731.1, which is the base the current image was built on. apt reads the archive from snapshot.ubuntu.com as it stood on 20260804, when the current image was built.
@@ -15205,11 +15205,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Changed: the list view's row click, the icon view's find next and previous, and the icon view's Ctrl+V guard.
 		- Left on Control, per the cmdkeys item, are keyboard moves and Ctrl+space that keep the selection, in both views, Ctrl+F10 for the background menu in both views, the window's block on GTK's emoji keys, which GTK binds to Control itself, and the rename label's GtkEntry bindings. The location entry already takes either key.
 		- Left alone: the icon view's stretch keys. Nothing shows stretch handles any more.
-	- Note: unverified on a Mac. It waits on signoff because 2 keys beyond the item moved on macOS.
+	- Note: unverified on a Mac. It waited on signoff because 2 keys beyond the item moved on macOS.
 	- Test case: dddq2, the ClickPrimary lint check. Plain Control in any click or scroll handler fails the lint. It fails before the fix, at the list view line, and passes after.
 	- Verified: the Linux build is clean, without any warnings. Lint, the test ID check and the Primary mask test pass.
 	- Branch: tidy4
 	- Commit: 4078549
+	- Closed: 20261002-190511
 
 - Code review 20260928 item 16. 7z reads `*` and `?` in a left-out linked folder's name as wildcards.
 	- ID: 2026092813381416
@@ -15322,10 +15323,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Sweep: every reader in the raw reader that a directory entry can start.
 	- Swept: the Olympus maker note, Panasonic's preview tag, the JPEG offset tags, strip lists, values stored outside the entry, EXIF and sub-directories, and the CR3 box walk all go through the one counted read, so the cap applies to each. Panasonic's tag was as slow as the maker note in a looping file and is in the test. The properties page reads EXIF through libexif from memory, rather than a read per entry. The search covered every `read_at` call in `nemo-raw.c`, and a grep for `ifd`, `0x927C`, maker note and the EXIF loader across `source/`.
 	- Note: reading a directory in one block, and skipping a maker note already read, were also offered. Neither is needed with the cap, and the skip wouldn't stop notes at different offsets.
-	- Note: it waits on signoff because the fix took one of the 3 the review offered. A real file that needed more reads than the cap would show the type icon. The fuzz stage still needs a run with the new seed.
+	- Note: it waited on signoff because the fix took one of the 3 the review offered. A real file that needed more reads than the cap would show the type icon. The fuzz stage still needs a run with the new seed.
 	- Test case: `dczqq Camera raw reader test` reads 3 files with a looping directory from disk, each under 0.25 s. They are the review's file, the same with camera settings, and Panasonic's preview tag, which took 8 s, 12 s and 0.8 s before. A tall uncompressed preview is still read after the directories. Fuzz seed `olympus-loop`.
 	- Branch: rawloop
 	- Commit: 1a95d6a, seed in 03e4206
+	- Closed: 20261001-152023
 
 - Code review 20260928 item 20. The file cache is never closed at quit.
 	- ID: 2026092813381420
@@ -15345,10 +15347,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: at the very end of every run, after the thumbnail threads are done, the draw counts held in memory are written and the journal is folded back into the file. The store is left open until the process ends, since a worker the quit doesn't wait for may still be using it. A run that never used the store doesn't make one. The cleanup pass is stopped first, as the dead hook meant to do.
 	- Note: closing the window, the last window, Close all windows and `--quit` all end in that same code, on Windows too. Signals aren't handled, so a copy killed by one still loses the counts, as it loses a settings change.
 	- Note: the other writes held back for a moment, settings and folder metadata, are already written in the same place. The keyboard shortcut map is saved only from the dead hook, which is its own item, 2026100113372562.
-	- Note: it waits on signoff because it changes what the program writes at quit, and the fix is neither of the 2 the review offered.
+	- Note: it waited on signoff because it changes what the program writes at quit, and the fix is neither of the 2 the review offered.
 	- Test case: `ddc84 File cache written at quit test`. The built program is closed by its window while thumbnails are being made, after they are made, and while drawing them from the store, then taken down by `--quit` from another copy. After each the journal is empty, and the last 2 raised every draw count. A `--version` run doesn't make a store.
 	- Branch: cacheclose
 	- Commit: 639757b, test in 66bd445 and 8b78915
+	- Closed: 20261001-152023
 
 - Every zip grows the program's memory by about 150 bytes, whether it finishes or is stopped.
 	- ID: 2026100307122400
@@ -15363,7 +15366,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: a zip that has finished leaves memory where it was.
 	- Reproduced: yes, 20261003, Linux. The growth per zip was the same over 64 and 192 zips, and the same for a zip that finished and one stopped partway.
 	- Origin: unknown. Not seen by an earlier review. Confirmed.
-	- Cause: every compress job takes 2 refs on its stop handle and lets go of one, so it affects every archive format, as well as zip. Extracting takes the same 2 refs. It falls under item 2026092813381423's sweep, so it is fixed there and this item closes with it.
+	- Actual cause: every compress job takes 2 refs on its stop handle and lets go of one, so it affects every archive format, as well as zip. Extracting takes the same 2 refs. It falls under item 2026092813381423's sweep, so it is fixed there and this item closes with it.
 	- Actual fix: compress and extract jobs take one ref on the stop handle. It's fixed under item 2026092813381423, whose sweep it falls under.
 	- Branch: leaks
 	- Commit: 4802a37
@@ -15402,7 +15405,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Incorrect behavior: `release.bash` pushes the tag, then runs `gh release create`. The tag starts the Windows workflow, which makes the release itself when there isn't one yet. If the local step runs late, its create fails.
 	- Expected behavior: only the local cut makes a release. Hosted builds only build, and hand their files back to it, so the release goes up whole in one step. The same holds for any later BSD, macOS or ARM build done elsewhere.
-		- Decided: 2026-10-04, replacing the first fix, where whichever side came second added to the other's release.
+		- Decided: 20261004, replacing the first fix, where whichever side came second added to the other's release.
 	- Reproduced: yes. The new cases in ddgjr fail on the old `release.bash`, where the create is refused because the release is there.
 	- Decisions:
 		- If a hosted build fails, no release is made. Run `release.bash --publish` again once it passes, and it picks up from the pushed tag.
@@ -15486,7 +15489,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- With rar, keep a link whose target is 128 bytes or more, then a file after it, and extract that archive in the app.
 	- Incorrect behavior: libarchive 3.8.9 and older misreads the link's header. With 3.7.4, bsdtar doesn't list anything for an archive with only that link, and stops with "Header CRC error" when a file follows it. With 3.8.9 it says "unsupported structure of file header extra data".
 	- Expected behavior: every entry comes out, or the app hands the archive to rar or 7-Zip.
-	- Reproduced: with bsdtar 3.7.4 on Linux and 3.8.9 on b29w, 20261013. It isn't tried through the app's Extract yet.
+	- Reproduced: with bsdtar 3.7.4 on Linux and 3.8.9 on b29w, 20261013. It wasn't tried through the app's Extract then.
 		- 20261013, through the app's Extract on Linux with libarchive 3.7.4. With a rar of a file, the link, and a file, the first file comes out, and the job fails with "The archive could not be read." and no reason, even with rar and 7-Zip installed. With the link last, the job reports success, and the link is missing.
 	- Possible cause: libarchive takes the target's length as one byte when it's 2. It's fixed upstream after 3.8.9, in libarchive `bb42a8c`.
 	- Actual cause: as in Possible cause. The library stops at the link, with an error when something follows it and as if at the end when nothing does. Extracting took a stop after the first file was written as a failed archive, and the end as the end. rar and 7-Zip were tried only while nothing was written.
@@ -15508,7 +15511,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Bug
 	- Status: Done
 	- Needs local test suite run?: no, only Windows files changed. The native suite on b29w passed, 170 OK, 0 fail, 14 skipped.
-	- Needs external testing: done 20261014. It was: ddqm2 on b29w over ssh with another user at the console, and on vm925w in that user's desktop session.
+	- Needs external testing: done 20261014, with ddqm2 on b29w over ssh with another user at the console, and on vm925w in that user's desktop session.
 	- Priority|Severity: Low
 	- Opened: 20261013-174342
 	- Opened by: native suite on b29w at dev 5ca50b7
@@ -15518,7 +15521,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: run ddqm2, Launch environment win32 test, natively on b29w.
 	- Incorrect behavior: `nemo_launch_win32_open_path` on a `.bat` fails at line 232, and "the program never wrote what it saw". The spawn, run, Open With, and copy rows pass. It's the same when run alone.
-	- Expected behavior: it passes, or exits 77 where opening by file type can't work.
+	- Expected behavior: The test passes, or exits 77 where opening by file type can't work.
 	- Reproduced: 20261013 on b29w, twice. It wasn't tried on dev before this round, or in a desktop session.
 		- 20261014 on b29w, a `.bat` opened from the user's own desktop session never ran either, so it isn't session 0.
 		- 20261014 on b29w, with wintest at the console, ddqm2 hung at the "run" row, and wintest's screen got a box about a path under collierjr's profile for each start.
@@ -15634,7 +15637,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: release-win.yml is the only workflow and the only setup-msys2 step. The native lanes start MSYS2 shells themselves, and this warning is the action's.
 	- Decisions:
 		- Kept MINGW64 and acknowledged the warning with the action's own `suppress-deprecation-warnings: msystem-mingw64`, for the rc.1 cut. The pins fix the package versions, so the hosted build works as it is.
-		- The move to UCRT64 is its own item, 2026110920004210. It changes the C runtime of the exe and every DLL, so every Windows lane and both boxes move at once, which is far past this item's cap. Since 2026-10-24 MSYS2 drops MINGW64 from leaf packages as they update, so it shouldn't wait long.
+		- The move to UCRT64 is its own item, 2026110920004210. It changes the C runtime of the exe and every DLL, so every Windows lane and both boxes move at once, which is far past this item's cap. Since 20261024 MSYS2 drops MINGW64 from leaf packages as they update, so it shouldn't wait long.
 		- dehzp lets the workflow acknowledge only that one warning, and only on MINGW64, so a new warning from the action still shows and the line can't outlive the move.
 	- Closed: 20261109-225345
 
@@ -15689,8 +15692,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Requirements: `fetch-sysroot.bash` takes the current package database, so 2 images built on different days pack different DLLs into the zip. Pin it like the hosted build, maybe from the same list.
 	- Test case: depf5, which checks that every sysroot pin is in the hosted list, by name and sha256.
-	- Closed: 20261031
-	- 20261031: fixed in 60e3fa37 under 2026103113501526. The cross sysroot comes from `cicd/win/sysroot-pins.txt`, written by `msys2-pins.bash update` from the same database as the hosted build's list.
+	- Note: 20261031, fixed in 60e3fa37 under 2026103113501526. The cross sysroot comes from `cicd/win/sysroot-pins.txt`, written by `msys2-pins.bash update` from the same database as the hosted build's list.
+	- Closed: 20261031-175956
 
 - Rename Preferences to Settings.
 	- ID: 2026100816170996
@@ -15740,7 +15743,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: bsdpkg
 	- Commit: 6f96777
 	- Test case: ddmn7, FreeBSD lane test, in the lint stage, checks what is sent, what the runner is handed, a failing suite failing the lane, the tarball's stamp and order over 2 runs, the sums file, and the lock's wrap. The suite run on FreeBSD is the test of `run-tests.bash` there.
-	- Verified 20261007: `cicd.bash -y --include-arm --include-bsd --no-publish --no-private` at 7c1debd. Stage 3 ran the FreeBSD suite, with 167 OK and 14 skipped, and stage 5 made the FreeBSD tarball and `.pkg`, which passed its package check.
+	- Verified: 20261007, `cicd.bash -y --include-arm --include-bsd --no-publish --no-private` at 7c1debd. Stage 3 ran the FreeBSD suite, with 167 OK and 14 skipped, and stage 5 made the FreeBSD tarball and `.pkg`, which passed its package check.
 	- Acceptance signoff: Self-closed: the pipeline run it waited on passed.
 	- Closed: 20261007-223145
 
@@ -15766,14 +15769,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A failed read only warns, so it doesn't throw away an hour's build.
 		- 20261007: README names the arm64 files once a release has them.
 		- The arm64 packages and their prefix check run only when the arm64 build ran in that same run. So `--no-arm`, `--no-cross` and `--quick` leave them out too, and a stale tarball is never packaged.
-	- Done 20261007: the arm64 lane reads the `.deb`'s dependencies in the release container on the arm64 box and brings them back with the tarball. `package.bash` gained `--arch` and `--depends-only`, and stage 6 makes the arm64 `.deb` and `.rpm` and runs the prefix check on them.
-	- Note 20261007: the `.rpm` spec no longer names its arch, since `rpmbuild` refuses an arch the box can't build for even with nothing to compile. The arch comes from the target instead. The x86_64 `.rpm` comes out byte for byte the same as before.
-	- Verified 20261007: ddmvx, ddmmv and ddmmw pass. ddmvx failed with the arch named in the spec, with every arch read in the local container, without a checksum check, and with `--depends-only` guessing or reading another arch. ddmmv failed without a read, with the read after the container stops, with a failed read left fatal, and with an old list kept. ddmmw failed on the pipeline and config as they were, and with `--no-cross` ignored.
-	- Verified 20261007: against the arm64 tarball already built on the arm64 box. The line read there matches the x86_64 one, since both images have the same library versions. The `.deb` says arm64 and the `.rpm` aarch64, both come out the same twice and have the tarball's date, and the prefix check passes on all 3. On Debian 13 arm64, apt finds every dependency of the `.deb`, and the program in it prints its `--version`.
+	- Done: 20261007, the arm64 lane reads the `.deb`'s dependencies in the release container on the arm64 box and brings them back with the tarball. `package.bash` gained `--arch` and `--depends-only`, and stage 6 makes the arm64 `.deb` and `.rpm` and runs the prefix check on them.
+	- Note: 20261007, the `.rpm` spec no longer names its arch, since `rpmbuild` refuses an arch the box can't build for even with nothing to compile. The arch comes from the target instead. The x86_64 `.rpm` comes out byte for byte the same as before.
+	- Verified: 20261007, ddmvx, ddmmv and ddmmw pass. ddmvx failed with the arch named in the spec, with every arch read in the local container, without a checksum check, and with `--depends-only` guessing or reading another arch. ddmmv failed without a read, with the read after the container stops, with a failed read left fatal, and with an old list kept. ddmmw failed on the pipeline and config as they were, and with `--no-cross` ignored.
+	- Verified: 20261007, against the arm64 tarball already built on the arm64 box. The line read there matches the x86_64 one, since both images have the same library versions. The `.deb` says arm64 and the `.rpm` aarch64, both come out the same twice and have the tarball's date, and the prefix check passes on all 3. On Debian 13 arm64, apt finds every dependency of the `.deb`, and the program in it prints its `--version`.
 	- Branch: armpkg
 	- Commit: 6ec5be9
 	- Test case: ddmvx checks where each arch's `.deb` gets its dependencies, and that the arm64 packages name their arch and repeat byte for byte. ddmmv checks the lane reads the line on the box and keeps it with the tarball's checksum. ddmmw checks the pipeline makes and checks arm64 packages only when it built arm64.
-	- Verified 20261007: `cicd.bash -y --include-arm --include-bsd --no-publish --no-private` at 7c1debd. The arm64 lane brought the dependency line back from the arm64 box, and stage 6 made the arm64 `.deb` and `.rpm` and passed the prefix check on both.
+	- Verified: 20261007, `cicd.bash -y --include-arm --include-bsd --no-publish --no-private` at 7c1debd. The arm64 lane brought the dependency line back from the arm64 box, and stage 6 made the arm64 `.deb` and `.rpm` and passed the prefix check on both.
 	- Acceptance signoff: Self-closed: the pipeline run it waited on passed.
 	- Closed: 20261007-223145
 
@@ -15829,7 +15832,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: stop7z
 	- Commit: ef05a4f
 	- Test case: ddeqt Archive stop time test now has a 7z case. A 4 GiB and a 16 GiB file are stopped at their first progress report. Before the fix, the 4 GiB one took 50 s and the 16 GiB one didn't end in 100 s. After, both take 0.01 s. ddetk Stopped 7z leak test fails at 82 bytes a round when the close is left out.
-	- Acceptance signoff: waiting. The archive writer's handling of a stop changed again, this time for the 7z.
+	- Acceptance signoff: closed 20261003, after waiting on signoff because the archive writer's handling of a stop changed again, this time for the 7z.
+	- Closed: 20261003-112524
 
 - Compression dialog reset: link handling per kind of link, mounted filesystems, live size totals, clearer delete check.
 	- ID: 2026092910143202
@@ -15858,7 +15862,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20260930-090000: a link onto another filesystem is followed only when both options are on. The reset button also collapses Options, and the store option's flyover says when it forces one thread. The settings comments on the command lines now say they are base flags. Nothing needs more thought now.
 		- 20261004-150000: `-r0` is added at run time to an edited rar line, from 2026100410431108.
 		- 20261005-162747: split into child items, in work order: 2026100516274126, 2026100516274163, 2026100516274200, 2026100516274237, 2026100516274275, 2026100516274312, 2026100516274349, 2026100516274386, 2026100516274423, 2026100516274460, 2026100516274498, 2026100516274535, 2026100516274572, 2026100516274609, 2026100516274646, 2026100516274683, 2026100516275399. Each has this item as its parent.
-	- Test case: its children's: 2026100516274646: dd5dm, Compress dialog height test: closed with Reset grayed at the defaults, Reset lit by a change and by a password alone, Reset clearing them and closing Options, opening by itself for remembered choices with the buttons on screen, Reset dropping them from the settings file, and a remembered lock the format can't do opening Options, shown off and grayed, and back on with rar. dcwjb, Archive settings test, test_choices: the defaults match the settings table, each choice off its default counts, a forced off shows off and leaves the choice, saving keeps it with a preset as its size, and the reset drops every key under Options and nothing else.; 2026100516274423: dd42v, Archive option combinations: the crossed rows take each Symlinks choice, Follow nested and other filesystems, and on Windows each Junctions choice, with sub on a nested filesystem and the linked folder on another one. Each Symlinks choice in the library's formats with and without a delete, on a link to a file, one to a folder and 2 that lead nowhere, and one picked alone. The library rows for the old rule are commented out with the reason. dbj83, Archive job test: the delete check with followed content changed, added and missing, the links ignored, a link back into the selection, and a followed folder on another filesystem with the option off and on; the old rule's row commented out with the reason. ddn4x, Archive scan test, check_list: the job's list for each choice. dd5dm, Compress dialog height test: the filesystem options as set reach the job.; 2026100516274460: dd42v, Archive option combinations: the crossed rows for 7z and rar go by every Symlinks choice, both filesystem options, and on Windows each Junctions choice, so rar rows mix following symlinks with keeping junctions. check_link_choice and check_dangling now run for every writer, check_loop has a followed link back up, and check_dangling_deep and check_at_names run under Follow. ddn4x, Archive scan test: a folder walked again is named, and a link that leads nowhere is marked.; 2026100516274535: dbj83, Archive job test. check_prescan_reports: the pre-scan reports at its start, midway through the core's walk, and at its end with the full count and size, all before the archive exists, for zip and for rar where it's installed, and is over once the job is. check_prescan_bar: a pre-scan over within half a second never shows the bar, one still going shows it with the count found, never sooner than half a second, and the bar goes when it ends.; 2026100516274572: dbj83, Archive job test, check_reasons: a file, a folder, and both missing; a file, and a folder with a file, in the archive and not selected; both ways at once; the sizes when the counts match; no size when a count is off; 2 files of other sizes with the same total; an ignored link. dd5dm, Compress dialog height test, probe_locked_links: the box's label.; 2026100516274386: dd5dm, Compress dialog height test, for which groups show and what is grayed for a plain file or a folder, the store choices per format and with a password or volumes, the one-thread flyover, a grayed choice coming back, the group's access key, and on Windows the Junctions defaults and a hand change sticking. dbhae, Archive options test, for the store choices per format and options, and when storing links costs threads.; 2026100516274498: dd5dm, Compress dialog height test, check_scan_sizes on a scratch tree with made-up mounts, links and a share: the total and each Follow control's change match the core's own numbers for the defaults, widened, widened with a format change, narrowed, and with a store choice. Plain files count nothing followed. A selection on a share isn't walked. Cancel frees the scan, a Compress that comes back keeps it, and the parent closing mid-scan frees it with no critical.; 2026100516274683: none new. dbhae, dcwjb, dbj83, ddav1, ddeqt, dd42v, dd5dm and the core tests stay as they are, and pass before and after.; 2026100516275399: dbj6w, dbj6x and the extract leak test ddeqn stay as they are, and pass before and after. ddx67 from 2026101312094706. ddx6z, Archive core build test: no GTK or app folder or define on a core file's compile line, and no call into GTK, GDK or nemo in the core library.; 2026100516274609: dbhae, Archive options test, each preset by label and by size reads back as its size, and typed sizes read as before. dd5dm, Compress dialog height test, for the list in order, 2 GiB to start with, and a remembered size shown as its preset or as typed.; 2026100516274275: ddn4x, Archive scan test. A scratch tree with folder and file links, a link back up that loops, a link to itself, one that leads nowhere, a `.lnk`, made-up nested, other and share mounts, a link chain onto the share, and on Windows a junction and a junction loop. Every mix's totals, changes, file and share counts, an option turned off and one turned on mid-scan, a folder reached by a link before and after its own path, the gap between reports, Cancel from outside and inside a report, a host with no walk or share check, and the app's own host. ddn29 gained the share check's fallback and forwarding. ddn4x also lists a folder that leaves the size off one name and the kind off another. dd5ht gained an absolute path that climbs back onto a share.; 2026100516274163: ddn29, Archive core test, for the junction defaults table, the fall back to Ignore, a hand change sticking, and the follow bits. dcwjb, Archive settings test, for the old values mapped over and dropped in each mix, what is and isn't remembered, and the fall back agreeing with each writer's claim for every format.; 2026100516274312: dbhae, Archive options test, for which writer gets 7z and for the added `-spd`, directly and through edited lines. dd42v, the `*` and `?` rows again with a 7-Zip line without `-spd`, and a library 7z row that stores links. dbj6x, an `s?.7z` extracted with an edited 7-Zip line.; 2026100516274349: dbhae, Archive options test, for the added `-r0` after an `-r`, and none on the extract lines. On Windows also a `rar.cmd` and a `7Z.Bat` wrapper, and a `rar.txt` that isn't one. dd42v, the picked `a.txt` beside `sub/a.txt` rows again with an edited rar line that keeps `-r`.; 2026100516274200: ddn29, Archive core test. Made-up Linux and Windows mount tables: ZFS, Btrfs, APFS, a bind mount, tmpfs, NFS, one mount over another, a folder mount on Windows, volume names, long path forms, shares and mapped drives. Also the real table, read once.; 2026100516274126: ddn29, Archive core test. ddn2a, a lint check that keeps GTK and nemo out of the core and its test, and keeps deletes, folder walks, program starts and command line splitting out of the core.; 2026100516274237: ddn29, Archive core test. The 2 worked examples with their paths in both orders, every total and change checked against the rule over 12000 random paths, and 200000 paths added and found again. `test-arc-core bench N` times N paths.
+	- Test case: its children's.
+	- Detail: detail_backlog.md, 2026092910143202
 	- Closed: 20261109-193940
 
 - Compression reset: Options opens by itself, gets a reset button, and unticks what the writer can't do.
@@ -15897,11 +15902,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: optreset
 	- Commit: c0a7ede
 	- Test case: dd5dm, Compress dialog height test: closed with Reset grayed at the defaults, Reset lit by a change and by a password alone, Reset clearing them and closing Options, opening by itself for remembered choices with the buttons on screen, Reset dropping them from the settings file, and a remembered lock the format can't do opening Options, shown off and grayed, and back on with rar. dcwjb, Archive settings test, test_choices: the defaults match the settings table, each choice off its default counts, a forced off shows off and leaves the choice, saving keeps it with a preset as its size, and the reset drops every key under Options and nothing else.
-	- Stand-in: 20261025 on vm925w at a61c4f91: dd5dm passes on the real desktop, with a 1392 px work area. Options opened by itself and the 787 px dialog stayed on screen. The lower resolution for a short screen didn't take, so that part is still to run.
-	- 20261031: not run. vm925w-iommu still can't start while vmKt6m has SPICE port 5900.
-	- 20261028: not run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
+	- Verified: 20261025 on vm925w at a61c4f91, dd5dm passes on the real desktop, with a 1392 px work area. Options opened by itself and the 787 px dialog stayed on screen. The lower resolution for a short screen didn't take, so that part was still to run.
+	- Note: 20261028, not run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m had its SPICE port 5900.
+	- Note: 20261031, not run. vm925w-iommu still couldn't start while vmKt6m had SPICE port 5900.
 	- Verified: 20261102 on vm925w, dd5dm from round1102a at 1aadd7b9, since nothing under Compress changed after it, with the work area cut to 560 px in 2 ways. In 3 runs each passed, Options got 272 px and scrolled, and the 543 px dialog stayed inside the work area. The screen kept its size, since the dialog sizes itself to the work area rather than the screen.
-	- Stand-in: none, 20261102. Only the look of Reset beside Options is left, which is a matter of taste. In Adwaita at fdce4acd its text sits about 8 px below the Options label's, grayed and lit alike, as the 20261013 note says.
+	- Note: 20261102, only the look of Reset beside Options was left, which is a matter of taste. In Adwaita at fdce4acd its text sits about 8 px below the Options label's, grayed and lit alike, as the 20261013 note says.
 	- Decisions:
 		- 20261108: what was left is a measurable misalignment rather than taste, so it's a Low Bug of its own, 2026110817490431, with a baseline check as its test. dd5dm and dcwjb test everything the requirements ask for.
 	- Acceptance signoff: Self-closed: dd5dm and dcwjb passed in the full run at d6c7ae09, and dd5dm on vm925w at 1aadd7b9.
@@ -15939,10 +15944,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- A 7z with a password and links stored can't be checked, so its originals stay. That was so before, and is filed as 2026101310525352.
 	- Done: after OK the library's job walks the selection again through the archive core's scan, by the choices as its writer can do them, and writes from that list in every format it has. A link that leads nowhere goes in as a link under Follow and Store, and is left out under Ignore. Junctions, Follow nested, and Follow other filesystems are passed to the job, and it follows a link onto a share. The delete check keeps what a followed link led to, under the link's name. What goes to the trash is still only what was selected. Compress each walks once per item through the same code. 7z and rar still take only Symlinks, as the 2 boxes, until 2026100516274460.
 	- Swept: every place that set or read the 2 boxes in the options, which are the dialog, the program command lines, the writer choice, the one-thread flyover, both checks, and 5 tests. The sweep also took in both job paths, one archive and one per item. The 7z and rar walk and check keep the 2-box rules behind one pair of helpers, for 2026100516274460 to drop.
-	- Verified: 20261013, full Linux suite 196 of 196, the archive tests under ASan and UBSan, the Windows cross build, the archive tests under wine, and lint clean apart from ddagc. dd42v, dbj83, ddn4x, and ddn29 ran natively on b29w, and dd42v failed only the rar rows that store links, as dev's does there. Each new check went red against a fault put in the code, which were the job's walk ignoring the filesystem options, the dialog passing Symlinks alone, the check counting an ignored link as in, the check not following, ignored links kept as links, a link back into the selection counted as a miss, and followed content handed to the trash.
+	- Verified: 20261013, the full Linux suite passed 196 of 196, and so did the archive tests under ASan and UBSan, the Windows cross build, the archive tests under wine, and lint apart from ddagc. dd42v, dbj83, ddn4x, and ddn29 ran natively on b29w, and dd42v failed only the rar rows that store links, as dev's does there. Each new check went red against a fault put in the code, which were the job's walk ignoring the filesystem options, the dialog passing Symlinks alone, the check counting an ignored link as in, the check not following, ignored links kept as links, a link back into the selection counted as a miss, and followed content handed to the trash.
 	- Branch: arcfollow
 	- Commit: 870bf41
-	- Test case: dd42v, Archive option combinations: the crossed rows take each Symlinks choice, Follow nested and other filesystems, and on Windows each Junctions choice, with sub on a nested filesystem and the linked folder on another one. Each Symlinks choice in the library's formats with and without a delete, on a link to a file, one to a folder and 2 that lead nowhere, and one picked alone. The library rows for the old rule are commented out with the reason. dbj83, Archive job test: the delete check with followed content changed, added and missing, the links ignored, a link back into the selection, and a followed folder on another filesystem with the option off and on; the old rule's row commented out with the reason. ddn4x, Archive scan test, check_list: the job's list for each choice. dd5dm, Compress dialog height test: the filesystem options as set are passed to the job.
+	- Test case: dd42v, Archive option combinations: the crossed rows take each Symlinks choice, Follow nested and other filesystems, and on Windows each Junctions choice, with sub on a nested filesystem and the linked folder on another one. Each Symlinks choice in the library's formats with and without a delete, on a link to a file, one to a folder and 2 that lead nowhere, and one picked alone. The library rows for the old rule are commented out with the reason. dbj83, Archive job test: the delete check with followed content changed, added and missing, the links ignored, a link back into the selection, and a followed folder on another filesystem with the option off and on. The old rule's row is commented out with the reason. ddn4x, Archive scan test, check_list: the job's list for each choice. dd5dm, Compress dialog height test: the filesystem options as set are passed to the job.
 	- Acceptance signoff: Self-closed: each call follows the compression design doc. dd42v, dbj83, and ddn4x test it, on Linux and natively on b29w.
 	- Closed: 20261016-130621
 
