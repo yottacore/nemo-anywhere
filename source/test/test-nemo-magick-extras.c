@@ -130,8 +130,7 @@ blue (GdkPixbuf *pixbuf)
 	return TRUE;
 }
 
-/* The way the render thread asks, under the type the system gives the file.
-   How many pictures ImageMagick could make to try. */
+/* The way the render thread asks, under the type the system gives the file. Returns how many pictures ImageMagick could make to try it on. */
 static guint
 test_factory (const char *dir, const char *program)
 {
