@@ -16953,6 +16953,87 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Acceptance signoff: Self-closed: all 45 items under it are Done.
 	- Closed: 20261006-165500
 
+- The column chooser leaks the names of the hidden columns each time it is read.
+	- ID: 2026110718100651
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261107-181006
+	- Opened by: t00mietum
+	- Related IDs: 2026110520234231
+	- Target version: rc.1
+	- Steps to reproduce: a full run at cb54b955. The sanitizer suite runs dd5df.
+	- Incorrect behavior: dd5df passes its own checks, then the leak check reports 197 bytes in 16 blocks, and the Sanitizer suite step stops the run.
+	- Expected behavior: Nothing leaks.
+	- Actual cause: `get_column_names` in nemo-column-chooser.c copies every row's name out of the model. When asked for the shown ones only, it keeps those and drops the rest without freeing them. The bug was inherited from upstream. The list view's column menu reads the chooser the same way on every change, so the program leaked a few bytes per edit too. The settings dialog test is the first to read a chooser under the sanitizer.
+	- Actual fix: the dropped names are freed.
+	- Verified: 20261107, dd5df passes under the sanitizer with whole stacks, where it reported 16 blocks from this function before. The plain suite passes, 241 OK.
+	- Branch: chooserleak
+	- Test case: dd5df under ddgt8.
+	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and dd5df tests it.
+	- Closed: 20261107-182700
+
+- On Windows, each start of the instance service adds its interfaces again.
+	- ID: 2026112309242605
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261123-092426
+	- Opened by: t00mietum
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a start of the instance service that fails, then a retry, or a start after `nemo_instances_stop`.
+	- Incorrect behavior: `nemo_instances_start` in nemo-instances.c calls `nemo_instances_serve` for both interfaces before it knows the start worked, so they're registered twice.
+	- Expected behavior: each interface is registered once.
+	- Reproduced: 20261127 under wine, by dfw9n: a second serve of one interface, and a start, stop and start of the service, each left a second copy of the interface in the list.
+	- Test case: dfw9n, Instance interfaces served once test, every platform.
+	- Actual cause: `nemo_instances_serve` always added a new entry, and the Windows start serves the settings and actions interfaces on every call. The pipe took the first entry's handler, so a restart kept the old handler and its data in front.
+	- Actual fix: serving an interface that's already served replaces its handler and data, so each one is listed once and the newest handler is used.
+	- Decisions: A repeat replaces the entry rather than being skipped, so a later start's application is the one the actions reach. It targets rc.1, since the fix is in before the cut.
+	- Swept: every `nemo_instances_serve` caller, which are the Windows start's 2 and the tab move interface in nemo-tab-move.c, served once before start. Linux registers from the same list at start, so the change applies there too.
+	- Verified: dfw9n fails under wine with the old serve and passes with the fix, and passes on Linux. ddmt8, ddqa7, dc7gr and dd26k pass on Linux. gcc's and clang's analyzers find nothing in the 2 changed files. The format and lint gate passes. ddqdq, which starts and stops the service in its own process, wasn't run, since it needs a window on Windows.
+	- Branch: nov27-2026112309242605
+	- Acceptance signoff: Self-closed: dfw9n reproduced it, and fails before the fix and passes after.
+	- Closed: 20261127-104439
+
+- The day-to-day build image has no SVG pixbuf loader.
+	- ID: 2026110718100652
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261107-181006
+	- Opened by: t00mietum
+	- Target version: rc.1
+	- Steps to reproduce: run dd5df in the image and read its stderr.
+	- Incorrect behavior: GTK warns "Could not load a pixbuf from /org/gtk/libgtk/theme/Adwaita/assets/bullet-symbolic.svg" when the dialog draws a checked radio button, and any icon a theme has only as SVG is skipped.
+	- Expected behavior: SVG assets and icons draw as they do on a desktop.
+	- Actual cause: Dockerfile.dev gets librsvg2-2 through GTK but not librsvg2-common, which has the gdk-pixbuf loader.
+	- Actual fix: librsvg2-common is installed. The image's hash tag changes with it.
+	- Verified: 20261107, the rebuilt image has the loader, dd5df's stderr is clean in the sanitizer suite, and the plain suite passes, 241 OK. The whole sanitizer suite passes in it too, so the loader reports no leak of its own.
+	- Branch: chooserleak
+	- Test case: dd5df's stderr in the plain and sanitizer suites. There's no new test.
+	- Acceptance signoff: Self-closed: a container recipe gap with nothing on screen.
+	- Closed: 20261107-182700
+
+- The tests that skip off Linux and FreeBSD warn on the mac build about unused helpers and arguments.
+	- ID: 2026110808460051
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261108-084600
+	- Opened by: t00mietum
+	- Target OS: macOS
+	- Target version: rc.1
+	- Steps to reproduce: a full run's private runner step, or a clang syntax check of the tests with `__linux__` undefined.
+	- Incorrect behavior: 75 warning lines over 22 tests, for unused parameter `argc` and `argv`, and unused helper functions and tables, in every test whose main skips with 77 off Linux and FreeBSD.
+	- Expected behavior: No stage warns.
+	- Actual cause: the skip is inside main, so the helpers above it and main's own arguments are compiled and never used there.
+	- Actual fix: the helpers are under the same guard, and the skip branch marks `argc` and `argv` used. test-nemo-connecting, test-nemo-list-expand-time, test-nemo-open-time and test-nemo-rename-photo already did this and were left alone.
+	- Verified: 20261108, the clang check with `__linux__` undefined gives 0 warning lines over the 201 test sources, from 75 before. The plain suite passes, 241 OK.
+	- Test case: none new. The private runner's mac build and lint-report pick up a new one.
+	- Acceptance signoff: Self-closed: compiler warnings with nothing on screen.
+	- Closed: 20261108-085000
+
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
@@ -18030,7 +18111,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Requirements:
 		- Settings search finds the Keyboard tab by words such as keyboard, shortcut, and hotkey.
-	- Note: the search matches settings by their key in the schema, and the tab has none.
+	- Note: Before this item, the search matched settings by their key in the schema, and the tab had none.
 	- Done: the Keyboard tab gives its own search words, since it has no settings key for the schema's aliases. Settings search finds it by keyboard, shortcut, hotkey, and key binding.
 	- Decisions:
 		- A page or control with no settings key can give its own aliases. The schema's aliases still win where there's a key.
@@ -18054,7 +18135,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in Properties, open the custom icon chooser, then close the Properties window from the window manager.
 	- Incorrect behavior: the chooser's answer is applied to the freed window.
-	- Expected behavior: no use of a freed window.
+	- Expected behavior: The freed window is never used.
 	- Reproduced: yes, 20261201, Linux. With Properties closed under the chooser, the chooser stayed up, and its Open answer crashed the program.
 	- Actual cause: the chooser ran its own loop with the window in a plain pointer. Closing the window cleared its pointer to the chooser but left the chooser up, still bound to the freed window, and left the chooser's weak pointer aimed into it.
 	- Origin: noted by the 20261122 code fixup for a later run, never filed. Inherited from upstream. Confirmed.
@@ -18080,13 +18161,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: with regex on, type `needle(` in the content box and click the search icon at once.
 	- Incorrect behavior: every file that matches the name is listed as a content hit. Only a log line says why.
-	- Expected behavior: no results, or the error the box shows once its check runs.
+	- Expected behavior: The search lists no results, or the error the box shows once its check runs.
 	- Reproduced: yes for the search, 20261128, Linux. The click race was only read.
 	- Actual cause: a pattern that failed to compile reads as no content filter.
 	- Origin: inherited from upstream 6.6.4. Confirmed in part.
 	- Test case: dbwjj `test-nemo-search-content` (`check_bad_regex`). On the old code it found every file, and finds none after.
 	- Closed reason: Done
-	- Decisions: a content pattern that won't compile finds nothing, the rule item 9 of code review 20260815 set for a name pattern. The box's own error still says why.
+	- Decisions: a content pattern that won't compile finds nothing, which is the rule that item 9 of code review 20260815 set for a name pattern. The box's own error still says why.
 	- Actual fix: the search keeps whether there's a content pattern apart from the compiled one, so a failed compile matches nothing rather than reading as no filter. The click race was only read. The fix is in the search itself, so it holds however the search starts.
 	- Swept: the 3 places the walk took the compiled pattern to mean a content search: the match, the attributes it asks for, and the batch size. The Windows index never takes a regex. Examined and left alone: a content search of a location that isn't local still lists every name hit, but the box is disabled there.
 	- Branch: rc1b-2026112815520017
@@ -18111,7 +18192,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: 20261126, under wine, by the new rows in dbj6w. `CON.zip` gave `CON`, `a..zip` gave `a.`, and `lpt2 .bin` kept its trailing space.
 	- Actual cause: `arc_extract_any_folder_name` didn't apply the Windows fixes that `arc_extract_sanitize_path` gives entry paths.
 	- Actual fix: the entry path fix is now one function, and the own-folder name goes through it too on Windows, whichever of its 3 forms it takes. Linux and the BSDs keep the name as it is.
-	- Decisions: the fix goes on the folder name the job uses, not on `arc_extract_folder_name`, which only it and dbj6w call, so that one stays a plain suffix strip.
+	- Decisions: the fix goes on the folder name the job uses, rather than on `arc_extract_folder_name`, which only it and dbj6w call, so that one stays a plain suffix strip.
 	- Swept: arc-extract.c is the only caller of the folder name. Entry paths, hard link targets and long link names already go through the sanitize call. The extract conflict's new name is checked by the app before it's used.
 	- Verified: 20261126, dbj6w fails under wine with the fix taken out, for all 6 new Windows rows, and passes with it. dbj6w and dbj6x pass on Linux and under wine. The lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files, on the Linux build.
 	- Verified: 20261126, dbj6w passes natively on b29w, 3 runs of 3, on a native debug build of b2254dab.
@@ -18135,12 +18216,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: a `bookmarks` file the app can't read, such as one with no read permission, then add a bookmark.
 	- Incorrect behavior: the load in nemo-bookmark-list.c only warns and leaves the list empty, and the next save writes that list over the file.
 	- Expected behavior: the bookmarks file is never written over when it couldn't be read.
-	- Reproduced: 20261126, by the new test. With no read permission the bookmarks file itself held, since the save couldn't open it either, but `bookmark-metadata` was written over from the empty list. With a read that fails on a file the save can still write, both files were written over.
+	- Reproduced: 20261126, by the new test. With no read permission the bookmarks file itself was kept, since the save couldn't open it either, but `bookmark-metadata` was written over from the empty list. With a read that fails on a file the save can still write, both files were written over.
 	- Actual cause: a failed load kept the list it had, empty at start, and the save always writes both files from scratch from that list.
 	- Actual fix: when the bookmarks file is there but can't be read, nothing is saved, neither the bookmarks nor their metadata, until a later load reads it. The warning says so. A legacy `.gtk-bookmarks` that can't be read doesn't block it, since the save never writes that file.
-	- Decisions: the block lifts on the next load that reads the file, such as one after the file changes, rather than lasting until restart as for a damaged metadata file. The file isn't damaged, so once it reads, the list matches it again. Bookmarks changed while blocked hold for the run until that load replaces them. Nothing is moved aside, since the file is shared with other GTK programs and its contents are fine.
+	- Decisions: the block lifts on the next load that reads the file, such as one after the file changes, rather than lasting until restart as for a damaged metadata file. The file isn't damaged, so once it reads, the list matches it again. Bookmarks changed while blocked stay for the run until that load replaces them. Nothing is moved aside, since the file is shared with other GTK programs and its contents are fine.
 	- Swept: the other files the app reads and then writes in whole compare or rebuild generated text, except settings, where a first load that can't read the file has the same hole. That's 2026112611221034. The metadata store and `bookmark-metadata` are 2026112309242602 and 2026112610550134.
-	- Test case: dfty7 `test-nemo-bookmark-metadata unreadable`. Failed before the fix and passes after.
+	- Test case: dfty7 `test-nemo-bookmark-metadata unreadable`. It failed before the fix and passes after.
 	- Verified: 20261126, dfty7 passes with the read failed in the test, as root, and with the file at mode 0 as an ordinary user. It fails without the fix. dftxy and dftxz still pass.
 	- Branch: nov26
 	- Commit: cc2e8560
@@ -18157,21 +18238,21 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by:
 	- Related IDs: 2026112309242602
 	- Target OS: All
+	- Target version: rc.1
 	- Steps to reproduce: a `bookmark-metadata` file that doesn't parse as a key file, then any bookmark change.
 	- Incorrect behavior: the loader in nemo-bookmark-list.c only warns, and the next save writes the bookmarks' emblems from scratch over the only copy.
 	- Expected behavior: the damaged file is kept, the way `metadata.json` is set aside as `.bad`.
 	- Reproduced: 20261126, by the new tests. With a damaged file, and with a folder named `bookmark-metadata.bad` in the way, the next bookmark save wrote over the damaged file.
 	- Test case: dftxy `test-nemo-bookmark-metadata aside` and dftxz `test-nemo-bookmark-metadata aside-fails`. Both failed before the fix and pass after.
-	- Target version: rc.1
 	- Actual cause: the loader warned and went on, and the save always writes the file from scratch from the bookmarks it has.
 	- Actual fix: the loader moves a file it can't read to `bookmark-metadata.bad`, as the metadata store does. When that move fails, bookmark metadata isn't saved for the rest of the run, so the damaged file stays as it was. The bookmarks file itself still saves. The warning says which of the 2 happened.
-	- Decisions: matches 2026112309242602, so a damaged file is never written over, and the block lasts until restart. While it holds, a reload of the bookmarks doesn't warn again.
+	- Decisions: This matches 2026112309242602, so a damaged file is never written over, and the block lasts until restart. While it holds, a reload of the bookmarks doesn't warn again.
 	- Swept: the only other key files the app writes are link files, which are saved only after they load. Every `g_rename` in source/ checks its result.
+	- Verified: 20261126, dftxy and dftxz pass, and fail with the fix taken out. The lint and format gates pass, and gcc's and clang's analyzers find nothing in the 2 files.
 	- Branch: nov26
 	- Commit: 4810a788
 	- Acceptance signoff: Self-closed: the fix does what the item asked, and dftxy and dftxz pin it.
 	- Closed: 20261126-111614
-	- Verified: 20261126, dftxy and dftxz pass, and fail with the fix taken out. The lint and format gates pass, and gcc's and clang's analyzers find nothing in the 2 files.
 
 - Under the Windows 10 and Windows 7 themes, the frame around a row a file is about to drop into can barely be seen.
 	- ID: 2026112310420234
@@ -18188,14 +18269,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the row is marked by a 1px frame in a pale blue close to white.
 	- Expected behavior: the row a file would drop into is easy to see in every bundled theme.
 	- Reproduced: 20261123, by dfpp8 on the unfixed sheet. Adwaita dark, Windows 10, Windows 10 dark and Windows 7 had no part of the frame at 3:1 contrast. The rest had only 1px top and bottom, and none marked the row's sides.
-	- Possible cause: the themes' own drop frame color. dfpnp's way of drawing a tree view and checking contrast would cover it.
+	- Possible cause: the themes' own drop frame color is too close to the background. dfpnp's way of drawing a tree view and checking contrast would cover it.
 	- Actual cause: each theme draws the frame 1px, top and bottom only, in its own drop color, which in some is close to the row's background.
 	- Decisions:
-		- Drawn the same way as the Places drop line: the row's text color, 2px. It goes on all 4 sides, so it can't be mistaken for the line between 2 rows in Places. Options were the theme's accent color, which is the faint one, or tinting the whole row, as Explorer does, which looks too much like a selection.
+		- The frame is drawn the same way as the Places drop line, in the row's text color at 2px. It goes on all 4 sides, so it can't be mistaken for the line between 2 rows in Places. Options were the theme's accent color, which is the faint one, or tinting the whole row, as Explorer does, which looks too much like a selection.
 		- One rule for every tree view in the app, since the list view, the tree pane and Places all drop into a row the same way.
 	- Actual fix: the app's own style sheet draws the frame for a drop into a row over the theme's.
 	- Swept: the list view, the tree pane and Places all mark a drop into a row through the toolkit's tree view, which the one rule covers. The icon view marks a drop target its own way and isn't affected.
-	- Verified: dfpp8 fails before the change in all 11 themes, and passes after, with 2px top and bottom and both sides marked at 3:1 contrast or better, into a plain row and into the selected row. dfpnp and dd2sk still pass. format and lint pass, and gcc's and clang's analyzers have no findings in the test.
+	- Verified: dfpp8 fails before the change in all 11 themes, and passes after, with 2px top and bottom and both sides marked at 3:1 contrast or better, into a plain row and into the selected row. dfpnp and dd2sk still pass. The format and lint gate passes, and gcc's and clang's analyzers have no findings in the test.
 	- Branch: nov23-2026112310420234
 	- Commit: 47fb3ac6
 	- Test case: dfpp8 Drop into row frame test. A tree view is drawn in each bundled theme with and without a drop into a row, plain and selected. The frame has to be at least 2px on the row's top and bottom edges and mark both sides, with at least 3:1 contrast.
@@ -18239,7 +18320,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Map a drive to a live share and open the app. Stop the share's server, or drop the network, with the app still open. Rebuild the side pane, open a new window, and watch the trash icon.
 		- Delete a file on a USB stick, so that its bin is the only one with anything in it.
 	- Incorrect behavior: not seen. In 2026100512334934 the drive was already dead at logon, and nothing waited. A drive that dies while connected may behave differently in the shell. The trash icon shows empty when only a removable drive's bin has items, since the trash state reads fixed drives only.
-	- Expected behavior: no wait on the window's thread for a share that stops responding. The trash icon shows full when any local bin has items, with no prompt to insert a disk for an empty card reader.
+	- Expected behavior: The window's thread doesn't wait on a share that stops responding. The trash icon shows full when any local bin has items, with no prompt to insert a disk for an empty card reader.
 	- Reproduced: no, for the stall. There were 3 runs on vm925w on 20261007, in the desktop session. W: was mapped to `\\b23\root` and live, the app was open on a local folder, and then a firewall rule blocked b23 port 445 both ways. After that a plain `dir W:\` waited 33 s and failed, while the open window responded to every check over 90 s, the slowest in 52 ms. In that time there were 20 s of trash polls, a bookmark was added, which rebuilt the side pane with W: in it, and a second window showed in 1.1 s against 1.7 s for the first with the share live. The box's own Q: and R:, mapped to b23 too, were also dead then. The rule was removed after each run.
 	- Possible cause: removable drives were left out of the trash state on purpose in 2026100512334934, so an empty card reader can't bring up the shell's insert-disk prompt. A check for media first might let them back in.
 	- Note: the removable drive half is split out as 2026100708294146.
@@ -18261,7 +18342,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux arm64
 	- Steps to reproduce: run the full suite on the arm64 debug build in the jammy image, 4 at once.
 	- Incorrect behavior: ddg88's icon view case timed out at step 5, waiting for the menu the Menu key opens. Seen once. It passed 3 runs of 3 alone.
-	- Expected behavior: passes.
+	- Expected behavior: The test passes.
 	- Reproduced: 20261007, once, in the full suite.
 	- Possible cause: the suite shares one display, and a menu whose grab goes to another test's window stays down. The Places focus probe doesn't wait for its menu to show, for that reason. It wasn't shown here.
 	- Note: 20261007, it passed in the full suite on a fresh arm64 release build at 585f825, in 29.7 s. It had passed 3 runs of 3 alone before that.
@@ -18305,7 +18386,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by:
 	- Steps to reproduce: `cicd/cicd.bash --backlog-run-quick` on round1107a at 4d07380d, on a loaded b23.
 	- Incorrect behavior: the Tests step failed on dder1, the stopped tar.gz leak test. The failing output wasn't kept.
-	- Expected behavior: passes every time.
+	- Expected behavior: The test passes every time.
 	- Reproduced: once in 3 runs. It passed in the next 2 quick gates, at b617843c, with no change to its code.
 	- Progress log:
 		- 20261107: filed as a flake. Next time it fails, keep the log's dder1 lines and the box's load.
@@ -18353,14 +18434,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Steps to reproduce: the sanitizer suite at 16 jobs at load about 15.
 	- Incorrect behavior: the test printed OK, then LeakSanitizer found a direct leak of 48 bytes in 1 object from `g_malloc0`. The lane's short stacks cut it at 2 frames, so the caller isn't known.
-	- Expected behavior: no leak.
+	- Expected behavior: The test doesn't leak.
 	- Reproduced: once on 20261024 at c7194950. It passed 3 of 3 alone right after, and in the other sanitizer runs that day.
 	- Possible cause: not known. A rerun with `ASAN_OPTIONS=fast_unwind_on_malloc=0` gives the whole stack.
 	- Progress log:
 		- 20261108: the 12 run logs from 20261031 to 20261108 don't have any failure, in the plain or the sanitizer lane.
 		- 20261117: closed. With the stack cut at 2 frames, the caller can't be known now. A 48 byte leak seen once at 16 jobs and never again looks more like something in GLib or GTK caught mid-flight at exit than a leak of ours. df30s did the same once on 20261109, 5 bytes from `g_malloc`, and passed every run after. Its stderr shows it tried another test's accessibility bus and failed, so that one may be GTK's accessibility bridge on its error path. The lane keeps short stacks on purpose, so a repeat still needs a rerun with full stacks.
 	- Test case: de7aj itself, in the sanitizer lane.
-	- Acceptance signoff: Self-closed: passed alone right after, and in every sanitizer run log since.
+	- Acceptance signoff: Self-closed: it passed alone right after, and in every sanitizer run log since.
 	- Closed: 20261117-095337
 
 - Write a long list in the settings file one `- ` item per line, not in brackets.
@@ -18381,7 +18462,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261109: the Windows dogfood settings file's favorites were stacked by hand, and the app's saves keep them that way.
 	- Decisions:
-		- Worked around in the app until SHCL has a setter for it. At each save, a list line over 80 bytes past its indent gets a stacked stand-in, the real items are set over it, and SHCL writes them. The result is kept only when every key reads as before and no other line changed; otherwise the list stays in brackets.
+		- The app works around it until SHCL has a setter for it. At each save, a list line over 80 bytes past its indent gets a stacked stand-in, the real items are set over it, and SHCL writes them. The result is kept only when every key reads as before and no other line changed. Otherwise the list stays in brackets.
 		- It applies to any long list in the file at a save, not only one changed in the app, since the app writes the whole file.
 		- A long list with a comment after it on the same line stays in brackets, so the comment stays where it was.
 		- A stacked list stays stacked however short it gets, as SHCL already does.
@@ -18391,201 +18472,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: nov25-2026110911301888
 	- Commit: f728bca6
 	- Test case: dav3s, Config store test: `test_long_list_stacked`, a long favorites list with quotes, a comma, brackets and a leading `-` in items, written stacked and read back, a short list kept in brackets, and a stacked list read from the file staying stacked when set long and then short.
+	- Upstream: SHCL 2026112517314397 (20261125), a setter for the stacked form. Once it's in, `stack_long_lists` can go.
 	- Acceptance signoff: Self-closed: dav3s fails without the change and passes with it.
 	- Closed: 20261125-135028
-	- Upstream: SHCL 2026112517314397 (20261125), a setter for the stacked form. Once it's in, `stack_long_lists` can go.
-
-- Settings: sub-tabs don't list on the left until the parent tab is activated.
-	- ID: 2026101417352262
-	- Type: Enhancement
-	- Status: Canceled
-	- Priority|Severity: Avg
-	- Opened: 20261014-173522
-	- Opened by: t00mietum
-	- Related IDs: 2026101009150769
-	- Requirements:
-		- Before the next cut.
-		- Sub-tabs don't list on the left (indented from parent and first one selects by default), until the parent tab is activated.
-		- Then the expansion stays open until clicked again.
-	- Note: this changes 2026101009150769, where sub-tabs always show and a parent opens the sub-tab it showed last.
-	- Design: [Planned tabs](design_docs/20261020-121842_settings.md#planned-tabs).
-	- Progress log:
-		- 20261020: canceled. Every sub-tab stays listed, as today.
-	- Test case: none yet.
-
-- Code review 20261128 item 76. A file whose name has a backslash is extracted as a folder and a file.
-	- ID: 2026112815520076
-	- Type: Bug
-	- Status: Canceled
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: compress `back\slash.txt` and extract it.
-	- Incorrect behavior: it comes back as `back/slash.txt`, in all 5 ways tried. The program's own archives don't round-trip.
-	- Expected behavior: the name comes back as it went in.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: every backslash is taken as a separator. Its comment says a backslash isn't a name character on either platform, which isn't so off Windows.
-	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
-	- Test case: dfy75, check_backslash_in_name: `back\slash.txt` in a tar comes out as `back/slash.txt`. dbj6w's backslash checks.
-	- Decisions:
-		- Decided: we never make a file with a backslash in its name. A backslash is a separator on every platform, as before, so these names don't round-trip.
-		- 20261130: e2d4c010 kept the backslash off Windows. Changed my mind, and bslash put the separator rule back.
-	- Branch: bslash
-	- Closed: 20261130-150000
-
-- On Windows every launch leaves a small `gdbus-nonce-file-*` in the temp folder.
-	- ID: 2026100714014948
-	- Type: Bug
-	- Status: Moot
-	- Needs local test suite run?: no. The 2 new files build on Windows only, and the Linux build configures as before.
-	- Needs external testing: done 20261007 on vm925w. The native gate built the stand-in and rjprdfjb with warnings as errors and no warnings, and rjprdfjb passed. The gate had 159 tests passed and 12 skipped, and none failed.
-	- Priority|Severity: Low
-	- Opened: 20261007-140149
-	- Opened by: Windows installer exe item
-	- Related IDs: 2026100617051745, 2026100715211104, 2026100815215479
-	- Target OS: Windows
-	- Steps to reproduce: start the app and close it a few times, then look in `%TEMP%`.
-	- Incorrect behavior: one 16 byte `gdbus-nonce-file-<random>` per run is left. One test box had about 60 of them, going back a week.
-	- Expected behavior: the session bus removes its file when it ends.
-	- Reproduced: 20261007 on vm925w, a new one after each run of the installed copy.
-	- Possible cause: the session bus GLib starts on Windows writes the file and is ended, rather than stopped, when the app goes.
-	- Reproduced: 20261007 on vm925w in the desktop session, with the release zip. With 2 copies, the first closed, then the second, the bus ended about 3 seconds after the second, and left 1 new file. It also happened under wine.
-	- Actual cause: the bug is in GLib rather than the app. The bus is stopped rather than ended, since it quits by itself a few seconds after the last copy leaves. But GLib's bus drops its server without stopping it, and the server keeps a reference to itself until it is stopped, so it never goes away and never removes the file. It is still that way in GLib's main branch, and nobody has reported it there.
-		- The bus isn't in the job that ends helpers with the app, because GLib starts it rather than the launcher. It stayed up when the copy that started it closed and when a later copy was killed, and the second copy took over the app's bus name.
-	- Actual fix: GLib looks for `gdbus.exe` beside its own library to start the bus, and nothing else in the bundle uses gdbus. So every Windows bundle now has a small `gdbus.exe` of ours instead. It runs GLib's own bus with TEMP pointed at a folder of its own, and removes that folder when the bus ends. A bus that was killed leaves its folder, and the next bus removes it. Nothing else in TEMP is touched.
-		- Note: it uses a function GLib exports for its own gdbus but keeps out of its headers. If GLib drops it, the build fails rather than the bundle.
-	- Decisions:
-		- A stand-in for GLib's `gdbus.exe` rather than clearing old files at startup, since the cause is in GLib and this removes the file the same run. Left at signoff for that, and because every Windows bundle now has a file of ours under GLib's name.
-		- 20261007: the stand-in is only there for the leftover files. Options were a sweep of old files at startup, or doing neither. Decided: keep the stand-in.
-		- 20261008: the bus itself may go on Windows, in 2026100815215479. If it does, the stand-in and its test go with it, and this item is Moot.
-		- 20261009: Moot. Nothing starts a session bus on Windows any more, per 2026100815215479, so nothing writes the file, and the stand-in is gone from every bundle. rjprdfjb is commented out for the same reason.
-	- Verified: rjprdfjb fails with GLib's `gdbus.exe` and passes with ours, natively on vm925w and under wine. It also failed with the dead folder clear taken out. In the desktop session on vm925w, with the release zip from this branch and 2 copies, the first closed, a third killed, then the second closed, the bus ended a few seconds later, and no new file or folder was left. A folder from a bus killed earlier was removed by the next bus. The same run with GLib's `gdbus.exe` put back left 1 new file. The native staging script put ours in the bundle on vm925w. Lint is clean.
-	- Swept: every place a Windows bundle is made, which are the native stage, which the portable exe is packed from, the release zip, which the setup exe is made from, and the wine runner.
-	- Branch: nonce
-	- Commit: 257a39c, 48b567b
-	- Test case: rjprdfjb, Session bus cleanup win32 test, Windows only. It starts the given bus exe the way GLib does, with TEMP pointed at a scratch folder. Then 2 clients queue on the app's name, the first leaves and the second gets the name. Once the bus ends nothing may be left in TEMP. Then a bus is killed, and the next one has to clear what it left. It's commented out since 20261009, with the stand-in gone. ddqdq checks no bus starts at all.
-	- Closed: 20261009-122647
-
-- **Stop here (in new format) for a next release**.
-
-- Add keyboard shortcut names and key names to Find.
-	- ID: 2026112610132104
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Test case: none yet.
-
-- Different and more subtle color for mouse highlight row.
-	- ID: 2026112610132118
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Test case: none yet.
-
-- Settings: "Advanced" tab should always be the last.
-	- ID: 2026112610132131
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Related IDs: 2026102018234906, 2026102018234905
-	- Test case: none yet.
-
-- Compression: Option to reveal the password.
-	- ID: 2026112610132144
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Requirements:
-		- Always off on new dialog.
-	- Test case: none yet.
-
-- The column chooser leaks the names of the hidden columns each time it is read.
-	- ID: 2026110718100651
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261107-181006
-	- Opened by: t00mietum
-	- Closed: 20261107-182700
-	- Related IDs: 2026110520234231
-	- Target version: rc.1
-	- Steps to reproduce: a full run at cb54b955. The sanitizer suite runs dd5df.
-	- Incorrect behavior: dd5df passes its own checks, then the leak check reports 197 bytes in 16 blocks, and the Sanitizer suite step stops the run.
-	- Expected behavior: nothing leaks.
-	- Actual cause: `get_column_names` in nemo-column-chooser.c copies every row's name out of the model and, when asked for the shown ones only, keeps those and drops the rest without freeing them. The bug was inherited from upstream. The list view's column menu reads the chooser the same way on every change, so the program leaked a few bytes per edit too. The settings dialog test is the first to read a chooser under the sanitizer.
-	- Fix: the dropped names are freed.
-	- Verified: 20261107. dd5df passes under the sanitizer with whole stacks, where it reported 16 blocks from this function before. The plain suite passes, 241 OK.
-	- Branch: chooserleak
-	- Test case: dd5df under ddgt8.
-	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and dd5df tests it.
-
-- On Windows, each start of the instance service adds its interfaces again.
-	- ID: 2026112309242605
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261123-092426
-	- Opened by: t00mietum
-	- Target OS: Windows
-	- Steps to reproduce: a start of the instance service that fails, then a retry, or a start after `nemo_instances_stop`.
-	- Incorrect behavior: `nemo_instances_start` in nemo-instances.c calls `nemo_instances_serve` for both interfaces before it knows the start worked, so they're registered twice.
-	- Expected behavior: each interface is registered once.
-	- Reproduced: 20261127 under wine, by dfw9n: a second serve of one interface, and a start, stop and start of the service, each left a second copy of the interface in the list.
-	- Test case: dfw9n, Instance interfaces served once test, every platform.
-	- Target version: rc.1
-	- Actual cause: `nemo_instances_serve` always added a new entry, and the Windows start serves the settings and actions interfaces on every call. The pipe answered from the first entry, so a restart kept the old handler and its data in front.
-	- Actual fix: serving an interface that's already served replaces its handler and data, so each one is listed once and the newest handler answers.
-	- Decisions: replace rather than skip a repeat, so a later start's application is the one the actions reach. Target rc.1, since the fix is in before the cut.
-	- Swept: every `nemo_instances_serve` caller: the Windows start's 2 and the tab move interface in nemo-tab-move.c, served once before start. Linux registers from the same list at start, so the change holds there too.
-	- Verified: dfw9n fails under wine with the old serve and passes with the fix, and passes on Linux. ddmt8, ddqa7, dc7gr and dd26k pass on Linux. gcc's and clang's analyzers find nothing in the 2 changed files. The format and lint gate passes. ddqdq, which starts and stops the service in its own process, wasn't run, since it needs a window on Windows.
-	- Branch: nov27-2026112309242605
-	- Acceptance signoff: Self-closed: reproduced, test fails before and passes after.
-	- Closed: 20261127-104439
-
-- The day-to-day build image has no SVG pixbuf loader.
-	- ID: 2026110718100652
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261107-181006
-	- Opened by: t00mietum
-	- Target version: rc.1
-	- Closed: 20261107-182700
-	- Steps to reproduce: run dd5df in the image and read its stderr.
-	- Incorrect behavior: GTK warns "Could not load a pixbuf from /org/gtk/libgtk/theme/Adwaita/assets/bullet-symbolic.svg" when the dialog draws a checked radio button, and any icon a theme has only as SVG is skipped.
-	- Expected behavior: SVG assets and icons draw as they do on a desktop.
-	- Actual cause: Dockerfile.dev gets librsvg2-2 through GTK but not librsvg2-common, which has the gdk-pixbuf loader.
-	- Fix: librsvg2-common is installed. The image's hash tag moves with it.
-	- Verified: 20261107. The rebuilt image has the loader, dd5df's stderr is clean in the sanitizer suite, and the plain suite passes, 241 OK. The whole sanitizer suite passes in it too, so the loader reports no leak of its own.
-	- Branch: chooserleak
-	- Test case: dd5df's stderr in the plain and sanitizer suites. There's no new test.
-	- Acceptance signoff: Self-closed: a container recipe gap with nothing on screen.
-
-- The tests that skip off Linux and FreeBSD warn on the mac build about unused helpers and arguments.
-	- ID: 2026110808460051
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261108-084600
-	- Opened by: t00mietum
-	- Closed: 20261108-085000
-	- Target OS: macOS
-	- Target version: rc.1
-	- Steps to reproduce: a full run's private runner step, or a clang syntax check of the tests with `__linux__` undefined.
-	- Incorrect behavior: 75 warning lines over 22 tests, for unused parameter `argc` and `argv`, and unused helper functions and tables, in every test whose main skips with 77 off Linux and FreeBSD.
-	- Expected behavior: no warnings at any stage.
-	- Actual cause: the skip sits inside main, so the helpers above it and main's own arguments are compiled and never used there.
-	- Fix: the helpers sit under the same guard, and the skip branch marks `argc` and `argv` used. test-nemo-connecting, test-nemo-list-expand-time, test-nemo-open-time and test-nemo-rename-photo already did this and were left alone.
-	- Verified: 20261108. The clang check with `__linux__` undefined gives 0 warning lines over the 201 test sources, from 75 before. The plain suite passes, 241 OK.
-	- Test case: none new. The private runner's mac build and lint-report pick up a new one.
-	- Acceptance signoff: Self-closed: compiler warnings with nothing on screen.
 
 - The Move to and Copy to choosers can act on a view that is already gone.
 	- ID: 2026112309242601
@@ -18602,7 +18491,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the chooser closes with its view, or the answer is dropped when the view is gone.
 	- Reproduced: 20261126, on Linux. With a tab closed under it, each chooser stayed up, still holding the view.
 	- Possible cause: the extract-to chooser had the same fault and no longer needs the view. These 2 do, so they need a weak ref, or the chooser destroyed with the view.
-	- Actual cause: the choosers aren't modal, and nothing tied them to the view they answer to. Select items matching had the same fault; it closed with the window, not with its tab.
+	- Actual cause: the choosers aren't modal, and nothing tied them to the view they answer to. Select items matching had the same fault. It closed with the window rather than with its tab.
 	- Actual fix: each of the 3 dialogs closes when its view is destroyed, through one helper in nemo-view.c.
 	- Decisions:
 		- The dialog closes with the view, rather than staying up and dropping the answer, since a pick that does nothing would surprise more than a dialog that goes with its tab.
@@ -18611,10 +18500,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Of those given a view or slot, only these 3 were left. Extract to, Open with, and Connect to server don't hold the view.
 	- Verified: 20261126, dftx0 fails on the code before the fix, 3 of its 4 checks, and passes after. dfsky still passes. gcc's and clang's analyzers are clean on the 3 changed .c files.
 	- Branch: nov26
-	- Test case: dftx0, Dialogs close with their tab test: Move to, Copy to and Select items matching each close with their tab, and Move to stays up when another tab closes. Linux and FreeBSD only.
+	- Commit: dbed3cb2
+	- Test case: dftx0, Dialogs close with their tab test: Move to, Copy to and Select items matching each close with their tab, and Move to stays up when another tab closes. It runs on Linux and FreeBSD only.
 	- Acceptance signoff: Self-closed: dftx0 failed before the fix and passes after.
 	- Closed: 20261126-104415
-	- Commit: dbed3cb2
 
 - The metadata store can lose a damaged `metadata.json` when setting it aside fails.
 	- ID: 2026112309242602
@@ -18624,22 +18513,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261123-092426
 	- Opened by: t00mietum
 	- Target OS: All
+	- Target version: rc.1
 	- Steps to reproduce: a `metadata.json` that doesn't parse, in a folder where the rename to `metadata.json.bad` fails.
 	- Incorrect behavior: the `g_rename` in nemo-metadata-store.c isn't checked, so the next save writes an empty store over the only copy of every folder's view, zoom, sort and layout.
-	- Expected behavior: the damaged file is never written over.
+	- Expected behavior: The damaged file is never written over.
 	- Reproduced: 20261126, by the new test with a folder already named `metadata.json.bad` in the way. The next save wrote over the damaged file.
-	- Possible cause: needs a choice of what to do when the rename fails, such as copying it aside, or refusing to save until restart.
-	- Test case: dftxa `test-nemo-metadata-store aside-fails`. Failed before the fix, passes after. da8qa still passes.
+	- Possible cause: nothing handles a failed rename. A fix needs a choice of what to do then, such as copying the file aside, or refusing to save until restart.
+	- Test case: dftxa `test-nemo-metadata-store aside-fails`. It failed before the fix and passes after. da8qa still passes.
 	- Closed reason: Done
-	- Target version: rc.1
 	- Actual cause: the rename's result was dropped, so a failed move left the damaged file in place and the empty store was saved over it.
-	- Decisions: when the move fails, the store stops saving until restart and says so in the warning. Changes still hold in memory for the run. A copy aside was left out, since whatever stops the move, such as a locked file or the folder in the way, usually stops the copy too, and that would leave the same hole.
+	- Decisions: when the move fails, the store stops saving until restart and says so in the warning. Changes stay in memory for the run. A copy aside was left out, since whatever stops the move, such as a locked file or the folder in the way, usually stops the copy too, and that would leave the same hole.
 	- Actual fix: the rename is checked. On failure the store won't save for the rest of the run, so the damaged file stays as it was. The warning now says which of the 2 happened.
 	- Swept: every other `g_rename` in source/ checks its result. The same class of bug in `bookmark-metadata`, which has no set-aside at all, is 2026112610550134.
 	- Branch: nov26
+	- Commit: 6bc083d3
 	- Acceptance signoff: Self-closed: the fix does what the item asked, and dftxa pins it.
 	- Closed: 20261126-105600
-	- Commit: 6bc083d3
 
 - The favorites metadata calls hold a lock across a settings signal.
 	- ID: 2026112309242603
@@ -18657,7 +18546,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Actual cause: both writers held the lock from the read through the set, and the change goes out to handlers on the main thread before the set returns. The read path takes the same lock, which isn't recursive.
 	- Actual fix: the settings lock now covers only the read. A second lock, recursive and not taken by readers, keeps 2 writers from losing one's change.
-	- Decisions: the writers stay serialized, rather than just dropping the lock before the set, since a set from a worker thread and one from the main thread could otherwise each write back a list without the other's row.
+	- Decisions: the writers stay serialized, rather than only dropping the lock before the set, since a set from a worker thread and one from the main thread could otherwise each write back a list without the other's row.
 	- Swept: the 3 places in nemo-favorite-vfs-file.c that take the lock: the read in query_info, which never sets, and the 2 writers, both fixed. nemo-favorites.c already lets go of its list lock before its set.
 	- Test case: db9wp `test-nemo-favorites metadata-reentry`. It hung before the fix, and passes after.
 	- Branch: nov26
@@ -18710,7 +18599,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A source that was skipped is still looked for under its own name, so the link copies the file kept there. Skip is mostly picked when the same archive goes in again, and then that file is the same one.
 	- Actual fix: each file that goes in under another name is noted by its path in the archive, and a hard link to it is copied from there.
 	- Swept: Keep both and a typed name go through the same place. The command backends write a link themselves in their staging folder, and each name is moved in on its own. Symlinks keep the target text the archive gives, as tar and 7-Zip do, so one to a renamed file still names the old one.
-	- Verified: 20261126, dbj6x fails on the tree before the fix, with both links holding the old file's contents, and passes after. dbj6w, ddx67, ddn29, and dbhae pass. Format and lint pass, and gcc's and clang's analyzers find nothing in the changed files.
+	- Verified: 20261126, dbj6x fails on the tree before the fix, with both links holding the old file's contents, and passes after. dbj6w, ddx67, ddn29, and dbhae pass. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the changed files.
 	- Branch: nov26
 	- Commit: 86af1771
 	- Test case: dbj6x, Extract job test: a tar wiht a file and a hard link to it, at the top and in a folder, unpacked where both files are taken, with Keep both. Each link must have the archive's contents.
@@ -18730,11 +18619,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: extract an archive whose name gives no folder name, with the layout set to put each archive in its own folder.
 	- Incorrect behavior: arc-extract.c counts it as failed and says nothing.
-	- Expected behavior: a fallback folder name, or an error that names the archive.
+	- Expected behavior: The job uses a fallback folder name, or shows an error that names the archive.
 	- Reproduced: 20261126 on Linux, with the new rows in dbj6x. A zip named `bundle` failed with no message. A zip named `...zip` was worse: its folder name came out as `..`, so it unpacked into the folder above the one picked.
 	- Actual cause: the folder name is the archive's name with its archive suffix taken off. With no such suffix it was NULL, and the job gave up without a message. With only dots left, `.` or `..` went through as a name.
 	- Decisions:
-		- A fallback name rather than an error, since the archive can still be unpacked. A name without an archive suffix loses its last extension, as `backup.bin` -> `backup`. When nothing usable is left, the folder is the archive's whole name with ` (1)` on the end, so it's never the archive itself.
+		- The job uses a fallback name rather than an error, since the archive can still be unpacked. A name without an archive suffix loses its last extension, as `backup.bin` -> `backup`. When nothing usable is left, the folder is the archive's whole name with ` (1)` on the end, so it's never the archive itself.
 		- The menu only offers names with an archive suffix, so a name without one comes only from a call outside the menu. `..zip` and `...zip` do get the menu.
 	- Actual fix: the own-folder layout always gets a folder name, and `.` and `..` are never used as one.
 	- Swept: the folder name is worked out in one place, and arc-extract.c is its only caller. Entry paths already drop `.` and `..`.
@@ -18744,6 +18633,122 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dbj6w, Extract naming test: `..zip` and `...zip` have no folder name, and the fallback names. dbj6x, Extract job test: `bundle` and `...zip` unpack into their own folders, beside themselves, and nothing goes in above.
 	- Acceptance signoff: Self-closed: dbj6x and dbj6w cover it.
 	- Closed: 20261126-115732
+
+- Settings: sub-tabs don't list on the left until the parent tab is activated.
+	- ID: 2026101417352262
+	- Type: Enhancement
+	- Status: Canceled
+	- Priority|Severity: Avg
+	- Opened: 20261014-173522
+	- Opened by: t00mietum
+	- Related IDs: 2026101009150769
+	- Requirements:
+		- Before the next cut.
+		- Sub-tabs don't list on the left (indented from parent and first one selects by default), until the parent tab is activated.
+		- Then the expansion stays open until clicked again.
+	- Note: this changes 2026101009150769, where sub-tabs always show and a parent opens the sub-tab it showed last.
+	- Design: [Planned tabs](design_docs/20261020-121842_settings.md#planned-tabs).
+	- Progress log:
+		- 20261020: canceled. Every sub-tab stays listed, as today.
+	- Test case: none yet.
+	- Closed: 20261020-185619
+
+- Code review 20261128 item 76. A file whose name has a backslash is extracted as a folder and a file.
+	- ID: 2026112815520076
+	- Type: Bug
+	- Status: Canceled
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: compress `back\slash.txt` and extract it.
+	- Incorrect behavior: it comes back as `back/slash.txt`, in all 5 ways tried. The program's own archives don't round-trip.
+	- Expected behavior: the name comes back as it went in.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: every backslash is taken as a separator. Its comment says a backslash isn't a name character on either platform, which isn't so off Windows.
+	- Origin: 855a49c7 20260821. Not seen by an earlier round. Confirmed.
+	- Test case: dfy75, check_backslash_in_name: `back\slash.txt` in a tar comes out as `back/slash.txt`. dbj6w has backslash checks too.
+	- Decisions:
+		- Decided: we never make a file with a backslash in its name. A backslash is a separator on every platform, as before, so these names don't round-trip.
+		- 20261130: e2d4c010 kept the backslash off Windows. Changed my mind, and bslash put the separator rule back.
+	- Branch: bslash
+	- Closed: 20261130-150000
+
+- On Windows every launch leaves a small `gdbus-nonce-file-*` in the temp folder.
+	- ID: 2026100714014948
+	- Type: Bug
+	- Status: Moot
+	- Needs local test suite run?: no. The 2 new files build on Windows only, and the Linux build configures as before.
+	- Needs external testing: done 20261007 on vm925w. The native gate built the stand-in and rjprdfjb with warnings as errors and no warnings, and rjprdfjb passed. The gate had 159 tests passed and 12 skipped, and none failed.
+	- Priority|Severity: Low
+	- Opened: 20261007-140149
+	- Opened by: Windows installer exe item
+	- Related IDs: 2026100617051745, 2026100715211104, 2026100815215479
+	- Target OS: Windows
+	- Steps to reproduce: start the app and close it a few times, then look in `%TEMP%`.
+	- Incorrect behavior: one 16 byte `gdbus-nonce-file-<random>` per run is left. One test box had about 60 of them, going back a week.
+	- Expected behavior: the session bus removes its file when it ends.
+	- Reproduced: 20261007 on vm925w, a new one after each run of the installed copy.
+	- Possible cause: the session bus GLib starts on Windows writes the file and is ended, rather than stopped, when the app goes.
+	- Reproduced: 20261007 on vm925w in the desktop session, with the release zip. With 2 copies, the first closed, then the second, the bus ended about 3 seconds after the second, and left 1 new file. It also happened under wine.
+	- Actual cause: the bug is in GLib rather than the app. The bus is stopped rather than ended, since it quits by itself a few seconds after the last copy leaves. But GLib's bus drops its server without stopping it, and the server keeps a reference to itself until it is stopped, so it never goes away and never removes the file. It is still that way in GLib's main branch, and nobody has reported it there.
+		- The bus isn't in the job that ends helpers with the app, because GLib starts it rather than the launcher. It stayed up when the copy that started it closed and when a later copy was killed, and the second copy took over the app's bus name.
+	- Actual fix: GLib looks for `gdbus.exe` beside its own library to start the bus, and nothing else in the bundle uses gdbus. So every Windows bundle now has a small `gdbus.exe` of ours instead. It runs GLib's own bus with TEMP pointed at a folder of its own, and removes that folder when the bus ends. A bus that was killed leaves its folder, and the next bus removes it. Nothing else in TEMP is touched.
+		- Note: it uses a function GLib exports for its own gdbus but keeps out of its headers. If GLib drops it, the build fails rather than the bundle.
+	- Decisions:
+		- A stand-in for GLib's `gdbus.exe` rather than clearing old files at startup, since the cause is in GLib and this removes the file the same run. Left at signoff for that, and because every Windows bundle now has a file of ours under GLib's name.
+		- 20261007: the stand-in is only there for the leftover files. Options were a sweep of old files at startup, or doing neither. Decided: keep the stand-in.
+		- 20261008: the bus itself may go on Windows, in 2026100815215479. If it does, the stand-in and its test go with it, and this item is Moot.
+		- 20261009: Moot. Nothing starts a session bus on Windows any more, per 2026100815215479, so nothing writes the file, and the stand-in is gone from every bundle. rjprdfjb is commented out for the same reason.
+	- Verified: rjprdfjb fails with GLib's `gdbus.exe` and passes with ours, natively on vm925w and under wine. It also failed with the dead folder clear taken out. In the desktop session on vm925w, with the release zip from this branch and 2 copies, the first closed, a third killed, then the second closed, the bus ended a few seconds later, and no new file or folder was left. A folder from a bus killed earlier was removed by the next bus. The same run with GLib's `gdbus.exe` put back left 1 new file. The native staging script put ours in the bundle on vm925w. Lint is clean.
+	- Swept: every place a Windows bundle is made, which are the native stage, which the portable exe is packed from, the release zip, which the setup exe is made from, and the wine runner.
+	- Branch: nonce
+	- Commit: 257a39c, 48b567b
+	- Test case: rjprdfjb, Session bus cleanup win32 test, Windows only. It starts the given bus exe the way GLib does, with TEMP pointed at a scratch folder. Then 2 clients queue on the app's name, the first leaves and the second gets the name. Once the bus ends nothing may be left in TEMP. Then a bus is killed, and the next one has to clear what it left. It's commented out since 20261009, with the stand-in gone. ddqdq checks no bus starts at all.
+	- Closed: 20261009-122647
+
+- **Stop here (in new format) for a next release**.
+
+- Add keyboard shortcut names and key names to Find.
+	- ID: 2026112610132104
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Target version: rc.2
+	- Test case: none yet.
+
+- Different and more subtle color for mouse highlight row.
+	- ID: 2026112610132118
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Target version: rc.2
+	- Test case: none yet.
+
+- Settings: "Advanced" tab should always be the last.
+	- ID: 2026112610132131
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Related IDs: 2026102018234906, 2026102018234905
+	- Target version: rc.2
+	- Test case: none yet.
+
+- Compression: Option to reveal the password.
+	- ID: 2026112610132144
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Target version: rc.2
+	- Requirements:
+		- Always off on new dialog.
+	- Test case: none yet.
 
 - The affirmative half of the "Nemo Anywhere" selection model.
 	- ID: 2026102019174514
