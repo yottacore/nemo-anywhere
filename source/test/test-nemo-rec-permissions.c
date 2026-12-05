@@ -1,9 +1,4 @@
-/* Properties' "Apply permissions to enclosed files". A selected link to a
- * folder changes what's in the folder. A link inside is left alone, and so is
- * its target. A subfolder that can't be read is said in a warning, and the
- * rest still changes. Taking the owner's search off folders changes what's
- * inside them too, and undo puts it all back. Root skips every permission
- * check, so as root this gives up the right to. */
+/* Properties' "Apply permissions to enclosed files". A selected link to a folder changes what's in the folder. A link inside is left alone, and so is its target. A warning names a subfolder that can't be read, and the rest still changes. Taking the owner's search off folders changes what's inside them too, and undo puts it all back. Root skips every permission check, so a run as root drops the capabilities for that first. */
 
 #include <config.h>
 
@@ -163,7 +158,7 @@ run_checks (const char *base)
 	expect_mode (base, "tree", 0750);
 	expect_mode (base, "tree/a.txt", 0640);
 	expect_mode (base, "tree/z.txt", 0640);
-	g_print ("ok unreadable subfolder said\n");
+	g_print ("ok warning for the unreadable subfolder\n");
 	path = g_build_filename (base, "tree/locked", NULL);
 	check (g_chmod (path, 0755) == 0);
 	g_free (path);
@@ -227,9 +222,7 @@ checks_in (const char *base, int *argc, char ***argv)
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-/* Root keeps its uid, since a test jail maps no other, and gives up the
-   capabilities that skip permission checks instead. It still owns the files,
-   so the owner's bits are the ones that apply. */
+/* Root keeps its uid, since a test jail maps no other, and gives up the capabilities that skip permission checks instead. It still owns the files, so the owner's bits are the ones that apply. */
 static gboolean
 drop_root_overrides (void)
 {
@@ -256,7 +249,7 @@ main (int argc, char **argv)
 	g_autofree char *root = test_scratch_dir ("nemo-rec-perms-XXXXXX", NULL);
 
 	if (root == NULL) {
-		g_printerr ("FAIL: could not make a temp dir\n");
+		g_printerr ("FAIL: couldn't make a temp dir\n");
 		return EXIT_FAILURE;
 	}
 	if (geteuid () == 0 && !drop_root_overrides ()) {
