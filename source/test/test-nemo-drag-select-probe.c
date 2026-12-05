@@ -1137,8 +1137,7 @@ list_tick (void)
 		report (drags == 0, "Ctrl+Shift and a drag from the checkmark column of a selected row drags no files");
 		check_selection ("1,2,3,4,5", "and bands, adding to the selection");
 		break;
-	/* A band from the checkmark column stays one out in the other columns
-	   (#2026112610132091). */
+	/* A drag from the checkmark column still bands when it goes out into the other columns (#2026112610132091). */
 	case 42:
 		if (drag_part == 0) {
 			select_items (none);
