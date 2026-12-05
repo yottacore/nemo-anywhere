@@ -3751,7 +3751,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Each on side does what the switch-off model does for now, so nothing changes in how the app behaves.
 		- The wording table's labels come from one place keyed on the tunable, with only the "Switch off" column filled in.
 		- A test that the tunable is off and that each of those places goes the off way.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
 	- Progress log:
 		- 20261020: opened.
 		- 20261119: split. The command pick and the dialog alert are in 2026111912024382, which is done, the views' own activation and the file operation wording included.
@@ -3785,7 +3785,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The dialog alert, asked through `NEMO_AFFIRM_LISTS_DIFFER`, in each file operation dialog that says what it's about to do. With the switch off there isn't one.
 		- The "selected items" row of the wording table in the file operation messages. They're whole translated sentences today, so the row can't be spliced in as is.
 		- dfh4e checks `NEMO_AFFIRM_ACTS_ON` is asked somewhere.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What a command acts on" and "The affirmative switch".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What a command acts on" and "The affirmative switch".
 	- Progress log:
 		- 20261119: split from 2026102019174477, which built the switch and the other places.
 		- 20261119: the pick is in the view, and each of its commands takes what it acts on from there: the open entries, trash, delete, restore, duplicate, the link entries, pin and favorite, properties, copy and move to, scripts and actions, copy, cut, copy paths, compress, extract, mount archive, paste into folder, open as root, follow link, open containing folder, rename, the volume entries, and connect to server. So do the menu updates that decide what's enabled. The confirmations for trash, delete from the trash, and delete ask for the alert.
@@ -3899,7 +3899,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Wording is the "Switch off" column of the wording table.
 		- Tests per rule and view, like the v1 and Classic ones.
 		- Not started until both carve-outs are done and their tests are green.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
 	- Progress log:
 		- 20261020: opened.
 		- 20261024: split into children, worked in this order: 2026102407515570 (the setting value and rules tables), ...571 (dim checkmarks), ...572 (focus outline and keys), ...573 (mouse and drags), ...574 (tree view), ...575 (wording, keys, then the dropdown entry and the default).
@@ -3927,8 +3927,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The status bar shows the selected count only, the doc's third line.
 		- "Nemo Anywhere" first in the dropdown, ahead of Nemo Classic and Nemo Anywhere v1, and `nemo-anywhere` becomes the default.
 		- Tests for the menu labels and keys per model, and the dropdown checks in dd5df and dbnfq.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Menus", "Status bar and dialogs" and "The affirmative switch".
-	- Notes:
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Menus", "Status bar and dialogs" and "The affirmative switch".
+	- Note:
 		- A settings file with no model set moves from v1 to Nemo Anywhere at that point.
 	- Progress log:
 		- 20261024: opened.
@@ -3943,9 +3943,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: anydefault, round1111a
 	- Test case: dd5df checks the dropdown's order and the default, and that a settings file naming a model keeps it. The rename region test (test-eel-rename-region) checks that the whole-name setting counts under v1 and Classic but not under the default. dec8w, de8bd and de8dm check per model and view: the Edit menu's entries, Select none clearing the selection, Ctrl+I inverting (Nemo Anywhere) or opening Properties (v1 and Classic), and the status bar line. ddxes and de55r open Properties with Alt+Enter.
 		- 20261110: dec8w's counts went from 98, 108 and 110 to 104, 114 and 116, and de8bd's and de8dm's from 72, 75 and 75 to 76, 79 and 79.
+		- Not covered by a test: the shortcuts window's Ctrl+I entries.
 	- Swept: the other Ctrl+I bindings (none outside the view's action), the tests that pressed Ctrl+I for Properties (ddxes and de55r, now Alt+Enter), the shortcuts window, and the Properties design doc's Windows key list.
 	- Verified: 20261110, dec8w, de8bd, de8dm, ddxes, de55r, dd5df, dbnfq, ddwn8, ddwn9 and ddgh6 pass. The format and lint gate passes, and neither analyzer reports anything on the changed files.
-	- Not covered by a test: the shortcuts window's Ctrl+I entries.
 	- Acceptance signoff: Self-closed: dec8w, de8bd and de8dm. Signed off 20261111: the Ctrl+I and Alt+Enter keys, Select none, and the status bar line.
 	- Closed: 20261110-220510
 
@@ -3967,7 +3967,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The tree's own focus and anchor, under the mouse and keyboard rules of the content view.
 		- The dim checkmark, in an invisible column left of the tree.
 		- When the tree has the focus and the viewed folder is selected there, every object in the content view is drawn with the dim mark.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
 	- Decided: the tree stays single-select with the switch off, per the 20261110 Decisions row on 2026102018234903. Only the edit keys and menu entries come over, acting on the one selected folder.
 	- Progress log:
 		- 20261024: opened.
@@ -3996,7 +3996,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Ctrl+Home and Ctrl+End are the same as the key alone.
 		- Escape drops a Ctrl move's focus. What else it clears needs a Decisions row, since the tree's selected row is the viewed folder.
 		- df066 checks each key.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view", "Mouse" and "Keyboard".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view", "Mouse" and "Keyboard".
 	- Progress log:
 		- 20261110: under Nemo Anywhere the tree keeps its own focus. Ctrl+Up and Ctrl+Down move it alone and open nothing, and the outline shows only while it's off the selected row. Ctrl+Space selects the focused row, which opens it. Up, Down, Page Up and Page Down count from the selected row, or from the focus after a Ctrl move. Ctrl+Home and Ctrl+End are Home and End. Escape and a click drop a Ctrl move's focus.
 		- 20261110: Ctrl+C, Ctrl+X, Ctrl+V, Delete and Shift+Delete in the tree act on the selected folder. Before, they took the row with the focus, which a Ctrl move can leave elsewhere.
@@ -4010,7 +4010,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1111a
 	- Test case: df066, Tree keys and selection test: Ctrl+Down and Ctrl+Up, the outline, Escape, Ctrl+C after a Ctrl move, Ctrl+Space, Up after a Ctrl move, Ctrl+End and Ctrl+Home.
 		- 20261110: df066 expects 18 results, up from 8.
-	- Not covered by a test yet: the outline as drawn on screen, Page Up and Page Down, and a click dropping a Ctrl move's focus.
+		- Not covered by a test yet: the outline as drawn on screen, Page Up and Page Down, and a click dropping a Ctrl move's focus.
 	- Verified: 20261110, df066 fails 7 of its 10 new checks on the old code and passes with the change. The other 3, Ctrl+Down's own move, opening nothing and the outline showing, were already GTK's. de8bd, de8dm, dec8w and df06r pass. The quick gate's format and lint pass. Neither analyzer reports anything on the 3 changed files.
 	- Acceptance signoff: Self-closed: df066.
 	- Closed: 20261110-214335
@@ -4032,7 +4032,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Only under Nemo Anywhere. A dim checkmark on every selected icon, and none on the rest. The text doesn't change.
 		- In the top-left corner of the icon, on a small scrim that reads on any thumbnail.
 		- A test that the marks match the selection after a click, Ctrl+click, a band, Select all and Escape.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
 	- Progress log:
 		- 20261024: opened.
 		- 20261109: under Nemo Anywhere each selected icon in the icon view gets a dim checkmark in its top-left corner, on a small patch of the selection color. Labels are unchanged. The marks follow the setting live. The compact view and the desktop don't get any yet.
@@ -4047,7 +4047,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the label highlight and the drag image (no mark in either), the compact view's layout (left to 2026102411133419), the desktop, and the model switch in the list view and the icon container.
 	- Branch: round1110a
 	- Test case: dec8w and dec8v, where every icon view check also checks the marks: on the selected icons under Nemo Anywhere, and on none under the other models (de8bd, de8dm, ddy5f, de8ec). Under Nemo Anywhere the 2 icon view band checks in dec8v check them too. The result counts don't change.
-	- Not covered by a test yet: the marks coming and going when the setting changes while the window is open.
+		- Not covered by a test yet: the marks coming and going when the setting changes while the window is open.
 	- Verified: 20261109, dec8w, dec8v, de8bd, de8dm, ddy5f and de8ec pass, and fail with marks drawn on every icon under every model. The quick gate passed (lints, and 242 OK, 1 skipped). The clang analyzer doesn't report anything on the 2 changed files.
 	- Verified: 20261109, the icon view under Nemo Anywhere in Adwaita and Adwaita dark, with 3 of 7 icons selected. Each selected icon had a mark and the rest didn't, and the labels didn't change. It reads on white, black, blue, and striped thumbnails.
 	- Verified: 20261110, at d51fe106, the icon view under Nemo Anywhere in Adwaita and Adwaita dark. Each selected icon had a mark in its top-left corner and the rest didn't, and the labels didn't change. The mark reads on white, black, blue, and striped thumbnails.
@@ -4073,8 +4073,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Icon view: the top-left corner of the icon, on a small scrim that reads on any thumbnail.
 		- Compact view: left of the name text.
 		- A test per view that the marks match the selection after a click, Ctrl+click, a band, Select all and Escape.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
-	- Notes:
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
+	- Note:
 		- Sorting on the column belongs with the affirmative half, since with the switch off it sorts on the selection.
 		- The color per bundled theme is its own roadmap step. Until then the mark takes the theme's selection color, dimmed.
 	- Progress log:
@@ -4102,8 +4102,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Only under Nemo Anywhere. A dim checkmark on every selected item, and none on the rest. The text doesn't change.
 		- Left of the name text.
 		- A test that the marks match the selection after a click, Ctrl+click, a band, Select all and Escape.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
-	- Notes:
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
+	- Note:
 		- It shares the icon container's drawing with the icon view, so it follows that child.
 	- Progress log:
 		- 20261024: opened.
@@ -4119,7 +4119,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the icon view's corner mark (now left out of the compact view), the drag image, the rename box and the slow-click rename, the item's bounds and band hits (the room is part of the name's rectangle), and the setting's live change in the icon container.
 	- Branch: round1110b
 	- Test case: dec8w and dec8v, where every compact view check also checks the marks: on the selected items under Nemo Anywhere, and on none under the other models (de8bd, de8dm, ddy5f, de8ec). The result counts don't change.
-	- Not covered by a test yet: where the mark sits, and the room coming and going when the setting changes while the window is open.
+		- Not covered by a test yet: where the mark sits, and the room coming and going when the setting changes while the window is open.
 	- Verified: 20261110, dec8w, dec8v, de8bd, de8dm, ddy5f and de8ec pass, and dec8w and dec8v fail with the compact view left out of the marks. The quick gate passed (lints, and 242 OK, 1 skipped). gcc's and clang's analyzers don't report anything on the 4 changed files.
 	- Verified: 20261110, the compact view under Nemo Anywhere in Adwaita and Adwaita dark, with 3 of 7 items selected. Each selected name had a mark on its left and the rest didn't, and the names didn't change and stayed lined up. Under Nemo Anywhere v1 there was no room and no marks.
 	- Verified: 20261110, at d51fe106, the compact view under Nemo Anywhere in Adwaita and Adwaita dark, with 3 of 7 items selected. Each selected name had a mark on its left and the rest didn't, and the names didn't change and stayed lined up.
@@ -4146,7 +4146,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Escape clears the selection, the focus and the anchor. A second Escape does nothing, and the next arrow starts at the first object. An Escape that cancels something else does only that.
 		- Space previews, and never starts type-ahead on its own.
 		- de8bd's expectations under Nemo Anywhere change to match, with a check per key and view.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
 	- Progress log:
 		- 20261024: opened.
 		- 20261024: split into children, one per view: 2026102412041967 (list view), ...969 (icon view), ...971 (compact view).
@@ -4169,8 +4169,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Before the next cut.
 		- The icon view's rules, in the compact view's layout, where Up and Down run down a column and Left and Right go across.
 		- dec8w checks each key in the compact view.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
-	- Notes:
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
+	- Note:
 		- It shares the icon container's key handling with the icon view, so it follows that child.
 	- Progress log:
 		- 20261024: opened.
@@ -4181,8 +4181,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: every key the design doc's "Keyboard" names, against the icon container's key handler, the arrow keys' column wrap in the compact layout, the page keys' sideways path, and the outline's one draw site.
 	- Branch: round1110b
 	- Test case: dec8w, Selection rules test, Nemo Anywhere: the compact view's key checks, the outline among them.
+		- Not covered by a test yet: a right-to-left layout, Shift with Page Up and Page Down, and a folder wider than a page.
 	- Verified: 20261110, dec8w fails 11 of the new compact view checks with the icon container's Nemo Anywhere key rules bypassed, and 1 with the outline drawn on selected items, and passes with both. de8bd and de8dm pass. The quick gate passed, with lint and the Linux suite at 242 OK and 1 skipped. gcc's and clang's analyzers don't report anything on the 2 changed files.
-	- Not covered by a test yet: a right-to-left layout, Shift with Page Up and Page Down, and a folder wider than a page.
 	- Acceptance signoff: Self-closed: dec8w on Linux.
 	- Closed: 20261110-121957
 
@@ -4205,8 +4205,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A band moves the focus and the anchor to the last object it touched.
 		- The rest of the mouse rules stay as v1 has them, and are pinned under Nemo Anywhere.
 		- ddy5f's expectations under Nemo Anywhere change to match.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Mouse".
-	- Notes:
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Mouse".
+	- Note:
 		- v1 already has the plain drag rule and the Ctrl, Shift and right bands from a row (ddy5f). What's new is the band from the checkmark column, and where a band leaves the focus and the anchor.
 	- Progress log:
 		- 20261024: opened.
@@ -4221,8 +4221,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1110b
 	- Test case: dec8v, Drag select test, Nemo Anywhere. In the list view: a band from the checkmark column down past the rows, and a Ctrl band up from a row not selected, each followed by the focus and a Shift+click from the anchor. In the icon and compact views: a band from the background over 2 or more icons, then a Shift+click. ddy5f and de8ec keep their counts.
 		- 20261110: dec8v's list view count under Nemo Anywhere went from 40 to 46, and the icon and compact views from 15 to 17.
+		- Not covered by a test yet: the focus in the icon views, since only the anchor is checked there, and a band that scrolls. dec8v isn't built for Windows.
 	- Verified: 20261110, dec8v fails on the old code (5 checks, on the list view focus, both Shift+clicks there, and the Shift+click in the icon and compact views) and passes with the fix. ddy5f, de8ec, de8bd, de8dm and dec8w pass. The quick gate passed (lints, and 242 OK, 1 skipped). Neither analyzer reports anything on the changed files.
-	- Not covered by a test yet: the focus in the icon views, since only the anchor is checked there, and a band that scrolls. dec8v isn't built for Windows.
 	- Acceptance signoff: Self-closed: dec8v.
 	- Closed: 20261110-123842
 
@@ -4241,7 +4241,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Only under Nemo Anywhere. A thin column left of the tree, with no header, holding a dim checkmark on the selected row and none on the rest. It takes the row's highlight.
 		- It comes and goes with the selection model setting, live. Under the other models it isn't in the tree, so nothing moves there.
 		- A test that the mark follows the selection after a click and a key move, and that the column is there only under Nemo Anywhere.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
 	- Progress log:
 		- 20261110: under Nemo Anywhere the tree's first column has a dim checkmark on the selected row, inside its highlight. The expanders and the indent stay with the names. The column follows the setting live, and the other models don't have it.
 	- Decisions:
@@ -4251,7 +4251,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: every `gtk_tree_view_get_column (..., 0)` on the tree in the sidebar and the tests (the keyboard menu's place, the sideways scroll, and the tree clicks in de8bd, de8dm, dec8w, df066 and df06r). Places and the list view keep theirs.
 	- Branch: round1110b
 	- Test case: de8bd, de8dm and dec8w, where every tree check also checks the marks: on the selected row only under Nemo Anywhere, and no column for them under the other models. The result counts don't change. df06r covers the sideways scroll with the column there.
-	- Not covered by a test yet: the column coming and going when the setting changes while the window is open, and the scroll for a top row whose name is wider than the pane.
+		- Not covered by a test yet: the column coming and going when the setting changes while the window is open, and the scroll for a top row whose name is wider than the pane.
 	- Verified: 20261110, dec8w fails without the marks drawn, and de8bd fails with the column under every model. Both pass with the fix. de8dm, df066, df06r, ddg88 and dd8dp pass. The quick gate passed (lints, and 242 OK, 1 skipped). Neither analyzer reports anything on the 4 changed files.
 	- Verified: 20261110, the tree under Nemo Anywhere in Adwaita and Adwaita dark. The viewed folder's row had a dim mark on its left, inside its highlight, and the other rows didn't.
 	- Acceptance signoff: Self-closed: de8bd and dec8w, and the look was checked in Adwaita light and dark.
@@ -4272,7 +4272,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Only under Nemo Anywhere. While the tree has the keyboard focus and its selected row is the viewed folder, every object in the content view draws the dim mark, in all 3 views. The content view's selection itself doesn't change.
 		- The marks go back to following the content view's selection once the focus leaves the tree.
 		- A test of the marks in each view with the tree focused, and after the focus goes back.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Tree view".
 	- Progress log:
 		- 20261110: under Nemo Anywhere, while the tree has the keyboard focus and its selected row is the viewed folder, every item in the content view draws the dim mark, in all 3 views. The selection doesn't change. The marks follow the selection again as soon as the focus leaves the tree, or the tree's row moves off the viewed folder.
 		- 20261110: left at signoff for the look of the marks on items not selected.
@@ -4286,7 +4286,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1110b
 	- Test case: dec8w, Selection rules test, Nemo Anywhere: in each view, the check that every item is marked while the tree has the focus on the viewed folder, and that a click in the view takes the marks back to its selection.
 		- 20261110: dec8w's counts under Nemo Anywhere went from 90 to 92 in the list view, 101 to 103 in the icon view and 103 to 105 in the compact view.
-	- Not covered by a test yet: a switch of tab or pane while the tree has the focus, and the marks coming back after a key move in the tree opens its folder.
+		- Not covered by a test yet: a switch of tab or pane while the tree has the focus, and the marks coming back after a key move in the tree opens its folder.
 	- Verified: 20261110, dec8w fails in all 3 views with the tree never marking the view, and passes with it. de8bd and df066 pass. The quick gate passed (lints, and 242 OK, 1 skipped). Neither analyzer reports anything on the 8 changed files.
 	- Verified: 20261110, the compact view in Adwaita and Adwaita dark and the icon view in Adwaita, with the tree focused and 2 items selected. Every item had a mark, dim gray on the names not selected.
 	- Verified: 20261110, at d51fe106, the icon and compact views under Nemo Anywhere in Adwaita and Adwaita dark, wiht the tree focused on the viewed folder and 2 of 7 items selected. All 7 had a mark and the selection didn't change. The mark was dim gray on the compact view's names not selected, and the icon view's corner mark looked the same on every icon.
@@ -4313,7 +4313,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Escape clears the selection, the focus and the anchor. A second Escape does nothing, and the next arrow starts at the first icon. An Escape that cancels something else does only that.
 		- Space previews, and never starts type-ahead on its own.
 		- dec8w checks each key in the icon view.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
 	- Progress log:
 		- 20261024: opened.
 		- 20261109: under Nemo Anywhere the icon container has its own key handler. Ctrl+Home and Ctrl+End drop the Ctrl, Page Up and Page Down move the selection, and Ctrl+Space toggles the focus and moves the anchor to it. Plain arrow keys count from the selection's first or last icon, and from the focus while it's on an icon that isn't selected. Ctrl+Shift with an arrow adds Shift's run from the anchor, where v1 makes a band. An icon draws the focus outline only while it isn't selected.
@@ -4324,10 +4324,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Page Down goes to the farthest icon a page down the column, and from the bottom of a column to the last icon. Page Up is the same upward.
 		- Ctrl+Space without a focus, as after Escape, does nothing. v1 puts the outline on the first icon there, which this model shows only after a Ctrl+arrow.
 		- The compact view shares the handler, so it has these rules too. Its Page Up and Page Down go a page across, since it scrolls sideways. Its shared dec8w checks follow, and its own checks are 2026102412041971's.
-	- Not covered by a test yet: Shift with Page Up and Page Down, a folder longer than a page, and the outline as drawn on screen.
 	- Swept: every key the design doc's "Keyboard" names, in the icon container's key handler, keyboard_move_to's callers (Home, End, the arrows, the new page keys), v1's Ctrl+Space, the outline's one draw site, and the icon view's Escape handler.
 	- Branch: round1110a
 	- Test case: dec8w, Selection rules test, Nemo Anywhere: the icon view's key checks, the outline among them.
+		- Not covered by a test yet: Shift with Page Up and Page Down, a folder longer than a page, and the outline as drawn on screen.
 	- Verified: 20261109, dec8w fails 17 icon view and 6 compact view checks with the icon container's Nemo Anywhere key rules bypassed, and 2 with the outline drawn on selected icons, and passes with both. de8bd, de8dm, ddy5f and dec8v pass. The quick gate passed, with lint and the Linux suite at 242 OK and 1 skipped.
 	- Closed: 20261109-221825
 
@@ -4648,7 +4648,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A thin new column left of Name, with nothing else in it. It can't be hidden or moved, and isn't in the column chooser.
 		- It comes and goes with the selection model setting, live.
 		- A test that the marks match the selection after a click, Ctrl+click, a band, Select all and Escape.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "What it looks like".
 	- Progress log:
 		- 20261024: opened.
 		- 20261024: the list view has a checkmark column first under Nemo Anywhere, with a mark on each selected row. Under the other models it isn't in the tree view at all. It follows the setting live, can't be moved, and isn't in the column chooser. Name keeps the expanders.
@@ -4658,10 +4658,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The mark is a checkmark glyph (U+2713) in the selected row's text color, drawn with the theme's insensitive look. The selection color itself would vanish on the selection background, so this departs from the note on the parent until the per-theme color step.
 		- Under the other models the column is out of the tree view, so their column numbers don't move.
 		- Its width is the glyph's, taken off the row before the other columns share it.
-	- Not covered by a test yet: the column coming and going when the setting changes while the window is open.
 	- Swept: every walk of the list view's columns (the column chooser and its toggle, the saved order, applying the column settings, layout, measuring, the width drag), and every `gtk_tree_view_get_column (..., 0)` in the app and the tests. The list model's drag geometry now takes the expander column, which is Name.
 	- Branch: round1024b
 	- Test case: dec8w and dec8v, where every list view check also checks the marks, the bands included. de8bd, de8dm and dec8w check the column is there only under Nemo Anywhere, thin, and without the expanders.
+		- Not covered by a test yet: the column coming and going when the setting changes while the window is open.
 	- Verified: 20261024, dec8w, dec8v, de8bd, ddy5f, de8dm and de8ec pass. The full Linux suite had 234 OK and 1 skipped. The build and the Windows cross build with warnings as errors, the C lint, and the test ID check pass.
 	- Verified: 20261024, dec8w and dec8v pass in the FreeBSD lane at c7194950.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9.
@@ -5069,7 +5069,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Escape clears the selection, the focus and the anchor. A second Escape does nothing, and the next arrow starts at the first row. An Escape that cancels something else does only that.
 		- Space previews, and never starts type-ahead on its own.
 		- dec8w checks each key in the list view.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "Keyboard" and "Terms".
 	- Progress log:
 		- 20261024: opened.
 		- 20261024: the list view has its own key and press handlers under Nemo Anywhere. Plain Up, Down, Page Up and Page Down move the cursor to the first or last selected row before the tree view moves it. Ctrl+Home and Ctrl+End drop the Ctrl. Ctrl+Shift+Up and Down run Shift's range and keep what was selected. The cursor outline is hidden by a style class, except after a Ctrl+Up or Ctrl+Down while the cursor is on a row that isn't selected.
@@ -5080,10 +5080,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- One flag, set by Ctrl+Up and Ctrl+Down and cleared by a click, a plain key or Escape, decides both the outline and where the plain keys count from. The rest is read from the cursor and the selection.
 		- Ctrl+Shift+Home and Ctrl+Shift+End are Shift+Home and Shift+End, following the Ctrl+Home rule. Ctrl with Page Up or Page Down is left alone, since it switches tabs.
 		- A Down past the last row with several selected leaves the last one selected alone.
-	- Not covered by a test yet: Page Up and Page Down from the range ends, since every row is in sight in the test, and the outline as drawn on screen.
 	- Swept: every key the design doc's "Keyboard" names, in the list view's key handler and in the Escape, Ctrl+A and invert paths that change the selection without its signal. The icon container's key handler is the same rule's twin, in 2026102412041969.
 	- Branch: round1024b
 	- Test case: dec8w, Selection rules test, Nemo Anywhere: the list view's key checks, the outline among them.
+		- Not covered by a test yet: Page Up and Page Down from the range ends, since every row is in sight in the test, and the outline as drawn on screen.
 	- Verified: 20261024, dec8w fails 10 checks with the new handlers bypassed and passes with them. de8bd, de8dm, ddy5f and dec8v pass. The full Linux suite had 234 OK and 1 skipped. The build and the Windows cross build with warnings as errors, the C lint and the test ID check pass.
 	- Verified: 20261024, dec8w passes in the FreeBSD lane at c7194950.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9.
@@ -5384,7 +5384,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Its own set in each rules table: the icon container, the icon view, the list view, the tree pane, and the view's Select all and Invert. Each starts as v1's, so the later children change one table each.
 		- It isn't in the dropdown, and isn't the default, until the model is built. The last child adds both.
 		- de8bd's and ddy5f's checks run again under it.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "The affirmative switch".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "The affirmative switch".
 	- Progress log:
 		- 20261024: opened.
 		- 20261024: `nemo-anywhere` was added to the key, the enum and the schema. Each of the 5 tables has a `rules_anywhere` set, the same as v1's, picked by its own case in the switch. The dropdown is unchanged, and the default stays `nemo-anywhere-v1`.
@@ -5416,7 +5416,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Every selection and focus rule in the tree view and the content view, all 3 views, goes behind a conditional on the setting. Nothing changes in how the app behaves.
 		- Tests for every mouse and keyboard rule per view, so a later model can't change this one without a test going red.
 		- Must be done, and the tests green, before any Nemo Anywhere model code starts.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "Roadmap".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "Roadmap".
 	- Progress log:
 		- 20261020: opened.
 		- 20261021: `preferences.selection-model` is in, with `nemo-anywhere-v1` the only value. There's a new Advanced page, last in the list, with a Selection section and the dropdown. Each view's mouse, key and focus handlers now go through a small rules table per model, picked by one switch on the setting.
@@ -5559,7 +5559,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Behind the same conditionals as Nemo Anywhere v1, tree view and content view.
 		- Tests per rule and view, like the v1 ones, checked against upstream on the Linux rig.
 		- Must be done, and the tests green, before any Nemo Anywhere model code starts.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "Roadmap".
+		- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The setting" and "Roadmap".
 	- Progress log:
 		- 20261020: opened.
 		- 20261021: `nemo-classic` was added to `preferences.selection-model`, and "Nemo Classic" to the dropdown, ahead of Nemo Anywhere v1 as the design doc orders them. Each rules table has a Classic set, taken from upstream 6.6.4's handlers.
@@ -5768,11 +5768,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A press with any button sets it, the right button's too.
 	- Actual fix: under Nemo Anywhere the icon container keeps the icon last pressed as a click focus. Arrow keys with Ctrl or Shift, Shift with Page Up and Page Down, and Ctrl+Space start from it while there's no keyboard focus. A press elsewhere, Escape, a keyboard focus or the icon's removal clears it. Plain keys still count from the range ends.
 	- Swept: the arrow keys, Page Up and Page Down, Ctrl+Space, the icon's removal and the container's clear. The compact view shares the handler. The list view after a Shift+click or a Ctrl+click runs from the row clicked, since GTK moves its cursor there. The review's list view case came after a plain click on a selected row, which is item 53.
-	- Not covered by a test yet: Shift with Page Up and Page Down from the click focus, which differ only in a folder longer than a page.
 	- Verified: 20261203, dec8w fails on the old code (3 icon view checks and 1 compact view check) and passes with the fix. The 2 new list view checks pass with the fix and don't reach the changed lines. de8bd, de8dm, dec8v, ddy5f and de8ec pass.
 	- Branch: dec4-2026112815520052
 	- Commit: 5a43196d
 	- Test case: dec8w, Selection rules test, Nemo Anywhere: in the icon view Shift+Down after a Shift+click, Ctrl+Space after a Shift+click, and Ctrl+Shift+Down after Ctrl+clicks; in the compact view Shift+Down after a Shift+click; in the list view the same Shift+click and Ctrl+click cases. Counts are on 2026112815520053.
+		- Not covered by a test yet: Shift with Page Up and Page Down from the click focus, which differ only in a folder longer than a page.
 	- Acceptance signoff: Self-closed: dec8w passes.
 	- Closed: 20261203-222300
 
