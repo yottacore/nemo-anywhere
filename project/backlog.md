@@ -622,7 +622,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Target version: rc.1
 	- Steps to reproduce: Open With, type `"C:\Program Files\Viewer\viewer.exe" %f` in the custom command box, and press OK.
-	- Incorrect behavior: read only. `needs_the_shell` in `nemo-associations-win32.c` takes any `%` and a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
+	- Incorrect behavior: the file opens in its default program. `needs_the_shell` in `nemo-associations-win32.c` reads any `%` followed by a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
 	- Expected behavior: the command runs with the file in place of `%f`, as on Linux, or the box says the field code isn't taken there.
 	- Reproduced: no. Plausible. Found while fixing 2026120315261902.
 	- Test case: none yet.
@@ -649,7 +649,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Incorrect behavior: a test that can't fail there. Also, in test-heap.c one grown reading among settled ones still counts as a leak, and test-nemo-leaks.c fails on "unsettled" too.
+	- Incorrect behavior: the leak test can't fail in that lane. Also, in test-heap.c one grown reading among settled ones still counts as a leak, and test-nemo-leaks.c fails on "unsettled" too.
 	- Expected behavior: the sanitizer lane runs each operation and lets LeakSanitizer judge it.
 	- Reproduced: no. Read only.
 	- Test case: none yet. Needs a sanitizer lane run.
@@ -666,7 +666,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: show a folder at 100%, then move the window to a 200% monitor.
 	- Incorrect behavior: icons already drawn come back half size or blurry.
-	- Expected behavior: design.md "Scaling and startup", moving to a monitor at another scale redraws rather than restretches.
+	- Expected behavior: per design.md "Scaling and startup", moving to a monitor at another scale redraws the icons rather than stretching them.
 	- Reproduced: yes for the cache, 20261128, Linux. The window was only read.
 	- Actual cause: the icon cache's key has no scale.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed in part.
@@ -720,7 +720,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: open a folder in the list view and redraw it, by hovering or scrolling.
 	- Incorrect behavior: 5 redraws of 10 rows made 100 new icon images, and none came from the cache.
-	- Expected behavior: closed item 53 of code review 20260815, "the rendered row is cached and reused across draws".
+	- Expected behavior: the drawn row is cached and reused across draws, as closed item 53 of code review 20260815 asked.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the cache serves only when no drag is set up, and the view sets one up when it's built and on every press.
 	- Origin: 71af3b1d 20260817. A fix for 20260815 item 53 that never worked. Confirmed.
@@ -737,7 +737,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: Ctrl+A in a folder of 4,000 files, then Properties.
 	- Incorrect behavior: one update of the contents line takes 0.5 s at 1,000 files, 9 s at 4,000, and 39 s at 8,000, on the window's thread.
-	- Expected behavior: about linear.
+	- Expected behavior: the time grows about linearly with the file count.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: every pair of files is compared to see if one is inside the other.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -754,8 +754,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux, macOS, FreeBSD
 	- Target version: rc.2
 	- Steps to reproduce: open Properties on a folder tree with a few hundred thousand files.
-	- Incorrect behavior: window-thread time was 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
-	- Expected behavior: about linear.
+	- Incorrect behavior: the window's thread spent 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
+	- Expected behavior: the time grows about linearly with the file count.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: each file is looked up in a plain array of every file seen so far, to catch hard links.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -792,7 +792,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- What a trash sets aside goes in the file cache database, not in `metadata.json` or a file of its own.
 		- Pruned the way thumbnails are, both on the cache's own schedule and by hand.
 	- Decisions:
-		- One row per trash item, keyed by the trash item rather than the old name, so 2 trashed files that had the same name each keep their own. Now a newer trash of a name replaces the older one's entries.
+		- One row per trash item, keyed by the trash item rather than the old name, so 2 trashed files that had the same name each keep their own. Today a newer trash of a name replaces the older one's entries.
 		- The prune pass drops a row whose trash item is gone. That covers a delete of one item out of the trash, and a trash emptied on unmount or by another program, which `metadata.json` never learns of. A trash folder on a drive that isn't plugged in is left alone, as `file-cache.drop-missing` does for folders.
 		- `file-cache.max-age-days`, counted from the trash, drops the rest, and its tooltip says so. The size limit still drops only thumbnails.
 		- The manual options are the Clean up and Empty buttons on Advanced, Cache.
@@ -816,7 +816,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: today a writer fault or a bad write passes the check. WinRAR and 7-Zip test with checksums before they delete. The compression design asks only for names and sizes, so this is an enhancement. Item 24 is the same read on the extract side.
 	- Test case: none yet.
 
-- Code review 20261128 item 123. Collapsing a subfolder in a big list view should not measure every row again.
+- Code review 20261128 item 123. Collapsing a subfolder in a big list view shouldn't measure every row again.
 	- ID: 2026112815520123
 	- Type: Enhancement
 	- Status: Queued
@@ -837,6 +837,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Priority|Severity: Avg
 	- Opened: 20261203-132439
 	- Opened by: t00mietum
+	- Target version: rc.2
 	- Requirements:
 		- After the next cut.
 		- Borrow code from other projects if possible.
@@ -853,7 +854,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Queued
 	- Priority|Severity: Avg
 	- Opened: 20261205-111711
-	- Opened by:
+	- Opened by: work on 2026120313444271
 	- Related IDs: 2026120313444271
 	- Target OS: Windows
 	- Target version: rc.2
@@ -873,11 +874,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Queued
 	- Priority|Severity: Low
 	- Opened: 20261203-164507
-	- Opened by:
+	- Opened by: backlog round dec3
 	- Target version: rc.2
 	- Progress log:
 		- 20261203: timed out at 30.1 s in the dec3 gate run at load 67 on 32 cores. Alone 3 times right after, it passed at 24.2, 25.2 and 26.0 s. Older logs show about 9 s, or 0.2 s when 7z is missing. The round's 7z change is Windows only, so the Linux path didn't change.
-		- 20261204: timed out again at load 30 in a full run. Its limit is 90 s now, so the full run isn't held by it. Still open for why it went from about 9 s to 25 s.
+		- 20261204: timed out again at load 30 in a full run. Its limit is 90 s now, so it no longer holds up the full run. Why it went from about 9 s to 25 s isn't known yet.
 	- Test case: ddetk Stopped 7z leak test
 
 - A long list stacked under a group line in the settings file goes back to brackets once it's short.
@@ -893,7 +894,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: switch off enough actions in Settings that the list is written one item per line, then switch all but 2 back on.
 	- Incorrect behavior: `plugins.disabled-actions`, which the file keeps under a `plugins:` line, is written in brackets again.
 	- Expected behavior: it stays stacked, as 2026110911301888 asks and as `favorites` at the top level does.
-	- Reproduced: 20261203, Linux, in dg52y's run with the stacked check on for the short list. Only a key under a group line was tried; the cause, the app's save or SHCL, wasn't looked for.
+	- Reproduced: 20261203, Linux, in dg52y's run with the stacked check on for the short list. Only a key under a group line was tried. Whether the app's save or SHCL causes it wasn't looked into.
 	- Test case: none yet. dg52y takes either form for the short list, and can check for stacked once this is fixed.
 
 - The Linux release build hides its compile errors, since release.bash keeps only the last line of ninja's output.
@@ -931,10 +932,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Queued
 	- Priority|Severity: Low
 	- Opened: 20261201-130611
-	- Opened by:
+	- Opened by: backlog round rc1b
 	- Target version: rc.2
-	- Steps to reproduce: run the quick tests at a load near 7. Gate step of round rc1b, 20261201.
-	- Incorrect behavior: 'drag: the heap grew 1024 bytes over 64 rounds', FAIL test-nemo-leaks.c:1188 growth < COUNTED_ROUNDS * limit. Three reruns alone passed.
+	- Steps to reproduce: run the quick tests at a load near 7. It failed that way in the gate step of round rc1b, 20261201.
+	- Incorrect behavior: 'drag: the heap grew 1024 bytes over 64 rounds', FAIL test-nemo-leaks.c:1188 growth < COUNTED_ROUNDS * limit. Run alone 3 times after that, it passed.
 	- Expected behavior: the test passes whenever nothing leaks.
 	- Progress log:
 		- 20261201: earlier readings were 1008 to 1024 against the same limit, per the 20261028 handler-hold note. The limit, or the handler hold, needs headroom.
@@ -965,7 +966,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Expected behavior: SKIP for that part.
+	- Expected behavior: that part reports SKIP.
 	- Reproduced: no. Read only.
 	- Test case: none yet.
 
@@ -992,7 +993,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Expected behavior: `test_scratch_config_home` before `gtk_init_check`, as the other tests now do.
+	- Expected behavior: the test calls `test_scratch_config_home` before `gtk_init_check`, as the other tests do.
 	- Reproduced: no. Read only.
 	- Test case: none yet.
 
@@ -1005,7 +1006,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Incorrect behavior: install.bash near line 321 puts the prefix into a `sed` replacement as is. cicd/win/sandbox.ps1 near line 201 puts the share path into the .wsb XML unescaped.
+	- Incorrect behavior: install.bash puts the prefix into a `sed` replacement as is. cicd/win/sandbox.ps1 puts the share path into the .wsb XML unescaped.
 	- Reproduced: no. Read only.
 	- Test case: none yet.
 
@@ -1061,7 +1062,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Possible cause: near line 930, a window freed and a new one made at the same address reads as already set up.
+	- Possible cause: when a window is freed and a new one is made at the same address, the new one reads as already set up.
 	- Reproduced: no. Read only.
 	- Test case: none yet.
 
@@ -1086,8 +1087,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
-	- Incorrect behavior: the remove walk checks for a link and then opens the folder in 2 steps, and test-scratch-guard has no Windows junction case. The exit cleanup closes the file cache while a thumbnail worker may still be using it (test-scratch.c near line 230), not confirmed.
-	- Expected behavior: an `openat` walk, a junction case, and the cache closed after the workers stop.
+	- Incorrect behavior: the remove walk checks for a link and then opens the folder in 2 steps, and test-scratch-guard has no Windows junction case. The exit cleanup in test-scratch.c may close the file cache while a thumbnail worker is still using it, which isn't confirmed.
+	- Expected behavior: the walk uses `openat`, test-scratch-guard has a junction case, and the cache is closed after the workers stop.
 	- Reproduced: no. Read only.
 	- Test case: none yet.
 
@@ -1113,10 +1114,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: t00mietum
 	- Target OS: macOS
 	- Target version: rc.2
-	- Steps to reproduce: dav3s with its unreadable-file case before the cases that edit the file from outside, on b26.
+	- Steps to reproduce: on b26, run dav3s with its unreadable-file case before the cases that edit the file from outside.
 	- Incorrect behavior: no later outside edit is seen, so every case after it waits out its time and fails.
 	- Expected behavior: outside edits are seen again once the path is a file again, as on Linux and Windows.
-	- Note: dav3s runs that case last since 20261129, so the suite passes. A fix wants the watch set up again when the path changes kind.
+	- Note: dav3s runs that case last since 20261129, so the suite passes. A fix has to set the watch up again when the path changes kind.
 	- Test case: none yet. A case of its own that runs on macOS.
 
 - A Windows cross build at release type without LTO fails -Werror on maybe-uninitialized in eel-canvas.c.
@@ -1125,7 +1126,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Queued
 	- Priority|Severity: Low
 	- Opened: 20261128-224359
-	- Opened by:
+	- Opened by: backlog round rc1a
 	- Target OS: Windows
 	- Target version: rc.2
 	- Steps to reproduce: cicd/win/win-run.bash with a build set up as --buildtype=release -Db_lto=false -Dwerror=true, then ninja.
@@ -1146,7 +1147,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: with home `/home/ann`, copy a file to `/home/annex/in`.
 	- Incorrect behavior: the progress text names the folder `~ex/in`.
-	- Expected behavior: `/home/annex/in`.
+	- Expected behavior: the progress text names `/home/annex/in`.
 	- Reproduced: no. Read only.
 	- Possible cause: `get_best_name` in nemo-file-operations.c shortens any path that starts with the home folder's text, not only one under it.
 	- Test case: none yet.
@@ -1163,6 +1164,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: t00mietum
 	- Related IDs: 2026102020234500, 2026101916044103
 	- Target OS: Windows
+	- Target version: rc.1
 	- Steps to reproduce:
 		- Turn on GDK's OLE drag, as `nemo_dnd_win32_prepare` does.
 		- Start a GTK drag, such as a tab or a text drag, and stop it.
@@ -1170,18 +1172,15 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the drag window is destroyed and freed with its context, as it is with GTK's own drag protocol.
 	- Reproduced: 20261021 under wine, GTK 3.24.52, 4 drags in a row. It was the same in every mode on Windows 11 on 20261022, with GTK 3.24.52. Under wine again on 20261021, it happened only when the drag stopped before GDK handled another event. A drag stopped 300 ms in is freed, OLE on or off.
 	- Possible cause: GDK's OLE drag source keeps the context's drag window past the context, or wine's `DoDragDrop` never returns for a drag stopped from GTK's side.
-	- Actual cause: GDK, not wine.
+	- Actual cause: the leak is in GDK rather than wine.
 		- With OLE on, `gdk_drag_begin` leaves a pending OLE drag source that holds a ref on the context. Only the code after `DoDragDrop` lets it go, and `DoDragDrop` starts on the next event GDK handles. GDK's drag abort only sets the state to none, so a drag stopped before then never runs `DoDragDrop`, and the source is never released.
 		- So the context isn't gone. It stays at 1 ref, is never finalized, and never destroys its drag window. The window's 4 refs are what any drag window has until its context's finalize. Dropping the context's last ref by hand destroys and frees the window at once.
 		- The first source left this way also stays GDK's current drag source, so later drops inside the app take their source window from it.
 	- Decisions:
 		- The fix is upstream only. The ref belongs to GDK's pending drag source, which the app can't reach. Dropping it from the app leaves GDK's pointer to the context dangling, and GDK reads it on the next drop into the app.
 		- Drags in the app start from an event, so `DoDragDrop` runs right after and the context is freed. The app never cancels a drag itself. So it stays Low.
-		- An upstream patch is drafted but not filed. In it, GDK's drag abort releases the pending source when `DoDragDrop` hasn't started.
-		- 20261021: it goes upstream as an issue plus MR, with the GLib one, after a last read. The patch still applies to `gtk-3-24`.
-		- 20261022: filed as GTK issue 8497, with MR 10551 against `gtk-3-24`.
-		- 20261108: our own patched GTK means building gtk3 from MSYS2's recipe with the patch, then pinning that package in place of MSYS2's in both `msys2-pins.txt` and `sysroot-pins.txt`. Neither the hosted build nor the cross sysroot has a patch step yet. First check whether MR 10551 has merged and a 3.24 release has it.
-		- 20261110: MR 10551 isn't merged. `gtk-3-24` hasn't had any change to the win32 drag code since 3.24.52, which is still the newest 3.24 release. So we build our own, split into 2026111011404145, 2026111011404856, 2026111011405776, 2026111011405793 and 2026111011410487.
+		- The upstream patch makes GDK's drag abort release the pending source when `DoDragDrop` hasn't started.
+		- Our own patched GTK means building gtk3 from MSYS2's recipe with the patch, then pinning that package in place of MSYS2's in both `msys2-pins.txt` and `sysroot-pins.txt`.
 		- Decided: the patched package is a release file in a public repo of its own, `t00mietum/nemo-anywhere-deps`, built there by a hosted workflow from MSYS2's recipe plus the patch. The app's Releases page and tags stay app-only, and the installers don't need a tag filter. It isn't in git, since that adds several MB to history for good. It isn't a workflow artifact, since those expire, and it isn't in the org, since that needs org admin. Changed my mind 20261110 from a prerelease of this repo.
 		- Decided: both pin lists name it by URL and sha256 through an overrides file that `update` applies, so a pins move keeps it. `update` stops when MSYS2's gtk3 moves past the version it was built from. A GTK release with the fix then means dropping the override, and one without means a rebuild.
 		- Decided: pkgrel `1.1`, so pacman takes it over MSYS2's 3.24.52-1, and a newer MSYS2 build still sorts above it.
@@ -1190,6 +1189,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided: the workflow is on the deps repo's default branch, so it runs by hand or on a push that changes the recipe. MSYSTEM is one setting there, so the UCRT64 move (2026110920004210) rebuilds it by changing that.
 		- Decided: the cross sysroot takes it through `sysroot-pins.txt` like any other package, so `fetch-sysroot.bash` only needs to fetch a URL line. The image tag hashes that list, so the image rebuilds on its own.
 		- Decided: the native lane installs the overrides on the box before building, so the native gate tests the GTK the release has.
+	- Progress log:
+		- 20261021: upstream patch drafted. It goes upstream as an issue plus MR, with the GLib one, after a last read. The patch still applies to `gtk-3-24`.
+		- 20261022: filed as GTK issue 8497, with MR 10551 against `gtk-3-24`.
+		- 20261108: neither the hosted build nor the cross sysroot has a patch step yet.
+		- 20261110: MR 10551 isn't merged. `gtk-3-24` hasn't had any change to the win32 drag code since 3.24.52, which is still the newest 3.24 release. So we build our own, split into 2026111011404145, 2026111011404856, 2026111011405776, 2026111011405793 and 2026111011410487.
 	- Actual fix: none in the app.
 	- Test case: in 2026111011410487. The pinned GTK has to free a drag canceled in the turn it began.
 	- Verified: under wine, GTK 3.24.52, with OLE on, a begin and cancel in one turn keeps the context at 1 ref and its window at 4, every round. A cancel 300 ms in frees both, as does OLE off either way. It was the same on Windows 11 on 20261022. With the patch, on Windows 11 on 20261022, a cancel in the same turn releases the source, and the context and window are freed every round. The timed cancel and GTK's own protocol are unchanged.
@@ -1224,7 +1228,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a folder with a custom icon set by Nautilus or upstream Nemo. Reset the icon here, then reload.
 	- Incorrect behavior: the gvfs icon shows again.
-	- Expected behavior: design.md, a gvfs metadata daemon may supply the same keys, but ours wins.
+	- Expected behavior: per design.md, a gvfs metadata daemon may supply the same keys, but ours win.
 	- Reproduced: no. Read only.
 	- Possible cause: a removed key leaves nothing behind to win.
 	- Origin: 5d96d9b4 20260722 (metadata store). Plausible.
@@ -1277,9 +1281,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: Settings, Windows page, Alt+S or Alt+I. Views, Default tab, Alt+C. With an archive selected, Alt+E then N.
 	- Incorrect behavior: focus moves between the 2 items with the letter.
-	- Expected behavior: 2026102218380003, GTK steps between 2 items that share a letter rather than opening one.
+	- Expected behavior: each letter is used once per page or menu. As 2026102218380003 found, GTK steps between 2 items that share a letter rather than opening one.
 	- Reproduced: yes for the clashes, 20261128, from the UI files.
-	- Actual cause: labels added in different rounds.
+	- Actual cause: the labels were added in different rounds.
 	- Origin: 76cf8fa3 20260901 and 37b82535 20260917 for Settings, d7b5b37e 20261110 for Select none against Mount archive. The 20260928 round noted the S and I pair for the next round and didn't file it. Confirmed.
 	- Sweep: Sort folders and Sort favorites share F on both Views tabs. Pin and Unpin share I with Invert selection.
 	- Test case: none yet.
@@ -1296,7 +1300,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: show Owner for files owned by a domain account the PC hasn't cached, with the network off.
 	- Incorrect behavior: the first lookup for each account waits on the domain controller, on the window's thread.
-	- Expected behavior: its comment, "Only the local account database is asked."
+	- Expected behavior: only the local account database is asked, as the code's comment says.
 	- Reproduced: no. Read only.
 	- Possible cause: the account lookup with no system name asks the primary domain and trusted domains too.
 	- Origin: f533e0fc 20260918 (owner names on windows). Left by the 20260928 round for a Windows box. Plausible.
@@ -1332,7 +1336,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: set the terminal to `"/opt/My Term/term"`, then Open in Terminal.
 	- Incorrect behavior: the start fails with no message.
-	- Expected behavior: the terminal preference item, splitting follows 3 rules: a quoted first word, then a string that names a program on its own, then the first space. Windows already does.
+	- Expected behavior: per the terminal preference item, the line is split by a quoted first word, then by a string that names a program on its own, then at the first space. Windows already splits it that way.
 	- Reproduced: no. Read only.
 	- Possible cause: the line is split at every space with the quotes kept.
 	- Origin: inherited split. The fallback around it is from 60d1b786 20260817. Plausible.
@@ -1367,7 +1371,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: Ctrl+C on 50,000 files with a clipboard manager running.
 	- Incorrect behavior: the text form is built by walking the list once per item.
-	- Expected behavior: one walk.
+	- Expected behavior: the list is walked once.
 	- Reproduced: no. Read only.
 	- Possible cause: the list length is counted inside the loop.
 	- Origin: inherited from upstream 6.6.4. The 20261122 fixup fixed the clipboard file but not the monitor. Plausible.
@@ -1384,7 +1388,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: go into a subfolder and back 5 times, then drag a column header.
 	- Incorrect behavior: there were 11 handlers instead of 1, and each one saves the column order.
-	- Expected behavior: 1 handler per view.
+	- Expected behavior: each view has 1 handler.
 	- Reproduced: yes, 20261128, Linux, for the handler count.
 	- Actual cause: the handler is connected each time a folder starts loading.
 	- Origin: inherited from upstream 6.6.4. Confirmed.
@@ -1399,7 +1403,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target version: rc.2
-	- Steps to reproduce: an icon removed within 10 ms of an arrow key, then another arrow key.
+	- Steps to reproduce: press an arrow key, have an icon removed within 10 ms, then press another arrow key.
 	- Incorrect behavior: "Source ID not found", and the timer keeps a pointer to the freed icon.
 	- Expected behavior: the timer and its icon are cleared once it is removed.
 	- Reproduced: no. Read only.
@@ -1418,9 +1422,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: with per-folder settings off, zoom an icon view to 256, then change the compact view's default size.
 	- Incorrect behavior: the icon view jumps back to its default. Each of the 3 icon-type defaults resets the other 2.
-	- Expected behavior: its comment, "A new default is about the folder in front." design.md, the window keeps the same pair while it's open.
+	- Expected behavior: a new default changes only the view it's for, as the code's comment says. Per design.md, the window keeps the same pair while it's open.
 	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: one handler for all 3 keys, which clears every view's held size.
+	- Actual cause: one handler serves all 3 keys, and it clears every view's held size.
 	- Origin: 15434f49 20260917 (per-folder settings), widened by 0dd6c0aa 20260921. A missed axis of the 20260815 fix for open tabs. Confirmed.
 	- Test case: none yet.
 
@@ -1435,7 +1439,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: toggle Sort folders first, then read GSettings.
 	- Incorrect behavior: `org.gtk.Settings.FileChooser sort-directories-first` is written, which changes every GTK program's file chooser.
-	- Expected behavior: README, "There's no registry, no dconf". design.md, "Read the system's settings, don't rewrite them."
+	- Expected behavior: nothing is written to dconf or the registry. The README says there's no registry and no dconf, and design.md says to read the system's settings rather than rewrite them.
 	- Reproduced: yes, 20261128, Linux, with a file backend. The registry write was only read.
 	- Actual cause: upstream's push to the GTK file chooser was kept when GSettings went away.
 	- Origin: 0514abfb 20260804 (settings on shcl) moved upstream's write. Confirmed.
@@ -1450,12 +1454,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
-	- Steps to reproduce: an icon view sorted by size, then Arrange Manually, then Arrange By name, then reload.
+	- Steps to reproduce: in an icon view sorted by size, pick Arrange Manually, then Arrange By name, then reload.
 	- Incorrect behavior: the shared sort stays size, so the list view and the reloaded icon view sort by size.
-	- Expected behavior: design.md "Views and list columns", the views share one sort, and the user's pick is the sort.
+	- Expected behavior: per design.md "Views and list columns", the views share one sort, and the user's pick is the sort.
 	- Reproduced: no. Read only.
 	- Possible cause: leaving manual layout sets name without saving it, and the pick returns early as unchanged.
-	- Origin: inherited from upstream. Shows across views since 423455c4 20261019. Plausible.
+	- Origin: inherited from upstream. It shows across views since 423455c4 20261019. Plausible.
 	- Test case: none yet.
 
 - Code review 20261128 item 99. A program on the session bus that asks a copy to open an empty list of files crashes that copy.
@@ -1504,7 +1508,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in `/data/docs`, type `report-$USER` in the location bar and press Enter.
 	- Incorrect behavior: it opens `report-alice` under the program's start folder, or says not found.
-	- Expected behavior: design.md, the literal path is tried first, which for a relative name means the folder in view.
+	- Expected behavior: per design.md, the literal path is tried first, and for a relative name that's under the folder in view.
 	- Reproduced: yes for the path it builds, 20261128, Linux.
 	- Actual cause: a name that expands skips the join with the current folder.
 	- Origin: 8655e36b 20260828, widened by 2f5aa48d 20261123. Confirmed in part.
@@ -1521,7 +1525,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: rename a bookmark by pasting 2 lines, the second `file:///etc lines`.
 	- Incorrect behavior: after the next load there are 2 bookmarks, and one opens `/etc`. GTK file choosers show it too.
-	- Expected behavior: one bookmark.
+	- Expected behavior: it stays one bookmark.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the label is written as is, and the file is one bookmark per line.
 	- Origin: inherited from upstream 6.6.4. Confirmed.
@@ -1589,7 +1593,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: drag bookmarks around in Places or the Bookmarks window.
 	- Incorrect behavior: one list node is lost per move.
-	- Expected behavior: no leak.
+	- Expected behavior: a move doesn't leak anything.
 	- Reproduced: no. Read only.
 	- Possible cause: the node taken out of the list is never freed.
 	- Origin: inherited from upstream 6.6.4. Plausible.
@@ -1607,7 +1611,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: pick another group and press Escape at once.
 	- Incorrect behavior: the closed window is never freed. The change is dropped, as meant.
-	- Expected behavior: 20260815 item 117, pending changes are canceled when the window closes, with nothing left behind.
+	- Expected behavior: per 20260815 item 117, pending changes are canceled when the window closes, with nothing left behind.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only the timer is removed, not the references the pending change took.
 	- Origin: 60d1b786 20260817, the fix for 20260815 item 117, which closed with no test. Confirmed.
@@ -1624,8 +1628,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux, macOS, FreeBSD
 	- Target version: rc.1
 	- Steps to reproduce: run a script whose interpreter is missing.
-	- Incorrect behavior: no message.
-	- Expected behavior: "The program couldn't be started.", as Windows shows on these same paths and Open With shows on Linux.
+	- Incorrect behavior: no message shows.
+	- Expected behavior: "The program couldn't be started." shows, as it does on Windows on these same paths, and for Open With on Linux.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the start's error isn't asked for.
 	- Origin: inherited from upstream 6.6.4. On the 20261122 fixup's list for a later run, never filed. Confirmed.
@@ -1642,30 +1646,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Target OS: Linux, macOS, FreeBSD
 	- Target version: rc.1
-	- Steps to reproduce: an action with `Conditions=exec sleep 3;`, then open the menu.
+	- Steps to reproduce: add an action with `Conditions=exec sleep 3;`, then open the menu.
 	- Incorrect behavior: the menu waits 3 s, on the window's thread.
-	- Expected behavior: the rule at the top of the action code, "one that hangs must not keep it".
+	- Expected behavior: a condition that hangs doesn't hold up the menu, per the rule at the top of the action code.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only the Windows branch got the time limit.
 	- Origin: inherited from upstream 6.6.4. A missed twin of the Windows fix in efc89d0e. Confirmed.
 	- Note: accelerated actions run their conditions on every selection change.
-	- Test case: none yet.
-
-- Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
-	- ID: 2026112815520110
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.2
-	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
-	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
-	- Expected behavior: no leak and no criticals.
-	- Reproduced: no. Read only.
-	- Possible cause: the strings aren't freed, and the default isn't checked for none.
-	- Origin: inherited from upstream 6.6.4. Plausible.
 	- Test case: none yet.
 
 - Code review 20261128 item 111. A regex content search keeps the whole matched text of every hit, and hovering a long one stalls the window.
@@ -1679,7 +1666,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Steps to reproduce: regex content search `require\(.*` over minified one-line files.
 	- Incorrect behavior: a 2 MB line gave a 2 MB snippet, kept for the life of the search, tooltips off or on. Showing it took 1.7 s.
-	- Expected behavior: a snippet of about 100 characters either side, as its own size limit means.
+	- Expected behavior: the snippet keeps about 100 characters either side, as its own size limit intends.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only the context is cut to size, not the match.
 	- Origin: inherited from upstream 6.6.4. Confirmed.
@@ -1697,9 +1684,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: start a rename, type, and close the window in the same moment.
 	- Incorrect behavior: an idle runs on the field's freed accessibility object.
-	- Expected behavior: no crash.
+	- Expected behavior: the program doesn't crash.
 	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: one idle per insert, with no reference and never removed.
+	- Actual cause: each insert adds an idle that holds no reference and is never removed.
 	- Origin: the idle is inherited. 58e96c5a 20261004 made the object real, which made the idle live. Confirmed.
 	- Test case: none yet.
 
@@ -1714,8 +1701,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Target version: rc.2
 	- Steps to reproduce: type `Q:\x` in the location bar, with Q: mapped to a host that's off.
-	- Incorrect behavior: about 40 s of frozen window.
-	- Expected behavior: design.md counts a mapped drive as a share, and its comment already skips this check for UNC paths.
+	- Incorrect behavior: the window freezes for about 40 s.
+	- Expected behavior: the check is skipped, since design.md counts a mapped drive as a share, and the code already skips it for UNC paths.
 	- Reproduced: no. Read only.
 	- Possible cause: every Windows path has a backslash, so it's checked, and then checked again with forward slashes, which is the same path there.
 	- Origin: 75f6a8c7 20260722, and 34bf46c7 20260817, the UNC fix. A missed twin of that fix. Plausible.
@@ -1748,7 +1735,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Target OS: Windows
 	- Target version: rc.2
-	- Steps to reproduce: Show hidden on, dot-files off, Windows Search on. Search a folder that has `.env`.
+	- Steps to reproduce: turn Show hidden on, dot-files off, and Windows Search on, then search a folder that has `.env`.
 	- Incorrect behavior: the index lists `.env`, and the walk doesn't.
 	- Expected behavior: both apply the same rules, as the search code says.
 	- Reproduced: no. Read only.
@@ -1768,7 +1755,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: on macOS, arrange actions in the editor and save. Install the tarball under `~/My Apps/` and press Layout editor. Save while the disk is full.
 	- Incorrect behavior: on macOS the layout goes to `~/.config`, where the program doesn't read. Under `My Apps` only a warning is logged. A failed save leaves an empty or partial `actions-tree.json`.
-	- Expected behavior: one config folder, the editor opens, and the old layout stays until the new one is whole.
+	- Expected behavior: the editor and the program use one config folder, the editor opens from any install path, and the old layout stays until the new one is whole.
 	- Reproduced: yes for the space, 20261128, Linux. The rest was only read.
 	- Actual cause: the editor asks GLib for the config folder, the button starts a command line that isn't quoted, and the save opens the file for writing first.
 	- Origin: 7e75b866 20260819 moved the program's folder and not the editor's. 20491731 20260818 for the button. The save is inherited. Confirmed in part.
@@ -1818,10 +1805,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026113013150000
 	- Related IDs: 2026113013150008
 	- Target version: rc.1
-	- Steps to reproduce [Bug]: put a launcher of your own at `~/.local/share/applications/nemo-anywhere.desktop`, then run install.bash or install.ps1 for the user target, or `--uninstall`.
-	- Incorrect behavior [Bug]: the install copies over it, and `--uninstall` removes it, with no word in the plan. The same holds for the Windows Start menu shortcut.
-	- Expected behavior [Bug]: as with the symlink in 2026113013150008, the plan names a launcher that isn't ours, and `--yes` stops rather than replace it. Ours could be judged by its Exec line pointing into the prefix, or the shortcut's target.
-	- Reproduced [Bug]: no. Read only.
+	- Steps to reproduce: put a launcher that isn't ours at `~/.local/share/applications/nemo-anywhere.desktop`, then run install.bash or install.ps1 for the user target, or `--uninstall`.
+	- Incorrect behavior: the install copies over it, and `--uninstall` removes it, without any word in the plan. The Windows Start menu shortcut is treated the same way.
+	- Expected behavior: as with the symlink in 2026113013150008, the plan names a launcher that isn't ours, and `--yes` stops rather than replace it. A launcher could be judged ours by its Exec line pointing into the prefix, or by the shortcut's target.
+	- Reproduced: no. Read only.
 	- Test case: none yet. dd3s7 would take a case like its symlink one.
 
 - Archive password: asking again doesn't say the last password was wrong.
@@ -1849,7 +1836,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
 	- Requirements:
-		- The FIFO open in test-arc-extract-safety.c, late callbacks in test-archive-job.c and the extract tests, test-nemo-archive-dialog.c near line 1438, and the blocking dialogs in test-nemo-dialog-default.c fail on their own deadline.
+		- The FIFO open in test-arc-extract-safety.c, late callbacks in test-archive-job.c and the extract tests, a wait in test-nemo-archive-dialog.c, and the blocking dialogs in test-nemo-dialog-default.c fail on their own deadline.
 	- Test case: none yet.
 
 - demo-video.py and icon-gallery.py make temp folders with `mkdtemp` under `TMPDIR`, not under the run temp folder layout.
@@ -1862,7 +1849,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
 	- Requirements:
-		- `${HOST_TEMP}/nemo-anywhere/<stamp>_<NNN>`, as the bash steps do, removed through the safe removal guard.
+		- Make them under `${HOST_TEMP}/nemo-anywhere/<stamp>_<NNN>`, as the bash steps do, and remove them through the safe removal guard.
 	- Test case: none yet.
 
 - Tests: test-nemo-thumbnail's hung thumbnailer case always waits out the 30 s timeout.
@@ -1875,7 +1862,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026113013150000
 	- Target version: rc.2
 	- Requirements:
-		- A test-only timeout in nemo-desktop-thumbnail.c, and a tighter bar than 120 s.
+		- Add a test-only timeout in nemo-desktop-thumbnail.c, and a tighter limit than 120 s.
 	- Test case: none yet.
 
 - Windows: build MSYS2's gtk3 with the OLE drag abort fix in `t00mietum/nemo-anywhere-deps`, as a pinned release file.
@@ -1888,6 +1875,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102112223038
 	- Related IDs: 2026110920004210
 	- Target OS: Windows
+	- Target version: rc.1
 	- Requirements:
 		- Create the public repo `t00mietum/nemo-anywhere-deps`, checked out at `../nemo-anywhere-deps/repo` beside this project, with a README saying what it's for and the license notices.
 		- Its `gtk3/` has MSYS2's `mingw-w64-gtk3` recipe from MINGW-packages `75dcb5fa3cb9` (3.24.52-1) with its license notice, plus the patch from GTK MR 10551, and pkgrel `1.1`.
@@ -1930,6 +1918,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102112223038
 	- Prereq IDs: 2026111011404145, 2026111011404856
 	- Target OS: Windows
+	- Target version: rc.1
 	- Requirements:
 		- Add the release file from 2026111011404145's run to `msys2-overrides.txt`, with the sha256 from the run's summary checked against the file itself.
 		- Run `msys2-pins.bash overrides`, so both lists name it. Only gtk3's line changes.
@@ -1948,6 +1937,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102112223038
 	- Prereq IDs: 2026111011404856
 	- Target OS: Windows
+	- Target version: rc.1
 	- Requirements:
 		- The native lane installs each package in `msys2-overrides.txt` on b29w and vm925w-iommu before it builds, with its sha256 checked, when the box has another version.
 		- It says what it installed. A box that already has that version is left as is.
@@ -1966,6 +1956,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026102112223038
 	- Prereq IDs: 2026111011405776, 2026111011405793
 	- Target OS: Windows
+	- Target version: rc.1
 	- Requirements:
 		- A Windows-only test turns on OLE drag as `nemo_dnd_win32_prepare` does, then begins a GTK drag and cancels it in the same turn, a few times.
 		- Every drag's context is finalized and its drag window freed. `private/upstream/gdk-win32-ole-drag-abort-leak.c` is the repro to start from.
@@ -1984,7 +1975,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Requirements:
 		- A drop that offers file contents in place of a path (`FileGroupDescriptorW` and `FileContents`) writes the files into the folder dropped on.
-	- Test case: TBD
+	- Test case: none yet.
 	- Target version: rc.1
 
 - Code review 20261128 item 124. Extract keeps every entry's path in memory for a fallback only rar needs.
@@ -1998,7 +1989,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Requirements:
 		- Keep the set only for rar5.
-	- Note: about 100 bytes an entry, so about 100 MB for a million entries.
+	- Note: the set takes about 100 bytes an entry, so about 100 MB for a million entries.
 	- Test case: none yet.
 
 - Code review 20261128 item 125. Editing a shortcut's paths should keep the file's attributes, permissions, streams, and hard links.
@@ -2043,7 +2034,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Requirements:
 		- Resolve only folders, links, and files whose content is read.
-	- Note: not measured. Item 43 changes the same lines.
+	- Note: the cost wasn't measured. Item 43 changes the same lines.
 	- Test case: none yet.
 
 - Code review 20261128 item 128. Turn on the usual hardening flags for every platform, and check them in the pipeline.
@@ -2058,7 +2049,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- FreeBSD: position independent, stack protector, and full RELRO.
 		- Linux: set them in the build rather than leaning on the compiler's defaults.
-		- A check beside the Windows build flags check.
+		- Add a check beside the Windows build flags check.
 	- Note: the beta2 FreeBSD binary has none of them. Linux has them only from jammy's gcc defaults. The Windows exe has them.
 	- Test case: none yet.
 
@@ -2073,7 +2064,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Requirements:
 		- Measure size and speed at -O2 and -Os against -O3, then pick.
-	- Note: from the directives. Executable size is a top-2 priority there.
+	- Note: the house directives rank executable size among the top 2 priorities.
 	- Test case: none yet.
 
 - Code review 20261128 item 130. Take out code that can't run.
@@ -2203,7 +2194,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: netfix, sshalias
 	- Commit: 7dc462d, 9ec294b
 	- Test case: ddytk, Share folder with a local path lists test. A folder that isn't on this machine but has a path, whose listing refuses that call the way gvfs's does, lists all 3 entries with its link followed, and one file there is looked at once, following links. dbee2, Network win32 test, test_smb_addresses: smb addresses taken as typed, parsed, as a uri and as an argument go to the UNC path, the server's share list or the network, with spaces, escapes, a user, domain and port, an IPv6 address, and upper case where typed. ddzxz, Connect to Server address scheme test: ssh and sftp addresses in any case lose the scheme with SSH chosen, other schemes and plain names are kept, and every alias gvfs's mount files declare is checked where gvfs is installed.
-	- Acceptance signoff: Self-closed: ssh is now a full alias for sftp everywhere, Connect to Server included, and the error seen was there (ddzxz). ddytk pins the smb and sftp listings, and dbee2 the Windows smb addresses, checked natively on vm925w with Connect to Server too. Asking only for server and share on Windows is how Windows connects, as the session.
+	- Acceptance signoff: Self-closed: ssh is now a full alias for sftp everywhere, Connect to Server included, and the error seen was there (ddzxz). ddytk pins the smb and sftp listings, and dbee2 the Windows smb addresses, checked natively on vm925w with Connect to Server too. On Windows, Connect to Server asks only for the server and share, since Windows connects as the session's user.
 	- Closed: 20261025-155000
 
 - The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
@@ -2214,7 +2205,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened: 20261201-174737
 	- Opened by: 2026112815520029
 	- Target version: rc.1
-	- Steps to reproduce: `bash cicd/win/build-cross.bash` on rc1c at `acbfa0c0`.
+	- Steps to reproduce: run `bash cicd/win/build-cross.bash` on rc1c at `acbfa0c0`.
 	- Incorrect behavior: the test includes `nemo-bookmark-list.c`, whose `first_run_setup_win32` has a local `written` that shadows the test's new global `written`, so the build stops.
 	- Expected behavior: the cross build passes.
 	- Reproduced: yes, 20261202, the cross build.
@@ -2248,8 +2239,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dg1z8, Command launch test: a script given names with `%`, spaces, quotes and backslashes, as parameters and inside a command line; Run on `run%fme.sh` beside `runme.sh`; Run in Terminal on a script under `My Scripts`. ddy4e still checks the bulk renamer's `%`, and ddwp3's terminal now takes each word as its own argument.
 	- Needs external testing: ddmbc natively on b29w, since the Windows start shares the rewritten function.
 	- Actual fix: the shared command start splits the line itself and starts the program with each word as an argument of its own, on every system, as Windows already did. Nothing reads a `%` there now, so the bulk renamer's own doubling is gone. A start that fails shows "The program couldn't be started." on Linux too.
-	- Decisions: the program is spawned directly, not through GLib's launch with `%` doubled. The launch context added nothing here, since no startup notice was asked for and the user's environment comes from the same place. On macOS GLib's launch from a command line isn't built on desktop files, so it may never have started anything there (read only). A failed start gets the same message as on Windows, where Linux was silent before.
+	- Decisions: the program is spawned directly, not through GLib's launch with `%` doubled. The launch context added nothing here, since no startup notice was asked for and the user's environment comes from the same place. On macOS GLib's launch from a command line isn't built on desktop files, so it may never have started anything there, though that was only read. A failed start gets the same message as on Windows, where Linux was silent before.
 	- Swept: Scripts, Run and Run in Terminal, the tree, a drop onto an archive, the bulk renamer, and actions run in a terminal all go through the shared start. Open in terminal already spawns a list of arguments, with no field codes. `g_app_info_create_from_commandline` is left only in Open With's custom command, where field codes are meant, and in the Windows association code.
+	- Progress log:
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before ddmbc ran.
 	- Branch: rc1b-2026112815520016
 	- Commit: 01630968
 	- Verified: dg1z8 fails on the unfixed code, with `100one.txt`, Run starting `runme.sh`, and `My\ Scripts` in the terminal, and passes after. dbcw5, ddwp3, dd5ey, ddy4e and ddhtb pass. The format and lint quick run passes, and both analyzers are clean on the changed files.
@@ -2257,7 +2250,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261201, ddmbc passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
 	- Acceptance signoff: Self-closed: ddmbc passes natively on b29w, and dg1z8 passes on Linux, FreeBSD and macOS.
 	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddmbc wasn't reached.
 
 - Code review 20261128 item 22. On Windows, right-clicking one icon of a multi-selection drops the rest of the selection, and in single-click mode opens the file.
 	- ID: 2026112815520022
@@ -2270,24 +2262,25 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026101405542891
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: icon view. Select 3 files, then right-click one of them without moving. Then the same in single-click mode.
+	- Steps to reproduce: in the icon view, select 3 files, then right-click one of them without moving. Then do the same in single-click mode.
 	- Incorrect behavior: the menu acts on 1 file. Ctrl+right-click takes the clicked icon out. In single-click mode the file opens before the menu shows.
-	- Expected behavior: the behavior models doc, "Mouse": on a selected object, the menu is for the selection.
+	- Expected behavior: per the behavior models doc's "Mouse" section, a right-click on a selected object opens the menu for the whole selection.
 	- Reproduced: yes, 20261201, under wine, by dg224 on the unfixed code. A right-click on one of 3 selected icons left 1 selected for the menu, Ctrl+right-click left 2, and in single-click mode the file opened. The Nemo Anywhere and v1 models both did it. Classic and Shift didn't.
 	- Possible cause: since the Windows right press starts a possible drag, a release with no drag goes through the left-click path. Only one branch of it checks the button.
 	- Origin: 80f2efa2 20261006 (link drops on win). The guard on one branch is from ee52b61a 20261119. Not seen by an earlier round. Confirmed.
-	- Actual cause: as in Possible cause. On Windows the right press on an icon arms a drag, and its release with no drag calls the left click's release step. That step picks the icon alone, toggles it with Ctrl, and opens it in single-click mode. Only its Shift branch checked the button.
+	- Actual cause: on Windows the right press on an icon arms a drag, and its release with no drag calls the left click's release step. That step picks the icon alone, toggles it with Ctrl, and opens it in single-click mode. Only its Shift branch checked the button.
 	- Actual fix: the release step returns at once for the right button, so the press's pick stands and the menu is for the selection. The Shift branch's own button check went into it.
 	- Swept: the icon and compact views share the icon container. The list view's release already returns before its click step for the right button, and its Classic press never arms a right drag. The icon container's Classic press doesn't either. Places and the tree are single-select and have no such step.
 	- Test case: dg224, Icon right-click keeps the selection test. In each selection model it right-clicks one of 3 selected icons, plain, with Ctrl and with Shift, and in single-click mode, and checks the menu comes once with 3 selected and nothing opens. A right-click on an icon not selected picks it alone first. A left click in single-click mode opens, so the test can see an open.
 	- Verified: under wine, dg224 fails on the unfixed code with 8 failures, and passes after. It passes on Linux, where the right button doesn't drag. The gcc and clang analyzers are clean on both files. `--backlog-run-quick format lint` passes.
+	- Progress log:
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
 	- Verified: 20261201, dg224 passes natively on b29w in cicd/win/lane.bash b29w at e6884a43.
 	- Branch: rc1b-2026112815520022
 	- Commit: 30a21b3c
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: dg224 passes natively on b29w, and under wine and on Linux.
 	- Closed: 20261201-183021
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - On b29w, de54r's new Ctrl+C case fails, so the native Windows gate stops at its lint step.
 	- ID: 2026120113540613
@@ -2296,13 +2289,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Priority|Severity: High
 	- Opened: 20261201-135406
-	- Opened by:
+	- Opened by: backlog round rc1b
 	- Target version: rc.1
-	- Steps to reproduce: bash cicd/win/lane.bash b29w on dev at d786825d or later.
-	- Incorrect behavior: '[Ctrl+C, log tee on]: exit 141, not 130', no FAIL line for Tests in the log, and the run folder left behind. Then FAIL de54r, FAIL Lints, and the gate's tests never run. Failed twice in a row on 20261201.
+	- Steps to reproduce: run `bash cicd/win/lane.bash b29w` on dev at d786825d or later.
+	- Incorrect behavior: '[Ctrl+C, log tee on]: exit 141, not 130', no FAIL line for Tests in the log, and the run folder left behind. Then FAIL de54r, FAIL Lints, and the gate's tests never run. It failed twice in a row on 20261201.
 	- Expected behavior: de54r passes on b29w, as it does on Linux, or the case skips where Ctrl+C to the group can't be delivered the same way.
-	- Origin: dca4e37a (ctrl+c log fix), after the last passing full run 0a549c70. Not the case's first run on Windows until 20261201.
-	- Reproduced: 20261201, b29w, de54r run alone under MSYS2 MINGW64 from ssh, at cdc0aa8c. Same 3 failures.
+	- Origin: dca4e37a (ctrl+c log fix), after the last passing full run 0a549c70. The case didn't run on Windows until 20261201.
+	- Reproduced: 20261201, b29w, de54r run alone under MSYS2 MINGW64 from ssh, at cdc0aa8c. It gave the same 3 failures.
 	- Actual cause: under MSYS2 the log's tee was killed by the Ctrl+C to the group, despite the ignore it inherits from the `trap ''` before its `exec`. The run's last writes then hit a closed pipe, so it died of SIGPIPE before closing the step or removing its run folder. With tee run in a subshell without `exec`, tee exited 130. A bare `trap ''; exec tee` outside cicd.bash did survive the same signal, so why the ignore is lost here wasn't pinned down.
 	- Actual fix: tee runs with `-i`, so it ignores Ctrl+C itself. The trap stays for TERM.
 	- Decisions:
@@ -2332,7 +2325,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: a tar with `decoy.txt` twice, a folder `a/`, a symlink `a` to a folder outside, and then `a/pwned.txt`. Extract it and answer the first conflict with Replace and "Apply this action to all files".
 	- Incorrect behavior: `pwned.txt` is written in the outside folder, and the job reports success.
-	- Expected behavior: README, "Nothing in an archive can be written outside the folder it's extracted into."
+	- Expected behavior: nothing in an archive can be written outside the folder it's extracted into, as the README says.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the extract remembers each folder it made by name. A later Replace puts a link where that folder was, and the remembered folder is used for the next entry under it without a new check.
 	- Origin: 855a49c7 20260821 (extract menus), moved by f180fe41 20261013. New ground. Not seen by an earlier round. Confirmed.
@@ -6026,6 +6019,28 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Acceptance signoff: Self-closed: de7aj fails before the fix and passes after.
 	- Closed: 20261201-174715
 	- Note: de7aj's check for "The template couldn't be added." on a missing file, from 2026101416533954, is commented out. The check in its place looks for the copy job's "Error while copying." naming the file, so the intent, a failed add says so, still holds.
+
+- Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
+	- ID: 2026112815520110
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112815520059
+	- Target version: rc.2
+	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
+	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
+	- Expected behavior: the box doesn't leak or log criticals.
+	- Reproduced: no. Read only.
+	- Possible cause: the strings aren't freed, and the default isn't checked for none.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Actual fix: fixed with item 59. `custom_entry_changed_cb` skips the compare when there's no default, and frees the command line and the program's name.
+	- Commit: 1d12b509 for the missing default, 2ad347b4 for the leak
+	- Test case: dg5b4, Open With browse fills a valid command test. It checks for no GLib criticals, and in the sanitizer lane that the box's check frees what it makes.
+	- Acceptance signoff: Self-closed: fixed by item 59's commits, and dg5b4 passed in the sanitizer lane and natively on b29w.
+	- Closed: 20261205-113001
 
 - Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
 	- ID: 2026112815520065
