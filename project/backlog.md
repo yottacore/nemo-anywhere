@@ -6033,28 +6033,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed: 20261201-174715
 	- Note: de7aj's check for "The template couldn't be added." on a missing file, from 2026101416533954, is commented out. The check in its place looks for the copy job's "Error while copying." naming the file, so the intent, a failed add says so, still holds.
 
-- Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
-	- ID: 2026112815520110
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026112815520059
-	- Target version: rc.2
-	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
-	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
-	- Expected behavior: the box doesn't leak or log criticals.
-	- Reproduced: no. Read only.
-	- Possible cause: the strings aren't freed, and the default isn't checked for none.
-	- Origin: inherited from upstream 6.6.4. Plausible.
-	- Actual fix: fixed with item 59. `custom_entry_changed_cb` skips the compare when there's no default, and frees the command line and the program's name.
-	- Commit: 1d12b509 for the missing default, 2ad347b4 for the leak
-	- Test case: dg5b4, Open With browse fills a valid command test. It checks for no GLib criticals, and in the sanitizer lane that the box's check frees what it makes.
-	- Acceptance signoff: Self-closed: fixed by item 59's commits, and dg5b4 passed in the sanitizer lane and natively on b29w.
-	- Closed: 20261205-113001
-
 - Code review 20261128 item 65. Deleting or moving bookmarks quickly can crash the program while it saves them.
 	- ID: 2026112815520065
 	- Type: Bug
@@ -6066,7 +6044,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in the Bookmarks window, press Delete twice quickly on a long list, or drag a bookmark to a new place.
 	- Incorrect behavior: the save thread reads bookmarks the window has freed.
-	- Expected behavior: no crash, and a save writes a whole list.
+	- Expected behavior: The program doesn't crash, and a save writes the whole list.
 	- Reproduced: yes with a widened window, 20261128, Linux.
 	- Actual cause: the save thread walks the live list with no lock and no copy.
 		- It also reads each bookmark's emblems from the file metadata, and turns off the file watch, both of which belong to the main thread.
@@ -6074,7 +6052,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: the bookmarks text and the metadata text are built on the main thread when a save starts, and the thread only writes those 2 strings. The file watch is turned off on the main thread too, and the old watch is now freed rather than leaked on every save. The metadata file is written before the save reports back, so the next queued save can't overlap it.
 	- Note: 20261201, moving a bookmark leaked the list link it was moved out of. It's inherited, and dg2aq's sanitizer lane run found it. The link is freed now.
 	- Decisions:
-		- A queued save takes its snapshot when it starts, not when it was asked for, so the last save always writes the list as it is.
+		- A queued save takes its snapshot when it starts rather than when it was asked for, so the last save always writes the list as it is.
 	- Swept: the load thread builds a new list and never reads the live one. No other bookmark code runs in a thread. The favorites enumerator's thread doesn't touch bookmarks. Links taken out of a list in the program, the private library and eel: only the bookmark move didn't free its link.
 	- Branch: rc1c-2026112815520065
 	- Commit: 12ef5b51, 98621637
@@ -6088,8 +6066,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- ID: 2026112815520023
 	- Type: Bug
 	- Status: Done
-	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
-	- Needs external testing: dfy75 natively on b29w, for the move of a whole new file over the old one on Windows. Its cancel midway checks are POSIX only, since they feed the archive through a pipe.
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -6097,7 +6074,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: have `data.txt` in the folder. Extract a zip whose `data.txt` is damaged, answer Replace, and give a wrong password or cancel midway.
 	- Incorrect behavior: the old file is gone, and `data.txt` has damaged bytes, or nothing after a wrong password. A cancel leaves a half-written file under its real name, with no error.
-	- Expected behavior: nothing lost on a failure. The copy job keeps the old file until the new one is whole.
+	- Expected behavior: Nothing is lost on a failure. The copy job keeps the old file until the new one is whole.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: Replace removes the old file first, and a failed or canceled entry's output is never removed.
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
@@ -6115,7 +6092,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfy75, Extract safety test: a damaged zip, a cut-off tar, a wrong zip password, and a cancel midway through an entry, each leaving the old file as it was and no part file, plus a Replace that works, directly and through the staged move.
 	- Verified: 20261129, full run 20261129-182353 at 5998bd9d passed all 15 steps. dfy75 passed natively on b29w, and in the Linux, sanitizer, FreeBSD and macOS suites.
 	- Acceptance signoff: Self-closed: dfy75 passed natively on b29w.
-	- Closed reason: Done
 	- Closed: 20261130-095956
 
 - Code review 20261128 item 27. A shortcut change saved on a full disk cuts the shortcuts file short, and a linked shortcuts file becomes a plain file.
@@ -6131,9 +6107,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: have 200 custom shortcuts. Change one when the disk can't take the whole file. Separately, make `accels` a symlink into a dotfiles folder and change one shortcut.
 	- Incorrect behavior: the cut-off file replaces `accels` with no warning, 200 custom lines down to 48. The symlink is replaced by a plain file, and the dotfiles copy never changes.
-	- Expected behavior: 2026112312455741, a save writes a new file beside `accels` and renames it into place, so a failed write leaves the old one. The settings writer follows a link.
+	- Expected behavior: Per 2026112312455741, a save writes a new file beside `accels` and renames it into place, so a failed write leaves the old one. The save follows a link, as the settings writer does.
 	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: GTK's map save returns no error, so a short write isn't seen. The temp file is made beside the link, not its target.
+	- Actual cause: GTK's map save returns no error, so a short write isn't seen. The temp file is made beside the link rather than beside its target.
 	- Origin: edaf0561 20261123 (accels shared, keyboard search). New ground. Confirmed.
 	- Test case: dfpt0, Shortcut file shared between windows test: a full disk keeps the old file, and a linked file stays a link.
 	- Actual fix: the shortcuts file is built in full and written through the settings writer, which writes beside the target and renames, follows a link, and syncs.
@@ -6180,14 +6156,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: icon view. Click file 1, remove file 15 from outside, then press Down.
 	- Incorrect behavior: the outline shows on file 14, and Down selects file 19.
-	- Expected behavior: the behavior models doc, no outline except after a Ctrl+arrow, and plain arrows count from the selection's ends.
+	- Expected behavior: As the behavior models doc says, the outline doesn't show except after a Ctrl+arrow, and plain arrows count from the selection's ends.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the focus is handed to the neighbor when there was none.
 	- Origin: an inherited line that became wrong with e0c59af7 20261109. Confirmed.
 	- Decisions:
 		- Under Nemo Anywhere a removal moves the focus only when it was on the removed icon. If that icon was selected and didn't hand on its selection, the focus is cleared, so the next arrow counts from the selection's ends. A focus moved off the selection by Ctrl+arrow goes to the neighbor.
 		- Nemo Anywhere v1 and Nemo Classic keep upstream's move to the neighbor.
-	- Actual fix: the icon container's removal leaves no focus as none under Nemo Anywhere, unless the view's own delete hands the selection on.
+	- Actual fix: Under Nemo Anywhere, a removal in the icon container leaves the focus unset when there was none, unless the view's own delete hands the selection on.
 	- Swept: the list view moves its cursor through GTK, which the item 15 fix covers. The icon container has no other removal path.
 	- Verified: 20261201, dg1y5 fails before the fix, with the outline on f11 and Right not reaching f02, and passes after. dec8w, dfpqj, and dezmt pass.
 	- Branch: rc1b-2026112815520015
@@ -6250,6 +6226,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- ID: 2026112815520024
 	- Type: Bug
 	- Status: Done
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -6262,7 +6239,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: libarchive reports a bad 7z CRC as a warning, and a warning is taken as success.
 	- Origin: 855a49c7 20260821 (extract menus). Not seen by an earlier round. Confirmed.
 	- Test case: dfy75, Extract safety test: a 7z with a damaged data byte fails with one error, leaves nothing under the name, and keeps an old file it was to replace. The same 7z undamaged still comes out.
-	- Closed reason: Done
 	- Actual fix: a warning from a file's data now fails the entry, as an error does. The entry's own file is removed, and an old file under its name stays, as for a damaged zip.
 	- Swept: every libarchive data read. Extracting had the only one that let a warning through. The Office text reader stops on any negative result, and the check before a delete reads names only. A header's warning, such as a name in another code page, is still read through, since it says nothing about the data.
 	- Verified: 20261128, dfy75 fails on the old check, with the damaged 7z extracted and no error, and passes after. dbj6x, dbj6w, ddx67 and the format and lint gates pass.
@@ -6390,7 +6366,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: ownerlazy
 	- Commit: 45746097
 	- Test case: ddepv on b29w over ssh, and df30s for the separate owner load.
-	- Self-closed: ddepv passed 30 of 30 on b29w, and df30s passes on Linux and Windows.
+	- Acceptance signoff: Self-closed: ddepv passed 30 of 30 on b29w, and df30s passes on Linux and Windows.
 	- Closed: 20261109-112005
 
 - Demo video: mouse click sounds play about 0.25 s after the click shows
@@ -6432,13 +6408,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: 2026102516403481
 	- Related IDs: 2026102516403466, 2026102516403481, 2026110411135625
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- Source `cicd/utility/include/run-temp.bash`, set `HOST_TEMP` and `projectName`, and call `fSafeRm "${HOST_TEMP}/${projectName}"`.
-	- Incorrect behavior [Bug]: it removes the folder, every run's folder in it included.
-	- Expected behavior [Bug]: refused, per `Safe removal` in the shared CICD rules: never `${HOST_TEMP}` or a project's whole folder right under it.
-	- Reproduced [Bug]: 20261104, on b23, with a scratch `HOST_TEMP`.
-	- Possible cause [Bug]: the repo copy doesn't have a check for `${HOST_TEMP}` and the folder right under it, which the rules' copy has. The tmp-folder rule alone lets `/tmp/<project>` through.
-	- Actual cause [Bug]:
+	- Incorrect behavior: it removes the folder, every run's folder in it included.
+	- Expected behavior: The removal is refused, per `Safe removal` in the shared CICD rules, which never allow `${HOST_TEMP}` or a project's whole folder right under it.
+	- Reproduced: 20261104, on b23, with a scratch `HOST_TEMP`.
+	- Possible cause: the repo copy doesn't have a check for `${HOST_TEMP}` and the folder right under it, which the rules' copy has. The tmp-folder rule alone lets `/tmp/<project>` through.
+	- Actual cause:
 		- The repo copy didn't have such a check. The PowerShell copy had one, but compared strings only, so a `HOST_TEMP` that sits behind a link, as a box may set it outside a run, let the real project folder through.
 	- Progress log:
 		- 20261104: `fSafeRm` refuses `${HOST_TEMP}` and any folder right under it, when `HOST_TEMP` is set. It compares the folders with `-ef`, so a link on either side can't hide one. `Remove-SafeTree` also checks against `HOST_TEMP`'s real path.
@@ -6570,8 +6546,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Bug
 	- Status: Done
 		- Still doesn't work.
-	- Needs local test suite run?: no. The full Linux suite passed on the branch, 214 of 214.
-	- Needs external testing: no. Left for a person: whether F2 now works where it was seen failing.
+			- 20261015: the 2 ways found after that are fixed too, and the native check passed 20261022. See Actual fix.
 	- Priority|Severity: Avg
 	- Opened: 20261010-091507
 	- Opened by: t00mietum
@@ -6621,7 +6596,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- ID: 2026101007562511
 	- Type: Bug
 	- Status: Done
-	- Needs external testing: no. Left for a person: theme and font now match, but the zip draws a bookmark's folder icon blue and a text file's icon plain, where the single exe draws them tan and lined.
 	- Priority|Severity: Avg
 	- Opened: 20261010-075625
 	- Opened by: 2026100917220603
@@ -6653,7 +6627,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 218 of 218.
 	- Needs external testing: done 20261023, see below.
-	- Needs hand testing: signoff, since it loosens a delete guard rule.
 	- Priority|Severity: Avg
 	- Opened: 20261018-164952
 	- Opened by: t00mietum
@@ -6697,7 +6670,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: `load_db` in `cicd/utility/analyze.py` keeps the first compile entry per file. `shcl-old-writer.c` is built once per old SHCL release, against `vendor/shcl-old/1.2.0/` and `2.0.0/`, so 2.0.0 is never analyzed. The Linux list has 24 files more than once and the Windows one 29, most of them app files also built into a test.
 	- Expected behavior: each compile entry with its own flags is analyzed. A finding 2 entries reach still counts once.
 	- Reproduced: 20261024. The 2.0.0 entry run alone had 2 findings the full run's logs don't have.
-	- Notes: 2 entries in `analyze-vendored.txt` show as stale until this is fixed, so the gate in 2026102114400591 waits on it.
+	- Note: 2 entries in `analyze-vendored.txt` show as stale until this is fixed, so the gate in 2026102114400591 waits on it.
 	- Actual cause: `load_db` was keyed by file alone.
 	- Actual fix: `load_db` gives one run per file and set of flags. The target's own `-I<target>.p` is left out of the key, since that folder has only objects in it, so the 12 `fuzz-main.c` entries are 2 runs rather than 12. A file with more than one run has its target in the log's `###` line, so a run that didn't compile is named by target. Findings were already counted once per log.
 		- Linux has 495 runs for 471 files, and Windows 468 for 439.
@@ -6825,7 +6798,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 6db861b
 	- Test case: ddyn6, Drop from another program win32 test. A drag with only the plain file list is handed to the window's drop target the way Windows would: it moves within one folder, copies when only copy is allowed, and plain text is still refused. It skips where there's no monitor.
 	- Verified: 20261022, on vm925w in the desktop session: ddyn6 passes natively. On the single exe, a drag from a program other than Explorer that offered only the plain file list and allowed a move moved the file into the folder view, and one that allowed only a copy copied it.
-	- Self-closed: ddyn6 natively in the desktop session, and the 2 drops onto the single exe above.
+	- Acceptance signoff: Self-closed: ddyn6 natively in the desktop session, and the 2 drops onto the single exe above.
 	- Closed: 20261022-195427
 
 - In the single exe on Windows, a program packed inside it that needs libgsf can't start.
@@ -6864,14 +6837,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261008: (c), on every platform, so there's one code path. The app reads office thumbnails itself, and the text of Word, Excel, PowerPoint, OpenDocument and EPUB files. That replaces the gsf-office thumbnailer and the 4 search converters. For those types the app's own reader comes before any thumbnailer or search helper installed on the system.
 		- 20261008: no libgsf. The zip-based formats, OOXML, OpenDocument and EPUB, are read through libarchive, which the app already links. The old binary Word, Excel and PowerPoint files are a container format of their own, and a small reader of ours replaces libgsf there. The converters' own record parsing moves over as it is. libgsf, the thumbnailer and the 4 converter programs leave every bundle.
 		- 20261008: a bad file must never crash the app. The readers check every read against the bounds of the file, cap sizes, counts and nesting depth, and don't trust any length the file gives. They stay in the fuzz stage and the sanitizer suite, and each read runs off the window's thread.
-	- Actual fix: README, under Current limitations, says to add the portable exe to MacType's exclusion list, and that the installed copy isn't affected. On Windows the launcher puts each helper in a job that Windows ends along with the app. The helper goes in before it runs, so anything it starts goes too. This is the (a) half. (c) isn't started.
+	- Actual fix: README, under Current limitations, says to add the portable exe to MacType's exclusion list, and that the installed copy isn't affected. On Windows the launcher puts each helper in a job that Windows ends along with the app. The helper goes in before it runs, so anything it starts goes too. This is the (a) half. (c) was done in the 3 items split off on 20261009.
 	- Swept: every direct start in `nemo-launch-win32.c`. The pipe for thumbnailers, ImageMagick and conditions, and the tool runs behind archive, extract, search converters and thumbnailers, are in the job. An action's console program is left out. The shell and service routes start programs outside the app, which are never helpers.
 	- Verified: the runs in Reproduced and Actual cause, on vm925w. ddmhe fails before the fix and passes after, natively on vm925w and under wine. On vm925w in the desktop session with MacType running, a single exe built from this branch showed the box for 3 OpenDocument files. Closing the app ended all 3 helpers, and so did killing it. The native suite on vm925w had 155 OK, 0 failed, and 12 skipped, and the full Linux suite passed 176 of 176. The installed copy under MacType wasn't tried. It isn't packed, so it's read as unaffected.
 	- Branch: thumbwin
 	- Commit: f38660a to f8a6223
-	- Test case: ddmhe, Helper end win32 test, Windows only. A copy of the test plays the app and starts a fake tool that hangs, through the thumbnailer pipe and through a tool run, then quits or is killed. The tool has to end with it. A user's console program started for an action has to outlive it. The MacType half has no test, since it needs MacType in a desktop session. (c) still needs its own: a thumbnail and the text from a small file of each type, on every platform, and a check that no program is started for them.
+	- Test case: ddmhe, Helper end win32 test, Windows only. A copy of the test plays the app and starts a fake tool that hangs, through the thumbnailer pipe and through a tool run, then quits or is killed. The tool has to end with it. A user's console program started for an action has to outlive it. The MacType half has no test, since it needs MacType in a desktop session. The tests for (c) are on its 3 items.
 	- Verified: 20261022, on vm925w in the desktop session with MacType running and loaded in the single exe. In the icon view, 6 office files (doc, docx, odt, ods, xls, xlsx) didn't bring up any box, and the OpenDocument files got their thumbnails. A content search for a word in all 6 found all 6.
-	- Self-closed: the MacType run above.
+	- Acceptance signoff: Self-closed: the MacType run above.
 	- Closed: 20261022-195427
 
 - Linux/BSD need to pick up new icon theme when set. (If that's possible without bringing back a lot of cruft dependencies.)
@@ -6904,7 +6877,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: de56s failed before the fix, on all 3 desktop changes, and passes after. The dbes6 case fails with the hand-back left out and passes with it. Both pass in the Linux build. dbes6 passes in the Windows cross build with the bundled themes. The settings dialog tests dd5df, dbnfq, ddwqt, dd5dh and ddqa7 pass.
 	- Note: it closes without signoff once these tests pass. It's GTK's standard behavior with nothing picked, de56s pins it, and the explicit pick works as before.
 	- Verified: 20261022, the full Linux suite had 231 OK and 1 skipped, and the sanitizer suite 217 OK and 15 skipped. de56s passes in the FreeBSD lane. dbes6 passes natively on vm925w, and the single exe and the zip start in their bundled themes.
-	- Self-closed: de56s in the FreeBSD lane and the full suite, per the note above.
+	- Acceptance signoff: Self-closed: de56s in the FreeBSD lane and the full suite, per the note above.
 	- Closed: 20261022-195427
 
 - cppcheck leaves out the vendored C the app is built from.
@@ -6938,7 +6911,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: vendlint
 	- Commit: 3ae52a5
 	- Verified: 20261022, on vm925w. The whole-tree C lint under MSYS2, cppcheck 2.21.0, covers 800 files, blake3's 8, libegg's 2 and `vendor/shcl/shcl.h` among them, without a finding in vendored code. Its one finding is in a test, 2026102219444552.
-	- Self-closed: the native whole-tree C lint above.
+	- Acceptance signoff: Self-closed: the native whole-tree C lint above.
 	- Closed: 20261022-195427
 
 - cppcheck gives up on 34 C files at a GLib macro it can't expand, and says nothing.
@@ -6975,7 +6948,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: lintmacro
 	- Commit: 2c560fb1
 	- Verified: 20261022, on vm925w, the whole-tree C lint under MSYS2 with cppcheck 2.21.0 loads `.cppcheck-macros.h`, checks all 800 files, and doesn't report any `unknownMacro`. Its one finding is 2026102219444552.
-	- Self-closed: the native whole-tree C lint above.
+	- Acceptance signoff: Self-closed: the native whole-tree C lint above.
 	- Closed: 20261022-195427
 
 - On Windows the fence checks a delete right under a drive root against the current folder.
@@ -11432,6 +11405,28 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddf4w Config old formats test.
 	- Acceptance signoff: Self-closed: ddf4w is in the suite and passes on Linux and natively on Windows.
 	- Closed: 20261003-174609
+
+- Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
+	- ID: 2026112815520110
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026112815520059
+	- Target version: rc.2
+	- Steps to reproduce: type a command in Open With's custom command box for a type with no default program.
+	- Incorrect behavior: 2 strings leak per keystroke, and the missing default is compared and freed anyway.
+	- Expected behavior: the box doesn't leak or log criticals.
+	- Reproduced: no. Read only.
+	- Possible cause: the strings aren't freed, and the default isn't checked for none.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Actual fix: fixed with item 59. `custom_entry_changed_cb` skips the compare when there's no default, and frees the command line and the program's name.
+	- Commit: 1d12b509 for the missing default, 2ad347b4 for the leak
+	- Test case: dg5b4, Open With browse fills a valid command test. It checks for no GLib criticals, and in the sanitizer lane that the box's check frees what it makes.
+	- Acceptance signoff: Self-closed: fixed by item 59's commits, and dg5b4 passed in the sanitizer lane and natively on b29w.
+	- Closed: 20261205-113001
 
 - Code review 20261128 item 134. On Windows, writing a checksum onto a file a second time may change its modified time.
 	- ID: 2026112815520134
