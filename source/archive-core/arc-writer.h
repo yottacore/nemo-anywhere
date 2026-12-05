@@ -173,7 +173,7 @@ char       *arc_suggest_name    (GList      *files,
 char       *arc_each_name       (const char *item_name,
 				 ArcFormat   format);
 
-/* The archives a selection compressed separately writes into folder, one per source in order, NULL where arc_each_name has none. A name the job has already used, case aside, gets " (1)", " (2)" and on before the extension, so no archive goes over another from the same job. Free with g_ptr_array_unref. */
+/* Names for the archives that compressing each item separately writes into folder, one per source in order, NULL where arc_each_name has none. A name the job has already used, case aside, gets " (1)", " (2)" and on before the extension, so no archive goes over another from the same job. Free with g_ptr_array_unref. */
 GPtrArray  *arc_each_destinations (GList     *sources,
 				   GFile     *folder,
 				   ArcFormat  format);

@@ -21,7 +21,7 @@
 */
 
 /* The switch, the places it plugs into, and the wording that changes with
- * it. Nothing is built behind it yet, so every place does what it does with
+ * it. Nothing is built behind it yet, so every place acts as it does with
  * the switch off either way. See design_docs/20261020-103804_behavior-models.md,
  * "The affirmative switch".
  */
@@ -31,8 +31,8 @@
 
 #include <glib.h>
 
-/* The code-level tunable. The setting's checkbox, once there is one, reads it
-   as its default. Stays 0 until the affirmative half is built (2026102019174514). */
+/* The code-level tunable. A Settings checkbox for it, once there is one,
+   takes this as its default. Stays 0 until the affirmative half is built (2026102019174514). */
 #define NEMO_AFFIRMATIVE_SWITCH 0
 
 /* The design doc's "Off removes" list, one per place. */
@@ -56,9 +56,8 @@ typedef enum {
 	NEMO_AFFIRM_N_WORDS
 } NemoAffirmWord;
 
-/* The "selected items" row, as the file operation messages that count what
-   they act on use it. Each is a whole sentence, so a translation can put the
-   words where its language wants them. */
+/* The file operation messages that count the selected items. Each is a whole
+   sentence, so a translation can put the words where its language wants them. */
 typedef enum {
 	NEMO_AFFIRM_COUNTED_TRASH,
 	NEMO_AFFIRM_COUNTED_DELETE_FROM_TRASH,

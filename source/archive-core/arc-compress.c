@@ -1274,7 +1274,7 @@ run_command (ArcCompress *job)
 		goto out;
 	}
 
-	/* Both tools ADD to an archive that is already there. The name they get is a new one, so there is nothing to add to, and an old archive being replaced stays whole until this one is done. */
+	/* Both tools add to an archive that's already there. The name they get is a new one, so there's nothing to add to, and an old archive being replaced stays whole until this one is done. */
 	set_unit_status (job, g_strdup_printf (_("Compressing with %s"),
 					       job->backend == ARC_BACKEND_RAR ? "rar" : "7z"));
 
@@ -1657,7 +1657,7 @@ volume_digits (GFile     *destination,
 	return 0;
 }
 
-/* Moves a finished run onto the name asked for. A lone file replaces what is there, which was asked about. Volumes never do, destination_trouble saw to that, and a plain file under the name goes once they're in. Returns: (transfer full): the file the result is in, NULL on failure */
+/* Moves a finished run onto the name asked for. A lone file replaces what's there, which was already asked about. Volumes never replace anything, since destination_trouble refuses that, and a plain file under the name is removed once they're in. Returns: (transfer full): the file the result is in, NULL on failure */
 static GFile *
 put_in_place (ArcCompress *job)
 {

@@ -780,7 +780,7 @@ create_part (ExtractJob *job,
 	return NULL;
 }
 
-/* Opens where an entry's data goes, and says in *written what was opened. With nothing at target that is target, made here. With an old file there, which Replace kept, it is a part file beside it, which finish_output moves over the old one once whole (2026112815520023). Either way *written is this job's own, so a failure can remove it. NULL means a file system with no way to make a file exclusively, written over in place as before. */
+/* Opens where an entry's data goes, and sets *written to the file opened. With nothing at target, that's target itself, made here. With an old file there that Replace kept, it's a part file beside it, which finish_output moves over the old one once it's whole (2026112815520023). Either way *written is this job's own, so a failure can remove it. NULL means the file system can't make a file exclusively, so the file is written over in place as before. */
 static GFileOutputStream *
 open_output (ExtractJob *job,
 	     GFile      *target,

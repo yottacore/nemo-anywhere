@@ -647,8 +647,8 @@ names_skipped (const char *path,
 	return FALSE;
 }
 
-/* "WARNING: Cannot open 2 files", which both end on under Windows. It names
-   nothing, so it says only how many names have to be there. */
+/* Both tools end on "WARNING: Cannot open 2 files" under Windows. The line
+   doesn't name any file, so all it gives is how many there are. */
 static gboolean
 open_count (const char *line,
 	    guint      *count)
