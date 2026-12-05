@@ -8730,7 +8730,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- 245 unique on 20261119, 237 of them only in the Windows lane, mostly from ngettext and _() strings. The Linux lane knows gettext keeps its format, and the Windows one doesn't seem to know mingw's libintl. Fix that class first, then the rest at the line.
+		- There were 245 unique on 20261119, 237 of them only in the Windows lane, mostly from ngettext and _() strings. The Linux lane knows gettext keeps its format, and the Windows one doesn't seem to know mingw's libintl. Fix that class first, then the rest at the line.
 	- Estimated effort: Avg
 	- Actual effort: Low
 	- Decisions:
@@ -8758,11 +8758,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- About 115 unique on 20261119: memory-never-freed 49, world-writable-file-creation 43 (all tests), memory-may-not-be-freed 8, equality-on-floats 5, stack-address-escape 4, inconsistent-null-check 4, and a few single ones.
+		- There were about 115 unique on 20261119: memory-never-freed 49, world-writable-file-creation 43 (all tests), memory-may-not-be-freed 8, equality-on-floats 5, stack-address-escape 4, inconsistent-null-check 4, and a few single ones.
 	- Estimated effort: High
 	- Test case: its children's.
-	- 20261123: 2 more cpp/world-writable-file-creation in new test probes, `test-nemo-view-keys-probe.c:423` and `test-nemo-zoom-window-probe.c:186`, both `fopen (path, "w")` on a results file. Found by a scoped c-linux run.
 	- Progress log:
+		- 20261123: a scoped c-linux run found 2 more cpp/world-writable-file-creation in new test probes, `test-nemo-view-keys-probe.c:423` and `test-nemo-zoom-window-probe.c:186`, both `fopen (path, "w")` on a results file.
 		- 20261125: 114 unique left in whole runs of both C lanes. Split into children: `2026112511380986` (63, the rules outside the leak queries) and `...81004` (51, the leak queries). Both are Done.
 	- Branch: nov25-2026112310061055
 	- Acceptance signoff: Self-closed: both children are.
@@ -8779,7 +8779,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112310061055
 	- Target OS: Linux
 	- Target version: rc.1
-	- Requirements: 63 unique in whole runs of both C lanes on 20261125: world-writable-file-creation 45 (all tests), equality-on-floats 5, stack-address-escape 4, inconsistent-null-check 4, unused-static-function 3, lossy-function-result-cast 1, toctou-race-condition 1.
+	- Requirements: There were 63 unique in whole runs of both C lanes on 20261125: world-writable-file-creation 45 (all tests), equality-on-floats 5, stack-address-escape 4, inconsistent-null-check 4, unused-static-function 3, lossy-function-result-cast 1, toctou-race-condition 1.
 	- Estimated effort: Avg
 	- Actual effort: Low
 	- Decisions:
@@ -8809,7 +8809,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112310061055
 	- Target OS: Linux
 	- Target version: rc.1
-	- Requirements: 51 unique in whole runs of both C lanes on 20261125, 35 in ours and 16 in tests. Many look like classes the pack's query can't follow: a g_autofree variable, g_new and g_renew in the release build's Windows lane, and an allocation handed to a GLib container. Teach those first, then the rest at the line.
+	- Requirements: There were 51 unique in whole runs of both C lanes on 20261125, 35 in ours and 16 in tests. Many look like classes the pack's query can't follow: a g_autofree variable, g_new and g_renew in the release build's Windows lane, and an allocation handed to a GLib container. Teach those first, then the rest at the line.
 	- Estimated effort: Avg
 	- Actual effort: Avg
 	- Decisions:
@@ -8840,7 +8840,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- About 100 unique on 20261119: memory-never-freed 42, equality-on-floats 20, lossy-function-result-cast 17, stack-address-escape 7, integer-multiplication-cast-to-long 4, double-free 2, inconsistent-null-check 2, and one each of use-after-free, suspicious-add-sizeof, incorrectly-checked-scanf and incomplete-parity-check.
+		- There were about 100 unique on 20261119: memory-never-freed 42, equality-on-floats 20, lossy-function-result-cast 17, stack-address-escape 7, integer-multiplication-cast-to-long 4, double-free 2, inconsistent-null-check 2, and one each of use-after-free, suspicious-add-sizeof, incorrectly-checked-scanf and incomplete-parity-check.
 	- Estimated effort: High
 	- Actual effort: Avg
 	- Decisions:
@@ -8888,7 +8888,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261125, the whole CodeQL step on nov25 at 214e8beb (build-cross, then codeql.bash) passed: de8ep PASS, 0 findings in c-linux, c-win and python, 255 and 242 suppressed, OK CodeQL stage.
 	- Swept: the step's help text, `CODEQL_CMD`'s note in config.bash, design.md's CodeQL text, and cicd.bash, which runs the step as a hard step already.
 	- Commit: 238603cd
-	- Closed: 20261125
+	- Closed: 20261125-141958
 
 - Need ability to enter variables in the path bar. E.g. `$TMP9`.
 	- ID: 2026101613053687
@@ -8960,7 +8960,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Before the next cut.
 		- While `file-cache.checksum-full-reads` is on, a file the app reads in full anyway gets its blake3 checksum kept in the file cache, as a thumbnail does today.
 		- With `file-cache.save-checksum` on too, the checksum also goes onto the file, the same way a thumbnail's does.
-	- Notes:
+	- Note:
 		- The full reads the app does itself today are the thumbnail queue, which already keeps its checksum, and the small copy on Linux, under `performance.clone-min-kib`. The ordinary copy goes through GIO, which reads in the kernel, so the app never sees those bytes.
 		- A small copy's target gets its times from the caller after the copy, so its checksum can only be kept once those are set.
 	- Decisions:
@@ -8990,11 +8990,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- About 99 unique on 20261119, 77 of them missing-null-test, most in SHCL and the old SHCL releases. Each goes in the list with a one-line reason, and a real bug goes to its upstream.
+		- There were about 99 unique on 20261119, 77 of them missing-null-test, most in SHCL and the old SHCL releases. Each goes in the list with a one-line reason, and a real bug goes to its upstream.
 	- Estimated effort: Avg
 	- Actual effort: Avg
 	- Decisions:
-		- 92 results are listed in `cicd/utility/codeql-vendored.txt`, all in SHCL: 32 in `vendor/shcl/shcl.h` and 60 in the old releases. 6 more in `shcl.h` already have SHCL's own `codeql[...]` comment, so they count as suppressed without a list entry.
+		- The list, `cicd/utility/codeql-vendored.txt`, has 92 results, all in SHCL: 32 in `vendor/shcl/shcl.h` and 60 in the old releases. Another 6 in `shcl.h` already have SHCL's own `codeql[...]` comment, so they count as suppressed without a list entry.
 		- None is a real bug, so nothing goes upstream. The missing-null-test ones are a vector that starts NULL and grows before its first write, from an arena that never returns NULL, or a pointer set together with the flag tested beside it. The memory-never-freed ones are handed to the caller, who frees them. The float compares are exact on purpose.
 		- An old release's entry points at the same site in `shcl.h` rather than repeating the reason, as `analyze-vendored.txt` does.
 	- Branch: nov24-2026112310055921
@@ -9016,7 +9016,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- 134 unique on 20261119, 51 ours and 83 tests.
+		- There were 134 unique on 20261119, 51 ours and 83 tests.
 		- Look for the class first. GLib's inline g_strdup has a return NULL that only a constant NULL reaches, so every g_strdup result reads as maybe NULL. Taking that out of the replay, or teaching the query, may clear most of them in every area.
 		- The query is in no standard suite since it's noisy. Dropping it, or keeping it to some areas, goes against 2026110920250293's decision to add it, so that needs more thought before it's done.
 	- Estimated effort: High
@@ -9046,11 +9046,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112310061005
 	- Target OS: Linux
 	- Target version: rc.1
-	- Requirements: 36 unique on the Linux list, where a nemo_window_get_active_slot result is read without a test. That's NULL only for a window with no pane yet, or for a moment while a pane closes.
+	- Requirements: There are 36 unique on the Linux list, where a nemo_window_get_active_slot result is read without a test. That's NULL only for a window with no pane yet, or for a moment while a pane closes.
 	- Estimated effort: Avg
 	- Actual effort: Low
 	- Decisions:
-		- 34 lines, since 2 of the 36 are 2 reads on one line. Each is suppressed with "a window has its first pane before this runs". The active slot is NULL from nemo_window_init until the first pane is made, and between closing the active pane and setting the next one. The menu actions, signal handlers and sidebars that read it only run on a built window, so a guard would hide a bug elsewhere rather than fix one.
+		- That's 34 lines, since 2 of the 36 are 2 reads on one line. Each is suppressed with "a window has its first pane before this runs". The active slot is NULL from nemo_window_init until the first pane is made, and between closing the active pane and setting the next one. The menu actions, signal handlers and sidebars that read it only run on a built window, so a guard would hide a bug elsewhere rather than fix one.
 		- The same reads are in the Windows list, and the same comments clear them there.
 	- Branch: nov24-2026112310061005
 	- Test case: a whole run of both C lanes has none of these left.
@@ -9124,7 +9124,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 			- Ctrl+2: Compact view
 			- Ctrl+3: Icon view
 			- Ctrl+4: Image thumbnail view
-	- Notes:
+	- Note:
 		- Today a folder that's mostly images opens in icon view at 500%. It isn't a view of its own.
 		- Its settings are in the new "Image thumbnails" section and "Image thumbnail captions" in 2026102018234905.
 		- Image thumbnail captions can also show image and video metadata. Which fields isn't settled yet.
@@ -9180,11 +9180,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- The 39 on 20261119: file-not-closed 18, empty-except 15, use-of-exit-or-quit 3, and one each of catch-base-exception, syntax-error and uninitialized-local-variable.
+		- There were 39 on 20261119: file-not-closed 18, empty-except 15, use-of-exit-or-quit 3, and one each of catch-base-exception, syntax-error and uninitialized-local-variable.
 	- Estimated effort: Avg
 	- Actual effort: Low
 	- Progress log:
-		- 20261123: 21 were left at the start. 10 of them, the 3 use-of-exit-or-quit, the uninitialized local and 6 empty excepts, were in old copies under `cicd/artifacts/` that git ignores, since the lane read the whole tree.
+		- 20261123: at the start 21 were left. Of those, 10 were in old copies under `cicd/artifacts/` that git ignores, since the lane read the whole tree. They were the 3 use-of-exit-or-quit, the uninitialized local, and 6 empty excepts.
 	- Decisions:
 		- The Python lane reads only the tracked Python files, by extension or by a python shebang. `codeql.py pyfiles` lists them on the host, since the containers have no git, and the lane copies them into a source root of its own.
 		- Every empty except gets the reason it's empty as a comment, which is what the query asks for, rather than a suppression.
@@ -9285,8 +9285,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Then a finding left, or a file cut off at the cap, fails the step, as in the per-file stage.
 	- Estimated effort: Avg
 	- Test case: de8eq, and de8en for the count it then fails on. dfhbg for the icon bounds crash.
-	- Notes:
-		- 20261110: after `...4952`, 14 unique findings are left across both lanes: `arc-path-list.c:162` (ours, moved here, since archive-core doesn't use eel), `eel-gtk-extensions.c:267`, `nemo-directory-async.c:5037`, `nemo-file-operations.c:5783` and `:6413`, `nemo-file-undo-manager.c:177`, `nemo-icon-container.c:399`, `:773` and `:9119`, `nemo-search-engine-advanced.c:923`, `nemo-tree-view-drag-dest.c:427`, `nemo-icon-view-container.c:1360`, `nemo-icon-view-grid-container.c:768` and `nemo-query-editor.c:609`. No vendored ones, and none cut off.
+	- Note:
+		- 20261110: after `...4952`, 14 unique findings are left across both lanes: `arc-path-list.c:162` (ours, moved here, since archive-core doesn't use eel), `eel-gtk-extensions.c:267`, `nemo-directory-async.c:5037`, `nemo-file-operations.c:5783` and `:6413`, `nemo-file-undo-manager.c:177`, `nemo-icon-container.c:399`, `:773` and `:9119`, `nemo-search-engine-advanced.c:923`, `nemo-tree-view-drag-dest.c:427`, `nemo-icon-view-container.c:1360`, `nemo-icon-view-grid-container.c:768` and `nemo-query-editor.c:609`. None is vendored, and none was cut off.
 		- A few files can be rerun across files without the whole 13 min run with private `tools/analyze-ctu-files.py`.
 	- Progress log:
 		- 20261119: 4 of the 14 were real bugs in inherited code. A manual layout view with no icon shown yet wrote its empty bounds through the NULLs it was handed, which crashed. A failed undo read an unset `user_cancel`. A drop on the trash, or of a launcher, with only copy offered returned an unset action from the tree's drag code, the one caller that didn't zero it first. A geometry string that didn't parse passed unset numbers on.
@@ -9416,8 +9416,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- It runs with `--long`, or `--leakcheck` named, and not in a plain run, where the leak checks are on by default. It would add about 20 min there, against the 5 min a step may add.
 		- It's report only, as the per-file stage was at first. Item 2026110920251244 fixes or suppresses its findings and then makes them fail the run. Until then it fails only on a missed planted pair, a lane that doesn't run, or a missing tool.
 		- Each file is parsed again when a call needs it, rather than saved as an AST, so it needs no disk for the whole tree's ASTs.
-		- The planted NULL is read in the other file, not returned from it, since clang by default drops a report on a NULL that an inlined call returned. A plain clang run has to miss both planted faults, so a pass shows the run went across files.
-		- Each file gets a 10 min cap (`ANALYZE_TU_TIMEOUT`, 600), since following calls takes about 3 times as long. A file cut off is reported, not failed, until 2026110920251244.
+		- The planted NULL is read in the other file rather than returned from it, since clang by default drops a report on a NULL that an inlined call returned. A plain clang run has to miss both planted faults, so a pass shows the run went across files.
+		- Each file gets a 10 min cap (`ANALYZE_TU_TIMEOUT`, 600), since following calls takes about 3 times as long. A file cut off is reported rather than failed, until 2026110920251244.
 		- The count leaves out the stale suppression check, since a gcc-only vendored entry matches nothing in clang's logs.
 	- Branch: round1110a
 	- Test case: de8eq (`analyze.bash --ctu`, the planted pair in both containers), and desha for when the step runs.
@@ -9437,7 +9437,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Requirements:
 		- `analyze-vendored.txt` matches the vendored findings of a full run again, each with why it's safe, and no entry is stale. The gate in `...591` fails on either.
-	- Notes:
+	- Note:
 		- The analyzer run of 20261108 lists the 6 `vendor/shcl/shcl.h` entries as stale, since that file is 3.0.0-beta1 now and has no findings. Also, 7 findings in `vendor/shcl-old/` aren't listed: the dead store and the out-of-bounds read in 1.0.0-beta1, 1.0.0-beta2, 1.0.0-rc1 and 1.1.0, which look like the 1.2.0 ones already listed, and `2.0.0/shcl.h:2217` core.NullDereference.
 	- Estimated effort: Low
 	- Actual effort: Low
