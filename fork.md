@@ -1,6 +1,6 @@
 # Fork provenance
 
-nemo-anywhere is a hard fork of the Nemo file manager. It's a portable, standalone build that doesn't need Cinnamon, for Windows, plain Linux, BSD, and macOS.
+nemo-anywhere is a hard fork of the Nemo file manager. It's a portable, standalone build that doesn't need Cinnamon, for Windows, plain Linux, and FreeBSD.
 
 - Upstream: https://github.com/linuxmint/nemo
 
