@@ -20,12 +20,9 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Properties' custom icon chooser ran its own loop with the window in a plain pointer. A window closed meanwhile was freed, and the chooser stayed
- * up with its answer bound for it (2026112815520121). This runs the built program with test-nemo-icon-chooser-closed-probe preloaded, which opens
- * the chooser and then closes Properties under it.
+/* Properties' custom icon chooser ran its own loop with the window in a plain pointer. A window closed meanwhile was freed, and the chooser stayed up with its answer bound for it (2026112815520121). The built program runs with test-nemo-icon-chooser-closed-probe preloaded, which opens the chooser and then closes Properties under it.
  *
- * Needs the built program (argv[1]), the probe (argv[2]) and a display. Runs on an X server of its own, with openbox where there is one. Linux and
- * FreeBSD only, since it works by LD_PRELOAD. */
+ * Needs the built program (argv[1]), the probe (argv[2]) and a display. Runs on an X server of its own, with a window manager where there is one. Linux and FreeBSD only, since it works by LD_PRELOAD. */
 
 #include <config.h>
 
@@ -192,7 +189,7 @@ main (int argc, char *argv[])
 		failures++;
 	}
 
-	/* A chooser answer that reached the freed window crashes the program, so it has to still be running. */
+	/* A chooser answer sent to the freed window crashes the program, so it has to still be running. */
 	g_usleep (G_USEC_PER_SEC);
 	if (!alive (pid)) {
 		g_printerr ("FAIL the program exited\n");

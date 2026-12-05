@@ -1,8 +1,4 @@
-/* Shortcuts shared between windows. Each window is a process of its own and
- * saves its whole map, so a change another window writes to the file is
- * taken here, and a save here keeps it. A change made here and not saved yet
- * survives both. The other window is stood in for by writing the file the
- * way GTK does. */
+/* Shortcuts shared between windows. Each window is a process of its own and saves its whole map, so a change another window writes to the file is taken here, and a save here keeps it. A change made here and not saved yet survives both. Writing the file the way GTK does stands in for the other window. */
 
 #include <config.h>
 
