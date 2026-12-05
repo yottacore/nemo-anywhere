@@ -2358,7 +2358,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: select `x.7z`, pick 7z, keep the suggested name `x.7z`, then Compress and Replace.
 	- Incorrect behavior: `x.7z` is deleted, not trashed. 7-Zip then can't find its source, the job fails, and nothing is left. rar does the same with `x.rar`.
-	- Expected behavior: the "Compress each" rule, "Swapping the suffix would put the new archive on top of the file being read." A failed job shouldn't leave less than it found.
+	- Expected behavior: the suggested name isn't the file being read, by the same rule Compress each follows. A failed job shouldn't leave less than it found.
 	- Reproduced: yes, 20261128, Linux, with 7-Zip 25.01 and RAR 7.20.
 	- Actual cause: both tools add to an existing archive, so the job deletes the destination before it starts. For a single archive the suggested name is the source itself.
 	- Origin: 6c2418f8 20260820 (compress). The single-archive twin of the each-name rule, closed 20260820. Not seen by an earlier round. Confirmed.
@@ -2396,7 +2396,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261128, Linux, for 7-Zip and rar.
 	- Actual cause: the cleanup removes every file that matches a volume name, with no record of what was there before the run.
 	- Origin: 1e73d424 20260917 (archive tweaks). Not seen by an earlier round. Confirmed.
-	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. Not reproduced.
+	- Note: on success, a stale `.002` beside a new single `.001` reads as a real split. That wasn't reproduced.
 	- Decisions:
 		- A split is refused before anything is written when a first volume of the name is already there, at any digit count, and the error names it. Replace is asked only about the typed name, and neither tool can update a set of volumes. Options for later: ask about the older set in the Compress dialog, and remove all of it once the new one is in.
 		- The cleanup after a failed run removes only the hidden name's volumes, from 2026112815520002, so it never reaches a volume it didn't write.
@@ -2445,7 +2445,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Closed reason: Done
 	- Closed: 20261130-095956
 
-- Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in your session.
+- Code review 20261128 item 13. On Windows, other users of the PC can plant actions, thumbnailers, and search helpers that run in another user's session.
 	- ID: 2026112815520013
 	- Type: Bug
 	- Status: Done
@@ -2459,11 +2459,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: as user A, put `x.nemo_action` with an exec condition under `C:\Users\Public\Documents\nemo-anywhere\actions\`. User B starts the program and right-clicks a file.
 	- Incorrect behavior: the condition runs as B. Thumbnailers under `thumbnailers\` there run while B browses, with no click.
-	- Expected behavior: data folders are the install's own and the user's own. design.md, data lookups "resolve wherever the folder was installed".
+	- Expected behavior: data folders are the install's own and the user's own. Per design.md, data lookups resolve wherever the folder was installed.
 	- Reproduced: 20261128, in part, under wine. Against the unfixed code, dfyd2 found `C:\ProgramData` and Public Documents at the front of the data list and `C:\ProgramData` as the whole config list. A planted file wasn't tried with 2 accounts.
 	- Possible cause: the released program never sets XDG_DATA_DIRS, so GLib's Windows default list puts `C:\ProgramData` and Public Documents first. Any user can make folders in both.
 	- Origin: f74f3467 20260905 (dedupe data dirs), plus the Windows port. Not seen by an earlier round. Plausible.
-	- Actual cause: as in Possible cause. GLib's default config list there is `C:\ProgramData` too, and GTK reads `gtk-3.0\settings.ini` from it, which can name a GTK module to load.
+	- Actual cause: the possible cause was right. GLib's default config list there is `C:\ProgramData` too, and GTK reads `gtk-3.0\settings.ini` from it, which can name a GTK module to load.
 	- Decisions:
 		- The data list is the exe's own share folder, then the rest of GLib's default list without those 2. The exe's goes first, as it did for the app's own scans.
 		- The config list is the install's own `etc\xdg`. It's the same class of hole, so it's in this fix.
@@ -2492,7 +2492,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: 2 BMPs with different pixels, the same size, and the same time. Show A and let it be stored, then show B in a folder that isn't mostly pictures. Zoom in. Turn on writing checksums onto files to see the attribute.
 	- Incorrect behavior: B shows A's picture even after it is drawn from its own pixels. A's checksum is written onto B. After the zoom, A shows B's picture.
-	- Expected behavior: the file cache design, "A record is found by its checksum alone." A checksum written onto a file is that file's own. The 20261127 twin fix meant twins get their own thumbnails.
+	- Expected behavior: per the file cache design, a record is found by its checksum alone. A checksum written onto a file is that file's own. The 20261127 twin fix was meant to give twins their own thumbnails.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a lookup by size and time alone links B's name to A's record for good, and later reads trust that link.
 	- Origin: 6d52b4b1 20260921 (file cache), with the checksum read-back from 9291987e 20260922. The 20260928 round decided only the display of a twin. This is new ground, and it undoes the 20261127 fix. Confirmed.
@@ -2559,7 +2559,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: right-click a file and choose Pin File.
 	- Incorrect behavior: nothing is stored, the file doesn't move to the top, and the menu still offers Pin.
-	- Expected behavior: its tooltip, "Pin the selected file so it always appears at the top of this location's file list".
+	- Expected behavior: the file stays at the top of the folder's file list, as its tooltip says.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the pin is saved with a default of true, and the metadata writer drops a value equal to its default. The cached pin state is also never updated.
 	- Origin: c25c1a3b 20260725 (view defaults apply live), which added the drop rule, and 5d96d9b4 20260722 (metadata store). Not seen by an earlier round. Confirmed.
@@ -2588,7 +2588,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in search results, select `a/report.txt` and `b/report.txt`. Tick Compress each item separately and Delete originals after verification, then Compress.
 	- Incorrect behavior: both write `report.txt.zip` in one folder, and the second overwrites the first. Each check passed at its own time, so both originals go to the trash, and the archive has only b's file.
-	- Expected behavior: the compression design, "every file that should be in there has to be there".
+	- Expected behavior: per the compression design, every file that should be in an archive has to be there before its original goes.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: destinations aren't made unique, and a later unit spoils an earlier unit's check.
 	- Origin: b8a78be9 20260821 (compress each), with the delete check from 20260917. Not seen by an earlier round. Confirmed.
@@ -2629,11 +2629,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A click on a heading clears the selection, as a click on empty space does. Double-click, middle click, a click under the single-click setting, and Enter with nothing selected still open its folder, as they did when it could be selected.
 	- Actual fix: the list view refuses a heading row in its selection, so every way of selecting skips it. Activating one opens its folder.
 	- Swept: Select All, Invert, Shift ranges, bands, Ctrl+click and the cursor all select through the one tree selection, which asks the list view before taking a row. The transfer list no longer drops the matches under a heading, since a heading is never selected. The icon and compact views don't group.
-	- Not covered by a test yet: double-click and middle click on a heading, the single-click setting, Shift ranges and bands.
 	- Verified: 20261128. On the old code dfyap fails 2 of its checks: Select All takes both headings, and Delete takes keep1.txt and keep2.txt. With the Enter change taken out, its Enter check fails. It passes after, with dc56n, dec8v, dec8w, de8bd, de8dm, dfh4e, the format and lint gates, and gcc's and clang's analyzers on the changed files.
 	- Branch: rc1a-2026112815520006
 	- Commit: a751275a
 	- Test case: dfyap, Grouped search selection test: Select All takes the 2 matches and no heading, Invert of everything selects nothing, Select All and Shift+Delete leave the files that didn't match, the cursor on a heading selects nothing, and Enter there opens its folder.
+		- No test covers double-click and middle click on a heading, the single-click setting, Shift ranges, or bands yet.
 	- Acceptance signoff: Self-closed: dfyap fails before the fix and passes after.
 	- Closed: 20261128-211230
 
@@ -2650,7 +2650,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: select `a.txt`, open Move to and Other location, then click `b.txt` in the window. Pick a folder in the chooser and press Open.
 	- Incorrect behavior: `b.txt` moves, and `a.txt` stays.
-	- Expected behavior: what Extract to already does: the files are taken when the chooser opens, since the chooser isn't modal.
+	- Expected behavior: as with Extract to, the files are taken when the chooser opens, since the chooser isn't modal.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the selection is read when the chooser is answered.
 	- Origin: inherited from upstream 6.6.4. 2026112309242601 fixed the freed view in the same handlers and left this. Not seen by an earlier round. Confirmed.
@@ -2679,7 +2679,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: show the tree on a folder with `beta`, `delta` and `photos`. Press F2 on `photos`. While the name is open, another program makes `archive` in the same folder. Type `holiday` and press Enter.
 	- Incorrect behavior: `delta` is renamed to `holiday`, and `photos` stays.
-	- Expected behavior: 2026102018234903, "F2 in the tree renames its selected folder in place."
+	- Expected behavior: F2 in the tree renames the folder it was pressed on, per 2026102018234903.
 	- Reproduced: yes, 20261128, Linux, in the program, by df066's new checks. With beta's name open, a folder made above it moved the row down, and Enter renamed a folder above it instead.
 	- Actual cause: the folder is found from the row's place when editing started. A row added above it keeps the edit open but shifts the place.
 	- Origin: 8e95ab02 20261119 (tree rename). New ground. Confirmed.
@@ -2705,7 +2705,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: start with `XDG_DATA_DIRS=/usr/local/share:/usr/share:`, with its trailing colon. Save a mode 644 `Report.pdf.desktop` with `Type=Application` in Downloads, then double-click it.
 	- Incorrect behavior: it counts as trusted and runs its Exec line.
-	- Expected behavior: design.md "Security": what comes from outside the account is treated as hostile. An untrusted launcher asks first.
+	- Expected behavior: per design.md "Security", what comes from outside the account is treated as hostile, so an untrusted launcher asks first.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the system folder test is a plain prefix match on each data folder, and an empty entry matches every path. A data folder `/x/share` also matches `/x/share-extracted`.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -2732,7 +2732,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: paste a file into a folder that has one of the same name, choose Skip, then Edit and Undo.
 	- Incorrect behavior: the program crashes. Move, duplicate, and make link do the same.
-	- Expected behavior: no crash, and no undo offered for a job that did nothing.
+	- Expected behavior: the program doesn't crash, and a job that did nothing doesn't offer any undo.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the undo entry is kept when the job did nothing, and undo then starts a job with an empty file list, which the job queue reads without a check.
 	- Origin: inherited from upstream 6.6.4. 1e7a8caf 20261122 fixed only the first read of an empty list. Not seen by an earlier round. Confirmed.
@@ -2764,7 +2764,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Incorrect behavior: each small copy keeps its checksum with 2 file cache writes, each its own transaction, in the copy job's thread. 10k small files took 0.75 s of wall time with `file-cache.checksum-full-reads` off and 23.8 s with it on. CPU went from 0.75 s to 4.6 s. About 21 s of the wall time is the cache writes. Most of that is the cache's syncs at its checkpoints, since without them the writes take about 1.8 s.
 	- Expected behavior: the checksum adds little to a copy of many small files, in wall time and in CPU.
-	- Possible fix: queue the copy job's checksums and write them in one transaction per batch, such as every few hundred files and at the end of the job, or hand them to a writer thread. A batch writes each index page once rather than once per file, which cuts the checkpoint syncs too.
+	- Note: the fix first proposed was to queue the copy job's checksums and write them in one transaction per batch, such as every few hundred files and at the end of the job, or hand them to a writer thread. A batch writes each index page once rather than once per file, which cuts the checkpoint syncs too.
 	- Reproduced: 20261125, by the parent's timing, and by dd24j's new batch case, which counts 600 cache writes for 300 copies when each name is its own write.
 	- Actual cause: each copy kept its checksum for the source and the copy as 2 transactions of their own, so the cache rewrote its index pages for every file and synced at every checkpoint.
 	- Decisions:
@@ -2799,8 +2799,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Steps to reproduce: list view under the Nemo Anywhere model, left drag starting in the checkmark column.
 	- Incorrect behavior: a left-drag-to-select can't be started from the checkmark column.
 	- Expected behavior: a left drag from the checkmark column selects, in addition to right-drag-to-select etc.
-	- Notes:
-		- 2026102407515573 already plans a plain drag band from the checkmark column.
+	- Note: 2026102407515573 already plans a plain drag band from the checkmark column.
 	- Reproduced: 20261109, in dec8v's new checks. A plain drag from the checkmark column dragged files and left only the row pressed selected, and a Shift drag from there dragged files too.
 	- Actual cause:
 		- A plain press on a row armed a file drag wherever it was, the checkmark column included.
@@ -2819,9 +2818,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1110b
 	- Test case: dec8v, with 16 new list view results under Nemo Anywhere, 40 up from 24: from the checkmark column, a plain drag from a row not selected and from a selected one, a Shift drag from a row not selected, and from a selected row a Ctrl, a Shift, a right and a middle drag, a click, and a Ctrl+click. ddy5f and de8ec keep their counts.
 		- 20261110: dec8v's list view count under Nemo Anywhere went from 31 to 40.
+		- No test covers the right drag from the checkmark column on Windows, since dec8v isn't built there. On Linux a right drag from a selected row already banded.
 	- Verified: 20261109, dec8v fails on the old code (4 checks) and with only the expander part left out (2 checks), and passes with the fix. ddy5f and de8ec pass. The quick gate's lints, and its tests (242 OK, 1 skipped), pass. Neither analyzer reports anything on the changed files.
 	- Verified: 20261110, dec8v fails with the 20261109 fix alone (6 checks, on the Ctrl, Shift, and middle drags from a selected row) and passes with this one. ddy5f and de8ec pass. The quick gate passed (lints, and 242 OK, 1 skipped). The Windows cross build passes. Neither analyzer reports anything on the changed files.
-	- Not covered by a test yet: the right drag from the checkmark column on Windows, since dec8v isn't built there. On Linux a right drag from a selected row already banded.
 	- Acceptance signoff: Self-closed: dec8v.
 	- Closed: 20261110-105420
 
@@ -2831,11 +2830,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261103-131628
-	- Opened by:
+	- Opened by: 2026110311291909
 	- Target OS: Linux
 	- Test environment: a round worktree beside repo/, while the build volumes nemo-anywhere-build and nemo-anywhere-build-fuzz belong to the main clone.
 	- Target version: rc.1
-	- Steps to reproduce: cicd/cicd.bash --backlog-run-quick format lint, from a worktree made by git worktree add.
+	- Steps to reproduce: run `cicd/cicd.bash --backlog-run-quick format lint` from a worktree made by `git worktree add`.
 	- Incorrect behavior: ddagc (test-docker-run.bash) fails, and the lint stage stops there, so the 17 tests after it in lint.bash never run. Every worker gate and the gate step of a worktree round lose them.
 	- Expected behavior: a worktree gate runs every lint-stage test. A test that needs the clone-owned volumes uses its own scratch volume, or skips with 77 and a reason.
 	- Reproduced: 20261103, 1 of 1, round1103a worker on 2026110311291909.
@@ -2891,7 +2890,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Test environment: b29w, the native lane's desktop step, as wintest in session 2 with 1 monitor.
 	- Target version: rc.1
-	- Steps to reproduce: `NEMO_WIN_GATE_ARGS='-Gate -Yes -NoSync -NoFmt' cicd/win/lane.bash b29w` at 1fb45b42.
+	- Steps to reproduce: run `NEMO_WIN_GATE_ARGS='-Gate -Yes -NoSync -NoFmt' cicd/win/lane.bash b29w` at 1fb45b42.
 	- Incorrect behavior: debgn, "the focus never came back". dcd70, "no context menu" with the caret in the entry, over a word and over the whole path. ddqdq, the window titles show the folder path cut short with `...` where the whole path is wanted, after "can't write" and "can't read" of the settings file and "Nemo is already running".
 	- Expected behavior: all 3 pass there, as debgn does on vm925w in its desktop session.
 	- Reproduced: 20261102, 1 of 1.
@@ -2907,13 +2906,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- ddqdq's check is a test fix rather than an app change. The shortened title is what design.md's window title bullet asks for.
 		- Whether b29w should stop locking wintest's session is in questions.md, on child 2026110216492601, along with debgn and dcd70 passing there.
 	- Swept: the lane's `nosession` branch, which warns the same way. The only other test that sets full path titles, dcrph, checks the title functions without a window, so a width can't cut it.
+	- Note: debgn and dcd70 passing on b29w with the session unlocked is child 2026110216492601.
 	- Branch: round1102a
 	- Commit: 9736011e
 	- Test case: depg0 (a locked session is a warning), ddqdq, and debgn and dcd70 in child 2026110216492601.
 	- Verified: 20261102, depg0 passes, and fails against the old `lane.bash`, "the desktop tests did not start on b29w: locked". On b29w, `lane-box.ps1 -Desktop` prints "locked" for wintest's session and for collierjr's disconnected one, and "nosession" for a user without one. The gate at 9736011e passed there (382 s). Then ddqdq, debgn and dcd70 ran against its build as wintest in the locked session 2, 1280x720 with 1 monitor. ddqdq passed, where it failed at 1fb45b42 in the same session. debgn and dcd70 failed as before, as expected while it's locked. `--backlog-run-quick format lint` passes.
 	- Acceptance signoff: Self-closed: its child 2026110216492601 closed, with debgn and dcd70 passing in the lane's desktop step on vm925w-iommu, and depg0 and ddqdq passing.
 	- Closed: 20261103-131217
-	- 20261102: debgn and dcd70 passing on b29w with the session unlocked is child 2026110216492601.
 
 - Need to wait longer after powering up VMs, to connect via SSH.
 	- ID: 2026102808084300
@@ -2941,7 +2940,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261028, ddmn7 and ddmmv, and the quick gate.
 	- Verified: 20261028, the FreeBSD lane alone (`lane.bash --tests`) at d7bd529d with vmFreeBSD off. The VM was started, its login was waited for, the suite passed (216 OK, 20 skipped), and it was shut down after. In the full run before, from paused, the lane got in and failed later on the clock, which is 2026102810470587.
 	- Verified: 20261029, full run 20261028-214801 at 2964120b (`--backlog-run-full --no-private --long`), all 13 steps passed. The arm64 lane from paused was ready in 15 s, and the FreeBSD suite and release from paused in under a second each. Neither VM booted from off in it.
-	- 20261031: not run. The round's full run didn't have `--long`.
+	- Progress log:
+		- 20261031: not run, since the round's full run didn't have `--long`.
 	- Verified: 20261102, full run 20261102-172236 at fdce4acd (`--backlog-run-full --long`), all 15 steps passed. vmDebARM64 was off, and the arm64 lane started it, its Box ready step waited about 16 s for the login and docker and passed, and the build passed (119 min on the box), then the VM was shut down again. The FreeBSD suite and release woke vmFreeBSD from paused and were ready in under a second each.
 	- Closed: 20261102-204017
 
@@ -2955,7 +2955,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026102822580302, 2026103116284963
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: the native gate on b29w, with `$RYRVCYC.txt`, a `nemoverify-samecount-small` item from 2026-08-27, in the ssh user's Recycle Bin.
+	- Steps to reproduce: run the native gate on b29w with `$RYRVCYC.txt`, a `nemoverify-samecount-small` item from 2026-08-27, in the ssh user's Recycle Bin.
 	- Incorrect behavior: da8rb exits 3 when the delete fence refuses `C:\$Recycle.Bin\<sid>\$IYRVCYC.txt`, outside the test's folders. The case's own item stays in the bin, `$RZIAQBU.txt` on 20261031.
 	- Expected behavior: the same-count case purges only the item it recycled, whatever the bin already holds.
 	- Reproduced: 20261031 on b29w at a406610f, 1 run of 5, in the full run's gate. It passed in a second gate and 3 times alone.
@@ -2979,7 +2979,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261031-163956
-	- Opened by:
+	- Opened by: 2026103114202730
 	- Related IDs: 2026103114202730, 2026110216323705
 	- Target OS: Windows
 	- Test environment: b29w, the lane from b23, the desktop step as wintest in session 2.
