@@ -139,7 +139,7 @@ answer_conflict (int limit_ms, int response)
 	return conflicts_asked > before;
 }
 
-/* Runs the main loop until path holds text, or limit_ms is up.
+/* Runs the main loop until path has text in it, or limit_ms is up.
    Returns: whether it did */
 static gboolean
 wait_for_text (const char *path, const char *text, int limit_ms)
@@ -248,8 +248,7 @@ main (int argc, char **argv)
 	missing = g_build_filename (dir, "not there.odt", NULL);
 	nemo_template_config_widget_import (NEMO_TEMPLATE_CONFIG_WIDGET (widget), missing);
 	said = wait_for_message (5000);
-	/* An add goes through the copy job since 2026112815520029, so the error is the job's own.
-	check (said != NULL && strstr (said, "The template couldn't be added.") != NULL); */
+	/* An add goes through the copy job since 2026112815520029, so the error is the job's own. */
 	check (said != NULL && strstr (said, "Error while copying.") != NULL && strstr (said, "not there.odt") != NULL);
 	if (said == NULL) {
 		g_printerr ("a failed add said nothing\n");
