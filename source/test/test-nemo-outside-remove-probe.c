@@ -243,7 +243,7 @@ unlink_in_folder (const char *name)
 	g_free (path);
 }
 
-/* Up to ninety seconds in all. */
+/* Up to 90 seconds in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {

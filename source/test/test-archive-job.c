@@ -291,7 +291,7 @@ check_archive_of_archive (const char *out_dir,
 	g_object_unref (out);
 }
 
-/* No loop to quit: this one answers before create_each returns. */
+/* No loop to quit, since this is called before create_each returns. */
 static void
 nothing_done (G_GNUC_UNUSED GFile    *result,
 	      gboolean  success,
@@ -301,8 +301,7 @@ nothing_done (G_GNUC_UNUSED GFile    *result,
 	job_finished = TRUE;
 }
 
-/* A selection with nothing to name an archive after, such as the root, writes
-   nothing, and still calls back rather than leaving the caller waiting. */
+/* A selection with nothing to name an archive after, such as the root, doesn't write anything, and still calls back rather than leaving the caller waiting. */
 static void
 check_each_nothing_to_name (const char *out_dir,
 			    GtkWidget  *window)
@@ -509,7 +508,7 @@ rewrite_without (const char *src,
 	return ok;
 }
 
-/* Whether the originals may go is decided by reading the archive back, so that decision is checked from both sides: an archive that does contain the lot, and each way one can come up short. Between them the happy path is checked again, or a later refusal could be damage left behind. */
+/* Whether the originals may go is decided by reading the archive back, so that decision is checked from both sides: an archive that does contain the lot, and each way one can come up short. The good case runs again between the others, so a later refusal can't come from something an earlier case left behind. */
 static void
 check_verify (const char *tmp,
 	      GtkWidget  *window)
@@ -1033,7 +1032,7 @@ count_glib_warning (const char     *domain,
 	g_log_default_handler (domain, level, message, data);
 }
 
-/* With old, an archive is already under the name and Replace was said. A stop leaves it as it was. */
+/* With old, an archive is already under the name and Replace was picked. A stop leaves it as it was. */
 static void
 check_cancel (const char        *tmp,
 	      NemoArchiveFormat  format,
