@@ -553,8 +553,7 @@ steps (void)
 		gtk_tree_path_free (path);
 		break;
 	case 9:
-		/* Ctrl+Down twice and Ctrl+Up leave the focus on alpha, the
-		   folder's first sub-folder. */
+		/* Ctrl+Down twice and Ctrl+Up leave the focus on alpha, the folder's first sub-folder. */
 		alpha = tree_row ("alpha");
 		beta = tree_row ("beta");
 		if (alpha == NULL || beta == NULL || waited < 5) {
@@ -616,8 +615,7 @@ steps (void)
 			return FALSE;
 		}
 		report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "alpha"), "which opens it");
-		/* From the focus on the folder, Up selects the row above it.
-		   From the selection it would select the folder. */
+		/* From the focus on the folder, Up selects the row above it. From the selection it would select the folder. */
 		path = tree_row (folder_name);
 		parent = gtk_tree_path_copy (path);
 		if (gtk_tree_path_prev (parent)) {
@@ -631,8 +629,7 @@ steps (void)
 			"after a Ctrl move Up counts from the focus");
 		gtk_tree_path_free (parent);
 		gtk_tree_path_free (path);
-		/* Each key restarts the wait before a folder opens, so only the
-		   first row opens. */
+		/* Each key restarts the wait before a folder opens, so only the first row opens. */
 		key (GDK_KEY_End, GDK_CONTROL_MASK);
 		path = tree_last_row ();
 		report (focus_quiet_on (path), "Ctrl+End selects the last row, as End does");
