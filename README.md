@@ -184,7 +184,7 @@ These are the features that make Nemo worth porting:
 
 	- Image thumbnails get their own (larger) thumbnail size, and folders with mostly images auto-switch to large thumbnail view (which can be disabled), while regular folders maintain their normal view.
 
-- List view column sizing is no longer a mess. They intelligently size themselves by priority to what is in them, and the space given. A scrollbar appears before columns get squeezed too narrow to read.
+- Detailed view column sizing is no longer a mess. They intelligently size themselves by priority to what is in them, and the space given. A scrollbar appears before columns get squeezed too narrow to read.
 
 - There's a handy new "extension" column, in addition to "file type".
 
@@ -216,7 +216,7 @@ These are the features that make Nemo worth porting:
 
 	- Search results can be grouped under the folder they came from. A flat list of thirty files all called `notes.txt` tells you nothing; a row per folder with the matches under it tells you where to look. It's one toggle in the search bar, and the results are the same either way.
 
-	- Search results keep the columns you pick, the order you drag them into, and how they are sorted. By default they show Name, Ext, Size, Date modified, and Location. They open in the list view, whatever view the folder is in, and switching views there leaves the folder's view alone.
+	- Search results keep the columns you pick, the order you drag them into, and how they are sorted. By default they show Name, Ext, Size, Date modified, and Location. They open in Detailed view, whatever view the folder is in, and switching views there leaves the folder's view alone.
 
 	- Content search reads Word, Excel, PowerPoint, OpenDocument, and EPUB files by itself. It needs no helper scripts and no office suite.
 
@@ -300,4 +300,4 @@ The design docs in `project/design_docs/` are under [CC BY 4.0](https://creative
 
 > Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)<br>
 > Upstream code Copyrights © [Nemo authors](https://github.com/linuxmint/nemo/graphs/contributors).<br />
-> Licensed under [GNU GPL v2](https://opensource.org/license/GPL-2.0) license. No warranty.
+> Licensed under [GNU GPL v2](https://opensource.org/license/GPL-2.0) license. Most of `source/libnemo-extension/` is under the GNU LGPL v2 instead, as each file says. No warranty.

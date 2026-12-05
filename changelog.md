@@ -21,15 +21,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Settings has a "Remember sorting per folder" box on the Views tab, off by default. With it on, each folder keeps its own sort while the rest of the view stays the window's. A folder with no sort of its own takes the nearest parent folder's. The box is grayed while "Remember per-folder settings" is on, since that keeps the sort too. It's `remember-folder-sort` in the settings file.
+- Settings has a "Remember sorting per folder" box on the Views tab, off by default. With it on, each folder keeps its own sort while the rest of the view stays the window's. A folder with no sort of its own takes the nearest parent folder's. The box is grayed while "Remember per-folder settings" is on, since that one remembers the sort too. It's `remember-folder-sort` in the settings file.
 
-- Settings has a Blake3 checksum section on the Advanced tab, under Cache. "Save checksums onto the files" moved there from Preview, as "Persist across hosts via xattrs.", and is grayed while the new "Cache whenever files require a full-read anyway." box is off. The new box is on by default, and while it's off no checksum is written onto a file. It's `checksum-full-reads` in the settings file.
+- Settings has a Blake3 checksum section on the Advanced tab, under Cache. The "Save checksums onto the files" box moved there from Preview, and it's now called "Persist across hosts via xattrs.", or "via alternate data streams." on Windows. It's grayed while the new "Cache whenever files require a full-read anyway." box is off. The new box is on by default, and while it's off no checksum is written onto a file. It's `checksum-full-reads` in the settings file. Under them, "Also on external drives." is off by default, so a checksum isn't written onto a file on a USB stick, a disk, or an SD card unless it's turned on.
 
-- A small file copied on Linux keeps its checksum in the file cache, for the source and the copy, while "Cache whenever files require a full-read anyway." is on. With "Persist across hosts via xattrs." on too, the checksum goes onto both files, as a thumbnail's does.
+- When a small file is copied on Linux, its checksum is saved in the file cache for both the source and the copy, while "Cache whenever files require a full-read anyway." is on. With "Persist across hosts via xattrs." on too, the checksum is written onto both files, the same as for a thumbnail.
 
-- Settings has a Keyboard tab that lists the menu shortcuts by name. Click a key, or press Enter or Space on its row, then press the new keys. Backspace turns one off, an arrow puts one back to the key it started with, and Reset all puts back every one. A key another shortcut already has moves to the new one, and the other is turned off. A plain letter with no Ctrl or Alt is refused with a note saying why. Changes are saved to the `accels` file, and other open windows pick them up. Icon view's shortcuts are listed before an icon view has been opened. The keyboard shortcuts window shows the keys in use, and a shortcut turned off leaves it. Settings search finds the tab by words such as shortcut and hotkey.
+- Settings has a Keyboard tab that lists the menu shortcuts by name. Click a key, or press Enter or Space on its row, then press the new keys. Backspace turns one off, an arrow puts one back to the key it started with, and Reset all puts back every one. A key another shortcut already has moves to the new one, and the other is turned off. A plain letter with no Ctrl or Alt is refused with a note saying why. Changes are saved to the `accels` file, and other open windows pick them up. Icon view's shortcuts are listed before an icon view has been opened. The keyboard shortcuts window shows the keys in use, and a shortcut that's turned off isn't listed there. Settings search finds the tab by words such as shortcut and hotkey.
 
-- Image thumbnail view, a fourth view on Ctrl+4, shows a folder's pictures at the picture size. It's in the View menu, the toolbar, the keyboard shortcuts window and the default view in Settings, and `image-view` in the settings file. Its toolbar button has a checkbox on the Toolbar tab in Settings.
+- There's a fourth view, Image thumbnail view, on Ctrl+4. It shows a folder's pictures at the picture size. It's in the View menu, the toolbar, the keyboard shortcuts window, and the default view list in Settings, and it's `image-view` in the settings file. Its toolbar button has a checkbox on the Toolbar tab in Settings.
 
 - A folder that's mostly images opens in Image thumbnail view, rather than in icon view at the picture size. Icon view keeps its own size there.
 
@@ -85,21 +85,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Settings has a "Where pasted and new items go" dropdown on the Advanced tab, under the selection model. It matters in the list view, where a selection can be spread over several folders. Nemo Anywhere, the default, pastes into a selected expanded folder, and otherwise into the lowest common parent folder of the selection. Nemo Classic is upstream Nemo's rule, and macOS/Dolphin always uses the viewed folder. Paste, New folder, New file, and Open in terminal follow it. Create link, Compress, and Extract here put what they make next to the selected items, except under Nemo Classic. Ctrl+Shift+V pastes into the viewed folder under Nemo Anywhere and into the one selected folder under macOS/Dolphin, and Nemo Classic has no key for it.
 
-- Under Nemo Anywhere, each selected item has a dim checkmark, so it's always clear what a command will act on. In the list view the marks go in a thin column left of Name, which can't be hidden or moved. The icon view puts the mark on the icon's top-left corner, and the compact view puts it left of the name. The folder tree has a column of its own for the selected folder.
+- With the Nemo Anywhere model, each selected item has a dim checkmark, so it's always clear what a command will act on. In the list view the marks go in a thin column left of Name, which can't be hidden or moved. The icon view puts the mark on the icon's top-left corner, and the compact view puts it left of the name. The folder tree has a column of its own for the selected folder.
 
 - Under Nemo Anywhere, a drag in the list view that starts in the checkmark column always draws a band, even on a selected row, and so does one that starts below the rows. A plain drag from the rest of a row drags files, as before. Ctrl, Shift, and right drags draw a band from empty space or from an item that isn't selected, in every view. Every band with Ctrl held adds to the selection, the right and middle buttons included. A Shift press on a selected item leaves the selection alone until the button comes up, so a Shift drag takes what was already selected. A band leaves the focus on the last item it touched.
 
 - Under Nemo Anywhere, there's no focus outline except after Ctrl+Up or Ctrl+Down has moved the focus off the selection, as in Explorer. Ctrl+Left and Ctrl+Right do the same in the icon views. Ctrl+Space then adds or removes the focused item, and Ctrl+Shift with an arrow adds the run from the anchor. Plain arrows, Page Up, and Page Down count from the ends of the selection, as a text editor does, or from the focus after a Ctrl move. Escape clears the selection and the focus.
 
-- Under Nemo Anywhere, the Edit menu has Select none, which clears the selection. The status bar reads "Ready to act on N items selected" while something is selected.
+- Select none in the Edit menu clears the selection, under the Nemo Anywhere model. The status bar reads "Ready to act on N items selected" while something is selected.
 
 - Under Nemo Anywhere, F2 starts a rename with the name picked and the extension left out, and Shift+F2 picks the whole name. A folder's whole name is picked either way. The Behavior checkbox for the extension counts only under the other 2 models. Under this one, "Swap behavior of F2 and Shift+F2" takes its place, so F2 picks the whole name and Shift+F2 leaves the extension out.
 
-- Under Nemo Anywhere, the folder tree has a focus of its own. Ctrl+Up and Ctrl+Down move it without opening anything, Ctrl+Space opens the focused folder, and Escape puts the focus back. With the tree focused, Ctrl+C, Ctrl+X, Ctrl+V, Delete, and Shift+Delete act on the tree's selected folder rather than on what's selected in the main view, and F2 renames it in place. The tree's right-click menu has Rename too.
+- The folder tree has a focus of its own under Nemo Anywhere. Ctrl+Up and Ctrl+Down move it without opening anything, Ctrl+Space opens the focused folder, and Escape puts the focus back. With the tree focused, Ctrl+C, Ctrl+X, Ctrl+V, Delete, and Shift+Delete act on the tree's selected folder rather than on what's selected in the main view, and F2 renames it in place. The tree's right-click menu has Rename too.
 
-- Settings has a search field across the top. Matches are listed as you type, each with the setting's path and the matched letters marked, and picking one goes to the setting. Labels that contain the text come first, then other names a setting is known by, such as "zebra stripes" or "recycle bin", then looser matches. Ctrl+F goes to the field.
+- A search field across the top of Settings lists matches as you type, each with the setting's path and the matched letters marked, and picking one goes to the setting. Labels that contain the text come first, then other names a setting is known by, such as "zebra stripes" or "recycle bin", then looser matches. Ctrl+F goes to the field.
 
-- Zooming from the keyboard or the View menu resizes the window too, so about the same files stay in view. "On contents zoom, change window size too" on the Views page turns it off.
+- Zooming from the keyboard or the View menu resizes the window too, so about the same files stay in view. "On contents zoom, change window size too" on the Views tab turns it off.
 
 ### Changed
 
@@ -165,7 +165,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- The installers name a file or link of someone else's at `~/.local/bin/nemo-anywhere` (or `/usr/local/bin`) in the plan, and replace it only after a yes. With `--yes` they stop instead. A folder there stops them before the plan. It used to be replaced with no word.
+- When a file or link that the installers didn't make is at `~/.local/bin/nemo-anywhere`, or at `/usr/local/bin/nemo-anywhere` for a system install, they name it in the plan and replace it only after a yes. With `--yes` they stop instead. A folder there stops them before the plan. Before, it was replaced without any warning.
 
 - On Windows, a file dragged in from a program other than Explorer was often refused, since only Explorer's own kind of file drag was read. A drag that only allows a copy was refused too, wherever a move would have been picked. Both drop now.
 
