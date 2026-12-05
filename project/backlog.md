@@ -204,9 +204,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
 	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
 	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
-	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed that on, though the folder views do the whole move with a job of their own.
+	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed taht on, though the folder views do the whole move with a job of their own.
 	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
-	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag with files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
+	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag wiht files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
 	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
 	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
 		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
@@ -5343,7 +5343,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The release, cross and package steps keep to their containers, since a release is built only in `nemo-build-jammy`. `release.bash` and `build-cross.bash` already stop with one line without docker.
 	- Test case: defky (`test-docker-run-host.bash`, lint stage): the daemon down or the image not built runs the step on the host with the paths set and says so once, a failing command keeps its exit code, a host without GTK stops with exit 1 and doesn't run anything.
 	- Verified: 20261026, defky failed on `docker-run.bash` as it was (9 problems) and passes now. On this box, with the daemon down, the debug build stops with one line naming meson. In the containers, `--backlog-run-quick tests` passed without any failures, the sanitizer suite passed, and a short fuzz pass over the 12 targets was clean.
-	- Note: a real build and suite on a host with the GTK stack wasn't run, since no box here has one without docker.
+	- Note: a real build and suite on a host with the GTK stack wasn't run, the reason is because no box here has one without docker.
 	- Swept: every `/src` and `/build` path in the commands `docker-run.bash` runs: `config.bash`, `run-tests.bash`, `fuzz.bash`, `test-sanitizers.bash`. `meson-setup.bash` and `check-werror.bash` take their paths as arguments.
 	- Acceptance signoff: Self-closed: defky, and the runs above.
 	- Closed: 20261026-171500
@@ -5705,7 +5705,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: in the list view with files `a` to `h`, select `b` and `f`, then press Shift+Delete.
 	- Incorrect behavior: `e` is selected.
-	- Expected behavior: the object before the first deleted one is selected, in every view, per 2026101613053690.
+	- Expected behavior: the object before the the first deleted one is selected, in every view, per 2026101613053690.
 	- Reproduced: yes, 20261128, Linux. The icon view is right.
 	- Actual cause: each removal overwrites the row to select, so the last one wins.
 	- Origin: inherited, with the change to "before" from ca8dfd8e 20261107. Its tests cover a single delete only. Confirmed.
@@ -7937,7 +7937,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce:
 		- With a release on SHCL 1.2.0 or 2.0.0, such as v1.0.0-beta2, set a value like `\\server\share\term.exe`, `tools\7z.exe`, a tab, or an association like `log=C:\Tools\view.exe "%1"`. Then start this release on the same settings.
-	- Incorrect behavior: the backslashes read doubled and the tab reads as `\t`. Nothing is backed up and no warning is given. The next save writes the wrong values in the current format, so they stay wrong and the old file is gone.
+	- Incorrect behavior: the backslashes read doubled and the tab reads as `\t`. Nothing is backed up and no warning is given. The next save writes the wrong values in the current format, so that way they stay wrong and the old file is gone.
 	- Expected behavior: every value reads as the old release read it.
 	- Reproduced: yes, 20261003, Linux. Test ddf4w writes the file with each old release's own code and reads it through the app.
 	- Actual cause: the old releases wrote a backslash as `\\` outside double quotes. Format 3 reads it there as it stands. A file with no format line is converted with only the spellings both rule sets read the same way, per a decision on 2026100311512222, and these aren't among them. With nothing changed, the "read two ways" warning is skipped too.
@@ -13448,7 +13448,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Bug
 	- Status: Done
 	- Needs local test suite run?: no. The full Linux suite passed on the branch, 195 of 195.
-	- Needs external testing: done 20261013, and ddwp3 passed in the FreeBSD lane. The code is the same there.
+	- Needs external testing: done 20261013, and also ddwp3 passed in the FreeBSD lane. The code is the same there.
 	- Priority|Severity: Low
 	- Opened: 20261009-161022
 	- Opened by: 2026100912374782
