@@ -6404,7 +6404,7 @@ icon_destroy (NemoIconContainer *container,
 	hand_off = own_delete && was_selected && icon_to_focus != NULL;
 	keys_from_ends = keys_from_range_ends ();
 
-	/* Under Nemo Anywhere no focus stays none, and a focus on a selected icon that goes without handing on its selection goes too, so the next arrow counts from the selection's ends (2026112815520055). */
+	/* Under Nemo Anywhere no focus stays none. A focused selected icon that's removed without handing on its selection takes the focus with it, so the next arrow counts from the selection's ends (2026112815520055). */
 	if (details->keyboard_focus == icon ||
 	    (details->keyboard_focus == NULL && (hand_off || !keys_from_ends))) {
 		if (icon_to_focus != NULL && (hand_off || !keys_from_ends || !was_selected)) {

@@ -468,7 +468,7 @@ listing_close (GFileEnumerator  *enumerator,
 {
 	NemoListingEnumerator *self = NEMO_LISTING_ENUMERATOR (enumerator);
 
-	/* GFileEnumerator closes one never closed from its own finalize, after ours dropped inner, which closes itself as it goes. */
+	/* GFileEnumerator's finalize closes an enumerator nobody closed, and by then ours has dropped inner, which closed itself on the way out. */
 	if (self->inner == NULL) {
 		return TRUE;
 	}

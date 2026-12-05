@@ -98,7 +98,7 @@ path_is_external (const char *path)
 		return FALSE;
 	}
 
-	/* An empty card reader must not bring up the insert-disk prompt. */
+	/* An empty card reader mustn't bring up the insert-disk prompt. */
 	SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &old_mode);
 	if (GetVolumePathNameW (wpath, root, G_N_ELEMENTS (root))) {
 		switch (GetDriveTypeW (root)) {
@@ -148,7 +148,7 @@ file_says (const char *dir, const char *name, const char *want)
 	return strcmp (text, want) == 0;
 }
 
-/* A FireWire disk sits under a node named fw and a number, such as fw1/fw1.0. */
+/* A FireWire disk is under a node named fw and a number, such as fw1/fw1.0. */
 static gboolean
 has_firewire_node (const char *path)
 {

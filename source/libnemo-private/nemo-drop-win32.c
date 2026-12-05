@@ -32,7 +32,7 @@
  * a text/uri-list beside it, and what the program allows is kept for the drop
  * code to read. The toolkit never takes its targets back, so neither do we.
  *
- * A move of files is ours to finish, so the program is told it was moved here, not left for it to delete.
+ * A move of files is ours to finish, so the other program is told the files were moved here, rather than left for it to delete.
  */
 
 #include <config.h>

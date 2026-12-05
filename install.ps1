@@ -42,7 +42,8 @@
 	Reinstalling replaces an existing copy in place. Nothing is changed until the
 	plan has been printed and accepted.
 
-	Covers Windows, Linux, BSD, WSL, and macOS. install.bash is the same installer
+	It runs on Windows, Linux, BSD, and WSL, and on macOS once there's a build
+	for it. install.bash is the same installer
 	for anyone who would rather not need PowerShell.
 
 .PARAMETER Release
@@ -217,7 +218,7 @@ function fHelp {
 	fEcho_Clean "  ~/.local/bin. A system install goes to /opt/${ExeName} (/usr/local on BSD)"
 	fEcho_Clean "  and needs sudo. The plan says so before anything happens."
 	fEcho_Clean ""
-	fEcho_Clean "  Covers Windows, Linux, BSD, and WSL, and macOS once there's a build for it."
+	fEcho_Clean "  It runs on Windows, Linux, BSD, and WSL, and on macOS once there's a build for it."
 	fEcho_Clean "  install.bash is the same installer for anyone without PowerShell."
 	fEcho_Clean ""
 }
@@ -609,7 +610,7 @@ function fCheckWritable {
 	}
 }
 
-## What's at the symlink's path, when it isn't ours, or nothing. Ours points into the prefix, as -Uninstall judges it. A folder stops before the plan, since ln -sfn would put the link inside it.
+## Names what's at the symlink's path when it isn't ours, or returns nothing. Ours points into the prefix, the same test -Uninstall uses. A folder there fails before the plan, since ln -sfn would put the link inside it.
 function fSymlinkOther {
 	$item = Get-Item -LiteralPath $symlink -Force -ErrorAction SilentlyContinue
 	if (-not $item) { return "" }
@@ -1192,4 +1193,4 @@ if ($state.failed -and $runningAsScriptFile) { exit 1 }
 ##		- 2026-11-21 JC: A unix user install checks it can write where it's
 ##		  going before asking, as install.bash does. -Help says where each
 ##		  target installs.
-##		- 2026-12-01 JC: A file or link of someone else's where the unix symlink goes is named in the plan, and -Yes stops rather than replace it. A folder there stops before the plan.
+##		- 2026-12-01 JC: A file or link of someone else's where the unix symlink goes is named in the plan, and -Yes fails rather than replacing it. A folder there fails before the plan.

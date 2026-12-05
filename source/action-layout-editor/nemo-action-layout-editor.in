@@ -37,7 +37,7 @@ find_python() {
 }
 
 if ! python="$(find_python)"; then
-	echo "${0##*/}: needs Python 3 with PyGObject (gi), and no python3 found has it" >&2
+	echo "${0##*/}: needs Python 3 with PyGObject (gi), and none of the python3 programs found has it" >&2
 	exit 1
 fi
 exec "${python}" "${editor}" "$@"

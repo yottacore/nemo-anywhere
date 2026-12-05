@@ -282,7 +282,7 @@ gchar       *nemo_file_name_make_valid (const gchar *name);
    Windows refuses becomes "_" and trailing spaces go. TRUE if it changed. */
 gboolean     nemo_file_name_make_valid_for_fs (char *filename, const char *dest_fs_type);
 
-/* A line to put under a name entry, saying why the name won't do, from nemo_file_name_typed_message. Hidden while it will. update returns whether the name is good. */
+/* A line to put under a name entry, saying why the name won't do, from nemo_file_name_typed_message. Hidden while the name is fine. update returns whether the name is good. */
 GtkWidget *nemo_name_hint_new (void);
 gboolean   nemo_name_hint_update (GtkWidget *hint, const gchar *name);
 

@@ -40,14 +40,14 @@
 /* uri -> (key -> MetaValue). Mutations can come from file-operation
  * worker threads (via the move hook), so everything under the mutex. */
 static GHashTable *store = NULL;
-/* The file as this process last read or wrote it, the same shape. Every window saves its whole store, so only what the file changed since then is taken from it, or one window's save would undo another's (2026112815520008). */
+/* The file as this process last read or wrote it, in the same form as the store. Every window saves its whole store, so only what changed in the file since then is taken from it, or one window's save would undo another's (2026112815520008). */
 static GHashTable *known = NULL;
 static GMutex store_mutex;
 static guint save_timeout_id = 0;
 static gboolean dirty = FALSE;
 /* A damaged store file that couldn't be moved aside. */
 static gboolean save_blocked = FALSE;
-/* The file is there but won't read, so a save would write over what it holds. Lifts on the next read that works. */
+/* The file is there but can't be read, so a save would write over what's in it. Cleared on the next read that works. */
 static gboolean unreadable = FALSE;
 static GFileMonitor *store_monitor = NULL;
 static guint reread_id = 0;
@@ -387,7 +387,7 @@ take_file_locked (GHashTable *now, GPtrArray *changes)
 	known = now;
 }
 
-/* caller holds the mutex, and the file lock where it has one. FALSE when the file couldn't be taken in, so saving now would write over what it holds. */
+/* caller holds the mutex, and the file lock where it has one. FALSE when the file couldn't be taken in, so saving now would write over what's in it. */
 static gboolean
 read_file_locked (GPtrArray *changes)
 {
@@ -400,7 +400,7 @@ read_file_locked (GPtrArray *changes)
 	switch (read_store_file (path, &now, &error)) {
 	case READ_OK:
 		if (unreadable) {
-			g_message ("nemo-metadata: %s reads again, so metadata saves again", path);
+			g_message ("nemo-metadata: %s can be read again, so metadata is saved again", path);
 		}
 		unreadable = FALSE;
 		take_file_locked (now, changes);
@@ -1046,7 +1046,7 @@ reread_later (G_GNUC_UNUSED gpointer data)
 
 	g_mutex_lock (&store_mutex);
 	reread_id = 0;
-	/* Not loaded yet reads the file fresh when it is, and a blocked store leaves the damaged file alone. */
+	/* A store that isn't loaded yet reads the file fresh when it loads, and a blocked store leaves the damaged file alone. */
 	if (store != NULL && !save_blocked) {
 		NemoFileLock *lock;
 		char *lpath = lock_path ();
@@ -1055,7 +1055,7 @@ reread_later (G_GNUC_UNUSED gpointer data)
 		g_free (lpath);
 		read_file_locked (changes);
 		nemo_file_lock_drop (lock);
-		/* A save that couldn't read the file goes now that it can. */
+		/* A save held back while the file couldn't be read goes ahead now. */
 		if (dirty && !unreadable) {
 			schedule_save ();
 		}
