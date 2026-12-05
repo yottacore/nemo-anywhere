@@ -544,7 +544,7 @@ nemo_launch_desktop_file (GdkScreen   *screen,
 	}
 
 	error = NULL;
-	/* parent_window is NULL when the window went while activation ran. */
+	/* parent_window is NULL when the window closed while activation ran. */
 	if (parent_window != NULL) {
 		screen = gtk_window_get_screen (parent_window);
 	} else if (screen == NULL) {

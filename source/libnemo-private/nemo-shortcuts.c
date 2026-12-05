@@ -283,7 +283,7 @@ take_key (const NemoShortcut  *shortcut,
 			Holder had = { holder, 0, 0 };
 
 			nemo_shortcuts_get_current (holder, &had.key, &had.mods);
-			/* The count stops a row the map won't let go of. */
+			/* The count stops the loop on a row the map won't let go of. */
 			if (holders->len >= g_hash_table_size (shortcuts) ||
 			    !gtk_accel_map_change_entry (holder->path, 0, 0, TRUE)) {
 				break;

@@ -59,8 +59,8 @@ nemo_desktop_thumbnail_scale_down_pixbuf (GdkPixbuf *pixbuf,
 	int dx, dx_frac, dy, dy_frac;
 	div_t ddx, ddy;
 	int x, y;
-	/* A source many times the size, as a loader that ignores the asked size
-	   hands back, puts more than an int's worth in one block. */
+	/* A loader that ignores the asked size can hand back a source many times
+	   bigger, with more than an int's worth in one block. */
 	gint64 r, g, b, a;
 	int n_pixels;
 	gboolean has_alpha;

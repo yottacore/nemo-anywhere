@@ -62,10 +62,11 @@ void                nemo_shortcuts_get_current         (const NemoShortcut      
 							GdkModifierType            *mods);
 gboolean            nemo_shortcuts_is_default          (const NemoShortcut         *shortcut);
 
-/* A row of the keyboard shortcuts window. Each key in shown, a list in
-   gtk_accelerator_parse form split by spaces, that one of paths starts with
-   gives way to the key that one has now, and goes when it's off. Any other
-   key stays. A path with no key to start with adds the one it has now. */
+/* A row of the keyboard shortcuts window. shown is a list of keys in
+   gtk_accelerator_parse form, split by spaces. A key that one of paths starts
+   with is swapped for the key that path has now, and dropped when it has
+   none. Any other key stays. A path with no key to start with adds the one it
+   has now. */
 char               *nemo_shortcuts_keys_text           (const char                 *shown,
 							const char *const          *paths);
 
