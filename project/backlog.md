@@ -922,7 +922,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: the question closes with its window, or its answer is dropped.
 	- Reproduced: no. Read only.
 	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
-	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same shape in Properties' icon chooser. Plausible.
+	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same fault in Properties' icon chooser. Plausible.
 	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
 	- Test case: none yet.
 
@@ -3009,18 +3009,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261028-230731
-	- Opened: 20261028-230731
 	- Opened by: 2026102416300007
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: the lint step of `pwsh cicd/cicd-win.ps1` on b29w, past defmw (2026102822580271).
+	- Steps to reproduce: run the lint step of `pwsh cicd/cicd-win.ps1` on b29w, past defmw (2026102822580271).
 	- Incorrect behavior: `lint-report.py --self-test` stops with "UnicodeDecodeError: 'charmap' codec can't decode byte 0x9d" at `open(__file__).read()`, and the lint step fails.
-	- Expected behavior: passes.
+	- Expected behavior: the self-test passes.
 	- Reproduced: 20261028 on b29w, round1028b at 2964120b, which didn't change the file.
 	- Possible cause: `open()` without an encoding takes the locale's, cp1252 under MSYS2's Python, and the header's copyright line is UTF-8. Its other reads of text files have the same problem.
 	- Actual cause: as above. Another 6 scripts had opens or pathlib reads and writes without an encoding too.
 	- Actual fix: every text open, read and write in the project's own Python names UTF-8, and ruff's PLW1514 in the Python lint fails a new `open()` without one.
-	- 20261031: It's High now. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this fails every full run and every push to main.
+	- Progress log:
+		- 20261031: raised to High. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this failed every full run and every push to main.
 	- Decisions:
 		- Each call names UTF-8, rather than the pipeline setting `PYTHONUTF8`, so a script run by hand on Windows reads the same.
 		- PLW1514 is a preview rule, so preview is on only for rules `select` names. It doesn't catch a pathlib call on a plain variable, so those were done by hand.
@@ -3039,11 +3039,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261028-225803
-	- Opened: 20261028-225802
 	- Opened by: 2026102517333373
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: `pwsh cicd/cicd-win.ps1 -Gate -Yes -NoFmt` on b29w, started as an admin outside any desktop session, the way a detached run over ssh starts.
+	- Steps to reproduce: run `pwsh cicd/cicd-win.ps1 -Gate -Yes -NoFmt` on b29w, started as an admin outside any desktop session, the way a detached run over ssh starts.
 	- Incorrect behavior: de5kb, Delete fence test, times out at 60 s. debgn says "the focus never came back". dbxkh exits 3 after the fence refuses a move of Explorer's `iconcache_idx.db` in the user's profile. ddqdq times out waiting for the alpha and beta window titles. The window tests that fail print "gdk_monitor_get_geometry: assertion 'GDK_IS_MONITOR (monitor)' failed".
 	- Expected behavior: each passes, or skips with 77 when there's no desktop to draw on, as 19 other window tests in the same run did.
 	- Reproduced: 20261028 on b29w, at round1028b 2964120b and at dev 051f2d14, the same 4 failing and 190 OK, 19 skipped, both times. A gate there at 1694aeb, also without a desktop, didn't fail any.
@@ -3053,7 +3052,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- dbxkh: without Explorer in the session, the shell keeps its icon cache from inside the test, in the real profile.
 		- debgn and ddqdq need a monitor, and checked only for a display.
 	- Actual fix: de5kb and da8rb read only a bin item of the marker's size. debgn and ddqdq skip without a monitor, as the other window tests do, and dbxkh skips when the session doesn't have a shell running.
-	- 20261031: It's High now. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this fails every full run and every push to main.
+	- Progress log:
+		- 20261031: raised to High. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this failed every full run and every push to main.
 	- Decisions:
 		- The 3 that need a desktop get skips rather than fixes. They run in a desktop session in 2026103114202730.
 		- dbxkh's skip asks for the shell's window, since that's what decides who writes the icon cache.
@@ -3072,18 +3072,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261028-225802
-	- Opened: 20261028-225802
 	- Opened by: 2026102517333373
 	- Target OS: Windows
 	- Target version: rc.1
-	- Steps to reproduce: `pwsh cicd/cicd-win.ps1 -Gate -Yes` on b29w.
+	- Steps to reproduce: run `pwsh cicd/cicd-win.ps1 -Gate -Yes` on b29w.
 	- Incorrect behavior: the lint step stops at defmw, `test-docker-run-step.bash`: "[cap]: not one line for the one dir", with a line for both `cache/big` and `cache/link`, each "2 MB, past its 1 MB cap".
-	- Expected behavior: passes, or skips the link case where MSYS2 can't make a link.
+	- Expected behavior: defmw passes, or skips the link case where MSYS2 can't make a link.
 	- Reproduced: 20261028 on b29w, round1028b at 2964120b. The case is the same on dev, and no native gate had run since defmw came in on 20261026.
 	- Possible cause: `ln -s` under MSYS2 without the symlink privilege makes a copy, so the link dir has 2 MB of its own. lint.bash already skips the vendor-themes self-test under MSYS2 for the same reason.
 	- Actual cause: as above.
 	- Actual fix: the [cap] case leaves the link dir out, and says so, when `ln -s` didn't make a link.
-	- 20261031: It's High now. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this fails every full run and every push to main.
+	- Progress log:
+		- 20261031: raised to High. The native Windows gate joined the default run and the merge gate in 2026103114202710, so this failed every full run and every push to main.
 	- Decisions:
 		- It checks for a link rather than for MSYS2, so a box where `ln -s` copies or fails goes the same way. test-cicd-temp.bash does the same.
 	- Swept: `ln -s` in the other test scripts the lint stage runs. test-cicd-temp.bash already checks, and vendor-themes.bash is skipped under MSYS2.
@@ -3108,7 +3108,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: meson says 'Clock skew detected', a source file 60941 s in the future, and the FreeBSD suite fails.
 	- Expected behavior: the lane sets the guest clock after it wakes the box, or waits for it to be right, before building.
 	- Reproduced: 20261028 on round1028a, full run at 10:43 local.
-	- Possible cause: claude_vm-state.bash resumes a paused guest, and the guest clock doesn't jump forward. From off it boots with the right time. vmDebARM64 likely has the same problem for the arm64 lane.
+	- Possible cause: the VM state helper resumes a paused guest, and the guest clock doesn't jump forward. From off it boots with the right time. vmDebARM64 likely has the same problem for the arm64 lane.
 	- Actual cause: a guest resumed from paused keeps the clock it stopped with, until its own time sync catches up, if it does. Every file sent from here is then in its future. The lanes never checked the clock.
 	- Actual fix: the VM state helper sets the clock of a guest it wakes from paused, since 20261028. Both lanes now also check the box's clock once the login works, and before anything is sent. They wait up to 60 s for it to come within 5 s of this one's, then fail naming how far off it is.
 	- Decisions:
@@ -3168,10 +3168,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Expected behavior: `PASS ddepg Stopped zip leak test  0.08s` on every platform, as in the testing rules.
 	- Reproduced: 20261028, the FreeBSD suite in a full run at 4be04125 and the lane run alone after it.
 	- Possible cause: meson 1.10.2 on FreeBSD names each test `<project>:<test>` on its result line, where 1.7.0 in the build container doesn't. `result-lines.awk` passes the name through as it is. MSYS2's meson on native Windows is new too, so it likely does the same.
-	- Test case: dehyx, with a nemo-anywhere:<id> result line.
-	- Closed: 20261028
-	- Fixed in 9f7df4c7. result-lines.awk drops a leading project name from the ID. dehyx failed on the new case first.
+	- Actual fix: result-lines.awk drops a leading project name from the ID.
+	- Commit: 9f7df4c7
+	- Test case: dehyx, with a nemo-anywhere:<id> result line. It failed on the new case before the fix.
 	- Verified: 20261028, FreeBSD lane at 9f7df4c7, with 217 PASS lines, all with bare IDs, and no FAIL lines.
+	- Closed: 20261028-121551
 
 - The Linux release build fails on `EEL_ANALYZER_SKIP ("infinite-loop")` in jammy's gcc 11.
 	- ID: 2026102510323600
@@ -3184,7 +3185,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026102412254358
 	- Target OS: Linux
 	- Target version: rc.1
-	- Steps to reproduce: a full run's native release build stage, `cicd/linux/release.bash`, at dev 88eb2f9d or later.
+	- Steps to reproduce: run the native release build stage of a full run, `cicd/linux/release.bash`, at dev 88eb2f9d or later.
 	- Incorrect behavior: `eel-canvas.c` fails to compile in `nemo-build-jammy`, "eel-analyzer.h:41:35: error: unknown option after '#pragma GCC diagnostic' kind [-Werror=pragmas]", at line 2250, `EEL_ANALYZER_SKIP ("infinite-loop")`. The stage stops the full run, and nothing after it runs.
 	- Expected behavior: the release build compiles on every gcc the lanes use. A suppression for a warning an older gcc lacks does nothing there.
 	- Reproduced: 20261025 on Linux, in round1025's third full run. The round didn't touch `source/eel/`.
@@ -3193,12 +3194,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: as above. `-Wanalyzer-infinite-loop` is new in gcc 14. Before that, gcc warns about a `GCC diagnostic` pragma with a name it doesn't know, and `-Werror` makes that fatal.
 	- Decisions:
 		- Under gcc before 14, `EEL_ANALYZER_SKIP` also ignores `-Wpragmas` inside its push, so a name that gcc lacks does nothing there. gcc 14 and later still warn on a bad name, and the analyzer stage runs gcc 14, so a typo is still caught there.
-	- Actual fix: `source/eel/eel-analyzer.h`.
+	- Actual fix: in `source/eel/eel-analyzer.h`, per the decision above.
 	- Swept: all 10 `EEL_ANALYZER_SKIP` sites in 8 files. Only infinite-loop is newer than gcc 10. The arm64 lane is jammy's gcc 11 on aarch64, so the same fix covers it. FreeBSD builds with base clang, where the macro is empty.
 	- Test case: a release build in `nemo-build-jammy` with `-Werror`, which the full run already does.
 	- Verified: 20261025. In `nemo-build-jammy`'s release build (gcc 11.4, `-Werror`), `eel-canvas.c` fails at line 2250 as reported with the old header, and builds with the new one. All 8 files that use the macro build there. Under gcc 14 in `nemo-build` and MinGW gcc 14 in `nemo-winbuild`, the same files build with `-Werror`, and a bad name still fails. gcc 14's `-fanalyzer` on `eel-canvas.c` reports the infinite loop with the suppression taken out, and doesn't report anything with the new header. `cicd/cicd.bash --gate` passed with it, C lint included.
-	- Closed: 20261025
 	- Verified: 20261025, full run `cicd/cicd.bash --backlog-run-full --no-sanitize --no-bsd` at a61c4f91 passed all 10 steps. The sanitizer suite passed in the run before it at the same code. The native release build in nemo-build-jammy (gcc 11, -Werror) passed.
+	- Closed: 20261025-200506
 
 - On Windows, dd5ft fails its first push case, so the native gate stops in lint.
 	- ID: 2026102519212960
@@ -3211,7 +3212,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Test environment: vm925w, as wintest in the desktop session.
 	- Target version: rc.1
-	- Steps to reproduce: `pwsh cicd/cicd-win.ps1 -Gate -Yes` from a bundle of round1025b at a61c4f91.
+	- Steps to reproduce: run `pwsh cicd/cicd-win.ps1 -Gate -Yes` from a bundle of round1025b at a61c4f91.
 	- Incorrect behavior: lint stops after 4 minutes at dd5ft with "hook, first push: the gate did not run" and "pre-push version guard, 1 problem(s)". No test runs.
 	- Expected behavior: dd5ft passes under MSYS2, as on Linux.
 	- Reproduced: 20261025 at a61c4f91, 1 of 1.
@@ -3237,7 +3238,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Windows
 	- Test environment: vm925w, as wintest in the desktop session, MSYS2 MINGW64.
 	- Target version: rc.1
-	- Steps to reproduce: `bash cicd/utility/test-cicd-quick.bash` from a bundle of round1025b at a61c4f91.
+	- Steps to reproduce: run `bash cicd/utility/test-cicd-quick.bash` from a bundle of round1025b at a61c4f91.
 	- Incorrect behavior: "[--shots --demo]: demo did not run", then "step selection, 1 problem(s)". The native lint runs it right after dd5ft, so it stops the gate there once that's fixed.
 	- Expected behavior: de54r passes under MSYS2, as on Linux.
 	- Reproduced: 20261025 at a61c4f91, 1 of 1.
@@ -3261,7 +3262,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026102416300004
 	- Target OS: Linux
 	- Target version: rc.1
-	- Steps to reproduce: `cicd/cicd.bash --gate` on dev at 88eb2f9d.
+	- Steps to reproduce: run `cicd/cicd.bash --gate` on dev at 88eb2f9d.
 	- Incorrect behavior: the lint stage stops at ddmmw, `test-cicd-arm.bash`, with "the arm64 build did not run" and 3 more problems. With that one left out, de54r, `test-cicd-quick.bash`, fails on "[no options]: arm64 did not run". So every gate and every full run stops in lint, and the stages after it never run.
 	- Expected behavior: both tests match the new default, where a plain run leaves arm64 out and `--long` or `--slow` brings it back.
 	- Reproduced: 20261025 on Linux, in round1025's gate step. It fails the same way on dev, since the round didn't touch `cicd/`.
@@ -4354,7 +4355,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261025: split into children 2026102516165473 to 2026102516165482, one per part. `--long` and `--slow` were already in. Later, 2026102516295605 was split from 2026102516165477.
 		- 20261107: every child is closed. cicd.bash and cicd-win.ps1 both take the standard flags, --list included.
 	- Test case: de54r, dez4x, dejjt and dd5ft, from the children.
-	- Closed: 20261107
+	- Closed: 20261107-084252
 	- Acceptance signoff: Self-closed: every child is Done, and the native gate on b29w passed with -BacklogRunQuick.
 
 - CICD flags: `--no-container`, `--no-remote`, `--keep-temp` and `--list`.
@@ -4485,7 +4486,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261103: `--quick` was still about 5 min over 10, which is in child 2026110314093130. It now takes 10.1 min, with the Windows cross build alongside.
 		- 20261103: Static analyzers took 9.5 min in the plain full run at d9733893 and 9.3 in the one at 92fc2c77, from 36 to 39 before. Put together from the 2 runs, a plain run comes to about 61 min. That's steps 1 to 11 in 38.5 at d9733893, then at 92fc2c77 the Native Windows gate at 15.2 (its vm925w part, since b29w runs alongside the local steps), Packages at 3.1, and the private runner at 4.6. The run at 92fc2c77, with sanitizers, the profiler and FreeBSD off, took 50.8 min whole.
 		- 20261104: a plain run at 29dc6c7b, timed whole, took 85.4 min, or 75.4 without the 2 dogfood steps and publish. Static analyzers took 10.8 at the 2 min cap, fuzzing 12.3, and the Native Windows gate 27.4. b29w's gate finished alongside the local steps, then vm925w started from off, ran its whole gate again (17 min) and then its 18 desktop tests (3 min). No other step was over 5.
-	- Closed: 20261104
+	- Closed: 20261104-130359
 
 - CICD reset: other hosts and VMs.
 	- ID: 2026102416300001
@@ -4511,7 +4512,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- 20261028: split into children. The `SKIP` is 2026102808250949, the Windows dogfood's box and name 2026102808250954, the native Windows gate 2026102808250959. The FreeBSD and arm64 work folders are 2026102516403481. A lane that starts its VM now also waits for its own login (2026102808084300).
 	- 20261104: the per-box work folders are the last requirement left, in 2026102516403481, so this closes with it.
 	- 20261104: closed with 2026102516403481.
-	- Closed: 20261104
+	- Closed: 20261104-110502
 
 - Other hosts: the Windows dogfood takes b29w by that name, and its box through the VM state helper.
 	- ID: 2026102808250954
@@ -4834,7 +4835,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261025: split into children 2026102516403487 (labels and the sweep at the end of a run), 2026102516403492 (a container per step) and 2026102516403497 (one pass over what came before labels).
 		- 20261031: it closed with its 3 children. Temp folders stay with 2026102416300002.
 	- Test case: dee6z and ddrpf (labels and the sweep), defmw, defps, ddmmv and ddmvx (a container per step), from the children.
-	- Closed: 20261031
+	- Closed: 20261031-134635
 
 - Container cleanup: a container per step.
 	- ID: 2026102516403492
@@ -4854,7 +4855,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261026: split into children 2026102617253209 (the day-to-day build and tests), 2026102617253214 (the Windows cross build) and 2026102617253220 (the release build).
 		- 20261031: it closed with its 3 children.
 	- Test case: defmw, ddagc (day-to-day build and tests), defps (cross build, and no script names a long-lived box), ddmmv and ddmvx (release build), from the children.
-	- Closed: 20261031
+	- Closed: 20261031-134635
 
 - CICD reset: containers.
 	- ID: 2026102416300000
@@ -4878,7 +4879,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- 20261026: nothing in a container has the real desktop, a GPU or another platform as its point. Windows is checked natively on vm925w, and FreeBSD and arm64 on their own boxes.
 	- Test case: defky and de54r (the host fallback), dejma, depf5 and defps (pinned image recipes), from the children.
-	- Closed: 20261031
+	- Closed: 20261031-141725
 
 - Container images from pinned recipes.
 	- ID: 2026102617145788
@@ -4897,7 +4898,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261028: split into children 2026102820195801 (the day-to-day image) and 2026102820195917 (the Windows cross build image). The release image was pinned in 2026092813381427, and the lint image in 2026101009515961.
 		- 20261031: it closed with its 2 children.
 	- Test case: dejma (day-to-day image), depf5 and defps (Windows cross build image), from the children.
-	- Closed: 20261031
+	- Closed: 20261031-141707
 
 - Other hosts: a box that isn't there is a SKIP.
 	- ID: 2026102808250949
@@ -5084,7 +5085,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261024, dec8w fails 10 checks with the new handlers bypassed and passes with them. de8bd, de8dm, ddy5f and dec8v pass. The full Linux suite had 234 OK and 1 skipped. The build and the Windows cross build with warnings as errors, the C lint and the test ID check pass.
 	- Verified: 20261024, dec8w passes in the FreeBSD lane at c7194950.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9.
-	- Closed: 20261026
+	- Closed: 20261026-201914
 
 - CICD CPU: `cicd.bash` and the scripts it runs.
 	- ID: 2026102517333352
@@ -5111,7 +5112,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: f8524717
 	- Test case: dee7t (job counts, one place works them out, the containers read them per step under nice). de54r checks a hard step gets a quarter.
 	- Verified: 20261025, dee7t and de54r pass, and each fails on a planted fault: a count of 0, a script working out its own half, a count expanded when `config.bash` is read, and the sanitizer suite not marked hard. In the build container, a command run the new way runs at nice 19 and idle I/O and reads the step's count. ddagc, ddmmw, dee6e and dee6z pass.
-	- Closed: 20261025
+	- Closed: 20261025-200506
 	- Verified: 20261025, full run `cicd/cicd.bash --backlog-run-full --no-sanitize --no-bsd` at a61c4f91 passed all 10 steps. The sanitizer suite passed in the run before it at the same code. Every step printed its jobs line, with 16 at load 16, 8 on a busy box, and 8 for the hard steps (fuzzing, analyzers). The analyzers took 39 min at 8 jobs.
 
 - CICD step output: `cicd.bash`.
@@ -5138,7 +5139,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: de54r checks the step lines of every run it makes, a failing step, and the turned-off list. dddq3 now reads the steps `--quick` turns off from the plan.
 	- Verified: 20261025, de54r and dddq3 pass. de54r fails with a 76-dot rule, with the last step left open, with a step left out of the plan, and without a `FAIL` on a failed step. dddq3 fails with fuzzing left out of the `--quick` help.
 	- Progress log:
-	- Closed: 20261025
+	- Closed: 20261025-200506
 		- 20261025: dddq3 used to grep `cicd.bash` for "skipped (--quick)" lines, which are gone. It now runs a copy with every step set up and reads the plan's turned-off list. What it checks is the same.
 	- Verified: 20261025, full run `cicd/cicd.bash --backlog-run-full --no-sanitize --no-bsd` at a61c4f91 passed all 10 steps. The sanitizer suite passed in the run before it at the same code. Every step opened and closed, numbered out of 10, and the plan listed the turned-off steps with their flags. The last step's PASS line printed twice, filed as 2026102520100000.
 
@@ -5166,7 +5167,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1025b
 	- Test case: de54r, `test-cicd-quick.bash`. It gained a formatter, format check, README image and demo stand-in, and checks the steps each mode runs, the areas, the one-line note for `--gate` and `--ci`, a bad area, that nothing changes the tree, and that `--help` names them.
 	- Verified: 20261025. de54r passes, and fails 20 checks on the old `cicd.bash`. It also fails with publish, dogfood, sync, or the README images and the demo left on under `--merge-gate`. `cicd/cicd.bash --gate` passed for real on round1025b, with lint and then the suite at 235 OK and 1 skipped. dddq3 and ddmmw pass.
-	- Closed: 20261025
+	- Closed: 20261025-200506
 	- Verified: 20261025, full run `cicd/cicd.bash --backlog-run-full --no-sanitize --no-bsd` at a61c4f91 passed all 10 steps. The sanitizer suite passed in the run before it at the same code. The plan said checks only, and git status was the same after it.
 
 - Container cleanup: labels, and the sweep at the end of a run.
@@ -5197,7 +5198,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261025, dee6z, dee6e, ddrpf, de54r, ddmmw and ddagc pass. Of 2 `--backlog-run-quick format lint` runs, one passed and printed the docker line. The other got Ctrl+C while its labeled lint container ran, and exited 130 without any labeled container or run folder left. A stand-in run that started a labeled container that outlives its step had it removed.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9. It ended with the docker line, and `docker ps -a --filter label=dev.project=nemo-anywhere` didn't list anything after it.
 	- Swept: every `docker build`, `docker run` and `docker create` under `cicd/`, `utility/` and `install.bash`. The arm64 lane builds on its own box, where `release.bash` labels with `dev.run=none`. That box's cleanup is 2026102516403481.
-	- Closed: 20261026
+	- Closed: 20261026-201914
 
 - Container cleanup: a container per step, for the day-to-day build and tests.
 	- ID: 2026102617253209
@@ -5229,7 +5230,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261026, defmw failed on `docker-run.bash` as it was (17 problems) and on a cap 4 times too high, and passes now. `--backlog-run-quick format lint` passed, ddagc, defky, defmw and ddf32 among it. `--backlog-run-quick tests` passed with 234 OK and 2 skipped, building 701 targets in the volume. The sanitizer suite passed with 221 OK and 15 skipped. The analyzer self-test passed with the Linux lane in step containers. The profiler's staging gave a prefix that runs. A 3 s fuzz pass over the 12 targets was clean. Each step's container was gone after it.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9. The profiler and the analyzer stages passed on the new build, and no step container was left.
 	- Swept: every `docker exec` into `nemo-build` and every `NEMO_CONTAINER` reader under `cicd/` and `utility/`: `docker-run.bash`, `profile-run.bash`, `analyze.bash`, `test-fuzz-exit.bash` and `test-docker-run.bash`. The other `docker exec` calls go to `nemo-winbuild` and `nemo-build-jammy`, which are 2026102617253214 and 2026102617253220.
-	- Closed: 20261026
+	- Closed: 20261026-201914
 
 - Container cleanup: a container per step, for the Windows cross build.
 	- ID: 2026102617253214
@@ -5260,7 +5261,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261026, defps passes, and fails on each of these: `--rm` always, exit 0 for any step, no stop, no volume, another clone's volume taken, `docker exec nemo-winbuild` back in `config.bash`, and the old stop on the arm64 box. `--backlog-run-quick format lint` passed. In step containers, the cross build, `pack-zip.bash`, `pack-setup.bash`, the setup exe check (ddmn8), the GUI smoke check (da73c), ddf31 and the analyzer self-test with the Windows lane passed. `run-windows-build-via-wine.bash --restage` staged a runtime owned by the user. An exit 77 came back as 77, `--keep-temp` kept a stopped container, and no container was left after any step.
 	- Verified: 20261026, `cicd/cicd.bash --backlog-run-full --no-remote --no-sanitize` at d159e1b3 passed all 9 steps (cicd/artifacts/lint/run_20261026-191128.log). The gate and the sanitizer suite passed in the run before it at 3c855be9. The cross build, da73c, the Windows packages, ddmn8 and the gcc-win analyzer lane passed, and no step container was left. clang-win is still not run, as before, since no image has clang.
 	- Swept: every `docker exec`, `docker cp`, `docker start` and `docker run` that named `nemo-winbuild`, and every `NEMO_WIN_CONTAINER` reader, under `cicd/` and `utility/`: the 7 scripts above, `test-gui-smoke.bash`, `analyze.bash` and `config.bash`. The design.md build sections and the Dockerfile and `cicd-win.ps1` headers say the same now.
-	- Closed: 20261026
+	- Closed: 20261026-201914
 
 - Container cleanup: one pass over what came before labels.
 	- ID: 2026102516403497
