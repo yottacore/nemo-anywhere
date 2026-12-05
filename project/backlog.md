@@ -4511,11 +4511,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: the children's: ddmmw, ddmn7 and ddmmv (2026102808250949, 2026102808084300, 2026102516403481), dehyb (2026102808250954), depg0 and ddmmw (2026102808250959).
 	- Prereq IDs: 2026102516403481
 	- Target version: rc.1
-	- 2026-10-26, round1026a full run: vmFreeBSD was off. The lane started it, then failed at once with 'bsdtest@vmFreeBSD is not a FreeBSD box reachable as that user', before ssh was up, and stopped the run. The lane should wait for ssh after a start.
-	- 2026-10-27: the same at step 7 of a full run, with ssh timing out on the VM that was off. The FreeBSD lane and the arm64 release now take their box through the VM state helper when it's here, so a VM that's off or paused is started, waited for and put back. The bare host lock is still the fallback. What's left is the `SKIP` for a box that isn't there, and the Windows dogfood, which still only tries boxes that already respond.
-	- 20261028: split into children. The `SKIP` is 2026102808250949, the Windows dogfood's box and name 2026102808250954, the native Windows gate 2026102808250959. The FreeBSD and arm64 work folders are 2026102516403481. A lane that starts its VM now also waits for its own login (2026102808084300).
-	- 20261104: the per-box work folders are the last requirement left, in 2026102516403481, so this closes with it.
-	- 20261104: closed with 2026102516403481.
+	- Progress log:
+		- 20261026: round1026a full run: vmFreeBSD was off. The lane started it, then failed at once with 'bsdtest@vmFreeBSD is not a FreeBSD box reachable as that user', before ssh was up, and stopped the run. The lane should wait for ssh after a start.
+		- 20261027: the same at step 7 of a full run, with ssh timing out on the VM that was off. The FreeBSD lane and the arm64 release now take their box through the VM state helper when it's here, so a VM that's off or paused is started, waited for and put back. The bare host lock is still the fallback. What's left is the `SKIP` for a box that isn't there, and the Windows dogfood, which still only tries boxes that already respond.
+		- 20261028: split into children. The `SKIP` is 2026102808250949, the Windows dogfood's box and name 2026102808250954, the native Windows gate 2026102808250959. The FreeBSD and arm64 work folders are 2026102516403481. A lane that starts its VM now also waits for its own login (2026102808084300).
+		- 20261104: the per-box work folders are the last requirement left, in 2026102516403481, so this closes with it.
+		- 20261104: closed with 2026102516403481.
 	- Closed: 20261104-110502
 
 - Other hosts: the Windows dogfood takes b29w by that name, and its box through the VM state helper.
@@ -4538,11 +4539,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: the other places that name a Windows box in `cicd/`. Only the dogfood names one. The native Windows gate is 2026102808250959.
 	- Test case: dehyb. b29w goes first by that name, vm925w is taken through the VM state helper while off and its login waited for, and a run without any box there is a skip. It fails before the change and passes after.
 	- Verified: 20261028, dehyb, and the quick gate.
-	- 20261031: not run. A round never runs the dogfood.
-	- 20261102: not run, as above. dehyb passed in the full run at fdce4acd.
-	- 20261028: not run. Left for a plain run, since no narrower check covers the refresh.
-	- 20261028: still not run. A round never runs the dogfood, and the step it needs, vm925w started from off, can't happen while the paused vmKt6m holds SPICE port 5900. dehyb covers the rest.
-	- 20261103: not run, as above. The full run at 92fc2c77 started vm925w from off for the native gate and shut it down again, the same box handling the dogfood needs. dehyb passed in the full run at d9733893.
+	- Progress log:
+		- 20261031: not run. A round never runs the dogfood.
+		- 20261102: not run, as above. dehyb passed in the full run at fdce4acd.
+		- 20261028: not run. Left for a plain run, since no narrower check covers the refresh.
+		- 20261028: still not run. A round never runs the dogfood, and the step it needs, vm925w started from off, can't happen while the paused vmKt6m holds SPICE port 5900. dehyb covers the rest.
+		- 20261103: not run, as above. The full run at 92fc2c77 started vm925w from off for the native gate and shut it down again, the same box handling the dogfood needs. dehyb passed in the full run at d9733893.
 	- Verified: 20261104, plain run at 29dc6c7b with the dogfood on. The Windows dogfood took b29w by that name, built, tested and packed there, and refreshed the exe. b29w was there, so vm925w wasn't needed. The same run's Native Windows gate step started vm925w from off through the same `box-wrap.bash` calls and put it back off, and dehyb passed in its lint stage.
 	- Acceptance signoff: Self-closed: the dogfood passed on b29w in a plain run, and the vm925w start it shares with the native gate passed in the same run.
 	- Closed: 20261104-095024
@@ -4563,9 +4565,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The VM is put back the way it was found, through the VM state helper.
 		- Overrides: running the native Windows step by hand. The rule sending windowed checks to vm925w stays.
 	- Test case: depg0 and ddmmw, from children 2026103114202710 and 2026103114202730.
+	- Progress log:
+		- 20261031: split into children. The gate on b29w in the default run is 2026103114202710, the windowed checks on vm925w 2026103114202730.
 	- Acceptance signoff: Self-closed: both children closed with their tests passing.
 	- Closed: 20261103-131217
-	- 20261031: split into children. The gate on b29w in the default run is 2026103114202710, the windowed checks on vm925w 2026103114202730.
 
 - CICD flags: `--quick` down to about 10 minutes.
 	- ID: 2026110314093130
@@ -4619,15 +4622,16 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- With the gate on b29w, its windowed tests run there even when vm925w is there. Sending them to vm925w needs a build on vm925w, and that's 2026103116203063.
 	- Swept: the other lanes that connect to a box don't run any windowed tests. Every caller of `lane-box.ps1` and `fTests` in `cicd/`, and design.md's native gate bullet.
 	- Test case: depg0: after a passing gate, only the meson tests its Tests step skipped go to the box and run as wintest, a failing desktop test fails the lane, a missing wintest session is a warning, a failing gate doesn't run any, and `NEMO_WIN_DESKTOP=0`.
-	- 20261031: split. Windowed tests on vm925w while the gate runs on b29w, and wintest's logon on vm925w after a boot, are 2026103116203063.
-	- 20261031: the work is on `wip/round1031a-2026103114202730` rather than on the round branch, since the desktop step fails on b29w. Its task starts as wintest in session 2 with 1 monitor, then `cicd-win.ps1` stops at `Set-Location $Root`, "Access to the path 'C:\Users\collierjr\AppData' is denied". PowerShell reads each folder above the run folder, and wintest can't list the ssh user's profile. What's left is a run folder both users can reach, or a way past the profile, then the run on b29w again.
+	- Progress log:
+		- 20261031: split. Windowed tests on vm925w while the gate runs on b29w, and wintest's logon on vm925w after a boot, are 2026103116203063.
+		- 20261031: the work is on `wip/round1031a-2026103114202730` rather than on the round branch, since the desktop step fails on b29w. Its task starts as wintest in session 2 with 1 monitor, then `cicd-win.ps1` stops at `Set-Location $Root`, "Access to the path 'C:\Users\collierjr\AppData' is denied". PowerShell reads each folder above the run folder, and wintest can't list the ssh user's profile. What's left is a run folder both users can reach, or a way past the profile, then the run on b29w again.
+		- 20261031: on b29w, 3 lane runs of the wip changes, `-Gate -Yes -NoSync -NoFmt`. The third gate passed, 191 OK and 22 skipped, the 22 went to the box, and the task ran as wintest in its desktop session. It failed as above. The first 2 gates failed on 2026103116203164 and 2026103116284963, so no desktop step ran.
+		- 20261031: it failed its try this round, and it waits behind 2026103116395639. Its code is on `wip/round1031a-2026103114202730`.
+		- 20261102: the wip work is on round1102a with the run folder moved to ProgramData (2026103116395639). The desktop step now runs as wintest on b29w, and debgn, dcd70 and ddqdq fail there, so it waits on 2026110216323705.
+		- 20261102: the desktop step passes the gate on b29w, and warns when wintest's session is locked (2026110216323705). What's left is a lane run on b29w with the session unlocked, so debgn and dcd70 run there.
+		- 20261103: b29w keeps its lock. The windowed tests run on vm925w-iommu instead, whose wintest session never locks (2026110216492601). A lane run there from off passed the gate and the desktop step, with 16 OK and 0 failed, and put the VM back off.
 	- Branch: round1102a
 	- Verified: 20261031, depg0 and dejjt pass on the wip branch. depg0 fails 9 checks against the round branch's `lane.bash`, and dejjt 6 against its `cicd-win.ps1`. `--backlog-run-quick` passes.
-	- 20261031, on b29w, 3 lane runs of the wip changes, `-Gate -Yes -NoSync -NoFmt`. The third gate passed, 191 OK and 22 skipped, the 22 went to the box, and the task ran as wintest in its desktop session. It failed as above. The first 2 gates failed on 2026103116203164 and 2026103116284963, so no desktop step ran.
-	- 20261031: it failed its try this round, and it waits behind 2026103116395639. Its code is on `wip/round1031a-2026103114202730`.
-	- 20261102: the wip work is on round1102a with the run folder moved to ProgramData (2026103116395639). The desktop step now runs as wintest on b29w, and debgn, dcd70 and ddqdq fail there, so it waits on 2026110216323705.
-	- 20261102: the desktop step passes the gate on b29w, and warns when wintest's session is locked (2026110216323705). What's left is a lane run on b29w with the session unlocked, so debgn and dcd70 run there.
-	- 20261103: b29w keeps its lock. The windowed tests run on vm925w-iommu instead, whose wintest session never locks (2026110216492601). A lane run there from off passed the gate and the desktop step, with 16 OK and 0 failed, and put the VM back off.
 	- Acceptance signoff: Self-closed: the skipped tests run again as wintest in a desktop session, on vm925w-iommu, and the VM is put back as found (depg0, and the 20261103 lane run).
 	- Closed: 20261103-114500
 
@@ -4775,6 +4779,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261028: all 415 IDs were converted, from the time each one already had, along with the backlog, the suppressions, and the lints that name them. Of those, 117 moved to a later free minute, by 16 at most.
 		- 20261028: meson's result lines are rewritten as `PASS`, `FAIL` or `SKIP`, then the ID and name, on Linux, FreeBSD and native Windows. The fuzz targets, the C lint checks, the lint stage's script tests and self-tests, the package checks, the jail check, the sanitizer suite, the GUI smokes, the build flags check and the Windows-only script tests print the same line.
+		- 20261028: the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m held its SPICE port 5900.
 	- Decisions:
 		- IDs are padded to 5 digits. Only the eel test is shorter, `00591` rather than `591`, which would also match other numbers in a search. The ID check wants at least 5 digits and allows up to an hour ahead, for a later free minute.
 		- Without an option, `test-id.py` prints the first free minute from now, so a second test made in the same minute doesn't collide.
@@ -4786,7 +4791,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dehyx, the result line rewrite and the script test helper. ddf32 checks the fuzz lines and ddaga the package check lines. `test-id.py --check`, in the lint stage, fails on the old 8-digit IDs.
 	- Verified: 20261028, `test-id.py --check` fails on the old IDs and passes after, 410 tests. dehyx fails with the skip mapped to a pass, ddaga with the old package checks, ddf32 with the old fuzz lines. All pass after. `cicd/cicd.bash --backlog-run-quick` passes.
 	- Verified: 20261028, full runs at 4be04125. The 12 fuzz targets, 223 sanitizer suite tests, the package checks (ddmn6, ddqjk, ddqv0, ddwhx, ddmn8), dcvpj and da73c each print a PASS line with the ID. The FreeBSD suite's lines come out as PASS, FAIL or SKIP under its awk, but with the project name stuck to the ID, filed as 2026102812032075.
-	- 20261028: the native gate wasn't run. vm925w-iommu wouldn't start on 20261028, since the paused vmKt6m held its SPICE port 5900.
 	- Verified: 20261028, FreeBSD lane at 9f7df4c7. Every result line reads PASS <id> <name>.
 	- Verified: 20261028, native Windows on b29w at 2964120b. All 217 of meson's result lines through awk under MSYS2 read `PASS`, `FAIL` or `SKIP`, then the ID and name. The lint step's 92 script test lines did too, with defmw and dehzr left out of the list (2026102822580271, 2026102823073182). The Tests step stopped on 4 failures already on dev (2026102822580302) before the Windows-only script tests.
 	- Verified: 20261031, native gate on b29w at a406610f. The Tests step passed and printed PASS dd5hz test-install-holders.ps1, PASS ddc6v test-install-acl.ps1 and PASS ddgch test-install-staging.ps1.
@@ -4948,6 +4952,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261026: `release.bash` runs in a container of its own from `nemo-build-jammy:latest`, through `step-box.bash`, and removes it on exit, on this box and on the arm64 one. The package step's dependency read starts one of its own and stops it after. `release-arm64.bash` no longer stops `nemo-build-jammy` on the box, since nothing is left running there.
 		- 20261026: `NEMO_RELEASE_CONTAINER` is gone. `NEMO_RELEASE_IMAGE` names the image for both. `nemo-build-jammy` is left for hand use, and nothing in the pipeline uses it now.
+		- 20261028: not run. Neither full run that day had `--long`, so the arm64 lane was left out.
 	- Decisions:
 		- Decided: the release build starts cold each time, in its container, without a cache volume. `release-setup.bash` already builds from an empty dir on every run, so a volume would keep over 1 GB that no run reads. It took 3 min here at 8 jobs.
 	- Test case: ddmmv and ddmvx (the dependency read in a container of its own, stopped after), defps (no script names a long-lived box).
@@ -4957,7 +4962,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261029, full run 20261028-214801 at 2964120b (`--backlog-run-full --no-private --long`), all 13 steps passed. The arm64 release built in a container of its own on vmDebARM64 in 76 min, and its packages and their checks passed. After it, vmDebARM64 didn't have any `nemo-anywhere-*` container, only the old stopped `nemo-build-jammy`.
 	- Swept: every `docker exec`, `docker cp`, `docker update` and `docker stop` that named `nemo-build-jammy`, and every `NEMO_RELEASE_CONTAINER` reader, under `cicd/` and `utility/`: `release.bash`, `package.bash`, `release-arm64.bash`, `test-release-arm64.bash`, `test-package-arm64.bash` and `test-deb-size.bash`. `test-release-setup.bash` already ran its own container.
 	- Closed: 20261029-002232
-	- 20261028: not run. Neither full run that day had `--long`, so the arm64 lane was left out.
 
 - Pinned recipe for the day-to-day build image.
 	- ID: 2026102820195801
@@ -5303,11 +5307,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- `--no-container` runs on the host, per the shared CICD style guide.
 		- The GTK dev stack never goes on the host here, so the build and test steps can't run there.
-	- Decided: (a). Lints run on the host, and the run stops with one clear line at the first step that needs a container.
 	- Progress log:
 		- 20261026: `cicd.bash --no-container` runs the lints with the host's tools (`NEMO_LINT_HOST=1`), then stops with `STOPPED at <step>: it needs a container, and --no-container runs on the host` and exit 1. A plain run, `--backlog-run-full` and `--merge-gate` stop at the build, and `--backlog-run-quick` at its tests. The plan lists those steps as turned off with `--no-container`. `--backlog-run-quick lint --no-container` doesn't need a container, so it passes.
 		- 20261026: the container caps and the docker sweep stay off under it. `docker-run.bash` stops the same way if it's reached. The 4 script tests in the lint stage that use the real containers skip with 77 under it.
 	- Decisions:
+		- Lints run on the host, and the run stops with one clear line at the first step that needs a container.
 		- The lints run before the build under `--no-container`, so a plain run still lints. Otherwise it stops at the build and checks nothing.
 		- It exits 1 rather than 0 at the stop. What wasn't checked mustn't read as a pass.
 		- `cicd.bash` takes it from the flag only, rather than from a `CICD_NO_CONTAINER` already set. A test's copy of `cicd.bash` run under such a run would stop too.
@@ -5339,7 +5343,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The release, cross and package steps keep to their containers, since a release is built only in `nemo-build-jammy`. `release.bash` and `build-cross.bash` already stop with one line without docker.
 	- Test case: defky (`test-docker-run-host.bash`, lint stage): the daemon down or the image not built runs the step on the host with the paths set and says so once, a failing command keeps its exit code, a host without GTK stops with exit 1 and doesn't run anything.
 	- Verified: 20261026, defky failed on `docker-run.bash` as it was (9 problems) and passes now. On this box, with the daemon down, the debug build stops with one line naming meson. In the containers, `--backlog-run-quick tests` passed without any failures, the sanitizer suite passed, and a short fuzz pass over the 12 targets was clean.
-	- Not run: a real build and suite on a host with the GTK stack. No box here has one without docker.
+	- Note: a real build and suite on a host with the GTK stack wasn't run, since no box here has one without docker.
 	- Swept: every `/src` and `/build` path in the commands `docker-run.bash` runs: `config.bash`, `run-tests.bash`, `fuzz.bash`, `test-sanitizers.bash`. `meson-setup.bash` and `check-werror.bash` take their paths as arguments.
 	- Acceptance signoff: Self-closed: defky, and the runs above.
 	- Closed: 20261026-171500
@@ -5434,7 +5438,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: de8bd, Selection rules test, plus the dropdown checks in dd5df and dbnfq.
 	- Verified: 20261021, de8bd passes in all 3 views. The 26 tests that drive the app, the settings and config tests, and the build with warnings as errors all pass. The Windows cross build is clean.
 	- Verified: 20261022, de8bd, dd5df and dbnfq pass in the full Linux suite, 231 OK and 1 skipped, in the sanitizer suite, and in the FreeBSD lane. dd5df and dbnfq pass natively on vm925w.
-	- Self-closed: de8bd, dd5df and dbnfq on Linux and FreeBSD.
+	- Acceptance signoff: Self-closed: de8bd, dd5df and dbnfq on Linux and FreeBSD.
 	- Closed: 20261022-195427
 
 - Static analyzers: the stage, report only, with the compile list check.
@@ -5499,7 +5503,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Packages stay out of `--quick`. About 3 min is past the cut, and every full run makes them.
 		- `--include-arm` brings arm64 back under `--quick`, the same as `--include-bsd` does for FreeBSD.
 		- `--ci` was never in the tree, and `--gate` already does that job, so nothing was renamed.
-	- Done: the `--quick` selection and its help text, the comments in the pipeline config, and the pipeline notes in design.md. Without options a run still does every step.
+	- Progress log:
+		- 20261019: built the `--quick` selection and its help text, and updated the comments in the pipeline config and the pipeline notes in design.md. Without options a run still does every step.
 	- Swept: every doc that lists the flags. `cicd.bash --help`, `config.bash`, design.md and the `cicd-win.ps1` help were updated. building.md names only `--gate`. `-Quick` on Windows is still a no-op.
 	- Verified: 20261019, de54r passes and fails on the old `--quick`. dddq3 and ddmmw pass. Lint is clean apart from ddagc, which always fails outside the main checkout.
 	- Branch: flags, merged into dev at 92fa7847.
@@ -5630,7 +5635,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
-	- Steps to reproduce: a home with no Desktop and no `user-dirs.dirs`. Open a window. On Windows, use a profile whose Desktop is in OneDrive.
+	- Steps to reproduce: use a home with no Desktop and no `user-dirs.dirs`, and open a window. On Windows, use a profile whose Desktop is in OneDrive.
 	- Incorrect behavior: `~/Desktop` is made. On Windows an empty `%USERPROFILE%\Desktop` is made, and the sidebar's Desktop and the path bar point at it.
 	- Expected behavior: looking up the Desktop makes no folder, since design.md's goals are to belong to no desktop and to fit each platform. The sidebar and bookmarks agree on one Desktop.
 	- Reproduced: yes on Linux, 20261128. Windows was only read.
@@ -5698,9 +5703,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Related IDs: 2026101613053690
 	- Target version: rc.1
-	- Steps to reproduce: list view, files `a` to `h`. Select `b` and `f`, then Shift+Delete.
+	- Steps to reproduce: in the list view with files `a` to `h`, select `b` and `f`, then press Shift+Delete.
 	- Incorrect behavior: `e` is selected.
-	- Expected behavior: 2026101613053690, "the object before the first deleted one is selected", in every view.
+	- Expected behavior: the object before the first deleted one is selected, in every view, per 2026101613053690.
 	- Reproduced: yes, 20261128, Linux. The icon view is right.
 	- Actual cause: each removal overwrites the row to select, so the last one wins.
 	- Origin: inherited, with the change to "before" from ca8dfd8e 20261107. Its tests cover a single delete only. Confirmed.
@@ -5727,9 +5732,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
-	- Steps to reproduce: list view. Click f01, press Shift+Down twice, click f01 again, then press Shift+Down. Or Ctrl+Space after that click.
+	- Steps to reproduce: in the list view, click f01, press Shift+Down twice, click f01 again, then press Shift+Down. Or press Ctrl+Space after that click.
 	- Incorrect behavior: Shift+Down selects f01 to f04. Ctrl+Space toggles f03.
-	- Expected behavior: the behavior models doc, a plain click on an object selects it alone, and the focus and anchor move there.
+	- Expected behavior: per the behavior models doc, a plain click on an object selects it alone, and the focus and anchor move there.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the release moves the selection but not the cursor.
 	- Origin: inherited lines. A missed twin of 65d0964d 20261110, which fixed the Ctrl branch of the same function. Confirmed.
@@ -5756,9 +5761,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Related IDs: 2026102412041969
 	- Target version: rc.1
-	- Steps to reproduce: 20 files at 8 a row. Click 17, Shift+click 1, then Shift+Down. Or click 1, Ctrl+click 17, Ctrl+click 2, then Ctrl+Shift+Down.
+	- Steps to reproduce: show 20 files at 8 a row. Click 17, Shift+click 1, then press Shift+Down. Or click 1, Ctrl+click 17, Ctrl+click 2, then Ctrl+Shift+Down.
 	- Incorrect behavior: the first collapses to file 17 alone. The second selects 1 to 17, adding 11 icons nobody touched.
-	- Expected behavior: the behavior models doc, Ctrl+click and Shift+click move the focus to the clicked object, and Shift runs go from the anchor to the new focus.
+	- Expected behavior: per the behavior models doc, Ctrl+click and Shift+click move the focus to the clicked object, and Shift runs go from the anchor to the new focus.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a click clears the focus, and nothing sets it again.
 	- Origin: inherited start point. e0c59af7 20261109 didn't cover clicks. Not seen by an earlier round. Confirmed.
@@ -5789,7 +5794,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: with per-folder settings on and thumbnails for local files, untick Show thumbnails in a local folder. Then, with remembering off and thumbnails Never, tick it.
 	- Incorrect behavior: the first keeps showing thumbnails. The second writes a value nothing reads and changes nothing.
-	- Expected behavior: the choice applies. design.md "Per-folder view state", the window keeps what was picked in it until it closes.
+	- Expected behavior: the choice applies. Per design.md "Per-folder view state", the window keeps what was picked in it until it closes.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the same default mismatch as item 18, and with remembering off there's no window-held state for it.
 	- Origin: c25c1a3b 20260725, and the per-folder settings work of 20260917. Not seen by an earlier round. Confirmed.
@@ -5815,9 +5820,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Related IDs: 2026100702343600
 	- Target OS: Linux, macOS, FreeBSD
 	- Target version: rc.1
-	- Steps to reproduce: a mode 644 `Drop photos here.desktop` with `Type=Application` in a downloaded folder. Drag a file onto it.
+	- Steps to reproduce: in a downloaded folder with a mode 644 `Drop photos here.desktop` that has `Type=Application`, drag a file onto it.
 	- Incorrect behavior: its Exec line runs with the dropped file.
-	- Expected behavior: the "Untrusted application launcher" question a double-click gets.
+	- Expected behavior: the drop gets the "Untrusted application launcher" question that a double-click gets.
 	- Reproduced: yes, 20261128, Linux, for the drop target and the run. The drag itself was only read.
 	- Actual cause: the trust check is only in activation.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
@@ -5854,9 +5859,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: fixup3
 	- Commit: fa574390
 	- Needs external testing: da8rb on b29w. If the shell's date is local time after all, the new check fails.
+	- Progress log:
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 	- Acceptance signoff: Self-closed: da8rb passes natively on b29w.
 	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 47. A folder in the search skip list also skips every folder whose name starts with it, so files are silently not found.
 	- ID: 2026112815520047
@@ -5868,8 +5874,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
 	- Steps to reproduce: add `proj/build` to the search's skip folders, put `needle.txt` in `proj/build-tools`, and search `proj` for it.
-	- Incorrect behavior: no hit. The default `/dev` entry also skips `/devel` and `/devices`.
-	- Expected behavior: the setting, "Paths or folder names a search never enters". It names folders.
+	- Incorrect behavior: the search finds nothing. The default `/dev` entry also skips `/devel` and `/devices`.
+	- Expected behavior: only the folders named are skipped, since the setting's label is "Paths or folder names a search never enters".
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: a plain string prefix test, with no check for a separator after it.
 	- Origin: inherited from upstream 6.6.4. The Windows index twin is from 8be20bad 20260829. Not seen by an earlier round. Confirmed.
@@ -5883,9 +5889,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: rc1b-2026112815520017
 	- Commit: 3c9b36f7
 	- Closed reason: Done
+	- Progress log:
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 	- Acceptance signoff: Self-closed: dg1zf passes on Linux and natively on b29w.
 	- Closed: 20261201-183029
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests, so this wasn't reached.
 
 - Code review 20261128 item 51. Actions get file names and URIs unescaped, so an apostrophe stops `%U` and a space splits `%N`.
 	- ID: 2026112815520051
@@ -5896,9 +5903,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
 	- Target version: rc.1
-	- Steps to reproduce: an action with `Exec=dump.sh %U` on "John's report.txt", and one with `%N` on "plain one.txt".
+	- Steps to reproduce: run an action with `Exec=dump.sh %U` on "John's report.txt", and one with `%N` on "plain one.txt".
 	- Incorrect behavior: the first never runs, and only a debug line is written. On 2 such files it gets one merged argument. `%N` gives 2 arguments.
-	- Expected behavior: the sample action, "%U - insert URI list of selection", with an unquoted `%U` in its own Exec line.
+	- Expected behavior: each file is one argument, as the sample action's "%U - insert URI list of selection" implies with an unquoted `%U` in its own Exec line.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only paths are escaped. URIs keep their apostrophes, and names go in raw.
 	- Origin: inherited from upstream 6.6.4. The Windows paths sweep covered paths only. Not seen by an earlier round. Confirmed.
@@ -5913,9 +5920,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261201, ddkem passes natively on b29w in cicd/win/lane.bash b29w at 7f00cb35.
 	- Branch: rc1b-2026112815520016
 	- Commit: ac04a1df
+	- Progress log:
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddkem wasn't reached.
 	- Acceptance signoff: Self-closed: ddkem passes natively on b29w.
 	- Closed: 20261201-160431
-	- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, so ddkem wasn't reached.
 
 - Closing the window while its trash job is still running can crash when the job ends, since the job's done callback writes to the view.
 	- ID: 2026120111000655
@@ -5955,8 +5963,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: code fixup 20261130
 	- Parent ID: 2026113013150000
 	- Target version: rc.1
-	- Steps to reproduce: put a script of your own at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
-	- Incorrect behavior: `ln -sfn` (install.bash near line 552, and the same in install.ps1) replaces the file with no word.
+	- Steps to reproduce: put a script that isn't ours at `~/.local/bin/nemo-anywhere`, then run install.bash or install.ps1 for the user target.
+	- Incorrect behavior: `ln -sfn` in install.bash, and the same step in install.ps1, replaces the file without a word.
 	- Expected behavior: the plan names a file that isn't ours, and the installer asks or stops.
 	- Reproduced: yes, 20261201, Linux. dd3s7's new case: both installers with the yes flag replaced a file of the user's and a link to elsewhere, and with a folder there put the link inside the folder.
 	- Actual cause: the install ran `ln -sfn` over whatever was there, with no check, though uninstall already left alone a link that doesn't point into the prefix.
@@ -5986,7 +5994,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: make `a/b` through New folder. Outside the program, replace folder `b` with a file named `b`. Undo.
 	- Incorrect behavior: the file `b` is deleted without a question, and then `a` is removed.
-	- Expected behavior: 2026101009150766, "Undo takes away every folder the path made ... and stops at the first one that isn't empty any more." A file isn't a folder.
+	- Expected behavior: per 2026101009150766, undo takes away every folder the path made and stops at the first one that isn't empty anymore. A file isn't a folder, so undo stops there.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the undo removes each name without checking it is still a folder. The delete it goes through removes a file or a link as readily as an empty folder.
 	- Origin: bcdd7166 20261013 (nestdir). Not seen by an earlier round. Confirmed.
@@ -6009,7 +6017,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Steps to reproduce: have `Templates/Report.txt`, then add or drag in another `Report.txt` on the Templates page.
 	- Incorrect behavior: the old content is gone, with no question and no message.
-	- Expected behavior: ask first, as Remove does since it moved to the trash.
+	- Expected behavior: the page asks first, as Remove does since it moved to the trash.
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the add copied with overwrite on, outside the copy job, so it never met the conflict question.
 	- Origin: inherited from upstream 6.6.4. The twin left alone when Remove was made safe. Not seen by an earlier round. Confirmed.
