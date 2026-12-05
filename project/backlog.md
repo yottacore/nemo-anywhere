@@ -7749,7 +7749,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Parent ID: 2026092813381400
 	- Target version: rc.1
 	- Design: [20260929-101432_compression.md](design_docs/20260929-101432_compression.md). Under the reset, "Ignore" leaves these links out too.
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- Untick "store links", then compress a folder with a link to a missing file as 7z or rar.
 	- Incorrect behavior: the job says "could not be created", and the whole archive is gone. On Windows it happens to every 7z, whatever the checkbox says.
 	- Expected behavior: the link goes in as a link, even with "store links" unticked, wherever the format and tool can keep it. Where they can't, it is left out with a warning that names it, and the rest of the archive stands.
@@ -7912,7 +7912,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Origin: 673bcbb, 20260924 (lnkread). New ground. Confirmed.
 	- Actual cause: the shortcut reader opened and read any file named `.lnk`, and a FIFO with no writer blocks both. The icon and sort checks looked only at the name and at whether the folder is local. On Windows they never asked whether the file is on a share.
 	- Against: design.md says a folder shortcut sorts with the folders on every platform. On Windows one that is on a share now sorts with the files, and design.md says so.
-	- Signed off: 20260930, a shortcut on a share sorts with the files and has the plain shortcut icon.
+		- Signed off 20260930: a shortcut on a share sorts with the files and has the plain shortcut icon.
 	- Actual fix: the reader opens without blocking and reads only a regular file. The icon and sort place of a shortcut are read only for a regular file that is local and not on a share.
 	- Swept: every shortcut read goes through the one reader, so following one, opening one, and the Edit link dialog refuse a FIFO too. The 2 paths-rewrite calls read the file whole, but only after the reader has read it. The Windows target check and shell icon for a shortcut are behind the same new gate. The other reads made while a folder lists, `.desktop` link info and thumbnails with their checksums, go by content type, which is `inode/fifo` for a FIFO whatever its name, and both run off the main thread.
 	- Note: opening a shortcut still reads it on the main thread, a recorded known gap. Only the FIFO hang is gone there.
@@ -7935,12 +7935,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Opened by: item 2026100314290808
 	- Related IDs: 2026100311512222, 2026100314290808
 	- Target version: rc.1
-	- Steps to reproduce [Bug]:
+	- Steps to reproduce:
 		- With a release on SHCL 1.2.0 or 2.0.0, such as v1.0.0-beta2, set a value like `\\server\share\term.exe`, `tools\7z.exe`, a tab, or an association like `log=C:\Tools\view.exe "%1"`. Then start this release on the same settings.
-	- Incorrect behavior [Bug]: the backslashes read doubled and the tab reads as `\t`. Nothing is backed up and no warning is given. The next save writes the wrong values in the current format, so they stay wrong and the old file is gone.
-	- Expected behavior [Bug]: every value reads as the old release read it.
-	- Reproduced [Bug]: yes, 20261003, Linux. Test ddf4w writes the file with each old release's own code and reads it through the app.
-	- Actual cause [Bug]: the old releases wrote a backslash as `\\` outside double quotes. Format 3 reads it there as it stands. A file with no format line is converted with only the spellings both rule sets read the same way, per a decision on 2026100311512222, and these aren't among them. With nothing changed, the "read two ways" warning is skipped too.
+	- Incorrect behavior: the backslashes read doubled and the tab reads as `\t`. Nothing is backed up and no warning is given. The next save writes the wrong values in the current format, so they stay wrong and the old file is gone.
+	- Expected behavior: every value reads as the old release read it.
+	- Reproduced: yes, 20261003, Linux. Test ddf4w writes the file with each old release's own code and reads it through the app.
+	- Actual cause: the old releases wrote a backslash as `\\` outside double quotes. Format 3 reads it there as it stands. A file with no format line is converted with only the spellings both rule sets read the same way, per a decision on 2026100311512222, and these aren't among them. With nothing changed, the "read two ways" warning is skipped too.
 	- Against: 2026100311512222, Decisions, "A file with no format line ... only spellings both rules agree on are changed." Replaced by the decision below.
 	- Decisions:
 		- 20261003: a file with no format line is converted as 2.x at startup.
@@ -7949,7 +7949,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261003-145152: with the file converted as 2.x instead, every value both old releases wrote reads right in ddf4w, and the only other change is that such a file is then backed up and rewritten. The cost is a hand-written current file with no info block and a backslash escape outside double quotes, which would then be read as 2.x. Every file the app itself wrote before format 3 has no format line.
 		- 20261003-145152: options: convert a file with no format line as 2.x at startup, since app-written old files are the common case. Or a smaller step either way: back up the file and warn whenever a value could be read 2 ways, even when nothing is converted.
 		- 20261003: Decided: a file with no format line is converted as 2.x at startup.
-	- Actual fix [Bug]: a file with no format line is converted as 2.x at startup. While the app can't save over that file yet, because its backup or the save failed, a hand edit to it is read as 2.x too. Before, the edit was read by today's rules, and with no backup the next save wrote the misread values over the file.
+	- Actual fix: a file with no format line is converted as 2.x at startup. While the app can't save over that file yet, because its backup or the save failed, a hand edit to it is read as 2.x too. Before, the edit was read by today's rules, and with no backup the next save wrote the misread values over the file.
 	- Note: this is how the cost named above behaves now. A hand-written file the app never saved, with an unquoted backslash, is read the 2.x way at startup: `\\server\share` reads as `\server\share`, and `C:\temp\new` gets a tab and a line break. The file as written goes to the backup first, with a message naming it, and no warning. Once the app has saved the file, or for an edit made while it runs, the backslash reads as written.
 	- Verified: ddf4w fails before the fix and passes after, both for the 4 values and for its new no-backup case. ddez6, dc8tz and dav3s pass. Lint is clean.
 	- Swept: the conversion has one call, in `load_locked`. Startup calls it, and so does `reload_locked`, which the monitor and the save share. A reload reads a file with no format line by today's rules, except in the no-backup case above.
@@ -8080,7 +8080,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the hook read the version and the README badge from the working tree, and the gate builds whatever tree is checked out.
 	- Actual fix: the version and badge are read from the commit being pushed. A push to main is refused when the tracked files differ from that commit, as with another branch checked out or an uncommitted edit. Untracked files are allowed. The container runner also refuses a clone other than the one its container has mounted, such as a second worktree, which it would otherwise have tested instead.
 	- Note: a release is now pushed from a clean checkout of main in the main clone. A merge made while another branch is checked out still works, but main has to be checked out, with nothing uncommitted, before the push.
-	- Signed off: 20260930, a clean main in the main clone for a release push.
+		- Signed off 20260930: a clean main in the main clone for a release push.
 	- Swept: both reads in the version guard, the Windows gate, which the same check runs before, and the container runner the gate's build and tests go through. The release and cross builds call the container directly, but a full run from another clone now stops at the debug build, before they run.
 	- Branch: gatefix
 	- Commit: 683eae0
@@ -8183,17 +8183,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Incorrect behavior: the installed folder keeps the installing user's temp folder permissions, so another user sees the shortcut and PATH entry but can't start the program.
 	- Reproduced: yes, 20261001, b29w, by the new test. Before the fix none of the 5 installed items let Users read and run.
-	- Actual cause: the unpacked tree is moved, not copied, and a move on one drive keeps the old permissions.
+	- Actual cause: the unpacked tree is moved rather than copied, and a move on one drive keeps the old permissions.
 	- Origin: before 20260917, kept in 7284973, 20260925. An earlier review missed it. Confirmed 20261001.
 	- Actual fix: the new tree is copied out of the temp folder into the staging folder beside the install, never moved, so every file takes the install folder's permissions. User and system installs take the same path.
 	- Swept: no other move in the project's PowerShell takes a tree out of a temp folder. The installer's own swap renames the staging folder inside the folder it was copied to, so it keeps the right permissions. The unix side already sets owner and mode on a system install.
 	- Note: the system target itself isn't run by the test. A user install takes the same staging, under a parent that lets Users read and run where the temp folder doesn't.
-	- Signoff: the fix changes the permissions of installed files, and the all-users target is checked by reading only.
+	- Note: it was left at signoff because the fix changes the permissions of installed files, and the all-users target is checked by reading only.
 	- Branch: installacl
 	- Commit: a876603, test in 3c40b76
 	- Test case: `cicd/win/test-install-acl.ps1` (ddc6v), in the Windows test stage. Every installed file and folder has to have the read and run grant its parent passes down.
+	- Closed: 20261001-152023
 
-- Code review 20260928 item 15. Three items from code review 20260919 closed with no test and no reason.
+- Code review 20260928 item 15. Items 11, 12, and 21 from code review 20260919 closed with no test and no reason.
 	- ID: 2026092813381415
 	- Type: Bug
 	- Status: Done
@@ -8205,10 +8206,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: items 11 and 12 were speed fixes with no speed test, and item 21's hoists and dead code have none. The review rules reopen a closed item with neither a test nor a reason.
 	- Expected behavior: a speed fix has a check with a number to fail on.
 	- Origin: code review 20260919. Confirmed.
-	- Fixed: each of the 3 now has a check with a number to fail on, or a reason on its entry where none can be made.
+	- Actual fix: each of the 3 now has a check with a number to fail on, or a reason on its entry where none can be made.
 	- Note: the fork still left in each name lookup of the theme vendoring script is filed as its own item.
 	- Test case: `ddav4 List view work per row test`, `cicd/utility/test-vendor-forks.bash` (ddaty), `ddatz Allocations per read test` and `ddav1 Archive check cost test`.
 	- Branch: speedpins
+	- Closed: 20261001-123200
 
 - Code review 20260928 item 10. A small PSD file can tie up a thumbnail thread for minutes.
 	- ID: 2026092813381410
@@ -8228,10 +8230,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual fix: a packed row shorter than 2 bytes for every 128 of the row can't fill it, and a file with one is now refused before any row is decoded. A row with enough bytes that still ends early is padded as before. So the work a file can cause stays in step with its size.
 	- Swept: the Photoshop reader is the only run-length row decoder among the thumbnail readers. The camera raw reader reads previews, and its own slow file is item 19.
 	- Note: the reader still takes no cancel from the thumbnail thread. That would mean a cancel through the thumbnail factory for every reader, and a small file no longer runs long enough to need one. Left as is.
-	- Note: it waits on signoff because the fix picked one of 2 options the review offered, and a file with one short row now shows the type icon instead of a padded picture. The fuzz stage still needs a run with the changed seeds.
+	- Note: it was left at signoff because the fix picked one of 2 options the review offered, and a file with one short row now shows the type icon instead of a padded picture. The fuzz stage needed a run with the changed seeds.
 	- Test case: `test-nemo-psd`: rows at the least length are read, one byte less is refused, and a file of empty rows, 30000 by 30000 as psd and 60000 by 60000 as psb, is refused in under a second. It adds fuzz seed `zero-rows`, and `short-literal` was reworked so it still gets to the literal-run bound.
 	- Branch: psdrows
 	- Commit: 24d99cd
+	- Closed: 20261001-123200
 
 - In the single exe on Windows, a new window or a tab moved to its own window starts through GLib's spawn helper, a program packed inside the exe.
 	- ID: 2026100914514406
@@ -8432,8 +8435,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Priority|Severity: Avg
 	- Opened: 20261130-131500
 	- Opened by: code fixup 20261130
+	- Target version: rc.1
 	- Requirements:
-		- Every first-party file, the code added since the fork. Forked and vendored code left out.
+		- Read every first-party file, which is the code added since the fork. Forked and vendored code is left out.
 		- The items below with this ID as their parent are what it left.
 	- Progress log:
 		- 20261130-131500: Read 711 files. Fixed code review 20261128 items 27, 44, 64, 72, 74 to 77, 79, 80, 84, 85, 119 and 131. Items 38, 41, 73, 88, 118 and 134 are fixed and wait on native Windows, and item 37 is half done. Fixed about 120 test files: checks that couldn't fail, usage errors and broken setup read as SKIP, late callbacks into gone stack frames, and fixed sleeps. The scratch helper's remove could follow a link out of the scratch folder, and the test fence let an overlong path through. A few cicd scripts died with no message on a missing version or pkg, and Ctrl+C with the run log on exited 141.
@@ -8443,12 +8447,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, covered elsewhere: a same-size edit within a second keeping its checksum is item 14 of code review 20261128. install.ps1's `#----` section rules stay, since PowerShell files keep their own form.
 	- Branch: fixup3
 	- Test case: not applicable, a sweep. Each fix names its own test.
+	- Closed: 20261130-150000
 
 - Settings: a Keyboard tab that lists the shortcuts, and changes, turns off, and resets each one.
 	- ID: 2026112312181296
 	- Type: Enhancement
 	- Status: Done
-		- Left at signoff for the look of the tab in the app, and the wording of its notes.
 	- Priority|Severity: Avg
 	- Opened: 20261123-121812
 	- Opened by: t00mietum
@@ -8460,7 +8464,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- A row whose key isn't its default can be reset, and so can every row at once.
 		- Changes are saved to the `accels` file.
 		- A key another listed shortcut has is taken, and that shortcut is turned off.
-	- Done: a Keyboard tab after Advanced lists every menu action with a name, sorted by name, with its key. A click on the key, or Enter or Space on the row, waits for the next key, and every key goes to the row while it waits. Escape leaves it, Backspace turns it off. A revert arrow on a changed row puts its first key back, and Reset all puts back every one. Each window notes the key every action starts with as it adds its actions, since GTK doesn't give that back once a key from `accels` is in place. The changelog and the Settings design doc say so. A key another listed shortcut has moves to the row, from every row that had it, and those turn off, with a note naming the first. A revert arrow takes its key back the same way. Where GTK still won't set the key, the others get theirs back.
+	- Done: a Keyboard tab after Advanced lists every menu action with a name, sorted by name, with its key. A click on the key, or Enter or Space on the row, waits for the next key, and every key goes to the row while it waits. Escape leaves it as it was, and Backspace turns it off. A revert arrow on a changed row puts its first key back, and Reset all puts back every one. Each window notes the key every action starts with as it adds its actions, since GTK doesn't give that back once a key from `accels` is in place. The changelog and the Settings design doc say so. A key another listed shortcut has moves to the row, from every row that had it, and those turn off, with a note naming the first. A revert arrow takes its key back the same way. Where GTK still won't set the key, the others get theirs back.
 	- Progress log:
 		- 20261123: changed my mind on a key another shortcut has. It's taken and cleared from the other one, as GTK does, rather than refused. dd5df's taken-key check changes with it.
 		- 20261124: a taken key moves, and the other shortcut is turned off, as decided. Fixed on nov24-2026112312181296.
@@ -8474,8 +8478,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- The Alt+1 to Alt+0 tab keys have no name to list them by, so they aren't listed.
 		- A reset row is written to `accels` with its default key, since GTK doesn't mark an entry unchanged again. It only matters if a later version changes that default.
 		- Placement under Advanced waits for 2026102018234905, per the parent.
-	- Needs hand testing: open Settings, Keyboard, in the app, and judge the list and its wording.
-	- Stand-in: none (20261123). The look and wording of a new tab.
 	- Verified: 20261123, dd5df passes with the new checks. With the first key read from the accel map in place of the action's own, it fails: Rename showed F2 as its default where the file had F6. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
 	- Verified: 20261124, dd5df and dfpt0 pass. dd5df's new checks fail before the change, and the check that a row GTK won't change leaves the key where it was fails with the give-back taken out. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
 	- Branch: nov23-2026102018234906, nov24-2026112312181296
@@ -8485,12 +8487,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261123: dbnfq, Settings widgets test, lists the Keyboard page with the other pages, and dd5df's check that every page fits at the opening size covers it too.
 		- 20261124: dd5df's taken key check now checks the key moving: Ctrl+H from Show Hidden Files and from a second row the file gave it to, both turned off, then back by Show Hidden Files' revert arrow, which turns Cut off. A locked row leaves Ctrl+H where it was.
 	- Swept: every place a window adds menu actions with keys: the shell actions and their toggles and radios, the folder view's, and icon view's. The location bar's clipboard actions are left out, as under Decisions. The sidebars' right-click menus give none of their actions a key. Both callers that set a key, a change and a revert arrow, go through the same take. Reset all turns every changed row off first, so it takes nothing from another.
+	- Acceptance signoff: Signed off 20261127, for the look of the tab and the wording of its notes.
+	- Closed: 20261127-095350
 
 - Settings: Blake3 checksum cache options, with persistence across hosts through xattrs.
 	- ID: 2026102018234907
 	- Type: Enhancement
 	- Status: Done
-	- Needs hand testing: the look of the new Cache section on Advanced, and the Windows label, which says alternate data streams.
 	- Priority|Severity: Avg
 	- Opened: 20261020-182349
 	- Opened by: t00mietum
@@ -8507,7 +8510,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261020: the xattrs checkbox is today's "Save checksums onto the files", moved and relabeled.
 		- 20261124: the settings are built. Advanced has a Cache heading after Selection, with the Blake3 checksum section and its 2 checkboxes. The first is the new key `file-cache.checksum-full-reads`. The second is `file-cache.save-checksum`, moved from Preview, relabeled, and grayed while the first is off.
 		- 20261124: what the first checkbox turns on for reads other than thumbnails is in 2026112416093974.
-		- 20261125: child 2026112416093974 is Done; the new section's look and the Windows label are left for a person, per the Needs hand testing row.
+		- 20261125: child 2026112416093974 is Done. The new section's look and the Windows label, which says alternate data streams, are left for a person.
 	- Decisions:
 		- `file-cache.checksum-full-reads` is on by default. Its tooltip calls it highly recommended, and a `save-checksum` that was on keeps writing.
 		- With it off, nothing is written onto a file, thumbnails included, whatever the grayed box says. Thumbnails still keep their checksum in the cache.
@@ -8518,7 +8521,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dd5df, Settings dialog test, checks the section is on Advanced, the default, the graying, and that the thumbnail queue doesn't save onto files while the first box is off, from the box or the settings file. dbnfq, Settings widgets test, checks both labels word for word.
 	- Verified: 20261124, dd5df failed with the graying and the off switch taken out, 2 checks, and passes with them. dbnfq, dbsx7, dc8tz, dfh5x and dcy1f pass, and the quick format and lint gate passed.
 	- Commit: e8cb5538
-	- Stand-in: none (20261124). Turns on how the Cache section looks and how the labels read. dbnfq already checks both labels word for word.
+	- Acceptance signoff: Signed off 20261127, for the look of the Cache section and the Windows label.
+	- Closed: 20261127-095350
 
 - Settings: new tab layout, and tidying across the dialog.
 	- ID: 2026102018234905
@@ -8542,11 +8546,11 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261020: the Windows tab stays, after Advanced. Advanced's own page has Selection and Cache as sections. Icon size is only on Icon view, and Text size is on Compact and Detailed view. Buttons in Settings go at the left. The doc still has 5 points that need more thought.
 		- 20261020: the Windows tab goes before Advanced. Zoom in Compact and Detailed view changes Text size. Image thumbnail captions can also show image and video metadata. The doc still has 1 point that needs more thought.
 		- 20261020: "Settings text size" renamed "Dialog text size", for every dialog. There's nothing left that needs more thought.
-		- 20261124: children 2026102018234906 2026102018234907 wait on UAT, and the rest are closed
-	- Notes:
-		- The thin line under "Remember per-folder settings" is also 2026101816495205.
-	- Test case: its children's: 2026102018234906: its children's: 2026112312181296: dd5df, Settings dialog test, now checks the Keyboard tab: the rows and their order, a key from the file with its revert arrow, a change by Enter and the keys, Ctrl+Page Down and Escape taken by a waiting row, a taken key moved with the other row turned off, a plain letter refused, Backspace, the revert arrow, and Reset all.; 2026112312181314: its children's: 2026112312455787: dfrca, Keyboard shortcuts window test: a group noted only when the list is first wanted, once; a row's key following a change, turned off, a key binding kept beside it, a key given to one with none, and 2 shortcuts on one row; and the window from the app's own file, with every row id there, a change while it's open, a row hidden when off, Ctrl+I by the model, and a row left out.; 2026112312455741: dfpt0 `test-nemo-shortcuts-file`: a change another window saves is taken, one made here and not saved yet is kept, a save takes the file's changes first and keeps all 3, its own save changes nothing, a file missing lines takes nothing back, and a key turned off elsewhere is turned off here.; 2026112312455764: dd5df, Settings dialog test: keyboard, shortcut, hotkey, key binding, and Keyboard shortcuts each list the Keyboard tab.; 2026102018234907: dd5df, Settings dialog test, checks the section is on Advanced, the default, the graying, and that the thumbnail queue doesn't save onto files while the first box is off, from the box or the settings file. dbnfq, Settings widgets test, checks both labels word for word.
-	- Stand-in: none (20261124). Waits on its children 2026102018234906 and 2026102018234907, which turn on looks and wording.
+		- 20261124: children 2026102018234906 and 2026102018234907 wait on UAT, and the rest are closed.
+	- Note: the thin line under "Remember per-folder settings" is also 2026101816495205.
+	- Test case: its children's.
+	- Acceptance signoff: Signed off 20261126.
+	- Closed: 20261126-101356
 
 - Settings: a Keyboard tab where shortcuts are shown, edited, and reset, like SilkTerm's.
 	- ID: 2026102018234906
@@ -8564,17 +8568,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Design: [Keyboard tab](design_docs/20261020-121842_settings.md#keyboard-tab).
 	- Progress log:
 		- 20261123: split in 2. 2026112312181296 is the tab itself, with keys shown, changed, turned off, and reset. 2026112312181314 is other windows, the keyboard shortcuts window, and views not opened yet.
-		- 20261124: children 2026112312181296 wait on UAT, and the rest are closed
+		- 20261124: child 2026112312181296 waits on UAT, and the rest are closed.
 	- Decisions:
 		- The tab goes under Advanced with 2026102018234905, which gives Advanced sub-tabs. Until then it's a tab of its own, after Advanced.
-	- Test case: its children's: 2026112312181296: dd5df, Settings dialog test, now checks the Keyboard tab: the rows and their order, a key from the file with its revert arrow, a change by Enter and the keys, Ctrl+Page Down and Escape taken by a waiting row, a taken key moved with the other row turned off, a plain letter refused, Backspace, the revert arrow, and Reset all.; 2026112312181314: its children's: 2026112312455787: dfrca, Keyboard shortcuts window test: a group noted only when the list is first wanted, once; a row's key following a change, turned off, a key binding kept beside it, a key given to one with none, and 2 shortcuts on one row; and the window from the app's own file, with every row id there, a change while it's open, a row hidden when off, Ctrl+I by the model, and a row left out.; 2026112312455741: dfpt0 `test-nemo-shortcuts-file`: a change another window saves is taken, one made here and not saved yet is kept, a save takes the file's changes first and keeps all 3, its own save changes nothing, a file missing lines takes nothing back, and a key turned off elsewhere is turned off here.; 2026112312455764: dd5df, Settings dialog test: keyboard, shortcut, hotkey, key binding, and Keyboard shortcuts each list the Keyboard tab.
-	- Stand-in: none (20261124). Waits on its child 2026112312181296, which turns on the look and wording of the tab.
+	- Test case: its children's.
+	- Acceptance signoff: Signed off 20261126.
+	- Closed: 20261126-101356
 
 - Changelog: the Nemo Anywhere selection model, for rc.1.
 	- ID: 2026111022095190
 	- Type: Task
 	- Status: Done
-		- For the wording of the new changelog entries.
 	- Priority|Severity: Avg
 	- Opened: 20261110-220951
 	- Opened by:
@@ -8582,7 +8586,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Progress log:
 		- The selection model work has no changelog entry yet: the model as the default, its checkmarks, focus and keys, Select none, Ctrl+I inverting and Properties on Alt+Enter, and the status bar line.
-		- Test case: the docs checks.
 		- 20261119: the changelog's vNEXT section has 7 selection model entries under Added, and one for Settings search with its aliases. Ctrl+I inverting, with Properties on Alt+Enter, is under Changed.
 	- Decisions:
 		- The affirmative switch is left out, since it's off and has no setting.
@@ -8591,13 +8594,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Ctrl+Shift+V is left out, since it's a paste key rather than part of the selection model.
 	- Test case: the docs checks, since it's a changelog edit.
 	- Verified: 20261119, the markdown checks and the content scrub pass on changelog.md. markdownlint reports only the duplicate headings that every release section already had.
-	- Stand-in: none (20261119). It turns on how the entries read.
+	- Acceptance signoff: Signed off 20261126, for the wording of the new changelog entries.
+	- Closed: 20261126-101356
 
 - Zoom in with Ctrl+ (or Ctrl=), and out with Ctrl-, changes the window size too.
 	- ID: 2026101715030685
 	- Type: Enhancement
 	- Status: Done
-		- Left at signoff for how far the window grows a step in each view, which is a matter of feel.
 	- Priority|Severity: Avg
 	- Opened: 20261017-150306
 	- Opened by: t00mietum
@@ -8616,7 +8619,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfpq1 `test-nemo-zoom-resize` for the arithmetic, dfpq4 `test-nemo-zoom-window` for Ctrl+plus and Ctrl+minus in each view, with the setting on and off, dbnfq `test-nemo-prefs-widgets` for the checkbox and its label.
 	- Branch: nov23-2026101715030685
 	- Commit: a548bd4b
-	- Stand-in: none (20261124). How far the window grows a step turns on feel.
+	- Acceptance signoff: Signed off 20261126, for how far the window grows a step in each view.
+	- Closed: 20261126-101356
 
 - Static analyzers: CodeQL and the clang analyzer in cross-file mode under `--leakcheck`.
 	- ID: 2026102114400592
@@ -8634,7 +8638,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Estimated effort: High
 	- Progress log:
 		- 20261110: Split into children: `2026110920250275` (cross-file clang, report only), `...293` (CodeQL, report only), `...1244` (the cross-file findings fixed or suppressed, then they fail the run), and `2026111915091061` (the same for CodeQL's). The first 2 are in, and the other 2 are Queued.
-	- Test case: its children's: 2026111915091061: its children's: 2026112310061005: its children's: 2026112418311521: dfsfq: undo text with no target name and between remote folders, "Open with" for a file with no extension, and the tooltip of a file not read yet have no "(null)". A whole run of both C lanes has no missing-null-test result left in inherited code.; 2026112418310199: a whole run of both C lanes has none of these left.; 2026112418311481: de8ep: the planted read after a function that's NULL only for a NULL argument isn't reported, and a planted NULL passed to it is.; 2026112310061029: de8ep: a planted format from a translation call isn't reported, and one from a function with no body is. Whole runs of both C lanes have no non-constant-format result left.; 2026112310061055: its children's: 2026112511380986: whole runs of both C lanes have none of these rules left in ours or tests. de5kb, dcz6w, ddah8 and dec8v pass.; 2026112511381004: de8ep: a planted g_autofree, an optimized g_new freed by its caller, and a pointer handed to g_ptr_array_add aren't reported, and an optimized g_new never freed is. Whole runs of both C lanes have no memory-never-freed or memory-may-not-be-freed result left in ours or tests.; 2026112310061079: dfsky: Shift+Return in the icon view with no current event opens the folder. dfskz (C lint): a function that calls `gtk_get_current_event` frees the copy. Whole runs of both C lanes have no result left in inherited code. The ellipsis limit fix has no test, since the limits are private to the icon view container and show only as how many lines a name takes.; 2026112310062942: dfha3: one finding left in a system header, or one in the Python lane, with the rest suppressed, fails the count. de8ep is unchanged.; 2026112310055921: dfha3, and both C lanes have no vendored finding left.; 2026112310055945: de8ep: the planted NULL is still found, and the planted g_strdup, g_return_val_if_fail and g_assert_nonnull reads aren't, in both images. Whole runs of both C lanes have no missing-null-test result left in ours or tests.; 2026112310054779: dfha3 (`codeql.py --self-test`): a listed vendored result counts as suppressed; a stale entry, a bad line, an entry outside vendored code and a list it can't read exit 3; `--no-stale` lets a stale entry by; `--match` keeps only the entries it matches.; 2026112310055896: the Python lane run alone, `codeql.bash --lane python`, has no findings left.; 2026110920251244: its children's: 2026111022135419: de8eq, and de8en for the count it then fails on. dfhbg for the icon bounds crash.; 2026111022134952: de8eq, now with a NULL read the other file suppresses, which has to stay quiet.; 2026110920250293: de8ep (`codeql.bash --self-test`, the planted pair in both images), dfha3 (`codeql.py --self-test`, the count, in lint), desha for when the step runs, and dejma and depf5 for the pins.; 2026110920250275: de8eq (`analyze.bash --ctu`, the planted pair in both containers), and desha for when the step runs.
+	- Test case: its children's.
 	- Closed: 20261125-141945
 
 - Static analyzers: the CodeQL findings fixed or suppressed, then they fail the run.
@@ -8654,7 +8658,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Estimated effort: High
 	- Progress log:
 		- 20261123: Split into children: `2026112310054779` (the vendored list and a scoped run), `...55896` (Python), `...55921` (vendored), `...55945` (missing-null-test in ours and tests, class first), `...61005` (the same in inherited), `...61029` (non-constant-format), `...61055` (other C in ours and tests), `...61079` (other C in inherited), and `...62942` (a finding left then fails the step). The first 8 are Done, and `...62942` is Waiting on automated testing.
-	- Test case: its children's: 2026112310061005: its children's: 2026112418311521: dfsfq: undo text with no target name and between remote folders, "Open with" for a file with no extension, and the tooltip of a file not read yet have no "(null)". A whole run of both C lanes has no missing-null-test result left in inherited code.; 2026112418310199: a whole run of both C lanes has none of these left.; 2026112418311481: de8ep: the planted read after a function that's NULL only for a NULL argument isn't reported, and a planted NULL passed to it is.; 2026112310061029: de8ep: a planted format from a translation call isn't reported, and one from a function with no body is. Whole runs of both C lanes have no non-constant-format result left.; 2026112310061055: its children's: 2026112511380986: whole runs of both C lanes have none of these rules left in ours or tests. de5kb, dcz6w, ddah8 and dec8v pass.; 2026112511381004: de8ep: a planted g_autofree, an optimized g_new freed by its caller, and a pointer handed to g_ptr_array_add aren't reported, and an optimized g_new never freed is. Whole runs of both C lanes have no memory-never-freed or memory-may-not-be-freed result left in ours or tests.; 2026112310061079: dfsky: Shift+Return in the icon view with no current event opens the folder. dfskz (C lint): a function that calls `gtk_get_current_event` frees the copy. Whole runs of both C lanes have no result left in inherited code. The ellipsis limit fix has no test, since the limits are private to the icon view container and show only as how many lines a name takes.; 2026112310062942: dfha3: one finding left in a system header, or one in the Python lane, with the rest suppressed, fails the count. de8ep is unchanged.; 2026112310055921: dfha3, and both C lanes have no vendored finding left.; 2026112310055945: de8ep: the planted NULL is still found, and the planted g_strdup, g_return_val_if_fail and g_assert_nonnull reads aren't, in both images. Whole runs of both C lanes have no missing-null-test result left in ours or tests.; 2026112310054779: dfha3 (`codeql.py --self-test`): a listed vendored result counts as suppressed; a stale entry, a bad line, an entry outside vendored code and a list it can't read exit 3; `--no-stale` lets a stale entry by; `--match` keeps only the entries it matches.; 2026112310055896: the Python lane run alone, `codeql.bash --lane python`, has no findings left.
+	- Test case: its children's.
 	- Closed: 20261125-141945
 
 - Static analyzers: the CodeQL missing-null-test findings in inherited code fixed or suppressed.
@@ -8669,12 +8673,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Requirements:
-		- 307 unique on 20261119, before whatever the class fix in 2026112310055945 clears.
+		- There were 307 unique on 20261119, before whatever the class fix in 2026112310055945 clears.
 	- Estimated effort: High
-	- Test case: its children's: 2026112418311521: dfsfq: undo text with no target name and between remote folders, "Open with" for a file with no extension, and the tooltip of a file not read yet have no "(null)". A whole run of both C lanes has no missing-null-test result left in inherited code.; 2026112418310199: a whole run of both C lanes has none of these left.; 2026112418311481: de8ep: the planted read after a function that's NULL only for a NULL argument isn't reported, and a planted NULL passed to it is.
-	- 20261125: with the taught query from 2026112310055945, inherited code has 139 unique on the Linux list and 150 on the Windows list, down from 272 and 303. Whole-lane SARIF from it is in `cicd/artifacts/codeql/scoped/`.
+	- Test case: its children's.
 	- Progress log:
 		- 20261124: Split into children: `2026112418311481` (the classes, taught or fixed at the source), `...0199` (the window's active slot reads) and `...1521` (the rest). All 3 are Done.
+		- 20261125: with the taught query from 2026112310055945, inherited code has 139 unique on the Linux list and 150 on the Windows list, down from 272 and 303. Whole-lane SARIF from it is in `cicd/artifacts/codeql/scoped/`.
 	- Closed: 20261125-110852
 
 - Static analyzers: CodeQL missing-null-test in inherited code, the reads left after the class fixes, fixed or suppressed.
@@ -8689,10 +8693,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target OS: Linux
 	- Target version: rc.1
 	- Prereq IDs: 2026112418311481
-	- Requirements: 48 unique on the Linux list, plus the Windows list's own, that aren't the window's active slot. Some can be NULL, such as a file's parent for the root folder, a placement grid for a container with no size, a slot's view before it loads, a date that isn't known, and an undo item's first target name.
+	- Requirements: There are 48 unique on the Linux list, plus the Windows list's own, that aren't the window's active slot. Some can be NULL, such as a file's parent for the root folder, a placement grid for a container with no size, a slot's view before it loads, a date that isn't known, and an undo item's first target name.
 	- Estimated effort: High
 	- Actual effort: Avg
-	- Notes:
+	- Note:
 		- Most of the rest are a pointer set together with the count or flag tested beside it, as in nemo-view.c's status text, or a queue head read under a test that it isn't empty.
 		- A scoped run misses a NULL that comes from another file, so add the file the value comes from to `--match`, or run the whole lane.
 	- Progress log:
@@ -8756,7 +8760,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Requirements:
 		- About 115 unique on 20261119: memory-never-freed 49, world-writable-file-creation 43 (all tests), memory-may-not-be-freed 8, equality-on-floats 5, stack-address-escape 4, inconsistent-null-check 4, and a few single ones.
 	- Estimated effort: High
-	- Test case: its children's: 2026112511380986: whole runs of both C lanes have none of these rules left in ours or tests. de5kb, dcz6w, ddah8 and dec8v pass.; 2026112511381004: de8ep: a planted g_autofree, an optimized g_new freed by its caller, and a pointer handed to g_ptr_array_add aren't reported, and an optimized g_new never freed is. Whole runs of both C lanes have no memory-never-freed or memory-may-not-be-freed result left in ours or tests.
+	- Test case: its children's.
 	- 20261123: 2 more cpp/world-writable-file-creation in new test probes, `test-nemo-view-keys-probe.c:423` and `test-nemo-zoom-window-probe.c:186`, both `fopen (path, "w")` on a results file. Found by a scoped c-linux run.
 	- Progress log:
 		- 20261125: 114 unique left in whole runs of both C lanes. Split into children: `2026112511380986` (63, the rules outside the leak queries) and `...81004` (51, the leak queries). Both are Done.
@@ -8940,7 +8944,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: each window saves its whole shortcut map 30 seconds after a change. So a window that reads `accels` again should take only the entries the file changed since it last read or wrote it, or a change it hasn't saved yet is lost. The search matches settings by their key in the schema, and the tab has none.
 	- Progress log:
 		- 20261123: split in 3. 2026112312455741 is other windows and saving, 2026112312455764 is Settings search, and 2026112312455787 is the keyboard shortcuts window and views not opened yet.
-	- Test case: its children's: 2026112312455787: dfrca, Keyboard shortcuts window test: a group noted only when the list is first wanted, once; a row's key following a change, turned off, a key binding kept beside it, a key given to one with none, and 2 shortcuts on one row; and the window from the app's own file, with every row id there, a change while it's open, a row hidden when off, Ctrl+I by the model, and a row left out.; 2026112312455741: dfpt0 `test-nemo-shortcuts-file`: a change another window saves is taken, one made here and not saved yet is kept, a save takes the file's changes first and keeps all 3, its own save changes nothing, a file missing lines takes nothing back, and a key turned off elsewhere is turned off here.; 2026112312455764: dd5df, Settings dialog test: keyboard, shortcut, hotkey, key binding, and Keyboard shortcuts each list the Keyboard tab.
+	- Test case: its children's.
 	- Closed: 20261124-155222
 
 - Checksums: keep the checksum of a file that is read in full for something other than a thumbnail, such as a small copy.
@@ -9096,7 +9100,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Every finding the cross-file run adds over the per-file one is fixed, or suppressed at the line with a one-line reason, or for vendored code in `analyze-vendored.txt`.
 		- Then a finding left, or a file cut off at the cap, fails the step, as in the per-file stage.
 	- Estimated effort: Avg
-	- Test case: its children's: 2026111022135419: de8eq, and de8en for the count it then fails on. dfhbg for the icon bounds crash.; 2026111022134952: de8eq, now with a NULL read the other file suppresses, which has to stay quiet.
+	- Test case: its children's.
 	- Progress log:
 		- 20261110: first whole-tree counts: Linux 55 (6 ours, 7 tests, 42 inherited), Windows 67 (7 ours, 17 tests, 43 inherited), 0 cut off, 861 s for both lanes. The report-only branch in analyze.bash takes any non-zero exit from count as findings, so a crash of count passed too. Making findings fail closes that.
 		- 20261110: split into children: `2026111022134952` (ours and tests, and the cause of most of the counts), Done, and `2026111022135419` (inherited, then they fail the run), Waiting on automated testing.
@@ -9128,7 +9132,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261123: split in 3. The new order and keys for the 3 views there are now is 2026112311283203, Done. Image thumbnail view on Ctrl+4 is 2026112311283221, Done. Opening a folder of mostly images in it, and its toolbar button, is 2026112311463795, Done.
 		- 20261123: closed from its 3 children, all Done.
-	- Test case: its children's: 2026112311283203: dfpqj, View order and keys test: the View menu and toolbar order, and Ctrl+3, Ctrl+2 and Ctrl+1 each showing their view. dd5df, Settings dialog test, now checks the view dropdown's rows and what each writes.; 2026112311283221: dfpqj, View order and keys test, now also checks Ctrl+4, the menu entry, and that the view shows icons bigger than icon view. dd5df, Settings dialog test, checks the dropdown's fourth row and `image-view`.; 2026112311463795: dfpqj, View order and keys test, now checks the toolbar's fourth button, and opens a folder of pictures: it opens in Image thumbnail view with that button pressed, and icon view there keeps the plain size. dbnfq, Settings widgets test, checks the new checkbox is in the layout.
+	- Test case: its children's.
 	- Closed: 20261123-121437
 
 - Static analyzers: a list for CodeQL's vendored findings, and a CodeQL run of one lane or some files.
