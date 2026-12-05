@@ -77,7 +77,7 @@ This doc is kept current as decisions change, rather than written once. Last rea
 
 ### What and why
 
-This is a hard fork of linuxmint/nemo at its 6.6.4 release, decoupled from Cinnamon and from Linux-desktop assumptions so it runs standalone anywhere. (And it is already far ahead of Nemo 6.6.4 in terms of bug fixes and feature improvements, and new features.) Independent and divergent: no upstream contribution, no downstream sync. GPL-2.0-only.
+This is a hard fork of linuxmint/nemo at its 6.6.4 release, decoupled from Cinnamon and from Linux-desktop assumptions so it runs standalone anywhere. (And it is already far ahead of Nemo 6.6.4 in terms of bug fixes and feature improvements, and new features.) Independent and divergent: no upstream contribution, no downstream sync. GPL-2.0-only, with LGPL for the extension library.
 
 The targets, in order, are Linux on any desktop or none, then Windows, then BSD, then macOS. There's one codebase, and per-platform builds are labels rather than separate projects.
 
@@ -361,7 +361,7 @@ Copying a link asks what should be at the far end, once per operation, on every 
 
 Archives are written by libarchive, with the `7z` and `rar` commands as optional extras rather than the primary route. 7z is the exception. It goes to 7-Zip where that's installed, since the library writes 7z on one thread. Encryption and splitting are requirements, and a job that nothing installed can do is refused rather than written weaker. Extracting reads far more formats than writing does, and never lets an archive write outside the folder picked.
 
-- How it works today, and the planned Compress dialog reset with its link choices, size totals, and the split of the archive code from the rest of the app, are in [20260929-101432_compression.md](design_docs/20260929-101432_compression.md).
+- How it works, the Compress dialog with its link choices and size totals, and the split of the archive code from the rest of the app are in [20260929-101432_compression.md](design_docs/20260929-101432_compression.md).
 
 ### Search
 

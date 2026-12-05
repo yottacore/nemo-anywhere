@@ -278,7 +278,7 @@ On Linux and BSD, Nemo Anywhere inherits whatever widget and icon theme is set a
 
 But on Windows, you can drop a theme folder into the icons directory beside your settings file, and it appears in the picker on the next launch - `~/.config/nemo-anywhere/icons/` on Linux and BSD, `%APPDATA%\nemo-anywhere\icons\` on Windows, `~/Library/Application Support/nemo-anywhere/icons/` on macOS. Widget themes work the same way in `themes/` beside it. Both folders are created empty on first run.
 
-[filesystem/README.md](filesystem/README.md) covers the layout, the two optional `index.theme` keys that tell the picker which modes a theme suits, and one-line fetch commands for Buuf - a set worth having that can't be bundled, because its NonCommercial license rules it out of anything distributed.
+[filesystem/README.md](filesystem/README.md) covers the layout, the 3 optional `index.theme` keys that tell the picker what to call a theme and which modes it suits, and one-line fetch commands for Buuf - a set worth having that can't be bundled, because its NonCommercial license rules it out of anything distributed.
 
 ## Installation
 
