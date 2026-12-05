@@ -936,7 +936,7 @@ test_paste_target (GtkWidget *dialog)
 	check (g_strcmp0 (text, "nemo-classic") == 0);
 	g_free (text);
 	text = gtk_widget_get_tooltip_text (combo);
-	check (text != NULL && g_str_has_prefix (text, "Like upstream Nemo."));
+	check (text != NULL && g_str_has_prefix (text, "Works like upstream Nemo."));
 	g_free (text);
 	check (nemo_global_preferences_get_paste_target () == NEMO_PASTE_TARGET_CLASSIC);
 
@@ -1853,7 +1853,7 @@ static void
 test_grayed_rows (GtkWidget *dialog)
 {
 	const char *remember_why = "Turn on Remember per-folder settings to use this.";
-	const char *sort_why = "Turn off Remember per-folder settings to use this. It keeps each folder's sorting already.";
+	const char *sort_why = "Turn off Remember per-folder settings to use this. That setting already keeps each folder's sort.";
 	const char *tips_why = "Turn on Show tooltips in icon and compact views or Show tooltips in list views to use this.";
 	const char *rename_why = "Pick Double click to open items to use this.";
 	const char *reads_why = "Turn on Cache whenever files require a full-read anyway to use this.";

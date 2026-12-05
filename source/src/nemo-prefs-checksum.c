@@ -41,9 +41,7 @@ set_why_turn_on (GtkWidget *widget, GtkWidget *gate)
 	g_free (label);
 }
 
-/* The external drives row only counts while both boxes above it are on. Its
-   parts gray, not the row, so the revert arrow after them stays live. The tip
-   names the higher box that's off. */
+/* The external drives row only counts while both boxes above it are on. Its parts are grayed rather than the row, so the revert arrow after them stays live. The tip names the higher box that's off. */
 static void
 update_external_row (GtkWidget *row)
 {

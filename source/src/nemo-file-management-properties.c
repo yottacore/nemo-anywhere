@@ -246,7 +246,7 @@ static const char * const selection_model_values[] = {
 	NULL
 };
 
-/* The design doc's order. Labels and tooltips match by index. */
+/* In the design doc's order. Labels and tooltips match by index. */
 static const char * const paste_target_values[] = {
 	"nemo-anywhere",
 	"nemo-classic",
@@ -263,7 +263,7 @@ static const char * const paste_target_labels[] = {
 
 static const char * const paste_target_tips[] = {
 	N_("If a selected folder is expanded, new items go in there. If not, new items go in the lowest common parent folder. Ctrl+Shift+V sends to viewed folder."),
-	N_("Like upstream Nemo. A selected expanded folder takes new items. Otherwise they go next to the selection, if it's all in one folder, and in the viewed folder if it isn't."),
+	N_("Works like upstream Nemo. A selected folder that's expanded takes new items. Otherwise they go next to the selection when it's all in one folder, or in the viewed folder when it isn't."),
 	N_("New items always go in the viewed folder, whatever is selected or expanded. Ctrl+Shift+V pastes into the selected folder."),
 	NULL
 };
@@ -302,8 +302,7 @@ static const char * const icon_captions_components[] = {
 
 static GtkWidget *preferences_dialog = NULL;
 
-/* Opened again this soon after a close, the window goes back to the page and
-   scroll it closed on. Kept by this process only. */
+/* Opened again this soon after a close, the window goes back to the page and scroll position it closed on. Only this process remembers them. */
 #define REOPEN_WITHIN_USEC (60 * G_USEC_PER_SEC)
 
 static struct {
@@ -638,7 +637,7 @@ nemo_file_management_properties_dialog_setup_icon_caption_page (GtkBuilder *buil
 
 	update_icon_captions_from_settings (builder);
 
-	/* Follows the file, as a bound control does. Goes with the dialog. */
+	/* The combos follow the file, as a bound control does, and the handler goes away with the dialog. */
 	g_signal_connect_object (nemo_icon_view_preferences,
 				 "changed::" NEMO_PREFERENCES_ICON_VIEW_CAPTIONS,
 				 G_CALLBACK (icon_captions_setting_changed), builder, 0);
@@ -805,8 +804,7 @@ appearance_mode_changed (G_GNUC_UNUSED NemoConfigGroup *group,
 			       NEMO_THEME_KIND_ICON, NEMO_PREFERENCES_APPEARANCE_ICON_THEME);
 }
 
-/* A change from outside the combos, such as a revert or a hand edit. One the
-   combos made themselves already shows. */
+/* For a change from outside the combos, such as a revert or a hand edit. A change made in the combos already shows. */
 static void
 appearance_theme_changed (G_GNUC_UNUSED NemoConfigGroup *group,
 			  const char                    *key,
@@ -1430,8 +1428,7 @@ set_why (GtkBuilder *builder, const char *id, char *why)
 	g_free (why);
 }
 
-/* Each row that grays says why in its tip while it is. The rows themselves
-   are grayed, never what holds them, so their revert arrows stay live. */
+/* A grayed row says why in its tip. The rows themselves are grayed rather than what contains them, so their revert arrows stay live. */
 static void
 set_up_grayed_rows (GtkBuilder *builder)
 {
@@ -1456,7 +1453,7 @@ set_up_grayed_rows (GtkBuilder *builder)
 	set_why (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_INHERIT_VIEW_WIDGET,
 		 g_strdup_printf (_("Turn on %s to use this."), remember));
 	set_why (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_REMEMBER_FOLDER_SORT_WIDGET,
-		 g_strdup_printf (_("Turn off %s to use this. It keeps each folder's sorting already."), remember));
+		 g_strdup_printf (_("Turn off %s to use this. That setting already keeps each folder's sort."), remember));
 	g_free (remember);
 
 	icon_tips = gate_label (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_TOOLTIPS_ON_ICON_VIEW_WIDGET);
@@ -1478,7 +1475,7 @@ set_up_grayed_rows (GtkBuilder *builder)
 #endif
 #ifdef G_OS_WIN32
 	set_why (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_ALLOW_SLASH_INPUT_WIDGET,
-		 g_strdup (_("A typed / has to work while / is the separator shown, so this stays on.")));
+		 g_strdup (_("This stays on while / is the separator shown, so that a typed / still works.")));
 #endif
 }
 
@@ -1511,8 +1508,7 @@ scroll_back_done (GtkAdjustment *adj)
 	g_signal_handlers_disconnect_by_data (adj, &last_shown);
 }
 
-/* Each time the page's size settles, until the place is reached, since a
-   size given after the first can be what makes room for it. */
+/* Runs each time the page's size settles until the old scroll position is reached, because a later size can be what makes room for it. */
 static void
 scroll_back_changed (GtkAdjustment *adj, G_GNUC_UNUSED gpointer data)
 {
@@ -1809,8 +1805,7 @@ size_dialog_to_longest_page (GtkBuilder *builder,
 	monitor = parent != NULL
 		? nemo_desktop_utils_get_monitor_for_widget (GTK_WIDGET (parent))
 		: nemo_desktop_utils_get_primary_monitor ();
-	/* Left empty with no monitor at all, as in a session with no display
-	   attached, and then nothing caps the size. */
+	/* The rect stays empty when there's no monitor at all, as in a session with no display attached, and then nothing caps the size. */
 	nemo_desktop_utils_get_monitor_work_rect (monitor, &work);
 
 	if (work.width > 0) {
