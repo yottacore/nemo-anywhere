@@ -28,7 +28,7 @@ class Main:
                 keyfile = GLib.KeyFile.new()
                 if keyfile.load_from_file(fn, GLib.KeyFileFlags.NONE):
                     if keyfile.has_group(GROUP):
-                        # A file name can start with a digit or hold a dash, which no Python name can.
+                        # A file name can start with a digit or contain a dash, which no Python name can.
                         friendly_fn = re.sub(r"\W", "_", "action_" + os.path.split(fn)[1])
                         try:
                             name = keyfile.get_string(GROUP, "Name")
