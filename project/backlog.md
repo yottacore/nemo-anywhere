@@ -9530,7 +9530,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: da8rb (the bad escape case: both prefix checks, and the parent). The rest is the gate in 2026102114400591, once live.
 	- Verified: 20261108, the whole analyzer stage over both lists, then the files changed after it again in both lanes: our files have no findings in any lane, and neither do the GLib header lines they reached. The bad escape case fails on the old `nemo-trash-win32.c`, crashing in `strncmp`, and passes on the new, both in the cross build container. The native run is still to do. `cicd.bash --backlog-run-quick` passed, and the cross build compiles every changed file with no warnings.
 	- Verified: 20261108, full run at d6c7ae09: PASS da8rb in the native Windows gate step, the bad escape case included.
-	- Closed: 20261108
+	- Closed: 20261108-174543
 
 - Static analyzers: fix or suppress the findings in the tests and fuzz targets.
 	- ID: 2026102114400589
@@ -9592,7 +9592,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: de8en, `test-analyze-gate.bash` in the lint stage. A planted finding in our code, in a system header, and in gcc's `-Werror` form each fail, and so does a stale entry. A listed finding alone passes. de8em tests `count` itself.
 	- Verified: 20261108, de8en fails with `count`'s old exit (4 cases), with a stale entry passing (1), and with findings left uncollected (6), and passes as committed. de8em and de8es pass. Over the analyzer run of 20261108, `count` exits 1 on the 4 findings that 6096a887 fixed after it, and the files that reached them, rerun at HEAD in their lanes, give none.
 	- Verified: 20261108, full run at d6c7ae09: the live analyzer gate passed on the whole tree, 0 findings left in all 4 lanes, 18 suppressed, none stale, and de8en passed in the native Windows gate's lints too.
-	- Closed: 20261108
+	- Closed: 20261108-174543
 
 - Static analyzers: clang over the Windows list.
 	- ID: 2026110815102895
@@ -9654,7 +9654,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: de8en (a file cut off fails, one the slow list skips passes) and de8em (the list parses, cut-off and skipped runs counted apart, the repo's list has no bad line). The full run's analyzer stage must also have no "not analyzed" line.
 	- Verified: 20261108, de8en fails on the old `analyze.py` (2 cases) and passes on the new, and de8em passes. gcc-linux's `run` over the 5 listed files and 3 others analyzes the blake3 files in seconds and skips the SHCL 2, and an entry for a file missing from the compile list fails it. gcc-win's `run` at a 120 s cap finishes both SHCL files, under their listed 8 min, in 176 s. `cicd/cicd.bash --backlog-run-quick` passed.
 	- Verified: 20261108, full run at d6c7ae09: the analyzer stage passed in 430 s with no file cut off, and gcc-linux skipped only the 2 listed SHCL files.
-	- Closed: 20261108
+	- Closed: 20261108-174543
 
 - Heap growth soak test under `--leakcheck`.
 	- ID: 2026102114400593
@@ -9678,7 +9678,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Decisions:
 		- Changed my mind 20261129: the pass or fail comes from what heaptrack finds left at exit after N rounds and after 2N.
 		- The pass or fail comes from glibc's heap count, read inside the program after round N and 2N, each the least of 6 readings half a second apart. heaptrack's data has no round marks to read the heap at, so it gives the report of where the memory went.
+			- Replaced by the 20261129 row above.
 		- N is 12 and the margin 384 KB, about twice the most a real run grew. A smaller leak per round is left for the leak cases to find. The step takes about 2.3 min, the planted run included.
+			- 20261129: it takes about 4 min now, per the Progress log.
 		- The planted run keeps 96 KB a round, and has to go over the margin before the real run counts.
 		- It has its own step, after the static analyzers, which runs whenever the leak checks are on: a plain run, `--long`, `--merge-gate`, `--backlog-run-full`, and `--quick --leakcheck`.
 		- heaptrack 1.5.0 comes from the dev image's dated snapshot, in a layer of its own.
@@ -10017,7 +10019,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261025: split into children 2026102516403466 (the run folder in `cicd.bash`), 2026102516403471 (the bash scripts), 2026102516403476 (`cicd-win.ps1` and the PowerShell scripts), and 2026102516403481 (the test VMs).
 		- 20261107: every child closed.
 	- Test case: defnq and detts, plus the children's own tests.
-	- Closed: 20261107
+	- Closed: 20261107-005219
 	- Acceptance signoff: Self-closed: children 2026102516403466, 2026102516403471, 2026102516403476, and 2026102516403481 are Done.
 
 - Temp files: `cicd-win.ps1` and the PowerShell scripts.
@@ -10034,12 +10036,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- `cicd-win.ps1` gets the same run folder, `run.pid`, removal at the end, keep switch, and stale sweep as `cicd.bash`, on the Windows boxes.
 		- A PowerShell copy of the guard. The 29 `Remove-Item -Recurse` lines in 14 scripts go through it.
 	- Progress log:
+		- 20261103: install.ps1 still removes the prefix with a bare Remove-Item -Recurse, near line 619.
 		- 20261103: split into children 2026110315184948 (the run folder in `cicd-win.ps1`, and the guard), 2026110315184983 (the scripts under `cicd/`), and 2026110315185015 (`install.ps1` and `n8runfm.ps1`, the prefix removal near line 619 included).
 		- 20261107: every child closed. detts' list of scripts still to move has been empty since 20261104, install.ps1's prefix removal included.
 	- Test case: detts (test-safe-rm.ps1), dejjt, dd5fx, and ddgch, from the children.
-	- Closed: 20261107
 	- Acceptance signoff: Self-closed: children 2026110315184948, 2026110315184983, and 2026110315185015 are Done, and detts passes.
-	- 20261103: install.ps1 still removes the prefix with a bare Remove-Item -Recurse, near line 619. Cover it here.
+	- Closed: 20261107-005219
 
 - Temp files: `install.ps1` and `n8runfm.ps1` get their own copy of the guard.
 	- ID: 2026110315185015
@@ -10066,7 +10068,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Verified: 20261104, detts, ddgch, dd3s7, dd5fx, ddkd9, and dd5fw pass on Linux. detts fails with either copy's link check, under check or sibling check taken out, with the tree walk following links, with the `rm` not through `sudo`, with a root parent let through, with a failed delete thrown, and with a bare `Remove-Item -Recurse` put back. ddgch and dd3s7 fail on `install.ps1` as it was: the link was swapped for a folder. PSScriptAnalyzer is clean.
 	- Verified: 20261104, on b29w at d7b3c702: dd5hz, ddc6v, and ddgch pass in the native gate, ddgch's linked case on a junction with its `-Uninstall` included. detts passes there under pwsh 7, run on its own, since the gate's lint step skips it with no pwsh on the MSYS2 path (2026110412543196). `install.ps1` under Windows PowerShell 5.1, into a scratch `LOCALAPPDATA` and `APPDATA` with `-From` the Windows zip: install, install again, and `-Uninstall` all exit 0, the exe, Start Menu shortcut, and user PATH entry come and go, and nothing is left beside the install. The same through a junction to another `Nemo Anywhere` keeps the junction on both installs, installs where it points, and `-Uninstall` empties the target and keeps it. The user PATH and the Apps key come out as found.
 	- Swept: every `Remove-Item -Recurse`, its aliases and recursive `.Delete` in tracked PowerShell, through detts. Every caller of `fHoldersOf` and `fWaitUntilFree`, and the tests that lift `install.ps1`'s and `n8runfm.ps1`'s functions: ddgch, ddc6v, dd5hz, dd5fx, and ddkd9.
-	- Closed: 20261104
+	- Closed: 20261104-130359
 
 - Temp files: bash scripts remove through the guard.
 	- ID: 2026102516403471
@@ -10118,7 +10120,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: ddmn7 (FreeBSD: the run folder under the box's temp root, its build dir, `run.pid` and `TMPDIR` in the suite, gone after a pass, a failing suite, and `--release`, kept with `CICD_KEEP_TEMP=1`, none made when a run fails before the send, and the sweep of an old dead one while a young one and one with no `run.pid` stay), ddmmv (arm64: the same, and gone after a failing build), dee6e (`fRunTemp_Make`).
 	- Verified: 20261104, ddmn7, ddmmv, and dee6e pass. The new ddmn7 and ddmmv fail on the lanes before the change: no run folder, the suite in the fixed folder with no `run.pid` or `TMPDIR`, and no sweep.
 	- Verified: 20261104, `cicd/bsd/lane.bash --tests` on vmFreeBSD from paused: it worked in `/tmp/nemo-anywhere/20261104-185440_001`, 216 OK and 0 failed, the folder was gone afterwards and `/tmp/nemo-anywhere` was left, and the VM went back to paused.
-	- Closed: 20261104
+	- Closed: 20261104-110502
 
 - Temp files: the PowerShell scripts under `cicd/` remove through the guard.
 	- ID: 2026110315184983
@@ -10278,7 +10280,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- ID: 2026110216492601
 	- Type: Task
 	- Status: Done
-		- Decided: b29w keeps its lock, since its screen is the laptop's own. The windowed tests go to vm925w-iommu instead, where wintest's session never locks.
 	- Priority|Severity: Avg
 	- Opened: 20261102-164926
 	- Opened by: 2026110216323705
@@ -10291,11 +10292,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- vm925w-iommu never locks wintest's session.
 		- debgn and dcd70 pass in the lane's desktop step there.
 	- Decisions:
+		- b29w keeps its lock, since its screen is the laptop's own. The windowed tests go to vm925w-iommu instead, where wintest's session never locks.
 		- vm925w-iommu signs in as wintest at boot (`AutoAdminLogon`), since the VM state helper starts it from off for a lane and shuts it down after. Its console lock, display off and sleep on AC were already off, and wintest has no screen saver. The old Winlogon values are kept on b23.
 		- Its SPICE port, which only Looking Glass input uses, moved from 5900 to 5999, so a guest that takes the first free port can't stop it starting. Looking Glass's `client.ini` names the new port.
 		- Sending the windowed tests there from a b29w gate is 2026103116203063.
 	- Test case: debgn and dcd70, in the lane's desktop step on vm925w-iommu.
-	- 20261103: there were 2 lane runs on vm925w-iommu from off. The first stopped at depf5, since vm925w has a native mingw64 curl that comes first under MINGW64 and can't read MSYS paths. `fetch-sysroot.bash` and `msys2-pins.bash` now use MSYS's curl then (`curlpick`, merged). The second passed: the gate, then the desktop step as wintest with 16 OK, 0 failed, 2 skipped, debgn, dcd70, and ddqdq included.
+	- Verified: 20261103, there were 2 lane runs on vm925w-iommu from off. The first stopped at depf5, since vm925w has a native mingw64 curl that comes first under MINGW64 and can't read MSYS paths. `fetch-sysroot.bash` and `msys2-pins.bash` now use MSYS's curl then (`curlpick`, merged). The second passed: the gate, then the desktop step as wintest with 16 OK, 0 failed, 2 skipped, debgn, dcd70, and ddqdq included.
 	- Acceptance signoff: Self-closed: debgn and dcd70 pass in wintest's session on vm925w-iommu, started from off, which signed in by itself and reads as unlocked.
 	- Closed: 20261103-114500
 
