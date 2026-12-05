@@ -1,6 +1,6 @@
 /* Telling a file on a drive that plugs in from one on a fixed disk, and the setting that keeps checksums off the first kind.
  *
- * On Linux the block device folders come from a made-up sysfs, laid out as the kernel lays them out, with the scratch file's own device number pointing into it. Elsewhere only a scratch file on a fixed disk is checked, which must not count.
+ * On Linux the block device folders come from a made-up sysfs, laid out as the kernel lays them out, with the scratch file's own device number pointing into it. Elsewhere only a scratch file on a fixed disk is checked, and it can't count as external.
  *
  * NEMO_TEST_EXTERNAL_DIR names a folder on a real external drive, such as a USB disk on a Windows test box, and then the real calls have to say so. */
 
@@ -115,7 +115,7 @@ check_sysfs (GFile *file)
 }
 #endif
 
-/* A file on an external drive takes a checksum only with file-cache.save-checksum-external on too. A file on a fixed disk doesn't care about that one. */
+/* A file on an external drive takes a checksum only with file-cache.save-checksum-external on too. On a fixed disk that setting doesn't matter. */
 static void
 check_setting (GFile *file, gboolean external)
 {
@@ -156,7 +156,7 @@ main (int argc, char **argv)
 
 	scratch = test_scratch_dir ("nemo-external-XXXXXX", NULL);
 	if (scratch == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
+		g_printerr ("FAIL couldn't make a temp dir\n");
 		return EXIT_FAILURE;
 	}
 	path = g_build_filename (scratch, "file.bin", NULL);

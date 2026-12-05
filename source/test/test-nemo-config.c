@@ -66,9 +66,7 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, const char *key, G_GNUC_UNUSED
 
 /* bind target */
 
-/* Iterate the main context until @count moves past @from, or 10 s on this
-   box's scale pass. The file monitor is async, and a loaded sanitizer run
-   went past a fixed 2 s. */
+/* Iterate the main context until @count moves past @from, or 10 s scaled to this box. The file monitor is async, and a loaded sanitizer run went past a fixed 2 s. */
 static void
 wait_for_change (int *count, int from)
 {
