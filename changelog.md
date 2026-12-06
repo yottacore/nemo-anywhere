@@ -17,7 +17,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 -->
 
-## vNEXT - unreleased
+## v1.0.0-beta3 - 2026-12-05
+
+### Notes
+
+- The delete test guard is on in this beta. Every trash, delete, and move asks first and shows where the request came from. It isn't a sign of a problem, and it can be turned off in Settings, Behavior, Trash.
+
+- Settings from beta2 are converted to the new format on the first start.
+
+- The Windows executables aren't signed yet, so Windows may warn before the first start.
 
 ### Added
 
