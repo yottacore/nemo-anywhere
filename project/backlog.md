@@ -868,6 +868,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- 20261205: wintest on b29w's console idle-locks after the display turns off, so every lane run skipped its 26 desktop tests. The same steps by hand unlocked it with no password, and the desktop tests then passed.
 	- Test case: a test-lane.bash case with `FAKE_LOCKED=1` where the fake unlock succeeds: the lane runs the unlock, then the desktop tests, then the lock. Another where it fails: a SKIP as now.
 
+- Tests: ddqm2, the Windows launch environment test, can time out waiting for the file type's program on b29w.
+	- ID: 2026120518390501
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261205-183905
+	- Opened by: beta3 cut
+	- Target OS: Windows
+	- Target version: rc.2
+	- Progress log:
+		- 20261205: failed once in the native gate on b29w at `25cbf52e`, "open: the program never wrote what it saw", after its 30 s wait. The next run of the same commit passed it in 5.5 s. Nothing in the test or the launch code changed since it last passed.
+	- Test case: ddqm2 Launch environment win32 test
+
 - Tests: ddetk, the stopped 7z leak test, times out at its 30 s limit when the box is busy.
 	- ID: 2026120316450741
 	- Type: Bug
@@ -2145,6 +2158,27 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Name every parameter of `Join-Path` and `Split-Path` in committed scripts, about 158 lines under `cicd/win/` and `utility/`.
 		- Lint fails on a positional one. PSScriptAnalyzer's own positional rule only flags 3 or more.
 	- Test case: the lint step, with a positional `Join-Path` added to a script.
+
+- macOS: the build and 4 tests broke after Dec 1, and Open With warned on a typed command.
+	- ID: 2026120518390500
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261205-183905
+	- Opened by: beta3 cut
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: dg28b's probe included `malloc.h`, which macOS doesn't have, so the mac build stopped there. Behind it, 4 tests failed on macOS: dg5b4, ddhtb, dd3y3 and dg2aq.
+	- Actual cause:
+		- dg5b4: GIO on macOS makes no app info from a command line, so the Open With box compared a NULL app info with every recommended program. Harmless apart from the warnings.
+		- ddhtb: macOS has its own type names, such as `public.symlink`, and takes a file with no extension as `public.data`.
+		- dd3y3: APFS takes "STRASSE" and "Straße" as one name, so the sharp s case can't be set up there.
+		- dg2aq: macOS's temp folder ends in a slash, which the test kept and a bookmark drops.
+	- Actual fix: the probe uses `malloc_size` on macOS. The Open With box leaves Set as default and Add off when there's no app info. ddhtb maps MIME types first and names the linked file `.txt`. dd3y3 skips the sharp s case when both names are one file. dg2aq makes the folder's URI the way the bookmark list does.
+	- Branch: macmalloc
+	- Test case: dg28b, dg5b4, ddhtb, dd3y3 and dg2aq.
+	- Verified: 20261205, the mac suite passed 217 with none failed, and the 5 tests pass on Linux.
+	- Closed: 20261205
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260

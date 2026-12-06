@@ -394,11 +394,12 @@ custom_entry_changed_cb (GtkEditable *entry, gpointer user_data)
         GAppInfo *info = g_app_info_create_from_commandline (entry_text, nice_name,
                                                              G_APP_INFO_CREATE_NONE, NULL);
         default_app = default_app_for_type (chooser);
+        /* macOS's GIO makes no app info from a command line, so info can be NULL there. */
         gtk_widget_set_sensitive (chooser->details->set_as_default_button,
-                      default_app == NULL || !g_app_info_equal (info, default_app));
+                      info != NULL && (default_app == NULL || !g_app_info_equal (info, default_app)));
 
         gtk_widget_set_sensitive (chooser->details->add_button,
-                      app_info_can_add (info, chooser->details->content_type));
+                      info != NULL && app_info_can_add (info, chooser->details->content_type));
 
         g_clear_object (&default_app);
         if (chooser->details->custom_info != NULL) {
