@@ -1,7 +1,7 @@
 # Meson build file
 
 # https://github.com/linuxmint/nemo
-project('nemo-anywhere', 'c', version : '1.0.0-beta2', meson_version : '>=0.56.0',
+project('nemo-anywhere', 'c', version : '1.0.0-beta3', meson_version : '>=0.56.0',
   default_options : [ 'c_std=c17', 'warning_level=2' ])
 
 # Install slug: co-install alongside upstream Nemo without file/bus/schema clashes.
