@@ -241,10 +241,21 @@ check_unreadable (const char *path, const char *line)
 	g_free (metadata);
 }
 
+/* As the bookmark list writes it. macOS's temp folder ends in a slash, which a GFile drops. */
+static char *
+tmp_dir_uri (void)
+{
+	GFile *tmp = g_file_new_for_path (g_get_tmp_dir ());
+	char *uri = g_file_get_uri (tmp);
+
+	g_object_unref (tmp);
+	return uri;
+}
+
 static void
 check_snapshot (const char *path, const char *line)
 {
-	char *tmp_uri = g_filename_to_uri (g_get_tmp_dir (), NULL, NULL);
+	char *tmp_uri = tmp_dir_uri ();
 	char *held = g_strdup_printf ("%s%s B\n%s C\n", line, tmp_uri, tmp_uri);
 	char *after = g_strdup_printf ("%s C\n%s B\n", tmp_uri, tmp_uri);
 	gint64 give_up_at;
@@ -433,7 +444,7 @@ check_windows (const char *self, const char *path)
 static void
 check_inflight (const char *path, const char *line)
 {
-	char *tmp_uri = g_filename_to_uri (g_get_tmp_dir (), NULL, NULL);
+	char *tmp_uri = tmp_dir_uri ();
 	char *theirs = g_strdup_printf ("%s%s X\n", line, tmp_uri);
 	NemoBookmarkList *bookmarks;
 	char *text;

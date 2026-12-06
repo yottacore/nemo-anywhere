@@ -235,18 +235,23 @@ check_shortcut (const char *dir)
 
 		check (nemo_lnk_write (strasse, target, TRUE, NULL));
 		check (g_file_set_contents (sharp, "s", -1, NULL));
-		check (!nemo_link_edit_shortcut (strasse, "Stra\xc3\x9f" "e", FALSE, NULL, NULL, NULL, &error));
-		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
-		g_clear_error (&error);
-		check (reads_as (sharp, "s"));
-		check (has_entry (dir, "STRASSE.lnk"));
+		if (reads_as (strasse, "s")) {
+			/* APFS folds sharp s to "ss", so there the 2 names are one file and this case can't be set up. */
+			g_print ("SKIP: the sharp s case, since this file system takes both names as one file\n");
+		} else {
+			check (!nemo_link_edit_shortcut (strasse, "Stra\xc3\x9f" "e", FALSE, NULL, NULL, NULL, &error));
+			check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
+			g_clear_error (&error);
+			check (reads_as (sharp, "s"));
+			check (has_entry (dir, "STRASSE.lnk"));
 
-		check (nemo_link_edit_shortcut (strasse, "Strasse", FALSE, NULL, NULL, NULL, &error));
-		g_clear_error (&error);
-		/* Wine finds the old spelling as the new name's file and leaves the name as it was. */
-		check (has_entry (dir, "Strasse.lnk") || (test_under_wine () && has_entry (dir, "STRASSE.lnk")));
-		check (!has_entry (dir, "STRASSE.lnk") || test_under_wine ());
-		check (reads_as (sharp, "s"));
+			check (nemo_link_edit_shortcut (strasse, "Strasse", FALSE, NULL, NULL, NULL, &error));
+			g_clear_error (&error);
+			/* Wine finds the old spelling as the new name's file and leaves the name as it was. */
+			check (has_entry (dir, "Strasse.lnk") || (test_under_wine () && has_entry (dir, "STRASSE.lnk")));
+			check (!has_entry (dir, "STRASSE.lnk") || test_under_wine ());
+			check (reads_as (sharp, "s"));
+		}
 		g_free (strasse);
 		g_free (sharp);
 	}

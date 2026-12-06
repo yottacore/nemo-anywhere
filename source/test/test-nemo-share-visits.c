@@ -416,6 +416,15 @@ check_listing_names (const char *dir)
 	}
 }
 
+/* macOS gives its own type names, such as public.symlink, so the MIME type is mapped first. */
+static gboolean
+has_type (GList *types, const char *mime)
+{
+	g_autofree char *type = g_content_type_from_mime_type (mime);
+
+	return g_list_find_custom (types, type != NULL ? type : mime, (GCompareFunc) g_strcmp0) != NULL;
+}
+
 /* A folder's type list, as Properties shows, reads a link onto the share as
    a link. One to a local file still counts as what it points at. */
 static void
@@ -425,7 +434,7 @@ check_type_list (void)
 	g_autofree char *pics = g_build_filename (nas, "pics", NULL);
 	g_autofree char *note = g_build_filename (local, "note.txt", NULL);
 	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
-	g_autofree char *to_note = g_build_filename (dir, "to-note", NULL);
+	g_autofree char *to_note = g_build_filename (dir, "to-note.txt", NULL);
 	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
 	NemoFile *file;
 	GList *types = NULL;
@@ -443,9 +452,9 @@ check_type_list (void)
 	wait_loaded ();
 
 	check (nemo_file_get_directory_item_mime_types (file, &types));
-	check (g_list_find_custom (types, "inode/symlink", (GCompareFunc) g_strcmp0) != NULL);
-	check (g_list_find_custom (types, "inode/directory", (GCompareFunc) g_strcmp0) == NULL);
-	check (g_list_find_custom (types, "text/plain", (GCompareFunc) g_strcmp0) != NULL);
+	check (has_type (types, "inode/symlink"));
+	check (!has_type (types, "inode/directory"));
+	check (has_type (types, "text/plain"));
 	if (failures > 0) {
 		GList *l;
 		for (l = types; l != NULL; l = l->next) {

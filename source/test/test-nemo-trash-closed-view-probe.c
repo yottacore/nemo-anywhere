@@ -33,7 +33,13 @@
 #define _GNU_SOURCE
 
 #include <dlfcn.h>
+#ifdef __APPLE__
+/* Never loaded on macOS, since the test skips there, but still built. */
+#include <malloc/malloc.h>
+#define malloc_usable_size malloc_size
+#else
 #include <malloc.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
