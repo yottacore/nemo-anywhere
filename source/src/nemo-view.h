@@ -150,6 +150,10 @@ struct NemoViewClass {
 
 	char *	(* get_backing_uri)		(NemoView *view);
 
+	/* Where Create link, Compress and Extract here put what they make.
+	 * Defaults to get_backing_uri's base. */
+	char *	(* get_beside_uri)		(NemoView *view);
+
 	/* get_selection is not a signal; it is just a function pointer for
 	 * subclasses to replace (override). Subclasses must replace it
 	 * with a function that returns a newly-allocated GList of
@@ -200,24 +204,22 @@ struct NemoViewClass {
 
 	guint    (* get_item_count)             (NemoView *view);
 
-        /* bump_zoom_level is a function pointer that subclasses must override
-         * to change the zoom level of an object. */
-        void    (* bump_zoom_level)      	(NemoView *view,
-					  	 int zoom_increment);
+        /* A size throughout is a number of pixels. bump steps to the next stop
+         * either side, so the keyboard stays coarse while the slider is fine. */
+        void    (* bump_icon_size)      	(NemoView *view,
+					  	 int direction);
 
-        /* zoom_to_level is a function pointer that subclasses must override
-         * to set the zoom level of an object to the specified level. */
-        void    (* zoom_to_level) 		(NemoView *view, 
-        				         NemoZoomLevel level);
+        void    (* set_icon_size) 		(NemoView *view,
+        				         gint size);
 
-        NemoZoomLevel (* get_zoom_level)    (NemoView *view);
+        gint    (* get_icon_size)               (NemoView *view);
 
-	/* restore_default_zoom_level is a function pointer that subclasses must override
-         * to restore the zoom level of an object to a default setting. */
-        void    (* restore_default_zoom_level) (NemoView *view);
+	/* restore_default_icon_size is a function pointer that subclasses must override
+         * to restore the size of an object to a default setting. */
+        void    (* restore_default_icon_size) (NemoView *view);
 
-    /* return the default zoom level for the current view */
-        NemoZoomLevel  (* get_default_zoom_level)   (NemoView *view);
+    /* return the default size for the current view */
+        gint    (* get_default_icon_size)   (NemoView *view);
         /* can_zoom_in is a function pointer that subclasses must override to
          * return whether the view is at maximum size (furthest-in zoom level) */
         gboolean (* can_zoom_in)	 	(NemoView *view);
@@ -315,6 +317,15 @@ struct NemoViewClass {
         /* Signals used only for keybindings */
         gboolean (* trash)                         (NemoView *view);
         gboolean (* delete)                        (NemoView *view);
+
+	/* Where the selected item the keyboard menu is for sits, in the
+	   view's coordinates. FALSE when none is in sight. */
+	gboolean (* get_selection_menu_rect)   (NemoView          *view,
+						GdkRectangle      *rect);
+
+	/* Nemo Anywhere: the tree's pick of the viewed folder marks every
+	   item, not only the selected ones. */
+	void     (* marks_all_changed)         (NemoView          *view);
 };
 
 /* GObject support */
@@ -323,6 +334,9 @@ GType               nemo_view_get_type                         (void);
 /* Functions callable from the user interface and elsewhere. */
 NemoWindow     *nemo_view_get_nemo_window              (NemoView  *view);
 NemoWindowSlot *nemo_view_get_nemo_window_slot     (NemoView  *view);
+gboolean        nemo_view_get_marks_all            (NemoView  *view);
+void            nemo_view_set_marks_all            (NemoView  *view,
+						    gboolean   marks_all);
 char *              nemo_view_get_uri                          (NemoView  *view);
 
 void                nemo_view_display_selection_info           (NemoView  *view);
@@ -374,8 +388,18 @@ gboolean            nemo_view_handle_scroll_event              (NemoView  *view,
 void                nemo_view_freeze_updates                   (NemoView  *view);
 void                nemo_view_unfreeze_updates                 (NemoView  *view);
 gboolean            nemo_view_get_is_renaming                  (NemoView  *view);
+/* For the end of an in-place rename. TRUE when the name was a path for a
+   folder New folder just made, and the path is being made instead. */
+gboolean            nemo_view_rename_new_folder_nested         (NemoView   *view,
+								NemoFile   *file,
+								const char *new_name);
 void                nemo_view_set_is_renaming                  (NemoView  *view,
 								    gboolean       renaming);
+void                nemo_view_set_wants_owner                 (NemoView  *view,
+							       gboolean   wants_owner);
+gboolean            nemo_view_get_wants_owner                 (NemoView  *view);
+gboolean            nemo_view_take_own_delete                 (NemoView  *view,
+							       NemoFile  *file);
 void                nemo_view_add_subdirectory                (NemoView  *view,
 								   NemoDirectory*directory);
 void                nemo_view_remove_subdirectory             (NemoView  *view,
@@ -388,6 +412,7 @@ const char *      nemo_view_get_view_id                (NemoView      *view);
 
 /* file operations */
 char *            nemo_view_get_backing_uri            (NemoView      *view);
+char *            nemo_view_get_beside_uri             (NemoView      *view);
 void              nemo_view_move_copy_items            (NemoView      *view,
 							    const GList       *item_uris,
 							    GArray            *relative_item_points,
@@ -405,6 +430,7 @@ void              nemo_view_new_file_with_initial_contents (NemoView *view,
 /* selection handling */
 int               nemo_view_get_selection_count        (NemoView      *view);
 GList *           nemo_view_get_selection              (NemoView      *view);
+GList *           nemo_view_get_acted_on               (NemoView      *view);
 GList *           nemo_view_peek_selection             (NemoView      *view);
 gint              nemo_view_get_selection_count        (NemoView      *view);
 void              nemo_view_set_selection              (NemoView      *view,
@@ -421,19 +447,21 @@ void              nemo_view_scroll_to_file             (NemoView      *view,
 							    const char        *uri);
 char *            nemo_view_get_title                  (NemoView      *view);
 gboolean          nemo_view_supports_zooming           (NemoView      *view);
-void              nemo_view_bump_zoom_level            (NemoView      *view,
-							    int                zoom_increment);
-void              nemo_view_zoom_to_level              (NemoView      *view,
-							    NemoZoomLevel  level);
-void              nemo_view_restore_default_zoom_level (NemoView      *view);
+void              nemo_view_bump_icon_size             (NemoView      *view,
+							    int                direction);
+void              nemo_view_set_icon_size              (NemoView      *view,
+							    gint               size);
+void              nemo_view_restore_default_icon_size  (NemoView      *view);
 gboolean          nemo_view_can_zoom_in                (NemoView      *view);
 gboolean          nemo_view_can_zoom_out               (NemoView      *view);
-NemoZoomLevel nemo_view_get_zoom_level             (NemoView      *view);
+gint              nemo_view_get_icon_size              (NemoView      *view);
 void              nemo_view_pop_up_location_context_menu (NemoView    *view,
 							      GdkEventButton  *event,
 							      const char      *location);
 void              nemo_view_grab_focus                 (NemoView      *view);
 void              nemo_view_update_menus               (NemoView      *view);
 void              nemo_view_new_folder                 (NemoView      *view);
+/* The same terminal for the window's button as for the view's menus. */
+void              nemo_view_open_in_terminal           (const gchar   *path);
 
 #endif /* NEMO_VIEW_H */

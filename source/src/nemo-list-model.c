@@ -36,6 +36,7 @@
 
 #include <libegg/eggtreemultidnd.h>
 #include <eel/eel-graphic-effects.h>
+#include <eel/eel-analyzer.h>
 #include <libnemo-private/nemo-dnd.h>
 #include <libnemo-private/nemo-file-utilities.h>
 
@@ -102,10 +103,31 @@ struct FileEntry {
 	FileEntry *parent;
 	GSequence *files;
 	GSequenceIter *ptr;
+	/* Set on the folder rows that grouped search results hang off. Those rows
+	 * stand for a folder nobody asked to open, so they must not be monitored,
+	 * unloaded on collapse, or announced as a loaded subdirectory. The label is
+	 * what the Name column shows instead of the folder's own name. */
+	char *label;
+	guint search_group : 1;
 	guint loaded : 1;
     guint expanding : 1;
     guint ok_to_show_thumb : 1;
+    /* The last icon drawn, since GtkTreeView asks again on every draw. Not
+     * kept while a drag or a cut highlight is on. */
+    cairo_surface_t *icon_surface;
+    guint icon_surface_column : 8;
+    guint icon_surface_scale : 8;
+    guint icon_surface_thumb : 1;
 };
+
+static void
+file_entry_clear_icon_cache (FileEntry *file_entry)
+{
+    if (file_entry->icon_surface != NULL) {
+        cairo_surface_destroy (file_entry->icon_surface);
+        file_entry->icon_surface = NULL;
+    }
+}
 
 G_DEFINE_TYPE_WITH_CODE (NemoListModel, nemo_list_model, G_TYPE_OBJECT,
 			 G_IMPLEMENT_INTERFACE (GTK_TYPE_TREE_MODEL,
@@ -125,6 +147,8 @@ static GtkTargetList *drag_target_list = NULL;
 static void
 file_entry_free (FileEntry *file_entry)
 {
+	file_entry_clear_icon_cache (file_entry);
+	g_free (file_entry->label);
 	nemo_file_unref (file_entry->file);
 	if (file_entry->reverse_map) {
 		g_hash_table_destroy (file_entry->reverse_map);
@@ -140,7 +164,7 @@ file_entry_free (FileEntry *file_entry)
 }
 
 static GtkTreeModelFlags
-nemo_list_model_get_flags (GtkTreeModel *tree_model)
+nemo_list_model_get_flags (G_GNUC_UNUSED GtkTreeModel *tree_model)
 {
 	return GTK_TREE_MODEL_ITERS_PERSIST;
 }
@@ -310,14 +334,25 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
             NemoFileIconFlags flags;
             cairo_surface_t *surface;
             int icon_size, icon_scale;
-            NemoZoomLevel zoom_level;
             GdkPixbuf *icon, *rendered_icon;
             NemoIconInfo *icon_info;
             GList *emblem_icons, *l;
+            gboolean cacheable;
 
-			zoom_level = nemo_list_model_get_zoom_level_from_column_id (column);
-			icon_size = nemo_get_list_icon_size_for_zoom_level (zoom_level);
+			icon_size = nemo_list_model_get_icon_size_from_column_id (column);
             icon_scale = nemo_list_model_get_icon_scale (model);
+
+            cacheable = model->details->drag_view == NULL &&
+                        model->details->highlight_files == NULL;
+
+            if (cacheable &&
+                file_entry->icon_surface != NULL &&
+                file_entry->icon_surface_column == (guint) column &&
+                file_entry->icon_surface_scale == (guint) icon_scale &&
+                file_entry->icon_surface_thumb == file_entry->ok_to_show_thumb) {
+                g_value_set_boxed (value, file_entry->icon_surface);
+                break;
+            }
 
 			flags = NEMO_FILE_ICON_FLAGS_FORCE_THUMBNAIL_SIZE |
 				NEMO_FILE_ICON_FLAGS_USE_MOUNT_ICON_AS_EMBLEM;
@@ -344,8 +379,18 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
 				}
 			}
 
-            icon_info = nemo_file_get_icon (file, icon_size, 0, icon_scale, flags);
-            emblem_icons = nemo_file_get_emblem_icons (file, parent_file);
+            if (file_entry->search_group && !nemo_file_is_directory (file)) {
+                /* Nothing read that folder, so the file has no info to build an
+                   icon from - but a group row is a folder whatever it says. */
+                GIcon *folder_icon = g_themed_icon_new ("folder");
+
+                icon_info = nemo_icon_info_lookup (folder_icon, icon_size, icon_scale);
+                emblem_icons = NULL;
+                g_object_unref (folder_icon);
+            } else {
+                icon_info = nemo_file_get_icon (file, icon_size, 0, icon_scale, flags);
+                emblem_icons = nemo_file_get_emblem_icons (file, parent_file);
+            }
 
             if (emblem_icons) {
                 GdkPixbuf *initial_pixbuf;
@@ -354,7 +399,7 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
                 gint w, h, s;
                 gboolean bad_ratio;
 
-                initial_pixbuf = nemo_icon_info_get_pixbuf_at_size (icon_info, icon_size * icon_scale);
+                initial_pixbuf = nemo_icon_info_get_pixbuf_at_size (icon_info, (gsize) icon_size * icon_scale);
 
                 w = gdk_pixbuf_get_width (initial_pixbuf);
                 h = gdk_pixbuf_get_height (initial_pixbuf);
@@ -388,7 +433,7 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
                 g_object_unref (gicon);
             }
 
-			icon = nemo_icon_info_get_pixbuf_at_size (icon_info, icon_size * icon_scale);
+			icon = nemo_icon_info_get_pixbuf_at_size (icon_info, (gsize) icon_size * icon_scale);
 
 			nemo_icon_info_unref (icon_info);
 
@@ -405,6 +450,15 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
 			}
 
             surface = gdk_cairo_surface_create_from_pixbuf (icon, icon_scale, NULL);
+
+            if (cacheable) {
+                file_entry_clear_icon_cache (file_entry);
+                file_entry->icon_surface = cairo_surface_reference (surface);
+                file_entry->icon_surface_column = column;
+                file_entry->icon_surface_scale = icon_scale;
+                file_entry->icon_surface_thumb = file_entry->ok_to_show_thumb;
+            }
+
             g_value_take_boxed (value, surface);
 			g_object_unref (icon);
 		}
@@ -412,7 +466,8 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
 	case NEMO_LIST_MODEL_FILE_NAME_IS_EDITABLE_COLUMN:
 		g_value_init (value, G_TYPE_BOOLEAN);
 
-                g_value_set_boolean (value, file != NULL && nemo_file_can_rename (file));
+                g_value_set_boolean (value, file != NULL && !file_entry->search_group &&
+                                            nemo_file_can_rename (file));
                 break;
     case NEMO_LIST_MODEL_TEXT_WEIGHT_COLUMN:
         g_value_init (value, G_TYPE_INT);
@@ -447,7 +502,9 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
 			g_object_get (nemo_column,
 				      "attribute_q", &attribute,
 				      NULL);
-			if (file != NULL) {
+			if (file_entry->label != NULL && attribute == attribute_name_q) {
+				g_value_set_string (value, file_entry->label);
+			} else if (file != NULL) {
                 if (attribute == attribute_search_result_count_q) {
                     str = nemo_file_get_search_result_count_as_string (file, (gpointer) model->details->view_dir);
                 } else {
@@ -455,11 +512,13 @@ nemo_list_model_get_value (GtkTreeModel *tree_model, GtkTreeIter *iter, int colu
                 }
 				g_value_take_string (value, str);
 			} else if (attribute == attribute_name_q) {
+				EEL_ANALYZER_SKIP ("null-dereference") // a row with no file is a folder's placeholder, so it has a parent
 				if (file_entry->parent->loaded) {
 					g_value_set_string (value, _("(Empty)"));
 				} else {
 					g_value_set_string (value, _("Loading..."));
 				}
+				EEL_ANALYZER_END
 			}
 		} else {
 			g_assert_not_reached ();
@@ -639,7 +698,7 @@ dir_to_iters (struct GetIters *data,
 }
 
 static void
-file_to_iter_cb (gpointer  key,
+file_to_iter_cb (G_GNUC_UNUSED gpointer  key,
 		 gpointer  value,
 		 gpointer  user_data)
 {
@@ -651,6 +710,7 @@ file_to_iter_cb (gpointer  key,
 	dir_to_iters (data, dir_file_entry->reverse_map);
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_list_model_get_all_iters_for_file (NemoListModel *model, NemoFile *file)
 {
@@ -719,6 +779,12 @@ nemo_list_model_file_entry_compare_func (gconstpointer a,
 
 	file_entry1 = (FileEntry *)a;
 	file_entry2 = (FileEntry *)b;
+
+	/* Group rows sort on the path they show, not on the folder's own name. */
+	if (file_entry1->label != NULL && file_entry2->label != NULL) {
+		result = g_utf8_collate (file_entry1->label, file_entry2->label);
+		return model->details->order == GTK_SORT_DESCENDING ? -result : result;
+	}
 
 	if (file_entry1->file != NULL && file_entry2->file != NULL) {
 		result = nemo_file_compare_for_sort_by_attribute_q (file_entry1->file, file_entry2->file,
@@ -870,13 +936,13 @@ nemo_list_model_set_sort_column_id (GtkTreeSortable *sortable, gint sort_column_
 }
 
 static gboolean
-nemo_list_model_has_default_sort_func (GtkTreeSortable *sortable)
+nemo_list_model_has_default_sort_func (G_GNUC_UNUSED GtkTreeSortable *sortable)
 {
 	return FALSE;
 }
 
 static gboolean
-nemo_list_model_multi_row_draggable (EggTreeMultiDragSource *drag_source, GList *path_list)
+nemo_list_model_multi_row_draggable (G_GNUC_UNUSED EggTreeMultiDragSource *drag_source, G_GNUC_UNUSED GList *path_list)
 {
 	return TRUE;
 }
@@ -900,7 +966,8 @@ each_path_get_data_binder (NemoDragEachSelectedItemDataGet data_get,
 
 	g_return_if_fail (info->model->details->drag_view);
 
-	column = gtk_tree_view_get_column (info->model->details->drag_view, 0);
+	/* Name's, which isn't column 0 behind Nemo Anywhere's checkmarks. */
+	column = gtk_tree_view_get_expander_column (info->model->details->drag_view);
 
 	for (l = info->path_list; l != NULL; l = l->next) {
 		row = l->data;
@@ -925,6 +992,7 @@ each_path_get_data_binder (NemoDragEachSelectedItemDataGet data_get,
 				     data);
 
 			g_free (uri);
+			g_free (path_str);
 
 			nemo_file_unref (file);
 		}
@@ -968,7 +1036,7 @@ nemo_list_model_multi_drag_data_get (EggTreeMultiDragSource *drag_source,
 }
 
 static gboolean
-nemo_list_model_multi_drag_data_delete (EggTreeMultiDragSource *drag_source, GList *path_list)
+nemo_list_model_multi_drag_data_delete (G_GNUC_UNUSED EggTreeMultiDragSource *drag_source, G_GNUC_UNUSED GList *path_list)
 {
 	return TRUE;
 }
@@ -1128,6 +1196,14 @@ update_dummy_row (NemoListModel *model,
                 }
             }
         }
+    } else if (!file_entry->search_group && !file_entry->expanding
+               && file_entry->files != NULL
+               && g_sequence_get_length (file_entry->files) == 0) {
+        /* Empty when it was last looked at, and not any more. Nothing watches
+           a folder nobody opened, so an in-app move or copy into it is the
+           only word we get, and without this the expander never comes back. */
+        add_dummy_row (model, file_entry);
+        changed = TRUE;
     }
 
     file_entry->expanding = FALSE;
@@ -1152,6 +1228,9 @@ nemo_list_model_file_changed (NemoListModel *model, NemoFile *file,
 	if (!ptr) {
 		return;
 	}
+
+	/* Icon, thumbnail and theme changes all come through here. */
+	file_entry_clear_icon_cache (g_sequence_get (ptr));
 
 	pos_before = g_sequence_iter_get_position (ptr);
 
@@ -1203,6 +1282,9 @@ nemo_list_model_file_changed (NemoListModel *model, NemoFile *file,
 
     if (nemo_file_is_directory (file)) {
         if (update_dummy_row (model, file, g_sequence_get (ptr))) {
+            /* Removing the dummy row bumps the model stamp, so the iter built
+               above no longer validates. */
+            nemo_list_model_ptr_to_iter (model, ptr, &iter);
             gtk_tree_model_row_has_child_toggled (GTK_TREE_MODEL (model),
                                                   path, &iter);
         }
@@ -1220,7 +1302,34 @@ nemo_list_model_is_empty (NemoListModel *model)
 guint
 nemo_list_model_get_length (NemoListModel *model)
 {
-	return g_sequence_get_length (model->details->files);
+	GSequenceIter *ptr;
+	FileEntry *file_entry;
+	guint length, children;
+
+	length = 0;
+
+	for (ptr = g_sequence_get_begin_iter (model->details->files);
+	     !g_sequence_iter_is_end (ptr);
+	     ptr = g_sequence_iter_next (ptr)) {
+		file_entry = g_sequence_get (ptr);
+
+		if (!file_entry->search_group) {
+			length++;
+			continue;
+		}
+
+		/* A group row is a heading rather than a result, so what counts is
+		   the matches under it - less the placeholder a fresh one has. */
+		children = g_sequence_get_length (file_entry->files);
+		if (children == 1 &&
+		    ((FileEntry *) g_sequence_get (g_sequence_get_begin_iter (file_entry->files)))->file == NULL) {
+			children = 0;
+		}
+
+		length += children;
+	}
+
+	return length;
 }
 
 static void
@@ -1266,7 +1375,8 @@ nemo_list_model_remove (NemoListModel *model, GtkTreeIter *iter)
 	}
 
 	parent_file_entry = file_entry->parent;
-	if (parent_file_entry && g_sequence_get_length (parent_file_entry->files) == 1 &&
+	if (parent_file_entry && !parent_file_entry->search_group &&
+	    g_sequence_get_length (parent_file_entry->files) == 1 &&
 	    file_entry->file != NULL) {
 		/* this is the last non-dummy child, add a dummy node */
 		/* We need to do this before removing the last file to avoid
@@ -1284,9 +1394,11 @@ nemo_list_model_remove (NemoListModel *model, GtkTreeIter *iter)
     }
 
 	if (file_entry->subdirectory != NULL) {
-		g_signal_emit (model,
-			       list_model_signals[SUBDIRECTORY_UNLOADED], 0,
-			       file_entry->subdirectory);
+		if (!file_entry->search_group) {
+			g_signal_emit (model,
+				       list_model_signals[SUBDIRECTORY_UNLOADED], 0,
+				       file_entry->subdirectory);
+		}
 		g_hash_table_remove (model->details->directory_reverse_map,
 				     file_entry->subdirectory);
 	}
@@ -1347,6 +1459,7 @@ nemo_list_model_clear (NemoListModel *model)
 	nemo_list_model_clear_directory (model, model->details->files);
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_list_model_file_for_path (NemoListModel *model, GtkTreePath *path)
 {
@@ -1412,7 +1525,8 @@ nemo_list_model_unload_subdirectory (NemoListModel *model, GtkTreeIter *iter)
 
 	file_entry = g_sequence_get (iter->user_data);
 	if (file_entry->file == NULL ||
-	    file_entry->subdirectory == NULL) {
+	    file_entry->subdirectory == NULL ||
+	    file_entry->search_group) {
 		return;
 	}
 
@@ -1445,6 +1559,122 @@ nemo_list_model_unload_subdirectory (NemoListModel *model, GtkTreeIter *iter)
 	g_assert (g_hash_table_size (file_entry->reverse_map) == 0);
 	g_hash_table_destroy (file_entry->reverse_map);
 	file_entry->reverse_map = NULL;
+}
+
+/* Adds the folder row that grouped search results hang off, and hands back the
+   directory to pass to nemo_list_model_add_file for the matches under it. NULL
+   when the row is already there for some other reason. @created says whether
+   this call is what put it there, so the caller can expand it just the once.
+   Returns: (transfer none): owned by the row */
+NemoDirectory *
+nemo_list_model_add_search_group (NemoListModel *model,
+				  NemoFile      *dir_file,
+				  const char    *label,
+				  gboolean      *created)
+{
+	FileEntry *file_entry;
+	NemoDirectory *directory;
+	GSequenceIter *ptr;
+	GtkTreeIter iter;
+	GtkTreePath *path;
+
+	*created = FALSE;
+
+	ptr = g_hash_table_lookup (model->details->top_reverse_map, dir_file);
+	if (ptr != NULL) {
+		file_entry = g_sequence_get (ptr);
+		return file_entry->search_group ? file_entry->subdirectory : NULL;
+	}
+
+	directory = nemo_directory_get_for_file (dir_file);
+
+	if (g_hash_table_lookup (model->details->directory_reverse_map, directory) != NULL) {
+		/* Already standing in for a folder expanded somewhere in the tree. */
+		nemo_directory_unref (directory);
+		return NULL;
+	}
+
+	file_entry = g_new0 (FileEntry, 1);
+	file_entry->file = nemo_file_ref (dir_file);
+	file_entry->label = g_strdup (label);
+	file_entry->search_group = 1;
+	file_entry->subdirectory = directory;
+	file_entry->files = g_sequence_new ((GDestroyNotify) file_entry_free);
+	file_entry->reverse_map = g_hash_table_new (g_direct_hash, g_direct_equal);
+	file_entry->ok_to_show_thumb = TRUE;
+
+	file_entry->ptr = g_sequence_insert_sorted (model->details->files, file_entry,
+						    nemo_list_model_file_entry_compare_func, model);
+
+	g_hash_table_insert (model->details->top_reverse_map, dir_file, file_entry->ptr);
+	g_hash_table_insert (model->details->directory_reverse_map, directory, file_entry->ptr);
+
+	iter.stamp = model->details->stamp;
+	iter.user_data = file_entry->ptr;
+
+	path = gtk_tree_model_get_path (GTK_TREE_MODEL (model), &iter);
+	gtk_tree_model_row_inserted (GTK_TREE_MODEL (model), path, &iter);
+
+	/* Give it something to expand before the first match arrives. The first
+	   one added replaces it, the way a real subfolder's placeholder does. */
+	add_dummy_row (model, file_entry);
+	gtk_tree_model_row_has_child_toggled (GTK_TREE_MODEL (model), path, &iter);
+	gtk_tree_path_free (path);
+
+	*created = TRUE;
+
+	return directory;
+}
+
+gboolean
+nemo_list_model_search_group_is_empty (NemoListModel *model,
+				       NemoDirectory *directory)
+{
+	FileEntry *file_entry;
+	GSequenceIter *ptr;
+
+	ptr = g_hash_table_lookup (model->details->directory_reverse_map, directory);
+	if (ptr == NULL) {
+		return FALSE;
+	}
+
+	file_entry = g_sequence_get (ptr);
+
+	return file_entry->search_group && g_sequence_get_length (file_entry->files) == 0;
+}
+
+/* A group row is a heading rather than a result. Its file is the folder, which also contains files that didn't match. */
+gboolean
+nemo_list_model_iter_is_search_group (NemoListModel *model, GtkTreeIter *iter)
+{
+	FileEntry *file_entry;
+
+	g_return_val_if_fail (NEMO_IS_LIST_MODEL (model), FALSE);
+	g_return_val_if_fail (iter == NULL || iter->stamp == model->details->stamp, FALSE);
+
+	if (iter == NULL || g_sequence_iter_is_end (iter->user_data)) {
+		return FALSE;
+	}
+
+	file_entry = g_sequence_get (iter->user_data);
+
+	return file_entry->search_group;
+}
+
+void
+nemo_list_model_remove_search_group (NemoListModel *model,
+				     NemoDirectory *directory)
+{
+	GSequenceIter *ptr;
+	GtkTreeIter iter;
+
+	ptr = g_hash_table_lookup (model->details->directory_reverse_map, directory);
+	if (ptr == NULL || !((FileEntry *) g_sequence_get (ptr))->search_group) {
+		return;
+	}
+
+	nemo_list_model_ptr_to_iter (model, ptr, &iter);
+	nemo_list_model_remove (model, &iter);
 }
 
 
@@ -1526,53 +1756,36 @@ nemo_list_model_get_attribute_from_sort_column_id (NemoListModel *model,
 	return attribute;
 }
 
-NemoZoomLevel
-nemo_list_model_get_zoom_level_from_column_id (int column)
+/* The size columns run smallest to largest in the enum, so the offset from the
+   first of them is the step. */
+static const int size_columns[] = {
+	NEMO_LIST_MODEL_SMALLEST_ICON_COLUMN,
+	NEMO_LIST_MODEL_SMALLER_ICON_COLUMN,
+	NEMO_LIST_MODEL_SMALL_ICON_COLUMN,
+	NEMO_LIST_MODEL_STANDARD_ICON_COLUMN,
+	NEMO_LIST_MODEL_LARGE_ICON_COLUMN,
+	NEMO_LIST_MODEL_LARGER_ICON_COLUMN,
+	NEMO_LIST_MODEL_LARGEST_ICON_COLUMN
+};
+
+guint
+nemo_list_model_get_icon_size_from_column_id (int column)
 {
-	switch (column) {
-	case NEMO_LIST_MODEL_SMALLEST_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_SMALLEST;
-	case NEMO_LIST_MODEL_SMALLER_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_SMALLER;
-	case NEMO_LIST_MODEL_SMALL_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_SMALL;
-	case NEMO_LIST_MODEL_STANDARD_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_STANDARD;
-	case NEMO_LIST_MODEL_LARGE_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_LARGE;
-	case NEMO_LIST_MODEL_LARGER_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_LARGER;
-	case NEMO_LIST_MODEL_LARGEST_ICON_COLUMN:
-		return NEMO_ZOOM_LEVEL_LARGEST;
-        default:
-                break;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (size_columns); i++) {
+		if (size_columns[i] == column) {
+			return nemo_list_icon_size_from_legacy_level (i);
+		}
 	}
 
-	g_return_val_if_reached (NEMO_ZOOM_LEVEL_STANDARD);
+	g_return_val_if_reached (NEMO_LIST_ICON_SIZE_STANDARD);
 }
 
 int
-nemo_list_model_get_column_id_from_zoom_level (NemoZoomLevel zoom_level)
+nemo_list_model_get_column_id_for_icon_size (gint size)
 {
-	switch (zoom_level) {
-	case NEMO_ZOOM_LEVEL_SMALLEST:
-		return NEMO_LIST_MODEL_SMALLEST_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_SMALLER:
-		return NEMO_LIST_MODEL_SMALLER_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_SMALL:
-		return NEMO_LIST_MODEL_SMALL_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_STANDARD:
-		return NEMO_LIST_MODEL_STANDARD_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_LARGE:
-		return NEMO_LIST_MODEL_LARGE_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_LARGER:
-		return NEMO_LIST_MODEL_LARGER_ICON_COLUMN;
-	case NEMO_ZOOM_LEVEL_LARGEST:
-		return NEMO_LIST_MODEL_LARGEST_ICON_COLUMN;
-        case NEMO_ZOOM_LEVEL_NULL:
-    default:
-        g_return_val_if_reached (NEMO_LIST_MODEL_STANDARD_ICON_COLUMN);
-	}
+	return size_columns[nemo_icon_size_legacy_level (size)];
 }
 
 void
@@ -1590,6 +1803,21 @@ nemo_list_model_set_drag_view (NemoListModel *model,
 	model->details->drag_begin_y = drag_begin_y;
 }
 
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_list_model_drag_payload (NemoListModel *model,
+			      GList *path_list,
+			      guint info)
+{
+	DragDataGetInfo context;
+
+	context.model = model;
+	context.path_list = path_list;
+
+	return nemo_drag_selection_payload (info, &context, each_path_get_data_binder);
+}
+
+/* Returns: (transfer full): free with gtk_target_list_unref */
 GtkTargetList *
 nemo_list_model_get_drag_target_list (void)
 {

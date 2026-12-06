@@ -5,7 +5,9 @@
  * these fall back to harmless no-ops: no user/group database (empty lists,
  * NULL lookups), never root, chown trivially succeeds. Callers compile
  * unchanged and naturally degrade - the owner/group UI shows nothing and
- * set-owner/set-group operations fail cleanly. */
+ * set-owner/set-group operations fail cleanly.
+ *
+ * Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu) */
 
 #ifndef NEMO_POSIX_COMPAT_H
 #define NEMO_POSIX_COMPAT_H
@@ -43,6 +45,8 @@ struct group {
 static inline uid_t getuid  (void) { return NEMO_COMPAT_FAKE_UID; }
 static inline uid_t geteuid (void) { return NEMO_COMPAT_FAKE_UID; }
 static inline int   chown   (const char *path, uid_t owner, gid_t grp)
+	{ (void) path; (void) owner; (void) grp; return 0; }
+static inline int   lchown  (const char *path, uid_t owner, gid_t grp)
 	{ (void) path; (void) owner; (void) grp; return 0; }
 
 static inline struct passwd *getpwuid (uid_t uid)      { (void) uid;  return NULL; }

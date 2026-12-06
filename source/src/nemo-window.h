@@ -73,9 +73,6 @@ enum {
     SORT_DESCENDING = 1
 };
 
-#define NEMO_WINDOW_SIDEBAR_PLACES "places"
-#define NEMO_WINDOW_SIDEBAR_TREE "tree"
-
 typedef struct NemoWindowDetails NemoWindowDetails;
 
 typedef struct {
@@ -85,8 +82,6 @@ typedef struct {
 
         void   (* sync_title) (NemoWindow *window,
 			       NemoWindowSlot *slot);
-        NemoIconInfo * (* get_icon) (NemoWindow *window,
-                                         NemoWindowSlot *slot);
 
         void   (* prompt_for_location) (NemoWindow *window, const char *initial);
         void   (* close) (NemoWindow *window);
@@ -162,20 +157,28 @@ gboolean nemo_window_disable_chrome_mapping (GValue                *value,
                                              const NemoConfigValue *config_value,
                                              gpointer               user_data);
 
-void     nemo_window_set_sidebar_id (NemoWindow *window,
-                                    const gchar *id);
-
-const gchar *    nemo_window_get_sidebar_id (NemoWindow *window);
-
-void    nemo_window_set_show_sidebar (NemoWindow *window,
+void     nemo_window_set_show_places (NemoWindow *window,
                                       gboolean show);
 
-gboolean  nemo_window_get_show_sidebar (NemoWindow *window);
+gboolean nemo_window_get_show_places (NemoWindow *window);
+
+void     nemo_window_set_show_tree   (NemoWindow *window,
+                                      gboolean show);
+
+gboolean nemo_window_get_show_tree   (NemoWindow *window);
+
+/* True while either side pane is up. */
+gboolean nemo_window_get_show_sidebar (NemoWindow *window);
 
 const gchar *nemo_window_get_ignore_meta_view_id (NemoWindow *window);
 void         nemo_window_set_ignore_meta_view_id (NemoWindow *window, const gchar *id);
-gint         nemo_window_get_ignore_meta_zoom_level (NemoWindow *window);
-void         nemo_window_set_ignore_meta_zoom_level (NemoWindow *window, gint level);
+gint         nemo_window_get_ignore_meta_icon_size (NemoWindow *window);
+void         nemo_window_set_ignore_meta_icon_size (NemoWindow *window, gint size);
+gint         nemo_window_get_ignore_meta_image_icon_size (NemoWindow *window);
+void         nemo_window_set_ignore_meta_image_icon_size (NemoWindow *window, gint size);
+gint         nemo_window_get_ignore_meta_list_icon_size (NemoWindow *window);
+void         nemo_window_set_ignore_meta_list_icon_size (NemoWindow *window, gint size);
+void         nemo_window_forget_ignore_meta_icon_sizes (NemoWindow *window);
 GList       *nemo_window_get_ignore_meta_visible_columns (NemoWindow *window);
 void         nemo_window_set_ignore_meta_visible_columns (NemoWindow *window, GList *list);
 GList       *nemo_window_get_ignore_meta_column_order (NemoWindow *window);

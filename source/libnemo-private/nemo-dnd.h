@@ -106,6 +106,12 @@ typedef void		(* NemoDragEachSelectedItemIterator)	(NemoDragEachSelectedItemData
 								 gpointer iterator_context, 
 								 gpointer data);
 
+/* The raw bytes one of the drag types has, or NULL for a type this doesn't
+ * build. Caller frees. */
+char			   *nemo_drag_selection_payload		(guint				       info,
+									 gpointer			       container_context,
+									 NemoDragEachSelectedItemIterator      each_selected_item_iterator);
+
 void			    nemo_drag_init				(NemoDragInfo		      *drag_info,
 									 const GtkTargetEntry		      *drag_types,
 									 int				       drag_type_count,
@@ -114,6 +120,8 @@ void			    nemo_drag_finalize			(NemoDragInfo		      *drag_info);
 NemoDragSelectionItem  *nemo_drag_selection_item_new		(void);
 void			    nemo_drag_destroy_selection_list	(GList				      *selection_list);
 GList			   *nemo_drag_build_selection_list		(GtkSelectionData		      *data);
+GList			   *nemo_drag_build_selection_list_from_raw	(const guchar			      *raw,
+									 int				       size);
 
 char **			    nemo_drag_uri_array_from_selection_list (const GList			      *selection_list);
 GList *			    nemo_drag_uri_list_from_selection_list	(const GList			      *selection_list);
@@ -134,8 +142,19 @@ void                nemo_drag_default_drop_action_for_icons (GdkDragContext *con
                                                              gchar         **source_fs,
                                                              gboolean       *can_delete_source);
 GdkDragAction		    nemo_drag_default_drop_action_for_netscape_url (GdkDragContext			     *context);
+char			   *nemo_drag_first_uri			       (const GtkSelectionData		     *data);
 GdkDragAction		    nemo_drag_default_drop_action_for_uri_list     (GdkDragContext			     *context,
-										const char			     *target_uri_string);
+										const char			     *target_uri_string,
+										const char			     *dropped_uri,
+										gchar				    **source_fs,
+										gboolean			     *can_delete_source);
+/* The same, from what the drag offers and suggests rather than the drag itself. */
+GdkDragAction		    nemo_drag_drop_action_for_uri_list		       (GdkDragAction			      actions,
+										GdkDragAction			      suggested,
+										const char			     *target_uri_string,
+										const char			     *dropped_uri,
+										gchar				    **source_fs,
+										gboolean			     *can_delete_source);
 gboolean		    nemo_drag_drag_data_get			(GtkWidget			      *widget,
 									 GdkDragContext			      *context,
 									 GtkSelectionData		      *selection_data,
@@ -148,6 +167,25 @@ int			    nemo_drag_modifier_based_action		(int				       default_action,
 
 GdkDragAction		    nemo_drag_drop_action_ask		(GtkWidget			      *widget,
 									 GdkDragAction			       possible_actions);
+
+/* gdk_drag_status and gdk_drag_context_get_selected_action for a drop target,
+   which also pass an ask through on Windows. Use these in their place. */
+void			    nemo_drag_status			(GdkDragContext			      *context,
+									 GdkDragAction			       action,
+									 guint32			       time);
+GdkDragAction		    nemo_drag_selected_action		(GdkDragContext			      *context);
+/* What a drop target can choose from, for the drop menu. */
+GdkDragAction		    nemo_drag_offered_actions		(GdkDragContext			      *context);
+
+/* Whether a drop of this action into this folder is one the settings say to
+   confirm. Split out from the dialog so the rule can be checked on its own. */
+gboolean		    nemo_drag_confirm_needed		(GdkDragAction			       action,
+									 const char			      *target_uri);
+/* TRUE to go ahead with the drop. Asks nothing when confirmation is off. */
+gboolean		    nemo_drag_confirm_drop		(GtkWidget			      *parent,
+									 GdkDragAction			       action,
+									 const GList			      *item_uris,
+									 const char			      *target_uri);
 
 gboolean		    nemo_drag_autoscroll_in_scroll_region	(GtkWidget			      *widget);
 void			    nemo_drag_autoscroll_calculate_delta	(GtkWidget			      *widget,

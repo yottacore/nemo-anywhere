@@ -100,7 +100,7 @@ get_icon_name_from_percent (guint pct)
     else
         rounded = pct + (10 - ones);
 
-    icon_name = g_strdup_printf ("nemo-progress-%d-symbolic", rounded);
+    icon_name = g_strdup_printf ("nemo-progress-%u-symbolic", rounded);
 
     return icon_name;
 }
@@ -127,7 +127,7 @@ progress_ui_handler_update_status_icon (NemoProgressUIHandler *self)
 
 static gboolean
 progress_window_delete_event (GtkWidget *widget,
-			      GdkEvent *event,
+			      G_GNUC_UNUSED GdkEvent *event,
 			      NemoProgressUIHandler *self)
 {
     gtk_widget_hide (widget);
@@ -204,7 +204,7 @@ progress_ui_handler_ensure_window (NemoProgressUIHandler *self)
     gtk_window_set_default_size (GTK_WINDOW (progress_window), 500, -1);
 
 	gtk_window_set_title (GTK_WINDOW (progress_window),
-			      _("File Operations"));
+			      _("File operations"));
 	gtk_window_set_wmclass (GTK_WINDOW (progress_window),
 				"file_progress", "nemo-anywhere");
 	gtk_window_set_position (GTK_WINDOW (progress_window),
@@ -257,11 +257,11 @@ progress_ui_handler_add_to_window (NemoProgressUIHandler *self,
 }
 
 static void
-progress_ui_handler_show_complete_notification (NemoProgressUIHandler *self)
+progress_ui_handler_show_complete_notification (G_GNUC_UNUSED NemoProgressUIHandler *self)
 {
 	GNotification *complete_notification;
 
-	complete_notification = g_notification_new (_("File Operations"));
+	complete_notification = g_notification_new (_("File operations"));
 	g_notification_set_body (complete_notification, _("All file operations have been successfully completed"));
 	
 	g_application_send_notification (G_APPLICATION (nemo_application_get_singleton ()), NULL, complete_notification);
@@ -301,21 +301,14 @@ progress_info_finished_cb (NemoProgressInfo *info,
 }
 
 static void
-progress_info_changed_cb (NemoProgressInfo *info,
+progress_info_changed_cb (G_GNUC_UNUSED NemoProgressInfo *info,
 			   NemoProgressUIHandler *self)
 {	
 	if (g_list_length(self->priv->infos) > 0) {
         NemoProgressInfo *first_info = (NemoProgressInfo *) g_list_first(self->priv->infos)->data;
-        GList *l;
         g_autofree gchar *status = nemo_progress_info_get_status (first_info);
-        double progress = 0.0;
-        int i = 0;
-        for (l = self->priv->infos; l != NULL; l = l->next) {
-            if (nemo_progress_info_get_is_finished (l->data)) {
-                continue;
-            }
-            progress = (progress + nemo_progress_info_get_progress (l->data)) / (double) ++i;
-        }
+        double progress = nemo_progress_info_mean_progress (self->priv->infos);
+
         if (progress > 0) {
             int iprogress = progress * 100;
             gchar *str = g_strdup_printf (_("%d%% %s"), iprogress, status);
@@ -422,8 +415,8 @@ new_op_queued_timeout (TimeoutData *data)
 }
 
 static void
-release_application (NemoProgressInfo *info,
-		     NemoProgressUIHandler *self)
+release_application (G_GNUC_UNUSED NemoProgressInfo *info,
+		     G_GNUC_UNUSED NemoProgressUIHandler *self)
 {
 	NemoApplication *app;
 
@@ -455,7 +448,7 @@ progress_info_queued_cb (NemoProgressInfo *info,
 }
 
 static void
-new_progress_info_cb (NemoProgressInfoManager *manager,
+new_progress_info_cb (G_GNUC_UNUSED NemoProgressInfoManager *manager,
 		      NemoProgressInfo *info,
 		      NemoProgressUIHandler *self)
 {
@@ -496,6 +489,7 @@ nemo_progress_ui_handler_class_init (NemoProgressUIHandlerClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoProgressUIHandlerPriv));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoProgressUIHandler *
 nemo_progress_ui_handler_new (void)
 {

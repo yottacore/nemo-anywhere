@@ -20,9 +20,18 @@
 #include <config.h>
 #include "nemo-file.h"
 #include "nemo-directory.h"
+#include "nemo-dir-enum.h"
 #include "nemo-file-utilities.h"
 #include "nemo-search-engine-advanced.h"
 #include "nemo-global-preferences.h"
+#include "nemo-office.h"
+#include "nemo-share.h"
+#include "nemo-column-utilities.h"
+#include "nemo-tool-run.h"
+#include "nemo-user-text.h"
+#ifdef G_OS_WIN32
+#include "nemo-launch-win32.h"
+#endif
 
 #include <limits.h>
 #include <stdlib.h>
@@ -47,7 +56,7 @@ typedef struct {
     gchar *filename;
     gchar *def_path;
     gchar *exec_format;
-    /* future? */
+    gint priority;
 } SearchHelper;
 
 typedef struct {
@@ -62,11 +71,11 @@ typedef struct {
     GHashTable *skip_folders;
 
 	gint n_processed_files;
+    gboolean content_search; /* TRUE with content_re NULL is a pattern that didn't compile */
     GRegex *content_re;
     GRegex *newline_re;
 
-    GRegex *filename_re;
-    GList *filename_glob_patterns;
+    NemoSearchNameMatcher *name_matcher;
 
     GMutex hit_list_lock;
     GList *hit_list; // holds FileSearchResults
@@ -74,8 +83,6 @@ typedef struct {
     gboolean show_hidden;
     gboolean count_hits;
     gboolean recurse;
-    gboolean file_case_sensitive;
-    gboolean file_use_regex;
     gboolean location_supports_content_search;
 
     GTimer *timer;
@@ -118,7 +125,7 @@ get_cat_helper_directories (void)
     guint i;
     GList *helper_dirs = NULL;
 
-    data_dirs = (gchar **) g_get_system_data_dirs ();
+    data_dirs = (gchar **) nemo_get_system_data_dirs ();
 
     for (i = 0; i < g_strv_length (data_dirs); i++) {
         path = g_build_filename (data_dirs[i], NEMO_APP_SLUG, "search-helpers", NULL);
@@ -131,7 +138,7 @@ get_cat_helper_directories (void)
         helper_dirs = g_list_prepend (helper_dirs, path);
     }
 
-    path = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "search-helpers", NULL);
+    path = nemo_get_user_data_subdir (NEMO_USER_DATA_SEARCH_HELPERS);
 
     if (!g_file_test (path, G_FILE_TEST_EXISTS)) {
         g_mkdir_with_parents (path, DEFAULT_NEMO_DIRECTORY_MODE);
@@ -151,8 +158,10 @@ process_search_helper_file (const gchar *path)
     gchar **try_exec_list = NULL;
     gchar *abs_try_path = NULL;
     gchar **mime_types = NULL;
+    GError *error = NULL;
     gsize n_types;
-    gint i;
+    gsize i;
+    gint priority;
 
     DEBUG ("Loading search helper: %s", path);
 
@@ -173,14 +182,23 @@ process_search_helper_file (const gchar *path)
         goto done;
     }
 
-    try_exec_list = g_key_file_get_string_list (key_file, SEARCH_HELPER_GROUP, "TryExec", NULL, NULL);
+    /* Off Windows a bare backslash is a bad escape to GKeyFile, and the whole
+       list comes back NULL. Unchecked isn't the same as found. */
+    try_exec_list = nemo_user_text_get_string_list (key_file, SEARCH_HELPER_GROUP, "TryExec", NULL, &error);
+
+    if (try_exec_list == NULL) {
+        g_warning ("Nemo search_helper TryExec couldn't be read (%s) - %s",
+                   error != NULL ? error->message : "empty", path);
+        goto done;
+    }
+
     gboolean try_failed = FALSE;
 
     for (i = 0; i < g_strv_length (try_exec_list); i++) {
-        abs_try_path = g_find_program_in_path (try_exec_list[i]);
+        abs_try_path = nemo_find_program (try_exec_list[i]);
 
         if (!abs_try_path) {
-            DEBUG ("Skipping search helper '%s' - program is not available (%s)", path, try_exec_list[i]);
+            DEBUG ("Skipping search helper '%s' - program isn't available (%s)", path, try_exec_list[i]);
             try_failed = TRUE;
             break;
         }
@@ -195,19 +213,22 @@ process_search_helper_file (const gchar *path)
     }
 
     n_types = 0;
-    mime_types = g_key_file_get_string_list (key_file, SEARCH_HELPER_GROUP, "MimeType", &n_types, NULL);
+    mime_types = nemo_user_text_get_string_list (key_file, SEARCH_HELPER_GROUP, "MimeType", &n_types, NULL);
 
     if (n_types == 0) {
         g_warning ("Nemo search_helper no mimetypes defined - %s", path);
         goto done;
     }
 
-    exec_format = g_key_file_get_string (key_file, SEARCH_HELPER_GROUP, "Exec", NULL);
+    exec_format = nemo_user_text_get_string (key_file, SEARCH_HELPER_GROUP, "Exec", NULL);
 
     if (exec_format == NULL) {
-        g_warning ("Nemo search_helper could not retrieve Exec field - %s", path);
+        g_warning ("Nemo search_helper couldn't retrieve Exec field - %s", path);
         goto done;
     }
+
+    priority = g_key_file_has_key (key_file, SEARCH_HELPER_GROUP, "Priority", NULL) ?
+               g_key_file_get_integer (key_file, SEARCH_HELPER_GROUP, "Priority", NULL) : 100;
 
     /* The helper table is keyed to mimetype strings, which will point to the same value */
 
@@ -216,24 +237,25 @@ process_search_helper_file (const gchar *path)
         GList *existing;
         const gchar *mime_type;
 
+        // codeql[cpp/missing-null-test] n_types isn't 0, so the list is set
         mime_type = mime_types[i];
 
         helper = g_new0 (SearchHelper, 1);
         helper->filename = g_path_get_basename (path);
         helper->def_path = g_strdup (path);
         helper->exec_format = g_strdup (exec_format);
+        helper->priority = priority;
 
-        existing = g_hash_table_lookup (search_helpers, mime_type);
-
-        if (!existing) {
-            existing = g_list_append (NULL, helper);
+        /* Appending never moves the head of a list that isn't empty, so only
+         * a new one goes in the table. */
+        existing = g_list_append (g_hash_table_lookup (search_helpers, mime_type), helper);
+        if (existing->next == NULL) {
             g_hash_table_replace (search_helpers, g_strdup (mime_type), existing);
-        } else {
-            existing = g_list_append (existing, helper);
         }
     }
 
 done:
+    g_clear_error (&error);
     g_key_file_free (key_file);
     g_free (exec_format);
 
@@ -243,7 +265,7 @@ done:
 }
 
 static void
-initialize_search_helpers (NemoSearchEngineAdvanced *engine)
+initialize_search_helpers (G_GNUC_UNUSED NemoSearchEngineAdvanced *engine)
 {
     GList *dir_list, *d_iter;
 
@@ -266,7 +288,7 @@ initialize_search_helpers (NemoSearchEngineAdvanced *engine)
 
         dir = g_dir_open (path, 0, &error);
         if (error != NULL) {
-            g_warning ("Could not load helper dir (%s): %s", path, error->message);
+            g_warning ("Couldn't load helper dir (%s): %s", path, error->message);
             g_clear_error (&error);
             continue;
         }
@@ -336,6 +358,10 @@ nemo_search_engine_advanced_create_filename_regex (NemoQuery  *query,
     }
 
     text = nemo_query_get_file_pattern (query);
+    if (text == NULL) {
+        text = g_strdup ("");
+    }
+
     normalized = g_utf8_normalize (text, -1, G_NORMALIZE_NFD);
 
     flags = G_REGEX_OPTIMIZE;
@@ -401,6 +427,219 @@ nemo_search_engine_advanced_create_content_regex (NemoQuery  *query,
                         error);
 }
 
+/* The file-name test, shared with the Windows Search engine so that what the
+ * index hands back is filtered exactly the way a walked directory is. */
+struct _NemoSearchNameMatcher {
+    GRegex *re;
+    GList *globs;
+    gboolean case_sensitive;
+    gboolean use_regex;
+};
+
+/* Returns: (transfer full): free with nemo_search_name_matcher_free */
+NemoSearchNameMatcher *
+nemo_search_name_matcher_new (NemoQuery *query)
+{
+    NemoSearchNameMatcher *matcher = g_new0 (NemoSearchNameMatcher, 1);
+    GError *error = NULL;
+
+    matcher->case_sensitive = nemo_query_get_file_case_sensitive (query);
+    matcher->use_regex = nemo_query_get_use_file_regex (query);
+
+    if (matcher->use_regex) {
+        matcher->re = nemo_search_engine_advanced_create_filename_regex (query, &error);
+
+        if (matcher->re == NULL) {
+            if (error != NULL) {
+                g_warning ("Filename pattern is invalid: code %d - %s", error->code, error->message);
+            }
+            g_clear_error (&error);
+        } else {
+            DEBUG ("regex is '%s'", g_regex_get_pattern (matcher->re));
+        }
+    } else {
+        gchar *text, *normalized, *cased;
+        gchar **words;
+
+        /* A content-only search leaves the file pattern unset, and everything below
+         * walks off a NULL. Empty means "every name", which the fallback below writes out. */
+        text = nemo_query_get_file_pattern (query);
+        if (text == NULL) {
+            text = g_strdup ("");
+        }
+
+        normalized = g_utf8_normalize (text, -1, G_NORMALIZE_NFD);
+
+        if (!matcher->case_sensitive) {
+            cased = g_utf8_strdown (normalized, -1);
+        } else {
+            cased = g_strdup (normalized);
+        }
+
+        /* In (< 6.6), whitespace between words was treated as AND, and implied a filename
+         * must include *this* AND *that* AND *other*. To preserve this behavior, split
+         * the search text and wrap segments individually (*segment*) if no wildcard characters
+         * already included, and generate a GPatternSpec for each segment. */
+        words = g_strsplit_set (cased, " \t\r\n", -1);
+
+        for (gint i = 0; words[i] != NULL; i++) {
+            if (words[i][0] != '\0') {
+                g_autofree gchar *word_pattern = NULL;
+
+                if (strchr (words[i], '*') == NULL && strchr (words[i], '?') == NULL) {
+                    word_pattern = g_strdup_printf ("*%s*", words[i]);
+                } else {
+                    word_pattern = g_strdup (words[i]);
+                }
+
+                DEBUG ("pattern is '%s'", word_pattern);
+
+                matcher->globs = g_list_prepend (matcher->globs, g_pattern_spec_new (word_pattern));
+            }
+        }
+
+        g_strfreev (words);
+
+        matcher->globs = g_list_reverse (matcher->globs);
+
+        if (matcher->globs == NULL) {
+            matcher->globs = g_list_prepend (NULL, g_pattern_spec_new ("*"));
+        }
+
+        g_free (text);
+        g_free (normalized);
+        g_free (cased);
+    }
+
+    return matcher;
+}
+
+gboolean
+nemo_search_name_matcher_matches (NemoSearchNameMatcher *matcher,
+                                  const gchar           *display_name)
+{
+    gchar *normalized = g_utf8_normalize (display_name, -1, G_NORMALIZE_NFD);
+    gboolean hit;
+
+    /* NULL for a name that isn't UTF-8. Match nothing, as for a bad regex. */
+    if (normalized == NULL) {
+        return FALSE;
+    }
+
+    if (matcher->use_regex) {
+        GMatchInfo *match_info = NULL;
+
+        /* re is NULL when the pattern failed to compile (warned at setup);
+         * match nothing rather than crash per file. */
+        hit = matcher->re != NULL &&
+              g_regex_match (matcher->re, normalized, 0, &match_info);
+        g_clear_pointer (&match_info, g_match_info_unref);
+    } else {
+        gchar *cased, *cased_reversed;
+        gsize len;
+
+        if (!matcher->case_sensitive) {
+            cased = g_utf8_strdown (normalized, -1);
+        } else {
+            cased = g_strdup (normalized);
+        }
+
+        cased_reversed = g_utf8_strreverse (cased, -1);
+        len = strlen (cased);
+
+        hit = TRUE;
+        for (GList *l = matcher->globs; l != NULL; l = l->next) {
+            if (!g_pattern_spec_match (l->data, len, cased, cased_reversed)) {
+                hit = FALSE;
+                break;
+            }
+        }
+
+        g_free (cased);
+        g_free (cased_reversed);
+    }
+
+    g_free (normalized);
+    return hit;
+}
+
+void
+nemo_search_name_matcher_free (NemoSearchNameMatcher *matcher)
+{
+    if (matcher == NULL) {
+        return;
+    }
+
+    g_clear_pointer (&matcher->re, g_regex_unref);
+    g_list_free_full (matcher->globs, (GDestroyNotify) g_pattern_spec_free);
+    g_free (matcher);
+}
+
+static gboolean
+skip_is_sep (gchar c)
+{
+#ifdef G_OS_WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+static gboolean
+skip_char_equal (gchar a, gchar b)
+{
+#ifdef G_OS_WIN32
+    return g_ascii_tolower (a) == g_ascii_tolower (b) || (skip_is_sep (a) && skip_is_sep (b));
+#else
+    return a == b;
+#endif
+}
+
+/* TRUE when path is entry or somewhere under it. Whole parts only, so /dev doesn't cover /devel (2026112815520047). */
+gboolean
+nemo_search_skip_path_covers (const gchar *entry,
+                              const gchar *path)
+{
+    gsize len, i;
+
+    if (entry == NULL || path == NULL || entry[0] == '\0') {
+        return FALSE;
+    }
+
+    len = strlen (entry);
+    while (len > 0 && skip_is_sep (entry[len - 1])) {
+        len--;
+    }
+
+    /* Nothing but separators, so the root, and it covers every absolute path. */
+    if (len == 0) {
+        return skip_is_sep (path[0]);
+    }
+
+    for (i = 0; i < len; i++) {
+        if (path[i] == '\0' || !skip_char_equal (path[i], entry[i])) {
+            return FALSE;
+        }
+    }
+
+    return path[len] == '\0' || skip_is_sep (path[len]);
+}
+
+gboolean
+nemo_search_skip_name_equal (const gchar *entry,
+                             const gchar *name)
+{
+    if (entry == NULL || name == NULL) {
+        return FALSE;
+    }
+
+#ifdef G_OS_WIN32
+    return g_ascii_strcasecmp (entry, name) == 0;
+#else
+    return strcmp (entry, name) == 0;
+#endif
+}
+
 static SearchThreadData *
 search_thread_data_new (NemoSearchEngineAdvanced *engine,
 			NemoQuery *query)
@@ -409,7 +648,7 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
     SearchThreadData *data;
     char *uri;
     GFile *location;
-    gint i;
+    guint i;
 
 	data = g_new0 (SearchThreadData, 1);
 
@@ -429,87 +668,29 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
 	}
 	g_queue_push_tail (data->directories, location);
 
-    data->file_case_sensitive = nemo_query_get_file_case_sensitive (query);
-    data->file_use_regex = nemo_query_get_use_file_regex (query);
-
-    if (data->file_use_regex) {
-        data->filename_re = nemo_search_engine_advanced_create_filename_regex (query, &error);
-
-        if (data->filename_re == NULL) {
-            if (error != NULL) {
-                g_warning ("Filename pattern is invalid: code %d - %s", error->code, error->message);
-            }
-            g_clear_error (&error);
-        } else {
-            DEBUG ("regex is '%s'", g_regex_get_pattern (data->filename_re));
-        }
-    } else {
-        gchar *text, *normalized, *cased;
-        gchar **words;
-
-        text = nemo_query_get_file_pattern (query);
-        normalized = g_utf8_normalize (text, -1, G_NORMALIZE_NFD);
-
-        if (!data->file_case_sensitive) {
-            cased = g_utf8_strdown (normalized, -1);
-        } else {
-            cased = g_strdup (normalized);
-        }
-
-        /* In (< 6.6), whitespace between words was treated as AND, and implied a filename
-         * must include *this* AND *that* AND *other*. To preserve this behavior, split
-         * the search text and wrap segments individually (*segment*) if no wildcard characters
-         * already included, and generate a GPatternSpec for each segment. */
-        words = g_strsplit_set (cased, " \t\r\n", -1);
-        data->filename_glob_patterns = NULL;
-
-        for (gint i = 0; words[i] != NULL; i++) {
-            if (words[i][0] != '\0') {
-                g_autofree gchar *word_pattern = NULL;
-
-                if (strchr (words[i], '*') == NULL && strchr (words[i], '?') == NULL) {
-                    word_pattern = g_strdup_printf ("*%s*", words[i]);
-                } else {
-                    word_pattern = g_strdup (words[i]);
-                }
-
-                DEBUG ("pattern is '%s'", word_pattern);
-
-                data->filename_glob_patterns = g_list_prepend (data->filename_glob_patterns,
-                                                               g_pattern_spec_new (word_pattern));
-            }
-        }
-
-        g_strfreev (words);
-
-        data->filename_glob_patterns = g_list_reverse (data->filename_glob_patterns);
-
-        if (data->filename_glob_patterns == NULL) {
-            data->filename_glob_patterns = g_list_prepend (NULL, g_pattern_spec_new ("*"));
-        }
-
-        g_free (text);
-        g_free (normalized);
-        g_free (cased);
-    }
+    data->name_matcher = nemo_search_name_matcher_new (query);
 
     data->skip_folders = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+    /* A non-native location (network://, favorites) has no path at all, and the
+       ancestor check below would dereference it. */
+    const gchar *location_path = g_file_peek_path (location);
     gchar **folders_array = nemo_config_get_strv (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_SKIP_FOLDERS);
     for (i = 0; i < g_strv_length (folders_array); i++) {
         /* Don't add an ancestor of the current location if it's in the skip list */
-        if (g_str_has_prefix (g_file_peek_path (location), folders_array[i])) {
+        if (location_path != NULL && nemo_search_skip_path_covers (folders_array[i], location_path)) {
             DEBUG ("Ignoring skip folder that is an ancestor to the search root: '%s'", folders_array[i]);
             continue;
         }
 
         DEBUG ("Skipping folder in search: '%s'", folders_array[i]);
+        /* cppcheck-suppress leakNoVarFunctionCall ; skip_folders owns its keys and frees them */
         g_hash_table_add (data->skip_folders, g_strdup (folders_array[i]));
     }
     g_strfreev (folders_array);
 
     data->count_hits = FALSE;
 
-    gchar **saved_search_columns = nemo_config_get_strv (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_VISIBLE_COLUMNS);
+    gchar **saved_search_columns = nemo_search_columns_get_visible ();
     if (g_strv_contains ((const gchar * const *) saved_search_columns, "search_result_count")) {
         data->count_hits = TRUE;
         DEBUG ("Counting search hits");
@@ -520,7 +701,6 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
 
 	data->mime_types = nemo_query_get_mime_types (query);
     data->recurse = nemo_query_get_recurse (query);
-    data->file_case_sensitive = nemo_query_get_file_case_sensitive (query);
 
 	data->cancellable = g_cancellable_new ();
     data->timer = g_timer_new ();
@@ -528,6 +708,7 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
     g_mutex_init (&data->hit_list_lock);
 
     if (nemo_query_has_content_pattern (query)) {
+        data->content_search = TRUE;
         data->content_re = nemo_search_engine_advanced_create_content_regex (query, &error);
 
         if (data->content_re == NULL) {
@@ -560,9 +741,7 @@ search_thread_data_new (NemoSearchEngineAdvanced *engine,
 static void
 search_thread_data_free (SearchThreadData *data)
 {
-	g_queue_foreach (data->directories,
-			 (GFunc)g_object_unref, NULL);
-	g_queue_free (data->directories);
+	g_queue_free_full (data->directories, g_object_unref);
 	g_hash_table_destroy (data->visited);
     g_hash_table_destroy (data->skip_folders);
 	g_object_unref (data->cancellable);
@@ -570,8 +749,7 @@ search_thread_data_free (SearchThreadData *data)
 	g_list_free_full (data->hit_list, (GDestroyNotify) file_search_result_free);
     g_clear_pointer (&data->content_re, g_regex_unref);
     g_clear_pointer (&data->newline_re, g_regex_unref);
-    g_clear_pointer (&data->filename_re, g_regex_unref);
-    g_list_free_full (data->filename_glob_patterns, (GDestroyNotify) g_pattern_spec_free);
+    nemo_search_name_matcher_free (data->name_matcher);
     g_timer_destroy (data->timer);
     g_mutex_clear (&data->hit_list_lock);
 
@@ -639,6 +817,7 @@ send_batch (SearchThreadData *data)
 	}
 	data->hit_list = NULL;
     g_mutex_unlock (&data->hit_list_lock);
+	/* cppcheck-suppress memleak ; hits is owned by the idle, which frees it */
 }
 
 #define STD_ATTRIBUTES \
@@ -649,6 +828,11 @@ send_batch (SearchThreadData *data)
     G_FILE_ATTRIBUTE_STANDARD_SIZE "," \
 	G_FILE_ATTRIBUTE_ID_FILE
 
+/* The walk follows links itself, so it can leave one onto a share alone. */
+#define WALK_LINK_ATTRIBUTES \
+	G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK "," \
+	G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET
+
 #define CONTENT_SEARCH_ATTRIBUTES \
     G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," \
     G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE
@@ -656,18 +840,19 @@ send_batch (SearchThreadData *data)
 static GInputStream *
 get_stream_from_helper (SearchHelper *helper,
                         GFile        *file,
-                        GSubprocess **proc,
+                        NemoToolRun **proc,
                         GError      **error)
 {
-    GSubprocess *helper_proc;
+    NemoToolRun *helper_proc;
+    GError *start_error = NULL;
     GSubprocessFlags flags;
     GInputStream *stream;
     GString *command_line;
     gchar **argv;
-    gchar *ptr, *path, *quoted;
+    gchar *ptr, *path, *quoted, *resolved;
 
     path = g_file_get_path (file);
-    quoted = g_shell_quote (path);
+    quoted = nemo_user_text_quote (path);
     g_free (path);
 
     command_line = g_string_new (helper->exec_format);
@@ -684,13 +869,21 @@ get_stream_from_helper (SearchHelper *helper,
         return NULL;
     }
 
-    if (!g_shell_parse_argv (command_line->str,
-                             NULL,
-                             &argv,
-                             error)) {
+    if (!nemo_user_text_split_command (command_line->str,
+                                       NULL,
+                                       &argv,
+                                       error)) {
         g_string_free (command_line, TRUE);
         g_free (quoted);
         return NULL;
+    }
+
+    /* Resolve the program here: on Windows the converters sit beside the main
+     * exe, which the lookup checks before PATH, and a bare name grows its .exe. */
+    resolved = nemo_find_program (argv[0]);
+    if (resolved != NULL) {
+        g_free (argv[0]);
+        argv[0] = resolved;
     }
 
     flags = G_SUBPROCESS_FLAGS_STDOUT_PIPE;
@@ -699,12 +892,18 @@ get_stream_from_helper (SearchHelper *helper,
         flags |= G_SUBPROCESS_FLAGS_STDERR_SILENCE;
     }
 
-    helper_proc = g_subprocess_newv ((const gchar * const *) argv, flags, error);
+    helper_proc = nemo_tool_run_start ((const gchar * const *) argv, NULL, flags, &start_error);
+    if (helper_proc == NULL) {
+#ifdef G_OS_WIN32
+        nemo_launch_win32_report_failed (argv[0], start_error);
+#endif
+        g_propagate_error (error, start_error);
+    }
 
     stream = NULL;
 
     if (helper_proc != NULL) {
-        stream = g_subprocess_get_stdout_pipe (helper_proc);
+        stream = nemo_tool_run_get_stdout (helper_proc);
         *proc = helper_proc;
     }
 
@@ -766,18 +965,26 @@ create_snippet (GMatchInfo  *match_info,
     return snippet;
 }
 
+/* Upper bound on how much of one file content search will read into memory. */
+#define MAX_CONTENT_SCAN_BYTES (16 * 1024 * 1024)
+
 static gchar *
 load_contents (SearchThreadData *data,
                GFile            *file,
                SearchHelper     *helper,
+               gboolean          in_app,
                GError          **error)
 {
     // TODO: Use flock/mmap for local files?
-    GSubprocess *helper_proc;
+    NemoToolRun *helper_proc;
     GInputStream *stream = NULL;
     GString *str;
 
     helper_proc = NULL;
+
+    if (in_app) {
+        return nemo_office_text_file (file, MAX_CONTENT_SCAN_BYTES, data->cancellable, error);
+    }
 
     if (helper != NULL) {
         stream = get_stream_from_helper (helper, file, &helper_proc, error);
@@ -787,6 +994,7 @@ load_contents (SearchThreadData *data,
     }
 
     if (stream == NULL) {
+        g_clear_pointer (&helper_proc, nemo_tool_run_free);
         return NULL;
     }
 
@@ -801,8 +1009,13 @@ load_contents (SearchThreadData *data,
             break;
         }
 
-        if (chunk != NULL) {
-            g_string_append_len (str, chunk, len);
+        g_string_append_len (str, chunk, len);
+
+        /* Cap how much of a single file we scan: it is copied twice more below
+         * (make_valid + newline strip), so an unbounded stream would otherwise
+         * exhaust the worker thread. */
+        if (str->len >= MAX_CONTENT_SCAN_BYTES) {
+            break;
         }
     } while (!g_cancellable_is_cancelled (data->cancellable));
 
@@ -810,12 +1023,10 @@ load_contents (SearchThreadData *data,
                           data->cancellable,
                           *error == NULL ? error : NULL);
 
-    // GSubprocess owns the input stream for its STDOUT, but we own it for the text/plain stream.
+    // The run owns the input stream for its STDOUT, but we own it for the text/plain stream.
     if (helper_proc != NULL) {
-        g_subprocess_wait (helper_proc,
-                           NULL,
-                           *error == NULL ? error : NULL);
-        g_object_unref (helper_proc);
+        nemo_tool_run_wait (helper_proc);
+        nemo_tool_run_free (helper_proc);
     } else {
         g_object_unref (stream);
     }
@@ -823,10 +1034,26 @@ load_contents (SearchThreadData *data,
     return g_string_free (str, FALSE);
 }
 
-static void
+/* Plain ASCII is already NFD, and skipping it spares the 4x copy g_utf8_normalize makes of a big file. */
+static gboolean
+str_is_ascii (const gchar *text)
+{
+    for (const guchar *p = (const guchar *) text; *p != '\0'; p++) {
+        if (*p >= 0x80) {
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+/* TRUE when the file could be read (hits or not), FALSE when it couldn't.
+ * in_app reads an office file here rather than through a helper. */
+static gboolean
 search_for_content_hits (SearchThreadData *data,
                          GFile            *file,
-                         SearchHelper     *helper)
+                         SearchHelper     *helper,
+                         gboolean          in_app)
 {
     GMatchInfo *match_info;
     GError *error;
@@ -835,25 +1062,43 @@ search_for_content_hits (SearchThreadData *data,
 
     error = NULL;
 
-    contents = load_contents (data, file, helper, &error);
+    contents = load_contents (data, file, helper, in_app, &error);
 
     if (g_cancellable_is_cancelled (data->cancellable)) {
         g_clear_error (&error);
         g_free (contents);
-        return;
+        return TRUE;
+    }
+
+    /* Not a file the app reads after all. The helpers get their turn. */
+    if (error != NULL && in_app) {
+        DEBUG ("Not read in the app: %s", error->message);
+        g_error_free (error);
+        g_free (contents);
+        return FALSE;
     }
 
     if (error != NULL) {
         gchar *uri = g_file_get_uri (file);
-        g_warning ("Could not load contents of '%s' during content search: %s", uri, error->message);
+        g_warning ("Couldn't load contents of '%s' during content search: %s", uri, error->message);
         g_free (uri);
         g_error_free (error);
         g_free (contents);
-        return;
+        return FALSE;
     }
 
     utf8 = g_utf8_make_valid (contents, -1);
     g_free (contents);
+
+    /* The pattern is NFD, so the text has to be too, or a precomposed e-acute never matches (2026112815520017). */
+    if (!str_is_ascii (utf8)) {
+        gchar *decomposed = g_utf8_normalize (utf8, -1, G_NORMALIZE_NFD);
+
+        if (decomposed != NULL) {
+            g_free (utf8);
+            utf8 = decomposed;
+        }
+    }
 
     if (data->newline_re != NULL) {
         stripped = g_regex_replace_literal (data->newline_re, (const gchar *) utf8, -1, 0, "\n", 0, NULL);
@@ -894,53 +1139,82 @@ search_for_content_hits (SearchThreadData *data,
         data->hit_list = g_list_prepend (data->hit_list, fsr);
         g_mutex_unlock (&data->hit_list_lock);
     }
+
+    return TRUE;
 }
 
 static gboolean
 hash_func_check_skip_file (gpointer key,
-                           gpointer value,
+                           G_GNUC_UNUSED gpointer value,
                            gpointer user_data)
 {
     const gchar *entry = key;
     const gchar *path = user_data;
 
-    /* Check the absolute path prefix for skip entries like '/proc' */
-    if (g_str_has_prefix (path, entry)) {
-        return TRUE;
-    }
-
-    return FALSE;
+    /* Absolute skip entries like '/proc' */
+    return nemo_search_skip_path_covers (entry, path);
 }
 
 static gboolean
 hash_func_check_skip_dir (gpointer key,
-                          gpointer value,
+                          G_GNUC_UNUSED gpointer value,
                           gpointer user_data)
 {
     const gchar *entry = key;
     const gchar *path = user_data;
 
-    /* Check the absolute path prefix for skip entries like '/proc' */
-    if (g_str_has_prefix (path, entry)) {
+    /* Absolute skip entries like '/proc' */
+    if (nemo_search_skip_path_covers (entry, path)) {
         return TRUE;
     }
 
     /* Check the basename for non-absolute file/folder names */
     g_autofree gchar *basename = g_path_get_basename (path);
-    if (g_strcmp0 (entry, basename) == 0) {
-        return TRUE;
-    }
-
-    return FALSE;
+    return nemo_search_skip_name_equal (entry, basename);
 }
 
+/* A link onto a share other than the folder's, or a folder mounted from one. Read from the link's text and the mount table only, never the share (design.md, "Speed, memory and size"). */
 static gboolean
-should_skip_child (SearchThreadData *data, GFileInfo *info, GFile *file, gboolean is_dir)
+leads_onto_a_share (const gchar *folder, GFileInfo *info)
+{
+    g_autofree gchar *path = NULL;
+
+    if (folder == NULL) {
+        return FALSE;
+    }
+
+    if (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK)) {
+        return nemo_share_link_leaves_for_a_share (folder, g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET));
+    }
+
+    if (nemo_dir_enum_file_type (info) != G_FILE_TYPE_DIRECTORY) {
+        return FALSE;
+    }
+
+    /* The folder's own path placed as a link target would be. */
+    path = g_build_filename (folder, g_file_info_get_name (info), NULL);
+    return nemo_share_link_leaves_for_a_share (folder, path);
+}
+
+/* Only called once leads_onto_a_share said no, since resolving a path goes to wherever it leads. */
+static gboolean
+should_skip_child (SearchThreadData *data, const gchar *folder, GFile *file, gboolean is_dir)
 {
     const gchar *path = g_file_peek_path (file);
-    g_autofree gchar *resolved_path = g_canonicalize_filename (path, NULL);
+#ifdef G_OS_WIN32
+    g_autofree gchar *resolved_path = path != NULL ? g_canonicalize_filename (path, NULL) : NULL;
+#else
+    /* Links have to resolve, or one into /proc or /run walks past the skip list. */
+    g_autofree gchar *resolved_path = path != NULL ? realpath (path, NULL) : NULL;
+#endif
 
     DEBUG ("Skip check: '%s' realpath is '%s'", path, resolved_path);
+
+    /* A chain of links can still end on a share; don't walk it. */
+    if (resolved_path != NULL && folder != NULL && nemo_share_link_leaves_for_a_share (folder, resolved_path)) {
+        DEBUG ("Skip check: skipping '%s', it leads onto a share", path);
+        return TRUE;
+    }
 
     if (resolved_path != NULL) {
         GHRFunc func = is_dir ? hash_func_check_skip_dir : hash_func_check_skip_file;
@@ -952,6 +1226,64 @@ should_skip_child (SearchThreadData *data, GFileInfo *info, GFile *file, gboolea
     DEBUG ("Skip check: skipping '%s' because realpath is invalid or skipped", path);
 
     return TRUE;
+}
+
+/* Win32 calls the extension the content type (".txt"), and an extension it doesn't
+ * know maps to application/x-ext-<ext>, so the plain is_a() check returns FALSE for every
+ * file. macOS gives a UTI, and public.data for a name with no extension. Convert first,
+ * and when the answer is still nothing useful, read the head of the file and let GIO
+ * decide from the bytes. */
+static gboolean
+content_type_is_text (const gchar  *content_type,
+                      GFile        *file,
+                      GCancellable *cancellable)
+{
+#ifdef NEMO_CONTENT_TYPE_NOT_MIME
+    gchar buf[4096];
+    gsize len = 0;
+    GFileInputStream *stream;
+    gboolean is_text = FALSE;
+    g_autofree gchar *mime = NULL;
+
+    if (nemo_content_type_is_a (content_type, "text/plain")) {
+        return TRUE;
+    }
+
+    mime = content_type != NULL ? g_content_type_get_mime_type (content_type) : NULL;
+
+    if (mime != NULL) {
+        if (g_content_type_is_a (mime, "text/plain")) {
+            return TRUE;
+        }
+
+        /* A type we do know, and it isn't text. */
+        if (!g_str_has_prefix (mime, "application/x-ext-") &&
+            g_strcmp0 (mime, "application/octet-stream") != 0) {
+            return FALSE;
+        }
+    }
+
+    stream = g_file_read (file, cancellable, NULL);
+
+    if (stream == NULL) {
+        return FALSE;
+    }
+
+    if (g_input_stream_read_all (G_INPUT_STREAM (stream), buf, sizeof (buf), &len, cancellable, NULL) && len > 0) {
+        g_autofree gchar *guessed = g_content_type_guess (NULL, (const guchar *) buf, len, NULL);
+
+        is_text = nemo_content_type_is_a (guessed, "text/plain");
+    }
+
+    g_object_unref (stream);
+
+    return is_text;
+#else
+    (void) file;
+    (void) cancellable;
+
+    return nemo_content_type_is_a (content_type, "text/plain");
+#endif
 }
 
 typedef struct
@@ -969,7 +1301,16 @@ find_matching_helper (gpointer key,
 
     const gchar *file_content_type = data->content_type;
     const gchar *helper_mime_type = key;
-    if (g_content_type_is_mime_type (file_content_type, helper_mime_type)) {
+    gboolean matches;
+
+#ifdef G_OS_WIN32
+    /* Both sides are real mime types by now, and the registry has no say. */
+    matches = g_ascii_strcasecmp (file_content_type, helper_mime_type) == 0;
+#else
+    matches = g_content_type_is_mime_type (file_content_type, helper_mime_type);
+#endif
+
+    if (matches) {
         GList *i;
         GList *helper_list = value;
 
@@ -979,16 +1320,33 @@ find_matching_helper (gpointer key,
     }
 }
 
+static gint
+compare_helper_priority (gconstpointer a,
+                         gconstpointer b)
+{
+    gint pa = ((const SearchHelper *) a)->priority;
+    gint pb = ((const SearchHelper *) b)->priority;
+
+    /* Priority is whatever a helper file says, so no subtraction. */
+    return (pb > pa) - (pb < pa);
+}
+
+/* Every helper for the type, best first. */
 static GList *
 lookup_helpers_for_content_type (const gchar *content_type)
 {
     SearchHelperFindData find_data = { NULL, content_type };
+#ifdef G_OS_WIN32
+    g_autofree gchar *mime = nemo_content_type_get_mime_type (content_type);
+
+    find_data.content_type = mime;
+#endif
 
     g_hash_table_foreach (search_helpers,
                           (GHFunc) find_matching_helper,
                           (gpointer) &find_data);
 
-    return find_data.helpers;
+    return g_list_sort (find_data.helpers, compare_helper_priority);
 }
 
 static void
@@ -998,26 +1356,47 @@ visit_directory (GFile *dir, SearchThreadData *data)
 	GFileInfo *info;
     GFile *child;
 	const char *display_name;
-	char *normalized;
-	gboolean hit, is_dir, skip_child;
+	gboolean hit, is_dir, skip_child, onto_share;
+    const gchar *folder = g_file_peek_path (dir);
 
     const gchar *attrs;
 
-    if (data->content_re)
-        attrs = STD_ATTRIBUTES "," CONTENT_SEARCH_ATTRIBUTES;
+    if (data->content_search)
+        attrs = STD_ATTRIBUTES "," WALK_LINK_ATTRIBUTES "," CONTENT_SEARCH_ATTRIBUTES;
     else
-        attrs = STD_ATTRIBUTES;
+        attrs = STD_ATTRIBUTES "," WALK_LINK_ATTRIBUTES;
 
-    enumerator = g_file_enumerate_children (dir,
+    /* A local link is looked at before it's followed (2026112815520043). gvfs follows links on the server. */
+    enumerator = nemo_enumerate_children (dir,
                                             attrs,
-                                            0, data->cancellable, NULL);
+                                            folder != NULL ? G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS : G_FILE_QUERY_INFO_NONE,
+                                            data->cancellable, NULL);
 
 	if (enumerator == NULL) {
 		return;
 	}
 
 	while ((info = g_file_enumerator_next_file (enumerator, data->cancellable, NULL)) != NULL) {
+        /* Kept as the link itself, the way the folder lists it, so nothing goes to the share. */
+        onto_share = leads_onto_a_share (folder, info);
+
+        if (!onto_share && folder != NULL &&
+            g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK)) {
+            g_autoptr (GFile) link_file = g_file_get_child (dir, g_file_info_get_name (info));
+            GFileInfo *followed = g_file_query_info (link_file, attrs, G_FILE_QUERY_INFO_NONE, data->cancellable, NULL);
+
+            /* A link whose end is gone stays as itself, as GLib lists it. */
+            if (followed != NULL) {
+                g_object_unref (info);
+                info = followed;
+            }
+        }
+
 		if (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN) && !data->show_hidden) {
+			goto next;
+		}
+
+		if (nemo_file_name_is_hidden_dot_file (g_file_info_get_name (info))) {
 			goto next;
 		}
 
@@ -1026,41 +1405,10 @@ visit_directory (GFile *dir, SearchThreadData *data)
 			goto next;
 		}
 
-		normalized = g_utf8_normalize (display_name, -1, G_NORMALIZE_NFD);
-
-        if (data->file_use_regex) {
-            GMatchInfo *match_info;
-            hit = g_regex_match (data->filename_re, normalized, 0, &match_info);
-            g_match_info_unref (match_info);
-        } else {
-            gchar *cased;
-
-            if (!data->file_case_sensitive) {
-                cased = g_utf8_strdown (normalized, -1);
-            } else {
-                cased = g_strdup (normalized);
-            }
-
-            gchar *cased_reversed = g_utf8_strreverse (cased, -1);
-            gsize len = strlen (cased);
-
-            hit = TRUE;
-            for (GList *l = data->filename_glob_patterns; l != NULL; l = l->next) {
-                GPatternSpec *pattern = l->data;
-                if (!g_pattern_spec_match (pattern, len, cased, cased_reversed)) {
-                    hit = FALSE;
-                    break;
-                }
-            }
-
-            g_free (cased);
-            g_free (cased_reversed);
-        }
-
-        g_free (normalized);
+        hit = nemo_search_name_matcher_matches (data->name_matcher, display_name);
 
         child = g_file_get_child (dir, g_file_info_get_name (info));
-        is_dir = g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
+        is_dir = nemo_dir_enum_file_type (info) == G_FILE_TYPE_DIRECTORY;
 
         /* Long explanation, to preserve intent in the future ...
          *
@@ -1089,7 +1437,8 @@ visit_directory (GFile *dir, SearchThreadData *data)
          * Entering 'ccc':
          * - recursive filename search for 'aaa' finds 'aaachild' (a skip entry is ignored if we're in that directory or one of its descendants.)
          */
-        skip_child = should_skip_child (data, info, child, is_dir);
+        /* The share test has to come first, since resolving a path goes there (2026112815520043). */
+        skip_child = onto_share || should_skip_child (data, folder, child, is_dir);
 
         if (hit) {
             const gchar *content_type;
@@ -1100,22 +1449,27 @@ visit_directory (GFile *dir, SearchThreadData *data)
                 content_type = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
             }
 
-            if (data->content_re && data->location_supports_content_search) {
-                if (!skip_child) {
+            if (data->content_search && data->location_supports_content_search) {
+                /* A pattern that didn't compile matches nothing, as for a name (2026112815520112). */
+                if (!skip_child && data->content_re != NULL) {
                     if (DEBUGGING) {
                         g_message ("Evaluating '%s'", g_file_peek_path (child));
                     }
 
-                    if (g_content_type_is_a (content_type, "text/plain")) {
-                        search_for_content_hits (data, child, NULL);
-                    } else {
+                    if (content_type_is_text (content_type, child, data->cancellable)) {
+                        search_for_content_hits (data, child, NULL, FALSE);
+                    } else if (!nemo_office_type_ok (content_type) ||
+                               !search_for_content_hits (data, child, NULL, TRUE)) {
                         GList *helpers = lookup_helpers_for_content_type (content_type);
                         if (helpers != NULL) {
                             GList *i;
 
+                            /* The next helper is only tried when this one could
+                             * not read the file at all. */
                             for (i = helpers; i != NULL; i = i->next) {
-                                SearchHelper *helper = i->data;
-                                search_for_content_hits (data, child, helper);
+                                if (search_for_content_hits (data, child, i->data, FALSE)) {
+                                    break;
+                                }
                             }
 
                             g_list_free (helpers);
@@ -1134,7 +1488,7 @@ visit_directory (GFile *dir, SearchThreadData *data)
 
 		data->n_processed_files++;
 
-        if (data->n_processed_files > (data->content_re ? CONTENT_SEARCH_BATCH_SIZE :
+        if (data->n_processed_files > (data->content_search ? CONTENT_SEARCH_BATCH_SIZE :
                                                         FILE_SEARCH_ONLY_BATCH_SIZE)) {
             send_batch (data);
         }
@@ -1285,6 +1639,7 @@ nemo_search_engine_advanced_init (NemoSearchEngineAdvanced *engine)
     }
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoSearchEngine *
 nemo_search_engine_advanced_new (void)
 {

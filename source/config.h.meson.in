@@ -10,7 +10,6 @@
 // ***** Enable features
 
 // define to enable the empty view that is used for performance measurement
-#mesondefine ENABLE_EMPTY_VIEW
 // Define to enable xmp support
 #mesondefine HAVE_EXEMPI
 // Define to enable EXIF support
@@ -38,6 +37,9 @@
 #mesondefine LOCALEDIR
 #mesondefine LOCALE_DIR
 
+// Define to 1 if backtrace() from <execinfo.h> links.
+#mesondefine HAVE_BACKTRACE
+
 // Define to 1 if you have the <malloc.h> header file.
 #mesondefine HAVE_MALLOC_H
 
@@ -54,7 +56,6 @@
 // Define to 1 if you have the <sys/vfs.h> header file.
 #mesondefine HAVE_SYS_VFS_H
 
-// Define to 1 if you have the <X11/XF86keysym.h> header file.
-#mesondefine HAVE_X11_XF86KEYSYM_H
+// Define to 1 if GIO has GDesktopAppInfo, the freedesktop app launcher.
+#mesondefine HAVE_DESKTOP_APP_INFO
 
-#mesondefine ENABLE_TRACKER

@@ -35,6 +35,10 @@
 #include <math.h>
 #include "nemo-icon-dnd.h"
 
+#ifdef G_OS_WIN32
+#include "nemo-dnd-win32.h"
+#endif
+
 #include "nemo-file-dnd.h"
 #include "nemo-icon-private.h"
 #include "libnemo-private/nemo-icon.h"
@@ -42,6 +46,7 @@
 #include "nemo-metadata.h"
 #include "nemo-selection-canvas-item.h"
 #include "nemo-desktop-utils.h"
+#include "nemo-affirmative.h"
 #include "nemo-global-preferences.h"
 #include <eel/eel-glib-extensions.h>
 #include <eel/eel-gnome-extensions.h>
@@ -374,7 +379,7 @@ drag_data_get_callback (GtkWidget *widget,
 			GtkSelectionData *selection_data,
 			guint info,
 			guint32 time,
-			gpointer data)
+			G_GNUC_UNUSED gpointer data)
 {
 	g_assert (widget != NULL);
 	g_assert (NEMO_IS_ICON_CONTAINER (widget));
@@ -577,8 +582,8 @@ nemo_icon_container_ensure_drag_data (NemoIconContainer *container,
 
 static void
 drag_end_callback (GtkWidget *widget,
-		   GdkDragContext *context,
-		   gpointer data)
+		   G_GNUC_UNUSED GdkDragContext *context,
+		   G_GNUC_UNUSED gpointer data)
 {
 	NemoIconContainer *container;
 	NemoIconDndInfo *dnd_info;
@@ -684,7 +689,7 @@ receive_dropped_netscape_url (NemoIconContainer *container, const char *encoded_
 	g_signal_emit_by_name (container, "handle_netscape_url",
 			       encoded_url,
 			       drop_target,
-			       gdk_drag_context_get_selected_action (context),
+			       nemo_drag_selected_action (context),
 			       x, y);
 
 	g_free (drop_target);
@@ -705,7 +710,7 @@ receive_dropped_uri_list (NemoIconContainer *container, const char *uri_list, Gd
 	g_signal_emit_by_name (container, "handle_uri_list",
 				 uri_list,
 				 drop_target,
-				 gdk_drag_context_get_selected_action (context),
+				 nemo_drag_selected_action (context),
 				 x, y);
 
 	g_free (drop_target);
@@ -726,7 +731,7 @@ receive_dropped_text (NemoIconContainer *container, const char *text, GdkDragCon
 	g_signal_emit_by_name (container, "handle_text",
 			       text,
 			       drop_target,
-			       gdk_drag_context_get_selected_action (context),
+			       nemo_drag_selected_action (context),
 			       x, y);
 
 	g_free (drop_target);
@@ -749,7 +754,7 @@ receive_dropped_raw (NemoIconContainer *container, const char *raw_data, int len
 			       length,
 			       drop_target,
 			       direct_save_uri,
-			       gdk_drag_context_get_selected_action (context),
+			       nemo_drag_selected_action (context),
 			       x, y);
 
 	g_free (drop_target);
@@ -899,9 +904,6 @@ handle_local_move (NemoIconContainer *container,
     moved_icons = NULL;
     for (p = container->details->dnd_info->drag_info.selection_list; p != NULL; p = p->next) {
         item = p->data;
-
-        icon = nemo_icon_container_get_icon_by_uri
-            (container, item->uri);
 
         icon = get_icon_from_drag_info (container, item, now, monitor);
 
@@ -1068,7 +1070,7 @@ handle_nonlocal_move (NemoIconContainer *container,
 
 static char *
 nemo_icon_container_find_drop_target (NemoIconContainer *container,
-					  GdkDragContext *context,
+					  G_GNUC_UNUSED GdkDragContext *context,
 					  int x, int y,
 					  gboolean *icon_hit,
 					  gboolean rewrite_desktop)
@@ -1399,7 +1401,7 @@ nemo_icon_container_receive_dropped_icons (NemoIconContainer *container,
 		return;
 	}
 
-	real_action = gdk_drag_context_get_selected_action (context);
+	real_action = nemo_drag_selected_action (context);
 
 	if (real_action == GDK_ACTION_ASK) {
 		/* FIXME bugzilla.gnome.org 42485: This belongs in FMDirectoryView, not here. */
@@ -1496,13 +1498,21 @@ nemo_icon_container_get_drop_action (NemoIconContainer *container,
                                                  &container->details->dnd_info->drag_info.can_delete_source);
 		g_free (drop_target);
 		break;
-	case NEMO_ICON_DND_URI_LIST:
+	case NEMO_ICON_DND_URI_LIST: {
+		char *dropped_uri;
+
 		drop_target = nemo_icon_container_find_drop_target (container,
 									context, x, y, &icon_hit, FALSE);
-		*action = nemo_drag_default_drop_action_for_uri_list (context, drop_target);
+		dropped_uri = nemo_drag_first_uri (container->details->dnd_info->drag_info.selection_data);
 
+		*action = nemo_drag_default_drop_action_for_uri_list (context, drop_target, dropped_uri,
+								      &container->details->dnd_info->drag_info.source_fs,
+								      &container->details->dnd_info->drag_info.can_delete_source);
+
+		g_free (dropped_uri);
 		g_free (drop_target);
 		break;
+	}
 
 	case NEMO_ICON_DND_NETSCAPE_URL:
 		*action = nemo_drag_default_drop_action_for_netscape_url (context);
@@ -1548,7 +1558,7 @@ set_drop_target (NemoIconContainer *container,
 
 static void
 nemo_icon_dnd_update_drop_target (NemoIconContainer *container,
-				      GdkDragContext *context,
+				      G_GNUC_UNUSED GdkDragContext *context,
 				      int x, int y)
 {
 	NemoIcon *icon;
@@ -1614,9 +1624,9 @@ nemo_icon_container_free_drag_data (NemoIconContainer *container)
 
 static void
 drag_leave_callback (GtkWidget *widget,
-		     GdkDragContext *context,
-		     guint32 time,
-		     gpointer data)
+		     G_GNUC_UNUSED GdkDragContext *context,
+		     G_GNUC_UNUSED guint32 time,
+		     G_GNUC_UNUSED gpointer data)
 {
 	NemoIconDndInfo *dnd_info;
 
@@ -1635,7 +1645,7 @@ drag_leave_callback (GtkWidget *widget,
 static void
 drag_begin_callback (GtkWidget      *widget,
 		     GdkDragContext *context,
-		     gpointer        data)
+		     G_GNUC_UNUSED gpointer        data)
 {
 	NemoIconContainer *container;
 	cairo_surface_t *surface;
@@ -1666,6 +1676,70 @@ drag_begin_callback (GtkWidget      *widget,
         cairo_surface_destroy (surface);
 }
 
+#ifdef G_OS_WIN32
+/* Hand the drag to Windows rather than the toolkit, so a drop on another program
+ * reaches it. Runs the whole drag, so the drag-end tidy-up follows it here. */
+static gboolean
+win32_drag (NemoIconContainer *container,
+	    GdkDragAction      actions)
+{
+	char *uri_list, *icon_list;
+	cairo_surface_t *surface = NULL;
+	gboolean dragged;
+	int hot_x = 0, hot_y = 0;
+
+	if (!nemo_dnd_win32_enabled ()) {
+		return FALSE;
+	}
+
+	uri_list = nemo_drag_selection_payload (NEMO_ICON_DND_URI_LIST, container,
+						each_icon_get_data_binder);
+	if (uri_list == NULL) {
+		return FALSE;
+	}
+
+	icon_list = nemo_drag_selection_payload (NEMO_ICON_DND_GNOME_ICON_LIST, container,
+						 each_icon_get_data_binder);
+
+	if (container->details->drag_icon != NULL) {
+		double x1, y1, x2, y2, winx, winy;
+
+		surface = nemo_icon_canvas_item_get_drag_surface (container->details->drag_icon->item);
+
+		eel_canvas_item_get_bounds (EEL_CANVAS_ITEM (container->details->drag_icon->item),
+					    &x1, &y1, &x2, &y2);
+		eel_canvas_world_to_window (EEL_CANVAS (container), x1, y1, &winx, &winy);
+
+		hot_x = container->details->dnd_info->drag_info.start_x - (int) winx;
+		hot_y = container->details->dnd_info->drag_info.start_y - (int) winy;
+	}
+
+	dragged = nemo_dnd_win32_drag (GTK_WIDGET (container), actions, uri_list,
+				       icon_list, surface, hot_x, hot_y, NULL);
+
+	if (surface != NULL) {
+		cairo_surface_destroy (surface);
+	}
+	g_free (uri_list);
+	g_free (icon_list);
+
+	if (dragged) {
+		drag_end_callback (GTK_WIDGET (container), NULL, NULL);
+	}
+
+	return dragged;
+}
+#endif
+
+/* The drag punt goes here (2026102019174514): with checked icons, a drag
+   from one that isn't checked goes nowhere, and says why. With the switch
+   off a drag always goes. */
+static gboolean
+drag_punted (G_GNUC_UNUSED NemoIconContainer *container)
+{
+	return FALSE;
+}
+
 void
 nemo_icon_dnd_begin_drag (NemoIconContainer *container,
 			      GdkDragAction actions,
@@ -1682,6 +1756,10 @@ nemo_icon_dnd_begin_drag (NemoIconContainer *container,
 	dnd_info = container->details->dnd_info;
 	g_return_if_fail (dnd_info != NULL);
 
+	if (nemo_affirmative_at (NEMO_AFFIRM_DRAG_PUNT) && drag_punted (container)) {
+		return;
+	}
+
 	/* Notice that the event is in bin_window coordinates, because of
            the way the canvas handles events.
 	*/
@@ -1689,6 +1767,12 @@ nemo_icon_dnd_begin_drag (NemoIconContainer *container,
 		gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
 	dnd_info->drag_info.start_y = start_y -
 		gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
+
+#ifdef G_OS_WIN32
+	if (win32_drag (container, actions)) {
+		return;
+	}
+#endif
 
 	/* start the drag */
 	gtk_drag_begin (GTK_WIDGET (container),
@@ -1701,7 +1785,7 @@ nemo_icon_dnd_begin_drag (NemoIconContainer *container,
 static gboolean
 drag_highlight_draw (GtkWidget *widget,
                      cairo_t   *cr,
-                     gpointer   user_data)
+                     G_GNUC_UNUSED gpointer   user_data)
 {
 	gint width, height;
 	GdkWindow *window;
@@ -1835,7 +1919,7 @@ drag_motion_callback (GtkWidget *widget,
         gtk_widget_queue_draw (widget);
 	}
 
-	gdk_drag_status (context, action, time);
+	nemo_drag_status (context, action, time);
 
 	return TRUE;
 }
@@ -1846,7 +1930,7 @@ drag_drop_callback (GtkWidget *widget,
 		    int x,
 		    int y,
 		    guint32 time,
-		    gpointer data)
+		    G_GNUC_UNUSED gpointer data)
 {
 	NemoIconDndInfo *dnd_info;
 
@@ -1895,7 +1979,7 @@ drag_data_received_callback (GtkWidget *widget,
 			     GtkSelectionData *data,
 			     guint info,
 			     guint32 time,
-			     gpointer user_data)
+			     G_GNUC_UNUSED gpointer user_data)
 {
     	NemoDragInfo *drag_info;
 	guchar *tmp;
@@ -2009,7 +2093,7 @@ drag_data_received_callback (GtkWidget *widget,
 				return;
 			} else if (selection_format == 8 &&
 				   selection_length == 1 &&
-				   selection_data[0] == 'F' &&
+				   selection_data[0] == 'S' &&
 			           drag_info->direct_save_uri != NULL) {
 				GdkPoint p;
 				GFile *location;

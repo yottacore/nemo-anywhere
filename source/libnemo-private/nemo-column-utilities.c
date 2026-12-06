@@ -30,6 +30,7 @@
 #include <glib/gi18n.h>
 #include <libnemo-extension/nemo-column-provider.h>
 #include <libnemo-private/nemo-module.h>
+#include <libnemo-private/nemo-global-preferences.h>
 
 static GList *
 get_builtin_columns (void)
@@ -45,6 +46,14 @@ get_builtin_columns (void)
 					       NULL));
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "extension",
+					       "attribute", "extension",
+					       "unbounded", TRUE,
+					       "label", _("Ext"),
+					       "description", _("The extension of the file's name."),
+					       NULL));
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "size",
 					       "attribute", "size",
 					       "label", _("Size"),
@@ -57,69 +66,87 @@ get_builtin_columns (void)
 					       "attribute", "type",
 					       "label", _("Type"),
 					       "description", _("The general type of the file."),
+					       "unbounded", TRUE,
 					       NULL));
-    columns = g_list_append (columns,
-                 g_object_new (NEMO_TYPE_COLUMN,
-                           "name", "detailed_type",
-                           "attribute", "detailed_type",
-                           "label", _("Detailed Type"),
-                           "description", _("The specific type of the file."),
-                           NULL));
+#if NEMO_COLUMNS_SHOW_DETAILED_TYPE
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "detailed_type",
+					       "attribute", "detailed_type",
+					       "label", _("Detailed type"),
+					       "description", _("The specific type of the file."),
+					       "unbounded", TRUE,
+					       NULL));
+#endif
+	/* The same 3 dates everywhere: GIO reads statx birth time on Linux and
+	 * the creation time on Windows. */
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "date_created",
+					       "attribute", "date_created",
+					       "label", _("Date created"),
+					       "description", _("The date the file was created."),
+					       NULL));
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "date_modified",
 					       "attribute", "date_modified",
-					       "label", _("Date Modified"),
+					       "label", _("Date modified"),
 					       "description", _("The date the file was modified."),
 					       NULL));
-    columns = g_list_append (columns,
-                 g_object_new (NEMO_TYPE_COLUMN,
-                           "name", "date_modified_with_time",
-                           "attribute", "date_modified_with_time",
-                           "label", _("Modified - Time"),
-                           "description", _("The date the file was modified."),
-                           "xalign", 1.0,
-                           NULL));
-
-    columns = g_list_append (columns,
-                 g_object_new (NEMO_TYPE_COLUMN,
-                           "name", "date_created",
-                           "attribute", "date_created",
-                           "label", _("Date Created"),
-                           "description", _("The date the file was created."),
-                           NULL));
-    columns = g_list_append (columns,
-                 g_object_new (NEMO_TYPE_COLUMN,
-                           "name", "date_created_with_time",
-                           "attribute", "date_created_with_time",
-                           "label", _("Created - Time"),
-                           "description", _("The date the file was created."),
-                           NULL));
-
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "date_accessed",
 					       "attribute", "date_accessed",
-					       "label", _("Date Accessed"),
-					       "description", _("The date the file was accessed."),
+					       "label", _("Date read"),
+					       "description", _("The date the file was last read."),
 					       NULL));
 
-#ifndef G_OS_WIN32
-	/* POSIX ownership/mode - meaningless (fabricated) on Windows */
+	/* Real on Windows too: GIO fills in owner::user with the file's actual
+	 * owner there, unlike the fabricated mode bits below. */
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "owner",
 					       "attribute", "owner",
 					       "label", _("Owner"),
-					       "description", _("The owner of the file."),
+					       "description", _("The user name of the file's owner."),
+					       "unbounded", TRUE,
 					       NULL));
 
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "owner_name",
+					       "attribute", "owner_name",
+					       "label", _("Owner name"),
+					       "description", _("The display name of the file's owner."),
+					       "unbounded", TRUE,
+					       NULL));
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "owner_and_name",
+					       "attribute", "owner_and_name",
+					       "label", _("Owner - name"),
+					       "description", _("The user name and display name of the file's owner."),
+					       "unbounded", TRUE,
+					       NULL));
+
+#ifdef G_OS_WIN32
+	columns = g_list_append (columns,
+				 g_object_new (NEMO_TYPE_COLUMN,
+					       "name", "permissions_source",
+					       "attribute", "permissions_source",
+					       "label", _("Permissions source"),
+					       "description", _("Whether the file's permissions are inherited, set on the file itself, or both."),
+					       NULL));
+#else
+	/* POSIX ownership/mode - meaningless (fabricated) on Windows */
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "group",
 					       "attribute", "group",
 					       "label", _("Group"),
 					       "description", _("The group of the file."),
+					       "unbounded", TRUE,
 					       NULL));
 
 	columns = g_list_append (columns,
@@ -134,25 +161,29 @@ get_builtin_columns (void)
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "octal_permissions",
 					       "attribute", "octal_permissions",
-					       "label", _("Octal Permissions"),
+					       "label", _("Octal permissions"),
 					       "description", _("The permissions of the file, in octal notation."),
 					       NULL));
 #endif
 
+#if NEMO_COLUMNS_SHOW_MIME_TYPE
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "mime_type",
 					       "attribute", "mime_type",
-					       "label", _("MIME Type"),
+					       "label", _("MIME type"),
 					       "description", _("The mime type of the file."),
+					       "unbounded", TRUE,
 					       NULL));
+#endif
 #ifdef HAVE_SELINUX
 	columns = g_list_append (columns,
 				 g_object_new (NEMO_TYPE_COLUMN,
 					       "name", "selinux_context",
 					       "attribute", "selinux_context",
-					       "label", _("SELinux Context"),
+					       "label", _("SELinux context"),
 					       "description", _("The SELinux security context of the file."),
+					       "unbounded", TRUE,
 					       NULL));
 #endif
 	columns = g_list_append (columns,
@@ -161,7 +192,7 @@ get_builtin_columns (void)
 					       "attribute", "where",
 					       "label", _("Location"),
 					       "description", _("The location of the file."),
-                           "width-chars", 60,
+					       "unbounded", TRUE,
                            "ellipsize", PANGO_ELLIPSIZE_END,
 					       NULL));
 
@@ -203,14 +234,14 @@ get_trash_columns (void)
 					 g_object_new (NEMO_TYPE_COLUMN,
 						       "name", "trashed_on",
 						       "attribute", "trashed_on",
-						       "label", _("Trashed On"),
+						       "label", _("Trashed on"),
 						       "description", _("Date when file was moved to the Trash"),
 						       NULL));
 		columns = g_list_append (columns,
 			                 g_object_new (NEMO_TYPE_COLUMN,
 			                               "name", "trash_orig_path",
 			                               "attribute", "trash_orig_path",
-			                               "label", _("Original Location"),
+			                               "label", _("Original location"),
 			                               "description", _("Original location of file before moved to the Trash"),
 			                               NULL));
 	}
@@ -244,6 +275,7 @@ get_search_columns (void)
 }
 
 
+/* Returns: (transfer full): free with nemo_column_list_free */
 GList *
 nemo_get_common_columns (void)
 {
@@ -257,6 +289,7 @@ nemo_get_common_columns (void)
 	return nemo_column_list_copy (columns);
 }
 
+/* Returns: (transfer full): free with nemo_column_list_free */
 GList *
 nemo_get_all_columns (void)
 {
@@ -271,6 +304,7 @@ nemo_get_all_columns (void)
 	return with_search_columns;
 }
 
+/* Returns: (transfer full): free with nemo_column_list_free */
 GList *
 nemo_get_columns_for_file (NemoFile *file)
 {
@@ -290,6 +324,14 @@ nemo_get_columns_for_file (NemoFile *file)
 	return columns;
 }
 
+/* Returns: (transfer full): free with nemo_column_list_free */
+GList *
+nemo_get_search_list_columns (void)
+{
+	return g_list_concat (nemo_get_common_columns (), get_search_columns ());
+}
+
+/* Returns: (transfer full): free with nemo_column_list_free */
 GList *
 nemo_column_list_copy (GList *columns) 
 {
@@ -366,6 +408,7 @@ column_compare (NemoColumn *a, NemoColumn *b, char **column_order)
 	}
 }
 
+/* Returns: (transfer full): @columns sorted in place, owned as @columns was */
 GList *
 nemo_sort_columns (GList  *columns, 
 		       char  **column_order)
@@ -378,4 +421,146 @@ nemo_sort_columns (GList  *columns,
 				      (GCompareDataFunc)column_compare,
 				      column_order);
 }
-		       
+
+/* Find results aren't a folder, so they keep one set of columns of their own,
+ * whatever remember-folder-settings says. The key is the shown columns in
+ * their order; empty means these defaults. */
+static const char *const search_visible_columns[] = {
+	"name", "extension", "size", "date_modified", "where", NULL
+};
+
+static const char *const search_column_order[] = {
+	"name", "extension", "type", "size", "date_modified", "date_created",
+	"date_accessed", "where", NULL
+};
+
+static char **
+saved_search_columns (void)
+{
+	char **saved = nemo_config_get_strv (nemo_search_preferences,
+					     NEMO_PREFERENCES_SEARCH_VISIBLE_COLUMNS);
+
+	if (saved != NULL && saved[0] != NULL) {
+		return saved;
+	}
+
+	g_strfreev (saved);
+	return NULL;
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_search_columns_get_default_visible (void)
+{
+	return g_strdupv ((char **) search_visible_columns);
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_search_columns_get_default_order (void)
+{
+	return g_strdupv ((char **) search_column_order);
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_search_columns_get_visible (void)
+{
+	char **saved = saved_search_columns ();
+
+	return saved != NULL ? saved : nemo_search_columns_get_default_visible ();
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+char **
+nemo_search_columns_get_order (void)
+{
+	char **saved = saved_search_columns ();
+
+	return saved != NULL ? saved : nemo_search_columns_get_default_order ();
+}
+
+void
+nemo_search_columns_save (const char *const *visible_in_order)
+{
+	if (visible_in_order == NULL) {
+		nemo_config_reset (nemo_search_preferences,
+				   NEMO_PREFERENCES_SEARCH_VISIBLE_COLUMNS);
+		return;
+	}
+
+	nemo_config_set_strv (nemo_search_preferences,
+			      NEMO_PREFERENCES_SEARCH_VISIBLE_COLUMNS,
+			      visible_in_order);
+}
+
+/* Returns FALSE with nothing saved, and then *attribute is NULL.
+ * Returns: (transfer full) in *attribute: free with g_free */
+gboolean
+nemo_search_sort_get (char **attribute, gboolean *reversed)
+{
+	char *saved = nemo_config_get_string (nemo_search_preferences,
+					      NEMO_PREFERENCES_SEARCH_SORT_COLUMN);
+
+	if (saved == NULL || saved[0] == '\0') {
+		g_free (saved);
+		*attribute = NULL;
+		return FALSE;
+	}
+
+	*attribute = saved;
+	*reversed = nemo_config_get_boolean (nemo_search_preferences,
+					     NEMO_PREFERENCES_SEARCH_REVERSE_SORT);
+	return TRUE;
+}
+
+/* Every load of find results comes through here or save, so leave the file alone
+ * when nothing changes. */
+void
+nemo_search_sort_forget (void)
+{
+	char *saved = nemo_config_get_string (nemo_search_preferences,
+					      NEMO_PREFERENCES_SEARCH_SORT_COLUMN);
+
+	if (saved != NULL && saved[0] != '\0') {
+		nemo_config_reset (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_SORT_COLUMN);
+	}
+	g_free (saved);
+
+	if (nemo_config_get_boolean (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_REVERSE_SORT)) {
+		nemo_config_reset (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_REVERSE_SORT);
+	}
+}
+
+/* The default is kept as nothing, as a folder's is, so a new default sort
+ * order still applies to find results. */
+void
+nemo_search_sort_save (const char *attribute,
+		       gboolean    reversed,
+		       const char *default_attribute,
+		       gboolean    default_reversed)
+{
+	if (attribute == NULL ||
+	    (g_strcmp0 (attribute, default_attribute) == 0 && reversed == default_reversed)) {
+		nemo_search_sort_forget ();
+		return;
+	}
+
+	{
+		char *saved = NULL;
+		gboolean saved_reversed = FALSE;
+		gboolean same = nemo_search_sort_get (&saved, &saved_reversed) &&
+				g_strcmp0 (saved, attribute) == 0 &&
+				saved_reversed == reversed;
+
+		g_free (saved);
+		if (same) {
+			return;
+		}
+	}
+
+	nemo_config_set_string (nemo_search_preferences,
+				NEMO_PREFERENCES_SEARCH_SORT_COLUMN, attribute);
+	nemo_config_set_boolean (nemo_search_preferences,
+				 NEMO_PREFERENCES_SEARCH_REVERSE_SORT, reversed);
+}

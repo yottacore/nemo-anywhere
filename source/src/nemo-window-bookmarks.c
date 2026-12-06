@@ -82,18 +82,16 @@ show_bogus_bookmark_window (NemoWindow *window,
 	
 	prompt = _("Do you want to remove any bookmarks with the "
 		   "non-existing location from your list?");
-	detail = g_strdup_printf (_("The location \"%s\" does not exist."), uri_for_display);
+	detail = g_strdup_printf (_("The location \"%s\" doesn't exist."), uri_for_display);
 	
 	dialog = eel_show_yes_no_dialog (prompt, detail,
-					 _("Bookmark for Nonexistent Location"),
+					 _("Bookmark for nonexistent location"),
 					 GTK_STOCK_CANCEL,
 					 GTK_WINDOW (window));
 
 	g_signal_connect (dialog, "response",
 	                  G_CALLBACK (remove_bookmarks_for_uri_if_yes), window);
 	g_object_set_data_full (G_OBJECT (dialog), "uri", g_file_get_uri (location), g_free);
-
-	gtk_dialog_set_default_response (dialog, GTK_RESPONSE_NO);
 
 	g_object_unref (location);
 	g_free (uri_for_display);
@@ -146,6 +144,7 @@ nemo_window_add_bookmark_for_current_location (NemoWindow *window)
 	NemoBookmarkList *list;
 
 	slot = nemo_window_get_active_slot (window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	bookmark = slot->current_location_bookmark;
 	list = window->details->bookmark_list;
 
@@ -185,10 +184,10 @@ remove_bookmarks_menu_items (NemoWindow *window)
 }
 
 static void
-connect_proxy_cb (GtkActionGroup *action_group,
+connect_proxy_cb (G_GNUC_UNUSED GtkActionGroup *action_group,
                   GtkAction *action,
                   GtkWidget *proxy,
-                  gpointer dummy)
+                  G_GNUC_UNUSED gpointer dummy)
 {
 	GtkLabel *label;
 	const gchar *icon_name;
@@ -226,6 +225,7 @@ bookmark_holder_new (NemoBookmark *bookmark,
 {
 	BookmarkHolder *new_bookmark_holder;
 
+	// codeql[cpp/memory-never-freed] freed by the closure's destroy notify
 	new_bookmark_holder = g_new (BookmarkHolder, 1);
 	new_bookmark_holder->window = window;
 	new_bookmark_holder->bookmark = bookmark;
@@ -255,13 +255,13 @@ bookmark_holder_free (BookmarkHolder *bookmark_holder)
 }
 
 static void
-bookmark_holder_free_cover (gpointer callback_data, GClosure *closure)
+bookmark_holder_free_cover (gpointer callback_data, G_GNUC_UNUSED GClosure *closure)
 {
 	bookmark_holder_free (callback_data);
 }
 
 static void
-activate_bookmark_in_menu_item (GtkAction *action, gpointer user_data)
+activate_bookmark_in_menu_item (G_GNUC_UNUSED GtkAction *action, gpointer user_data)
 {
     NemoWindowSlot *slot;
     BookmarkHolder *holder;
@@ -271,6 +271,7 @@ activate_bookmark_in_menu_item (GtkAction *action, gpointer user_data)
 
     location = nemo_bookmark_get_location (holder->bookmark);
     slot = nemo_window_get_active_slot (holder->window);
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     nemo_window_slot_open_location (slot, location, nemo_event_get_window_open_flags ());
     g_object_unref (location);
 }

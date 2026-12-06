@@ -25,6 +25,7 @@
 #include <config.h>
 
 #include "nemo-directory-notify.h"
+#include "nemo-dir-enum.h"
 #include "nemo-directory-private.h"
 #include "nemo-file-attributes.h"
 #include "nemo-file-private.h"
@@ -57,7 +58,7 @@
 
 #ifdef G_OS_WIN32
 /* Bound on how many unstattable children we'll skip past before giving up on a
- * folder load (see more_files_callback). Just a paranoia cap - the enumerator
+ * folder load (see more_files_callback). Only a paranoia cap. The enumerator
  * advances past each bad entry, so it terminates at end-of-dir on its own. */
 #define DIRECTORY_LOAD_MAX_SKIP 256
 #endif
@@ -75,8 +76,13 @@ struct ThumbnailState {
 	NemoDirectory *directory;
 	GCancellable *cancellable;
 	NemoFile *file;
-	gboolean trying_original;
-	gboolean tried_original;
+
+	/* Copied off the file, since the worker can't touch it. */
+	char *uri;
+	char *shared_path;
+	NemoFileId id;
+	int max_size;
+	NemoThumbnailLoaded loaded;
 };
 
 struct MountState {
@@ -86,6 +92,12 @@ struct MountState {
 };
 
 struct FilesystemInfoState {
+	NemoDirectory *directory;
+	GCancellable *cancellable;
+	NemoFile *file;
+};
+
+struct OwnerState {
 	NemoDirectory *directory;
 	GCancellable *cancellable;
 	NemoFile *file;
@@ -246,7 +258,7 @@ istr_set_insert (GHashTable *table, const char *istr)
 }
 
 static void
-add_istr_to_list (gpointer key, gpointer value, gpointer callback_data)
+add_istr_to_list (gpointer key, G_GNUC_UNUSED gpointer value, gpointer callback_data)
 {
 	GList **list;
 
@@ -344,7 +356,7 @@ nemo_directory_verify_request_counts (NemoDirectory *directory)
  */
 static gboolean
 async_job_start (NemoDirectory *directory,
-		 const char *job)
+		 G_GNUC_UNUSED const char *job)
 {
 #ifdef DEBUG_ASYNC_JOBS
 	char *key;
@@ -392,8 +404,8 @@ async_job_start (NemoDirectory *directory,
 
 /* End a job. */
 static void
-async_job_end (NemoDirectory *directory,
-	       const char *job)
+async_job_end (G_GNUC_UNUSED NemoDirectory *directory,
+	       G_GNUC_UNUSED const char *job)
 {
 #ifdef DEBUG_ASYNC_JOBS
 	char *key;
@@ -429,7 +441,7 @@ async_job_end (NemoDirectory *directory,
 
 /* Helper to get one value from a hash table. */
 static void
-get_one_value_callback (gpointer key, gpointer value, gpointer callback_data)
+get_one_value_callback (G_GNUC_UNUSED gpointer key, gpointer value, gpointer callback_data)
 {
 	gpointer *returned_value;
 
@@ -715,11 +727,15 @@ nemo_directory_set_up_request (NemoFileAttributes file_attributes)
         REQUEST_SET_TYPE (request, REQUEST_FAVORITE_CHECK);
     }
 
+	if (file_attributes & NEMO_FILE_ATTRIBUTE_OWNER) {
+		REQUEST_SET_TYPE (request, nemo_file_owner_comes_with_info () ? REQUEST_FILE_INFO : REQUEST_OWNER);
+	}
+
 	return request;
 }
 
 static void
-mime_db_changed_callback (GObject *ignore, NemoDirectory *dir)
+mime_db_changed_callback (G_GNUC_UNUSED GObject *ignore, NemoDirectory *dir)
 {
 	NemoFileAttributes attrs;
 
@@ -824,13 +840,13 @@ set_file_unconfirmed (NemoFile *file, gboolean unconfirmed)
 static gboolean show_hidden_files = TRUE;
 
 static void
-show_hidden_files_changed_callback (gpointer callback_data)
+show_hidden_files_changed_callback (G_GNUC_UNUSED gpointer callback_data)
 {
 	show_hidden_files = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_HIDDEN_FILES);
 }
 
 static gboolean
-should_skip_file (NemoDirectory *directory, GFileInfo *info)
+should_skip_file (G_GNUC_UNUSED NemoDirectory *directory, GFileInfo *info)
 {
 	static gboolean show_hidden_files_changed_callback_installed = FALSE;
     gboolean is_hidden;
@@ -852,6 +868,10 @@ should_skip_file (NemoDirectory *directory, GFileInfo *info)
                 g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP);
 
     if (!show_hidden_files && is_hidden) {
+        return TRUE;
+    }
+
+    if (nemo_file_name_is_hidden_dot_file (g_file_info_get_name (info))) {
         return TRUE;
     }
 
@@ -1157,6 +1177,7 @@ nemo_directory_monitor_remove_internal (NemoDirectory *directory,
 	nemo_directory_async_state_changed (directory);
 }
 
+/* Returns: (transfer full): hand it back to nemo_directory_add_file_monitors, which takes it */
 FileMonitors *
 nemo_directory_remove_file_monitors (NemoDirectory *directory,
 					 NemoFile *file)
@@ -1490,7 +1511,7 @@ new_files_callback (GObject *source_object,
 	directory = nemo_directory_ref (state->directory);
 	
 	/* Queue up the new file. */
-	info = g_file_query_info_finish (G_FILE (source_object), res, NULL);
+	info = nemo_query_listing_info_finish (G_FILE (source_object), res, NULL);
 	if (info != NULL) {
 		directory_load_one (directory, info);
 		g_object_unref (info);
@@ -1523,12 +1544,12 @@ nemo_directory_get_info_for_new_files (NemoDirectory *directory,
 		
 		state->count++;
 		
-		g_file_query_info_async (location,
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 state->cancellable,
-					 new_files_callback, state);
+		nemo_query_listing_info_async (location,
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       FALSE,
+					       G_PRIORITY_DEFAULT,
+					       state->cancellable,
+					       new_files_callback, state);
 	}
 	
 	directory->details->new_files_in_progress
@@ -1628,6 +1649,12 @@ nemo_async_destroying_file (NemoFile *file)
 		directory->details->filesystem_info_state->file = NULL;
 		changed = TRUE;
 	}
+
+	if (directory->details->owner_state != NULL &&
+	    directory->details->owner_state->file == file) {
+		directory->details->owner_state->file = NULL;
+		changed = TRUE;
+	}
 	
 	/* Let the directory take care of the rest. */
 	if (changed) {
@@ -1666,7 +1693,25 @@ lacks_favorite_check (NemoFile *file)
 static gboolean
 lacks_filesystem_info (NemoFile *file)
 {
+	/* Same trap as lacks_mount: on Windows a link to a share reads as a directory,
+	   so this asks the share itself and waits out the network timeout - and the
+	   view swap is gated on the answer for every entry in the folder. */
+	if (nemo_file_is_on_a_share (file)) {
+		return FALSE;
+	}
+
 	return nemo_file_is_directory (file) && !file->details->filesystem_info_is_up_to_date;
+}
+
+/* Not on a share: GLib reads a link's owner from what it points at, and an
+   owner on a share would be a call there for every file shown. */
+static gboolean
+lacks_owner (NemoFile *file)
+{
+	return !file->details->owner_is_up_to_date
+		&& !file->details->is_gone
+		&& nemo_file_is_local (file)
+		&& !nemo_file_is_on_a_share (file);
 }
 
 static gboolean
@@ -1711,18 +1756,30 @@ lacks_extension_info (NemoFile *file)
         file->details->pending_info_providers != NULL;
 }
 
+/* Any file of a type that can be drawn might be in the file cache, so it is
+ * asked about, not only a file the freedesktop cache has a copy of. One still
+ * waiting in the render queue isn't: its turn there reads it, so a picture
+ * stored on an earlier visit isn't shown out of turn either. */
 static gboolean
 lacks_thumbnail (NemoFile *file)
 {
     return file->details->load_deferred_attrs > NEMO_FILE_LOAD_DEFERRED_ATTRS_NO &&
-        nemo_file_should_show_thumbnail (file) &&
-		file->details->thumbnail_path != NULL &&
-		!file->details->thumbnail_is_up_to_date;
+		!file->details->thumbnail_is_up_to_date &&
+		!file->details->is_thumbnailing &&
+		(file->details->thumbnail_path != NULL || nemo_file_thumbnail_type_ok (file)) &&
+        nemo_file_should_show_thumbnail (file);
 }
 
 static gboolean
 lacks_mount (NemoFile *file)
 {
+	/* Asking what a share is mounted under means going and asking the share,
+	   which is 50 seconds when the host isn't answering - and the answer
+	   is of no use on Windows, where a share isn't a mount. */
+	if (nemo_file_is_on_a_share (file)) {
+		return FALSE;
+	}
+
 	return (!file->details->mount_is_up_to_date &&
 		(
 		 /* Unix mountpoint, could be a GMount */
@@ -1821,6 +1878,12 @@ request_is_satisfied (NemoDirectory *directory,
             return FALSE;
         }
     }
+
+	if (REQUEST_WANTS_TYPE (request, REQUEST_OWNER)) {
+		if (has_problem (directory, file, lacks_owner)) {
+			return FALSE;
+		}
+	}
 
 	return TRUE;
 }
@@ -1992,7 +2055,7 @@ directory_load_state_free (DirectoryLoadState *state)
 }
 
 static void
-more_files_callback (GObject *source_object,
+more_files_callback (G_GNUC_UNUSED GObject *source_object,
 		     GAsyncResult *res,
 		     gpointer user_data)
 {
@@ -2051,6 +2114,12 @@ more_files_callback (GObject *source_object,
 		directory_load_done (directory, error);
 		directory_load_state_free (state);
 	} else {
+#ifdef G_OS_WIN32
+		/* The cap is on a run of unstattable children, not on the folder as
+		 * a whole - counting cumulatively half-listed anything with more than
+		 * DIRECTORY_LOAD_MAX_SKIP of them spread about, then raised the dialog. */
+		state->win_skip_count = 0;
+#endif
 		g_file_enumerator_next_files_async (state->enumerator,
 						    DIRECTORY_LOAD_ITEMS_PER_CALLBACK,
 						    G_PRIORITY_DEFAULT,
@@ -2086,7 +2155,7 @@ enumerate_children_callback (GObject *source_object,
 	}
 	
 	error = NULL;
-	enumerator = g_file_enumerate_children_finish  (G_FILE (source_object),
+	enumerator = nemo_enumerate_children_finish  (G_FILE (source_object),
 							res, &error);
 
 	if (enumerator == NULL) {
@@ -2146,13 +2215,12 @@ start_monitoring_file_list (NemoDirectory *directory)
 	
 	directory->details->directory_load_in_progress = state;
 	
-	g_file_enumerate_children_async (directory->details->location,
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0, /* flags */
-					 G_PRIORITY_DEFAULT, /* prio */
-					 state->cancellable,
-					 enumerate_children_callback,
-					 state);
+	nemo_enumerate_listing_async (directory->details->location,
+				      NEMO_FILE_DEFAULT_ATTRIBUTES,
+				      G_PRIORITY_DEFAULT, /* prio */
+				      state->cancellable,
+				      enumerate_children_callback,
+				      state);
 }
 
 /* Stop monitoring the file list if it is being monitored. */
@@ -2399,7 +2467,7 @@ directory_count_state_free (DirectoryCountState *state)
 }
 
 static void
-count_more_files_callback (GObject *source_object,
+count_more_files_callback (G_GNUC_UNUSED GObject *source_object,
 			   GAsyncResult *res,
 			   gpointer user_data)
 {
@@ -2478,7 +2546,7 @@ count_children_callback (GObject *source_object,
 	}
 	
 	error = NULL;
-	enumerator = g_file_enumerate_children_finish  (G_FILE (source_object),
+	enumerator = nemo_enumerate_children_finish  (G_FILE (source_object),
 							res, &error);
 
 	if (enumerator == NULL) {
@@ -2550,7 +2618,7 @@ directory_count_start (NemoDirectory *directory,
 	}
 #endif
 
-	g_file_enumerate_children_async (location,
+	nemo_enumerate_children_async (location,
 					 G_FILE_ATTRIBUTE_STANDARD_NAME ","
 					 G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN ","
 					 G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP,
@@ -2613,10 +2681,10 @@ deep_count_one (DeepCountState *state,
 
     hidden = should_skip_file (NULL, info);
 
-	if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY) {
+	if (nemo_dir_enum_file_type (info) == G_FILE_TYPE_DIRECTORY) {
 		/* Count the directory. */
         if (hidden) {
-            file->details->deep_hidden_count += 1;
+            file->details->deep_hidden_directory_count += 1;
         } else {
             file->details->deep_directory_count += 1;
         }
@@ -2631,7 +2699,7 @@ deep_count_one (DeepCountState *state,
 	} else {
 		/* Even non-regular files count as files. */
         if (hidden) {
-            file->details->deep_hidden_count += 1;
+            file->details->deep_hidden_file_count += 1;
         } else {
             file->details->deep_file_count += 1;
         }
@@ -2704,7 +2772,7 @@ deep_count_next_dir (DeepCountState *state)
 }
 
 static void
-deep_count_more_files_callback (GObject *source_object,
+deep_count_more_files_callback (G_GNUC_UNUSED GObject *source_object,
 				GAsyncResult *res,
 				gpointer user_data)
 {
@@ -2774,7 +2842,7 @@ deep_count_callback (GObject *source_object,
 
 	file = state->directory->details->deep_count_file;
 
-	enumerator = g_file_enumerate_children_finish  (G_FILE (source_object),	res, NULL);
+	enumerator = nemo_enumerate_children_finish  (G_FILE (source_object),	res, NULL);
 	
 	if (enumerator == NULL) {
 		file->details->deep_unreadable_count += 1;
@@ -2800,7 +2868,7 @@ deep_count_load (DeepCountState *state, GFile *location)
 #ifdef DEBUG_LOAD_DIRECTORY		
 	g_message ("load_directory called to get deep file count for %p", location);
 #endif	
-	g_file_enumerate_children_async (state->deep_count_location,
+	nemo_enumerate_children_async (state->deep_count_location,
 					 G_FILE_ATTRIBUTE_STANDARD_NAME ","
 					 G_FILE_ATTRIBUTE_STANDARD_TYPE ","
 					 G_FILE_ATTRIBUTE_STANDARD_SIZE ","
@@ -2894,7 +2962,8 @@ deep_count_start (NemoDirectory *directory,
 	file->details->deep_directory_count = 0;
 	file->details->deep_file_count = 0;
 	file->details->deep_unreadable_count = 0;
-    file->details->deep_hidden_count = 0;
+    file->details->deep_hidden_directory_count = 0;
+    file->details->deep_hidden_file_count = 0;
 	file->details->deep_size = 0;
 	directory->details->deep_count_file = file;
 
@@ -2957,7 +3026,10 @@ mime_list_state_free (MimeListState *state)
 
 
 static void
-mime_list_done (MimeListState *state, gboolean success)
+/* @failed, despite what the old parameter name said - both branches always read
+   it that way, and the enumerate-failure caller passing the other one recorded a
+   confirmed-empty type list for a directory it couldn't read. */
+mime_list_done (MimeListState *state, gboolean failed)
 {
 	NemoFile *file;
 	NemoDirectory *directory;
@@ -2969,7 +3041,7 @@ mime_list_done (MimeListState *state, gboolean success)
 	
 	file->details->mime_list_is_up_to_date = TRUE;
 	g_list_free_full (file->details->mime_list, g_free);
-	if (success) {
+	if (failed) {
 		file->details->mime_list_failed = TRUE;
 		file->details->mime_list = NULL;
 	} else {
@@ -3012,7 +3084,7 @@ mime_list_one (MimeListState *state,
 }
 
 static void
-mime_list_callback (GObject *source_object,
+mime_list_callback (G_GNUC_UNUSED GObject *source_object,
 		    GAsyncResult *res,
 		    gpointer user_data)
 {
@@ -3095,11 +3167,11 @@ list_mime_enum_callback (GObject *source_object,
 	}
 	
 	error = NULL;
-	enumerator = g_file_enumerate_children_finish  (G_FILE (source_object),
+	enumerator = nemo_enumerate_children_finish  (G_FILE (source_object),
 							res, &error);
 
 	if (enumerator == NULL) {
-		mime_list_done (state, FALSE);
+		mime_list_done (state, TRUE);
 		g_error_free (error);
 		mime_list_state_free (state);
 		return;
@@ -3170,13 +3242,13 @@ mime_list_start (NemoDirectory *directory,
 	}
 #endif	
 	
-	g_file_enumerate_children_async (location,
-					 G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
-					 0, /* flags */
-					 G_PRIORITY_LOW, /* prio */
-					 state->cancellable,
-					 list_mime_enum_callback,
-					 state);
+	/* The listing's own rule for links, so one onto a share counts as a link rather than going there. */
+	nemo_enumerate_listing_async (location,
+				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
+				      G_PRIORITY_LOW,
+				      state->cancellable,
+				      list_mime_enum_callback,
+				      state);
 	g_object_unref (location);
 }
 
@@ -3186,6 +3258,81 @@ get_info_state_free (GetInfoState *state)
 	g_object_unref (state->cancellable);
 	g_free (state);
 }
+
+/* Takes ownership of @info or @error, whichever is non-NULL, plus the refs the
+ * caller holds on @directory and @get_info_file. */
+static void
+query_info_finish (GetInfoState  *state,
+		   NemoDirectory *directory,
+		   NemoFile      *get_info_file,
+		   GFileInfo     *info,
+		   GError        *error)
+{
+	if (info == NULL) {
+		if (error->domain == G_IO_ERROR && error->code == G_IO_ERROR_NOT_FOUND) {
+			/* mark file as gone */
+			nemo_file_mark_gone (get_info_file);
+		}
+		get_info_file->details->file_info_is_up_to_date = TRUE;
+		nemo_file_clear_info (get_info_file);
+		get_info_file->details->get_info_failed = TRUE;
+		get_info_file->details->get_info_error = error;
+	} else {
+		nemo_file_update_info (get_info_file, info);
+		g_object_unref (info);
+	}
+
+	nemo_file_changed (get_info_file);
+	nemo_file_unref (get_info_file);
+
+	async_job_end (directory, "file info");
+	nemo_directory_async_state_changed (directory);
+
+	nemo_directory_unref (directory);
+
+	get_info_state_free (state);
+}
+
+#ifdef G_OS_WIN32
+typedef struct {
+	GetInfoState  *state;
+	NemoDirectory *directory;
+	NemoFile      *file;
+	GError        *error;      /* the original stat failure, kept if the probe fails too */
+} WinDirProbe;
+
+static void
+win_dir_probe_callback (GObject *source_object,
+			GAsyncResult *res,
+			gpointer user_data)
+{
+	WinDirProbe *probe = user_data;
+	GFileEnumerator *en;
+	GFileInfo *info = NULL;
+
+	en = nemo_enumerate_children_finish (G_FILE (source_object), res, NULL);
+	if (en != NULL) {
+		char *bname = g_file_get_basename (G_FILE (source_object));
+
+		g_file_enumerator_close (en, NULL, NULL);
+		g_object_unref (en);
+
+		info = g_file_info_new ();
+		g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
+		g_file_info_set_content_type (info, "inode/directory");
+		if (bname != NULL) {
+			g_file_info_set_name (info, bname);
+			g_file_info_set_display_name (info, bname);
+		}
+		g_free (bname);
+		g_clear_error (&probe->error);
+	}
+
+	query_info_finish (probe->state, probe->directory, probe->file,
+			   info, probe->error);
+	g_free (probe);
+}
+#endif
 
 static void
 query_info_callback (GObject *source_object,
@@ -3221,7 +3368,7 @@ query_info_callback (GObject *source_object,
 	nemo_file_ref (get_info_file);
 
 	error = NULL;
-	info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 
 #ifdef G_OS_WIN32
 	/* Under wine, GLib's win32 stat fails with G_IO_ERROR_FAILED on paths
@@ -3231,53 +3378,30 @@ query_info_callback (GObject *source_object,
 	 * browsable location as broken (error dialog, load never completes, busy
 	 * cursor stuck on). If we can open it, synthesize directory info so the
 	 * load proceeds; the children come from enumeration, which works. */
-	if (info == NULL && error != NULL &&
+	if (info == NULL &&
 	    error->domain == G_IO_ERROR && error->code == G_IO_ERROR_FAILED) {
-		GFile *loc = G_FILE (source_object);
-		GFileEnumerator *en = g_file_enumerate_children (loc, G_FILE_ATTRIBUTE_STANDARD_NAME,
-								 G_FILE_QUERY_INFO_NONE, NULL, NULL);
-		if (en != NULL) {
-			char *bname = g_file_get_basename (loc);
+		WinDirProbe *probe = g_new0 (WinDirProbe, 1);
 
-			g_file_enumerator_close (en, NULL, NULL);
-			g_object_unref (en);
+		probe->state = state;
+		probe->directory = directory;
+		probe->file = get_info_file;
+		probe->error = error;
 
-			info = g_file_info_new ();
-			g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
-			g_file_info_set_content_type (info, "inode/directory");
-			if (bname != NULL) {
-				g_file_info_set_name (info, bname);
-				g_file_info_set_display_name (info, bname);
-			}
-			g_free (bname);
-			g_clear_error (&error);
-		}
+		/* Async and cancellable: as a blocking enumerate on the main loop
+		 * this froze the whole window for the OS timeout whenever the drive
+		 * was spun down or the mapping was dead. */
+		nemo_enumerate_children_async (G_FILE (source_object),
+						 G_FILE_ATTRIBUTE_STANDARD_NAME,
+						 G_FILE_QUERY_INFO_NONE,
+						 G_PRIORITY_DEFAULT,
+						 state->cancellable,
+						 win_dir_probe_callback,
+						 probe);
+		return;
 	}
 #endif
 
-	if (info == NULL) {
-		if (error->domain == G_IO_ERROR && error->code == G_IO_ERROR_NOT_FOUND) {
-			/* mark file as gone */
-			nemo_file_mark_gone (get_info_file);
-		}
-		get_info_file->details->file_info_is_up_to_date = TRUE;
-		nemo_file_clear_info (get_info_file);
-		get_info_file->details->get_info_failed = TRUE;
-		get_info_file->details->get_info_error = error;
-	} else {
-		nemo_file_update_info (get_info_file, info);
-		g_object_unref (info);
-	}
-
-	nemo_file_changed (get_info_file);
-	nemo_file_unref (get_info_file);
-
-	async_job_end (directory, "file info");
-	nemo_directory_async_state_changed (directory);
-
-	nemo_directory_unref (directory);
-
-	get_info_state_free (state);
+	query_info_finish (state, directory, get_info_file, info, error);
 }
 
 static void
@@ -3331,6 +3455,7 @@ file_info_start (NemoDirectory *directory,
 		file->details->get_info_error = NULL;
 	}
 
+	// codeql[cpp/memory-never-freed] freed with the state when the call ends
 	state = g_new (GetInfoState, 1);
 	state->directory = directory;
 	state->cancellable = g_cancellable_new ();
@@ -3338,11 +3463,11 @@ file_info_start (NemoDirectory *directory,
 	directory->details->get_info_in_progress = state;
 	
 	location = nemo_file_get_location (file);
-	g_file_query_info_async (location,
-				 NEMO_FILE_DEFAULT_ATTRIBUTES,
-				 0,
-				 G_PRIORITY_DEFAULT,
-				 state->cancellable, query_info_callback, state);
+	nemo_query_listing_info_async (location,
+				       NEMO_FILE_DEFAULT_ATTRIBUTES,
+				       file->details->link_look_wanted,
+				       G_PRIORITY_DEFAULT,
+				       state->cancellable, query_info_callback, state);
 	g_object_unref (location);
 }
 
@@ -3689,41 +3814,10 @@ link_info_start (NemoDirectory *directory,
 static void
 thumbnail_done (NemoDirectory *directory,
 		NemoFile *file,
-		GdkPixbuf *pixbuf,
-		gboolean tried_original)
+		const NemoThumbnailLoaded *loaded)
 {
-	const char *thumb_mtime_str;
-	time_t thumb_mtime = 0;
-	
-	file->details->thumbnail_is_up_to_date = TRUE;
-	file->details->thumbnail_tried_original  = tried_original;
-	if (file->details->thumbnail) {
-		g_object_unref (file->details->thumbnail);
-		file->details->thumbnail = NULL;
-	}
+	nemo_file_take_thumbnail (file, loaded);
 
-	if (pixbuf) {
-		if (tried_original) {
-			thumb_mtime = file->details->mtime;
-		} else {
-			thumb_mtime_str = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::MTime");
-			if (thumb_mtime_str) {
-				thumb_mtime = atol (thumb_mtime_str);
-			}
-		}
-		
-		if (thumb_mtime == 0 ||
-		    thumb_mtime == file->details->mtime) {
-			file->details->thumbnail = g_object_ref (pixbuf);
-			file->details->thumbnail_mtime = thumb_mtime;
-            file->details->thumbnail_throttle_count = 1;
-		} else {
-			g_free (file->details->thumbnail_path);
-			file->details->thumbnail_path = NULL;
-		}
-
-	}
-	
 	nemo_directory_async_state_changed (directory);
 }
 
@@ -3753,19 +3847,14 @@ thumbnail_stop (NemoDirectory *directory)
 static void
 thumbnail_got_pixbuf (NemoDirectory *directory,
 		      NemoFile *file,
-		      GdkPixbuf *pixbuf,
-		      gboolean tried_original)
+		      const NemoThumbnailLoaded *loaded)
 {
 	nemo_directory_ref (directory);
 
 	nemo_file_ref (file);
-	thumbnail_done (directory, file, pixbuf, tried_original);
+	thumbnail_done (directory, file, loaded);
 	nemo_file_changed (file);
 	nemo_file_unref (file);
-	
-	if (pixbuf) {
-		g_object_unref (pixbuf);
-	}
 
 	nemo_directory_unref (directory);
 }
@@ -3773,132 +3862,56 @@ thumbnail_got_pixbuf (NemoDirectory *directory,
 static void
 thumbnail_state_free (ThumbnailState *state)
 {
+	g_clear_object (&state->loaded.pixbuf);
 	g_object_unref (state->cancellable);
+	g_free (state->uri);
+	g_free (state->shared_path);
 	g_free (state);
 }
 
 extern int cached_thumbnail_size;
 
-/* scale very large images down to the max. size we need */
 static void
-thumbnail_loader_size_prepared (GdkPixbufLoader *loader,
-				int width,
-				int height,
-				gpointer user_data)
+thumbnail_load_thread (GTask        *task,
+		       G_GNUC_UNUSED gpointer      source,
+		       gpointer      task_data,
+		       GCancellable *cancellable)
 {
-	int max_thumbnail_size;
-	double aspect_ratio;
+	ThumbnailState *state = task_data;
 
-	aspect_ratio = ((double) width) / height;
-
-	/* cf. nemo_file_get_icon() */
-	max_thumbnail_size = NEMO_ICON_SIZE_LARGEST * cached_thumbnail_size / NEMO_ICON_SIZE_STANDARD;
-	if (MAX (width, height) > max_thumbnail_size) {
-		if (width > height) {
-			width = max_thumbnail_size;
-			height = width / aspect_ratio;
-		} else {
-			height = max_thumbnail_size;
-			width = height * aspect_ratio;
-		}
-
-		gdk_pixbuf_loader_set_size (loader, width, height);
+	if (!g_cancellable_is_cancelled (cancellable)) {
+		nemo_thumbnail_load (state->uri, &state->id, state->shared_path,
+				     state->max_size, &state->loaded);
 	}
+
+	g_task_return_boolean (task, TRUE);
 }
 
-static GdkPixbuf *
-get_pixbuf_for_content (goffset file_len,
-			char *file_contents)
-{
-	gboolean res;
-	GdkPixbuf *pixbuf, *pixbuf2;
-	GdkPixbufLoader *loader;
-	gsize chunk_len = 4096;
-	pixbuf = NULL;
-	
-	loader = gdk_pixbuf_loader_new ();
-	g_signal_connect (loader, "size-prepared",
-			  G_CALLBACK (thumbnail_loader_size_prepared),
-			  NULL);
-
-	/* For some reason we have to write in chunks, or gdk-pixbuf fails */
-	res = TRUE;
-	while (res && file_len > 0) {
-		chunk_len = (file_len > chunk_len) ? chunk_len : file_len;
-		res = gdk_pixbuf_loader_write (loader, (guchar *) file_contents, chunk_len, NULL);
-		file_contents += chunk_len;
-		file_len -= chunk_len;
-	}
-	if (res) {
-		res = gdk_pixbuf_loader_close (loader, NULL);
-	}
-	if (res) {
-		pixbuf = g_object_ref (gdk_pixbuf_loader_get_pixbuf (loader));
-	}
-	g_object_unref (G_OBJECT (loader));
-
-	if (pixbuf) {
-		pixbuf2 = gdk_pixbuf_apply_embedded_orientation (pixbuf);
-		g_object_unref (pixbuf);
-		pixbuf = pixbuf2;
-	}
-	return pixbuf;
-}
-
-
 static void
-thumbnail_read_callback (GObject *source_object,
-			 GAsyncResult *res,
-			 gpointer user_data)
+thumbnail_load_done (G_GNUC_UNUSED GObject      *source,
+		     GAsyncResult *res,
+		     G_GNUC_UNUSED gpointer      user_data)
 {
-	ThumbnailState *state;
-	gsize file_size;
-	char *file_contents;
-	gboolean result;
+	ThumbnailState *state = g_task_get_task_data (G_TASK (res));
 	NemoDirectory *directory;
-	GdkPixbuf *pixbuf;
-	GFile *location;
-
-	state = user_data;
 
 	if (state->directory == NULL) {
 		/* Operation was cancelled. Bail out */
-		thumbnail_state_free (state);
 		return;
 	}
 
 	directory = nemo_directory_ref (state->directory);
 
-	result = g_file_load_contents_finish (G_FILE (source_object),
-					      res,
-					      &file_contents, &file_size,
-					      NULL, NULL);
+	state->directory->details->thumbnail_state = NULL;
+	async_job_end (state->directory, "thumbnail");
 
-	pixbuf = NULL;
-	if (result) {
-		pixbuf = get_pixbuf_for_content (file_size, file_contents);
-		g_free (file_contents);
-	}
-	
-	if (pixbuf == NULL && state->trying_original) {
-		state->trying_original = FALSE;
-
-		location = g_file_new_for_path (state->file->details->thumbnail_path);
-
-		g_file_load_contents_async (location,
-					    state->cancellable,
-					    thumbnail_read_callback,
-					    state);
-		g_object_unref (location);
+	/* The file left the directory while it was loading. */
+	if (state->file != NULL) {
+		thumbnail_got_pixbuf (directory, state->file, &state->loaded);
 	} else {
-		state->directory->details->thumbnail_state = NULL;
-		async_job_end (state->directory, "thumbnail");
-		
-		thumbnail_got_pixbuf (state->directory, state->file, pixbuf, state->tried_original);
-	
-		thumbnail_state_free (state);
+		nemo_directory_async_state_changed (directory);
 	}
-	
+
 	nemo_directory_unref (directory);
 }
 
@@ -3907,8 +3920,9 @@ thumbnail_start (NemoDirectory *directory,
 		 NemoFile *file,
 		 gboolean *doing_io)
 {
-	GFile *location;
 	ThumbnailState *state;
+	GTask *task;
+	int want;
 
 	if (directory->details->thumbnail_state != NULL) {
 		*doing_io = TRUE;
@@ -3925,27 +3939,53 @@ thumbnail_start (NemoDirectory *directory,
 	if (!async_job_start (directory, "thumbnail")) {
 		return;
 	}
-	
+
+	/* The size it was last drawn at, or before any draw the size a thumbnail
+	   is at the default zoom. */
+	want = file->details->thumbnail_want_size;
+	if (want <= 0) {
+		want = cached_thumbnail_size;
+	}
+
 	state = g_new0 (ThumbnailState, 1);
 	state->directory = directory;
 	state->file = file;
 	state->cancellable = g_cancellable_new ();
+	state->uri = nemo_file_get_uri (file);
+	state->shared_path = g_strdup (file->details->thumbnail_path);
+	state->max_size = nemo_thumbnail_size_step (want);
+	nemo_thumbnail_file_id (file, &state->id);
 
-	if (file->details->thumbnail_wants_original) {
-		state->tried_original = TRUE;
-		state->trying_original = TRUE;
-		location = nemo_file_get_location (file);
-	} else {
-		location = g_file_new_for_path (file->details->thumbnail_path);
-	}
-	
 	directory->details->thumbnail_state = state;
 
-	g_file_load_contents_async (location,
-				    state->cancellable,
-				    thumbnail_read_callback,
-				    state);
-	g_object_unref (location);
+	task = g_task_new (NULL, state->cancellable, thumbnail_load_done, NULL);
+	g_task_set_task_data (task, state, (GDestroyNotify) thumbnail_state_free);
+	g_task_run_in_thread (task, thumbnail_load_thread);
+	g_object_unref (task);
+}
+
+/* A file parked on a slow fetch of its own, such as a sub-folder's item count,
+   would hold back the thumbnail lookups of every file behind it, and the view
+   holds a picture's row until its lookup is done. Lookups have their own slot,
+   so the next file wanting one goes ahead, still one at a time and in the
+   folder's order. */
+static void
+thumbnail_start_ahead (NemoDirectory *directory)
+{
+	GList *node;
+	gboolean doing_io = FALSE;
+
+	if (directory->details->thumbnail_state != NULL ||
+	    (directory->details->call_when_ready_counters[REQUEST_THUMBNAIL] == 0 &&
+	     directory->details->monitor_counters[REQUEST_THUMBNAIL] == 0)) {
+		return;
+	}
+
+	/* The head was asked already. */
+	node = nemo_file_queue_peek (directory->details->low_priority_queue);
+	for (node = node != NULL ? node->next : NULL; node != NULL && !doing_io; node = node->next) {
+		thumbnail_start (directory, NEMO_FILE (node->data), &doing_io);
+	}
 }
 
 static void
@@ -4051,7 +4091,7 @@ get_mount_at (GFile *target)
 	GMount *found;
 	
 	monitor = g_volume_monitor_get ();
-	mounts = g_volume_monitor_get_mounts (monitor);
+	mounts = nemo_get_mounts (monitor);
 
 	found = NULL;
 	for (l = mounts; l != NULL; l = l->next) {
@@ -4278,6 +4318,131 @@ filesystem_info_start (NemoDirectory *directory,
 }
 
 static void
+owner_cancel (NemoDirectory *directory)
+{
+	if (directory->details->owner_state != NULL) {
+		g_cancellable_cancel (directory->details->owner_state->cancellable);
+		directory->details->owner_state->directory = NULL;
+		directory->details->owner_state = NULL;
+		async_job_end (directory, "owner");
+	}
+}
+
+static void
+owner_stop (NemoDirectory *directory)
+{
+	NemoFile *file;
+
+	if (directory->details->owner_state != NULL) {
+		file = directory->details->owner_state->file;
+
+		if (file != NULL) {
+			g_assert (NEMO_IS_FILE (file));
+			g_assert (file->details->directory == directory);
+			if (is_needy (file, lacks_owner, REQUEST_OWNER)) {
+				return;
+			}
+		}
+
+		owner_cancel (directory);
+	}
+}
+
+static void
+owner_state_free (OwnerState *state)
+{
+	g_object_unref (state->cancellable);
+	g_free (state);
+}
+
+static void
+query_owner_callback (GObject *source_object,
+		      GAsyncResult *res,
+		      gpointer user_data)
+{
+	OwnerState *state = user_data;
+	NemoDirectory *directory;
+	NemoFile *file;
+	GFileInfo *info;
+	gboolean changed = FALSE;
+
+	if (state->directory == NULL) {
+		/* Canceled. */
+		owner_state_free (state);
+		return;
+	}
+
+	info = nemo_query_listing_info_finish (G_FILE (source_object), res, NULL);
+
+	directory = nemo_directory_ref (state->directory);
+	state->directory->details->owner_state = NULL;
+	async_job_end (directory, "owner");
+
+	file = state->file;
+	if (file != NULL) {
+		nemo_file_ref (file);
+		if (info != NULL) {
+			changed = nemo_file_update_owner (file, info);
+		} else {
+			/* No owner to be had, as for a file gone since. Not asked again
+			   until the file changes. */
+			file->details->owner_is_up_to_date = TRUE;
+		}
+	}
+
+	nemo_directory_async_state_changed (directory);
+	if (file != NULL) {
+		if (changed) {
+			nemo_file_changed (file);
+		}
+		nemo_file_unref (file);
+	}
+	nemo_directory_unref (directory);
+
+	g_clear_object (&info);
+	owner_state_free (state);
+}
+
+static void
+owner_start (NemoDirectory *directory,
+	     NemoFile *file,
+	     gboolean *doing_io)
+{
+	GFile *location;
+	OwnerState *state;
+
+	if (directory->details->owner_state != NULL) {
+		*doing_io = TRUE;
+		return;
+	}
+
+	if (!is_needy (file, lacks_owner, REQUEST_OWNER)) {
+		return;
+	}
+	*doing_io = TRUE;
+
+	if (!async_job_start (directory, "owner")) {
+		return;
+	}
+
+	state = g_new0 (OwnerState, 1);
+	state->directory = directory;
+	state->file = file;
+	state->cancellable = g_cancellable_new ();
+	directory->details->owner_state = state;
+
+	location = nemo_file_get_location (file);
+	nemo_query_listing_info_async (location,
+				       NEMO_FILE_OWNER_ATTRIBUTES,
+				       FALSE,
+				       G_PRIORITY_DEFAULT,
+				       state->cancellable,
+				       query_owner_callback,
+				       state);
+	g_object_unref (location);
+}
+
+static void
 extension_info_cancel (NemoDirectory *directory)
 {
 	if (directory->details->extension_info_in_progress != NULL) {
@@ -4392,6 +4557,7 @@ info_provider_callback (NemoInfoProvider *provider,
 		g_idle_add_full (G_PRIORITY_DEFAULT_IDLE,
 				 info_provider_idle_callback, response,
 				 g_free);
+	/* cppcheck-suppress memleak ; response is owned by the idle, freed by its GDestroyNotify */
 }
 
 static void
@@ -4454,11 +4620,56 @@ extension_info_start (NemoDirectory *directory,
 	}
 }
 
+/* Which fetch the work queue is parked on, and for how long. The calls are all
+   async, so timing the call itself shows nothing - the wait is in the answer.
+   Set NEMO_DEBUG_IO to find the one that is costing 20 seconds. */
+static gint debug_io = -1;
+
+static void
+note_parked_io (const char *what, NemoFile *file)
+{
+	static const char *last_what = NULL;
+	static NemoFile *last_file = NULL;
+	/* Named when the wait starts: last_file may be finalized by the time it ends,
+	   so it's only ever compared. */
+	static char *last_name = NULL;
+	static gint64 since = 0;
+	gint64 now = g_get_monotonic_time ();
+
+	if (!debug_io || (what == last_what && file == last_file)) {
+		return;
+	}
+
+	if (last_what != NULL) {
+		g_printerr ("io: %s on %s took %.1fs\n", last_what,
+			    last_name ? last_name : "?", (now - since) / 1000000.0);
+	}
+	g_clear_pointer (&last_name, g_free);
+
+	if (what != NULL) {
+		last_name = file ? nemo_file_get_display_name (file) : NULL;
+
+		g_printerr ("io: waiting on %s for %s\n", what, last_name ? last_name : "?");
+	}
+
+	last_what = what;
+	last_file = file;
+	since = now;
+}
+
+#define NOTE_IO(what) \
+	G_STMT_START { if (debug_io && doing_io && parked == NULL) parked = (what); } G_STMT_END
+
 static void
 start_or_stop_io (NemoDirectory *directory)
 {
 	NemoFile *file;
 	gboolean doing_io;
+	const char *parked = NULL;
+
+	if (debug_io < 0) {
+		debug_io = g_getenv ("NEMO_DEBUG_IO") != NULL;
+	}
 
 	/* Start or stop reading files. */
 	file_list_start_or_stop (directory);
@@ -4474,6 +4685,7 @@ start_or_stop_io (NemoDirectory *directory)
 	thumbnail_stop (directory);
 	filesystem_info_stop (directory);
     favorite_check_stop (directory);
+	owner_stop (directory);
 
 	doing_io = FALSE;
 	/* Take files that are all done off the queue. */
@@ -4481,10 +4693,14 @@ start_or_stop_io (NemoDirectory *directory)
 		file = nemo_file_queue_head (directory->details->high_priority_queue);
 
 		/* Start getting attributes if possible */
+		// codeql[cpp/missing-null-test] the loop test says the queue isn't empty
 		file_info_start (directory, file, &doing_io);
+		NOTE_IO ("file info");
 		link_info_start (directory, file, &doing_io);
+		NOTE_IO ("link info");
 
 		if (doing_io) {
+			note_parked_io (parked, file);
 			return;
 		}
 
@@ -4496,15 +4712,27 @@ start_or_stop_io (NemoDirectory *directory)
 		file = nemo_file_queue_head (directory->details->low_priority_queue);
 
 		/* Start getting attributes if possible */
+		// codeql[cpp/missing-null-test] the loop test says the queue isn't empty
 		mount_start (directory, file, &doing_io);
+		NOTE_IO ("mount");
 		directory_count_start (directory, file, &doing_io);
+		NOTE_IO ("directory count");
 		deep_count_start (directory, file, &doing_io);
+		NOTE_IO ("deep count");
 		mime_list_start (directory, file, &doing_io);
+		NOTE_IO ("mime list");
 		thumbnail_start (directory, file, &doing_io);
+		NOTE_IO ("thumbnail");
 		filesystem_info_start (directory, file, &doing_io);
+		NOTE_IO ("filesystem info");
         favorite_check_start (directory, file, &doing_io);
+		NOTE_IO ("favorite check");
+		owner_start (directory, file, &doing_io);
+		NOTE_IO ("owner");
 
 		if (doing_io) {
+			note_parked_io (parked, file);
+			thumbnail_start_ahead (directory);
 			return;
 		}
 
@@ -4516,14 +4744,21 @@ start_or_stop_io (NemoDirectory *directory)
 		file = nemo_file_queue_head (directory->details->extension_queue);
 
 		/* Start getting attributes if possible */
+		// codeql[cpp/missing-null-test] the loop test says the queue isn't empty
 		extension_info_start (directory, file, &doing_io);
+		NOTE_IO ("extension info");
 		if (doing_io) {
+			note_parked_io (parked, file);
 			return;
 		}
 
 		nemo_directory_remove_file_from_work_queue (directory, file);
 	}
+
+	note_parked_io (NULL, NULL);
 }
+
+#undef NOTE_IO
 
 /* Call this when the monitor or call when ready list changes,
  * or when some I/O is completed.
@@ -4575,6 +4810,7 @@ nemo_directory_cancel (NemoDirectory *directory)
 	mount_cancel (directory);
 	filesystem_info_cancel (directory);
     favorite_check_cancel (directory);
+	owner_cancel (directory);
 
 	/* We aren't waiting for anything any more. */
 	if (waiting_directories != NULL) {
@@ -4663,6 +4899,16 @@ cancel_filesystem_info_for_file (NemoDirectory *directory,
 }
 
 static void
+cancel_owner_for_file (NemoDirectory *directory,
+		       NemoFile      *file)
+{
+	if (directory->details->owner_state != NULL &&
+	    directory->details->owner_state->file == file) {
+		owner_cancel (directory);
+	}
+}
+
+static void
 cancel_link_info_for_file (NemoDirectory *directory,
 			   NemoFile      *file)
 {
@@ -4714,6 +4960,9 @@ cancel_loading_attributes (NemoDirectory *directory,
    if (REQUEST_WANTS_TYPE (request, REQUEST_FAVORITE_CHECK)) {
         favorite_check_cancel (directory);
     }
+	if (REQUEST_WANTS_TYPE (request, REQUEST_OWNER)) {
+		owner_cancel (directory);
+	}
 	nemo_directory_async_state_changed (directory);
 }
 
@@ -4755,6 +5004,9 @@ nemo_directory_cancel_loading_file_attributes (NemoDirectory      *directory,
     if (REQUEST_WANTS_TYPE (request, REQUEST_FAVORITE_CHECK)) {
         cancel_favorite_check_for_file (directory, file);
     }
+	if (REQUEST_WANTS_TYPE (request, REQUEST_OWNER)) {
+		cancel_owner_for_file (directory, file);
+	}
 	nemo_directory_async_state_changed (directory);
 }
 

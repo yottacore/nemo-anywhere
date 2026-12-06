@@ -1,0 +1,64 @@
+#!/bin/bash
+
+##	Purpose:
+##		- Lets 'runfm' be typed at a shell, or put in a .desktop file, without anyone
+##		  having to know the launcher is a pwsh script. Hands off to n8runfm.ps1 in
+##		  the same window and passes everything through.
+##		- Deployed to both the linux/bash and macos/bash util dirs; the .ps1 sorts out
+##		  the per-platform paths itself.
+##	History: At bottom of script.
+
+##	Copyright (c) 2026 Bubbles
+##	Licensed under The MIT License (MIT). Full text at:
+##		https://mit-license.org/
+##	SPDX-License-Identifier: MIT
+
+set -eu
+
+## Resolve this script through however many symlinks, so the sibling lookup below
+## works from a link on PATH as well as from the file itself.
+self="${BASH_SOURCE[0]}"
+while [[ -L "${self}" ]]; do
+	target="$(readlink "${self}")"
+	if [[ "${target}" == /* ]]; then self="${target}"
+	else                             self="$(dirname "${self}")/${target}"; fi
+done
+selfDir="$(cd -P "$(dirname "${self}")" && pwd)"
+
+## Sits 2 levels under the util dir, which has 0_crossplatform in it. The
+## home-relative spelling is the fallback for a copy dropped somewhere else.
+candidates=(
+	"${selfDir}/../../0_crossplatform/n8runfm.ps1"
+	"${HOME}/synced/0-0/common/exec/util/0_crossplatform/n8runfm.ps1"
+	"${HOME}/.synced/Dropbox/0-0/common/exec/util/0_crossplatform/n8runfm.ps1"
+)
+
+ps1=""
+for candidate in "${candidates[@]}"; do
+	[[ -f "${candidate}" ]] && { ps1="${candidate}"; break; }
+done
+if [[ -z "${ps1}" ]]; then
+	ps1="$(command -v n8runfm.ps1 2>/dev/null || true)"
+fi
+if [[ -z "${ps1}" ]]; then
+	echo "Not found: n8runfm.ps1" >&2
+	exit 1
+fi
+
+## pwsh 7 only. The launcher uses $IsWindows and friends, which 5.1 doesn't have,
+## and 5.1 isn't installed here anyway.
+if ! command -v pwsh >/dev/null 2>&1; then
+	echo "PowerShell 7 (pwsh) wasn't found on PATH." >&2
+	exit 1
+fi
+
+## The launcher writes a desktop entry pointing back here, and has no other way to
+## learn where 'here' is.
+export N8RUNFM_WRAPPER="${self}"
+
+exec pwsh -NoProfile -File "${ps1}" "${@}"
+
+
+##	History:
+##		- 2026-09-08: Second spelling of the synced tree as a fallback.
+##		- 2026-09-07: Created.

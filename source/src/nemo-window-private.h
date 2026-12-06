@@ -33,6 +33,7 @@
 #include "nemo-window-pane.h"
 #include "nemo-navigation-state.h"
 #include "nemo-bookmark-list.h"
+#include "nemo-zoom-resize.h"
 
 #include <libnemo-private/nemo-directory.h>
 
@@ -74,18 +75,40 @@ struct NemoWindowDetails
         GtkWidget *content_paned;
         NemoNavigationState *nav_state;
         
-        /* Side Pane */
-        int side_pane_width;
-        GtkWidget *sidebar;
-        gchar *sidebar_id;
+        /* Side panes. Places is packed outside the tree, so the tree divider
+         * moves with the window and the places one doesn't.
+         */
+        GtkWidget *tree_paned;
+        GtkWidget *places_sidebar;
+        GtkWidget *tree_sidebar;
 
-        gboolean show_sidebar;
+        int places_width;
+        int tree_width;
+
+        /* Window width the title was last fitted to. */
+        int title_width;
+
+        /* Where keyboard zooms have taken the window size. */
+        NemoZoomResize zoom_resize;
+
+        gboolean show_places;
+        gboolean show_tree;
+
+        /* What "Full view" puts back after "Show contents only". */
+        gboolean restore_places;
+        gboolean restore_tree;
 
         /* Toolbar */
         GtkWidget *toolbar;
 
         /* Toolbar holder */
         GtkWidget *toolbar_holder;
+
+        /* Over everything but the title bar while the active slot connects. */
+        GtkWidget *input_cover;
+        guint cover_tick;
+        guint cover_level;
+        gint64 cover_start;
 
         guint extensions_toolbar_merge_id;
         GtkActionGroup *extensions_toolbar_action_group;
@@ -101,7 +124,8 @@ struct NemoWindowDetails
 
         gboolean disable_chrome;
 
-        guint sidebar_width_handler_id;
+        guint places_width_handler_id;
+        guint tree_width_handler_id;
 
         guint geometry_handler_id;
 
@@ -111,7 +135,9 @@ struct NemoWindowDetails
         gboolean menu_show_queued;
 
         gchar *ignore_meta_view_id;
-        gint ignore_meta_zoom_level;
+        gint ignore_meta_icon_size;	/* 0 when nothing is pinned */
+        gint ignore_meta_image_icon_size;	/* the same, for a folder of pictures */
+        gint ignore_meta_list_icon_size;	/* and for list view */
         GList *ignore_meta_visible_columns;
         GList *ignore_meta_column_order;
         gchar *ignore_meta_sort_column;
@@ -128,8 +154,17 @@ struct NemoWindowDetails
 
 #define NEMO_WINDOW_MIN_WIDTH		200
 #define NEMO_WINDOW_MIN_HEIGHT		200
-#define NEMO_WINDOW_DEFAULT_WIDTH		800
-#define NEMO_WINDOW_DEFAULT_HEIGHT		550
+/* These are the CONTENT area, which is what gtk_window_set_default_size takes.
+ * Sized so the whole window - title bar and borders included - fits
+ * 1280x720: a Windows frame adds 2px of width and 32px of height.
+ */
+#define NEMO_WINDOW_DEFAULT_WIDTH		1278
+#define NEMO_WINDOW_DEFAULT_HEIGHT		688
+
+/* The side pane default that goes with these is "sidebar-width" in
+ * nemo-config-keys.h: 240px, ~19% of the default width. Change the 2
+ * together, or a first run gets a sidebar out of proportion to its window.
+ */
 
 typedef void (*NemoBookmarkFailedCallback) (NemoWindow *window,
                                                 NemoBookmark *bookmark);
@@ -160,11 +195,17 @@ NemoWindowPane * nemo_window_get_active_pane                     (NemoWindow *wi
 /* sync window GUI with current slot. Used when changing slots,
  * and when updating the slot state.
  */
+/* Pointer and input follow whether the active slot is connecting. */
+void nemo_window_sync_pointer          (NemoWindow *window);
 void nemo_window_sync_allow_stop       (NemoWindow *window,
 					    NemoWindowSlot *slot);
 void nemo_window_sync_title            (NemoWindow *window,
 					    NemoWindowSlot *slot);
 void nemo_window_sync_zoom_widgets     (NemoWindow *window);
+void nemo_window_resize_for_zoom       (NemoWindow *window,
+					    NemoView   *view,
+					    gint        old_size,
+					    gint        new_size);
 void nemo_window_sync_menu_bar         (NemoWindow *window);
 void nemo_window_sync_bookmark_action  (NemoWindow *window);
 void nemo_window_sync_thumbnail_action (NemoWindow *window);

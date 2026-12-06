@@ -4,6 +4,8 @@
  * © Linux Mint team), relicensed under GPL-2.0 per LGPL-2.1 section 3.
  */
 
+#include <eel/eel-glib-extensions.h>
+
 #include "nemo-favorites.h"
 #include "nemo-favorite-vfs-file-enumerator.h"
 #include "nemo-favorite-vfs-file.h"
@@ -22,8 +24,7 @@ typedef struct
 
 struct _NemoFavoriteVfsFileEnumerator
 {
-    GObject parent_instance;
-    NemoFavoriteVfsFileEnumeratorPrivate *priv;
+    GFileEnumerator parent_instance;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE(NemoFavoriteVfsFileEnumerator,
@@ -48,38 +49,41 @@ next_file (GFileEnumerator *enumerator,
 
     while (priv->current_pos != NULL && info == NULL)
     {
+        const gchar *display_name = (const gchar *) priv->current_pos->data;
         gchar *uri;
+        GFile *file;
 
-        uri = nemo_path_to_fav_uri ((const gchar *) priv->current_pos->data);
-        if (!nemo_favorites_find_by_display_name (nemo_favorites_get_default (), (gchar *) priv->current_pos->data))
-        {
-            if (error)
-            {
-                *error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "File not found");
-            }
-
-            g_warn_if_reached ();
-        }
-        else
-        {
-            GFile *file;
-
-            file = g_file_new_for_uri (uri);
-            info = g_file_query_info (file,
-                                      priv->attributes,
-                                      priv->flags,
-                                      cancellable,
-                                      error);
-
-            g_object_unref (file);
-        }
-
-        g_free (uri);
-    }
-
-    if (priv->current_pos)
-    {
+        /* Advance before doing anything else: every way out of an iteration has
+         * to make progress, or an entry that yields nothing spins here forever,
+         * piling a fresh GError onto *error each pass. */
         priv->current_pos = priv->current_pos->next;
+
+        if (!_nemo_favorites_has_display_name (nemo_favorites_get_default (), display_name))
+        {
+            /* Went away between the listing being taken and us reaching it.
+             * Skip it - failing here would throw away the whole folder over one
+             * stale row. */
+            g_debug ("NemoFavorites: '%s' is gone, leaving it out of the listing", display_name);
+            continue;
+        }
+
+        uri = nemo_path_to_fav_uri (display_name);
+        file = g_file_new_for_uri (uri);
+
+        info = g_file_query_info (file,
+                                  priv->attributes,
+                                  priv->flags,
+                                  cancellable,
+                                  error);
+
+        g_object_unref (file);
+        g_free (uri);
+
+        if (info == NULL)
+        {
+            /* error has the reason, if the caller asked for one. */
+            break;
+        }
     }
 
     return info;
@@ -94,7 +98,7 @@ next_async_op_free (GList *files)
 static void
 next_files_async_thread (GTask        *task,
                          gpointer      source_object,
-                         gpointer      task_data,
+                         G_GNUC_UNUSED gpointer      task_data,
                          GCancellable *cancellable)
 {
     NemoFavoriteVfsFileEnumerator *self = NEMO_FAVORITE_VFS_FILE_ENUMERATOR (source_object);
@@ -109,10 +113,11 @@ next_files_async_thread (GTask        *task,
     for (i = 0; i < n_requested; i++)
     {
         GFileInfo *info = NULL;
-        // g_clear_error (&error);
 
         if (g_cancellable_set_error_if_cancelled (cancellable, &error))
         {
+            /* Same as the failure tail below: what was gathered goes nowhere. */
+            g_list_free_full (ret, g_object_unref);
             g_task_return_error (task, error);
             return;
         }
@@ -127,16 +132,14 @@ next_files_async_thread (GTask        *task,
         }
         else
         {
-            if (error)
-            {
-                g_critical ("ERROR: %s\n", error->message);
-            }
             break;
         }
     }
 
     if (error)
     {
+        /* The infos gathered before the failure go nowhere now. */
+        g_list_free_full (ret, g_object_unref);
         g_task_return_error (task, error);
     }
     else
@@ -154,8 +157,6 @@ next_files_async (GFileEnumerator     *enumerator,
                   GAsyncReadyCallback  callback,
                   gpointer             user_data)
 {
-    // NemoFavoriteVfsFileEnumerator *self = NEMO_FAVORITE_VFS_FILE_ENUMERATOR (enumerator);
-
     GTask *task;
     task = g_task_new (enumerator, cancellable, callback, user_data);
     g_task_set_priority (task, io_priority);
@@ -177,17 +178,15 @@ next_files_finished (GFileEnumerator  *enumerator,
 }
 
 static gboolean
-close_fn (GFileEnumerator *enumerator,
-          GCancellable    *cancellable,
-          GError         **error)
+close_fn (G_GNUC_UNUSED GFileEnumerator *enumerator,
+          G_GNUC_UNUSED GCancellable    *cancellable,
+          G_GNUC_UNUSED GError         **error)
 {
-    // NemoFavoriteVfsFileEnumerator *self = NEMO_FAVORITE_VFS_FILE_ENUMERATOR (enumerator);
-
     return TRUE;
 }
 
 static void
-nemo_favorite_vfs_file_enumerator_init (NemoFavoriteVfsFileEnumerator *self)
+nemo_favorite_vfs_file_enumerator_init (G_GNUC_UNUSED NemoFavoriteVfsFileEnumerator *self)
 {
 }
 
@@ -225,6 +224,7 @@ nemo_favorite_vfs_file_enumerator_class_init (NemoFavoriteVfsFileEnumeratorClass
     enumerator_class->close_fn = close_fn;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFileEnumerator *
 nemo_favorite_vfs_file_enumerator_new (GFile               *file,
                                   const gchar         *attributes,
@@ -234,7 +234,7 @@ nemo_favorite_vfs_file_enumerator_new (GFile               *file,
     NemoFavoriteVfsFileEnumerator *enumerator = g_object_new (NEMO_TYPE_NEMO_FAVORITE_VFS_FILE_ENUMERATOR, NULL);
     NemoFavoriteVfsFileEnumeratorPrivate *priv = nemo_favorite_vfs_file_enumerator_get_instance_private(enumerator);
 
-    priv->uris = g_list_copy_deep (uris, (GCopyFunc) g_strdup, NULL);
+    priv->uris = eel_g_str_list_copy (uris);
     priv->current_pos = priv->uris;
 
     priv->file = g_object_ref (file);

@@ -2,7 +2,7 @@
 
 /* nemo-trash-win32.h - trash:/// backed by the Windows Recycle Bin.
 
-   Copyright (C) 2026 t00mietum.
+   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
    This program is free software; you can redistribute it and/or
    modify it under the terms of the GNU General Public License as
@@ -30,8 +30,13 @@
 #ifndef NEMO_TRASH_WIN32_H
 #define NEMO_TRASH_WIN32_H
 
-#include <glib.h>
+#include <gio/gio.h>
 
 void nemo_trash_win32_register (void);
+
+#ifdef G_OS_WIN32
+/* Move one file to the Recycle Bin with the shell's own prompts off. A No to the warning for a drive with no bin is G_IO_ERROR_CANCELLED. */
+gboolean nemo_trash_win32_recycle (GFile *file, GError **error);
+#endif
 
 #endif /* NEMO_TRASH_WIN32_H */

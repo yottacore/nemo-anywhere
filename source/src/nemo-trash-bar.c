@@ -133,8 +133,8 @@ nemo_trash_bar_dispose (GObject *obj)
 }
 
 static void
-nemo_trash_bar_trash_state_changed (NemoTrashMonitor *trash_monitor,
-					gboolean              state,
+nemo_trash_bar_trash_state_changed (G_GNUC_UNUSED NemoTrashMonitor *trash_monitor,
+					G_GNUC_UNUSED gboolean              state,
 					gpointer              data)
 {
 	NemoTrashBar *bar;
@@ -172,7 +172,7 @@ nemo_trash_bar_class_init (NemoTrashBarClass *klass)
 static void
 trash_bar_response_cb (GtkInfoBar *infobar,
 		       gint response_id,
-		       gpointer user_data)
+		       G_GNUC_UNUSED gpointer user_data)
 {
 	NemoTrashBar *bar;
 	GtkWidget *window;
@@ -183,7 +183,7 @@ trash_bar_response_cb (GtkInfoBar *infobar,
 
 	switch (response_id) {
 	case TRASH_BAR_RESPONSE_EMPTY:
-		nemo_file_operations_empty_trash (window);
+		nemo_file_operations_empty_trash_by_user (window);
 		break;
 	case TRASH_BAR_RESPONSE_RESTORE:
 		files = nemo_view_get_selection (bar->priv->view);
@@ -215,7 +215,7 @@ nemo_trash_bar_init (NemoTrashBar *bar)
 	gtk_container_add (GTK_CONTAINER (content_area), label);
 
 	w = gtk_info_bar_add_button (GTK_INFO_BAR (bar),
-				     _("Restore Selected Items"),
+				     _("Restore selected items"),
 				     TRASH_BAR_RESPONSE_RESTORE);
 	gtk_widget_set_tooltip_text (w,
 				     _("Restore selected items to their original position"));
@@ -238,6 +238,7 @@ nemo_trash_bar_init (NemoTrashBar *bar)
 			  G_CALLBACK (trash_bar_response_cb), bar);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_trash_bar_new (NemoView *view)
 {

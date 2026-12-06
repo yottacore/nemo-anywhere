@@ -49,11 +49,16 @@ struct _NemoStatusBar
 
     GtkWidget *zoom_slider;
 
-    GtkWidget *tree_button;
     GtkWidget *places_button;
-    GtkWidget *show_button;
-    GtkWidget *hide_button;
+    GtkWidget *tree_button;
     GtkWidget *separator;
+    GtkWidget *hide_button;
+    GtkWidget *show_button;
+
+    GtkWidget *build_bar;
+    guint thumb_tick_id;
+    guint thumb_busy_ticks;
+    guint thumb_idle_ticks;
 };
 
 struct _NemoStatusBarClass

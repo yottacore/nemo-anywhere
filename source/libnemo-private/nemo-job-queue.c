@@ -27,7 +27,6 @@
 struct _NemoJobQueuePriv {
 	GList *queued_jobs;
     GList *running_jobs;
-    gulong pref_changed_id;
     gboolean skip_queue;
 };
 
@@ -55,14 +54,12 @@ nemo_job_queue_finalize (GObject *obj)
 {
 	NemoJobQueue *self = NEMO_JOB_QUEUE (obj);
 
+	/* Jobs are plain g_new0 structs, not GObjects - g_object_unref on one is
+	   undefined. The queue is never finalized today, but it's still wrong. */
 	if (self->priv->queued_jobs != NULL) {
-		g_list_free_full (self->priv->queued_jobs, g_object_unref);
+		g_list_free_full (self->priv->queued_jobs, g_free);
+		self->priv->queued_jobs = NULL;
 	}
-
-    if (self->priv->pref_changed_id != 0) {
-        g_signal_handler_disconnect (nemo_preferences, self->priv->pref_changed_id);
-        self->priv->pref_changed_id = 0;
-    }
 
 	G_OBJECT_CLASS (nemo_job_queue_parent_class)->finalize (obj);
 }
@@ -103,9 +100,9 @@ nemo_job_queue_init (NemoJobQueue *self)
     self->priv->queued_jobs = NULL;
     self->priv->running_jobs = NULL;
 
-    self->priv->pref_changed_id = g_signal_connect_swapped (nemo_preferences,
-                                                    "changed::" NEMO_PREFERENCES_NEVER_QUEUE_FILE_OPS,
-                                                    G_CALLBACK (pref_changed_cb), self);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_NEVER_QUEUE_FILE_OPS,
+                             G_CALLBACK (pref_changed_cb), self, G_CONNECT_SWAPPED);
 
     pref_changed_cb (self);
 }
@@ -145,7 +142,9 @@ compare_job_data_func (gconstpointer a,
                        gconstpointer b)
 {
     Job *job = (Job*) a;
-    return (job->job_func == b) ? 0 : 1;
+    /* The caller passes user_data, not the function - comparing it against
+       job_func meant the duplicate guard could never fire. */
+    return (job->user_data == b) ? 0 : 1;
 }
 
 static void
@@ -170,6 +169,7 @@ job_finished_cb (NemoJobQueue *self,
 
 static void start_job (NemoJobQueue *self, Job *job);
 
+/* Returns: (transfer full): the shared queue with one more ref; unref with g_object_unref */
 NemoJobQueue *
 nemo_job_queue_get (void)
 {
@@ -191,6 +191,7 @@ nemo_job_queue_add_new_job (NemoJobQueue         *self,
 
     Job *new_job = g_new0 (Job, 1);
     new_job->job_func = job_func;
+    // codeql[cpp/stack-address-escape] callback data, and a caller that passes a stack address waits for the callback
     new_job->user_data = user_data;
     new_job->cancellable = cancellable;
     new_job->info = info;
@@ -211,13 +212,43 @@ nemo_job_queue_add_new_job (NemoJobQueue         *self,
     g_signal_emit (self, signals[NEW_JOB], 0, NULL);
 }
 
+/* Which job's progress this thread is working on, so something deep in a job
+   that stops to ask can pause the right one. */
+static GPrivate current_info;
+
+/* Returns: (transfer none): owned by the running job */
+NemoProgressInfo *
+nemo_job_queue_get_current_info (void)
+{
+    return g_private_get (&current_info);
+}
+
+/* The Job can be freed on the main thread as soon as its progress finishes,
+   which the job itself triggers, so only the copies are used after the call. */
+static gboolean
+run_job (GIOSchedulerJob *io_job,
+         GCancellable    *cancellable,
+         gpointer         user_data)
+{
+    Job *job = user_data;
+    GIOSchedulerJobFunc func = job->job_func;
+    gpointer data = job->user_data;
+    gboolean again;
+
+    g_private_set (&current_info, job->info);
+    again = func (io_job, cancellable, data);
+    g_private_set (&current_info, NULL);
+
+    return again;
+}
+
 static void
 start_job (NemoJobQueue *self, Job *job)
 {
     self->priv->queued_jobs = g_list_remove (self->priv->queued_jobs, job);
 
-    g_io_scheduler_push_job (job->job_func,
-                             job->user_data,
+    g_io_scheduler_push_job (run_job,
+                             job,
                              NULL, // destroy notify
                              0,
                              job->cancellable);
@@ -242,6 +273,7 @@ nemo_job_queue_start_job_by_info (NemoJobQueue     *self,
         start_job (self, target->data);
 }
 
+/* Returns: (transfer none): owned by @self */
 GList *
 nemo_job_queue_get_all_jobs (NemoJobQueue *self)
 {

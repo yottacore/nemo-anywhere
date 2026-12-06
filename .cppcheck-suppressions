@@ -1,0 +1,67 @@
+# Suppressions for cppcheck, which cicd/utility/lint-c.bash runs over the C
+# files a branch changed, or the whole tree on dev and main. These used to be
+# two dozen --suppress flags on the command line. Same idea as pyproject.toml
+# and .shellcheckrc: the settings sit in a file, so anything else pointed at
+# this tree can use the same list.
+#
+# A suppression that belongs to one line goes in that line's source file as an
+# inline comment instead, which is why --inline-suppr is still passed.
+
+# assertWithSideEffect misfires on the idiomatic g_assert(g_hash_table_...)
+# pattern all over this codebase - not worth per-site suppressions.
+missingInclude
+assertWithSideEffect
+
+# nullPointerOutOfMemory and its cross-TU twin assume an allocator can return
+# NULL; glib's abort instead, so every one of these is wrong by construction.
+nullPointerOutOfMemory
+ctunullpointerOutOfMemory
+
+# Just says a big file was analyzed shallowly. Not a finding, but
+# --error-exitcode counts it, so any change touching a large file would fail
+# the gate on it alone.
+normalCheckLevelMaxBranches
+
+# A bare NULL ending a variadic call is only undefined where NULL is a plain
+# 0. Every compiler here makes it ((void *) 0) in C, and GLib ends its own
+# lists the same way. It fires only on our variadics, whose bodies it can
+# see: about 40 dialog and singleton calls.
+varFuncNullUB
+
+# Everything below is inherited-legacy, each one confirmed present on dev - they
+# showed up only because a sweep touched those files.
+
+# The gnome-icon-list drag encoder and parser.
+invalidPrintfArgType_uint:*nemo-dnd.c
+nullPointerRedundantCheck:*nemo-dnd.c
+
+# The activation code path.
+CastAddressToIntegerAtReturn:*nemo-mime-actions.c
+uselessAssignmentPtrArg:*nemo-mime-actions.c
+nullPointerRedundantCheck:*nemo-mime-actions.c
+
+memleak:*nemo-thumbnails.c
+leakNoVarFunctionCall:*nemo-thumbnails.c
+memleak:*nemo-query-editor.c
+memleak:*nemo-window-slot.c
+deallocuse:*nemo-properties-window.c
+deallocuse:*nemo-icon-view.c
+nullPointerRedundantCheck:*nemo-icon-view-container.c
+nullPointer:*nemo-tree-sidebar.c
+ctunullpointer:*nemo-tree-sidebar.c
+invalidPrintfArgType_sint:*nemo-icon-canvas-item.c
+invalidPrintfArgType_sint:*nemo-properties-window.c
+
+# These two joined the list when a label sweep touched them. Both were confirmed
+# present on dev first, and the undo-operations one only shows at all in a
+# whole-program run, never when the file is linted on its own.
+invalidPrintfArgType_sint:*nemo-window-bookmarks.c
+memleak:*nemo-file-undo-operations.c
+
+# Vendored code, which stays as it came. Each one is checked against the
+# source first, and a real bug goes to its upstream rather than in here.
+
+# blake3: the chunk and parent pointer arrays are passed with a count of 0
+# when the loop that fills them never runs, and nothing is read then.
+uninitvar:*vendor/blake3/blake3.c:190
+uninitvar:*vendor/blake3/blake3.c:233

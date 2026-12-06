@@ -93,17 +93,163 @@ eel_vfs_supports_uri_scheme (const gchar *scheme)
    return FALSE;
 }
 
-/* Typed-location parsing that accepts backslash separators everywhere.
- * The literal text always wins - a real backslash-named file stays
- * reachable and nothing is reserved - but if the literal form is a
- * local path that doesn't exist and contains backslashes, a \ -> /
- * retry lets pasted Windows-style paths resolve. */
-GFile *
-eel_g_file_new_for_user_input (const char *text)
+/* Find the variable reference starting at p, if there is one. Returns the name
+ * bounds and where to go on from; name_start stays NULL when there isn't
+ * one, including for a lone % or a $ with nothing usable after it. */
+static void
+find_variable (const char  *p,
+               const char **name_start,
+               const char **name_end,
+               const char **next)
+{
+	const char *close;
+
+	*name_start = NULL;
+
+	if (*p == '%') {
+		close = strchr (p + 1, '%');
+		if (close != NULL && close > p + 1) {
+			*name_start = p + 1;
+			*name_end = close;
+			*next = close + 1;
+		}
+		return;
+	}
+
+	if (*p != '$') {
+		return;
+	}
+
+	if (p[1] == '{') {
+		close = strchr (p + 2, '}');
+		if (close != NULL && close > p + 2) {
+			*name_start = p + 2;
+			*name_end = close;
+			*next = close + 1;
+		}
+		return;
+	}
+
+	close = p + 1;
+	while (g_ascii_isalnum (*close) || *close == '_') {
+		close++;
+	}
+	if (close > p + 1) {
+		*name_start = p + 1;
+		*name_end = close;
+		*next = close;
+	}
+}
+
+/* Names one platform sets and another doesn't, so a path typed for one box
+ * still goes somewhere sensible on the other. The environment always wins.
+ * The XDG folders and APPDATA and LOCALAPPDATA aren't here: APPDATA could be
+ * the config or the data folder, LOCALAPPDATA the data folder or the cache. */
+static const struct {
+	const char   *name;
+	const char *(*fallback) (void);
+} stand_ins[] = {
+	{ "HOME",            g_get_home_dir },
+	{ "USERPROFILE",     g_get_home_dir },
+	{ "TMP",             g_get_tmp_dir },
+	{ "TEMP",            g_get_tmp_dir },
+	{ "TMPDIR",          g_get_tmp_dir },
+	{ "USER",            g_get_user_name },
+	{ "USERNAME",        g_get_user_name },
+};
+
+/* %NAME% is case-blind as on Windows, so %UserProfile% matches; $home doesn't. */
+static const char *
+lookup_variable (const char *name, gboolean percent_form)
+{
+	const char *value = g_getenv (name);
+	guint       i;
+
+	for (i = 0; value == NULL && i < G_N_ELEMENTS (stand_ins); i++) {
+		if (percent_form ? g_ascii_strcasecmp (name, stand_ins[i].name) == 0
+		                 : strcmp (name, stand_ins[i].name) == 0) {
+			value = stand_ins[i].fallback ();
+		}
+	}
+
+	return value;
+}
+
+/* Returns: (transfer full): free with g_free */
+char *
+eel_expand_user_input (const char *text)
+{
+	GString    *out;
+	const char *p;
+	gboolean    changed = FALSE;
+
+	if (text == NULL) {
+		return NULL;
+	}
+
+	out = g_string_new (NULL);
+	p = text;
+
+#ifdef G_OS_WIN32
+	/* Only here: on POSIX glib's own parse expands a leading ~, and knows the
+	 * ~user form as well, which this doesn't. */
+	if (p[0] == '~' && (p[1] == '\0' || p[1] == '/' || p[1] == '\\')) {
+		g_string_append (out, g_get_home_dir ());
+		p++;
+		changed = TRUE;
+	}
+#endif
+
+	while (*p != '\0') {
+		const char *name_start, *name_end = NULL, *next = NULL;
+		const char *value = NULL;
+		char       *name;
+
+		find_variable (p, &name_start, &name_end, &next);
+
+		if (name_start != NULL) {
+			name = g_strndup (name_start, name_end - name_start);
+			value = lookup_variable (name, *p == '%');
+			g_free (name);
+		}
+
+		/* A name nobody set stays exactly as typed - which is what keeps a
+		 * folder with a % or a $ in its name reachable. */
+		if (value == NULL) {
+			g_string_append_c (out, *p);
+			p++;
+			continue;
+		}
+
+		g_string_append (out, value);
+		changed = TRUE;
+		p = next;
+	}
+
+	if (!changed) {
+		g_string_free (out, TRUE);
+		return NULL;
+	}
+
+	return g_string_free (out, FALSE);
+}
+
+/* The literal text wins, so a file with a backslash in its name stays
+ * reachable. Only a missing local path with backslashes is tried again with
+ * slashes. */
+static GFile *
+parse_with_slash_retry (const char *text)
 {
 	GFile *location;
 
 	location = g_file_parse_name (text);
+
+	/* A UNC path (\\host\share) is never converted, and probing it here would
+	 * block the UI for the whole SMB timeout on a host that resolves but
+	 * doesn't answer. The async folder load deals with that. */
+	if (g_str_has_prefix (text, "\\\\")) {
+		return location;
+	}
 
 	if (strchr (text, '\\') != NULL &&
 	    g_file_is_native (location) &&
@@ -127,6 +273,46 @@ eel_g_file_new_for_user_input (const char *text)
 	return location;
 }
 
+/* Typed-location parsing that takes backslash separators everywhere.
+ * Returns: (transfer full): unref with g_object_unref */
+GFile *
+eel_g_file_new_for_user_input (const char *text)
+{
+	GFile *location;
+	char  *expanded;
+
+	location = parse_with_slash_retry (text);
+
+	/* No probing a share, as above. */
+	if (g_str_has_prefix (text, "\\\\")) {
+		return location;
+	}
+
+	/* A ~ or a variable only stands for a local path, so it's tried last, and
+	 * only when the literal can't be opened. Expanding first is free and keeps
+	 * the existence check off every other typed path. The expanded text gets
+	 * the same slash retry, for %USERPROFILE%\Pictures off Windows. */
+	expanded = eel_expand_user_input (text);
+
+	if (expanded != NULL) {
+		if (!g_file_is_native (location) ||
+		    !g_file_query_exists (location, NULL)) {
+			GFile *retry = parse_with_slash_retry (expanded);
+
+			if (g_file_is_native (retry)) {
+				g_object_unref (location);
+				location = retry;
+			} else {
+				g_object_unref (retry);
+			}
+		}
+		g_free (expanded);
+	}
+
+	return location;
+}
+
+/* Returns: (transfer full): free with g_free */
 char *
 eel_make_valid_utf8 (const char *name)
 {
@@ -165,6 +351,7 @@ eel_make_valid_utf8 (const char *name)
 	return g_string_free (string, FALSE);
 }
 
+/* Returns: (transfer none): points into @filename */
 char *
 eel_filename_get_extension_offset (const char *filename)
 {
@@ -204,6 +391,7 @@ eel_filename_get_extension_offset (const char *filename)
 	return end;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_filename_strip_extension (const char * filename_with_extension)
 {

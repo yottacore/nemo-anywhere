@@ -55,6 +55,14 @@ struct NemoBookmarkList {
     GVolumeMonitor *volume_monitor;
 
     guint idle_notify_id;
+
+    /* The bookmarks and bookmark-metadata files as this process last read or wrote them, NULL when missing, and the list they gave as a save writes it. Another window's change is what the files changed since then (2026112815520050). */
+    gboolean known_set;
+    char *known_bookmarks_file;
+    char *known_metadata_file;
+    char *known_bookmarks;
+    char *known_metadata;
+    gboolean reload_for_mounts;
 };
 
 struct NemoBookmarkListClass {
@@ -78,6 +86,9 @@ void                    nemo_bookmark_list_insert_item         (NemoBookmarkList
 GList *                 nemo_bookmark_list_get_for_uri         (NemoBookmarkList   *bookmarks,
                                                                 const char *uri);
 guint                   nemo_bookmark_list_length              (NemoBookmarkList   *bookmarks);
+/* Index where the sidebar's own Bookmarks section starts. Never set, or
+   unset, means after the last bookmark. */
+gint                    nemo_bookmark_list_get_breakpoint      (NemoBookmarkList   *bookmarks);
 NemoBookmark *      nemo_bookmark_list_item_at             (NemoBookmarkList   *bookmarks,
 								    guint                   index);
 void                    nemo_bookmark_list_move_item           (NemoBookmarkList *bookmarks,
@@ -87,5 +98,11 @@ void                    nemo_bookmark_list_sort_ascending           (NemoBookmar
 void                    nemo_bookmark_list_set_window_geometry (NemoBookmarkList   *bookmarks,
 								    const char             *geometry);
 const char *            nemo_bookmark_list_get_window_geometry (NemoBookmarkList   *bookmarks);
+
+/* Both of these work on the files directly and are meant to run before the list
+   object exists - the first from startup, the second from --reset. Reset is
+   FALSE when a file that's there couldn't be removed. */
+void                    nemo_bookmark_list_first_run_setup      (void);
+gboolean                nemo_bookmark_list_reset_files          (void);
 
 #endif /* NEMO_BOOKMARK_LIST_H */

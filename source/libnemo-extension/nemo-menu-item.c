@@ -79,7 +79,7 @@ static guint signals[LAST_SIGNAL] = { 0 };
  *
  * Creates a new menu item that can be added to the toolbar or to a contextual menu.
  *
- * Returns: a newly create #NemoMenuItem
+ * Returns: (transfer full): a newly create #NemoMenuItem
  */
 NemoMenuItem *
 nemo_menu_item_new (const char *name,
@@ -111,7 +111,7 @@ nemo_menu_item_new (const char *name,
  *
  * Creates a new widget-based menu item that can be added to the toolbar or to a contextual menu.
  *
- * Returns: a newly created #NemoMenuItem that will pass widgets to an eventual NemoWidgetAction
+ * Returns: (transfer full): a newly created #NemoMenuItem that will pass widgets to an eventual NemoWidgetAction
  */
 NemoMenuItem *
 nemo_menu_item_new_widget (const char *name,
@@ -141,7 +141,7 @@ nemo_menu_item_new_widget (const char *name,
  *
  * Creates a new menu item that represents a menu separator.
  * 
- * Returns: a newly created #NemoMenuItem
+ * Returns: (transfer full): a newly created #NemoMenuItem
  */
 NemoMenuItem *
 nemo_menu_item_new_separator (const char *name)
@@ -298,25 +298,21 @@ nemo_menu_item_set_property (GObject *object,
 		item->details->priority = g_value_get_boolean (value);
 		g_object_notify (object, "priority");
 		break;
+	/* dup_object, not ref: these are nullable (menu can be cleared, widget_b is
+	   optional) and g_object_ref(NULL) warned on every menu item that had none. */
 	case PROP_MENU :
-		if (item->details->menu) {
-			g_object_unref (item->details->menu);
-		}
-		item->details->menu = g_object_ref (g_value_get_object (value));
+		g_clear_object (&item->details->menu);
+		item->details->menu = g_value_dup_object (value);
 		g_object_notify (object, "menu");
 		break;
     case PROP_WIDGET_A:
-        if (item->details->widget_a) {
-            g_object_unref (item->details->widget_a);
-        }
-        item->details->widget_a = g_object_ref (g_value_get_object (value));
+        g_clear_object (&item->details->widget_a);
+        item->details->widget_a = g_value_dup_object (value);
         g_object_notify (object, "widget-a");
         break;
     case PROP_WIDGET_B:
-        if (item->details->widget_b) {
-            g_object_unref (item->details->widget_b);
-        }
-        item->details->widget_b = g_object_ref (g_value_get_object (value));
+        g_clear_object (&item->details->widget_b);
+        item->details->widget_b = g_value_dup_object (value);
         g_object_notify (object, "widget-b");
         break;
     case PROP_SEPARATOR:

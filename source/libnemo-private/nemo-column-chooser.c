@@ -41,6 +41,7 @@ struct _NemoColumnChooserDetails
 	GtkWidget *use_default_button;
 
 	NemoFile *file;
+	gboolean search;
 };
 
 enum {
@@ -53,6 +54,7 @@ enum {
 
 enum {
 	PROP_FILE = 1,
+	PROP_SEARCH,
 	NUM_PROPERTIES
 };
 
@@ -81,6 +83,9 @@ nemo_column_chooser_set_property (GObject *object,
 	switch (param_id) {
 		case PROP_FILE:
 			chooser->details->file = g_value_get_object (value);
+			break;
+		case PROP_SEARCH:
+			chooser->details->search = g_value_get_boolean (value);
 			break;
 		default:
 			G_OBJECT_WARN_INVALID_PROPERTY_ID (object, param_id, pspec);
@@ -126,6 +131,17 @@ nemo_column_chooser_class_init (NemoColumnChooserClass *chooser_class)
 	                                                      NEMO_TYPE_FILE,
 	                                                      G_PARAM_CONSTRUCT_ONLY |
 	                                                      G_PARAM_WRITABLE));
+
+	/* Settings has no search folder to hand over, but find results have
+	   columns of their own. */
+	g_object_class_install_property (oclass,
+	                                 PROP_SEARCH,
+	                                 g_param_spec_boolean ("search",
+	                                                       "Search",
+	                                                       "Whether this column chooser is for find results",
+	                                                       FALSE,
+	                                                       G_PARAM_CONSTRUCT_ONLY |
+	                                                       G_PARAM_WRITABLE));
 
 	g_type_class_add_private (chooser_class, sizeof (NemoColumnChooserDetails));
 }
@@ -182,7 +198,7 @@ list_changed (NemoColumnChooser *chooser)
 }
 
 static void
-visible_toggled_callback (GtkCellRendererToggle *cell, 
+visible_toggled_callback (G_GNUC_UNUSED GtkCellRendererToggle *cell, 
 			  char *path_string,
 			  gpointer user_data)
 {
@@ -205,14 +221,14 @@ visible_toggled_callback (GtkCellRendererToggle *cell,
 }
 
 static void
-selection_changed_callback (GtkTreeSelection *selection, gpointer user_data)
+selection_changed_callback (G_GNUC_UNUSED GtkTreeSelection *selection, gpointer user_data)
 {
 	update_buttons (NEMO_COLUMN_CHOOSER (user_data));
 }
 
 static void
-row_deleted_callback (GtkTreeModel *model, 
-		       GtkTreePath *path,
+row_deleted_callback (G_GNUC_UNUSED GtkTreeModel *model, 
+		       G_GNUC_UNUSED GtkTreePath *path,
 		       gpointer user_data)
 {
 	list_changed (NEMO_COLUMN_CHOOSER (user_data));
@@ -284,7 +300,7 @@ add_tree_view (NemoColumnChooser *chooser)
 }
 
 static void
-move_up_clicked_callback (GtkWidget *button, gpointer user_data)
+move_up_clicked_callback (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
 	NemoColumnChooser *chooser;
 	GtkTreeIter iter;
@@ -312,7 +328,7 @@ move_up_clicked_callback (GtkWidget *button, gpointer user_data)
 }
 
 static void
-move_down_clicked_callback (GtkWidget *button, gpointer user_data)
+move_down_clicked_callback (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
 	NemoColumnChooser *chooser;
 	GtkTreeIter iter;
@@ -338,7 +354,7 @@ move_down_clicked_callback (GtkWidget *button, gpointer user_data)
 }
 
 static void
-use_default_clicked_callback (GtkWidget *button, gpointer user_data)
+use_default_clicked_callback (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
 	g_signal_emit (NEMO_COLUMN_CHOOSER (user_data), 
 		       signals[USE_DEFAULT], 0);
@@ -368,7 +384,7 @@ add_buttons (NemoColumnChooser *chooser)
 	gtk_widget_show (box);
 	
 	chooser->details->move_up_button = button_new_with_mnemonic ("go-up-symbolic",
-								     _("Move _Up"));
+								     _("Move _up"));
 	g_signal_connect (chooser->details->move_up_button, 
 			  "clicked",  G_CALLBACK (move_up_clicked_callback),
 			  chooser);
@@ -378,7 +394,7 @@ add_buttons (NemoColumnChooser *chooser)
 			    FALSE, FALSE, 0);
 
 	chooser->details->move_down_button = button_new_with_mnemonic ("go-down-symbolic",
-								       _("Move Dow_n"));
+								       _("Move dow_n"));
 	g_signal_connect (chooser->details->move_down_button, 
 			  "clicked",  G_CALLBACK (move_down_clicked_callback),
 			  chooser);
@@ -391,7 +407,7 @@ add_buttons (NemoColumnChooser *chooser)
 	gtk_widget_show (separator);
 	gtk_box_pack_start (GTK_BOX (box), separator, FALSE, FALSE, 0);	
 
-	chooser->details->use_default_button = gtk_button_new_with_mnemonic (_("Use De_fault"));
+	chooser->details->use_default_button = gtk_button_new_with_mnemonic (_("Use de_fault"));
 	g_signal_connect (chooser->details->use_default_button, 
 			  "clicked",  G_CALLBACK (use_default_clicked_callback),
 			  chooser);
@@ -403,13 +419,20 @@ add_buttons (NemoColumnChooser *chooser)
 			    FALSE, FALSE, 0);
 }
 
+static GList *
+get_columns (NemoColumnChooser *chooser)
+{
+	return chooser->details->search ? nemo_get_search_list_columns ()
+					: nemo_get_columns_for_file (chooser->details->file);
+}
+
 static void
 populate_tree (NemoColumnChooser *chooser)
 {
 	GList *columns;
 	GList *l;
 
-	columns = nemo_get_columns_for_file (chooser->details->file);
+	columns = get_columns (chooser);
 
 	for (l = columns; l != NULL; l = l->next) {
 		GtkTreeIter iter;
@@ -526,6 +549,8 @@ get_column_names (NemoColumnChooser *chooser, gboolean only_visible)
 			if (!only_visible || visible) {
 				/* give ownership to the array */
 				g_ptr_array_add (ret, name);
+			} else {
+				g_free (name);
 			}
 
 		} while (gtk_tree_model_iter_next (GTK_TREE_MODEL (chooser->details->store), &iter));
@@ -576,7 +601,7 @@ set_column_order (NemoColumnChooser *chooser,
 	GList *l;
 	GtkTreePath *path;
 
-	columns = nemo_get_columns_for_file (chooser->details->file);	
+	columns = get_columns (chooser);
 	columns = nemo_sort_columns (columns, column_order);
 
 	g_signal_handlers_block_by_func (chooser->details->store,
@@ -638,9 +663,17 @@ nemo_column_chooser_get_settings (NemoColumnChooser *chooser,
 	*column_order = get_column_names (chooser, FALSE);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_column_chooser_new (NemoFile *file)
 {
 	return g_object_new (NEMO_TYPE_COLUMN_CHOOSER, "file", file, NULL);
+}
+
+/* Returns: (transfer floating) */
+GtkWidget *
+nemo_column_chooser_new_for_search (void)
+{
+	return g_object_new (NEMO_TYPE_COLUMN_CHOOSER, "search", TRUE, NULL);
 }
 

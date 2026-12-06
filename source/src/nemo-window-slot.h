@@ -116,6 +116,12 @@ struct NemoWindowSlot {
 
 	gboolean visible;
 
+	/* The location the image folder check last ran for. */
+	GFile *image_view_checked;
+
+	/* A tab moved here from another window keeps the view it had there. */
+	char *pending_view_id;
+
 	/* Back/Forward chain, and history list. 
 	 * The data in these lists are NemoBookmark pointers. 
 	 */
@@ -127,9 +133,10 @@ GType   nemo_window_slot_get_type (void);
 NemoWindowSlot * nemo_window_slot_new (NemoWindowPane *pane);
 
 void    nemo_window_slot_update_title		   (NemoWindowSlot *slot);
-void    nemo_window_slot_update_icon		   (NemoWindowSlot *slot);
+void    nemo_window_slot_recall_search_bar          (NemoWindowSlot *slot);
 void    nemo_window_slot_set_query_editor_visible	   (NemoWindowSlot *slot,
 							    gboolean            visible);
+gboolean nemo_window_slot_close_search		   (NemoWindowSlot *slot);
 
 GFile * nemo_window_slot_get_location		   (NemoWindowSlot *slot);
 char *  nemo_window_slot_get_location_uri		   (NemoWindowSlot *slot);
@@ -153,6 +160,9 @@ void			nemo_window_slot_stop_loading	      (NemoWindowSlot	*slot);
 
 void			nemo_window_slot_set_content_view	      (NemoWindowSlot	*slot,
 								       const char		*id);
+void			nemo_window_slot_follow_default_view	      (NemoWindowSlot	*slot,
+								       const char		*default_id);
+void			nemo_window_slot_check_image_view	      (NemoWindowSlot	*slot);
 const char	       *nemo_window_slot_get_content_view_id      (NemoWindowSlot	*slot);
 gboolean		nemo_window_slot_content_view_matches_iid (NemoWindowSlot	*slot,
 								       const char		*iid);

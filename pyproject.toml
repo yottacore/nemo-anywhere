@@ -1,0 +1,37 @@
+# Config for ruff, which cicd/utility/lint-python.bash runs over the project's
+# own Python. There's no Python package here to build. This file is only here
+# so the checker and the editor agree on one set of rules.
+
+[tool.ruff]
+line-length = 110
+indent-width = 4
+# Some of these run in the jammy build container, which has 3.10.
+target-version = "py310"
+
+# Left out, the same way the Bash check leaves source/ alone: these came with
+# the fork or are generated, so restyling them would only make comparison with
+# upstream harder.
+extend-exclude = [
+	"source/action-layout-editor",
+	"source/data",
+	"source/files",
+	"source/install-scripts",
+	"vendor",
+]
+
+[tool.ruff.lint]
+# Narrow on purpose. W191 and E101 are the indentation rules this config is
+# for, and F and the E7/E9 group are the ones that catch a real mistake.
+# The rest of pycodestyle is whitespace opinion and isn't worth the churn.
+# PLW1514: open() with no encoding takes the locale's, which is cp1252 under
+# Windows Python, and these scripts read UTF-8. It's a preview rule, so preview
+# is on for the rules named here only.
+# ANN: every signature typed, so a wrong argument shows in the editor.
+# UP031, UP032: f-strings, not % or .format().
+# BLE001, E722: catch only what can happen, so a real bug isn't swallowed.
+select = ["W191", "E101", "E7", "E9", "F", "PLW1514", "ANN", "UP031", "UP032", "BLE001", "E722"]
+preview = true
+explicit-preview-rules = true
+
+[tool.ruff.format]
+indent-style = "space"

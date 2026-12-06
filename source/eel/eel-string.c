@@ -27,6 +27,7 @@
 
 #include <errno.h>
 #include <locale.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <eel-glib-extensions.h>
@@ -35,6 +36,7 @@
 #include "eel-lib-self-check-functions.h"
 #endif
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_double_underscores (const char *string)
 {
@@ -69,6 +71,7 @@ eel_str_double_underscores (const char *string)
 	return escaped;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_escape_shell_characters (const char *string)
 {
@@ -106,6 +109,7 @@ eel_str_escape_shell_characters (const char *string)
         return g_strdup (string);
     }
 
+    // codeql[cpp/memory-never-freed] the caller frees it
     escaped = g_new (char, strlen (string) + escape_characters + 1);
     for (p = string, q = escaped; *p != '\0'; p++, q++) {
         switch (*p) {
@@ -136,6 +140,7 @@ eel_str_escape_shell_characters (const char *string)
     return escaped;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_escape_double_quoted_content (const char *string)
 {
@@ -157,6 +162,7 @@ eel_str_escape_double_quoted_content (const char *string)
         return g_strdup (string);
     }
 
+    // codeql[cpp/memory-never-freed] the caller frees it
     escaped = g_new (char, strlen (string) + double_quotes_and_backslashes + 1);
     for (p = string, q = escaped; *p != '\0'; p++, q++) {
         if ((*p == '\"') || (*p == '\\')) {
@@ -169,6 +175,7 @@ eel_str_escape_double_quoted_content (const char *string)
     return escaped;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_capitalize (const char *string)
 {
@@ -192,6 +199,7 @@ eel_str_capitalize (const char *string)
  * we should coordinate the names of eel_string_ellipsize_*
  * and eel_str_*_truncate so that they match better and reflect
  * their different behavior.
+ * Returns: (transfer full): free with g_free
  */
 char *
 eel_str_middle_truncate (const char *string,
@@ -228,15 +236,14 @@ eel_str_middle_truncate (const char *string,
 	num_left_chars = (truncate_length - delimter_length) / 2;
 	num_right_chars = truncate_length - num_left_chars - delimter_length;
 
-	truncated = g_new (char, strlen (string) + 1);
+	const char *left_end = g_utf8_offset_to_pointer (string, num_left_chars);
+	const char *right = g_utf8_offset_to_pointer (string, length - num_right_chars);
 
-	g_utf8_strncpy (truncated, string, num_left_chars);
-	strcat (truncated, delimter);
-	strcat (truncated, g_utf8_offset_to_pointer  (string, length - num_right_chars));
-
+	truncated = g_strdup_printf ("%.*s%s%s", (int) (left_end - string), string, delimter, right);
 	return truncated;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_strip_substring_and_after (const char *string,
 					const char *substring)
@@ -259,6 +266,7 @@ eel_str_strip_substring_and_after (const char *string,
 			  substring_position - string);
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_str_replace_substring (const char *string,
 				const char *substring,
@@ -300,8 +308,10 @@ eel_str_replace_substring (const char *string,
 		}
 		memcpy (result_position, p, substring_position - p);
 		result_position += substring_position - p;
-		memcpy (result_position, replacement, replacement_length);
-		result_position += replacement_length;
+		if (replacement_length > 0) {
+			memcpy (result_position, replacement, replacement_length);
+			result_position += replacement_length;
+		}
 	}
 	g_assert (result_position - result == result_length);
 	result_position[0] = '\0';
@@ -487,6 +497,7 @@ skip_to_arg (va_list *va,
 	}
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_strdup_vprintf_with_custom (EelPrintfHandler *custom,
 				const char *format,
@@ -620,7 +631,7 @@ eel_strdup_vprintf_with_custom (EelPrintfHandler *custom,
 		if (conversions[i].precision_pos != -1) {
 			char *val;
 
-			G_VA_COPY(va, va_orig);
+			va_copy (va, va_orig);
 			skip_to_arg (&va, args, custom, conversions[i].precision_pos);
 			val = g_strdup_vprintf ("%d", va);
 			va_end (va);
@@ -635,7 +646,7 @@ eel_strdup_vprintf_with_custom (EelPrintfHandler *custom,
 		if (conversions[i].width_pos != -1) {
 			char *val;
 
-			G_VA_COPY(va, va_orig);
+			va_copy (va, va_orig);
 			skip_to_arg (&va, args, custom, conversions[i].width_pos);
 			val = g_strdup_vprintf ("%d", va);
 			va_end (va);
@@ -647,7 +658,7 @@ eel_strdup_vprintf_with_custom (EelPrintfHandler *custom,
 			g_free (val);
 		}
 
-		G_VA_COPY(va, va_orig);
+		va_copy (va, va_orig);
 		skip_to_arg (&va, args, custom, conversions[i].arg_pos);
 		type = args[conversions[i].arg_pos];
 		if (type < 0) {
@@ -669,6 +680,7 @@ eel_strdup_vprintf_with_custom (EelPrintfHandler *custom,
 	return g_string_free (str, FALSE);
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 eel_strdup_printf_with_custom (EelPrintfHandler *handlers,
 			       const char *format,
@@ -684,6 +696,7 @@ eel_strdup_printf_with_custom (EelPrintfHandler *handlers,
 	return res;
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 eel_strv_to_glist (gchar **strv)
 {
@@ -731,7 +744,7 @@ verify_printf (const char *format, ...)
 }
 
 static char *
-custom1_to_string (char *format, va_list va)
+custom1_to_string (G_GNUC_UNUSED char *format, va_list va)
 {
 	int i;
 
@@ -747,7 +760,7 @@ custom1_skip (va_list *va)
 }
 
 static char *
-custom2_to_string (char *format, va_list va)
+custom2_to_string (G_GNUC_UNUSED char *format, va_list va)
 {
 	char *s;
 
@@ -842,6 +855,7 @@ eel_self_check_string (void)
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring (NULL, "foo", NULL), NULL);
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring (NULL, "foo", "bar"), NULL);
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring ("bar", "foo", NULL), "bar");
+	EEL_CHECK_STRING_RESULT (eel_str_replace_substring ("afoob", "foo", NULL), "ab");
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring ("", "foo", ""), "");
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring ("", "foo", "bar"), "");
 	EEL_CHECK_STRING_RESULT (eel_str_replace_substring ("bar", "foo", ""), "bar");

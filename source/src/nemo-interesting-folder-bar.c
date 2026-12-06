@@ -31,6 +31,8 @@
 #include <libnemo-private/nemo-trash-monitor.h>
 #include <libnemo-private/nemo-action-manager.h>
 
+#include <string.h>
+
 #define NEMO_INTERESTING_FOLDER_BAR_GET_PRIVATE(o)\
 	(G_TYPE_INSTANCE_GET_PRIVATE ((o), NEMO_TYPE_INTERESTING_FOLDER_BAR, NemoInterestingFolderBarPrivate))
 
@@ -55,28 +57,77 @@ struct NemoInterestingFolderBarPrivate
 
 G_DEFINE_TYPE (NemoInterestingFolderBar, nemo_interesting_folder_bar, GTK_TYPE_INFO_BAR);
 
+/* The document rides inside the binary, but it is handed to whatever the user
+ * reads markdown with, and that needs a real file. Written out to the cache and
+ * refreshed whenever the copy there isn't what we have. NULL if it couldn't
+ * be written. */
+static char *
+info_doc_path (const char *name)
+{
+    g_autofree char *dir = g_build_filename (g_get_user_cache_dir (), NEMO_APP_SLUG, NULL);
+    g_autofree char *resource = g_strconcat ("/org/nemo/", name, NULL);
+    g_autoptr (GBytes) bytes = NULL;
+    g_autofree char *current = NULL;
+    gsize current_len = 0;
+    gsize len = 0;
+    const char *data;
+    char *path;
+
+    bytes = g_resources_lookup_data (resource, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
+    if (bytes == NULL) {
+        return NULL;
+    }
+
+    data = g_bytes_get_data (bytes, &len);
+    path = g_build_filename (dir, name, NULL);
+
+    if (g_file_get_contents (path, &current, &current_len, NULL) &&
+        current_len == len && memcmp (current, data, len) == 0) {
+        return path;
+    }
+
+    if (g_mkdir_with_parents (dir, 0700) != 0 ||
+        !g_file_set_contents (path, data, len, NULL)) {
+        g_free (path);
+        return NULL;
+    }
+
+    return path;
+}
+
+static void
+open_info_doc (NemoInterestingFolderBar *bar, const char *name)
+{
+    g_autofree char *path = info_doc_path (name);
+    GFile *f;
+    NemoFile *file;
+
+    if (path == NULL) {
+        return;
+    }
+
+    f = g_file_new_for_path (path);
+    file = nemo_file_get (f);
+    nemo_view_activate_file (bar->priv->view, file, NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
+    nemo_file_unref (file);
+    g_object_unref (f);
+}
+
 static void
 interesting_folder_bar_response_cb (GtkInfoBar *infobar,
                                           gint  response_id,
-                                      gpointer  user_data)
+                                      G_GNUC_UNUSED gpointer  user_data)
 {
     NemoInterestingFolderBar *bar;
-    GFile *f = NULL;
 
     bar = NEMO_INTERESTING_FOLDER_BAR (infobar);
 
     switch (response_id) {
         case INTERESTING_FOLDER_BAR_ACTION_OPEN_DOC:
-            f = g_file_new_for_path (NEMO_DATADIR "/action-info.md");
-            if (g_file_query_exists (f, NULL))
-                nemo_view_activate_file (bar->priv->view, nemo_file_get (f), NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
-            g_object_unref (f);
+            open_info_doc (bar, "action-info.md");
             break;
         case INTERESTING_FOLDER_BAR_SCRIPT_OPEN_DOC:
-            f = g_file_new_for_path (NEMO_DATADIR "/script-info.md");
-            if (g_file_query_exists (f, NULL))
-                nemo_view_activate_file (bar->priv->view, nemo_file_get (f), NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
-            g_object_unref (f);
+            open_info_doc (bar, "script-info.md");
             break;
         default:
             break;
@@ -139,7 +190,7 @@ nemo_interesting_folder_bar_constructed (GObject *obj)
             gtk_widget_set_tooltip_text (w, _("View additional information about creating scripts"));
             break;
         case TYPE_TEMPLATES_FOLDER:
-            label = gtk_label_new (_("The files in this folder are used as templates in the 'Create New Document' section of your context menu."));
+            label = gtk_label_new (_("The files in this folder are used as templates in the 'Create new document' section of your context menu."));
             break;
         case TYPE_NONE_FOLDER:
         default:
@@ -199,6 +250,7 @@ nemo_interesting_folder_bar_init (NemoInterestingFolderBar *bar)
     bar->priv->type = TYPE_NONE_FOLDER;
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_interesting_folder_bar_new (NemoView *view, InterestingFolderType type)
 {
@@ -208,6 +260,7 @@ return g_object_new (NEMO_TYPE_INTERESTING_FOLDER_BAR,
                      NULL);
 }
 
+/* Returns: (transfer floating): NULL when the folder isn't one of these */
 GtkWidget *
 nemo_interesting_folder_bar_new_for_location (NemoView *view, GFile *location)
 {

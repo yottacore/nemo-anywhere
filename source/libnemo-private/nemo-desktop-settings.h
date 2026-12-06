@@ -2,7 +2,7 @@
 
 /* nemo-desktop-settings.h - read-only interop with the desktop's own settings.
 
-   Copyright (C) 2026 t00mietum.
+   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
    This program is free software; you can redistribute it and/or
    modify it under the terms of the GNU General Public License as
@@ -21,7 +21,7 @@
 */
 
 /* A few settings are the desktop's to decide, not ours: which terminal to
- * open, whether the session records recent files, 12h or 24h clocks. Where
+ * open, whether the session records recent files, and 12h or 24h clocks. Where
  * a desktop publishes them we read its answer; everywhere else - Windows,
  * a bare WM, any non-Cinnamon session - our own value in settings.shcl
  * stands in. Read-only by design: this reports what the desktop wants, it

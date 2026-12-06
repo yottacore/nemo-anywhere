@@ -20,7 +20,9 @@
 
 #include "nemo-statusbar.h"
 
-#include "nemo-actions.h"
+#include "nemo-list-view.h"
+
+#include <libnemo-private/nemo-thumbnails.h>
 
 #include <config.h>
 #include <glib/gi18n.h>
@@ -80,6 +82,75 @@ nemo_status_bar_get_property (GObject      *object,
     }
 }
 
+#define THUMB_TICK_MS 150
+/* A run shorter than this, one edited file say, never puts the bar up. */
+#define THUMB_SHOW_AFTER_TICKS 2
+/* And it stays up a moment once it ends, full, rather than vanish. */
+#define THUMB_LINGER_TICKS 4
+
+/* One bar, for the thumbnails made so far. A second one for pictures drawn in the view moved at about the same rate. */
+static void
+set_bar (GtkWidget *bar, const char *format, guint done, guint total)
+{
+    g_autofree char *tip = g_strdup_printf (format, done, total);
+
+    gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (bar),
+                                   total > 0 ? (gdouble) done / total : 1.0);
+    gtk_widget_set_tooltip_text (bar, tip);
+}
+
+/* The room stays taken while it is hidden, or the status text, which is
+ * centered in what is left, would jump sideways each time it comes and goes. */
+static void
+show_thumb_bar (NemoStatusBar *bar, gboolean show)
+{
+    gtk_widget_set_child_visible (bar->build_bar, show);
+}
+
+static gboolean
+thumb_tick_cb (gpointer user_data)
+{
+    NemoStatusBar *bar = NEMO_STATUS_BAR (user_data);
+    guint done, waiting;
+
+    nemo_thumbnail_jobs (&done, &waiting);
+
+    if (waiting == 0) {
+        bar->thumb_busy_ticks = 0;
+
+        if (!gtk_widget_get_child_visible (bar->build_bar) ||
+            ++bar->thumb_idle_ticks > THUMB_LINGER_TICKS) {
+            show_thumb_bar (bar, FALSE);
+            bar->thumb_tick_id = 0;
+            return G_SOURCE_REMOVE;
+        }
+    } else {
+        bar->thumb_idle_ticks = 0;
+
+        if (++bar->thumb_busy_ticks < THUMB_SHOW_AFTER_TICKS) {
+            return G_SOURCE_CONTINUE;
+        }
+    }
+
+    set_bar (bar->build_bar, _("Building thumbnails: %u of %u"), done, done + waiting);
+    show_thumb_bar (bar, TRUE);
+
+    return G_SOURCE_CONTINUE;
+}
+
+static void
+thumb_jobs_started_cb (gpointer user_data)
+{
+    NemoStatusBar *bar = NEMO_STATUS_BAR (user_data);
+
+    bar->thumb_busy_ticks = 0;
+    bar->thumb_idle_ticks = 0;
+
+    if (bar->thumb_tick_id == 0) {
+        bar->thumb_tick_id = g_timeout_add (THUMB_TICK_MS, thumb_tick_cb, bar);
+    }
+}
+
 static void
 nemo_status_bar_dispose (GObject *object)
 {
@@ -87,45 +158,38 @@ nemo_status_bar_dispose (GObject *object)
 
     bar->window = NULL;
 
+    nemo_thumbnail_unwatch_jobs (thumb_jobs_started_cb, bar);
+    g_clear_handle_id (&bar->thumb_tick_id, g_source_remove);
+
     G_OBJECT_CLASS (nemo_status_bar_parent_class)->dispose (object);
 }
 
 static void
-action_places_toggle_callback (GtkButton *button, NemoStatusBar *bar)
+places_button_toggled_cb (GtkToggleButton *button, NemoStatusBar *bar)
 {
-    nemo_window_set_sidebar_id (NEMO_WINDOW (bar->window), NEMO_WINDOW_SIDEBAR_PLACES);
-
-    nemo_status_bar_sync_button_states (bar);
+    nemo_window_set_show_places (bar->window, gtk_toggle_button_get_active (button));
 }
 
 static void
-action_treeview_toggle_callback (GtkButton *button, NemoStatusBar *bar)
+tree_button_toggled_cb (GtkToggleButton *button, NemoStatusBar *bar)
 {
-    nemo_window_set_sidebar_id (NEMO_WINDOW (bar->window), NEMO_WINDOW_SIDEBAR_TREE);
-
-    nemo_status_bar_sync_button_states (bar);
+    nemo_window_set_show_tree (bar->window, gtk_toggle_button_get_active (button));
 }
 
 static void
-action_show_sidebar_callback (GtkButton *button, NemoStatusBar *bar)
-{
-    nemo_window_show_sidebar (bar->window);
-}
-
-static void
-action_hide_sidebar_callback (GtkButton *button, NemoStatusBar *bar)
+hide_sidebar_clicked_cb (G_GNUC_UNUSED GtkButton *button, NemoStatusBar *bar)
 {
     nemo_window_hide_sidebar (bar->window);
 }
 
 static void
-sidebar_state_changed_cb (gpointer pointer, gboolean state, gpointer user_data)
+show_sidebar_clicked_cb (G_GNUC_UNUSED GtkButton *button, NemoStatusBar *bar)
 {
-    nemo_status_bar_sync_button_states (NEMO_STATUS_BAR (user_data));
+    nemo_window_show_sidebar (bar->window);
 }
 
 static void
-sidebar_type_changed_cb (gpointer pointer, const gchar *sidebar_id, gpointer user_data)
+sidebar_state_changed_cb (G_GNUC_UNUSED GObject *object, G_GNUC_UNUSED GParamSpec *pspec, gpointer user_data)
 {
     nemo_status_bar_sync_button_states (NEMO_STATUS_BAR (user_data));
 }
@@ -141,15 +205,18 @@ on_slider_changed_cb (GtkWidget *zoom_slider, gpointer user_data)
     if (!NEMO_IS_WINDOW_SLOT (slot))
         return;
 
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     NemoView *view = slot->content_view;
 
     if (!NEMO_IS_VIEW (view))
         return;
 
-    nemo_view_zoom_to_level (view, (int) val);
+    nemo_view_set_icon_size (view, nemo_icon_size_at_position (val));
 }
 
 #define SLIDER_WIDTH 100
+#define THUMB_BARS_WIDTH 80
+#define SLIDER_END_MARGIN 6
 
 static void
 nemo_status_bar_constructed (GObject *object)
@@ -162,80 +229,113 @@ nemo_status_bar_constructed (GObject *object)
 
     bar->real_statusbar = statusbar;
 
-    GtkIconSize size = gtk_icon_size_from_name (NEMO_STATUSBAR_ICON_SIZE_NAME);
+    gtk_widget_set_name (GTK_WIDGET (bar), "nemo-statusbar");
 
     context = gtk_widget_get_style_context (GTK_WIDGET (bar));
     gtk_style_context_add_class (context, GTK_STYLE_CLASS_TOOLBAR);
     gtk_container_set_border_width (GTK_CONTAINER (bar), 2);
 
-    GtkWidget *button, *icon;
+    GtkIconSize size = gtk_icon_size_from_name (NEMO_STATUSBAR_ICON_SIZE_NAME);
+    GtkWidget *button, *icon, *sep;
 
     button = gtk_toggle_button_new ();
     icon = gtk_image_new_from_icon_name ("nemo-sidebar-places-symbolic", size);
     gtk_button_set_image (GTK_BUTTON (button), icon);
-    gtk_widget_set_tooltip_text (GTK_WIDGET (button), _("Show Places"));
+    gtk_widget_set_tooltip_text (button, _("Show places"));
     bar->places_button = button;
     gtk_box_pack_start (GTK_BOX (bar), button, FALSE, FALSE, 2);
-    g_signal_connect (GTK_BUTTON (button), "clicked",
-                      G_CALLBACK (action_places_toggle_callback), bar);
+    g_signal_connect (button, "toggled",
+                      G_CALLBACK (places_button_toggled_cb), bar);
 
     button = gtk_toggle_button_new ();
     icon = gtk_image_new_from_icon_name ("nemo-sidebar-tree-symbolic", size);
     gtk_button_set_image (GTK_BUTTON (button), icon);
-    gtk_widget_set_tooltip_text (GTK_WIDGET (button), _("Show Treeview"));
+    gtk_widget_set_tooltip_text (button, _("Show tree view"));
     bar->tree_button = button;
     gtk_box_pack_start (GTK_BOX (bar), button, FALSE, FALSE, 2);
-    g_signal_connect (GTK_BUTTON (button), "clicked",
-                      G_CALLBACK (action_treeview_toggle_callback), bar);
+    g_signal_connect (button, "toggled",
+                      G_CALLBACK (tree_button_toggled_cb), bar);
 
-    GtkWidget *sep = gtk_separator_new (GTK_ORIENTATION_VERTICAL);
+    sep = gtk_separator_new (GTK_ORIENTATION_VERTICAL);
     gtk_box_pack_start (GTK_BOX (bar), sep, FALSE, FALSE, 6);
-    gtk_widget_show (sep);
     bar->separator = sep;
 
+    /* Only ever one of the next 2 is up, so keep show_all off both and let
+       sync_button_states say which. */
     button = gtk_button_new ();
     icon = gtk_image_new_from_icon_name ("nemo-sidebar-hide-symbolic", size);
     gtk_button_set_image (GTK_BUTTON (button), icon);
-    gtk_widget_set_tooltip_text (GTK_WIDGET (button), _("Hide the Sidebar (F9)"));
+    gtk_widget_set_tooltip_text (button, _("Show contents only (F9)"));
+    gtk_widget_set_no_show_all (button, TRUE);
     bar->hide_button = button;
     gtk_box_pack_start (GTK_BOX (bar), button, FALSE, FALSE, 2);
-    g_signal_connect (GTK_BUTTON (button), "clicked",
-                      G_CALLBACK (action_hide_sidebar_callback), bar);
+    g_signal_connect (button, "clicked",
+                      G_CALLBACK (hide_sidebar_clicked_cb), bar);
 
     button = gtk_button_new ();
     icon = gtk_image_new_from_icon_name ("nemo-sidebar-show-symbolic", size);
     gtk_button_set_image (GTK_BUTTON (button), icon);
-    gtk_widget_set_tooltip_text (GTK_WIDGET (button), _("Show the Sidebar (F9)"));
+    gtk_widget_set_tooltip_text (button, _("Full view (F9)"));
+    gtk_widget_set_no_show_all (button, TRUE);
     bar->show_button = button;
     gtk_box_pack_start (GTK_BOX (bar), button, FALSE, FALSE, 2);
-    g_signal_connect (GTK_BUTTON (button), "clicked",
-                      G_CALLBACK (action_show_sidebar_callback), bar);
+    g_signal_connect (button, "clicked",
+                      G_CALLBACK (show_sidebar_clicked_cb), bar);
+
+    bar->build_bar = gtk_progress_bar_new ();
+    gtk_widget_set_valign (bar->build_bar, GTK_ALIGN_CENTER);
+    gtk_widget_set_size_request (bar->build_bar, THUMB_BARS_WIDTH, -1);
+    show_thumb_bar (bar, FALSE);
+    gtk_box_pack_start (GTK_BOX (bar), bar->build_bar, FALSE, FALSE, 8);
+    nemo_thumbnail_watch_jobs (thumb_jobs_started_cb, bar);
 
     gtk_box_pack_start (GTK_BOX (bar), statusbar, TRUE, TRUE, 10);
     gtk_widget_set_margin_top (GTK_WIDGET (statusbar), 0);
     gtk_widget_set_margin_bottom (GTK_WIDGET (statusbar), 0);
 
+    guint n_steps;
+    guint step;
+
+    nemo_icon_size_steps (&n_steps);
+
+    /* The slider runs along the steps rather than over pixels, so the marks
+       come out evenly spaced although the sizes they stand for don't. */
     GtkWidget *zoom_slider = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL,
-                                                       (gdouble) NEMO_ZOOM_LEVEL_SMALLEST,
-                                                       (gdouble) NEMO_ZOOM_LEVEL_LARGEST,
-                                                       1.0);
+                                                       0.0,
+                                                       (gdouble) (n_steps - 1),
+                                                       0.05);
     gtk_widget_set_tooltip_text (GTK_WIDGET (zoom_slider), _("Adjust zoom level"));
     bar->zoom_slider = zoom_slider;
 
     gtk_box_pack_start (GTK_BOX (bar), zoom_slider, FALSE, FALSE, 2);
 
+    /* sync_zoom_widgets owns whether this is up, so keep show_all off it. */
+    gtk_widget_set_no_show_all (zoom_slider, TRUE);
+    gtk_widget_show (zoom_slider);
+
     gtk_widget_set_size_request (GTK_WIDGET (zoom_slider), SLIDER_WIDTH, 0);
+
+    /* Last thing in the row, so without this the trough runs into the window
+       edge while the buttons at the other end sit clear of it. */
+    gtk_widget_set_margin_end (GTK_WIDGET (zoom_slider), SLIDER_END_MARGIN);
     gtk_scale_set_draw_value (GTK_SCALE (zoom_slider), FALSE);
-    gtk_range_set_increments (GTK_RANGE (zoom_slider), 1.0, 1.0);
-    gtk_range_set_round_digits (GTK_RANGE (zoom_slider), 0);
+    gtk_range_set_increments (GTK_RANGE (zoom_slider), 0.05, 1.0);
+    gtk_range_set_round_digits (GTK_RANGE (zoom_slider), 2);
+
+    for (step = 0; step < n_steps; step++) {
+        gtk_scale_add_mark (GTK_SCALE (zoom_slider), (gdouble) step, GTK_POS_BOTTOM, NULL);
+    }
 
     gtk_widget_show_all (GTK_WIDGET (bar));
 
     g_signal_connect_object (NEMO_WINDOW (bar->window), "notify::show-sidebar",
                              G_CALLBACK (sidebar_state_changed_cb), bar, G_CONNECT_AFTER);
 
-    g_signal_connect_object (NEMO_WINDOW (bar->window), "notify::sidebar-view-id",
-                           G_CALLBACK (sidebar_type_changed_cb), bar, G_CONNECT_AFTER);
+    g_signal_connect_object (NEMO_WINDOW (bar->window), "notify::show-places",
+                             G_CALLBACK (sidebar_state_changed_cb), bar, G_CONNECT_AFTER);
+
+    g_signal_connect_object (NEMO_WINDOW (bar->window), "notify::show-tree",
+                             G_CALLBACK (sidebar_state_changed_cb), bar, G_CONNECT_AFTER);
 
     g_signal_connect (GTK_RANGE (zoom_slider), "value-changed",
                       G_CALLBACK (on_slider_changed_cb), bar);
@@ -278,6 +378,7 @@ nemo_status_bar_class_init (NemoStatusBarClass *status_bar_class)
     g_object_class_install_properties (oclass, NUM_PROPERTIES, properties);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_status_bar_new (NemoWindow *window)
 {
@@ -288,6 +389,7 @@ nemo_status_bar_new (NemoWindow *window)
                          NULL);
 }
 
+/* Returns: (transfer none): owned by @bar */
 GtkWidget *
 nemo_status_bar_get_real_statusbar (NemoStatusBar *bar)
 {
@@ -297,41 +399,25 @@ nemo_status_bar_get_real_statusbar (NemoStatusBar *bar)
 void
 nemo_status_bar_sync_button_states (NemoStatusBar *bar)
 {
-    const gchar *sidebar_id = nemo_window_get_sidebar_id (NEMO_WINDOW (bar->window));
+    gboolean places, tree, any;
 
-    gboolean sidebar_visible = nemo_window_get_show_sidebar (NEMO_WINDOW (bar->window));
+    if (!NEMO_IS_WINDOW (bar->window))
+        return;
 
-    if (sidebar_visible) {
-        gtk_widget_show (bar->tree_button);
-        gtk_widget_show (bar->places_button);
-        gtk_widget_show (bar->separator);
-        gtk_widget_show (bar->hide_button);
-        gtk_widget_hide (bar->show_button);
-    } else {
-        gtk_widget_hide (bar->tree_button);
-        gtk_widget_hide (bar->places_button);
-        gtk_widget_hide (bar->hide_button);
-        gtk_widget_hide (bar->separator);
-        gtk_widget_show (bar->show_button);
-    }
+    places = nemo_window_get_show_places (bar->window);
+    tree = nemo_window_get_show_tree (bar->window);
+    any = places || tree;
 
-    g_signal_handlers_block_by_func (GTK_BUTTON (bar->tree_button), action_treeview_toggle_callback, bar);
-    if (g_strcmp0 (sidebar_id, NEMO_WINDOW_SIDEBAR_TREE) == 0) {
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->tree_button), TRUE);
-    } else {
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->tree_button), FALSE);
-    }
-    g_signal_handlers_unblock_by_func (GTK_BUTTON (bar->tree_button), action_treeview_toggle_callback, bar);
+    g_signal_handlers_block_by_func (bar->places_button, places_button_toggled_cb, bar);
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->places_button), places);
+    g_signal_handlers_unblock_by_func (bar->places_button, places_button_toggled_cb, bar);
 
+    g_signal_handlers_block_by_func (bar->tree_button, tree_button_toggled_cb, bar);
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->tree_button), tree);
+    g_signal_handlers_unblock_by_func (bar->tree_button, tree_button_toggled_cb, bar);
 
-    g_signal_handlers_block_by_func (GTK_BUTTON (bar->places_button), action_places_toggle_callback, bar);
-
-    if (g_strcmp0 (sidebar_id, NEMO_WINDOW_SIDEBAR_PLACES) == 0) {
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->places_button), TRUE);
-    } else {
-        gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (bar->places_button), FALSE);
-    }
-    g_signal_handlers_unblock_by_func (GTK_BUTTON (bar->places_button), action_places_toggle_callback, bar);
+    gtk_widget_set_visible (bar->hide_button, any);
+    gtk_widget_set_visible (bar->show_button, !any);
 }
 
 void
@@ -343,16 +429,21 @@ nemo_status_bar_sync_zoom_widgets (NemoStatusBar *bar)
     if (!NEMO_IS_WINDOW_SLOT (slot))
         return;
 
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     NemoView *view = slot->content_view;
 
     if (!NEMO_IS_VIEW (view))
         return;
 
-    NemoZoomLevel zoom_level = nemo_view_get_zoom_level (NEMO_VIEW (view));
+    /* Row height isn't what the slider is for - list view sizes itself off the
+       columns, so it only clutters the bar there. */
+    gtk_widget_set_visible (bar->zoom_slider, !NEMO_IS_LIST_VIEW (view));
+
+    gint icon_size = nemo_view_get_icon_size (NEMO_VIEW (view));
 
     g_signal_handlers_block_by_func (GTK_RANGE (bar->zoom_slider), on_slider_changed_cb, bar);
 
-    gtk_range_set_value (GTK_RANGE (bar->zoom_slider), (double) zoom_level);
+    gtk_range_set_value (GTK_RANGE (bar->zoom_slider), nemo_icon_size_position (icon_size));
 
     g_signal_handlers_unblock_by_func (GTK_RANGE (bar->zoom_slider), on_slider_changed_cb, bar);
 }

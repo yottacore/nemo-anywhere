@@ -28,12 +28,15 @@
 #include <libnemo-private/nemo-directory.h>
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-monitor.h>
+#include <libnemo-private/nemo-thumbnails.h>
 #include <libnemo-private/nemo-file-undo-operations.h>
 #include <eel/eel-glib-extensions.h>
 #include <eel/eel-string.h>
 
-#define NEMO_FILE_DEFAULT_ATTRIBUTES				\
-	"standard::*,access::*,mountable::*,time::*,unix::*,owner::*,selinux::*,thumbnail::*,id::filesystem,trash::orig-path,trash::deletion-date,metadata::*,preview::icon"
+/* Leaves out owner::* where the owner is loaded on its own, see
+   NEMO_FILE_ATTRIBUTE_OWNER. */
+#define NEMO_FILE_DEFAULT_ATTRIBUTES (nemo_file_default_attributes ())
+#define NEMO_FILE_OWNER_ATTRIBUTES "owner::*"
 
 /* These are in the typical sort order. Known things come first, then
  * things where we can't know, finally things where we don't yet know.
@@ -74,14 +77,41 @@ struct NemoFileDetails
 	GRefString *owner;
 	GRefString *owner_real;
 	GRefString *group;
-	
+
+#ifdef G_OS_WIN32
+	/* NemoWin32PermSource, cached for the Permissions source column; 0 means
+	   not read yet, and an info reload clears it back to that. */
+	guint win32_perm_source : 3;
+	/* owner_real is looked up by us on Windows, once per info load. */
+	guint win32_owner_real_read : 1;
+	/* Whether a link leads nowhere, worked out when first asked and again
+	   after each info load. GIO can't tell there. */
+	guint win32_link_end_read : 1;
+	guint win32_link_leads_nowhere : 1;
+#endif
+
 	time_t atime; /* 0 is unknown */
 	time_t mtime; /* 0 is unknown */
+	guint32 mtime_usec;
 	time_t ctime; /* 0 is unknown */
     time_t btime; /* 0 is unknown */
 	
 	char *symlink_name;
-	
+	/* Whether the file leads onto a share its folder isn't on, by a link
+	   or as the mount point of one, and the share generation that answer was
+	   read against; 0 isn't read yet. */
+	guint share_link_gen;
+	guint share_link_leaves : 1;
+	/* Listed as the link itself, since it leads onto a share. */
+	guint link_unfollowed : 1;
+	/* Someone opened it or went to it, so it is followed from now on. */
+	guint link_look_wanted : 1;
+	/* A .lnk's target is a folder, as read at lnk_dir_mtime. Sorting asks
+	   on every comparison. */
+	guint lnk_dir_known : 1;
+	guint lnk_is_dir : 1;
+	time_t lnk_dir_mtime;
+
 	GRefString *mime_type;
 	
 	char *selinux_context;
@@ -94,17 +124,36 @@ struct NemoFileDetails
 	guint deep_directory_count;
 	guint deep_file_count;
 	guint deep_unreadable_count;
-    guint deep_hidden_count;
+    guint deep_hidden_directory_count;
+    guint deep_hidden_file_count;
 	goffset deep_size;
 
 	GIcon *icon;
 
 	char *thumbnail_path;
     eel_boolean_bit thumbnail_access_problem : 1;
+    /* Caches a nemo_can_thumbnail() verdict either way, since it is asked per
+     * row per draw in list view. Reset when the file's info is read again. */
+    eel_boolean_bit thumbnail_try_ruled_out : 1;
+    eel_boolean_bit thumbnail_type_ok : 1;
 	GdkPixbuf *thumbnail;
 	time_t thumbnail_mtime;
-    gint thumbnail_throttle_count;
-    time_t last_thumbnail_try_mtime;
+    /* Sizes in device pixels. `want` is the last draw's, `stored` what the
+     * file cache's copy was rendered for, and `asked` the last render queued,
+     * so a render that came back no bigger isn't asked for again. */
+    gint thumbnail_want_size;
+    gint thumbnail_stored_size;
+    gint thumbnail_asked_size;
+    /* Its place in the render queue, given by a folder queued ahead. 0 if none. */
+    gint64 thumbnail_order;
+    eel_boolean_bit thumbnail_capped : 1;          /* held smaller than its source */
+    eel_boolean_bit thumbnail_stored_capped : 1;   /* the stored copy was cut down */
+    eel_boolean_bit thumbnail_from_store : 1;
+    /* Set by a refresh, so the freedesktop copy stops being used. */
+    eel_boolean_bit thumbnail_ignore_shared : 1;
+    /* The store has a picture for it that isn't held, to be read back once
+     * the file is near the view. */
+    eel_boolean_bit thumbnail_in_store : 1;
 
 	GList *mime_list; /* If this is a directory, the list of MIME types in it. */
 
@@ -182,8 +231,6 @@ struct NemoFileDetails
 
     eel_boolean_bit has_preview_icon              : 1;
 	eel_boolean_bit thumbnail_is_up_to_date       : 1;
-	eel_boolean_bit thumbnail_wants_original      : 1;
-	eel_boolean_bit thumbnail_tried_original      : 1;
 	eel_boolean_bit thumbnailing_failed           : 1;
 	
 	eel_boolean_bit is_thumbnailing               : 1;
@@ -223,6 +270,10 @@ struct NemoFileDetails
 	eel_boolean_bit filesystem_readonly           : 1;
 	eel_boolean_bit filesystem_use_preview        : 2; /* GFilesystemPreviewType */
     eel_boolean_bit filesystem_info_is_up_to_date : 1;
+	/* Only kept where the owner is loaded on its own. */
+	eel_boolean_bit owner_is_up_to_date           : 1;
+	/* Made by New folder and not named yet. */
+	eel_boolean_bit fresh_folder                  : 1;
 
     NemoFileLoadDeferredAttrs load_deferred_attrs;
     NemoFileMetaState pinning;
@@ -264,6 +315,11 @@ void          nemo_file_updated_deep_count_in_progress (NemoFile           *file
 
 
 void          nemo_file_clear_info                     (NemoFile           *file);
+const char *  nemo_file_default_attributes             (void);
+gboolean      nemo_file_owner_comes_with_info          (void);
+void          nemo_file_set_owner_comes_with_info_for_test (gboolean       with_info);
+gboolean      nemo_file_update_owner                   (NemoFile           *file,
+							    GFileInfo              *info);
 /* Compare file's state with a fresh file info struct, return FALSE if
  * no change, update file and return TRUE if the file info contains
  * new state.  */
@@ -304,6 +360,12 @@ void                   nemo_file_info_providers_done                (NemoFile   
 /* Thumbnailing: */
 void          nemo_file_set_is_thumbnailing            (NemoFile           *file,
 							    gboolean                is_thumbnailing);
+/* Whether a thumbnail could be made for this type at all. Cached both ways. */
+gboolean      nemo_file_thumbnail_type_ok              (NemoFile           *file);
+/* Puts a loaded or freshly made thumbnail on the file, and marks it up to
+ * date whether or not there was one to put. */
+void          nemo_file_take_thumbnail                 (NemoFile                  *file,
+							    const NemoThumbnailLoaded *loaded);
 
 NemoFileOperation *nemo_file_operation_new      (NemoFile                  *file,
 							 NemoFileOperationCallback  callback,

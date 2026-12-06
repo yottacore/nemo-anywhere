@@ -29,15 +29,16 @@
 #include <config.h>
 
 #include "nemo-application.h"
-
-#if (defined(ENABLE_EMPTY_VIEW) && ENABLE_EMPTY_VIEW)
-#include "nemo-empty-view.h"
-#endif /* ENABLE_EMPTY_VIEW */
+#ifdef G_OS_WIN32
+#include "nemo-dpi-win32.h"
+#endif
+#include "nemo-splash.h"
 
 #include "nemo-freedesktop-dbus.h"
 #include "nemo-icon-view.h"
 #include "nemo-image-properties-page.h"
 #include "nemo-list-view.h"
+#include "nemo-new-process.h"
 #include "nemo-previewer.h"
 #include "nemo-progress-ui-handler.h"
 #include "nemo-self-check-functions.h"
@@ -48,10 +49,13 @@
 #include "nemo-window-slot.h"
 #include "nemo-statusbar.h"
 
-#include <libnemo-private/nemo-dbus-manager.h>
+#include <libnemo-private/nemo-metadata-store.h>
 #include <libnemo-private/nemo-directory-private.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-operations.h>
+#include <libnemo-private/nemo-program-choosing.h>
+#include <libnemo-private/nemo-search-directory.h>
+#include <libnemo-private/nemo-shortcuts.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-lib-self-check-functions.h>
 #include <libnemo-private/nemo-module.h>
@@ -80,9 +84,11 @@
 #include <libnemo-private/nemo-favorites.h>
 #include <libnemo-private/nemo-network-win32.h>
 #include <libnemo-private/nemo-trash-win32.h>
-#include "nemo-win32-appearance.h"
+#include <libnemo-private/nemo-clipboard-win32.h>
+#include <libnemo-private/nemo-appearance.h>
 
 #include <libnemo-private/nemo-desktop-thumbnail.h>
+#include <libnemo-private/nemo-cache-db-prune.h>
 
 #define NEMO_ACCEL_MAP_SAVE_DELAY 30
 
@@ -218,6 +224,7 @@ add_fallback_mandatory_css_provider (const gchar *theme_name)
                                                         "@");
     } else {
         /* If we can find neither, just bail out */
+        g_free (init_fallback_css);
         goto out;
     }
 
@@ -230,6 +237,7 @@ apply:
                                      final_fallback_css,
                                      -1,
                                      &error);
+    g_free (final_fallback_css);
 
     if (error) {
         g_warning ("Failed to create a fallback provider: %s", error->message);
@@ -254,7 +262,7 @@ static const char *supported_theme_hints[] = {
 static gboolean
 is_known_supported_theme (const gchar *theme_name)
 {
-    gint i;
+    guint i;
     gchar *name;
     gboolean ret;
 
@@ -297,7 +305,7 @@ process_system_theme (GtkSettings *gtk_settings)
                   NULL);
 
     if (!is_known_supported_theme (theme_name)) {
-        g_debug ("Current gtk theme is not known to have nemo support (%s) - checking...", theme_name);
+        g_debug ("Current gtk theme isn't known to have nemo support (%s) - checking...", theme_name);
         add_fallback_mandatory_css_provider (theme_name);
     }
 
@@ -305,27 +313,9 @@ process_system_theme (GtkSettings *gtk_settings)
     g_free (theme_name);
 }
 
-#ifdef G_OS_WIN32
-/* Mirror the Windows system light/dark app setting onto GTK. The Fluent theme
-   ships gtk.css (light) + gtk-dark.css (dark) and GTK swaps on this property, so
-   toggling it live re-themes the running app. One colourful icon theme serves
-   both modes (symbolics recolour to the foreground). */
-static void
-follow_system_dark (gboolean dark, gpointer data)
-{
-    g_object_set (gtk_settings_get_default (),
-                  "gtk-application-prefer-dark-theme", dark,
-                  NULL);
-}
-#endif
-
 static void
 init_icons_and_styles (void)
 {
-    /* initialize search path for custom icons */
-    gtk_icon_theme_append_search_path (gtk_icon_theme_get_default (),
-                       NEMO_DATADIR G_DIR_SEPARATOR_S "icons");
-
     gtk_icon_size_register (NEMO_STATUSBAR_ICON_SIZE_NAME,
                             NEMO_STATUSBAR_ICON_SIZE,
                             NEMO_STATUSBAR_ICON_SIZE);
@@ -345,23 +335,16 @@ init_icons_and_styles (void)
 
     process_system_theme (gtk_settings);
 
-#ifdef G_OS_WIN32
-    /* Match Windows' light/dark app setting now, then follow it live. */
-    follow_system_dark (nemo_win32_prefers_dark (), NULL);
-    nemo_win32_watch_dark (follow_system_dark, NULL);
-#endif
+    /* Light/dark mode, the chosen widget and icon themes, and the drop-in
+     * theme folders. Last, so it has the final say over the theme name. */
+    nemo_appearance_init ();
 }
 
 static gboolean
-save_accel_map (gpointer data)
+save_accel_map (G_GNUC_UNUSED gpointer data)
 {
     if (save_of_accel_map_requested) {
-        char *accel_map_filename;
-        accel_map_filename = nemo_get_accel_map_file ();
-        if (accel_map_filename) {
-            gtk_accel_map_save (accel_map_filename);
-            g_free (accel_map_filename);
-        }
+        nemo_shortcuts_file_save ();
         save_of_accel_map_requested = FALSE;
     }
 
@@ -369,11 +352,11 @@ save_accel_map (gpointer data)
 }
 
 static void 
-queue_accel_map_save_callback (GtkAccelMap *object, gchar *accel_path,
-        guint accel_key, GdkModifierType accel_mods,
-        gpointer user_data)
+queue_accel_map_save_callback (G_GNUC_UNUSED GtkAccelMap *object, G_GNUC_UNUSED gchar *accel_path,
+        G_GNUC_UNUSED guint accel_key, G_GNUC_UNUSED GdkModifierType accel_mods,
+        G_GNUC_UNUSED gpointer user_data)
 {
-    if (!save_of_accel_map_requested) {
+    if (!save_of_accel_map_requested && !nemo_shortcuts_file_taking ()) {
         save_of_accel_map_requested = TRUE;
         g_timeout_add_seconds (NEMO_ACCEL_MAP_SAVE_DELAY, 
                                save_accel_map, NULL);
@@ -385,19 +368,28 @@ init_gtk_accels (void)
 {
     char *accel_map_filename;
 
-    /* load accelerator map, and register save callback */
     accel_map_filename = nemo_get_accel_map_file ();
-    if (accel_map_filename) {
+    if (g_file_test (accel_map_filename, G_FILE_TEST_EXISTS)) {
         gtk_accel_map_load (accel_map_filename);
-        g_free (accel_map_filename);
+    } else {
+        /* First start with a file of our own: bring over any custom
+         * shortcuts from upstream's file, then write ours at once. That our
+         * file exists is what says the old one has been read. */
+        char *legacy = nemo_get_legacy_accel_map_file ();
+
+        gtk_accel_map_load (legacy);
+        gtk_accel_map_save (accel_map_filename);
+        g_free (legacy);
     }
+    nemo_shortcuts_file_watch (accel_map_filename);
+    g_free (accel_map_filename);
 
     g_signal_connect (gtk_accel_map_get (), "changed",
               G_CALLBACK (queue_accel_map_save_callback), NULL);
 }
 
 static void
-menu_provider_items_updated_handler (NemoMenuProvider *provider, GtkWidget* parent_window, gpointer data)
+menu_provider_items_updated_handler (G_GNUC_UNUSED NemoMenuProvider *provider, G_GNUC_UNUSED GtkWidget* parent_window, G_GNUC_UNUSED gpointer data)
 {
 
     g_signal_emit_by_name (nemo_signaller_get_current (),
@@ -444,7 +436,7 @@ nemo_application_check_required_directory (NemoApplication *application,
         const char *detail_string;
         GtkDialog *dialog;
 
-        error_string = g_strdup_printf (_("Nemo could not create the required folder \"%s\"."),
+        error_string = g_strdup_printf (_("Nemo Anywhere couldn't create the required folder \"%s\"."),
                                         path);
         detail_string = _("Before running Nemo, please create the following folder, or "
                           "set permissions such that Nemo can create it.");
@@ -466,16 +458,82 @@ void
 nemo_application_open_location (NemoApplication *application,
                                 GFile           *location,
                                 GFile           *selection,
-                                const char      *startup_id,
-                                const gboolean  open_in_tabs)
+                                const char      *startup_id)
 {
     NEMO_APPLICATION_CLASS (G_OBJECT_GET_CLASS (application))->open_location (application,
                                                                               location,
                                                                               selection,
-                                                                              startup_id,
-                                                                              open_in_tabs);
+                                                                              startup_id);
 }
 
+gboolean
+nemo_application_window_per_process (void)
+{
+	return nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_WINDOW_PER_PROCESS);
+}
+
+/* A search and its query live in the window's history, so another window gets
+ * the folder it searched, or home when nothing is known of it.
+ * Returns: (transfer full): unref with g_object_unref, or NULL */
+static GFile *
+location_for_other_window (GFile *location)
+{
+	char *uri, *folder;
+	GFile *other;
+
+	if (location == NULL || !g_file_has_uri_scheme (location, "x-nemo-search")) {
+		return location != NULL ? g_object_ref (location) : NULL;
+	}
+
+	uri = g_file_get_uri (location);
+	folder = nemo_search_directory_get_folder_uri (uri);
+	other = folder != NULL ? g_file_new_for_uri (folder) : g_file_new_for_path (g_get_home_dir ());
+	g_free (folder);
+	g_free (uri);
+
+	return other;
+}
+
+/* Every "somewhere other than this window" goes through here. By default that
+ * is another process, and NULL comes back; with the setting off the window is
+ * made here, already on its way to the location, and returned. A process that
+ * can't be started falls back to a window here rather than to nothing.
+ * Returns: (transfer none): a toplevel owned by the application, or NULL */
+NemoWindow *
+nemo_application_open_in_new_window (NemoApplication *application,
+                                     GdkScreen       *screen,
+                                     GFile           *location,
+                                     GFile           *selection)
+{
+	NemoWindow *window;
+	GList *sel_list = NULL;
+	GError *error = NULL;
+	GFile *where = location_for_other_window (location);
+
+	if (nemo_application_window_per_process ()) {
+		if (nemo_new_process_spawn (where, selection, &error)) {
+			g_clear_object (&where);
+			return NULL;
+		}
+		/* Said, so a start that is broken is seen, and the window still opens. */
+		nemo_show_start_error (NULL, error);
+		g_error_free (error);
+	}
+
+	window = nemo_application_create_window (application, screen);
+
+	if (selection != NULL) {
+		sel_list = g_list_prepend (NULL, nemo_file_get (selection));
+	}
+	nemo_window_slot_open_location_full (nemo_window_get_active_slot (window),
+	                                     where, 0, sel_list, NULL, NULL);
+	nemo_file_list_free (sel_list);
+	g_clear_object (&where);
+
+	return window;
+}
+
+/* Returns: (transfer none): a toplevel owned by the application */
 NemoWindow *
 nemo_application_create_window (NemoApplication *application,
                                 GdkScreen       *screen)
@@ -544,6 +602,12 @@ nemo_application_init (NemoApplication *application)
 	g_object_unref (action);
 }
 
+static void
+destroy_window (gpointer window, G_GNUC_UNUSED gpointer user_data)
+{
+	gtk_widget_destroy (window);
+}
+
 void
 nemo_application_quit (NemoApplication *self)
 {
@@ -558,7 +622,7 @@ nemo_application_quit (NemoApplication *self)
 	GList *windows;
 
 	windows = gtk_application_get_windows (GTK_APPLICATION (app));
-	g_list_foreach (windows, (GFunc) gtk_widget_destroy, NULL);
+	g_list_foreach (windows, destroy_window, NULL);
 
     /* we have been asked to force quit */
     g_application_quit (G_APPLICATION (self));
@@ -573,11 +637,19 @@ nemo_application_startup (GApplication *app)
 	 */
 	G_APPLICATION_CLASS (nemo_application_parent_class)->startup (app);
 
+	/* No tooltip while another program has the focus. */
+	eel_gtk_tooltips_need_focus ();
+	eel_gtk_drag_windows_let_go ();
+
 	/* create an undo manager */
 	self->undo_manager = nemo_undo_manager_new ();
 
 	/* initialize preferences and open the config store */
+	nemo_splash_note (_("Reading settings"));
 	nemo_global_preferences_init ();
+
+	/* Before the bookmark list is built, so the seeded file is what it reads. */
+	nemo_bookmark_list_first_run_setup ();
 
 	/* register the favorites:/// scheme before anything queries for it
 	 * (upstream relied on the xapp gtk module doing this at gtk init) */
@@ -588,7 +660,17 @@ nemo_application_startup (GApplication *app)
 	 * same before-anything-queries rule */
 	nemo_trash_win32_register ();
 	nemo_network_win32_register ();
+	nemo_clipboard_win32_watch_editables ();
+
+	/* The manifest says we scale ourselves, so from here on the font size
+	 * has to follow the monitor. Before any widget is built, so nothing is
+	 * measured at the wrong size and then reflowed. */
+	nemo_dpi_win32_init ();
+
+	nemo_show_helper_start_errors ();
 #endif
+
+	nemo_archive_mount_init ();
 
     /* Run desktop- or main- specific things */
     NEMO_APPLICATION_CLASS (G_OBJECT_GET_CLASS (self))->continue_startup (self);
@@ -597,10 +679,18 @@ nemo_application_startup (GApplication *app)
 	nemo_image_properties_page_register ();
 
 	/* initialize theming */
+	nemo_splash_note (_("Loading themes and icons"));
 	init_icons_and_styles ();
 	init_gtk_accels ();
+	/* Other windows' notes, emblems, icons and folder views come in as they save them. */
+	nemo_metadata_store_watch (nemo_file_take_stored_metadata);
+
+	/* Every window shows the program's icon. Upstream showed the folder's,
+	   which in a taskbar says nothing about which program it is. */
+	gtk_window_set_default_icon_name ("nemo-anywhere");
 
 	/* initialize nemo modules */
+	nemo_splash_note (_("Loading extensions"));
 	nemo_module_setup ();
 
 	/* attach menu-provider module callback */
@@ -611,6 +701,8 @@ nemo_application_startup (GApplication *app)
 
     self->priv->cache_problem = FALSE;
     self->priv->ignore_cache_problem = FALSE;
+
+    nemo_cache_db_prune_schedule ();
 
     /* If 'treat-root-as-normal' is true, assume we're running root as well,
        so we can skip the permission checks */
@@ -629,19 +721,16 @@ nemo_application_startup (GApplication *app)
     }
 }
 
+/* GLib stopped calling quit_mainloop in 2.32, so quit work goes here. What
+ * the exit frees anyway is left to it. The file cache is written out at the
+ * end of main (), since the thumbnail threads are still running here. */
 static void
-nemo_application_quit_mainloop (GApplication *app)
+nemo_application_shutdown (GApplication *app)
 {
-	DEBUG ("Quitting mainloop");
+	/* a shortcut change still waiting out its delay */
+	save_accel_map (NULL);
 
-    nemo_icon_info_clear_caches ();
-    save_accel_map (NULL);
-    g_object_unref (NEMO_APPLICATION (app)->undo_manager);
-    g_clear_object (&mandatory_css_provider);
-
-    nemo_application_notify_unmount_done (NEMO_APPLICATION (app), NULL);
-
-	G_APPLICATION_CLASS (nemo_application_parent_class)->quit_mainloop (app);
+	G_APPLICATION_CLASS (nemo_application_parent_class)->shutdown (app);
 }
 
 static void
@@ -661,6 +750,16 @@ nemo_application_window_removed (GtkApplication *app,
 }
 
 static void
+nemo_application_finalize (GObject *object)
+{
+	NemoApplication *self = NEMO_APPLICATION (object);
+
+	g_clear_object (&self->undo_manager);
+
+	G_OBJECT_CLASS (nemo_application_parent_class)->finalize (object);
+}
+
+static void
 nemo_application_class_init (NemoApplicationClass *class)
 {
     GObjectClass *object_class;
@@ -669,10 +768,11 @@ nemo_application_class_init (NemoApplicationClass *class)
 
     object_class = G_OBJECT_CLASS (class);
     object_class->constructor = nemo_application_constructor;
+    object_class->finalize = nemo_application_finalize;
 
     application_class = G_APPLICATION_CLASS (class);
     application_class->startup = nemo_application_startup;
-    application_class->quit_mainloop = nemo_application_quit_mainloop;
+    application_class->shutdown = nemo_application_shutdown;
 
     gtkapp_class = GTK_APPLICATION_CLASS (class);
     gtkapp_class->window_removed = nemo_application_window_removed;
@@ -680,6 +780,7 @@ nemo_application_class_init (NemoApplicationClass *class)
     g_type_class_add_private (class, sizeof (NemoApplicationPriv));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoApplication *
 nemo_application_initialize_singleton (GType object_type,
                                        const gchar *first_property_name,
@@ -695,6 +796,7 @@ nemo_application_initialize_singleton (GType object_type,
     return application;
 }
 
+/* Returns: (transfer none) */
 NemoApplication *
 nemo_application_get_singleton (void)
 {

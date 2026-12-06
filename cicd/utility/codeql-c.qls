@@ -1,0 +1,29 @@
+# The C and C++ queries codeql.bash runs: the security and quality suite, plus
+# the leak and NULL queries it leaves out, and the alert suppression query so a
+# result can be suppressed at the line. Style queries are left out, as in the
+# analyzer stage, unless they're about correctness or security too.
+- description: Nemo Anywhere C and C++ queries
+- import: codeql-suites/cpp-security-and-quality.qls
+  from: codeql/cpp-queries
+- query: MemoryNeverFreed.ql
+  from: nemo-anywhere/cpp-queries
+- query: Critical/MemoryMayNotBeFreed.ql
+  from: codeql/cpp-queries
+- query: MissingNullTest.ql
+  from: nemo-anywhere/cpp-queries
+- query: NonConstantFormat.ql
+  from: nemo-anywhere/cpp-queries
+- query: AlertSuppression.ql
+  from: codeql/cpp-queries
+- exclude:
+    tags contain:
+      - maintainability
+      - readability
+      - documentation
+- include:
+    tags contain:
+      - correctness
+      - security
+# Ours in codeql-cpp/ runs in its place, taught the translation calls.
+- exclude:
+    query path: Likely Bugs/Format/NonConstantFormat.ql

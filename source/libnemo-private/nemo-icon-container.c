@@ -30,13 +30,16 @@
 #include "nemo-icon-container.h"
 
 #include "nemo-file.h"
+#include "nemo-file-utilities.h"
 #include "nemo-directory.h"
+#include "nemo-affirmative.h"
 #include "nemo-global-preferences.h"
 #include "nemo-icon-private.h"
 #include "nemo-lib-self-check-functions.h"
 #include "nemo-selection-canvas-item.h"
 #include "nemo-desktop-utils.h"
 #include "nemo-thumbnails.h"
+#include "nemo-thumbnail-memory.h"
 #include <atk/atkaction.h>
 #include <eel/eel-accessibility.h>
 #include <eel/eel-vfs-extensions.h>
@@ -76,6 +79,10 @@
 #define INITIAL_UPDATE_VISIBLE_DELAY 300
 #define NORMAL_UPDATE_VISIBLE_DELAY 50
 
+/* How far above and below the view pictures are held once the memory for
+   them is used up. */
+#define NEAR_VIEW_SCREENS 2
+
 /* Button assignments. */
 #define DRAG_BUTTON 1
 #define RUBBERBAND_BUTTON 1
@@ -103,9 +110,11 @@ typedef struct {
 static GType         nemo_icon_container_accessible_get_type (void);
 
 static void          preview_selected_items                         (NemoIconContainer *container);
-static void          activate_selected_items                        (NemoIconContainer *container);
+static void          activate_selected_items                        (NemoIconContainer *container,
+								     gboolean           by_key);
 static void          activate_selected_items_alternate              (NemoIconContainer *container,
-								     NemoIcon          *icon);
+								     NemoIcon          *icon,
+								     gboolean           by_key);
 static void          compute_stretch                                (StretchState          *start,
 								     StretchState          *current);
 static NemoIcon *get_first_selected_icon                        (NemoIconContainer *container);
@@ -115,7 +124,8 @@ static gboolean      has_multiple_selection                         (NemoIconCon
 static gboolean      all_selected                                   (NemoIconContainer *container);
 static gboolean      has_selection                                  (NemoIconContainer *container);
 static void          icon_destroy                                   (NemoIconContainer *container,
-								     NemoIcon          *icon);
+								     NemoIcon          *icon,
+								     gboolean           own_delete);
 
 static gboolean      is_renaming                                    (NemoIconContainer *container);
 static gboolean      is_renaming_pending                            (NemoIconContainer *container);
@@ -147,6 +157,19 @@ static gboolean handle_icon_slow_two_click (NemoIconContainer *container,
                                             GdkEventButton *event);
 
 static void schedule_align_icons (NemoIconContainer *container);
+
+static gboolean model_button_press_event (GtkWidget *widget, GdkEventButton *event);
+static gboolean model_button_release_event (GtkWidget *widget, GdkEventButton *event);
+static gboolean model_motion_notify_event (GtkWidget *widget, GdkEventMotion *event);
+static gboolean model_key_press_event (GtkWidget *widget, GdkEventKey *event);
+static gboolean model_search_key_press_event (GtkWidget *widget, GdkEventKey *event,
+					      NemoIconContainer *container);
+static gboolean bands_flip (void);
+static gboolean keys_from_range_ends (void);
+static gboolean band_end_takes_focus (void);
+static gboolean ctrl_click_sets_anchor (void);
+static gboolean ctrl_band_adds (void);
+static gboolean shift_click_on_release (void);
 
 static gpointer accessible_parent_class;
 
@@ -207,8 +230,6 @@ static guint signals[LAST_SIGNAL] = { 0 };
 static void
 tooltip_prefs_changed_callback (NemoIconContainer *container)
 {
-    container->details->show_desktop_tooltips = nemo_config_get_boolean (nemo_preferences,
-                                                                        NEMO_PREFERENCES_TOOLTIPS_DESKTOP);
     container->details->show_icon_view_tooltips = nemo_config_get_boolean (nemo_preferences,
                                                                           NEMO_PREFERENCES_TOOLTIPS_ICON_VIEW);
 
@@ -227,11 +248,19 @@ clicked_on_text (NemoIconContainer *container,
     if (icon == NULL)
         return FALSE;
 
-    double eventX, eventY;
+    double eventX, eventY, room;
     EelDRect icon_rect;
 
     icon_rect = nemo_icon_canvas_item_get_text_rectangle (icon->item, TRUE);
     eel_canvas_window_to_world (EEL_CANVAS (container), event->x, event->y, &eventX, &eventY);
+
+    /* The compact view's mark is no more the name than the icon's is. */
+    room = nemo_icon_canvas_item_get_checkmark_room (icon->item) / EEL_CANVAS (container)->pixels_per_unit;
+    if (nemo_icon_container_is_layout_rtl (container)) {
+        icon_rect.x1 -= room;
+    } else {
+        icon_rect.x0 += room;
+    }
 
     gboolean ret =  (eventX > icon_rect.x0) &&
            (eventX < icon_rect.x1) &&
@@ -283,8 +312,8 @@ icon_get_size (NemoIconContainer *container,
 	       guint *size)
 {
 	if (size != NULL) {
-		*size = MAX (nemo_get_icon_size_for_zoom_level (container->details->zoom_level)
-			       * icon->scale, NEMO_ICON_SIZE_SMALLEST);
+		*size = MAX (container->details->icon_size * icon->scale,
+			       NEMO_ICON_SIZE_MIN);
 	}
 }
 
@@ -308,9 +337,7 @@ icon_set_size (NemoIconContainer *container,
 		return;
 	}
 
-	scale = (double) icon_size /
-		nemo_get_icon_size_for_zoom_level
-		(container->details->zoom_level);
+	scale = (double) icon_size / container->details->icon_size;
 	nemo_icon_container_move_icon (container, icon,
 					   icon->x, icon->y,
 					   scale, FALSE,
@@ -374,6 +401,7 @@ icon_set_selected (NemoIconContainer *container,
 		   NemoIcon *icon,
 		   gboolean select)
 {
+	g_assert (icon != NULL);
 	g_assert (select == FALSE || select == TRUE);
 	g_assert (icon->is_selected == FALSE || icon->is_selected == TRUE);
 
@@ -403,13 +431,14 @@ nemo_icon_container_scroll (NemoIconContainer *container,
 	 * where the resulting value got pinned to the adjustment
 	 * min or max.
 	 */
-	old_h_value = gtk_adjustment_get_value (hadj);
-	old_v_value = gtk_adjustment_get_value (vadj);
+	old_h_value = (int) gtk_adjustment_get_value (hadj);
+	old_v_value = (int) gtk_adjustment_get_value (vadj);
 
 	gtk_adjustment_set_value (hadj, gtk_adjustment_get_value (hadj) + delta_x);
 	gtk_adjustment_set_value (vadj, gtk_adjustment_get_value (vadj) + delta_y);
 
 	/* return TRUE if we did scroll */
+	// codeql[cpp/equality-on-floats] any scroll at all is what's tested
 	return gtk_adjustment_get_value (hadj) != old_h_value || gtk_adjustment_get_value (vadj) != old_v_value;
 }
 
@@ -655,6 +684,7 @@ clear_keyboard_focus (NemoIconContainer *container)
 	}
 
 	container->details->keyboard_focus = NULL;
+	container->details->click_focus = NULL;
 }
 
 inline static void
@@ -749,8 +779,8 @@ get_icon_bounds_for_canvas_bounds (EelCanvasGroup *group,
 	/* If there were no visible items, return an empty bounding box */
 
 	if (!set) {
-		*x1 = *y1 = *x2 = *y2 = 0.0;
-		return;
+		minx = miny = maxx = maxy = 0.0;
+		goto out;
 	}
 
 	/* Now we can grow the bounds using the rest of the items */
@@ -802,6 +832,7 @@ get_icon_bounds_for_canvas_bounds (EelCanvasGroup *group,
 		maxy += group->ypos;
 	}
 
+out:
 	if (x1 != NULL) {
 		*x1 = minx;
 	}
@@ -969,11 +1000,12 @@ nemo_icon_container_update_scroll_region (NemoIconContainer *container)
 	vadj = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container));
 
 	/* Scroll by 1/4 icon each time you click. */
-	step_increment = nemo_get_icon_size_for_zoom_level
-		(container->details->zoom_level) / 4;
+	step_increment = container->details->icon_size / 4;
+	// codeql[cpp/equality-on-floats] any change at all is what's tested
 	if (gtk_adjustment_get_step_increment (hadj) != step_increment) {
 		gtk_adjustment_set_step_increment (hadj, step_increment);
 	}
+	// codeql[cpp/equality-on-floats] any change at all is what's tested
 	if (gtk_adjustment_get_step_increment (vadj) != step_increment) {
 		gtk_adjustment_set_step_increment (vadj, step_increment);
 	}
@@ -996,6 +1028,65 @@ static void
 align_icons (NemoIconContainer *container)
 {
     NEMO_ICON_CONTAINER_GET_CLASS (container)->align_icons (container);
+}
+
+/* Where the rename box goes for a box @width wide: over the name, or under
+   the middle of the picture when the name is below it. */
+static void
+rename_widget_place (NemoIconContainer *container, NemoIcon *icon, int width, int *x, int *y)
+{
+	EelDRect icon_rect, text_rect;
+
+	icon_rect = nemo_icon_canvas_item_get_icon_rectangle (icon->item);
+	text_rect = nemo_icon_canvas_item_get_text_rectangle (icon->item, TRUE);
+
+	if (container->details->label_position == NEMO_ICON_LABEL_POSITION_BESIDE) {
+		eel_canvas_w2c (EEL_CANVAS_ITEM (icon->item)->canvas,
+				text_rect.x0,
+				text_rect.y0,
+				x, y);
+		/* The name stays put, beside its mark. */
+		if (!nemo_icon_container_is_layout_rtl (container)) {
+			*x += nemo_icon_canvas_item_get_checkmark_room (icon->item);
+		}
+	} else {
+		eel_canvas_w2c (EEL_CANVAS_ITEM (icon->item)->canvas,
+				(icon_rect.x0 + icon_rect.x1) / 2,
+				icon_rect.y1,
+				x, y);
+		*x = *x - width / 2 - 1;
+	}
+}
+
+/* A layout can move the icon being renamed, such as when a thumbnail of
+   another shape comes in for its row, and a new scroll region moves
+   everything. The box goes with its icon, and the rename and what was typed
+   so far stay. */
+static void
+follow_renamed_icon (NemoIconContainer *container, gboolean allocate)
+{
+	NemoIcon *icon = nemo_icon_container_get_icon_being_renamed (container);
+	GtkWidget *box = container->details->rename_widget;
+	GtkAllocation place;
+	GtkRequisition size;
+	int width;
+
+	if (icon == NULL) {
+		return;
+	}
+
+	gtk_widget_get_size_request (box, &width, NULL);
+	rename_widget_place (container, icon, width, &place.x, &place.y);
+	gtk_layout_move (GTK_LAYOUT (container), box, place.x, place.y);
+
+	/* From inside our own size_allocate, the resize the move queues is lost,
+	   so the box is placed here the way GtkLayout places a child. */
+	if (allocate) {
+		gtk_widget_get_preferred_size (box, &size, NULL);
+		place.width = size.width;
+		place.height = size.height;
+		gtk_widget_size_allocate (box, &place);
+	}
 }
 
 static void
@@ -1027,7 +1118,10 @@ redo_layout_internal (NemoIconContainer *container)
 	}
 
 	nemo_icon_container_update_scroll_region (container);
-    queue_update_visible_icons (container, INITIAL_UPDATE_VISIBLE_DELAY);
+	follow_renamed_icon (container, FALSE);
+    queue_update_visible_icons (container, container->details->ok_to_load_deferred_attrs ?
+                                           NORMAL_UPDATE_VISIBLE_DELAY :
+                                           INITIAL_UPDATE_VISIBLE_DELAY);
 
 	process_pending_icon_to_reveal (container);
 	process_pending_icon_to_rename (container);
@@ -1054,13 +1148,16 @@ unschedule_redo_layout (NemoIconContainer *container)
 	}
 }
 
+/* Ahead of the redraw, or one frame is painted with the old positions. A
+   picture that came back shorter than the icon it replaced then shows with its
+   name pulled up under it, and drops back down a frame later. */
 static void
 schedule_redo_layout (NemoIconContainer *container)
 {
 	if (container->details->idle_id == 0
 	    && container->details->has_been_allocated) {
-		container->details->idle_id = g_idle_add
-			(redo_layout_callback, container);
+		container->details->idle_id = g_idle_add_full
+			(GDK_PRIORITY_REDRAW - 10, redo_layout_callback, container, NULL);
 	}
 }
 
@@ -1082,7 +1179,7 @@ reload_icon_positions (NemoIconContainer *container)
 static gboolean
 button_event_modifies_selection (GdkEventButton *event)
 {
-	return (event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) != 0;
+	return (event->state & (eel_gtk_primary_mask (event->window) | GDK_SHIFT_MASK)) != 0;
 }
 
 /* invalidate the cached label sizes for all the icons */
@@ -1097,6 +1194,18 @@ invalidate_label_sizes (NemoIconContainer *container)
 
 		nemo_icon_canvas_item_invalidate_label_size (icon->item);
 	}
+}
+
+/* The compact view keeps room beside each name for the mark, so it lays out
+   again. */
+static void
+selection_model_changed_callback (NemoIconContainer *container)
+{
+	if (nemo_icon_container_is_layout_vertical (container)) {
+		invalidate_label_sizes (container);
+		schedule_redo_layout (container);
+	}
+	gtk_widget_queue_draw (GTK_WIDGET (container));
 }
 
 static void
@@ -1192,7 +1301,7 @@ unselect_all (NemoIconContainer *container)
 /* Implementation of rubberband selection.  */
 static void
 rubberband_select (NemoIconContainer *container,
-		   const EelDRect *previous_rect,
+		   G_GNUC_UNUSED const EelDRect *previous_rect,
 		   const EelDRect *current_rect)
 {
 	GList *p;
@@ -1227,9 +1336,12 @@ rubberband_select (NemoIconContainer *container,
 
 		is_in = nemo_icon_canvas_item_hit_test_rectangle (icon->item, canvas_rect);
 
+		/* Anything else cleared the selection before the band started. */
 		selection_changed |= icon_set_selected
 			(container, icon,
-			 is_in ^ icon->was_selected_before_rubberband);
+			 bands_flip () ?
+			 is_in ^ icon->was_selected_before_rubberband :
+			 is_in || icon->was_selected_before_rubberband);
 	}
 
 	if (selection_changed) {
@@ -1238,10 +1350,10 @@ rubberband_select (NemoIconContainer *container,
 	}
 }
 
-static int
-rubberband_timeout_callback (gpointer data)
+/* The band follows the pointer on a timer, not on motion events. */
+static void
+rubberband_update (NemoIconContainer *container)
 {
-	NemoIconContainer *container;
 	GtkWidget *widget;
 	NemoIconRubberbandInfo *band_info;
 	int x, y;
@@ -1254,8 +1366,7 @@ rubberband_timeout_callback (gpointer data)
 
 	EelDRect selection_rect;
 
-	widget = GTK_WIDGET (data);
-	container = NEMO_ICON_CONTAINER (data);
+	widget = GTK_WIDGET (container);
 	band_info = &container->details->rubberband_info;
 
 	g_assert (band_info->timer_id != 0);
@@ -1263,13 +1374,13 @@ rubberband_timeout_callback (gpointer data)
 	adj_changed = FALSE;
 	gtk_widget_get_allocation (widget, &allocation);
 
-	adj_x = gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
+	adj_x = (int) gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
 	if (adj_x != band_info->last_adj_x) {
 		band_info->last_adj_x = adj_x;
 		adj_changed = TRUE;
 	}
 
-	adj_y = gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
+	adj_y = (int) gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
 	if (adj_y != band_info->last_adj_y) {
 		band_info->last_adj_y = adj_y;
 		adj_changed = TRUE;
@@ -1303,7 +1414,7 @@ rubberband_timeout_callback (gpointer data)
 
 	if (y_scroll == 0 && x_scroll == 0
 	    && (int) band_info->prev_x == x && (int) band_info->prev_y == y && !adj_changed) {
-		return TRUE;
+		return;
 	}
 
 	nemo_icon_container_scroll (container, x_scroll, y_scroll);
@@ -1357,20 +1468,42 @@ rubberband_timeout_callback (gpointer data)
 	band_info->prev_y = y;
 
 	band_info->prev_rect = selection_rect;
+	band_info->end_x = world_x;
+	band_info->end_y = world_y;
+}
 
+static int
+rubberband_timeout_callback (gpointer data)
+{
+	rubberband_update (NEMO_ICON_CONTAINER (data));
 	return TRUE;
+}
+
+/* What a band that adds puts back. */
+static void
+note_selection (NemoIconContainer *container)
+{
+	GList *p;
+
+	for (p = container->details->icons; p != NULL; p = p->next) {
+		NemoIcon *icon = p->data;
+
+		icon->was_selected_before_rubberband = icon->is_selected;
+	}
 }
 
 static void
 start_rubberbanding (NemoIconContainer *container,
-		     GdkEventButton *event)
+		     double x,
+		     double y,
+		     guint button,
+		     guint32 time,
+		     gboolean noted)
 {
 	AtkObject *accessible;
 	NemoIconContainerDetails *details;
 	NemoIconRubberbandInfo *band_info;
 	GdkRGBA bg_color, border_color;
-	GList *p;
-	NemoIcon *icon;
 	GtkStyleContext *context;
 
 	details = container->details;
@@ -1379,14 +1512,17 @@ start_rubberbanding (NemoIconContainer *container,
 	g_signal_emit (container,
 		       signals[BAND_SELECT_STARTED], 0);
 
-	for (p = details->icons; p != NULL; p = p->next) {
-		icon = p->data;
-		icon->was_selected_before_rubberband = icon->is_selected;
+	if (!noted) {
+		note_selection (container);
 	}
 
 	eel_canvas_window_to_world
-		(EEL_CANVAS (container), event->x, event->y,
+		(EEL_CANVAS (container), x, y,
 		 &band_info->start_x, &band_info->start_y);
+	band_info->end_x = band_info->start_x;
+	band_info->end_y = band_info->start_y;
+	band_info->prev_rect.x0 = band_info->prev_rect.x1 = band_info->start_x;
+	band_info->prev_rect.y0 = band_info->prev_rect.y1 = band_info->start_y;
 
 	context = gtk_widget_get_style_context (GTK_WIDGET (container));
 	gtk_style_context_save (context);
@@ -1415,10 +1551,11 @@ start_rubberbanding (NemoIconContainer *container,
 	atk_object_set_name (accessible, "selection");
 	atk_object_set_description (accessible, _("The selection rectangle"));
 
-	band_info->prev_x = event->x - gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
-	band_info->prev_y = event->y - gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
+	band_info->prev_x = x - gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
+	band_info->prev_y = y - gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
 
 	band_info->active = TRUE;
+	band_info->button = button;
 
 	if (band_info->timer_id == 0) {
 		band_info->timer_id = g_timeout_add
@@ -1431,7 +1568,65 @@ start_rubberbanding (NemoIconContainer *container,
 				(GDK_POINTER_MOTION_MASK
 				 | GDK_BUTTON_RELEASE_MASK
 				 | GDK_SCROLL_MASK),
-				NULL, event->time);
+				NULL, time);
+}
+
+/* The band waits for the press to move, so a click is still a click. */
+static void
+wait_for_band (NemoIconContainer *container,
+	       guint button,
+	       double x,
+	       double y,
+	       gboolean keep)
+{
+	NemoIconContainerDetails *details = container->details;
+
+	details->band_pending = button;
+	details->band_keep = keep;
+	details->band_press_x = (int) x;
+	details->band_press_y = (int) y;
+}
+
+/* The last icon a band touched: of those inside it, the one nearest the
+   pointer's corner. NULL when there aren't any. */
+static NemoIcon *
+band_end_icon (NemoIconContainer *container)
+{
+	NemoIconRubberbandInfo *band_info = &container->details->rubberband_info;
+	NemoIcon *best = NULL;
+	double best_distance = 0;
+	EelIRect canvas_rect;
+	GList *p;
+
+	if (container->details->icons == NULL) {
+		return NULL;
+	}
+	eel_canvas_w2c (EEL_CANVAS (container), band_info->prev_rect.x0, band_info->prev_rect.y0,
+			&canvas_rect.x0, &canvas_rect.y0);
+	eel_canvas_w2c (EEL_CANVAS (container), band_info->prev_rect.x1, band_info->prev_rect.y1,
+			&canvas_rect.x1, &canvas_rect.y1);
+
+	for (p = container->details->icons; p != NULL; p = p->next) {
+		NemoIcon *icon = p->data;
+		double x0, y0, x1, y1, dx, dy, distance;
+
+		if (!icon->is_selected ||
+		    !nemo_icon_canvas_item_hit_test_rectangle (icon->item, canvas_rect)) {
+			continue;
+		}
+		eel_canvas_item_get_bounds (EEL_CANVAS_ITEM (icon->item), &x0, &y0, &x1, &y1);
+		dx = band_info->end_x < x0 ? x0 - band_info->end_x :
+		     band_info->end_x > x1 ? band_info->end_x - x1 : 0;
+		dy = band_info->end_y < y0 ? y0 - band_info->end_y :
+		     band_info->end_y > y1 ? band_info->end_y - y1 : 0;
+		distance = dx * dx + dy * dy;
+		if (best == NULL || distance < best_distance) {
+			best = icon;
+			best_distance = distance;
+		}
+	}
+
+	return best;
 }
 
 static void
@@ -1462,13 +1657,22 @@ stop_rubberbanding (NemoIconContainer *container,
 	}
 	band_info->selection_rectangle = NULL;
 
-	/* if only one item has been selected, use it as range
-	 * selection base (cf. handle_icon_button_press) */
-	icons = nemo_icon_container_get_selected_icons (container);
-	if (g_list_length (icons) == 1) {
-		container->details->range_selection_base_icon = icons->data;
+	if (band_end_takes_focus ()) {
+		NemoIcon *end = band_end_icon (container);
+
+		if (end != NULL) {
+			container->details->range_selection_base_icon = end;
+			set_keyboard_focus (container, end);
+		}
+	} else {
+		/* if only one item has been selected, use it as range
+		 * selection base (cf. handle_icon_button_press) */
+		icons = nemo_icon_container_get_selected_icons (container);
+		if (icons != NULL && icons->next == NULL) {
+			container->details->range_selection_base_icon = icons->data;
+		}
+		g_list_free (icons);
 	}
-	g_list_free (icons);
 
 	g_signal_emit (container,
 			 signals[BAND_SELECT_ENDED], 0);
@@ -1718,10 +1922,10 @@ compare_icons_vertical_first (NemoIconContainer *container,
 
 static gboolean
 leftmost_in_top_row (NemoIconContainer *container,
-		     NemoIcon *start_icon,
+		     G_GNUC_UNUSED NemoIcon *start_icon,
 		     NemoIcon *best_so_far,
 		     NemoIcon *candidate,
-		     void *data)
+		     G_GNUC_UNUSED void *data)
 {
 	if (best_so_far == NULL) {
 		return TRUE;
@@ -1731,10 +1935,10 @@ leftmost_in_top_row (NemoIconContainer *container,
 
 static gboolean
 rightmost_in_top_row (NemoIconContainer *container,
-		      NemoIcon *start_icon,
+		      G_GNUC_UNUSED NemoIcon *start_icon,
 		      NemoIcon *best_so_far,
 		      NemoIcon *candidate,
-		      void *data)
+		      G_GNUC_UNUSED void *data)
 {
 	if (best_so_far == NULL) {
 		return TRUE;
@@ -1745,10 +1949,10 @@ rightmost_in_top_row (NemoIconContainer *container,
 
 static gboolean
 rightmost_in_bottom_row (NemoIconContainer *container,
-			 NemoIcon *start_icon,
+			 G_GNUC_UNUSED NemoIcon *start_icon,
 			 NemoIcon *best_so_far,
 			 NemoIcon *candidate,
-			 void *data)
+			 G_GNUC_UNUSED void *data)
 {
 	if (best_so_far == NULL) {
 		return TRUE;
@@ -1795,7 +1999,7 @@ same_row_right_side_leftmost (NemoIconContainer *container,
 			      NemoIcon *start_icon,
 			      NemoIcon *best_so_far,
 			      NemoIcon *candidate,
-			      void *data)
+			      G_GNUC_UNUSED void *data)
 {
 	/* Candidates not on the start row do not qualify. */
 	if (compare_with_start_row (container, candidate) != 0) {
@@ -1826,7 +2030,7 @@ same_row_left_side_rightmost (NemoIconContainer *container,
 			      NemoIcon *start_icon,
 			      NemoIcon *best_so_far,
 			      NemoIcon *candidate,
-			      void *data)
+			      G_GNUC_UNUSED void *data)
 {
 	/* Candidates not on the start row do not qualify. */
 	if (compare_with_start_row (container, candidate) != 0) {
@@ -1854,10 +2058,10 @@ same_row_left_side_rightmost (NemoIconContainer *container,
 
 static gboolean
 next_row_leftmost (NemoIconContainer *container,
-		   NemoIcon *start_icon,
+		   G_GNUC_UNUSED NemoIcon *start_icon,
 	           NemoIcon *best_so_far,
 		   NemoIcon *candidate,
-		   void *data)
+		   G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not below the current row */
 	if (compare_with_start_row (container, candidate) >= 0) {
@@ -1884,10 +2088,10 @@ next_row_leftmost (NemoIconContainer *container,
 
 static gboolean
 next_row_rightmost (NemoIconContainer *container,
-		    NemoIcon *start_icon,
+		    G_GNUC_UNUSED NemoIcon *start_icon,
 		    NemoIcon *best_so_far,
 		    NemoIcon *candidate,
-		    void *data)
+		    G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not below the current row */
 	if (compare_with_start_row (container, candidate) >= 0) {
@@ -1914,10 +2118,10 @@ next_row_rightmost (NemoIconContainer *container,
 
 static gboolean
 next_column_bottommost (NemoIconContainer *container,
-			NemoIcon *start_icon,
+			G_GNUC_UNUSED NemoIcon *start_icon,
 			NemoIcon *best_so_far,
 			NemoIcon *candidate,
-			void *data)
+			G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not on the right of the current column */
 	if (compare_with_start_column (container, candidate) >= 0) {
@@ -1944,10 +2148,10 @@ next_column_bottommost (NemoIconContainer *container,
 
 static gboolean
 previous_row_rightmost (NemoIconContainer *container,
-		        NemoIcon *start_icon,
+		        G_GNUC_UNUSED NemoIcon *start_icon,
 			NemoIcon *best_so_far,
 			NemoIcon *candidate,
-			void *data)
+			G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not above the current row */
 	if (compare_with_start_row (container, candidate) <= 0) {
@@ -1977,7 +2181,7 @@ same_column_above_lowest (NemoIconContainer *container,
 			  NemoIcon *start_icon,
 			  NemoIcon *best_so_far,
 			  NemoIcon *candidate,
-			  void *data)
+			  G_GNUC_UNUSED void *data)
 {
 	/* Candidates not on the start column do not qualify. */
 	if (compare_with_start_column (container, candidate) != 0) {
@@ -2008,7 +2212,7 @@ same_column_below_highest (NemoIconContainer *container,
 			   NemoIcon *start_icon,
 			   NemoIcon *best_so_far,
 			   NemoIcon *candidate,
-			   void *data)
+			   G_GNUC_UNUSED void *data)
 {
 	/* Candidates not on the start column do not qualify. */
 	if (compare_with_start_column (container, candidate) != 0) {
@@ -2036,10 +2240,10 @@ same_column_below_highest (NemoIconContainer *container,
 
 static gboolean
 previous_column_highest (NemoIconContainer *container,
-			 NemoIcon *start_icon,
+			 G_GNUC_UNUSED NemoIcon *start_icon,
 			 NemoIcon *best_so_far,
 			 NemoIcon *candidate,
-			 void *data)
+			 G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not before the current column */
 	if (compare_with_start_column (container, candidate) <= 0) {
@@ -2067,10 +2271,10 @@ previous_column_highest (NemoIconContainer *container,
 
 static gboolean
 next_column_highest (NemoIconContainer *container,
-		     NemoIcon *start_icon,
+		     G_GNUC_UNUSED NemoIcon *start_icon,
 		     NemoIcon *best_so_far,
 		     NemoIcon *candidate,
-		     void *data)
+		     G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not after the current column */
 	if (compare_with_start_column (container, candidate) >= 0) {
@@ -2097,10 +2301,10 @@ next_column_highest (NemoIconContainer *container,
 
 static gboolean
 previous_column_lowest (NemoIconContainer *container,
-		        NemoIcon *start_icon,
+		        G_GNUC_UNUSED NemoIcon *start_icon,
 			NemoIcon *best_so_far,
 			NemoIcon *candidate,
-			void *data)
+			G_GNUC_UNUSED void *data)
 {
 	/* sort out icons that are not before the current column */
 	if (compare_with_start_column (container, candidate) <= 0) {
@@ -2127,10 +2331,10 @@ previous_column_lowest (NemoIconContainer *container,
 
 static gboolean
 last_column_lowest (NemoIconContainer *container,
-		    NemoIcon *start_icon,
+		    G_GNUC_UNUSED NemoIcon *start_icon,
 		    NemoIcon *best_so_far,
 		    NemoIcon *candidate,
-		    void *data)
+		    G_GNUC_UNUSED void *data)
 {
 	if (best_so_far == NULL) {
 		return TRUE;
@@ -2140,7 +2344,7 @@ last_column_lowest (NemoIconContainer *container,
 
 static gboolean
 closest_in_90_degrees (NemoIconContainer *container,
-		       NemoIcon *start_icon,
+		       G_GNUC_UNUSED NemoIcon *start_icon,
 		       NemoIcon *best_so_far,
 		       NemoIcon *candidate,
 		       void *data)
@@ -2230,6 +2434,55 @@ get_rubberband (NemoIcon *icon1,
 	return ret;
 }
 
+static gboolean
+is_add_run_event (GdkEventKey *event)
+{
+	return keys_from_range_ends () &&
+	       (event->state & GDK_CONTROL_MASK) != 0 &&
+	       (event->state & GDK_SHIFT_MASK) != 0;
+}
+
+/* The icon a Shift run from the mouse or the keys counts from. With no
+   anchor, or under v1 one that isn't selected, it starts over from icon. */
+static NemoIcon *
+shift_run_anchor (NemoIconContainer *container, NemoIcon *icon)
+{
+	NemoIcon *anchor = container->details->range_selection_base_icon;
+
+	if (anchor == NULL || (!anchor->is_selected && !ctrl_click_sets_anchor ())) {
+		anchor = icon;
+		container->details->range_selection_base_icon = icon;
+	}
+	return anchor;
+}
+
+/* Where a plain arrow or page key counts from under Nemo Anywhere: the focus
+   while a Ctrl+arrow has it off the selection, else the selection's first or
+   last icon, else what Ctrl+Space left the focus on. */
+static NemoIcon *
+range_end_or_focus (NemoIconContainer *container, gboolean last)
+{
+	NemoIcon *focus = container->details->keyboard_focus;
+	NemoIcon *end = NULL;
+	GList *l;
+
+	if (focus != NULL && !focus->is_selected) {
+		return focus;
+	}
+	for (l = container->details->icons; l != NULL; l = l->next) {
+		NemoIcon *icon = l->data;
+
+		if (icon->is_selected) {
+			end = icon;
+			if (!last) {
+				break;
+			}
+		}
+	}
+
+	return end != NULL ? end : container->details->range_selection_base_icon;
+}
+
 static void
 keyboard_move_to (NemoIconContainer *container,
 		  NemoIcon *icon,
@@ -2248,6 +2501,18 @@ keyboard_move_to (NemoIconContainer *container,
 		 */
 		set_keyboard_focus (container, icon);
 		container->details->keyboard_rubberband_start = NULL;
+	} else if (event != NULL && is_add_run_event (event)) {
+		/* Nemo Anywhere: the run from the anchor joins the selection. */
+		NemoIcon *anchor = container->details->range_selection_base_icon;
+
+		if (anchor == NULL) {
+			anchor = from != NULL ? from : icon;
+			container->details->range_selection_base_icon = anchor;
+		}
+		set_keyboard_focus (container, icon);
+		if (select_range (container, anchor, icon, FALSE)) {
+			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+		}
 	} else if (event != NULL &&
 		   ((event->state & GDK_CONTROL_MASK) != 0 ||
 		    !container->details->auto_layout) &&
@@ -2270,13 +2535,7 @@ keyboard_move_to (NemoIconContainer *container,
 		   (event->state & GDK_CONTROL_MASK) == 0 &&
 		   (event->state & GDK_SHIFT_MASK) != 0) {
 		/* Select range */
-		NemoIcon *start_icon;
-
-		start_icon = container->details->range_selection_base_icon;
-		if (start_icon == NULL || !start_icon->is_selected) {
-			start_icon = icon;
-			container->details->range_selection_base_icon = icon;
-		}
+		NemoIcon *start_icon = shift_run_anchor (container, icon);
 
 		set_keyboard_focus (container, icon);
 
@@ -2378,6 +2637,17 @@ keyboard_arrow_key (NemoIconContainer *container,
 	 */
 
 	from = container->details->keyboard_focus;
+	if (keys_from_range_ends () &&
+	    (event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == 0) {
+		gboolean rtl = nemo_icon_container_is_layout_rtl (container);
+
+		from = range_end_or_focus (container,
+					   direction == GTK_DIR_DOWN ||
+					   (direction == GTK_DIR_RIGHT && !rtl) ||
+					   (direction == GTK_DIR_LEFT && rtl));
+	} else if (from == NULL && keys_from_range_ends ()) {
+		from = container->details->click_focus;
+	}
 
 	if (from == NULL) {
 		if (has_multiple_selection (container)) {
@@ -2454,11 +2724,13 @@ keyboard_arrow_key (NemoIconContainer *container,
 	keyboard_move_to (container, to, from, event);
 }
 
+/* Under Nemo Anywhere Ctrl+Shift adds a run, which wraps as Shift's does. */
 static gboolean
 is_rectangle_selection_event (GdkEventKey *event)
 {
 	return (event->state & GDK_CONTROL_MASK) != 0 &&
-	       (event->state & GDK_SHIFT_MASK) != 0;
+	       (event->state & GDK_SHIFT_MASK) != 0 &&
+	       !keys_from_range_ends ();
 }
 
 static void
@@ -2605,6 +2877,14 @@ keyboard_up (NemoIconContainer *container,
 			    closest_in_90_degrees);
 }
 
+/* The space key's checkmark rules go here (2026102019174514). Until then it
+   previews, as with the switch off. */
+static void
+space_checkmarks (NemoIconContainer *container)
+{
+	preview_selected_items (container);
+}
+
 static void
 keyboard_space (NemoIconContainer *container,
 		GdkEventKey *event)
@@ -2641,7 +2921,9 @@ keyboard_space (NemoIconContainer *container,
 			}
 		}
 	} else if ((event->state & GDK_SHIFT_MASK) != 0) {
-		activate_selected_items_alternate (container, NULL);
+		activate_selected_items_alternate (container, NULL, TRUE);
+	} else if (nemo_affirmative_at (NEMO_AFFIRM_SPACE)) {
+		space_checkmarks (container);
 	} else {
 		preview_selected_items (container);
 	}
@@ -2756,17 +3038,6 @@ finalize (GObject *object)
 
 	details = NEMO_ICON_CONTAINER (object)->details;
 
-	g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-					      text_ellipsis_limit_changed_container_callback,
-					      object);
-	g_signal_handlers_disconnect_by_func (nemo_desktop_preferences,
-					      text_ellipsis_limit_changed_container_callback,
-					      object);
-
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                                          tooltip_prefs_changed_callback,
-                                          object);
-
 	g_hash_table_destroy (details->icon_set);
 	details->icon_set = NULL;
 
@@ -2863,10 +3134,11 @@ size_allocate (GtkWidget *widget,
 	if (need_layout_redone) {
 		nemo_icon_container_redo_layout (container);
 	}
+	follow_renamed_icon (container, TRUE);
 }
 
 static GtkSizeRequestMode
-get_request_mode (GtkWidget *widget)
+get_request_mode (G_GNUC_UNUSED GtkWidget *widget)
 {
   /* Don't trade size at all, since we get whatever we get anyway. */
   return GTK_SIZE_REQUEST_CONSTANT_SIZE;
@@ -2983,6 +3255,30 @@ style_updated (GtkWidget *widget)
 	}
 }
 
+/* A left press held still. Its release goes to the menu, so the press is
+   dropped here: no drag, band, rename, or click to come. */
+static void
+long_press_menu (GtkWidget *widget,
+		 GdkEventButton *event,
+		 G_GNUC_UNUSED gpointer data)
+{
+	NemoIconContainer *container = NEMO_ICON_CONTAINER (widget);
+	NemoIconContainerDetails *details = container->details;
+
+	details->band_pending = 0;
+	if (details->rubberband_info.active) {
+		stop_rubberbanding (container, GDK_CURRENT_TIME);
+	}
+	details->drag_button = 0;
+	details->drag_started = FALSE;
+	details->drag_icon = NULL;
+	details->drag_state = DRAG_STATE_INITIAL;
+	g_signal_emit (container,
+		       details->menu_on_icon ? signals[CONTEXT_CLICK_SELECTION] :
+					      signals[CONTEXT_CLICK_BACKGROUND],
+		       0, event);
+}
+
 static gboolean
 button_press_event (GtkWidget *widget,
 		    GdkEventButton *event)
@@ -3009,6 +3305,14 @@ button_press_event (GtkWidget *widget,
 	if (event->type == GDK_2BUTTON_PRESS || event->type == GDK_3BUTTON_PRESS) {
 		/* We use our own double-click detection. */
 		return TRUE;
+	}
+
+	/* The press can change the selection, as a Ctrl+Shift run does, so a
+	   band that adds starts from what was there before it. */
+	container->details->band_noted = ctrl_band_adds () &&
+		(event->state & eel_gtk_primary_mask (event->window)) != 0;
+	if (container->details->band_noted) {
+		note_selection (container);
 	}
 
 	/* Invoke the canvas event handler and see if an item picks up the event. */
@@ -3042,9 +3346,15 @@ button_press_event (GtkWidget *widget,
 		container->details->double_click_icon[0] = NULL;
 	}
 
-	/* Button 1 does rubber banding. */
+	/* A right band can be under way. */
+	if (container->details->rubberband_info.active) {
+		return TRUE;
+	}
+
+	/* Button 1 does rubber banding. Ctrl adds to the selection, and
+	   anything else replaces it. */
 	if (event->button == RUBBERBAND_BUTTON) {
-		if (! button_event_modifies_selection (event)) {
+		if ((event->state & eel_gtk_primary_mask (event->window)) == 0) {
 			selection_changed = unselect_all (container);
 			if (selection_changed) {
 				g_signal_emit (container,
@@ -3052,7 +3362,10 @@ button_press_event (GtkWidget *widget,
 			}
 		}
 
-		start_rubberbanding (container, event);
+		start_rubberbanding (container, event->x, event->y, event->button, event->time, FALSE);
+		eel_menu_press_hold (&container->details->menu_press, widget, event,
+				     event->x, event->y, long_press_menu, NULL);
+		container->details->menu_on_icon = FALSE;
 		return TRUE;
 	}
 
@@ -3071,14 +3384,22 @@ button_press_event (GtkWidget *widget,
 		return TRUE;
 	}
 
-	/* Button 3 does a contextual menu. */
+	/* Button 3 does a contextual menu, once it comes up without moving,
+	   and a band if it moves first. */
 	if (event->button == CONTEXTUAL_MENU_BUTTON) {
 		nemo_icon_container_end_renaming_mode (container, TRUE);
 		selection_changed = unselect_all (container);
 		if (selection_changed) {
 			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
 		}
-		g_signal_emit (widget, signals[CONTEXT_CLICK_BACKGROUND], 0, event);
+		/* With Ctrl the band puts the selection back once it moves, so a
+		   click still clears it. */
+		wait_for_band (container, event->button, event->x, event->y,
+			       ctrl_band_adds () &&
+			       (event->state & eel_gtk_primary_mask (event->window)) != 0);
+		eel_menu_press_begin (&container->details->menu_press, event->button,
+				      event->x, event->y);
+		container->details->menu_on_icon = FALSE;
 		return TRUE;
 	}
 
@@ -3102,11 +3423,24 @@ nemo_icon_container_did_not_drag (NemoIconContainer *container,
 
 	details = container->details;
 
-	if (details->icon_selected_on_button_down &&
-	    ((event->state & GDK_CONTROL_MASK) != 0 ||
+	/* Windows' right button drags too, so its click ends up here. The press already picked the icon, and the menu is for the selection, so it never picks, toggles or opens. */
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		return;
+	}
+
+	if (details->icon_selected_on_button_down && shift_click_on_release () &&
+	    (event->state & GDK_SHIFT_MASK) != 0) {
+		if (select_range (container, shift_run_anchor (container, details->drag_icon),
+				  details->drag_icon,
+				  (event->state & eel_gtk_primary_mask (event->window)) == 0)) {
+			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+		}
+	} else if (details->icon_selected_on_button_down &&
+	    ((event->state & eel_gtk_primary_mask (event->window)) != 0 ||
 	     (event->state & GDK_SHIFT_MASK) == 0)) {
 		if (button_event_modifies_selection (event)) {
-			details->range_selection_base_icon = NULL;
+			details->range_selection_base_icon =
+				ctrl_click_sets_anchor () ? details->drag_icon : NULL;
 			icon_toggle_selected (container, details->drag_icon);
 			g_signal_emit (container,
 				       signals[SELECTION_CHANGED], 0);
@@ -3157,9 +3491,9 @@ nemo_icon_container_did_not_drag (NemoIconContainer *container,
 			 * much more link-like.
 			 */
 			if (event->button == MIDDLE_BUTTON) {
-				activate_selected_items_alternate (container, NULL);
+				activate_selected_items_alternate (container, NULL, FALSE);
 			} else {
-				activate_selected_items (container);
+				activate_selected_items (container, FALSE);
 			}
 		}
 	}
@@ -3485,12 +3819,37 @@ button_release_event (GtkWidget *widget,
 	container = NEMO_ICON_CONTAINER (widget);
 	details = container->details;
 
-	if (event->button == RUBBERBAND_BUTTON && details->rubberband_info.active) {
+	if (eel_menu_press_held (&details->menu_press, event->button)) {
+		return TRUE;
+	}
+
+	if (details->rubberband_info.active && event->button == details->rubberband_info.button) {
+		details->band_pending = 0;
+		eel_menu_press_end (&details->menu_press, widget, event->button, event->x, event->y);
+		/* A busy main loop can bring the release before the band's
+		   timer has run, so it would select nothing. */
+		rubberband_update (container);
 		stop_rubberbanding (container, event->time);
         return GTK_WIDGET_CLASS (nemo_icon_container_parent_class)->button_release_event (widget, event);
 	}
 
+	if (event->button == details->band_pending) {
+		details->band_pending = 0;
+	}
+	if (eel_menu_press_end (&details->menu_press, widget, event->button, event->x, event->y)) {
+		g_signal_emit (container,
+			       details->menu_on_icon ? signals[CONTEXT_CLICK_SELECTION] :
+						      signals[CONTEXT_CLICK_BACKGROUND],
+			       0, event);
+		return TRUE;
+	}
+
 	if (event->button == details->drag_button) {
+#ifdef G_OS_WIN32
+		gboolean menu = event->button == CONTEXTUAL_MENU_BUTTON &&
+				details->drag_state == DRAG_STATE_MOVE_OR_COPY &&
+				!details->drag_started;
+#endif
 		details->drag_button = 0;
 
 		switch (details->drag_state) {
@@ -3513,6 +3872,11 @@ button_release_event (GtkWidget *widget,
 		}
 
 		clear_drag_state (container);
+#ifdef G_OS_WIN32
+		if (menu) {
+			g_signal_emit (container, signals[CONTEXT_CLICK_SELECTION], 0, event);
+		}
+#endif
 		return TRUE;
 	}
 
@@ -3531,6 +3895,27 @@ motion_notify_event (GtkWidget *widget,
 
 	container = NEMO_ICON_CONTAINER (widget);
 	details = container->details;
+
+	eel_menu_press_moved (&details->menu_press, widget, event->x, event->y);
+
+	/* Its release went elsewhere. */
+	if (details->band_pending != 0 &&
+	    (event->state & (GDK_BUTTON1_MASK << (details->band_pending - 1))) == 0) {
+		details->band_pending = 0;
+	}
+
+	if (details->band_pending != 0 && !details->rubberband_info.active &&
+	    gtk_drag_check_threshold (widget, details->band_press_x, details->band_press_y,
+				      (int) event->x, (int) event->y)) {
+		guint button = details->band_pending;
+
+		details->band_pending = 0;
+		if (!details->band_keep && unselect_all (container)) {
+			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+		}
+		start_rubberbanding (container, details->band_press_x, details->band_press_y,
+				     button, event->time, details->band_keep && details->band_noted);
+	}
 
 	if (details->drag_button != 0) {
 		switch (details->drag_state) {
@@ -3725,8 +4110,8 @@ reset_search_entry_timeout (NemoIconContainer *container)
  * callback.
  */
 static void
-nemo_icon_container_search_preedit_changed (GtkEntry *entry,
-						gchar *preedit,
+nemo_icon_container_search_preedit_changed (G_GNUC_UNUSED GtkEntry *entry,
+						G_GNUC_UNUSED gchar *preedit,
 						NemoIconContainer *container)
 {
 	container->details->imcontext_changed = 1;
@@ -3734,18 +4119,18 @@ nemo_icon_container_search_preedit_changed (GtkEntry *entry,
 }
 
 static void
-nemo_icon_container_search_activate (GtkEntry *entry,
+nemo_icon_container_search_activate (G_GNUC_UNUSED GtkEntry *entry,
 					 NemoIconContainer *container)
 {
 	nemo_icon_container_search_dialog_hide (container->details->search_window,
 						    container);
 
-	activate_selected_items (container);
+	activate_selected_items (container, FALSE);
 }
 
 static gboolean
 nemo_icon_container_search_delete_event (GtkWidget *widget,
-					     GdkEventAny *event,
+					     G_GNUC_UNUSED GdkEventAny *event,
 					     NemoIconContainer *container)
 {
 	nemo_icon_container_search_dialog_hide (widget, container);
@@ -3761,15 +4146,15 @@ nemo_icon_container_search_button_press_event (GtkWidget *widget,
 	nemo_icon_container_search_dialog_hide (widget, container);
 
 	if (event->window == gtk_layout_get_bin_window (GTK_LAYOUT (container))) {
-		button_press_event (GTK_WIDGET (container), event);
+		model_button_press_event (GTK_WIDGET (container), event);
 	}
 
 	return TRUE;
 }
 
 static gboolean
-nemo_icon_container_search_entry_button_press_event (GtkWidget *widget,
-							 GdkEventButton *event,
+nemo_icon_container_search_entry_button_press_event (G_GNUC_UNUSED GtkWidget *widget,
+							 G_GNUC_UNUSED GdkEventButton *event,
 							 NemoIconContainer *container)
 {
 	reset_search_entry_timeout (container);
@@ -3778,7 +4163,7 @@ nemo_icon_container_search_entry_button_press_event (GtkWidget *widget,
 }
 
 static void
-nemo_icon_container_search_populate_popup (GtkEntry *entry,
+nemo_icon_container_search_populate_popup (G_GNUC_UNUSED GtkEntry *entry,
 					       GtkMenu *menu,
 					       NemoIconContainer *container)
 {
@@ -3879,7 +4264,7 @@ nemo_icon_container_search_iter (NemoIconContainer *container,
 }
 
 static void
-nemo_icon_container_search_move (GtkWidget *window,
+nemo_icon_container_search_move (G_GNUC_UNUSED GtkWidget *window,
 				     NemoIconContainer *container,
 				     gboolean up)
 {
@@ -3946,6 +4331,8 @@ nemo_icon_container_search_key_press_event (GtkWidget *widget,
 						GdkEventKey *event,
 						NemoIconContainer *container)
 {
+	/* Same key as GTK's own list search: Cmd+G on macOS */
+	GdkModifierType primary = eel_gtk_primary_mask (event->window);
 	gboolean retval = FALSE;
 
 	g_assert (GTK_IS_WIDGET (widget));
@@ -3962,7 +4349,7 @@ nemo_icon_container_search_key_press_event (GtkWidget *widget,
 		nemo_icon_container_search_dialog_hide (widget,
 							    container);
 
-		activate_selected_items_alternate (container, NULL);
+		activate_selected_items_alternate (container, NULL, FALSE);
 		return TRUE;
 	}
 
@@ -3972,7 +4359,7 @@ nemo_icon_container_search_key_press_event (GtkWidget *widget,
 		retval = TRUE;
 	}
 
-	if (((event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == (GDK_CONTROL_MASK | GDK_SHIFT_MASK))
+	if (((event->state & (primary | GDK_SHIFT_MASK)) == (primary | GDK_SHIFT_MASK))
 	    && (event->keyval == GDK_KEY_g || event->keyval == GDK_KEY_G)) {
 		nemo_icon_container_search_move (widget, container, TRUE);
 		retval = TRUE;
@@ -3984,7 +4371,7 @@ nemo_icon_container_search_key_press_event (GtkWidget *widget,
 		retval = TRUE;
 	}
 
-	if (((event->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) == GDK_CONTROL_MASK)
+	if (((event->state & (primary | GDK_SHIFT_MASK)) == primary)
 	    && (event->keyval == GDK_KEY_g || event->keyval == GDK_KEY_G)) {
 		nemo_icon_container_search_move (widget, container, FALSE);
 		retval = TRUE;
@@ -4046,7 +4433,7 @@ nemo_icon_container_ensure_interactive_directory (NemoIconContainer *container)
 			  G_CALLBACK (nemo_icon_container_search_delete_event),
 			  container);
 	g_signal_connect (container->details->search_window, "key_press_event",
-			  G_CALLBACK (nemo_icon_container_search_key_press_event),
+			  G_CALLBACK (model_search_key_press_event),
 			  container);
 	g_signal_connect (container->details->search_window, "button_press_event",
 			  G_CALLBACK (nemo_icon_container_search_button_press_event),
@@ -4134,15 +4521,15 @@ nemo_icon_container_start_interactive_search (NemoIconContainer *container)
 
 static gboolean
 handle_popups (NemoIconContainer *container,
-	       GdkEventKey           *event,
+	       G_GNUC_UNUSED GdkEventKey           *event,
 	       const char            *signal)
 {
-	GdkEventButton button_event = { 0 };
-
 	/* ensure we clear the drag state before showing the menu */
 	clear_drag_state (container);
 
-	g_signal_emit_by_name (container, signal, &button_event);
+	/* No event: the keyboard asked for this, so the menu has to place itself
+	   rather than sit wherever the pointer happens to be sitting. */
+	g_signal_emit_by_name (container, signal, NULL);
 
 	return TRUE;
 }
@@ -4243,9 +4630,9 @@ key_press_event (GtkWidget *widget,
 		case GDK_KEY_Return:
 		case GDK_KEY_KP_Enter:
 			if ((event->state & GDK_SHIFT_MASK) != 0) {
-				activate_selected_items_alternate (container, NULL);
+				activate_selected_items_alternate (container, NULL, TRUE);
 			} else {
-				activate_selected_items (container);
+				activate_selected_items (container, TRUE);
 			}
 
 			handled = TRUE;
@@ -4276,7 +4663,7 @@ key_press_event (GtkWidget *widget,
 			break;
 		case GDK_KEY_v:
 			/* Eat Control + v to not enable type ahead */
-			if ((event->state & GDK_CONTROL_MASK) != 0) {
+			if ((event->state & eel_gtk_primary_mask (event->window)) != 0) {
 				handled = TRUE;
 			}
 			break;
@@ -4371,8 +4758,8 @@ popup_menu (GtkWidget *widget)
 }
 
 static void
-draw_canvas_background (EelCanvas *canvas,
-                        cairo_t   *cr)
+draw_canvas_background (G_GNUC_UNUSED EelCanvas *canvas,
+                        G_GNUC_UNUSED cairo_t   *cr)
 {
     /* Don't chain up to the parent to avoid clearing and redrawing.
      * This is overridden by nemo-icon-view-grid-container. */
@@ -4425,60 +4812,60 @@ text_ellipsis_limit_changed_container_callback (gpointer callback_data)
 }
 
 static void
-real_lay_down_icons (NemoIconContainer *container,
-                     GList             *icons,
-                     double start_y)
+real_lay_down_icons (G_GNUC_UNUSED NemoIconContainer *container,
+                     G_GNUC_UNUSED GList             *icons,
+                     G_GNUC_UNUSED double start_y)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_icon_set_position (NemoIconContainer *container,
-                        NemoIcon          *icon,
-                        double x,
-                        double y)
+real_icon_set_position (G_GNUC_UNUSED NemoIconContainer *container,
+                        G_GNUC_UNUSED NemoIcon          *icon,
+                        G_GNUC_UNUSED double x,
+                        G_GNUC_UNUSED double y)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_move_icon (NemoIconContainer *container,
-                NemoIcon *icon,
-                int x, int y,
-                double scale,
-                gboolean raise,
-                gboolean snap,
-                gboolean update_position)
+real_move_icon (G_GNUC_UNUSED NemoIconContainer *container,
+                G_GNUC_UNUSED NemoIcon *icon,
+                G_GNUC_UNUSED int x, G_GNUC_UNUSED int y,
+                G_GNUC_UNUSED double scale,
+                G_GNUC_UNUSED gboolean raise,
+                G_GNUC_UNUSED gboolean snap,
+                G_GNUC_UNUSED gboolean update_position)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_update_icon (NemoIconContainer *container,
-                  NemoIcon *icon,
-                  gboolean visible)
+real_update_icon (G_GNUC_UNUSED NemoIconContainer *container,
+                  G_GNUC_UNUSED NemoIcon *icon,
+                  G_GNUC_UNUSED gboolean visible)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_align_icons (NemoIconContainer *container)
+real_align_icons (G_GNUC_UNUSED NemoIconContainer *container)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_icon_get_bounding_box (NemoIcon *icon,
-                            int *x1_return, int *y1_return,
-                            int *x2_return, int *y2_return,
-                            NemoIconCanvasItemBoundsUsage usage)
+real_icon_get_bounding_box (G_GNUC_UNUSED NemoIcon *icon,
+                            G_GNUC_UNUSED int *x1_return, G_GNUC_UNUSED int *y1_return,
+                            G_GNUC_UNUSED int *x2_return, G_GNUC_UNUSED int *y2_return,
+                            G_GNUC_UNUSED NemoIconCanvasItemBoundsUsage usage)
 {
     g_assert_not_reached ();
 }
 
 static void
-real_set_zoom_level (NemoIconContainer *container,
-                     gint               new_level)
+real_set_icon_size (G_GNUC_UNUSED NemoIconContainer *container,
+                    G_GNUC_UNUSED gint               size)
 {
     g_assert_not_reached ();
 }
@@ -4500,7 +4887,7 @@ nemo_icon_container_class_init (NemoIconContainerClass *class)
     class->align_icons = real_align_icons;
     class->finish_adding_new_icons = NULL;
     class->icon_get_bounding_box = real_icon_get_bounding_box;
-    class->set_zoom_level = real_set_zoom_level;
+    class->set_icon_size = real_set_icon_size;
     class->is_grid_container = FALSE;
 
 	/* Signals.  */
@@ -4847,10 +5234,10 @@ nemo_icon_container_class_init (NemoIconContainerClass *class)
 	widget_class->get_preferred_height = get_prefered_height;
 	widget_class->realize = realize;
 	widget_class->unrealize = unrealize;
-	widget_class->button_press_event = button_press_event;
-	widget_class->button_release_event = button_release_event;
-	widget_class->motion_notify_event = motion_notify_event;
-	widget_class->key_press_event = key_press_event;
+	widget_class->button_press_event = model_button_press_event;
+	widget_class->button_release_event = model_button_release_event;
+	widget_class->motion_notify_event = model_motion_notify_event;
+	widget_class->key_press_event = model_key_press_event;
 	widget_class->popup_menu = popup_menu;
 	widget_class->get_accessible = get_accessible;
 	widget_class->style_updated = style_updated;
@@ -4882,7 +5269,7 @@ update_selected (NemoIconContainer *container)
 }
 
 static gboolean
-handle_focus_in_event (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+handle_focus_in_event (GtkWidget *widget, G_GNUC_UNUSED GdkEventFocus *event, G_GNUC_UNUSED gpointer user_data)
 {
 	update_selected (NEMO_ICON_CONTAINER (widget));
 
@@ -4890,7 +5277,7 @@ handle_focus_in_event (GtkWidget *widget, GdkEventFocus *event, gpointer user_da
 }
 
 static gboolean
-handle_focus_out_event (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+handle_focus_out_event (GtkWidget *widget, G_GNUC_UNUSED GdkEventFocus *event, G_GNUC_UNUSED gpointer user_data)
 {
 	/* End renaming and commit change. */
 	nemo_icon_container_end_renaming_mode (NEMO_ICON_CONTAINER (widget), TRUE);
@@ -4908,15 +5295,8 @@ nemo_icon_container_init (NemoIconContainer *container)
 
 	details->icon_set = g_hash_table_new (g_direct_hash, g_direct_equal);
 	details->layout_timestamp = UNDEFINED_TIME;
-	details->zoom_level = NEMO_ZOOM_LEVEL_STANDARD;
-
-	details->font_size_table[NEMO_ZOOM_LEVEL_SMALLEST] = -2 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_SMALLER] = -2 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_SMALL] = -0 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_STANDARD] = 0 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_LARGE] = 0 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_LARGER] = 0 * PANGO_SCALE;
-	details->font_size_table[NEMO_ZOOM_LEVEL_LARGEST] = 0 * PANGO_SCALE;
+	details->icon_size = NEMO_ICON_SIZE_STANDARD;
+	details->label_font_offset = 0;
 
     details->fixed_text_height = -1;
 
@@ -4929,38 +5309,37 @@ nemo_icon_container_init (NemoIconContainer *container)
 	g_signal_connect (container, "focus-out-event",
 			  G_CALLBACK (handle_focus_out_event), NULL);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIPS_DESKTOP,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_TOOLTIPS_ICON_VIEW,
+                             G_CALLBACK (tooltip_prefs_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIPS_ICON_VIEW,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_TOOLTIP_FILE_TYPE,
+                             G_CALLBACK (tooltip_prefs_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIP_FILE_TYPE,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_TOOLTIP_MOD_DATE,
+                             G_CALLBACK (tooltip_prefs_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIP_MOD_DATE,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_TOOLTIP_ACCESS_DATE,
+                             G_CALLBACK (tooltip_prefs_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIP_ACCESS_DATE,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_TOOLTIP_FULL_PATH,
+                             G_CALLBACK (tooltip_prefs_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
-                              "changed::" NEMO_PREFERENCES_TOOLTIP_FULL_PATH,
-                              G_CALLBACK (tooltip_prefs_changed_callback),
-                              container);
+    /* The dim checkmarks come and go with the model. */
+    g_signal_connect_object (nemo_preferences,
+                             "changed::" NEMO_PREFERENCES_SELECTION_MODEL,
+                             G_CALLBACK (selection_model_changed_callback),
+                             container, G_CONNECT_SWAPPED);
 
-    container->details->show_desktop_tooltips = nemo_config_get_boolean (nemo_preferences,
-                                                                        NEMO_PREFERENCES_TOOLTIPS_DESKTOP);
     container->details->show_icon_view_tooltips = nemo_config_get_boolean (nemo_preferences,
                                                                           NEMO_PREFERENCES_TOOLTIPS_ICON_VIEW);
     container->details->tooltip_flags = nemo_global_preferences_get_tooltip_flags ();
@@ -5000,11 +5379,11 @@ handle_icon_double_click (NemoIconContainer *container,
 	    details->double_click_icon[0] == details->double_click_icon[1] &&
 	    details->double_click_button[0] == details->double_click_button[1]) {
 		if (!button_event_modifies_selection (event)) {
-			activate_selected_items (container);
+			activate_selected_items (container, FALSE);
 			return TRUE;
-		} else if ((event->state & GDK_CONTROL_MASK) == 0 &&
+		} else if ((event->state & eel_gtk_primary_mask (event->window)) == 0 &&
 			   (event->state & GDK_SHIFT_MASK) != 0) {
-			activate_selected_items_alternate (container, icon);
+			activate_selected_items_alternate (container, icon, FALSE);
 			return TRUE;
 		}
 	}
@@ -5120,26 +5499,40 @@ handle_icon_button_press (NemoIconContainer *container,
 		}
 	}
 
+#ifdef G_OS_WIN32
+	/* As in Explorer, the right button drags too, so its menu waits for the
+	 * release. */
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		details->drag_button = event->button;
+		details->drag_icon = icon;
+		details->drag_x = event->x;
+		details->drag_y = event->y;
+		details->drag_state = DRAG_STATE_MOVE_OR_COPY;
+		details->drag_started = FALSE;
+	}
+#endif
+
 	/* Modify the selection as appropriate. Selection is modified
 	 * the same way for contextual menu as it would be without.
 	 */
 	details->icon_selected_on_button_down = icon->is_selected;
+	if (keys_from_range_ends ()) {
+		details->click_focus = icon;
+	}
 
     GList *sel = nemo_icon_container_get_selected_icons (container);
     details->skip_rename_on_release = g_list_length (sel) > 1;
     g_list_free (sel);
 
+	/* Nemo Anywhere's Shift or Ctrl+Shift click on a selected icon picks the
+	   run on the release, so a drag takes the selection as it was. */
 	if ((event->button == DRAG_BUTTON || event->button == MIDDLE_BUTTON) &&
-	    (event->state & GDK_SHIFT_MASK) != 0) {
-		NemoIcon *start_icon;
+	    (event->state & GDK_SHIFT_MASK) != 0 &&
+	    !(shift_click_on_release () && details->icon_selected_on_button_down)) {
+		NemoIcon *start_icon = shift_run_anchor (container, icon);
 
-		start_icon = details->range_selection_base_icon;
-		if (start_icon == NULL || !start_icon->is_selected) {
-			start_icon = icon;
-			details->range_selection_base_icon = icon;
-		}
 		if (select_range (container, start_icon, icon,
-				  (event->state & GDK_CONTROL_MASK) == 0)) {
+				  (event->state & eel_gtk_primary_mask (event->window)) == 0)) {
 			g_signal_emit (container,
 				       signals[SELECTION_CHANGED], 0);
 		}
@@ -5156,14 +5549,42 @@ handle_icon_button_press (NemoIconContainer *container,
 		}
 	}
 
-	if (event->button == CONTEXTUAL_MENU_BUTTON) {
-		clear_drag_state (container);
+	/* Ctrl or Shift from an icon not yet selected bands; from a selected
+	   one they drag, and pick copy or move. */
+	if (event->button == DRAG_BUTTON && !details->icon_selected_on_button_down &&
+	    button_event_modifies_selection (event)) {
+		double x, y;
 
-		g_signal_emit (container,
-			       signals[CONTEXT_CLICK_SELECTION], 0,
-			       event);
+		details->drag_button = 0;
+		clear_drag_state (container);
+		eel_canvas_world_to_window (EEL_CANVAS (container), event->x, event->y, &x, &y);
+		wait_for_band (container, event->button, x, y,
+			       (event->state & eel_gtk_primary_mask (event->window)) != 0);
 	}
 
+	if (event->button == DRAG_BUTTON && details->drag_button == DRAG_BUTTON) {
+		double x, y;
+
+		eel_canvas_world_to_window (EEL_CANVAS (container), event->x, event->y, &x, &y);
+		eel_menu_press_hold (&details->menu_press, GTK_WIDGET (container), event, x, y,
+				     long_press_menu, NULL);
+		details->menu_on_icon = TRUE;
+	}
+
+#ifndef G_OS_WIN32
+	/* The menu waits for the release, so the press can band. */
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		double x, y;
+
+		clear_drag_state (container);
+		eel_canvas_world_to_window (EEL_CANVAS (container), event->x, event->y, &x, &y);
+		wait_for_band (container, event->button, x, y,
+			       ctrl_band_adds () &&
+			       (event->state & eel_gtk_primary_mask (event->window)) != 0);
+		eel_menu_press_begin (&details->menu_press, event->button, x, y);
+		details->menu_on_icon = TRUE;
+	}
+#endif
 
 	return TRUE;
 }
@@ -5192,6 +5613,513 @@ item_event_callback (EelCanvasItem *item,
     return FALSE;
 }
 
+/* Nemo Classic's press and item press, from upstream 6.6.4. There the menu
+   opens on the press, Ctrl or Shift on empty space keeps the selection for
+   the band, which flips what it crosses, and Ctrl or Shift on an icon picks
+   at once, then drags. There is no long press and no right band. */
+static gboolean
+classic_handle_icon_button_press (NemoIconContainer *container,
+				  NemoIcon *icon,
+				  GdkEventButton *event)
+{
+	NemoIconContainerDetails *details;
+	GList *sel;
+
+	details = container->details;
+
+	details->skip_rename_on_release = FALSE;
+
+	if (event->type == GDK_2BUTTON_PRESS || event->type == GDK_3BUTTON_PRESS) {
+		return TRUE;
+	}
+
+	if (event->button != DRAG_BUTTON
+	    && event->button != CONTEXTUAL_MENU_BUTTON
+	    && event->button != DRAG_MENU_BUTTON) {
+		return TRUE;
+	}
+
+	if ((event->button == DRAG_BUTTON) &&
+	    event->type == GDK_BUTTON_PRESS) {
+		/* The next double click has to be on this icon */
+		details->double_click_icon[1] = details->double_click_icon[0];
+		details->double_click_icon[0] = icon;
+
+		details->double_click_button[1] = details->double_click_button[0];
+		details->double_click_button[0] = event->button;
+	}
+
+	if (handle_icon_double_click (container, icon, event)) {
+		/* Double clicking doesn't trigger a D&D action. */
+		details->drag_button = 0;
+		details->drag_icon = NULL;
+		return TRUE;
+	}
+
+	if (event->button == DRAG_BUTTON
+	    || event->button == DRAG_MENU_BUTTON) {
+		details->drag_button = event->button;
+		details->drag_icon = icon;
+		details->drag_x = event->x;
+		details->drag_y = event->y;
+		details->drag_state = DRAG_STATE_MOVE_OR_COPY;
+		details->drag_started = FALSE;
+
+		if (icon == container->details->stretch_icon) {
+			if (start_stretching (container)) {
+				return TRUE;
+			}
+		}
+	}
+
+	details->icon_selected_on_button_down = icon->is_selected;
+
+	sel = nemo_icon_container_get_selected_icons (container);
+	details->skip_rename_on_release = g_list_length (sel) > 1;
+	g_list_free (sel);
+
+	if ((event->button == DRAG_BUTTON || event->button == MIDDLE_BUTTON) &&
+	    (event->state & GDK_SHIFT_MASK) != 0) {
+		NemoIcon *start_icon;
+
+		start_icon = details->range_selection_base_icon;
+		if (start_icon == NULL || !start_icon->is_selected) {
+			start_icon = icon;
+			details->range_selection_base_icon = icon;
+		}
+		if (select_range (container, start_icon, icon,
+				  (event->state & eel_gtk_primary_mask (event->window)) == 0)) {
+			g_signal_emit (container,
+				       signals[SELECTION_CHANGED], 0);
+		}
+	} else if (!details->icon_selected_on_button_down) {
+		details->range_selection_base_icon = icon;
+		if (button_event_modifies_selection (event)) {
+			icon_toggle_selected (container, icon);
+			g_signal_emit (container,
+				       signals[SELECTION_CHANGED], 0);
+		} else {
+			select_one_unselect_others (container, icon);
+			g_signal_emit (container,
+				       signals[SELECTION_CHANGED], 0);
+		}
+	}
+
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		clear_drag_state (container);
+
+		g_signal_emit (container,
+			       signals[CONTEXT_CLICK_SELECTION], 0,
+			       event);
+	}
+
+	return TRUE;
+}
+
+static int
+classic_item_event_callback (EelCanvasItem *item,
+			     GdkEvent *event,
+			     gpointer data)
+{
+	NemoIconContainer *container;
+	NemoIcon *icon;
+
+	container = NEMO_ICON_CONTAINER (data);
+
+	icon = NEMO_ICON_CANVAS_ITEM (item)->user_data;
+	g_assert (icon != NULL);
+
+	/* Returning TRUE stops it going further. */
+	return event->type == GDK_BUTTON_PRESS &&
+	       classic_handle_icon_button_press (container, icon, &event->button);
+}
+
+static gboolean
+classic_button_press_event (GtkWidget *widget,
+			    GdkEventButton *event)
+{
+	NemoIconContainer *container;
+	gboolean selection_changed;
+	gboolean return_value;
+	gboolean clicked_on_item;
+
+	container = NEMO_ICON_CONTAINER (widget);
+	container->details->button_down_time = event->time;
+
+	/* Forget about the old keyboard selection now that we've started mousing. */
+	clear_keyboard_focus (container);
+	clear_keyboard_rubberband_start (container);
+
+	if (event->type == GDK_BUTTON_PRESS && container->details->search_window) {
+		remove_search_entry_timeout (container);
+		gtk_widget_hide (container->details->search_window);
+		gtk_entry_set_text (GTK_ENTRY (container->details->search_entry), "");
+	}
+
+	if (event->type == GDK_2BUTTON_PRESS || event->type == GDK_3BUTTON_PRESS) {
+		/* We use our own double-click detection. */
+		return TRUE;
+	}
+
+	/* Invoke the canvas event handler and see if an item picks up the event. */
+	clicked_on_item = GTK_WIDGET_CLASS (nemo_icon_container_parent_class)->button_press_event (widget, event);
+
+	if (!gtk_widget_has_focus (widget) && !(is_renaming (container) || is_renaming_pending (container))) {
+		gtk_widget_grab_focus (widget);
+	}
+
+	if (clicked_on_item) {
+		NemoIcon *icon = get_first_selected_icon (container);
+
+		/* A click on the image of the icon being renamed ends the rename. */
+		if (clicked_on_icon (container, icon, event) &&
+		    icon == nemo_icon_container_get_icon_being_renamed (container)) {
+			nemo_icon_container_end_renaming_mode (container, TRUE);
+		}
+
+		return TRUE;
+	}
+
+	if (event->button == DRAG_BUTTON &&
+	    event->type == GDK_BUTTON_PRESS) {
+		/* Clear the last click icon for double click */
+		container->details->double_click_icon[1] = container->details->double_click_icon[0];
+		container->details->double_click_icon[0] = NULL;
+	}
+
+	if (event->button == RUBBERBAND_BUTTON) {
+		if (!button_event_modifies_selection (event)) {
+			selection_changed = unselect_all (container);
+			if (selection_changed) {
+				g_signal_emit (container,
+					       signals[SELECTION_CHANGED], 0);
+			}
+		}
+
+		start_rubberbanding (container, event->x, event->y, event->button, event->time, FALSE);
+		return TRUE;
+	}
+
+	/* Prevent multi-button weirdness such as bug 6181 */
+	if (container->details->rubberband_info.active) {
+		return TRUE;
+	}
+
+	/* Button 2 may be passed to the window manager. */
+	if (event->button == MIDDLE_BUTTON) {
+		selection_changed = unselect_all (container);
+		if (selection_changed) {
+			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+		}
+		g_signal_emit (widget, signals[MIDDLE_CLICK], 0, event);
+		return TRUE;
+	}
+
+	if (event->button == CONTEXTUAL_MENU_BUTTON) {
+		nemo_icon_container_end_renaming_mode (container, TRUE);
+		selection_changed = unselect_all (container);
+		if (selection_changed) {
+			g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+		}
+		g_signal_emit (widget, signals[CONTEXT_CLICK_BACKGROUND], 0, event);
+		return TRUE;
+	}
+
+	/* Otherwise, we emit a button_press message. */
+	g_signal_emit (widget,
+		       signals[BUTTON_PRESS], 0, event,
+		       &return_value);
+	return return_value;
+}
+
+/* Page Up and Page Down go to the farthest icon a page down or up the
+   column, or across the row where the view scrolls sideways. A page shorter
+   than a row still goes one, and from a column's end they go to the first or
+   last icon. */
+static NemoIcon *
+icon_a_page_away (NemoIconContainer *container, NemoIcon *from, gboolean forward)
+{
+	gboolean sideways = nemo_icon_container_is_layout_vertical (container);
+	GtkAdjustment *adjustment = sideways ?
+		gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)) :
+		gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container));
+	double page = gtk_adjustment_get_page_size (adjustment);
+	EelCanvasItem *start = EEL_CANVAS_ITEM (from->item);
+	NemoIcon *inside = NULL, *beyond = NULL;
+	double farthest = 0, nearest = 0;
+	GList *l;
+
+	for (l = container->details->icons; l != NULL; l = l->next) {
+		EelCanvasItem *item = EEL_CANVAS_ITEM (((NemoIcon *) l->data)->item);
+		/* The icon view centers each column, and the compact view's rows
+		   line up by their tops. */
+		double across = sideways ? item->y1 - start->y1 :
+				(item->x1 + item->x2 - start->x1 - start->x2) / 2;
+		double along = (sideways ? item->x1 - start->x1 : item->y1 - start->y1) *
+			       (forward ? 1 : -1);
+
+		if (ABS (across) > 4 || along <= 0) {
+			continue;
+		}
+		if (along <= page && along > farthest) {
+			farthest = along;
+			inside = l->data;
+		} else if (along > page && (beyond == NULL || along < nearest)) {
+			nearest = along;
+			beyond = l->data;
+		}
+	}
+	if (inside != NULL || beyond != NULL) {
+		return inside != NULL ? inside : beyond;
+	}
+
+	return find_best_icon (container, NULL,
+			       !forward ? leftmost_in_top_row :
+			       sideways ? last_column_lowest : rightmost_in_bottom_row,
+			       NULL);
+}
+
+static void
+keyboard_page (NemoIconContainer *container, GdkEventKey *event, gboolean forward)
+{
+	NemoIcon *from = container->details->keyboard_focus != NULL ?
+		container->details->keyboard_focus : container->details->click_focus;
+
+	if (from == NULL || (event->state & GDK_SHIFT_MASK) == 0) {
+		from = range_end_or_focus (container, forward);
+	}
+	keyboard_move_to (container,
+			  from != NULL ? icon_a_page_away (container, from, forward) :
+			  find_best_icon (container, NULL, leftmost_in_top_row, NULL),
+			  from, event);
+}
+
+/* Ctrl+Space adds or removes the focus and moves the anchor to it. v1 puts
+   the outline on the first icon when there is no focus, and this model draws
+   one only after a Ctrl+arrow, so then it does nothing. */
+static void
+keyboard_toggle_focus (NemoIconContainer *container)
+{
+	NemoIcon *focus = container->details->keyboard_focus != NULL ? container->details->keyboard_focus :
+		container->details->click_focus != NULL ? container->details->click_focus :
+		container->details->range_selection_base_icon;
+
+	if (focus == NULL) {
+		return;
+	}
+	icon_toggle_selected (container, focus);
+	container->details->range_selection_base_icon = focus;
+	g_signal_emit (container, signals[SELECTION_CHANGED], 0);
+}
+
+/* See the design doc's "Keyboard". What isn't here is v1's, less what
+   keys_from_range_ends changes inside it. */
+static int
+anywhere_key_press_event (GtkWidget *widget, GdkEventKey *event)
+{
+	NemoIconContainer *container = NEMO_ICON_CONTAINER (widget);
+	gboolean ctrl = (event->state & GDK_CONTROL_MASK) != 0;
+	gboolean shift = (event->state & GDK_SHIFT_MASK) != 0;
+
+	if (is_renaming (container) || is_renaming_pending (container) ||
+	    (container->details->search_window != NULL &&
+	     gtk_widget_get_visible (container->details->search_window))) {
+		return key_press_event (widget, event);
+	}
+
+	switch (event->keyval) {
+	case GDK_KEY_Home:
+	case GDK_KEY_KP_Home:
+	case GDK_KEY_End:
+	case GDK_KEY_KP_End:
+		event->state &= ~GDK_CONTROL_MASK;
+		break;
+	case GDK_KEY_Page_Up:
+	case GDK_KEY_KP_Page_Up:
+	case GDK_KEY_Page_Down:
+	case GDK_KEY_KP_Page_Down:
+		/* Ctrl with them switches tabs. */
+		if (!ctrl && (event->state & GDK_MOD1_MASK) == 0) {
+			keyboard_page (container, event,
+				       event->keyval == GDK_KEY_Page_Down ||
+				       event->keyval == GDK_KEY_KP_Page_Down);
+			return TRUE;
+		}
+		break;
+	case GDK_KEY_space:
+		if (ctrl && !shift) {
+			keyboard_toggle_focus (container);
+			return TRUE;
+		}
+		break;
+	default:
+		break;
+	}
+
+	return key_press_event (widget, event);
+}
+
+/* The selection and focus rules for icon and compact views, one set per
+   selection model. See design_docs/20261020-103804_behavior-models.md,
+   "The setting". */
+typedef struct {
+	gboolean (*button_press) (GtkWidget *widget, GdkEventButton *event);
+	gboolean (*button_release) (GtkWidget *widget, GdkEventButton *event);
+	gboolean (*motion_notify) (GtkWidget *widget, GdkEventMotion *event);
+	gboolean (*key_press) (GtkWidget *widget, GdkEventKey *event);
+	gboolean (*search_key_press) (GtkWidget *widget, GdkEventKey *event,
+				      NemoIconContainer *container);
+	int (*item_event) (EelCanvasItem *item, GdkEvent *event, gpointer data);
+	/* A band, the mouse's or the keyboard's, flips what it crosses rather
+	   than adding it. */
+	gboolean band_flips;
+	/* A plain arrow key counts from the selection's first or last icon, and
+	   Ctrl+Shift with one adds a run rather than a band. */
+	gboolean keys_from_range_ends;
+	/* A mouse band leaves the focus and the anchor on the last icon it
+	   touched. */
+	gboolean band_end_takes_focus;
+	/* A Ctrl+click leaves the anchor on the icon clicked, also when it takes
+	   it out, and a Shift run counts from the anchor even when it isn't
+	   selected. A Ctrl+Shift+click on a selected icon keeps it. v1's clears
+	   the anchor, starts a run over from the icon clicked, and takes it out. */
+	gboolean ctrl_click_sets_anchor;
+	/* A Shift or Ctrl+Shift click on a selected icon picks its run on the
+	   release, so a drag from there takes the selection as it was. v1's
+	   picks it on the press. */
+	gboolean shift_click_on_release;
+	/* Every mouse band with Ctrl held adds to what was selected before the
+	   press, the right button's too. v1's right band replaces, and its
+	   Ctrl+Shift band keeps the run its press added. */
+	gboolean ctrl_band_adds;
+} ContainerRules;
+
+static const ContainerRules rules_anywhere_v1 = {
+	.button_press = button_press_event,
+	.button_release = button_release_event,
+	.motion_notify = motion_notify_event,
+	.key_press = key_press_event,
+	.search_key_press = nemo_icon_container_search_key_press_event,
+	.item_event = item_event_callback,
+	.band_flips = FALSE,
+};
+
+/* Upstream's release and motion are ours less the long press and the
+   pending band, and Classic's press starts neither. Its keys are ours. */
+static const ContainerRules rules_classic = {
+	.button_press = classic_button_press_event,
+	.button_release = button_release_event,
+	.motion_notify = motion_notify_event,
+	.key_press = key_press_event,
+	.search_key_press = nemo_icon_container_search_key_press_event,
+	.item_event = classic_item_event_callback,
+	.band_flips = TRUE,
+};
+
+/* Nemo Anywhere, switch off. v1's rules but for its keys and where a band
+   leaves the focus, until the rest of its own go in (2026102019174440). */
+static const ContainerRules rules_anywhere = {
+	.button_press = button_press_event,
+	.button_release = button_release_event,
+	.motion_notify = motion_notify_event,
+	.key_press = anywhere_key_press_event,
+	.search_key_press = nemo_icon_container_search_key_press_event,
+	.item_event = item_event_callback,
+	.band_flips = FALSE,
+	.keys_from_range_ends = TRUE,
+	.band_end_takes_focus = TRUE,
+	.ctrl_click_sets_anchor = TRUE,
+	.ctrl_band_adds = TRUE,
+	.shift_click_on_release = TRUE,
+};
+
+static const ContainerRules *
+container_rules (void)
+{
+	switch (nemo_global_preferences_get_selection_model ()) {
+	case NEMO_SELECTION_MODEL_ANYWHERE_V1:
+		return &rules_anywhere_v1;
+	case NEMO_SELECTION_MODEL_CLASSIC:
+		return &rules_classic;
+	case NEMO_SELECTION_MODEL_ANYWHERE:
+		return &rules_anywhere;
+	}
+	g_return_val_if_reached (&rules_anywhere_v1);
+}
+
+static gboolean
+bands_flip (void)
+{
+	return container_rules ()->band_flips;
+}
+
+static gboolean
+ctrl_band_adds (void)
+{
+	return container_rules ()->ctrl_band_adds;
+}
+
+static gboolean
+shift_click_on_release (void)
+{
+	return container_rules ()->shift_click_on_release;
+}
+
+static gboolean
+keys_from_range_ends (void)
+{
+	return container_rules ()->keys_from_range_ends;
+}
+
+static gboolean
+band_end_takes_focus (void)
+{
+	return container_rules ()->band_end_takes_focus;
+}
+
+static gboolean
+ctrl_click_sets_anchor (void)
+{
+	return container_rules ()->ctrl_click_sets_anchor;
+}
+
+static gboolean
+model_button_press_event (GtkWidget *widget, GdkEventButton *event)
+{
+	return container_rules ()->button_press (widget, event);
+}
+
+static gboolean
+model_button_release_event (GtkWidget *widget, GdkEventButton *event)
+{
+	return container_rules ()->button_release (widget, event);
+}
+
+static gboolean
+model_motion_notify_event (GtkWidget *widget, GdkEventMotion *event)
+{
+	return container_rules ()->motion_notify (widget, event);
+}
+
+static gboolean
+model_key_press_event (GtkWidget *widget, GdkEventKey *event)
+{
+	return container_rules ()->key_press (widget, event);
+}
+
+static gboolean
+model_search_key_press_event (GtkWidget *widget, GdkEventKey *event, NemoIconContainer *container)
+{
+	return container_rules ()->search_key_press (widget, event, container);
+}
+
+static int
+model_item_event (EelCanvasItem *item, GdkEvent *event, gpointer data)
+{
+	return container_rules ()->item_event (item, event, data);
+}
+
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_icon_container_new (void)
 {
@@ -5210,12 +6138,18 @@ nemo_icon_container_clear (NemoIconContainer *container)
 	details = container->details;
 	details->layout_timestamp = UNDEFINED_TIME;
 	details->store_layout_timestamps_when_finishing_new_icons = FALSE;
+	eel_menu_press_cancel (&details->menu_press);
 
     details->fixed_text_height = -1;
 
     if (container->details->update_visible_icons_id > 0) {
         g_source_remove (container->details->update_visible_icons_id);
         container->details->update_visible_icons_id = 0;
+    }
+
+    if (container->details->reveal_icons_id > 0) {
+        g_source_remove (container->details->reveal_icons_id);
+        container->details->reveal_icons_id = 0;
     }
 
 	if (details->icons == NULL) {
@@ -5251,6 +6185,7 @@ nemo_icon_container_is_empty (NemoIconContainer *container)
 	return container->details->icons == NULL;
 }
 
+/* Returns: (transfer none): owned by @container */
 NemoIconData *
 nemo_icon_container_get_first_visible_icon (NemoIconContainer *container)
 {
@@ -5405,6 +6340,29 @@ nemo_icon_container_for_each (NemoIconContainer *container,
 			call_icon_callback, &callback_and_data);
 }
 
+/* Returns: (transfer container): free with g_list_free; the data stays the container's */
+GList *
+nemo_icon_container_get_data_in_order (NemoIconContainer *container)
+{
+	GList *icons, *l, *data = NULL;
+
+	g_return_val_if_fail (NEMO_IS_ICON_CONTAINER (container), NULL);
+
+	icons = g_list_copy (container->details->icons);
+	if (container->details->auto_layout) {
+		nemo_icon_container_sort_icons (container, &icons);
+	}
+
+	for (l = icons; l != NULL; l = l->next) {
+		NemoIcon *icon = l->data;
+
+		data = g_list_prepend (data, icon->data);
+	}
+	g_list_free (icons);
+
+	return g_list_reverse (data);
+}
+
 static int
 selection_changed_at_idle_callback (gpointer data)
 {
@@ -5423,17 +6381,19 @@ selection_changed_at_idle_callback (gpointer data)
 
 static void
 icon_destroy (NemoIconContainer *container,
-	      NemoIcon *icon)
+	      NemoIcon *icon,
+	      gboolean own_delete)
 {
 	NemoIconContainerDetails *details;
-	gboolean was_selected;
+	gboolean was_selected, hand_off, keys_from_ends;
 	NemoIcon *icon_to_focus;
 	GList *item;
 
 	details = container->details;
 
+	/* The icon before the one going takes its place, or the one after it. */
 	item = g_list_find (details->icons, icon);
-	item = item->next ? item->next : item->prev;
+	item = item->prev ? item->prev : item->next;
 	icon_to_focus = (item != NULL) ? item->data : NULL;
 
 	details->icons = g_list_remove (details->icons, icon);
@@ -5441,16 +6401,22 @@ icon_destroy (NemoIconContainer *container,
 	g_hash_table_remove (details->icon_set, icon->data);
 
 	was_selected = icon->is_selected;
+	hand_off = own_delete && was_selected && icon_to_focus != NULL;
+	keys_from_ends = keys_from_range_ends ();
 
+	/* Under Nemo Anywhere no focus stays none. A focused selected icon that's removed without handing on its selection takes the focus with it, so the next arrow counts from the selection's ends (2026112815520055). */
 	if (details->keyboard_focus == icon ||
-	    details->keyboard_focus == NULL) {
-		if (icon_to_focus != NULL) {
+	    (details->keyboard_focus == NULL && (hand_off || !keys_from_ends))) {
+		if (icon_to_focus != NULL && (hand_off || !keys_from_ends || !was_selected)) {
 			set_keyboard_focus (container, icon_to_focus);
 		} else {
 			clear_keyboard_focus (container);
 		}
 	}
 
+	if (details->click_focus == icon) {
+		details->click_focus = NULL;
+	}
 	if (details->keyboard_rubberband_start == icon) {
 		clear_keyboard_rubberband_start (container);
 	}
@@ -5477,27 +6443,46 @@ icon_destroy (NemoIconContainer *container,
 	icon_free (icon);
 
 	if (was_selected) {
-		/* Coalesce multiple removals causing multiple selection_changed events */
-		details->selection_changed_id = g_idle_add (selection_changed_at_idle_callback, container);
+		/* An icon the view's own delete took hands its selection to its neighbor, as the list view does. The others going with it are unselected on the way. Any other removal leaves the rest of the selection as it was (2026112815520015). */
+		if (hand_off) {
+			select_one_unselect_others (container, icon_to_focus);
+		}
+		/* Coalesce multiple removals causing multiple selection_changed events. Only one idle is kept, since dispose removes only the id it has. */
+		if (details->selection_changed_id == 0) {
+			details->selection_changed_id = g_idle_add (selection_changed_at_idle_callback, container);
+		}
 	}
 }
 
-/* activate any selected items in the container */
+/* Enter and the other keys open what a command would act on, which the view
+   picks. A click opens what it just selected, the icon under the pointer.
+   Returns: (transfer full): free with nemo_file_list_free */
+static GList *
+items_to_activate (NemoIconContainer *container, gboolean by_key)
+{
+	NemoIconContainerClass *klass = NEMO_ICON_CONTAINER_GET_CLASS (container);
+
+	if (by_key && klass->get_acted_on != NULL) {
+		return klass->get_acted_on (container);
+	}
+	return nemo_file_list_ref (nemo_icon_container_get_selection (container));
+}
+
 static void
-activate_selected_items (NemoIconContainer *container)
+activate_selected_items (NemoIconContainer *container, gboolean by_key)
 {
 	GList *selection;
 
 	g_return_if_fail (NEMO_IS_ICON_CONTAINER (container));
 
-	selection = nemo_icon_container_get_selection (container);
+	selection = items_to_activate (container, by_key);
 	if (selection != NULL) {
 	  	g_signal_emit (container,
 				 signals[ACTIVATE], 0,
 				 selection);
 	}
 
-    g_list_free (selection);
+	nemo_file_list_free (selection);
 }
 
 static void
@@ -5511,6 +6496,10 @@ preview_selected_items (NemoIconContainer *container)
 
 	selection = nemo_icon_container_get_selection (container);
 	locations = nemo_icon_container_get_selected_icon_locations (container);
+	if (locations == NULL) {
+		g_list_free (selection);
+		return;
+	}
 
 	for (idx = 0; idx < locations->len; idx++) {
 		GdkPoint *point = &(g_array_index (locations, GdkPoint, idx));
@@ -5529,30 +6518,33 @@ preview_selected_items (NemoIconContainer *container)
 			       selection, locations);
 	}
 
-    g_list_free (selection);
+	g_list_free (selection);
+	g_array_unref (locations);
 }
 
 static void
 activate_selected_items_alternate (NemoIconContainer *container,
-				   NemoIcon *icon)
+				   NemoIcon *icon,
+				   gboolean by_key)
 {
 	GList *selection;
 
 	g_assert (NEMO_IS_ICON_CONTAINER (container));
 
 	if (icon != NULL) {
-		selection = g_list_prepend (NULL, icon->data);
+		selection = nemo_file_list_ref (g_list_prepend (NULL, icon->data));
 	} else {
-		selection = nemo_icon_container_get_selection (container);
+		selection = items_to_activate (container, by_key);
 	}
 	if (selection != NULL) {
 	  	g_signal_emit (container,
 				 signals[ACTIVATE_ALTERNATE], 0,
 				 selection);
 	}
-	g_list_free (selection);
+	nemo_file_list_free (selection);
 }
 
+/* Returns: (transfer full): unref with nemo_icon_info_unref */
 NemoIconInfo *
 nemo_icon_container_get_icon_images (NemoIconContainer *container,
                                      NemoIconData      *data,
@@ -5591,90 +6583,182 @@ nemo_icon_container_unfreeze_updates (NemoIconContainer *container)
 	klass->unfreeze_updates (container);
 }
 
-static gboolean
-update_visible_icons_cb (NemoIconContainer *container)
+static void
+get_view_bounds (NemoIconContainer *container,
+		 double *min_x, double *min_y,
+		 double *max_x, double *max_y)
 {
 	GtkAdjustment *vadj, *hadj;
-	double min_y, max_y;
-	double min_x, max_x;
-	double x0, y0, x1, y1;
-	GList *node;
-	NemoIcon *icon;
-	gboolean visible;
 	GtkAllocation allocation;
-
-    container->details->update_visible_icons_id = 0;
 
 	hadj = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container));
 	vadj = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container));
 	gtk_widget_get_allocation (GTK_WIDGET (container), &allocation);
 
-	min_x = gtk_adjustment_get_value (hadj);
-	max_x = min_x + allocation.width;
+	*min_x = gtk_adjustment_get_value (hadj);
+	*max_x = *min_x + allocation.width;
 
-	min_y = gtk_adjustment_get_value (vadj);
-	max_y = min_y + allocation.height;
+	*min_y = gtk_adjustment_get_value (vadj);
+	*max_y = *min_y + allocation.height;
 
 	eel_canvas_c2w (EEL_CANVAS (container),
-			min_x, min_y, &min_x, &min_y);
+			*min_x, *min_y, min_x, min_y);
 	eel_canvas_c2w (EEL_CANVAS (container),
-			max_x, max_y, &max_x, &max_y);
+			*max_x, *max_y, max_x, max_y);
+}
 
-	for (node = g_list_last (container->details->icons); node != NULL; node = node->prev) {
+/* How far past the edge of the view an icon is: 0 inside it, 1 a whole
+ * screen away. */
+static double
+screens_from_view (NemoIconContainer *container, NemoIcon *icon,
+		   double min_x, double min_y, double max_x, double max_y)
+{
+	double x0, y0, x1, y1;
+	double lo, hi, start, end, page;
+
+	eel_canvas_item_get_bounds (EEL_CANVAS_ITEM (icon->item), &x0, &y0, &x1, &y1);
+	eel_canvas_item_i2w (EEL_CANVAS_ITEM (icon->item)->parent, &x0, &y0);
+	eel_canvas_item_i2w (EEL_CANVAS_ITEM (icon->item)->parent, &x1, &y1);
+
+	if (nemo_icon_container_is_layout_vertical (container)) {
+		lo = min_x; hi = max_x; start = x0; end = x1;
+	} else {
+		lo = min_y; hi = max_y; start = y0; end = y1;
+	}
+
+	page = MAX (hi - lo, 1);
+
+	if (end < lo) {
+		return (lo - end) / page;
+	}
+	if (start > hi) {
+		return (start - hi) / page;
+	}
+
+	return 0;
+}
+
+/* Not while loading. Where a file ends up is only known once the whole
+ * folder is in, and a thumbnail asked for sooner would be made out of turn. */
+static void
+start_showing_thumb (NemoIconContainer *container, NemoIcon *icon)
+{
+	NemoFile *file = NEMO_FILE (icon->data);
+
+	if (icon->ok_to_show_thumb || !container->details->ok_to_load_deferred_attrs) {
+		return;
+	}
+
+	icon->ok_to_show_thumb = TRUE;
+
+	if (nemo_file_get_load_deferred_attrs (file) == NEMO_FILE_LOAD_DEFERRED_ATTRS_NO) {
+		nemo_file_set_load_deferred_attrs (file, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
+	}
+
+	/* A picture held already, made ahead of time, isn't read from the
+	   store again. */
+	nemo_file_invalidate_attributes (file, nemo_file_has_loaded_thumbnail (file) ?
+					       NEMO_FILE_ATTRIBUTE_EXTENSION_INFO :
+					       NEMO_FILE_DEFERRED_ATTRIBUTES);
+}
+
+static gboolean
+update_visible_icons_cb (NemoIconContainer *container)
+{
+	double min_x, max_x, min_y, max_y;
+	GList *node;
+	NemoIcon *icon;
+	GList *near_view = NULL;
+	gboolean load_near;
+
+    container->details->update_visible_icons_id = 0;
+
+	/* Past the memory for pictures, only those near the view are held. */
+	load_near = container->details->ok_to_load_deferred_attrs && nemo_thumbnail_memory_full ();
+
+	get_view_bounds (container, &min_x, &min_y, &max_x, &max_y);
+
+	/* Top down, since what is asked for first is read and made first. */
+	for (node = container->details->icons; node != NULL; node = node->next) {
+		double away;
+
 		icon = node->data;
 
-		if (nemo_icon_container_icon_is_positioned (icon)) {
-			eel_canvas_item_get_bounds (EEL_CANVAS_ITEM (icon->item),
-						    &x0,
-						    &y0,
-						    &x1,
-						    &y1);
-			eel_canvas_item_i2w (EEL_CANVAS_ITEM (icon->item)->parent,
-					     &x0,
-					     &y0);
-			eel_canvas_item_i2w (EEL_CANVAS_ITEM (icon->item)->parent,
-					     &x1,
-					     &y1);
+		if (!nemo_icon_container_icon_is_positioned (icon)) {
+			continue;
+		}
 
-            gint overshoot;
+		away = screens_from_view (container, icon, min_x, min_y, max_x, max_y);
 
-			if (nemo_icon_container_is_layout_vertical (container)) {
-                overshoot = (max_x - min_x) / 2;
+		if (load_near && away <= NEAR_VIEW_SCREENS &&
+		    nemo_file_wants_thumbnail_near_view (NEMO_FILE (icon->data))) {
+			near_view = g_list_prepend (near_view, icon->data);
+		}
 
-				visible = x1 >= min_x - overshoot && x0 <= max_x + overshoot;
-			} else {
-                overshoot = (max_y - min_y) / 2;
-
-				visible = y1 >= min_y - overshoot && y0 <= max_y + overshoot;
-			}
-
-			if (visible) {
-				nemo_icon_canvas_item_set_is_visible (icon->item, TRUE);
-                NemoFile *file = NEMO_FILE (icon->data);
-
-                if (!icon->ok_to_show_thumb) {
-
-                    icon->ok_to_show_thumb = TRUE;
-
-                    if (nemo_file_get_load_deferred_attrs (file) == NEMO_FILE_LOAD_DEFERRED_ATTRS_NO) {
-                        nemo_file_set_load_deferred_attrs (file, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-                    }
-
-                    nemo_file_invalidate_attributes (file, NEMO_FILE_DEFERRED_ATTRIBUTES);
-                } else {
-                    gchar *uri = nemo_file_get_uri (file);
-                    nemo_thumbnail_prioritize (uri);
-                    g_free (uri);
-                }
-
-                nemo_icon_container_update_icon (container, icon);
-			} else {
-				nemo_icon_canvas_item_set_is_visible (icon->item, FALSE);
-			}
+		/* Half a screen either way counts as in view. */
+		if (away <= 0.5) {
+			nemo_icon_canvas_item_set_is_visible (icon->item, TRUE);
+			start_showing_thumb (container, icon);
+			nemo_icon_container_update_icon (container, icon);
+		} else {
+			nemo_icon_canvas_item_set_is_visible (icon->item, FALSE);
 		}
 	}
 
+	if (near_view != NULL) {
+		near_view = g_list_reverse (near_view);
+		nemo_thumbnail_load_near_view (near_view,
+					       nemo_icon_container_get_icon_size (container) *
+					       gtk_widget_get_scale_factor (GTK_WIDGET (container)));
+		g_list_free (near_view);
+	}
+
     return G_SOURCE_REMOVE;
+}
+
+/* The pass above waits for scrolling to stop, and until it runs an icon just
+ * scrolled in shows whatever it showed last, the type icon for one never on
+ * screen before. So this runs before the next frame is drawn, and only for
+ * icons coming into view for the first time: a picture held for one already
+ * is drawn with it straight away. */
+static gboolean
+reveal_new_icons_cb (NemoIconContainer *container)
+{
+	double min_x, max_x, min_y, max_y;
+	GList *node;
+
+	container->details->reveal_icons_id = 0;
+
+	if (!container->details->ok_to_load_deferred_attrs) {
+		return G_SOURCE_REMOVE;
+	}
+
+	get_view_bounds (container, &min_x, &min_y, &max_x, &max_y);
+
+	for (node = container->details->icons; node != NULL; node = node->next) {
+		NemoIcon *icon = node->data;
+
+		if (icon->ok_to_show_thumb || !nemo_icon_container_icon_is_positioned (icon) ||
+		    screens_from_view (container, icon, min_x, min_y, max_x, max_y) > 0.5) {
+			continue;
+		}
+
+		nemo_icon_canvas_item_set_is_visible (icon->item, TRUE);
+		start_showing_thumb (container, icon);
+		nemo_icon_container_update_icon (container, icon);
+	}
+
+	return G_SOURCE_REMOVE;
+}
+
+static void
+queue_reveal_new_icons (NemoIconContainer *container)
+{
+	if (container->details->reveal_icons_id == 0) {
+		container->details->reveal_icons_id =
+			g_idle_add_full (GDK_PRIORITY_REDRAW - 10, (GSourceFunc) reveal_new_icons_cb,
+					 container, NULL);
+	}
 }
 
 static void
@@ -5691,19 +6775,21 @@ queue_update_visible_icons(NemoIconContainer *container,
 }
 
 static void
-handle_vadjustment_changed (GtkAdjustment *adjustment,
+handle_vadjustment_changed (G_GNUC_UNUSED GtkAdjustment *adjustment,
 			    NemoIconContainer *container)
 {
 	if (!nemo_icon_container_is_layout_vertical (container)) {
+		queue_reveal_new_icons (container);
 		queue_update_visible_icons (container, NORMAL_UPDATE_VISIBLE_DELAY);
 	}
 }
 
 static void
-handle_hadjustment_changed (GtkAdjustment *adjustment,
+handle_hadjustment_changed (G_GNUC_UNUSED GtkAdjustment *adjustment,
 			    NemoIconContainer *container)
 {
 	if (nemo_icon_container_is_layout_vertical (container)) {
+		queue_reveal_new_icons (container);
 		queue_update_visible_icons (container, NORMAL_UPDATE_VISIBLE_DELAY);
 	}
 }
@@ -5822,12 +6908,14 @@ nemo_icon_container_layout_now (NemoIconContainer *container)
  * nemo_icon_container_remove:
  * @container: A NemoIconContainer.
  * @data: Icon data.
+ * @own_delete: the view's own trash or delete took it, so if selected it hands its selection on.
  *
  * Remove the icon with this data.
  **/
 gboolean
 nemo_icon_container_remove (NemoIconContainer *container,
-				NemoIconData *data)
+				NemoIconData *data,
+				gboolean own_delete)
 {
 	NemoIcon *icon;
 
@@ -5843,10 +6931,12 @@ nemo_icon_container_remove (NemoIconContainer *container,
 	}
 
     gtk_widget_set_tooltip_text (GTK_WIDGET (EEL_CANVAS_ITEM (icon->item)->canvas), "");
-	icon_destroy (container, icon);
-	schedule_redo_layout (container);
 
-	g_signal_emit (container, signals[ICON_REMOVED], 0, icon);
+	/* Before the destroy, so the accessible still finds the icon and its index. */
+	g_signal_emit (container, signals[ICON_REMOVED], 0, data);
+
+	icon_destroy (container, icon, own_delete);
+	schedule_redo_layout (container);
 
 	return TRUE;
 }
@@ -5892,19 +6982,19 @@ nemo_icon_container_invalidate_labels (NemoIconContainer *container)
     }
 }
 
-/* zooming */
+/* sizing */
 
-NemoZoomLevel
-nemo_icon_container_get_zoom_level (NemoIconContainer *container)
+gint
+nemo_icon_container_get_icon_size (NemoIconContainer *container)
 {
-    return container->details->zoom_level;
+    return container->details->icon_size;
 }
 
 void
-nemo_icon_container_set_zoom_level (NemoIconContainer *container,
-                                    gint               new_level)
+nemo_icon_container_set_icon_size (NemoIconContainer *container,
+                                   gint               size)
 {
-    NEMO_ICON_CONTAINER_GET_CLASS (container)->set_zoom_level (container, new_level);
+    NEMO_ICON_CONTAINER_GET_CLASS (container)->set_icon_size (container, size);
 
     nemo_icon_container_invalidate_labels (container);
     nemo_icon_container_request_update_all (container);
@@ -5955,7 +7045,7 @@ nemo_icon_container_reveal (NemoIconContainer *container, NemoIconData *data)
 	}
 }
 
-GList *
+static GList *
 nemo_icon_container_get_real_selection (NemoIconContainer *container)
 {
     GList *list, *p;
@@ -5979,7 +7069,7 @@ nemo_icon_container_get_real_selection (NemoIconContainer *container)
  *
  * Get a list of the icons currently selected in @container.
  *
- * Return value: A GList of the programmer-specified data associated to each
+ * Return value: (transfer container): A GList of the programmer-specified data associated to each
  * selected icon, or NULL if no icon is selected.  The caller is expected to
  * free the list when it is not needed anymore.
  **/
@@ -5999,7 +7089,7 @@ nemo_icon_container_get_selection (NemoIconContainer *container)
  *
  * Get an exiting list of the icons currently selected in @container.
  *
- * Return value: A GList of the programmer-specified data associated to each
+ * Return value: (transfer none): A GList of the programmer-specified data associated to each
  * selected icon, or NULL if no icon is selected.  This list belongs to the
  * NemoIconContainer and should not be freed.
  **/
@@ -6074,7 +7164,7 @@ nemo_icon_container_invert_selection (NemoIconContainer *container)
 
 /* Returns an array of GdkPoints of locations of the icons. */
 static GArray *
-nemo_icon_container_get_icon_locations (NemoIconContainer *container,
+nemo_icon_container_get_icon_locations (G_GNUC_UNUSED NemoIconContainer *container,
 					    GList *icons)
 {
 	GArray *result;
@@ -6099,6 +7189,8 @@ nemo_icon_container_get_icon_locations (NemoIconContainer *container,
  * @container: An icon container widget.
  *
  * Returns an array of GdkPoints of locations of the selected icons.
+ *
+ * Returns: (transfer full): free with g_array_free (array, TRUE)
  **/
 GArray *
 nemo_icon_container_get_selected_icon_locations (NemoIconContainer *container)
@@ -6113,6 +7205,77 @@ nemo_icon_container_get_selected_icon_locations (NemoIconContainer *container)
 	g_list_free (icons);
 
 	return result;
+}
+
+/* The part of an icon and its label that is in sight, in the container's
+   own coordinates. */
+static gboolean
+icon_get_visible_rect (NemoIconContainer *container,
+		       NemoIcon *icon,
+		       GdkRectangle *rect)
+{
+	GdkRectangle icon_rect, bounds = { 0, 0, 0, 0 };
+	EelIRect canvas_bounds;
+
+	if (icon->item == NULL || !nemo_icon_container_icon_is_positioned (icon)) {
+		return FALSE;
+	}
+
+	item_get_canvas_bounds (container, EEL_CANVAS_ITEM (icon->item), &canvas_bounds, FALSE);
+	icon_rect.x = canvas_bounds.x0 - (int) gtk_adjustment_get_value
+		(gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (container)));
+	icon_rect.y = canvas_bounds.y0 - (int) gtk_adjustment_get_value
+		(gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container)));
+	icon_rect.width = canvas_bounds.x1 - canvas_bounds.x0;
+	icon_rect.height = canvas_bounds.y1 - canvas_bounds.y0;
+
+	bounds.width = gtk_widget_get_allocated_width (GTK_WIDGET (container));
+	bounds.height = gtk_widget_get_allocated_height (GTK_WIDGET (container));
+
+	return gdk_rectangle_intersect (&icon_rect, &bounds, rect);
+}
+
+/**
+ * nemo_icon_container_get_selection_menu_rect:
+ * @container: An icon container widget.
+ * @rect: (out): Where the icon sits, in the container's coordinates.
+ *
+ * The selected icon a menu opened from the keyboard belongs beside: the
+ * keyboard focus when it is selected, else the selected icon nearest the top
+ * left that is in sight.
+ *
+ * Return value: FALSE when no selected icon is in sight.
+ **/
+gboolean
+nemo_icon_container_get_selection_menu_rect (NemoIconContainer *container,
+					     GdkRectangle *rect)
+{
+	NemoIcon *focus, *icon;
+	GdkRectangle icon_rect;
+	gboolean found = FALSE;
+	GList *p;
+
+	g_return_val_if_fail (NEMO_IS_ICON_CONTAINER (container), FALSE);
+
+	focus = container->details->keyboard_focus;
+	if (focus != NULL && focus->is_selected &&
+	    icon_get_visible_rect (container, focus, rect)) {
+		return TRUE;
+	}
+
+	for (p = container->details->icons; p != NULL; p = p->next) {
+		icon = p->data;
+		if (!icon->is_selected || !icon_get_visible_rect (container, icon, &icon_rect)) {
+			continue;
+		}
+		if (!found || icon_rect.y < rect->y ||
+		    (icon_rect.y == rect->y && icon_rect.x < rect->x)) {
+			*rect = icon_rect;
+			found = TRUE;
+		}
+	}
+
+	return found;
 }
 
 /**
@@ -6251,6 +7414,18 @@ nemo_icon_container_unselect_all (NemoIconContainer *container)
 	}
 }
 
+/* Escape: nothing selected and no keyboard place kept, so the next arrow key
+   starts over as it would in a folder just opened. */
+void
+nemo_icon_container_forget_selection (NemoIconContainer *container)
+{
+	clear_keyboard_focus (container);
+	clear_keyboard_rubberband_start (container);
+	container->details->range_selection_base_icon = NULL;
+
+	nemo_icon_container_unselect_all (container);
+}
+
 /**
  * nemo_icon_container_get_icon_by_uri:
  * @container: An icon container widget.
@@ -6259,6 +7434,8 @@ nemo_icon_container_unselect_all (NemoIconContainer *container)
  * Locate an icon, given the URI. The URI must match exactly.
  * Later we may have to have some way of figuring out if the
  * URI specifies the same object that does not require an exact match.
+ *
+ * Returns: (transfer none): owned by @container
  **/
 NemoIcon *
 nemo_icon_container_get_icon_by_uri (NemoIconContainer *container,
@@ -6493,6 +7670,7 @@ compute_stretch (StretchState *start,
 	}
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_icon_container_get_icon_uri (NemoIconContainer *container,
 				      NemoIcon *icon)
@@ -6507,6 +7685,7 @@ nemo_icon_container_get_icon_uri (NemoIconContainer *container,
 	return uri;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_icon_container_get_icon_drop_target_uri (NemoIconContainer *container,
 				   	     	  NemoIcon *icon)
@@ -6849,6 +8028,25 @@ is_renaming (NemoIconContainer *container)
 	return container->details->renaming;
 }
 
+/* Under a big picture in a short window the name can be below what is in
+   sight, and a field nobody can see reads as F2 doing nothing. */
+static void
+reveal_rename_field (NemoIconContainer *container, int top, int bottom)
+{
+	GtkAdjustment *vadj = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (container));
+	int height = gtk_widget_get_allocated_height (GTK_WIDGET (container));
+	double value = gtk_adjustment_get_value (vadj);
+
+	if (!gtk_widget_get_realized (GTK_WIDGET (container))) {
+		return;
+	}
+	if (top < value || bottom - top > height) {
+		gtk_adjustment_set_value (vadj, top);
+	} else if (bottom > value + height) {
+		gtk_adjustment_set_value (vadj, bottom - height);
+	}
+}
+
 /**
  * nemo_icon_container_start_renaming_selected_item
  * @container: An icon container widget.
@@ -6863,12 +8061,11 @@ nemo_icon_container_start_renaming_selected_item (NemoIconContainer *container,
 {
 	NemoIconContainerDetails *details;
 	NemoIcon *icon;
-	EelDRect icon_rect;
 	EelDRect text_rect;
 	PangoContext *context;
 	PangoFontDescription *desc;
 	const char *editable_text;
-	int x, y, width;
+	int x, y, width, bottom;
 	int start_offset, end_offset;
 
 	/* Check if it already in renaming mode, if so - select all */
@@ -6904,7 +8101,9 @@ nemo_icon_container_start_renaming_selected_item (NemoIconContainer *container,
 		return;
 	}
 
-	details->original_text = g_strdup (editable_text);
+	/* The listing leaves a shortcut's extension off the name. The box shows it,
+	   so a rename can see what it is keeping. */
+	details->original_text = nemo_file_get_rename_name (NEMO_FILE (icon->data));
 
 	/* Freeze updates so files added while renaming don't cause rename to loose focus, bug #318373 */
 	nemo_icon_container_freeze_updates (container);
@@ -6939,14 +8138,13 @@ nemo_icon_container_start_renaming_selected_item (NemoIconContainer *container,
     if (pango_font_description_get_size (desc) > 0) {
         pango_font_description_set_size (desc,
                                          pango_font_description_get_size (desc) +
-                                         container->details->font_size_table [container->details->zoom_level]);
+                                         container->details->label_font_offset);
     }
 
 	eel_editable_label_set_font_description (EEL_EDITABLE_LABEL (details->rename_widget),
 						 desc);
 	pango_font_description_free (desc);
 
-	icon_rect = nemo_icon_canvas_item_get_icon_rectangle (icon->item);
     text_rect = nemo_icon_canvas_item_get_text_rectangle (icon->item, TRUE);
 
 	if (nemo_icon_container_is_layout_vertical (container) &&
@@ -6954,42 +8152,25 @@ nemo_icon_container_start_renaming_selected_item (NemoIconContainer *container,
 		/* for one-line editables, the width changes dynamically */
 		width = -1;
 	} else {
-		width = nemo_icon_canvas_item_get_max_text_width (icon->item);
+		width = (int) nemo_icon_canvas_item_get_max_text_width (icon->item);
 	}
 
-	if (details->label_position == NEMO_ICON_LABEL_POSITION_BESIDE) {
-		eel_canvas_w2c (EEL_CANVAS_ITEM (icon->item)->canvas,
-				text_rect.x0,
-				text_rect.y0,
-				&x, &y);
-	} else {
-		eel_canvas_w2c (EEL_CANVAS_ITEM (icon->item)->canvas,
-				(icon_rect.x0 + icon_rect.x1) / 2,
-				icon_rect.y1,
-				&x, &y);
-		x = x - width / 2 - 1;
-	}
-
+	rename_widget_place (container, icon, width, &x, &y);
 	gtk_layout_move (GTK_LAYOUT (container),
 			 details->rename_widget,
 			 x, y);
 
+	eel_canvas_w2c (EEL_CANVAS_ITEM (icon->item)->canvas, text_rect.x1, text_rect.y1, NULL, &bottom);
+	reveal_rename_field (container, y, MAX (bottom, y));
+
 	gtk_widget_set_size_request (details->rename_widget,
 				     width, -1);
 	eel_editable_label_set_text (EEL_EDITABLE_LABEL (details->rename_widget),
-				     editable_text);
-	if (select_all) {
-		start_offset = 0;
-		end_offset = -1;
-	} else {
-		/* if it is a directory it should select all of the text regardless of select_all option */
-		if (nemo_file_is_directory (NEMO_FILE (icon->data))) {
-			start_offset = 0;
-			end_offset = -1;
-		} else {
-			eel_filename_get_rename_region (editable_text, &start_offset, &end_offset);
-		}
-	}
+				     details->original_text);
+	/* A folder's name is selected whole, whatever select_all says. */
+	nemo_rename_region (details->original_text,
+			    select_all || nemo_file_is_directory (NEMO_FILE (icon->data)),
+			    &start_offset, &end_offset);
 
 	gtk_widget_show (details->rename_widget);
 	gtk_widget_grab_focus (details->rename_widget);
@@ -7011,6 +8192,7 @@ nemo_icon_container_start_renaming_selected_item (NemoIconContainer *container,
 	nemo_icon_canvas_item_set_renaming (icon->item, TRUE);
 }
 
+/* Returns: (transfer none): owned by @container */
 NemoIcon *
 nemo_icon_container_get_icon_being_renamed (NemoIconContainer *container)
 {
@@ -7118,6 +8300,17 @@ nemo_icon_container_get_is_desktop (NemoIconContainer *container)
 }
 
 void
+nemo_icon_container_set_marks_all (NemoIconContainer *container, gboolean marks_all)
+{
+	g_return_if_fail (NEMO_IS_ICON_CONTAINER (container));
+
+	if (container->details->marks_all != marks_all) {
+		container->details->marks_all = marks_all;
+		gtk_widget_queue_draw (GTK_WIDGET (container));
+	}
+}
+
+void
 nemo_icon_container_set_is_desktop (NemoIconContainer *container,
 					   gboolean is_desktop)
 {
@@ -7138,15 +8331,15 @@ nemo_icon_container_set_is_desktop (NemoIconContainer *container,
         context = gtk_widget_get_style_context (GTK_WIDGET (container));
         gtk_style_context_add_class (context, "nemo-desktop");
 
-        g_signal_connect_swapped (nemo_desktop_preferences,
-                                  "changed::" NEMO_PREFERENCES_DESKTOP_TEXT_ELLIPSIS_LIMIT,
-                                  G_CALLBACK (text_ellipsis_limit_changed_container_callback),
-                                  container);
+        g_signal_connect_object (nemo_desktop_preferences,
+                                 "changed::" NEMO_PREFERENCES_DESKTOP_TEXT_ELLIPSIS_LIMIT,
+                                 G_CALLBACK (text_ellipsis_limit_changed_container_callback),
+                                 container, G_CONNECT_SWAPPED);
     } else {
-        g_signal_connect_swapped (nemo_icon_view_preferences,
-                                  "changed::" NEMO_PREFERENCES_ICON_VIEW_TEXT_ELLIPSIS_LIMIT,
-                                  G_CALLBACK (text_ellipsis_limit_changed_container_callback),
-                                  container);
+        g_signal_connect_object (nemo_icon_view_preferences,
+                                 "changed::" NEMO_PREFERENCES_ICON_VIEW_TEXT_ELLIPSIS_LIMIT,
+                                 G_CALLBACK (text_ellipsis_limit_changed_container_callback),
+                                 container, G_CONNECT_SWAPPED);
     }
 }
 
@@ -7202,27 +8395,18 @@ nemo_icon_container_set_font (NemoIconContainer *container,
 }
 
 void
-nemo_icon_container_set_font_size_table (NemoIconContainer *container,
-					     const int font_size_table[NEMO_ZOOM_LEVEL_LARGEST + 1])
+nemo_icon_container_set_label_font_offset (NemoIconContainer *container,
+					       int points)
 {
-	int old_font_size;
-	int i;
-
 	g_return_if_fail (NEMO_IS_ICON_CONTAINER (container));
-	g_return_if_fail (font_size_table != NULL);
 
-	old_font_size = container->details->font_size_table[container->details->zoom_level];
-
-	for (i = 0; i <= NEMO_ZOOM_LEVEL_LARGEST; i++) {
-		if (container->details->font_size_table[i] != font_size_table[i]) {
-			container->details->font_size_table[i] = font_size_table[i];
-		}
+	if (container->details->label_font_offset == points) {
+		return;
 	}
 
-	if (old_font_size != container->details->font_size_table[container->details->zoom_level]) {
-		nemo_icon_container_invalidate_labels (container);
-		nemo_icon_container_request_update_all (container);
-	}
+	container->details->label_font_offset = points;
+	nemo_icon_container_invalidate_labels (container);
+	nemo_icon_container_request_update_all (container);
 }
 
 /**
@@ -7231,6 +8415,8 @@ nemo_icon_container_set_font_size_table (NemoIconContainer *container,
  * @data: Icon data
  *
  * Gets the description for the icon. This function may return NULL.
+ *
+ * Returns: (transfer full): free with g_free
  **/
 char*
 nemo_icon_container_get_icon_description (NemoIconContainer *container,
@@ -7370,7 +8556,7 @@ nemo_icon_container_accessible_do_action (AtkAction *accessible, int i)
 }
 
 static int
-nemo_icon_container_accessible_get_n_actions (AtkAction *accessible)
+nemo_icon_container_accessible_get_n_actions (G_GNUC_UNUSED AtkAction *accessible)
 {
 	return LAST_ACTION;
 }
@@ -7393,7 +8579,7 @@ nemo_icon_container_accessible_action_get_description (AtkAction *accessible,
 }
 
 static const char *
-nemo_icon_container_accessible_action_get_name (AtkAction *accessible, int i)
+nemo_icon_container_accessible_action_get_name (G_GNUC_UNUSED AtkAction *accessible, int i)
 {
 	g_assert (i < LAST_ACTION);
 
@@ -7401,7 +8587,7 @@ nemo_icon_container_accessible_action_get_name (AtkAction *accessible, int i)
 }
 
 static const char *
-nemo_icon_container_accessible_action_get_keybinding (AtkAction *accessible,
+nemo_icon_container_accessible_action_get_keybinding (G_GNUC_UNUSED AtkAction *accessible,
 							  int i)
 {
 	g_assert (i < LAST_ACTION);
@@ -7429,8 +8615,10 @@ nemo_icon_container_accessible_action_set_description (AtkAction *accessible,
 }
 
 static void
-nemo_icon_container_accessible_action_interface_init (AtkActionIface *iface)
+nemo_icon_container_accessible_action_interface_init (gpointer g_iface, G_GNUC_UNUSED gpointer iface_data)
 {
+	AtkActionIface *iface = g_iface;
+
 	iface->do_action = nemo_icon_container_accessible_do_action;
 	iface->get_n_actions = nemo_icon_container_accessible_get_n_actions;
 	iface->get_description = nemo_icon_container_accessible_action_get_description;
@@ -7470,7 +8658,7 @@ nemo_icon_container_accessible_update_selection (AtkObject *accessible)
 }
 
 static void
-nemo_icon_container_accessible_selection_changed_cb (NemoIconContainer *container,
+nemo_icon_container_accessible_selection_changed_cb (G_GNUC_UNUSED NemoIconContainer *container,
 							 gpointer data)
 {
 	g_signal_emit_by_name (data, "selection_changed");
@@ -7521,7 +8709,7 @@ nemo_icon_container_accessible_icon_removed_cb (NemoIconContainer *container,
 }
 
 static void
-nemo_icon_container_accessible_cleared_cb (NemoIconContainer *container,
+nemo_icon_container_accessible_cleared_cb (G_GNUC_UNUSED NemoIconContainer *container,
 					       gpointer data)
 {
 	g_signal_emit_by_name (data, "children_changed", 0, NULL, NULL);
@@ -7701,13 +8889,15 @@ nemo_icon_container_widget_to_file_operation_position (NemoIconContainer *contai
 	position->y = (int) y;
 
 	/* ensure that we end up in the middle of the icon */
-	position->x -= nemo_get_icon_size_for_zoom_level (container->details->zoom_level) / 2;
-	position->y -= nemo_get_icon_size_for_zoom_level (container->details->zoom_level) / 2;
+	position->x -= container->details->icon_size / 2;
+	position->y -= container->details->icon_size / 2;
 }
 
 static void
-nemo_icon_container_accessible_selection_interface_init (AtkSelectionIface *iface)
+nemo_icon_container_accessible_selection_interface_init (gpointer g_iface, G_GNUC_UNUSED gpointer iface_data)
 {
+	AtkSelectionIface *iface = g_iface;
+
 	iface->add_selection = nemo_icon_container_accessible_add_selection;
 	iface->clear_selection = nemo_icon_container_accessible_clear_selection;
 	iface->ref_selection = nemo_icon_container_accessible_ref_selection;
@@ -7832,8 +9022,9 @@ nemo_icon_container_accessible_finalize (GObject *object)
 }
 
 static void
-nemo_icon_container_accessible_class_init (AtkObjectClass *klass)
+nemo_icon_container_accessible_class_init (gpointer g_class, G_GNUC_UNUSED gpointer class_data)
 {
+	AtkObjectClass *klass = g_class;
 	GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
 
 	accessible_parent_class = g_type_class_peek_parent (klass);
@@ -7854,13 +9045,13 @@ nemo_icon_container_accessible_get_type (void)
 
         if (!type) {
                 static GInterfaceInfo atk_action_info = {
-                        (GInterfaceInitFunc) nemo_icon_container_accessible_action_interface_init,
+                        nemo_icon_container_accessible_action_interface_init,
                         (GInterfaceFinalizeFunc) NULL,
                         NULL
                 };
 
                 static GInterfaceInfo atk_selection_info = {
-                        (GInterfaceInitFunc) nemo_icon_container_accessible_selection_interface_init,
+                        nemo_icon_container_accessible_selection_interface_init,
                         (GInterfaceFinalizeFunc) NULL,
                         NULL
                 };
@@ -8055,7 +9246,7 @@ nemo_icon_container_finish_adding_icon (NemoIconContainer *container,
     eel_canvas_item_show (EEL_CANVAS_ITEM (icon->item));
 
     g_signal_connect_object (icon->item, "event",
-                 G_CALLBACK (item_event_callback), container, 0);
+                 G_CALLBACK (model_item_event), container, 0);
 
     g_signal_emit (container, signals[ICON_ADDED], 0, icon->data);
 }
@@ -8118,15 +9309,29 @@ nemo_icon_container_update_icon (NemoIconContainer *container,
                                  NemoIcon          *icon)
 {
     gboolean ok = FALSE;
+    EelDRect before, after;
 
-    if (icon != NULL) {
-        NemoFile *file = NEMO_FILE (icon->data);
-
-        ok = icon->ok_to_show_thumb ||
-             (nemo_file_get_load_deferred_attrs (file) == NEMO_FILE_LOAD_DEFERRED_ATTRS_PRELOAD);
+    if (icon == NULL) {
+        NEMO_ICON_CONTAINER_GET_CLASS (container)->update_icon (container, icon, ok);
+        return;
     }
 
+    ok = icon->ok_to_show_thumb ||
+         (container->details->ok_to_load_deferred_attrs &&
+          nemo_file_get_load_deferred_attrs (NEMO_FILE (icon->data)) == NEMO_FILE_LOAD_DEFERRED_ATTRS_PRELOAD);
+
+    before = nemo_icon_canvas_item_get_icon_rectangle (icon->item);
     NEMO_ICON_CONTAINER_GET_CLASS (container)->update_icon (container, icon, ok);
+    after = nemo_icon_canvas_item_get_icon_rectangle (icon->item);
+
+    /* A thumbnail is rarely the size of the type icon it replaces. The row
+       keeps its baseline only once the icon is laid out again. */
+    // codeql[cpp/equality-on-floats] any change in size is what's tested
+    if (after.x1 - after.x0 != before.x1 - before.x0 ||
+        // codeql[cpp/equality-on-floats] any change in size is what's tested
+        after.y1 - after.y0 != before.y1 - before.y0) {
+        schedule_redo_layout (container);
+    }
 }
 
 gint
@@ -8141,8 +9346,9 @@ nemo_icon_container_set_ok_to_load_deferred_attrs (NemoIconContainer *container,
 {
     container->details->ok_to_load_deferred_attrs = ok;
 
+    /* Nothing on screen has asked for a thumbnail yet, so no long wait. */
     if (ok) {
-        queue_update_visible_icons (container, INITIAL_UPDATE_VISIBLE_DELAY);
+        queue_update_visible_icons (container, NORMAL_UPDATE_VISIBLE_DELAY);
     }
 }
 
@@ -8165,7 +9371,7 @@ check_compute_stretch (int icon_x, int icon_y, int icon_size,
 
     compute_stretch (&start, &current);
 
-    return g_strdup_printf ("%d,%d:%d",
+    return g_strdup_printf ("%d,%d:%u",
                 current.icon_x,
                 current.icon_y,
                 current.icon_size);

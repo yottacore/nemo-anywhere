@@ -59,7 +59,9 @@ nemo_desktop_thumbnail_scale_down_pixbuf (GdkPixbuf *pixbuf,
 	int dx, dx_frac, dy, dy_frac;
 	div_t ddx, ddy;
 	int x, y;
-	int r, g, b, a;
+	/* A loader that ignores the asked size can hand back a source many times
+	   bigger, with more than an int's worth in one block. */
+	gint64 r, g, b, a;
 	int n_pixels;
 	gboolean has_alpha;
 	guchar *dest, *src, *xsrc, *src_pixels;
@@ -120,7 +122,8 @@ nemo_desktop_thumbnail_scale_down_pixbuf (GdkPixbuf *pixbuf,
 			r = g = b = a = 0;
 			n_pixels = 0;
 
-			src = src_pixels + s_y1 * source_rowstride + s_x1 * pixel_stride;
+			/* gsize, or a picture past 2 GB wraps the offset. */
+			src = src_pixels + (gsize) s_y1 * source_rowstride + (gsize) s_x1 * pixel_stride;
 			for (y = s_y1; y < s_y2; y++) {
 				xsrc = src;
 				if (has_alpha) {

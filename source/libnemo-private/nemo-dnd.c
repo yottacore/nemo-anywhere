@@ -31,11 +31,18 @@
 #include "nemo-link.h"
 #include <eel/eel-glib-extensions.h>
 #include <eel/eel-gtk-extensions.h>
+#include <eel/eel-stock-dialogs.h>
 #include <eel/eel-string.h>
 #include <eel/eel-vfs-extensions.h>
 #include <gtk/gtk.h>
 #include <glib/gi18n.h>
 #include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-global-preferences.h>
+#include <libnemo-private/nemo-delete-testguard.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-dnd-win32.h>
+#include <libnemo-private/nemo-drop-win32.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -92,6 +99,7 @@ nemo_drag_finalize (NemoDragInfo *drag_info)
 
 /* Functions to deal with NemoDragSelectionItems.  */
 
+/* Returns: (transfer full): freed with its list by nemo_drag_destroy_selection_list */
 NemoDragSelectionItem *
 nemo_drag_selection_item_new (void)
 {
@@ -119,6 +127,7 @@ nemo_drag_destroy_selection_list (GList *list)
 	g_list_free (list);
 }
 
+/* Returns: (transfer full): free with g_strfreev */
 char **
 nemo_drag_uri_array_from_selection_list (const GList *selection_list)
 {
@@ -132,6 +141,7 @@ nemo_drag_uri_array_from_selection_list (const GList *selection_list)
 	return uris;
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_drag_uri_list_from_selection_list (const GList *selection_list)
 {
@@ -150,6 +160,7 @@ nemo_drag_uri_list_from_selection_list (const GList *selection_list)
 	return g_list_reverse (uri_list);
 }
 
+/* Returns: (transfer full): free with g_strfreev */
 char **
 nemo_drag_uri_array_from_list (const GList *uri_list)
 {
@@ -161,7 +172,9 @@ nemo_drag_uri_array_from_list (const GList *uri_list)
 		return NULL;
 	}
 
-	uris = g_new0 (char *, g_list_length ((GList *) uri_list));
+	/* +1: the NULL terminator below is written at index n, so an n-element
+	   allocation put it one past the end. */
+	uris = g_new0 (char *, g_list_length ((GList *) uri_list) + 1);
 	for (i = 0, l = uri_list; l != NULL; l = l->next) {
 		uris[i++] = g_strdup ((char *) l->data);
 	}
@@ -170,6 +183,7 @@ nemo_drag_uri_array_from_list (const GList *uri_list)
 	return uris;
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_drag_uri_list_from_array (const char **uris)
 {
@@ -189,16 +203,17 @@ nemo_drag_uri_list_from_array (const char **uris)
 	return g_list_reverse (uri_list);
 }
 
+/* Split out from the public entry so the parser can be exercised on raw
+   bytes; GtkSelectionData is opaque and can't be built in a test.
+   Returns: (transfer full): free with nemo_drag_destroy_selection_list */
 GList *
-nemo_drag_build_selection_list (GtkSelectionData *data)
+nemo_drag_build_selection_list_from_raw (const guchar *raw, int size)
 {
 	GList *result;
 	const guchar *p, *oldp;
-	int size;
 
 	result = NULL;
-	oldp = gtk_selection_data_get_data (data);
-	size = gtk_selection_data_get_length (data);
+	oldp = raw;
 
 	while (size > 0) {
 		NemoDragSelectionItem *item;
@@ -226,13 +241,18 @@ nemo_drag_build_selection_list (GtkSelectionData *data)
 		item->uri[len] = 0;
 
 		p++;
+		/* p may now sit one past the payload, where GtkSelectionData
+		   guarantees a NUL. */
 		if (*p == '\n' || *p == '\0') {
 			result = g_list_prepend (result, item);
-			if (p == 0) {
-				g_warning ("Invalid x-special/gnome-icon-list data received: "
+			if (*p == '\0') {
+				g_debug ("Invalid x-special/gnome-icon-list data received: "
 					   "missing newline character.");
 				break;
 			} else {
+				/* same bookkeeping as the geometry path, or the next
+				   memchr scans past the end of the data */
+				size -= (p + 1) - oldp;
 				oldp = p + 1;
 				continue;
 			}
@@ -247,7 +267,7 @@ nemo_drag_build_selection_list (GtkSelectionData *data)
 						  &item->icon_x, &item->icon_y,
 						  &item->icon_width, &item->icon_height) == 4;
 		if (!item->got_icon_position) {
-			g_warning ("Invalid x-special/gnome-icon-list data received: "
+			g_debug ("Invalid x-special/gnome-icon-list data received: "
 				   "invalid icon position specification.");
 		}
 
@@ -255,7 +275,7 @@ nemo_drag_build_selection_list (GtkSelectionData *data)
 
 		p = memchr (p, '\r', size);
 		if (p == NULL || p[1] != '\n') {
-			g_warning ("Invalid x-special/gnome-icon-list data received: "
+			g_debug ("Invalid x-special/gnome-icon-list data received: "
 				   "missing newline character.");
 			if (p == NULL) {
 				break;
@@ -269,6 +289,15 @@ nemo_drag_build_selection_list (GtkSelectionData *data)
 	}
 
 	return g_list_reverse (result);
+}
+
+/* Returns: (transfer full): free with nemo_drag_destroy_selection_list */
+GList *
+nemo_drag_build_selection_list (GtkSelectionData *data)
+{
+	return nemo_drag_build_selection_list_from_raw (
+		gtk_selection_data_get_data (data),
+		gtk_selection_data_get_length (data));
 }
 
 static gboolean
@@ -436,23 +465,55 @@ source_is_deletable (GFile *file)
 	return ret;
 }
 
-static gboolean
-uri_contains_desktop (const gchar *uri)
+/* A file dragged in from another program has no NemoFile yet, so its
+ * filesystem is looked up here and kept for the rest of the drag. Without it a
+ * drag from another file manager copies where it should move. */
+static void
+remember_source_filesystem (const char  *dropped_uri,
+                            gchar      **source_fs,
+                            gboolean    *can_delete_source)
 {
-    gchar *real_desktop_uri;
+    GFile *source_file;
+    GFileInfo *fs_info;
+    GError *error = NULL;
 
-    if (eel_uri_is_desktop (uri)) {
-        return TRUE;
+    if (*source_fs != NULL) {
+        return;
     }
 
-    real_desktop_uri = nemo_get_desktop_directory_uri ();
+    source_file = g_file_new_for_uri (dropped_uri);
 
-    if (g_str_has_prefix (uri, real_desktop_uri)) {
-        g_free (real_desktop_uri);
-        return TRUE;
+    if (!g_file_is_native (source_file)) {
+        g_object_unref (source_file);
+        return;
     }
 
-    return FALSE;
+    fs_info = g_file_query_info (source_file,
+                                 G_FILE_ATTRIBUTE_ID_FILESYSTEM "," G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE,
+                                 G_FILE_QUERY_INFO_NONE,
+                                 NULL,
+                                 &error);
+
+    if (error != NULL || fs_info == NULL) {
+        /* Nothing is kept on a failure, so this runs on every motion event. */
+        g_debug ("Can't read the filesystem of a dragged file: %s",
+                 error != NULL ? error->message : "no info returned");
+        g_clear_error (&error);
+        *can_delete_source = FALSE;
+    } else {
+        if (g_file_info_has_attribute (fs_info, G_FILE_ATTRIBUTE_ID_FILESYSTEM)) {
+            *source_fs = g_strdup (g_file_info_get_attribute_string (fs_info,
+                                                                     G_FILE_ATTRIBUTE_ID_FILESYSTEM));
+        }
+
+        if (g_file_info_has_attribute (fs_info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)) {
+            *can_delete_source = g_file_info_get_attribute_boolean (fs_info,
+                                                                    G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE);
+        }
+    }
+
+    g_clear_object (&fs_info);
+    g_object_unref (source_file);
 }
 
 void
@@ -466,14 +527,16 @@ nemo_drag_default_drop_action_for_icons (GdkDragContext *context,
 	gboolean same_fs;
 	gboolean target_is_source_parent;
 	gboolean source_deletable;
+	GdkDragAction forced = 0;
 	const char *dropped_uri;
 	GFile *target, *dropped, *dropped_directory;
 	GdkDragAction actions;
 	NemoFile *dropped_file, *target_file;
     gboolean fav_target, fav_item;
 
+	/* Some cases below set it only for a move. */
+	*action = 0;
 	if (target_uri_string == NULL) {
-		*action = 0;
 		return;
 	}
 
@@ -492,7 +555,19 @@ nemo_drag_default_drop_action_for_icons (GdkDragContext *context,
         return;
     }
 
-	actions = gdk_drag_context_get_actions (context) & (GDK_ACTION_MOVE | GDK_ACTION_COPY);
+#ifdef G_OS_WIN32
+	/* A held modifier says outright what to do, and on Windows it can't
+	 * reach us any other way - see nemo_dnd_win32_modifier_action. The
+	 * toolkit there always offers copy and move, so a link or the menu has
+	 * to go before the checks below, where it would be on X11. */
+	forced = nemo_dnd_win32_modifier_action ();
+	if (forced == GDK_ACTION_LINK || forced == GDK_ACTION_ASK) {
+		*action = forced;
+		return;
+	}
+#endif
+
+	actions = nemo_drag_offered_actions (context) & (GDK_ACTION_MOVE | GDK_ACTION_COPY);
 	if (actions == 0) {
 		 /* We can't use copy or move, just go with the suggested action. */
 		*action = gdk_drag_context_get_suggested_action (context);
@@ -507,52 +582,8 @@ nemo_drag_default_drop_action_for_icons (GdkDragContext *context,
 
     dropped_file = nemo_file_get_existing_by_uri (dropped_uri);
 
-    /* To/from desktop preparation - since we are separate processes, we don't have the full filesystem
-     * info on the source and destination - we only have the destination info.  Creating a NemoFile for it
-     * is an async operation, so here we'll grab the source filesystem type and store it for the duration of
-     * the drag.  We can use it to compare below with the destination type to ensure a proper move action -
-     * (we default to copy when we can't confirm source and destination fs types are the same.)
-     */
-    if (dropped_file == NULL && (uri_contains_desktop (target_uri_string) || uri_contains_desktop (dropped_uri))) {
-        if (*source_fs == NULL) {
-            GFile *source_file;
-
-            source_file = g_file_new_for_uri (dropped_uri);
-
-            if (g_file_is_native (source_file)) {
-                GFileInfo *fs_info;
-                GError *error = NULL;
-
-                fs_info = g_file_query_info (source_file,
-                                             G_FILE_ATTRIBUTE_ID_FILESYSTEM "," G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE,
-                                             G_FILE_QUERY_INFO_NONE,
-                                             NULL,
-                                             &error);
-
-                if (error != NULL) {
-                    g_warning ("Cannot fetch filesystem type for drag involving the desktop: %s", error->message);
-                    g_clear_error (&error);
-                } else {
-                    if (g_file_info_has_attribute (fs_info, G_FILE_ATTRIBUTE_ID_FILESYSTEM)) {
-                        *source_fs = g_strdup (g_file_info_get_attribute_string (fs_info,
-                                                                                 G_FILE_ATTRIBUTE_ID_FILESYSTEM));
-                    } else {
-                        *source_fs = NULL;
-                    }
-
-                    if (g_file_info_has_attribute (fs_info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE)) {
-                        *can_delete_source = g_file_info_get_attribute_boolean (fs_info,
-                                                                                G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE);
-                    } else {
-                        *can_delete_source = FALSE;
-                    }
-                }
-
-                g_object_unref (fs_info);
-            }
-
-            g_object_unref (source_file);
-        }
+    if (dropped_file == NULL) {
+        remember_source_filesystem (dropped_uri, source_fs, can_delete_source);
     }
 
 	target_file = nemo_file_get_existing_by_uri (target_uri_string);
@@ -625,7 +656,9 @@ nemo_drag_default_drop_action_for_icons (GdkDragContext *context,
 	}
 	source_deletable = source_is_deletable (dropped);
 
-	if ((same_fs && (source_deletable || *can_delete_source)) || target_is_source_parent ||
+	if (forced != 0) {
+		*action = forced;
+	} else if ((same_fs && (source_deletable || *can_delete_source)) || target_is_source_parent ||
 	    g_file_has_uri_scheme (dropped, "trash")) {
 		if (actions & GDK_ACTION_MOVE) {
 			*action = GDK_ACTION_MOVE;
@@ -645,16 +678,86 @@ nemo_drag_default_drop_action_for_icons (GdkDragContext *context,
 	
 }
 
+/* The first uri a text/uri-list payload names, which is all the move-or-copy
+ * decision needs - a drag is one place to another, whatever is in it.
+ * Returns: (transfer full): free with g_free */
+char *
+nemo_drag_first_uri (const GtkSelectionData *data)
+{
+	char **uris;
+	char *first = NULL;
+
+	if (data == NULL) {
+		return NULL;
+	}
+
+	uris = gtk_selection_data_get_uris (data);
+	if (uris != NULL && uris[0] != NULL) {
+		first = g_strdup (uris[0]);
+	}
+
+	g_strfreev (uris);
+	return first;
+}
+
+/* Files dragged in from a program that isn't nemo arrive as a plain uri list,
+ * with none of the per-icon detail, so this is the whole decision for them. It
+ * has to come to the same answer as the icon-list path above or a drag from
+ * another file manager behaves differently from one out of our own window. */
 GdkDragAction
 nemo_drag_default_drop_action_for_uri_list (GdkDragContext *context,
-						const char *target_uri_string)
+						const char *target_uri_string,
+						const char *dropped_uri,
+						gchar **source_fs,
+						gboolean *can_delete_source)
 {
-	if (eel_uri_is_trash (target_uri_string) && (gdk_drag_context_get_actions (context) & GDK_ACTION_MOVE)) {
+	return nemo_drag_drop_action_for_uri_list (nemo_drag_offered_actions (context),
+						   gdk_drag_context_get_suggested_action (context),
+						   target_uri_string, dropped_uri,
+						   source_fs, can_delete_source);
+}
+
+GdkDragAction
+nemo_drag_drop_action_for_uri_list (GdkDragAction actions,
+				    GdkDragAction suggested,
+				    const char *target_uri_string,
+				    const char *dropped_uri,
+				    gchar **source_fs,
+				    gboolean *can_delete_source)
+{
+	GdkDragAction forced = 0;
+	NemoFile *target_file;
+	gboolean same_fs;
+
+	if (eel_uri_is_trash (target_uri_string) && (actions & GDK_ACTION_MOVE)) {
 		/* Only move to Trash */
 		return GDK_ACTION_MOVE;
-	} else {
-		return gdk_drag_context_get_suggested_action (context);
 	}
+
+#ifdef G_OS_WIN32
+	forced = nemo_dnd_win32_modifier_action ();
+#endif
+
+	if (forced != 0) {
+		return forced;
+	}
+
+	if (dropped_uri == NULL || target_uri_string == NULL) {
+		return suggested;
+	}
+
+	remember_source_filesystem (dropped_uri, source_fs, can_delete_source);
+
+	target_file = nemo_file_get_existing_by_uri (target_uri_string);
+	same_fs = check_same_fs (target_file, NULL, *source_fs);
+
+	nemo_file_unref (target_file);
+
+	if (same_fs && *can_delete_source && (actions & GDK_ACTION_MOVE)) {
+		return GDK_ACTION_MOVE;
+	}
+
+	return suggested;
 }
 
 /* Encode a "x-special/gnome-icon-list" selection.
@@ -662,7 +765,7 @@ nemo_drag_default_drop_action_for_uri_list (GdkDragContext *context,
    the location and size of each icon relative to the cursor.
 */
 static void
-add_one_gnome_icon (const char *uri, const char *path_str, int x, int y, int w, int h,
+add_one_gnome_icon (const char *uri, G_GNUC_UNUSED const char *path_str, int x, int y, int w, int h,
 		    gpointer data)
 {
 	GString *result;
@@ -747,7 +850,7 @@ add_one_compatible_uri (const char *uri, int x, int y, int w, int h, gpointer da
 #endif
 
 static void
-add_one_uri (const char *uri, const char *path_str, int x, int y, int w, int h, gpointer data)
+add_one_uri (const char *uri, G_GNUC_UNUSED const char *path_str, G_GNUC_UNUSED int x, G_GNUC_UNUSED int y, G_GNUC_UNUSED int w, G_GNUC_UNUSED int h, gpointer data)
 {
 	GString *result;
 	
@@ -758,7 +861,7 @@ add_one_uri (const char *uri, const char *path_str, int x, int y, int w, int h, 
 }
 
 static void
-add_one_path (const char *uri, const char *path_str, int x, int y, int w, int h, gpointer data)
+add_one_path (G_GNUC_UNUSED const char *uri, const char *path_str, G_GNUC_UNUSED int x, G_GNUC_UNUSED int y, G_GNUC_UNUSED int w, G_GNUC_UNUSED int h, gpointer data)
 {
     GString *result;
 
@@ -768,41 +871,61 @@ add_one_path (const char *uri, const char *path_str, int x, int y, int w, int h,
     g_string_append (result, "\r\n");
 }
 
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_drag_selection_payload (guint info,
+			     gpointer container_context,
+			     NemoDragEachSelectedItemIterator each_selected_item_iterator)
+{
+	GString *result;
+	NemoDragEachSelectedItemDataGet add_one;
+
+	switch (info) {
+	case NEMO_ICON_DND_GNOME_ICON_LIST:
+		add_one = add_one_gnome_icon;
+		break;
+
+	case NEMO_ICON_DND_URI_LIST:
+		add_one = add_one_uri;
+		break;
+
+	case NEMO_ICON_DND_TEXT:
+		add_one = add_one_path;
+		break;
+
+	default:
+		return NULL;
+	}
+
+	result = g_string_new (NULL);
+	(* each_selected_item_iterator) (add_one, container_context, result);
+
+	return g_string_free (result, FALSE);
+}
+
 /* Common function for drag_data_get_callback calls.
  * Returns FALSE if it doesn't handle drag data */
 gboolean
-nemo_drag_drag_data_get (GtkWidget *widget,
-			GdkDragContext *context,
+nemo_drag_drag_data_get (G_GNUC_UNUSED GtkWidget *widget,
+			G_GNUC_UNUSED GdkDragContext *context,
 			GtkSelectionData *selection_data,
 			guint info,
-			guint32 time,
+			G_GNUC_UNUSED guint32 time,
 			gpointer container_context,
 			NemoDragEachSelectedItemIterator each_selected_item_iterator)
 {
-	GString *result;
-		
-	switch (info) {
-	case NEMO_ICON_DND_GNOME_ICON_LIST:
-		result = g_string_new (NULL);
-		(* each_selected_item_iterator) (add_one_gnome_icon, container_context, result);
-		break;
-		
-	case NEMO_ICON_DND_URI_LIST:
-		result = g_string_new (NULL);
-		(* each_selected_item_iterator) (add_one_uri, container_context, result);
-		break;
-    case NEMO_ICON_DND_TEXT:
-        result = g_string_new (NULL);
-        (* each_selected_item_iterator) (add_one_path, container_context, result);
-        break;
-	default:
+	char *result;
+
+	result = nemo_drag_selection_payload (info, container_context,
+					      each_selected_item_iterator);
+	if (result == NULL) {
 		return FALSE;
 	}
-	
+
 	gtk_selection_data_set (selection_data,
 				gtk_selection_data_get_target (selection_data),
-				8, (guchar *) result->str, result->len);
-	g_string_free (result, TRUE);
+				8, (guchar *) result, strlen (result));
+	g_free (result);
 
 	return TRUE;
 }
@@ -814,7 +937,7 @@ typedef struct
 } DropActionMenuData;
 
 static void
-menu_deactivate_callback (GtkWidget *menu,
+menu_deactivate_callback (G_GNUC_UNUSED GtkWidget *menu,
 			  gpointer   data)
 {
 	DropActionMenuData *damd;
@@ -864,6 +987,52 @@ append_drop_action_menu_item (GtkWidget          *menu,
 	gtk_widget_show (menu_item);
 }
 
+#ifdef G_OS_WIN32
+#define ASKED_KEY "nemo-drag-asked"
+#endif
+
+void
+nemo_drag_status (GdkDragContext *context,
+		  GdkDragAction   action,
+		  guint32         time)
+{
+#ifdef G_OS_WIN32
+	/* The toolkit on Windows turns an ask into no drop at all, so Windows
+	 * never makes the drop and the menu never comes up. It is told copy, which
+	 * nearly every drag allows, and the ask is kept on the drag. */
+	g_object_set_data (G_OBJECT (context), ASKED_KEY,
+			   GINT_TO_POINTER (action == GDK_ACTION_ASK));
+	if (action == GDK_ACTION_ASK) {
+		action = GDK_ACTION_COPY;
+	}
+#endif
+	gdk_drag_status (context, action, time);
+}
+
+GdkDragAction
+nemo_drag_selected_action (GdkDragContext *context)
+{
+#ifdef G_OS_WIN32
+	if (g_object_get_data (G_OBJECT (context), ASKED_KEY) != NULL) {
+		return GDK_ACTION_ASK;
+	}
+#endif
+	return gdk_drag_context_get_selected_action (context);
+}
+
+GdkDragAction
+nemo_drag_offered_actions (GdkDragContext *context)
+{
+#ifdef G_OS_WIN32
+	/* What the toolkit says there is fixed, and leaves out link. What the
+	 * program the drag came from allows is kept as it comes in. */
+	(void) context;
+	return nemo_drop_win32_offered_actions ();
+#else
+	return gdk_drag_context_get_actions (context);
+#endif
+}
+
 /* Pops up a menu of actions to perform on dropped files */
 GdkDragAction
 nemo_drag_drop_action_ask (GtkWidget *widget,
@@ -879,18 +1048,18 @@ nemo_drag_drop_action_ask (GtkWidget *widget,
 	menu = gtk_menu_new ();
 	gtk_menu_set_screen (GTK_MENU (menu), gtk_widget_get_screen (widget));
 	
-	append_drop_action_menu_item (menu, _("_Move Here"),
+	append_drop_action_menu_item (menu, _("_Move here"),
 				      GDK_ACTION_MOVE,
 				      (actions & GDK_ACTION_MOVE) != 0,
 				      &damd);
 
-	append_drop_action_menu_item (menu, _("_Copy Here"),
+	append_drop_action_menu_item (menu, _("_Copy here"),
 				      GDK_ACTION_COPY,
 				      (actions & GDK_ACTION_COPY) != 0,
 				      &damd);
 	
-	/* Windows creates a .lnk shortcut here (no POSIX symlink needed). */
-	append_drop_action_menu_item (menu, _("_Link Here"),
+	/* Opens the Make link dialog. */
+	append_drop_action_menu_item (menu, _("_Link here..."),
 				      GDK_ACTION_LINK,
 				      (actions & GDK_ACTION_LINK) != 0,
 				      &damd);
@@ -923,6 +1092,142 @@ nemo_drag_drop_action_ask (GtkWidget *widget,
 	g_object_unref (menu);
 
 	return damd.chosen;
+}
+
+gboolean
+nemo_drag_confirm_needed (GdkDragAction action,
+			      const char   *target_uri)
+{
+	/* The trash asks for itself, under its own setting. */
+	if (target_uri != NULL && eel_uri_is_trash (target_uri)) {
+		return FALSE;
+	}
+
+	switch (action) {
+	case GDK_ACTION_MOVE:
+		/* Armed, the test guard asks about every move job, so this would
+		   be the same question twice. */
+		if (nemo_delete_testguard_armed ()) {
+			return FALSE;
+		}
+		return nemo_config_get_boolean (nemo_preferences,
+						NEMO_PREFERENCES_CONFIRM_DRAG_MOVE);
+	case GDK_ACTION_COPY:
+		return nemo_config_get_boolean (nemo_preferences,
+						NEMO_PREFERENCES_CONFIRM_DRAG_COPY);
+	case GDK_ACTION_LINK:
+	case GDK_ACTION_DEFAULT:
+		/* Both end up as links, and the Make link dialog asks. */
+		return FALSE;
+	default:
+		return FALSE;
+	}
+}
+
+/* Full destination, spelled the way the location bar would. */
+static char *
+drag_parse_name (const char *uri)
+{
+	GFile *file;
+	char  *path;
+
+	if (uri == NULL) {
+		return NULL;
+	}
+
+	file = g_file_new_for_uri (uri);
+	path = g_file_get_parse_name (file);
+	g_object_unref (file);
+
+	return path;
+}
+
+/* Basename of a URI, for the prompt. NULL when there is nothing to show. */
+static char *
+drag_display_name (const char *uri)
+{
+	GFile *file;
+	char  *name;
+
+	if (uri == NULL) {
+		return NULL;
+	}
+
+	file = g_file_new_for_uri (uri);
+	name = g_file_get_basename (file);
+	g_object_unref (file);
+
+	if (name != NULL && *name == '\0') {
+		g_clear_pointer (&name, g_free);
+	}
+
+	return name;
+}
+
+gboolean
+nemo_drag_confirm_drop (GtkWidget     *parent,
+			    GdkDragAction  action,
+			    const GList   *item_uris,
+			    const char    *target_uri)
+{
+	char       *folder, *item, *primary, *where;
+	const char *verb;
+	guint       count;
+	int         response;
+
+	count = g_list_length ((GList *) item_uris);
+
+	if (count == 0 || !nemo_drag_confirm_needed (action, target_uri)) {
+		return TRUE;
+	}
+
+	folder = drag_display_name (target_uri);
+	if (folder == NULL) {
+		folder = g_strdup (target_uri != NULL ? target_uri : "");
+	}
+	item = count == 1 ? drag_display_name (item_uris->data) : NULL;
+
+	/* The named form covers one item, so the singular below is never used -
+	   it is there for the languages whose plural form varies with the count. */
+	switch (action) {
+	case GDK_ACTION_MOVE:
+		primary = item != NULL
+			? g_strdup_printf (_("Move \"%s\" to \"%s\"?"), item, folder)
+			: g_strdup_printf (ngettext ("Move %u item to \"%s\"?",
+						     "Move %u items to \"%s\"?", count),
+					   count, folder);
+		verb = _("_Move");
+		break;
+	case GDK_ACTION_COPY:
+		primary = item != NULL
+			? g_strdup_printf (_("Copy \"%s\" to \"%s\"?"), item, folder)
+			: g_strdup_printf (ngettext ("Copy %u item to \"%s\"?",
+						     "Copy %u items to \"%s\"?", count),
+					   count, folder);
+		verb = _("_Copy");
+		break;
+	default:
+		primary = item != NULL
+			? g_strdup_printf (_("Link \"%s\" in \"%s\"?"), item, folder)
+			: g_strdup_printf (ngettext ("Link %u item in \"%s\"?",
+						     "Link %u items in \"%s\"?", count),
+					   count, folder);
+		verb = _("_Link");
+		break;
+	}
+
+	where = drag_parse_name (target_uri);
+
+	response = eel_run_simple_dialog (parent, TRUE, GTK_MESSAGE_QUESTION,
+					  primary, where,
+					  GTK_STOCK_CANCEL, verb, NULL);
+
+	g_free (primary);
+	g_free (where);
+	g_free (folder);
+	g_free (item);
+
+	return response == 1;
 }
 
 gboolean

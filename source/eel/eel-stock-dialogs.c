@@ -85,7 +85,7 @@ timed_wait_hash_equal (gconstpointer value1, gconstpointer value2)
 }
 
 static void
-timed_wait_delayed_close_destroy_dialog_callback (GtkWidget *object, gpointer callback_data)
+timed_wait_delayed_close_destroy_dialog_callback (G_GNUC_UNUSED GtkWidget *object, gpointer callback_data)
 {
 	g_source_remove (GPOINTER_TO_UINT (callback_data));
 }
@@ -177,10 +177,35 @@ timed_wait_dialog_destroy_callback (GtkWidget *object, gpointer callback_data)
 
 static void
 trash_dialog_response_callback (GtkDialog *dialog,
-				int response_id,
-				TimedWait *wait)
+				G_GNUC_UNUSED int response_id,
+				G_GNUC_UNUSED TimedWait *wait)
 {
 	gtk_widget_destroy (GTK_WIDGET (dialog));
+}
+
+static void
+show_focus_on_map (GtkWidget *dialog, G_GNUC_UNUSED gpointer data)
+{
+	gtk_window_set_focus_visible (GTK_WINDOW (dialog), TRUE);
+}
+
+/* GTK hides the focus ring at map unless the parent showed one, so a dialog
+   opened by mouse wouldn't show which button Enter takes. */
+void
+eel_dialog_set_default (GtkDialog *dialog, int response_id)
+{
+	GtkWidget *button;
+
+	gtk_dialog_set_default_response (dialog, response_id);
+	button = gtk_dialog_get_widget_for_response (dialog, response_id);
+	if (button == NULL) {
+		return;
+	}
+	gtk_widget_grab_focus (button);
+	if (g_object_get_data (G_OBJECT (dialog), "eel-dialog-shows-focus") == NULL) {
+		g_object_set_data (G_OBJECT (dialog), "eel-dialog-shows-focus", GINT_TO_POINTER (1));
+		g_signal_connect (dialog, "map", G_CALLBACK (show_focus_on_map), NULL);
+	}
 }
 
 static gboolean
@@ -206,7 +231,7 @@ timed_wait_callback (gpointer callback_data)
 		      NULL);
 
 	gtk_dialog_add_button (GTK_DIALOG (dialog), button, GTK_RESPONSE_OK);
-	gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+	eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
 
 	/* The contents are often very small, causing tiny little
 	 * dialogs with their titles clipped if you just let gtk
@@ -320,6 +345,10 @@ make_message_labels_selectable (GtkMessageDialog *dialog)
 	for (l = children; l != NULL; l = l->next) {
 		if (GTK_IS_LABEL (l->data)) {
 			gtk_label_set_selectable (GTK_LABEL (l->data), TRUE);
+			/* Selectable labels are focusable, so the first one grabs focus
+			   with the whole message highlighted and the default button
+			   unfocused. Copying still works from the pointer. */
+			gtk_widget_set_can_focus (GTK_WIDGET (l->data), FALSE);
 		}
 	}
 	g_list_free (children);
@@ -368,10 +397,14 @@ eel_run_simple_dialog (GtkWidget *parent, gboolean ignore_close_box,
 			break;
 		}
 		gtk_dialog_add_button (GTK_DIALOG (dialog), button_title, response_id);
-		gtk_dialog_set_default_response (GTK_DIALOG (dialog), response_id);
 		response_id++;
 	}
 	va_end (button_title_args);
+
+	/* The last button is the one that goes ahead. */
+	if (response_id > 0) {
+		eel_dialog_set_default (GTK_DIALOG (dialog), response_id - 1);
+	}
 
 	/* Run it. */
         gtk_widget_show (dialog);
@@ -406,6 +439,10 @@ create_message_dialog (const char *primary_text,
 		      NULL);
 
 	make_message_labels_selectable (GTK_MESSAGE_DIALOG (dialog));
+
+	if (buttons_type == GTK_BUTTONS_OK) {
+		eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+	}
 
 	return GTK_DIALOG (dialog);
 }
@@ -444,11 +481,11 @@ show_ok_dialog (const char *primary_text,
 
 	dialog = show_message_dialog (primary_text, secondary_text, type,
 				      GTK_BUTTONS_OK, NULL, parent);
-	gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-	
+
 	return dialog;
 }
 
+/* Returns: (transfer none): a toplevel; destroy with gtk_widget_destroy */
 GtkDialog *
 eel_create_info_dialog (const char *primary_text,
 			const char *secondary_text,
@@ -460,6 +497,7 @@ eel_create_info_dialog (const char *primary_text,
 				      parent);
 }
 
+/* Returns: (transfer none): destroys itself on response */
 GtkDialog *
 eel_show_info_dialog (const char *primary_text,
 		      const char *secondary_text,
@@ -470,6 +508,7 @@ eel_show_info_dialog (const char *primary_text,
 			    GTK_MESSAGE_INFO, parent);
 }
 
+/* Returns: (transfer none): destroys itself on response */
 GtkDialog *
 eel_show_info_dialog_with_details (const char *primary_text,
 				   const char *secondary_text,
@@ -495,6 +534,7 @@ eel_show_info_dialog_with_details (const char *primary_text,
 }
 
 
+/* Returns: (transfer none): destroys itself on response */
 GtkDialog *
 eel_show_warning_dialog (const char *primary_text,
 			 const char *secondary_text,
@@ -506,6 +546,7 @@ eel_show_warning_dialog (const char *primary_text,
 }
 
 
+/* Returns: (transfer none): destroys itself on response */
 GtkDialog *
 eel_show_error_dialog (const char *primary_text,
 		       const char *secondary_text,
@@ -516,6 +557,7 @@ eel_show_error_dialog (const char *primary_text,
 			       GTK_MESSAGE_ERROR, parent);
 }
 
+/* Returns: (transfer none): destroys itself on response */
 GtkDialog *
 eel_show_error_dialog_with_details (const char *primary_text,
 				    const char *secondary_text,
@@ -551,6 +593,8 @@ eel_show_error_dialog_with_details (const char *primary_text,
  * @yes_label: The label of the "yes" button.
  * @no_label: The label of the "no" button.
  * @parent: The parent window for this dialog.
+ *
+ * Returns: (transfer none): a toplevel; destroy with gtk_widget_destroy
  */
 GtkDialog *
 eel_show_yes_no_dialog (const char *primary_text, 
@@ -581,6 +625,8 @@ eel_show_yes_no_dialog (const char *primary_text,
  * @answer_0: The label of the leftmost button (index 0)
  * @answer_1: The label of the 2nd-to-leftmost button (index 1)
  * @parent: The parent window for this dialog.
+ *
+ * Returns: (transfer none): a toplevel; destroy with gtk_widget_destroy
  */
 GtkDialog *
 eel_create_question_dialog (const char *primary_text,
@@ -599,5 +645,7 @@ eel_create_question_dialog (const char *primary_text,
 					GTK_BUTTONS_NONE,
 					parent);
 	gtk_dialog_add_buttons (dialog, answer_1, response_1, answer_2, response_2, NULL);
+	/* The second answer is on the right, where the one that goes ahead is. */
+	eel_dialog_set_default (dialog, response_2);
 	return dialog;
 }

@@ -115,12 +115,17 @@ typedef enum {
 } NemoFileLoadDeferredAttrs;
 
 /* Emblems sometimes displayed for NemoFiles. Do not localize. */ 
-#define NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK "symbolic-link"
+/* The 2 link emblems are our own art. A themed name can't be used for them:
+   an icon added by resource path is searched only after every theme, so a theme
+   that has emblem-symbolic-link always wins, and most themes draw that as
+   the same arrow-in-a-box Windows uses for a shortcut. */
+#define NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK "nemo-emblem-symlink"
 #define NEMO_FILE_EMBLEM_NAME_CANT_READ "unreadable"
 #define NEMO_FILE_EMBLEM_NAME_CANT_WRITE "readonly"
 #define NEMO_FILE_EMBLEM_NAME_TRASH "trash"
 #define NEMO_FILE_EMBLEM_NAME_NOTE "note"
 #define NEMO_FILE_EMBLEM_NAME_FAVORITE "favorite"
+#define NEMO_FILE_EMBLEM_NAME_SHORTCUT "nemo-emblem-shortcut"
 
 typedef void (*NemoFileCallback)          (NemoFile  *file,
 				               gpointer       callback_data);
@@ -151,6 +156,8 @@ NemoFile *          nemo_file_get_by_uri                        (const char     
 /* Get a file only if the nemo version already exists */
 NemoFile *          nemo_file_get_existing                      (GFile                          *location);
 NemoFile *          nemo_file_get_existing_by_uri               (const char                     *uri);
+/* For nemo_metadata_store_watch. */
+void                nemo_file_take_stored_metadata              (const char *uri, const char *key, const char *value, char **values);
 
 /* Covers for g_object_ref and g_object_unref that provide two conveniences:
  * 1) Using these is type safe.
@@ -188,6 +195,14 @@ void                    nemo_file_increment_thumbnail_try_count     (NemoFile   
 /* Basic attributes for file objects. */
 gboolean                nemo_file_contains_text                     (NemoFile                   *file);
 char *                  nemo_file_get_display_name                  (NemoFile                   *file);
+char *                  nemo_file_get_status_name                   (NemoFile                   *file,
+									 gboolean                    in_search);
+char *                  nemo_file_get_rename_name                   (NemoFile                   *file);
+/* A folder New folder just made, whose first name can be a path. Taking the
+   mark clears it, and it is set again when that name changed nothing. */
+void                    nemo_file_set_fresh_folder                  (NemoFile                   *file,
+									 gboolean                    fresh);
+gboolean                nemo_file_take_fresh_folder                 (NemoFile                   *file);
 char *                  nemo_file_get_edit_name                     (NemoFile                   *file);
 char *                  nemo_file_get_name                          (NemoFile                   *file);
 const char *            nemo_file_peek_name                         (NemoFile                   *file);
@@ -213,6 +228,7 @@ gboolean                nemo_file_is_mime_type                      (NemoFile   
 									 const char                     *mime_type);
 gboolean                nemo_file_is_launchable                     (NemoFile                   *file);
 gboolean                nemo_file_is_symbolic_link                  (NemoFile                   *file);
+gboolean                nemo_file_is_lnk                            (NemoFile                   *file);
 gboolean                nemo_file_is_mountpoint                     (NemoFile                   *file);
 GMount *                nemo_file_get_mount                         (NemoFile                   *file);
 void                    nemo_file_set_mount                         (NemoFile                   *file,
@@ -246,12 +262,26 @@ NemoRequestStatus   nemo_file_get_deep_counts                   (NemoFile       
 									 guint                          *directory_count,
 									 guint                          *file_count,
 									 guint                          *unreadable_directory_count,
-                                     guint                          *hidden_count,
+                                     guint                          *hidden_directory_count,
+                                     guint                          *hidden_file_count,
 									 goffset                         *total_size,
 									 gboolean                        force);
 gboolean                nemo_file_should_show_thumbnail             (NemoFile                   *file);
+void                    nemo_file_set_show_thumbnails               (NemoFile                   *folder,
+                                                                     gboolean                    show);
+void                    nemo_file_forget_show_thumbnails            (NemoFile                   *folder);
 void                    nemo_file_delete_thumbnail                  (NemoFile                   *file);
 gboolean                nemo_file_has_loaded_thumbnail              (NemoFile                   *file);
+void                    nemo_file_count_thumbnail                   (NemoFile                   *file,
+                                                                     guint                      *shown,
+                                                                     guint                      *wanted);
+/* Not drawn yet and nothing asked about it, but a thumbnail could be made:
+ * what a folder rendered ahead of time queues. */
+gboolean                nemo_file_wants_thumbnail_ahead             (NemoFile                   *file);
+/* Made already and waiting in the store, not held, so it can be read back
+ * cheaply once it is near the view. */
+gboolean                nemo_file_wants_thumbnail_near_view         (NemoFile                   *file);
+void                    nemo_file_forget_held_thumbnail             (NemoFile                   *file);
 gboolean                nemo_file_should_show_directory_item_count  (NemoFile                   *file);
 gboolean                nemo_file_should_show_type                  (NemoFile                   *file);
 GList *                 nemo_file_get_keywords                      (NemoFile                   *file);
@@ -427,6 +457,9 @@ gboolean                nemo_file_matches_uri                       (NemoFile   
 
 /* Is the file local? */
 gboolean                nemo_file_is_local                          (NemoFile                   *file);
+gboolean                nemo_file_is_on_a_share                     (NemoFile                   *file);
+void                    nemo_file_look_at_link                      (NemoFile                   *file);
+gboolean                nemo_file_link_is_unfollowed                (NemoFile                   *file);
 
 /* Comparing two file objects for sorting */
 NemoFileSortType    nemo_file_get_default_sort_type             (NemoFile                   *file,
@@ -464,6 +497,8 @@ int                     nemo_file_compare_location                  (NemoFile   
 
 /* filtering functions for use by various directory views */
 gboolean                nemo_file_is_hidden_file                    (NemoFile                   *file);
+gboolean                nemo_file_is_hidden_dot_file                (NemoFile                   *file);
+gboolean                nemo_file_name_is_hidden_dot_file           (const char                 *name);
 gboolean                nemo_file_should_show                       (NemoFile                   *file,
 									 gboolean                        show_hidden,
 									 gboolean                        show_foreign);
@@ -523,6 +558,7 @@ void                    nemo_file_list_cancel_call_when_ready       (NemoFileLis
 
 char *   nemo_file_get_owner_as_string            (NemoFile          *file,
                                                           gboolean           include_real_name);
+char *   nemo_file_get_owner_real_name            (NemoFile          *file);
 char *   nemo_file_get_type_as_string             (NemoFile          *file);
 char *   nemo_file_get_detailed_type_as_string    (NemoFile          *file);
 
@@ -599,7 +635,8 @@ typedef struct {
 							  guint                  *directory_count,
 							  guint                  *file_count,
 							  guint                  *unreadable_directory_count,
-                              guint                  *hidden_count,
+                              guint                  *hidden_directory_count,
+                              guint                  *hidden_file_count,
 							  goffset       *total_size);
 	gboolean              (* get_date)               (NemoFile           *file,
 							  NemoDateType        type,

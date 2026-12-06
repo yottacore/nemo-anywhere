@@ -11,7 +11,9 @@
 #include "nemo-file.h"
 #include <glib.h>
 #include <libnemo-private/nemo-action-manager.h>
+#include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-action-symbols.h>
+#include <libnemo-private/nemo-user-text.h>
 #include "nemo-global-preferences.h"
 
 G_DEFINE_TYPE (NemoActionConfigWidget, nemo_action_config_widget, NEMO_TYPE_CONFIG_BASE_WIDGET);
@@ -54,7 +56,7 @@ get_button_for_row (GtkWidget *row)
 }
 
 static void
-on_row_activated (GtkWidget *box, GtkWidget *row, GtkWidget *widget)
+on_row_activated (G_GNUC_UNUSED GtkWidget *box, GtkWidget *row, G_GNUC_UNUSED GtkWidget *widget)
 {
     GtkWidget *button = get_button_for_row (row);
 
@@ -116,34 +118,32 @@ make_action_proxy (const gchar *filename, const gchar *fullpath)
 
     ActionProxy *proxy = g_new0 (ActionProxy, 1);
 
-    gchar *name = g_key_file_get_locale_string (key_file,
-                                                ACTION_FILE_GROUP,
-                                                KEY_NAME,
-                                                NULL,
-                                                NULL);
+    gchar *name = nemo_user_text_get_locale_string (key_file,
+                                                    ACTION_FILE_GROUP,
+                                                    KEY_NAME,
+                                                    NULL);
     if (name != NULL)
         proxy->name = g_strdup (name);
 
-    gchar *comment = g_key_file_get_locale_string (key_file,
-                                            ACTION_FILE_GROUP,
-                                            KEY_COMMENT,
-                                            NULL,
-                                            NULL);
+    gchar *comment = nemo_user_text_get_locale_string (key_file,
+                                                       ACTION_FILE_GROUP,
+                                                       KEY_COMMENT,
+                                                       NULL);
     if (comment != NULL)
         proxy->comment = g_strdup (comment);
 
 
-    gchar *icon_name = g_key_file_get_string (key_file,
-                                              ACTION_FILE_GROUP,
-                                              KEY_ICON_NAME,
-                                              NULL);
+    gchar *icon_name = nemo_user_text_get_string (key_file,
+                                                  ACTION_FILE_GROUP,
+                                                  KEY_ICON_NAME,
+                                                  NULL);
     if (icon_name != NULL)
         proxy->icon_name = g_strdup (icon_name);
 
-    gchar *stock_id = g_key_file_get_string (key_file,
-                                             ACTION_FILE_GROUP,
-                                             KEY_STOCK_ID,
-                                             NULL);
+    gchar *stock_id = nemo_user_text_get_string (key_file,
+                                                 ACTION_FILE_GROUP,
+                                                 KEY_STOCK_ID,
+                                                 NULL);
 
     if (stock_id != NULL)
         proxy->stock_id = g_strdup (stock_id);
@@ -229,7 +229,7 @@ refresh_widget (NemoActionConfigWidget *widget)
 
     nemo_config_base_widget_clear_list (NEMO_CONFIG_BASE_WIDGET (widget));
 
-    data_dirs = (gchar **) g_get_system_data_dirs ();
+    data_dirs = (gchar **) nemo_get_system_data_dirs ();
 
     for (i = 0; i < g_strv_length (data_dirs); i++) {
         path = nemo_action_manager_get_system_directory_path (data_dirs[i]);
@@ -266,15 +266,7 @@ refresh_widget (NemoActionConfigWidget *widget)
         for (l = widget->actions; l != NULL; l=l->next) {
             ActionProxy *proxy = l->data;
 
-            gboolean active = TRUE;
-            guint i = 0;
-
-            for (i = 0; i < g_strv_length (blacklist); i++) {
-                if (g_strcmp0 (blacklist[i], proxy->filename) == 0) {
-                    active = FALSE;
-                    break;
-                }
-            }
+            gboolean active = !g_strv_contains ((const gchar * const *) blacklist, proxy->filename);
 
             GtkWidget *w;
             GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -320,7 +312,7 @@ refresh_widget (NemoActionConfigWidget *widget)
 }
 
 static void
-on_settings_changed (NemoConfigGroup *settings, gchar *key, gpointer user_data)
+on_settings_changed (G_GNUC_UNUSED NemoConfigGroup *settings, G_GNUC_UNUSED gchar *key, gpointer user_data)
 {
     NemoActionConfigWidget *w = NEMO_ACTION_CONFIG_WIDGET (user_data);
 
@@ -328,7 +320,7 @@ on_settings_changed (NemoConfigGroup *settings, gchar *key, gpointer user_data)
 }
 
 static void
-on_enable_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
+on_enable_clicked (G_GNUC_UNUSED GtkWidget *button, G_GNUC_UNUSED NemoActionConfigWidget *widget)
 {
     nemo_config_set_strv (nemo_plugin_preferences,
     		             NEMO_PLUGIN_PREFERENCES_DISABLED_ACTIONS,
@@ -336,7 +328,7 @@ on_enable_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
 }
 
 static void
-on_disable_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
+on_disable_clicked (G_GNUC_UNUSED GtkWidget *button, NemoActionConfigWidget *widget)
 {
     GPtrArray *new_list = g_ptr_array_new ();
 
@@ -356,33 +348,52 @@ on_disable_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
 }
 
 static void
-on_open_folder_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
+on_open_folder_clicked (G_GNUC_UNUSED GtkWidget *button, G_GNUC_UNUSED NemoActionConfigWidget *widget)
 {
     gchar *path = NULL;
-    path = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "actions", NULL);
+    path = nemo_get_user_data_subdir (NEMO_USER_DATA_ACTIONS);
     GFile *location = g_file_new_for_path (path);
 
     nemo_application_open_location (nemo_application_get_singleton (),
                                     location,
                                     NULL,
-                                    NEMO_APP_SLUG,
-                                    FALSE);
+                                    NEMO_APP_SLUG);
 
     g_free (path);
     g_object_unref (location);
 }
 
+#ifndef G_OS_WIN32
 static void
-on_layout_editor_clicked (GtkWidget *button, NemoActionConfigWidget *widget)
+on_layout_editor_clicked (G_GNUC_UNUSED GtkWidget *button, G_GNUC_UNUSED NemoActionConfigWidget *widget)
 {
-    g_spawn_command_line_async ("nemo-action-layout-editor", NULL);
+    GError *error = NULL;
+    gchar *editor;
+
+    /* The binary installs under the app slug; spawning the upstream name was a
+     * missed rename and the button did nothing. */
+    if (*nemo_get_bin_dir () != '\0') {
+        editor = g_build_filename (nemo_get_bin_dir (),
+                                   NEMO_APP_SLUG "-action-layout-editor", NULL);
+    } else {
+        editor = g_strdup (NEMO_APP_SLUG "-action-layout-editor");
+    }
+
+    if (!g_spawn_command_line_async (editor, &error)) {
+        g_warning ("Couldn't start the action layout editor (%s): %s",
+                   editor, error->message);
+        g_clear_error (&error);
+    }
+
+    g_free (editor);
 }
+#endif
 
 static void
-on_dir_changed (GFileMonitor     *monitor,
-                GFile            *file,
-                GFile            *other_file,
-                GFileMonitorEvent event_type,
+on_dir_changed (G_GNUC_UNUSED GFileMonitor     *monitor,
+                G_GNUC_UNUSED GFile            *file,
+                G_GNUC_UNUSED GFile            *other_file,
+                G_GNUC_UNUSED GFileMonitorEvent event_type,
                 gpointer          user_data)
 {
     NemoActionConfigWidget *widget = NEMO_ACTION_CONFIG_WIDGET (user_data);
@@ -409,7 +420,7 @@ static void setup_dir_monitors (NemoActionConfigWidget *widget)
 {
     widget->dir_monitors = NULL;
 
-    gchar **data_dirs = (gchar **) g_get_system_data_dirs ();
+    gchar **data_dirs = (gchar **) nemo_get_system_data_dirs ();
 
     guint i;
     for (i = 0; i < g_strv_length (data_dirs); i++) {
@@ -442,8 +453,6 @@ nemo_action_config_widget_finalize (GObject *object)
 
     g_list_free (widget->dir_monitors);
 
-    g_signal_handler_disconnect (nemo_plugin_preferences, widget->bl_handler);
-
     G_OBJECT_CLASS (nemo_action_config_widget_parent_class)->finalize (object);
 }
 
@@ -461,9 +470,9 @@ nemo_action_config_widget_init (NemoActionConfigWidget *self)
 {
     self->actions = NULL;
 
-    self->bl_handler = g_signal_connect (nemo_plugin_preferences, 
-                                         "changed::" NEMO_PLUGIN_PREFERENCES_DISABLED_ACTIONS,
-                                         G_CALLBACK (on_settings_changed), self);
+    self->bl_handler = g_signal_connect_object (nemo_plugin_preferences,
+                                                "changed::" NEMO_PLUGIN_PREFERENCES_DISABLED_ACTIONS,
+                                                G_CALLBACK (on_settings_changed), self, 0);
 
     GtkWidget *label = nemo_config_base_widget_get_label (NEMO_CONFIG_BASE_WIDGET (self));
 
@@ -484,6 +493,9 @@ nemo_action_config_widget_init (NemoActionConfigWidget *self)
     gtk_widget_show (widget);
     g_signal_connect (widget, "clicked", G_CALLBACK (on_open_folder_clicked), self);
 
+#ifndef G_OS_WIN32
+    /* The editor is a PyGObject script behind a /bin/sh launcher, so it isn't
+     * part of the Windows build and there would be nothing to start. */
     widget = gtk_button_new_with_label (_("Edit layout"));
 
     bb = NEMO_CONFIG_BASE_WIDGET (self)->lbuttonbox;
@@ -492,6 +504,7 @@ nemo_action_config_widget_init (NemoActionConfigWidget *self)
                         FALSE, FALSE, 0);
     gtk_widget_show (widget);
     g_signal_connect (widget, "clicked", G_CALLBACK (on_layout_editor_clicked), self);
+#endif
 
     g_signal_connect (nemo_config_base_widget_get_enable_button (NEMO_CONFIG_BASE_WIDGET (self)), "clicked",
                                                                  G_CALLBACK (on_enable_clicked), self);
@@ -506,6 +519,7 @@ nemo_action_config_widget_init (NemoActionConfigWidget *self)
     setup_dir_monitors (self);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_action_config_widget_new (void)
 {

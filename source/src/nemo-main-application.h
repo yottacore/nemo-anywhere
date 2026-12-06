@@ -28,6 +28,7 @@
 #include <gio/gio.h>
 #include <gtk/gtk.h>
 
+#include <libnemo-private/nemo-instances.h>
 #include <libnemo-private/nemo-undo-manager.h>
 
 #include "nemo-window.h"
@@ -60,5 +61,8 @@ typedef struct {
 GType nemo_main_application_get_type (void);
 
 NemoApplication *nemo_main_application_get_singleton (void);
+
+/* Unique bus names of every other running copy; NULL with no bus. */
+GStrv nemo_main_application_other_instances (void);
 
 #endif /* __NEMO_MAIN_APPLICATION_H__ */

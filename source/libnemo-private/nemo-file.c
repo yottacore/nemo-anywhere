@@ -25,6 +25,7 @@
 #include <config.h>
 #include "nemo-file.h"
 
+#include "nemo-dir-enum.h"
 #include "nemo-directory-notify.h"
 #include "nemo-directory-private.h"
 #include "nemo-signaller.h"
@@ -41,8 +42,10 @@
 #include "nemo-module.h"
 #include "nemo-search-directory.h"
 #include "nemo-search-engine.h"
+#include "nemo-share.h"
 #include "nemo-search-directory-file.h"
 #include "nemo-thumbnails.h"
+#include "nemo-thumbnail-memory.h"
 #include "nemo-trash-monitor.h"
 #include "nemo-vfs-file.h"
 #include "nemo-file-undo-operations.h"
@@ -52,7 +55,16 @@
 #include <eel/eel-gtk-extensions.h>
 #include <eel/eel-vfs-extensions.h>
 #include <eel/eel-string.h>
+#include <eel/eel-analyzer.h>
 #include <libnemo-private/nemo-posix-compat.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-link-win32.h>
+#include <libnemo-private/nemo-security-win32.h>
+#include <libnemo-private/nemo-shell-icon-win32.h>
+#include <libnemo-private/nemo-shortcut-win32.h>
+#else
+#include <libnemo-private/nemo-lnk.h>
+#endif
 #include <gtk/gtk.h>
 #include <glib/gi18n.h>
 #include <glib/gstdio.h>
@@ -78,7 +90,6 @@
 /* Time in seconds to cache getpwuid results */
 #define GETPWUID_CACHE_TIME (5*60)
 
-#define ICON_NAME_THUMBNAIL_LOADING   "image-loading"
 
 #undef NEMO_FILE_DEBUG_REF
 #undef NEMO_FILE_DEBUG_REF_VALGRIND
@@ -97,7 +108,7 @@
 /* Name of Nemo trash directories */
 #define TRASH_DIRECTORY_NAME ".Trash"
 
-#define METADATA_ID_IS_LIST_MASK (1<<31)
+#define METADATA_ID_IS_LIST_MASK (1u << 31)
 
 #define MAX_THUMBNAIL_TRIES 2
 
@@ -155,6 +166,10 @@ static GQuark attribute_name_q,
 	attribute_selinux_context_q,
 	attribute_octal_permissions_q,
 	attribute_owner_q,
+	attribute_owner_name_q,
+	attribute_owner_and_name_q,
+	attribute_extension_q,
+	attribute_permissions_source_q,
 	attribute_group_q,
 	attribute_uri_q,
 	attribute_where_q,
@@ -289,10 +304,47 @@ nemo_file_clear_display_name (NemoFile *file)
     g_clear_pointer (&file->details->edit_name, g_ref_string_release);
 }
 
+/* "C:\" for a drive root, NULL for everything else (and everywhere but win32).
+   gio hands back the basename, which is "\" for every drive alike, so the title
+   bar and the breadcrumb both read "\" with no way to tell the drives apart. */
+static char *
+file_get_drive_root_name (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFileInfo *info)
+{
+#ifdef G_OS_WIN32
+	GFile *location;
+	const char *base;
+	char *name;
+
+	if (file == NULL || file->details->directory == NULL) {
+		return NULL;
+	}
+
+	if (nemo_file_is_self_owned (file)) {
+		location = g_object_ref (file->details->directory->details->location);
+	} else {
+		/* details->name isn't filled in until later in this same update, so
+		   a file being seen for the first time has to be named from the info. */
+		base = file->details->name != NULL ? file->details->name
+		                                   : (info != NULL ? g_file_info_get_name (info) : NULL);
+		if (base == NULL) {
+			return NULL;
+		}
+		location = g_file_get_child (file->details->directory->details->location, base);
+	}
+
+	name = nemo_get_drive_root_name (location);
+	g_object_unref (location);
+
+	return name;
+#else
+	return NULL;
+#endif
+}
+
 static gboolean
 foreach_metadata_free (gpointer  key,
 		       gpointer  value,
-		       gpointer  user_data)
+		       G_GNUC_UNUSED gpointer  user_data)
 {
 	guint id;
 
@@ -408,7 +460,8 @@ get_metadata_from_info (GFileInfo *info)
 }
 
 /* The store key for a file: its uri, except favorites entries resolve to
- * the real file they point at, so markers land on the target. */
+ * the real file they point at, so markers go on the target.
+ * Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_metadata_store_uri (NemoFile *file)
 {
@@ -471,11 +524,15 @@ nemo_file_update_metadata_from_info (NemoFile *file,
 	gboolean changed = FALSE;
 	char *store_uri;
 
-	/* our store shadows whatever a gvfs metadata daemon may have supplied */
-	store_uri = metadata_store_uri_from_info (file, info);
-	if (store_uri != NULL) {
-		nemo_metadata_store_apply_to_info (store_uri, info);
-		g_free (store_uri);
+	/* Our store shadows whatever a gvfs metadata daemon may have supplied - but
+	 * this runs for every file on every info update, and the uri build plus the
+	 * global store lock is real work to do for a store with nothing in it. */
+	if (!nemo_metadata_store_is_empty ()) {
+		store_uri = metadata_store_uri_from_info (file, info);
+		if (store_uri != NULL) {
+			nemo_metadata_store_apply_to_info (store_uri, info);
+			g_free (store_uri);
+		}
 	}
 
 	if (g_file_info_has_namespace (info, "metadata")) {
@@ -496,6 +553,14 @@ nemo_file_update_metadata_from_info (NemoFile *file,
 	}
 
 	return changed;
+}
+
+/* Pinned and favorite are read once and kept. Metadata writes no longer come back as an info update, so a write has to forget them too, or the menu and the sort keep the old value. */
+static void
+forget_cached_metadata (NemoFile *file)
+{
+	file->details->pinning = FILE_META_STATE_INIT;
+	file->details->favorite = FILE_META_STATE_INIT;
 }
 
 /* Update the in-memory metadata hash directly - store-backed writes don't
@@ -568,8 +633,36 @@ nemo_file_set_metadata_internal (NemoFile *file,
 	}
 
 	if (changed) {
+		forget_cached_metadata (file);
 		nemo_file_changed (file);
 	}
+}
+
+/* Another window saved a change to the metadata store. A file already shown takes it the way a write here does. */
+void
+nemo_file_take_stored_metadata (const char *uri, const char *key, const char *value, char **values)
+{
+	NemoFile *file = nemo_file_get_existing_by_uri (uri);
+
+	if (file != NULL) {
+		nemo_file_set_metadata_internal (file, key, value, values);
+		nemo_file_unref (file);
+	}
+}
+
+/* Every picture a file has is counted, so the memory for them has a limit. */
+static void
+set_held_thumbnail (NemoFile *file, GdkPixbuf *pixbuf)
+{
+    if (file->details->thumbnail != NULL) {
+        nemo_thumbnail_memory_released (file);
+    }
+
+    g_set_object (&file->details->thumbnail, pixbuf);
+
+    if (pixbuf != NULL) {
+        nemo_thumbnail_memory_held (file, pixbuf);
+    }
 }
 
 void
@@ -599,12 +692,17 @@ nemo_file_clear_info (NemoFile *file)
 		file->details->icon = NULL;
 	}
 
-    g_clear_object (&file->details->thumbnail);
+    set_held_thumbnail (file, NULL);
 
 	g_free (file->details->thumbnail_path);
 	file->details->thumbnail_path = NULL;
 	file->details->thumbnailing_failed = FALSE;
-    file->details->last_thumbnail_try_mtime = 0;
+    file->details->thumbnail_try_ruled_out = FALSE;
+    file->details->thumbnail_type_ok = FALSE;
+    file->details->thumbnail_stored_size = 0;
+    file->details->thumbnail_asked_size = 0;
+    file->details->thumbnail_in_store = FALSE;
+    file->details->thumbnail_from_store = FALSE;
 
 	file->details->is_launcher = FALSE;
 	file->details->is_foreign_link = FALSE;
@@ -612,6 +710,8 @@ nemo_file_clear_info (NemoFile *file)
 	file->details->is_symlink = FALSE;
 	file->details->is_hidden = FALSE;
 	file->details->is_mountpoint = FALSE;
+	file->details->link_unfollowed = FALSE;
+	file->details->lnk_dir_known = FALSE;
 	file->details->uid = -1;
 	file->details->gid = -1;
 	file->details->can_read = TRUE;
@@ -641,12 +741,14 @@ nemo_file_clear_info (NemoFile *file)
     file->details->load_deferred_attrs = NEMO_FILE_LOAD_DEFERRED_ATTRS_NO;
 	g_free (file->details->symlink_name);
 	file->details->symlink_name = NULL;
+	file->details->share_link_gen = 0;
     g_clear_pointer (&file->details->mime_type, g_ref_string_release);
     g_clear_pointer (&file->details->selinux_context, g_free);
     g_clear_pointer (&file->details->description, g_free);
     g_clear_pointer (&file->details->owner, g_ref_string_release);
     g_clear_pointer (&file->details->owner_real, g_ref_string_release);
     g_clear_pointer (&file->details->group, g_ref_string_release);
+    file->details->owner_is_up_to_date = FALSE;
     g_clear_pointer (&file->details->filesystem_id, g_ref_string_release);
 
     file->details->is_desktop_orphan = FALSE;
@@ -773,6 +875,7 @@ remove_from_link_hash_table (NemoFile *file)
 	modify_link_hash_table (file, remove_from_link_hash_table_list);
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_file_new_from_info (NemoDirectory *directory,
 			     GFileInfo *info)
@@ -853,18 +956,21 @@ nemo_file_get_internal (GFile *location, gboolean create)
 	return file;
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_file_get (GFile *location)
 {
 	return nemo_file_get_internal (location, TRUE);
 }
 
+/* Returns: (transfer full): NULL if not known yet; unref with nemo_file_unref */
 NemoFile *
 nemo_file_get_existing (GFile *location)
 {
 	return nemo_file_get_internal (location, FALSE);
 }
 
+/* Returns: (transfer full): NULL if not known yet; unref with nemo_file_unref */
 NemoFile *
 nemo_file_get_existing_by_uri (const char *uri)
 {
@@ -878,6 +984,7 @@ nemo_file_get_existing_by_uri (const char *uri)
 	return file;
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_file_get_by_uri (const char *uri)
 {
@@ -916,6 +1023,8 @@ finalize (GObject *object)
 		uri = nemo_file_get_uri (file);
 		nemo_thumbnail_remove_from_queue (uri);
 		g_free (uri);
+		/* A job canceled here never comes back to clear the flag. */
+		nemo_thumbnail_note_job (FALSE);
 	}
 
 	nemo_async_destroying_file (file);
@@ -955,7 +1064,7 @@ finalize (GObject *object)
 	g_free (file->details->activation_uri);
 	g_clear_object (&file->details->custom_icon);
 
-    g_clear_object (&file->details->thumbnail);
+    set_held_thumbnail (file, NULL);
 
 	if (file->details->mount) {
 		g_signal_handlers_disconnect_by_func (file->details->mount, file_mount_unmounted, file);
@@ -985,6 +1094,7 @@ finalize (GObject *object)
 	G_OBJECT_CLASS (nemo_file_parent_class)->finalize (object);
 }
 
+/* Returns: (transfer full): @file with one more ref; drop it with nemo_file_unref */
 NemoFile *
 nemo_file_ref (NemoFile *file)
 {
@@ -1023,7 +1133,7 @@ nemo_file_unref (NemoFile *file)
  *
  * @file: The file in question.
  *
- * Return value: A string representing the parent's location,
+ * Return value: (transfer full): A string representing the parent's location,
  * formatted for user display (including stripping "file://").
  * If the parent is NULL, returns the empty string.
  */
@@ -1037,7 +1147,7 @@ nemo_file_get_parent_uri_for_display (NemoFile *file)
 
 	parent = nemo_file_get_parent_location (file);
 	if (parent) {
-		result = g_file_get_parse_name (parent);
+		result = nemo_location_get_display_name (parent);
 		g_object_unref (parent);
 	} else {
 		result = g_strdup ("");
@@ -1053,7 +1163,7 @@ nemo_file_get_parent_uri_for_display (NemoFile *file)
  *
  * @file: The file in question.
  *
- * Return value: A string for the parent's location, in "raw URI" form.
+ * Return value: (transfer full): A string for the parent's location, in "raw URI" form.
  * Use nemo_file_get_parent_uri_for_display instead if the
  * result is to be displayed on-screen.
  * If the parent is NULL, returns the empty string.
@@ -1071,6 +1181,7 @@ nemo_file_get_parent_uri (NemoFile *file)
 	return nemo_directory_get_uri (file->details->directory);
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFile *
 nemo_file_get_parent_location (NemoFile *file)
 {
@@ -1084,6 +1195,7 @@ nemo_file_get_parent_location (NemoFile *file)
 	return nemo_directory_get_location (file->details->directory);
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_file_get_parent (NemoFile *file)
 {
@@ -1365,7 +1477,7 @@ nemo_file_mount (NemoFile                   *file,
 		if (callback) {
 			error = NULL;
 			g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                                             _("This file cannot be mounted"));
+                                             _("This file can't be mounted"));
 			callback (file, NULL, error, callback_data);
 			g_error_free (error);
 		}
@@ -1410,7 +1522,7 @@ nemo_file_unmount (NemoFile                   *file,
 			if (callback) {
 				error = NULL;
 				g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-						     _("This file cannot be unmounted"));
+						     _("This file can't be unmounted"));
 				callback (file, NULL, error, callback_data);
 				g_error_free (error);
 			}
@@ -1444,7 +1556,7 @@ nemo_file_eject (NemoFile                   *file,
 			if (callback) {
 				error = NULL;
 				g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-						     _("This file cannot be ejected"));
+						     _("This file can't be ejected"));
 				callback (file, NULL, error, callback_data);
 				g_error_free (error);
 			}
@@ -1477,7 +1589,7 @@ nemo_file_start (NemoFile                   *file,
 		if (callback) {
 			error = NULL;
 			g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                                             _("This file cannot be started"));
+                                             _("This file can't be started"));
 			callback (file, NULL, error, callback_data);
 			g_error_free (error);
 		}
@@ -1529,7 +1641,7 @@ nemo_file_stop (NemoFile                   *file,
 			if (callback) {
 				error = NULL;
 				g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-						     _("This file cannot be stopped"));
+						     _("This file can't be stopped"));
 				callback (file, NULL, error, callback_data);
 				g_error_free (error);
 			}
@@ -1560,7 +1672,7 @@ nemo_file_stop (NemoFile                   *file,
 			if (callback) {
 				error = NULL;
 				g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-						     _("This file cannot be stopped"));
+						     _("This file can't be stopped"));
 				callback (file, NULL, error, callback_data);
 				g_error_free (error);
 			}
@@ -1712,6 +1824,7 @@ nemo_file_can_trash (NemoFile *file)
 	return file->details->can_trash;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFile *
 nemo_file_get_location (NemoFile *file)
 {
@@ -1728,7 +1841,8 @@ nemo_file_get_location (NemoFile *file)
 	return g_file_get_child (dir, file->details->name);
 }
 
-/* Return the actual uri associated with the passed-in file. */
+/* Return the actual uri associated with the passed-in file.
+ * Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_uri (NemoFile *file)
 {
@@ -1748,6 +1862,7 @@ nemo_file_get_uri (NemoFile *file)
 /* Return the local uri associated with the passed-in file.
  * If the local uri can't be resolved, the uri from nemo_file_get_uri
  * is returned instead.
+ * Returns: (transfer full): free with g_free
  */
 char *
 nemo_file_get_local_uri (NemoFile *file)
@@ -1774,7 +1889,8 @@ nemo_file_get_local_uri (NemoFile *file)
 	return uri;
 }
 
-/* Return the actual path associated with the passed-in file. */
+/* Return the actual path associated with the passed-in file.
+ * Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_path (NemoFile *file)
 {
@@ -1790,6 +1906,7 @@ nemo_file_get_path (NemoFile *file)
     return path;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_uri_scheme (NemoFile *file)
 {
@@ -1826,6 +1943,7 @@ nemo_file_has_uri_scheme (NemoFile    *file,
     return has;
 }
 
+/* Returns: (transfer full): ends with nemo_file_operation_complete, which frees it */
 NemoFileOperation *
 nemo_file_operation_new (NemoFile *file,
 			     NemoFileOperationCallback callback,
@@ -1836,6 +1954,7 @@ nemo_file_operation_new (NemoFile *file,
 	op = g_new0 (NemoFileOperation, 1);
 	op->file = nemo_file_ref (file);
 	op->callback = callback;
+	// codeql[cpp/stack-address-escape] callback data, and a caller that passes a stack address waits for the callback
 	op->callback_data = callback_data;
 	op->cancellable = g_cancellable_new ();
 
@@ -1864,6 +1983,7 @@ nemo_file_operation_free (NemoFileOperation *op)
 
 	if (op->undo_info != NULL) {
 		nemo_file_undo_manager_set_action (op->undo_info);
+		g_object_unref (op->undo_info);
 	}
 
 	g_free (op);
@@ -1909,7 +2029,7 @@ rename_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		directory = op->file->details->directory;
 
@@ -1983,12 +2103,14 @@ rename_callback (GObject *source_object,
 								      new_file);
 		}
 
-		g_file_query_info_async (new_file,
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 rename_get_info_callback, op);
+		/* Read the way the listing does, or a renamed link onto a share gets followed (2026112815520042). */
+		nemo_query_listing_info_async (new_file,
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       rename_get_info_callback, op);
+		g_object_unref (new_file);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
 		g_error_free (error);
@@ -1999,6 +2121,127 @@ static gboolean
 name_is (NemoFile *file, const char *new_name)
 {
     return strcmp (new_name, file->details->name) == 0;
+}
+
+/* Case-insensitive suffix test against the real name on disk. */
+static gboolean
+name_has_extension (const char *name, const char *ext)
+{
+	gsize len = name != NULL ? strlen (name) : 0;
+	gsize ext_len = strlen (ext);
+
+	return len > ext_len && g_ascii_strcasecmp (name + len - ext_len, ext) == 0;
+}
+
+static gboolean show_shortcut_extension = FALSE;
+
+static void
+show_shortcut_extension_changed_callback (G_GNUC_UNUSED gpointer callback_data)
+{
+	show_shortcut_extension = nemo_config_get_boolean (nemo_preferences,
+							   NEMO_PREFERENCES_SHOW_SHORTCUT_EXTENSION);
+}
+
+static gboolean
+name_has_lnk (const char *name)
+{
+	return name_has_extension (name, ".lnk");
+}
+
+/* A Windows .lnk shortcut, by its name, as the shell decides too. */
+gboolean
+nemo_file_is_lnk (NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
+
+	return name_has_lnk (file->details->name);
+}
+
+/* Whether a .lnk may be read for its icon and sort place. That read is on the
+   main thread, so it is only a regular file and never one on a share. */
+static gboolean
+lnk_is_cheap_to_read (NemoFile *file)
+{
+	return name_has_lnk (file->details->name) &&
+	       file->details->type == G_FILE_TYPE_REGULAR &&
+	       nemo_file_is_local (file) && !nemo_file_is_on_a_share (file);
+}
+
+/* The shell never shows a shortcut's extension, so neither do we unless asked to. */
+static gboolean
+hiding_shortcut_extension (void)
+{
+	static gboolean watching_preference = FALSE;
+
+	if (!watching_preference) {
+		nemo_global_preferences_init ();
+		g_signal_connect_swapped (nemo_preferences,
+					  "changed::" NEMO_PREFERENCES_SHOW_SHORTCUT_EXTENSION,
+					  G_CALLBACK (show_shortcut_extension_changed_callback),
+					  NULL);
+		watching_preference = TRUE;
+		show_shortcut_extension_changed_callback (NULL);
+	}
+
+	return !show_shortcut_extension;
+}
+
+/* The extension the listing leaves off this file's name, or NULL when there is
+   none to leave off. */
+static const char *
+hidden_extension (NemoFile *file)
+{
+	if (!hiding_shortcut_extension ()) {
+		return NULL;
+	}
+
+	if (name_has_lnk (file->details->name)) {
+		return ".lnk";
+	}
+
+	if (name_has_extension (file->details->name, ".desktop")) {
+		return ".desktop";
+	}
+
+	return NULL;
+}
+
+/* What the rename box starts from. It shows the extension the listing hides, so
+   a rename can see what it is keeping. A launcher that renames through its own
+   Name= key is the exception - there the box is editing the entry's title, and
+   the file name is put back together afterwards.
+   Returns: (transfer full): free with g_free */
+char *
+nemo_file_get_rename_name (NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_FILE (file), NULL);
+
+	if (hidden_extension (file) != NULL &&
+	    !(is_desktop_file (file) && can_rename_desktop_file (file))) {
+		return nemo_file_get_name (file);
+	}
+
+	return nemo_file_get_display_name (file);
+}
+
+void
+nemo_file_set_fresh_folder (NemoFile *file, gboolean fresh)
+{
+	g_return_if_fail (NEMO_IS_FILE (file));
+
+	file->details->fresh_folder = fresh;
+}
+
+gboolean
+nemo_file_take_fresh_folder (NemoFile *file)
+{
+	gboolean fresh;
+
+	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
+
+	fresh = file->details->fresh_folder;
+	file->details->fresh_folder = FALSE;
+	return fresh;
 }
 
 void
@@ -2015,6 +2258,7 @@ nemo_file_rename (NemoFile *file,
 	gboolean is_renameable_desktop_file;
 	GFile *location;
 	GError *error;
+	g_autofree char *restored_name = NULL;
 
 	g_return_if_fail (NEMO_IS_FILE (file));
 	g_return_if_fail (new_name != NULL);
@@ -2023,11 +2267,23 @@ nemo_file_rename (NemoFile *file,
 	is_renameable_desktop_file =
 		is_desktop_file (file) && can_rename_desktop_file (file);
 
+	/* A rename that arrives without the hidden extension on it must not turn a
+	   shortcut into an ordinary file. The renameable launcher below puts its own
+	   extension back, so it is left alone here. */
+	if (!is_renameable_desktop_file) {
+		const char *extension = hidden_extension (file);
+
+		if (extension != NULL && !name_has_extension (new_name, extension)) {
+			restored_name = g_strconcat (new_name, extension, NULL);
+			new_name = restored_name;
+		}
+	}
+
 	/* Return an error for incoming names containing path separators.
 	 * But not for .desktop files as '/' are allowed for them */
 	if (strstr (new_name, "/") != NULL && !is_renameable_desktop_file) {
 		error = g_error_new (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-				     _("Slashes are not allowed in filenames"));
+				     _("Slashes aren't allowed in filenames"));
 		(* callback) (file, NULL, error, callback_data);
 		g_error_free (error);
 		return;
@@ -2061,6 +2317,16 @@ nemo_file_rename (NemoFile *file,
 		return;
 	}
 
+	/* GLib on Windows returns a plain I/O error for these, and ":" can name
+	   a stream instead of failing at all. After the unchanged case, since
+	   Windows 11 lets a file be called "CON". */
+	error = NULL;
+	if (!is_renameable_desktop_file && !nemo_file_name_check_chars (new_name, &error)) {
+		(* callback) (file, NULL, error, callback_data);
+		g_error_free (error);
+		return;
+	}
+
 	/* Self-owned files can't be renamed. Test the name-not-actually-changing
 	 * case before this case.
 	 */
@@ -2072,7 +2338,7 @@ nemo_file_rename (NemoFile *file,
 		 */
 		nemo_file_changed (file);
 		error = g_error_new (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-				     _("Toplevel files cannot be renamed"));
+				     _("Toplevel files can't be renamed"));
 
 		(* callback) (file, NULL, error, callback_data);
 		g_error_free (error);
@@ -2231,6 +2497,97 @@ nemo_file_is_local (NemoFile *file)
 	return nemo_directory_is_local (file->details->directory);
 }
 
+static gboolean file_on_share (NemoFile *file, guint generation);
+
+/* Kept on the folder, since the async loop asks for every file on every pass.
+   A folder reached through a link onto a share is on it too, so the answer
+   climbs through the folder's own file, as far as those already exist. */
+static gboolean
+folder_on_share (NemoDirectory *directory, guint generation)
+{
+	NemoFile *self;
+	const char *path;
+
+	if (directory == NULL || directory->details->location == NULL) {
+		return FALSE;
+	}
+	if (directory->details->share_gen == generation) {
+		return directory->details->on_share;
+	}
+
+	path = g_file_peek_path (directory->details->location);
+
+	/* Set first, so a root that is its own file stops the climb. */
+	directory->details->share_gen = generation;
+	directory->details->on_share = path != NULL && nemo_path_is_on_a_share (path);
+
+	if (path != NULL && !directory->details->on_share) {
+		self = nemo_directory_get_existing_corresponding_file (directory);
+		if (self != NULL) {
+			directory->details->on_share = file_on_share (self, generation);
+			nemo_file_unref (self);
+		}
+	}
+
+	return directory->details->on_share;
+}
+
+static gboolean
+file_on_share (NemoFile *file, guint generation)
+{
+	NemoDirectory *directory = file->details->directory;
+	const char *folder;
+
+	if (folder_on_share (directory, generation)) {
+		return TRUE;
+	}
+
+	/* peek rather than get: this is asked for every file on every pass of the
+	   async loop, so it must not allocate. */
+	folder = directory != NULL && directory->details->location != NULL ?
+		 g_file_peek_path (directory->details->location) : NULL;
+	if (folder == NULL ||
+	    (file->details->symlink_name == NULL && !file->details->is_mountpoint)) {
+		return FALSE;
+	}
+
+	/* Kept per file, since placing the target allocates. */
+	if (file->details->share_link_gen != generation) {
+		if (file->details->symlink_name != NULL) {
+			file->details->share_link_leaves =
+				nemo_share_link_leaves_for_a_share (folder, file->details->symlink_name);
+		} else {
+			g_autofree char *path = g_build_filename (folder, file->details->name, NULL);
+
+			file->details->share_link_leaves = nemo_path_is_on_a_share (path);
+		}
+		file->details->share_link_gen = generation;
+	}
+
+	return file->details->share_link_leaves;
+}
+
+/**
+ * nemo_file_is_on_a_share:
+ * @file: a file.
+ *
+ * A share is native as far as gio is concerned, so nothing gated on "local"
+ * holds it back and a folder of junctions pays a network timeout per entry -
+ * 20 to 50 seconds each, one at a time, while the listing waits. This
+ * covers a file in a folder on a share (nemo-share.h), a link from anywhere
+ * onto a share other than the one it's on, and the mount point of a share.
+ * The share holding home counts as local.
+ *
+ * Returns: %TRUE if reading @file may have to go over the network.
+ */
+gboolean
+nemo_file_is_on_a_share (NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
+
+	return file_on_share (file, nemo_share_generation ());
+}
+
 static void
 update_link (NemoFile *link_file, NemoFile *target_file)
 {
@@ -2335,6 +2692,8 @@ static guint64 cached_thumbnail_limit;
 int cached_thumbnail_size;
 double scaled_cached_thumbnail_size;
 static int show_image_thumbs;
+/* Show thumbnails picked while remembering per folder is off, -1 for none. Process-wide, which is the window's lifetime with a process per window. */
+static int held_show_thumbnails = -1;
 
 static gboolean
 access_ok (const gchar *path)
@@ -2357,6 +2716,7 @@ access_ok (const gchar *path)
 static GIcon *
 win32_themed_icon_for_mime_type (const char *mime_type)
 {
+	static GHashTable *cache;      /* mime type -> GIcon (owned) */
 	const char *slash;
 	char *media, *specific, *media_generic;
 	char *names[3];
@@ -2366,16 +2726,25 @@ win32_themed_icon_for_mime_type (const char *mime_type)
 		return NULL;
 	}
 
+	if (cache == NULL) {
+		cache = g_hash_table_new_full (g_str_hash, g_str_equal,
+					       g_free, g_object_unref);
+	}
+	icon = g_hash_table_lookup (cache, mime_type);
+	if (icon != NULL) {
+		return icon;
+	}
+
 	slash = strchr (mime_type, '/');
 	if (slash == NULL || slash == mime_type) {
 		return NULL;
 	}
 
-	media = g_strndup (mime_type, slash - mime_type);
-	if (strcmp (media, "inode") == 0) {           /* directory, symlink, mount */
-		g_free (media);
+	if (strncmp (mime_type, "inode/", 6) == 0) {  /* directory, symlink, mount */
 		return NULL;
 	}
+
+	media = g_strndup (mime_type, slash - mime_type);
 
 	specific = g_strdup (mime_type);
 	for (char *p = specific; *p != '\0'; p++) {
@@ -2393,9 +2762,122 @@ win32_themed_icon_for_mime_type (const char *mime_type)
 	g_free (media);
 	g_free (specific);
 	g_free (media_generic);
+
+	/* One icon per mime type for the life of the process: this is called for
+	 * every file on every info update, and the answer only depends on the
+	 * mime type. The caller gets a borrowed ref. */
+	g_hash_table_insert (cache, g_strdup (mime_type), icon);
+	return icon;
+}
+
+/* A link to a folder has no content type of its own when the listing doesn't
+ * follow it, so GIO hands back the generic file icon for it. Borrowed ref. */
+static GIcon *
+win32_folder_icon (void)
+{
+	static GIcon *icon;
+
+	if (icon == NULL) {
+		icon = g_themed_icon_new ("folder");
+	}
+
 	return icon;
 }
 #endif
+
+/* Where each name costs a call to the local security service, the owner is
+   loaded on its own, and only for a file whose owner is shown. */
+#ifdef G_OS_WIN32
+static gboolean owner_comes_with_info = FALSE;
+#else
+static gboolean owner_comes_with_info = TRUE;
+#endif
+
+#define DEFAULT_ATTRIBUTES_BEFORE_OWNER "standard::*,access::*,mountable::*,time::*,unix::*,"
+#define DEFAULT_ATTRIBUTES_AFTER_OWNER "selinux::*,thumbnail::*,id::filesystem,trash::orig-path,trash::deletion-date,metadata::*,preview::icon"
+
+/* Returns: (transfer none): a static string */
+const char *
+nemo_file_default_attributes (void)
+{
+	return owner_comes_with_info
+	       ? DEFAULT_ATTRIBUTES_BEFORE_OWNER NEMO_FILE_OWNER_ATTRIBUTES "," DEFAULT_ATTRIBUTES_AFTER_OWNER
+	       : DEFAULT_ATTRIBUTES_BEFORE_OWNER DEFAULT_ATTRIBUTES_AFTER_OWNER;
+}
+
+gboolean
+nemo_file_owner_comes_with_info (void)
+{
+	return owner_comes_with_info;
+}
+
+/* So the separate owner load can be tested off Windows. Set before any file
+   is loaded. */
+void
+nemo_file_set_owner_comes_with_info_for_test (gboolean with_info)
+{
+	owner_comes_with_info = with_info;
+}
+
+/* Takes the uid and gid already stored, for the names GIO leaves out. */
+static gboolean
+update_owner_names (NemoFile *file, GFileInfo *info)
+{
+	const char *owner, *owner_real, *group;
+	char *owner_from_uid = NULL, *group_from_gid = NULL;
+	gboolean changed = FALSE;
+
+	owner = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_USER);
+	owner_real = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_USER_REAL);
+	group = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_GROUP);
+	if (owner == NULL && file->details->uid != -1) {
+		owner = owner_from_uid = g_strdup_printf ("%d", file->details->uid);
+	}
+	if (group == NULL && file->details->gid != -1) {
+		group = group_from_gid = g_strdup_printf ("%d", file->details->gid);
+	}
+	file->details->owner_is_up_to_date = TRUE;
+
+	if (g_strcmp0 (file->details->owner, owner) != 0) {
+		changed = TRUE;
+		g_clear_pointer (&file->details->owner, g_ref_string_release);
+		file->details->owner = owner != NULL ? g_ref_string_new_intern (owner) : NULL;
+	}
+
+#ifdef G_OS_WIN32
+	/* GIO never fills owner_real on Windows. Ours is read again when next
+	   asked, and a new owner already counts as a change above. */
+	(void) owner_real;
+	g_clear_pointer (&file->details->owner_real, g_ref_string_release);
+	file->details->win32_owner_real_read = FALSE;
+#else
+	if (g_strcmp0 (file->details->owner_real, owner_real) != 0) {
+		changed = TRUE;
+		g_clear_pointer (&file->details->owner_real, g_ref_string_release);
+		file->details->owner_real = owner_real != NULL ? g_ref_string_new_intern (owner_real) : NULL;
+	}
+#endif
+
+	if (g_strcmp0 (file->details->group, group) != 0) {
+		changed = TRUE;
+		g_clear_pointer (&file->details->group, g_ref_string_release);
+		file->details->group = group != NULL ? g_ref_string_new_intern (group) : NULL;
+	}
+
+	g_free (owner_from_uid);
+	g_free (group_from_gid);
+
+	return changed;
+}
+
+/* The answer to a separate owner load: an info with owner::* only. */
+gboolean
+nemo_file_update_owner (NemoFile *file, GFileInfo *info)
+{
+	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
+
+	return update_owner_names (file, info);
+}
 
 static gboolean
 update_info_internal (NemoFile *file,
@@ -2404,7 +2886,7 @@ update_info_internal (NemoFile *file,
 {
 	GList *node;
 	gboolean changed;
-	gboolean is_symlink, is_hidden, is_mountpoint;
+	gboolean is_symlink, is_hidden, is_mountpoint, link_unfollowed;
 	gboolean has_permissions;
 	guint32 permissions;
 	gboolean can_read, can_write, can_execute, can_delete, can_trash, can_rename, can_mount, can_unmount, can_eject;
@@ -2415,21 +2897,21 @@ update_info_internal (NemoFile *file,
 	goffset size;
 	int sort_order;
 	time_t atime, mtime, ctime, btime;
+	guint32 mtime_usec;
 	time_t trash_time;
 	GTimeVal g_trash_time;
 	const char * time_string;
 	const char *symlink_name, *selinux_context, *name, *thumbnail_path;
     char *mime_type;
 	GFileType file_type;
-	GIcon *icon;
+	GIcon *icon, *old_icon;
 	char *old_activation_uri;
 	const char *activation_uri;
 	const char *description;
 	const char *filesystem_id;
 	const char *trash_orig_path;
-	const char *group, *owner, *owner_real;
-	gboolean free_owner, free_group;
     const char *edit_name;
+    char *drive_root_name;
 
 	if (file->details->is_gone) {
 		return FALSE;
@@ -2443,9 +2925,10 @@ update_info_internal (NemoFile *file,
 	file->details->file_info_is_up_to_date = TRUE;
 
     file->details->thumbnail_access_problem = FALSE;
+    file->details->thumbnail_try_ruled_out = FALSE;
+    file->details->thumbnail_type_ok = FALSE;
 
-    file->details->pinning = FILE_META_STATE_INIT;
-    file->details->favorite = FILE_META_STATE_INIT;
+    forget_cached_metadata (file);
 
 	/* FIXME bugzilla.gnome.org 42044: Need to let links that
 	 * point to the old name know that the file has been renamed.
@@ -2462,12 +2945,22 @@ update_info_internal (NemoFile *file,
 
     edit_name = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_EDIT_NAME);
 
-	changed |= nemo_file_set_display_name (file,
-						  g_file_info_get_display_name (info),
-						  edit_name,
-						  FALSE);
+	drive_root_name = file_get_drive_root_name (file, info);
+	if (drive_root_name != NULL) {
+		/* A drive root can't be renamed, so it edits as it displays. */
+		changed |= nemo_file_set_display_name (file,
+							  drive_root_name,
+							  drive_root_name,
+							  FALSE);
+		g_free (drive_root_name);
+	} else {
+		changed |= nemo_file_set_display_name (file,
+							  g_file_info_get_display_name (info),
+							  edit_name,
+							  FALSE);
+	}
 
-	file_type = g_file_info_get_file_type (info);
+	file_type = nemo_dir_enum_file_type (info);
 	if (file->details->type != file_type) {
 		changed = TRUE;
 	}
@@ -2514,8 +3007,15 @@ update_info_internal (NemoFile *file,
 	is_mountpoint = g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_UNIX_IS_MOUNTPOINT);
 	if (file->details->is_mountpoint != is_mountpoint) {
 		changed = TRUE;
+		file->details->share_link_gen = 0;
 	}
 	file->details->is_mountpoint = is_mountpoint;
+
+	link_unfollowed = g_file_info_get_attribute_boolean (info, NEMO_FILE_ATTRIBUTE_LINK_UNFOLLOWED);
+	if (file->details->link_unfollowed != link_unfollowed) {
+		changed = TRUE;
+	}
+	file->details->link_unfollowed = link_unfollowed;
 
 	has_permissions = g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_MODE);
 	permissions = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE);;
@@ -2638,27 +3138,19 @@ update_info_internal (NemoFile *file,
 
     file->details->favorite_checked = FALSE;
 
-	free_owner = FALSE;
-	owner = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_USER);
-	owner_real = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_USER_REAL);
-	free_group = FALSE;
-	group = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_OWNER_GROUP);
+#ifdef G_OS_WIN32
+	/* Fresh info means the ACL may have moved too - read it again when asked. */
+	file->details->win32_perm_source = NEMO_WIN32_PERM_SOURCE_NOT_COMPUTED;
+	file->details->win32_link_end_read = FALSE;
+#endif
 
 	uid = -1;
 	gid = -1;
 	if (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_UID)) {
 		uid = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_UID);
-		if (owner == NULL) {
-			free_owner = TRUE;
-			owner = g_strdup_printf ("%d", uid);
-		}
 	}
 	if (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_UNIX_GID)) {
 		gid = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_GID);
-		if (group == NULL) {
-			free_group = TRUE;
-			group = g_strdup_printf ("%d", gid);
-		}
 	}
 	if (file->details->uid != uid ||
 	    file->details->gid != gid) {
@@ -2667,29 +3159,12 @@ update_info_internal (NemoFile *file,
 	file->details->uid = uid;
 	file->details->gid = gid;
 
-	if (g_strcmp0 (file->details->owner, owner) != 0) {
-		changed = TRUE;
-		g_clear_pointer (&file->details->owner, g_ref_string_release);
-		file->details->owner = g_ref_string_new_intern (owner);
-	}
-
-	if (g_strcmp0 (file->details->owner_real, owner_real) != 0) {
-		changed = TRUE;
-        g_clear_pointer (&file->details->owner_real, g_ref_string_release);
-		file->details->owner_real = g_ref_string_new_intern (owner_real);
-	}
-
-	if (g_strcmp0 (file->details->group, group) != 0) {
-		changed = TRUE;
-        g_clear_pointer (&file->details->group, g_ref_string_release);
-		file->details->group = g_ref_string_new_intern (group);
-	}
-
-	if (free_owner) {
-		g_free ((char *)owner);
-	}
-	if (free_group) {
-		g_free ((char *)group);
+	if (owner_comes_with_info || g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_OWNER_USER)) {
+		changed |= update_owner_names (file, info);
+	} else {
+		/* The names from the last owner read stay up, but the file may have
+		   a new owner, so they are read again where they are shown. */
+		file->details->owner_is_up_to_date = FALSE;
 	}
 
 	size = -1;
@@ -2711,20 +3186,35 @@ update_info_internal (NemoFile *file,
 	atime = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_ACCESS);
 	ctime = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_CHANGED);
     mtime = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
+    mtime_usec = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED_USEC);
 	btime = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_CREATED);
 	if (file->details->atime != atime ||
 	    file->details->mtime != mtime ||
+	    file->details->mtime_usec != mtime_usec ||
 	    file->details->ctime != ctime ||
         file->details->btime != btime) {
 		if (file->details->thumbnail == NULL) {
 			file->details->thumbnail_is_up_to_date = FALSE;
 		}
 
+		/* File moved on disk - let it re-attempt a thumbnail. */
+		file->details->thumbnail_try_ruled_out = FALSE;
+
 		changed = TRUE;
 	}
+
+	/* Different contents, so nothing known about the old thumbnail still applies. */
+	if (file->details->mtime != mtime || file->details->mtime_usec != mtime_usec) {
+		file->details->thumbnail_asked_size = 0;
+		file->details->thumbnail_stored_size = 0;
+		file->details->thumbnailing_failed = FALSE;
+		file->details->thumbnail_in_store = FALSE;
+	}
+
 	file->details->atime = atime;
 	file->details->ctime = ctime;
 	file->details->mtime = mtime;
+	file->details->mtime_usec = mtime_usec;
     file->details->btime = btime;
 
 	if (file->details->thumbnail != NULL &&
@@ -2734,17 +3224,25 @@ update_info_internal (NemoFile *file,
 		changed = TRUE;
 	}
 
+	/* Held until after the win32 override further down, so the two can't fight:
+	   GIO's flat icon goes back over our themed one here on every single update,
+	   and comparing against that made every file report as changed on every
+	   refresh. Judge the change on where the icon ends up instead. */
+	old_icon = file->details->icon != NULL ? g_object_ref (file->details->icon) : NULL;
+
+	/* Synthesized info (the win32 unstattable-directory fallback) has no
+	   standard::icon, and g_object_ref(NULL) warns. */
 	icon = g_file_info_get_icon (info);
 	if (!g_icon_equal (icon, file->details->icon)) {
-		changed = TRUE;
-
 		if (file->details->icon) {
 			g_object_unref (file->details->icon);
 		}
-		file->details->icon = g_object_ref (icon);
+		file->details->icon = icon != NULL ? g_object_ref (icon) : NULL;
 	}
 
-	thumbnail_path =  g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_THUMBNAIL_PATH);
+	/* The freedesktop cache, read only as a fallback for the file cache. */
+	thumbnail_path = file->details->thumbnail_ignore_shared ? NULL :
+		g_file_info_get_attribute_byte_string (info, G_FILE_ATTRIBUTE_THUMBNAIL_PATH);
 
 	if (g_strcmp0 (file->details->thumbnail_path, thumbnail_path) != 0) {
 		changed = TRUE;
@@ -2758,7 +3256,11 @@ update_info_internal (NemoFile *file,
         }
 	}
 
-	thumbnailing_failed =  g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_THUMBNAILING_FAILED);
+	/* A failure the store recorded outranks the freedesktop cache saying it
+	   didn't fail. */
+	thumbnailing_failed = !file->details->thumbnail_ignore_shared &&
+		g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_THUMBNAILING_FAILED);
+	thumbnailing_failed |= file->details->thumbnail_from_store && file->details->thumbnailing_failed;
 	if (file->details->thumbnailing_failed != thumbnailing_failed) {
 		changed = TRUE;
 		file->details->thumbnailing_failed = thumbnailing_failed;
@@ -2770,6 +3272,7 @@ update_info_internal (NemoFile *file,
 		changed = TRUE;
 		g_free (file->details->symlink_name);
 		file->details->symlink_name = g_strdup (symlink_name);
+		file->details->share_link_gen = 0;
 	}
 
 	selinux_context = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_SELINUX_CONTEXT);
@@ -2867,16 +3370,28 @@ update_info_internal (NemoFile *file,
     {
         char *real_mime = file->details->mime_type != NULL
             ? g_content_type_get_mime_type (file->details->mime_type) : NULL;
-        GIcon *win_icon = win32_themed_icon_for_mime_type (real_mime);
-        if (win_icon != NULL) {
+        GIcon *win_icon = win32_themed_icon_for_mime_type (real_mime);   /* borrowed */
+
+        if (win_icon == NULL &&
+            nemo_dir_enum_file_type (info) == G_FILE_TYPE_DIRECTORY &&
+            g_file_info_get_is_symlink (info)) {
+            win_icon = win32_folder_icon ();
+        }
+
+        if (win_icon != NULL && !g_icon_equal (win_icon, file->details->icon)) {
             if (file->details->icon != NULL) {
                 g_object_unref (file->details->icon);
             }
-            file->details->icon = win_icon;
+            file->details->icon = g_object_ref (win_icon);
         }
         g_free (real_mime);
     }
 #endif
+
+	if (!g_icon_equal (old_icon, file->details->icon)) {
+		changed = TRUE;
+	}
+	g_clear_object (&old_icon);
 
 	if (changed) {
 		add_to_link_hash_table (file);
@@ -3082,7 +3597,6 @@ get_time (NemoFile *file,
 		return UNKNOWN;
 	}
 
-	time = 0;
 	switch (type) {
 	case NEMO_DATE_TYPE_MODIFIED:
 		time = file->details->mtime;
@@ -3296,9 +3810,20 @@ file_has_note (NemoFile *file)
 	return res;
 }
 
+/* A shortcut file: a Windows .lnk or a .desktop launcher. Neither is a link the
+   file system follows, so each has its own emblem rather than the symlink one. */
+static gboolean
+file_is_shortcut (NemoFile *file)
+{
+	if (name_has_lnk (file->details->name)) {
+		return TRUE;
+	}
+	return is_desktop_file (file);
+}
+
 static GList *
 prepend_automatic_keywords (NemoFile *file,
-                            NemoFile *view_file,
+                            G_GNUC_UNUSED NemoFile *view_file,
                             GList *names)
 {
 	/* Prepend in reverse order. */
@@ -3315,6 +3840,10 @@ prepend_automatic_keywords (NemoFile *file,
 	if (nemo_file_is_symbolic_link (file) && !nemo_file_is_in_favorites (file)) {
 		names = g_list_prepend
 			(names, g_strdup (NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
+	}
+	if (file_is_shortcut (file)) {
+		names = g_list_prepend
+			(names, g_strdup (NEMO_FILE_EMBLEM_NAME_SHORTCUT));
 	}
     if (nemo_file_get_is_favorite (file) && !nemo_file_is_in_favorites (file)) {
         names = g_list_prepend
@@ -3447,6 +3976,48 @@ compare_by_search_result_count (NemoFile *file_1,
     return (count_1 == count_2) ? 0 : (count_1 - count_2);
 }
 
+/* Read from the shortcut, not from the target, which may be on a share that
+   isn't answering. Kept on the file until its mtime moves, since a sort asks
+   on every comparison and the path alone is 2 allocations. */
+static gboolean
+lnk_target_is_dir (NemoFile *file)
+{
+	char *path;
+
+	if (file->details->lnk_dir_known &&
+	    file->details->lnk_dir_mtime == file->details->mtime) {
+		return file->details->lnk_is_dir;
+	}
+
+	path = nemo_file_get_path (file);
+	if (path == NULL) {
+		return FALSE;
+	}
+#ifdef G_OS_WIN32
+	file->details->lnk_is_dir = nemo_shortcut_win32_target_is_dir (path, file->details->mtime);
+#else
+	file->details->lnk_is_dir = nemo_lnk_target_is_dir_for_path (path, file->details->mtime);
+#endif
+	g_free (path);
+	file->details->lnk_dir_mtime = file->details->mtime;
+	file->details->lnk_dir_known = TRUE;
+
+	return file->details->lnk_is_dir;
+}
+
+/* A shortcut to a folder goes with the folders, when its target is one. So a
+   shortcut whose folder is gone still sorts as one, the same as it still
+   shows the icon. */
+static gboolean
+sorts_as_folder (NemoFile *file)
+{
+	if (nemo_file_is_directory (file)) {
+		return TRUE;
+	}
+
+	return lnk_is_cheap_to_read (file) && lnk_target_is_dir (file);
+}
+
 static int
 nemo_file_compare_for_sort_internal (NemoFile *file_1,
 					 NemoFile *file_2,
@@ -3483,8 +4054,8 @@ nemo_file_compare_for_sort_internal (NemoFile *file_1,
     }
 
 	if (directories_first) {
-		is_directory_1 = nemo_file_is_directory (file_1);
-		is_directory_2 = nemo_file_is_directory (file_2);
+		is_directory_1 = sorts_as_folder (file_1);
+		is_directory_2 = sorts_as_folder (file_2);
 
 		if (is_directory_1 && !is_directory_2) {
 			return -1;
@@ -3776,6 +4347,56 @@ nemo_file_is_hidden_file (NemoFile *file)
 	return file->details->is_hidden;
 }
 
+#ifdef G_OS_WIN32
+static gboolean show_dot_files = FALSE;
+
+static void
+show_dot_files_changed_callback (G_GNUC_UNUSED gpointer callback_data)
+{
+	show_dot_files = nemo_config_get_boolean (nemo_windows_preferences, NEMO_PREFERENCES_SHOW_DOT_FILES);
+}
+#endif
+
+/**
+ * nemo_file_name_is_hidden_dot_file:
+ * @name: a file's base name.
+ *
+ * Windows has a hidden attribute of its own and no notion of dot-files, so the
+ * two are separate switches there and this only checks the dot. Elsewhere
+ * GIO already folds dot-files into the hidden attribute, so this is always
+ * %FALSE and the one switch still covers both.
+ *
+ * Returns: %TRUE if @name should be hidden for being a dot-file.
+ */
+gboolean
+nemo_file_name_is_hidden_dot_file (const char *name)
+{
+#ifdef G_OS_WIN32
+	static gboolean watching_preference = FALSE;
+
+	if (!watching_preference) {
+		nemo_global_preferences_init ();
+		g_signal_connect_swapped (nemo_windows_preferences,
+					  "changed::" NEMO_PREFERENCES_SHOW_DOT_FILES,
+					  G_CALLBACK (show_dot_files_changed_callback),
+					  NULL);
+		watching_preference = TRUE;
+		show_dot_files_changed_callback (NULL);
+	}
+
+	return !show_dot_files && name != NULL && name[0] == '.';
+#else
+	(void) name;
+	return FALSE;
+#endif
+}
+
+gboolean
+nemo_file_is_hidden_dot_file (NemoFile *file)
+{
+	return nemo_file_name_is_hidden_dot_file (file->details->name);
+}
+
 /**
  * nemo_file_should_show:
  * @file: the file to check.
@@ -3796,6 +4417,7 @@ nemo_file_should_show (NemoFile *file,
 		return TRUE;
 	} else {
 		return (show_hidden || !nemo_file_is_hidden_file (file)) &&
+			!nemo_file_is_hidden_dot_file (file) &&
 			(show_foreign || !(nemo_file_is_in_desktop (file) && nemo_file_is_foreign_link (file)));
 	}
 }
@@ -3837,6 +4459,7 @@ filter_hidden_partition_callback (gpointer data,
 					  TRUE);
 }
 
+/* Returns: (transfer full): free with nemo_file_list_free */
 GList *
 nemo_file_list_filter_hidden (GList    *files,
 				  gboolean  show_hidden)
@@ -3858,6 +4481,7 @@ nemo_file_list_filter_hidden (GList    *files,
 	return filtered_files;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_metadata (NemoFile *file,
 			    const char *key,
@@ -3894,6 +4518,7 @@ nemo_file_get_metadata (NemoFile *file,
 	return g_strdup (default_metadata);
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_file_get_metadata_list (NemoFile *file,
 				 const char *key)
@@ -3948,6 +4573,7 @@ nemo_file_set_metadata (NemoFile *file,
 	/* Storing a value that already matches the default pins the file to today's
 	 * default forever - drop it instead, so reads keep falling back to whatever
 	 * the preference currently says.
+	 * So default_metadata has to be the reader's fallback, or a write equal to it is lost.
 	 */
 	val = metadata;
 	if (g_strcmp0 (val, default_metadata) == 0) {
@@ -4078,7 +4704,9 @@ nemo_file_get_boolean_metadata (NemoFile *file,
 	} else if (g_ascii_strcasecmp (result_as_string, "false") == 0) {
 		result = FALSE;
 	} else {
+		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
 		g_error ("boolean metadata with value other than true or false");
+		EEL_ANALYZER_END
 		result = default_metadata;
 	}
 
@@ -4243,6 +4871,20 @@ nemo_file_peek_display_name (NemoFile *file)
 	/* Default to display name based on filename if its not set yet */
 
 	if (file->details->display_name == NULL) {
+		char *drive_root_name = file_get_drive_root_name (file, NULL);
+
+		/* Before the info arrives the name is still the bare basename, so a
+		   drive root would flash up as "\" and then correct itself. */
+		if (drive_root_name != NULL) {
+			nemo_file_set_display_name (file,
+							drive_root_name,
+							drive_root_name,
+							FALSE);
+			g_free (drive_root_name);
+
+			return file->details->display_name;
+		}
+
 		name = file->details->name;
 		if (g_utf8_validate (name, -1, NULL)) {
 			nemo_file_set_display_name (file,
@@ -4262,12 +4904,43 @@ nemo_file_peek_display_name (NemoFile *file)
 	return file->details->display_name;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_display_name (NemoFile *file)
 {
-	return g_strdup (nemo_file_peek_display_name (file));
+	const char *name = nemo_file_peek_display_name (file);
+	const char *extension = hidden_extension (file);
+
+	if (extension != NULL && name_has_extension (name, extension)) {
+		return g_strndup (name, strlen (name) - strlen (extension));
+	}
+
+	return g_strdup (name);
 }
 
+/* How the status bar names a selected file. A search hit can be anywhere, so
+   its name on its own doesn't say which file was found.
+   Returns: (transfer full): free with g_free */
+char *
+nemo_file_get_status_name (NemoFile *file, gboolean in_search)
+{
+	char *name = NULL;
+
+	if (in_search) {
+		name = nemo_file_get_path (file);
+		if (name != NULL) {
+			nemo_path_apply_display_separator (name);
+		}
+	}
+
+	if (name == NULL) {
+		name = nemo_file_get_display_name (file);
+	}
+
+	return name;
+}
+
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_edit_name (NemoFile *file)
 {
@@ -4280,12 +4953,14 @@ nemo_file_get_edit_name (NemoFile *file)
 	return g_strdup (res);
 }
 
+/* Returns: (transfer none): owned by @file */
 const char *
 nemo_file_peek_name (NemoFile *file)
 {
     return file->details->name;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_name (NemoFile *file)
 {
@@ -4299,7 +4974,7 @@ nemo_file_get_name (NemoFile *file)
  * Gets the standard::description key from @file, if
  * it has been cached.
  *
- * Returns: a string containing the value of the standard::description
+ * Returns: (transfer full): a string containing the value of the standard::description
  * 	key, or %NULL.
  */
 char *
@@ -4357,6 +5032,7 @@ nemo_file_has_activation_uri (NemoFile *file)
 /* Return the uri associated with the passed-in file, which may not be
  * the actual uri if the file is an desktop file or a nemo
  * xml link file.
+ * Returns: (transfer full): free with g_free
  */
 char *
 nemo_file_get_activation_uri (NemoFile *file)
@@ -4370,6 +5046,7 @@ nemo_file_get_activation_uri (NemoFile *file)
 	return nemo_file_get_uri (file);
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFile *
 nemo_file_get_activation_location (NemoFile *file)
 {
@@ -4383,6 +5060,7 @@ nemo_file_get_activation_location (NemoFile *file)
 }
 
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_drop_target_uri (NemoFile *file)
 {
@@ -4454,6 +5132,32 @@ get_custom_icon_metadata_name (NemoFile *file)
 	return icon_name;
 }
 
+/* An icon file is read on the window's thread the first time it is drawn, so
+   one on a share, or anywhere else off the machine, stays plain. */
+static GIcon *
+drop_icon_off_disk (GIcon *icon)
+{
+	GFile *location;
+	const char *path;
+
+	if (icon == NULL || !G_IS_FILE_ICON (icon)) {
+		return icon;
+	}
+
+	location = g_file_icon_get_file (G_FILE_ICON (icon));
+	if (g_file_has_uri_scheme (location, "resource")) {
+		return icon;
+	}
+
+	path = g_file_is_native (location) ? g_file_peek_path (location) : NULL;
+	if (path == NULL || nemo_path_is_on_a_share (path)) {
+		g_object_unref (icon);
+		return NULL;
+	}
+
+	return icon;
+}
+
 static GIcon *
 get_custom_icon (NemoFile *file)
 {
@@ -4474,7 +5178,7 @@ get_custom_icon (NemoFile *file)
 
 	if (custom_icon_uri) {
 		icon_file = g_file_new_for_uri (custom_icon_uri);
-		icon = g_file_icon_new (icon_file);
+		icon = drop_icon_off_disk (g_file_icon_new (icon_file));
 		g_object_unref (icon_file);
 		g_free (custom_icon_uri);
 	}
@@ -4489,7 +5193,7 @@ get_custom_icon (NemoFile *file)
 	}
 
 	if (icon == NULL && file->details->got_link_info && file->details->custom_icon != NULL) {
-		icon = g_object_ref (file->details->custom_icon);
+		icon = drop_icon_off_disk (g_object_ref (file->details->custom_icon));
  	}
 
 	return icon;
@@ -4525,88 +5229,36 @@ is_local_favorite (NemoFile *file)
     return ret;
 }
 
-gboolean
-nemo_file_should_show_thumbnail (NemoFile *file)
+/* 1 or 0 for a stored Show thumbnails pick on dir, else -1. With inheriting on, the nearest parent's counts too. */
+static int
+stored_show_thumbnails (NemoFile *dir)
 {
-	GFilesystemPreviewType use_preview;
-    NemoFile *dir = NULL;
-    char* metadata_str = NULL;
+    gboolean walk_up = nemo_global_preferences_get_inherit_show_thumbnails_preference ();
+    int pick = -1;
 
-    if (!NEMO_IS_FILE (file)) {
-        return FALSE;
-    }
+    dir = nemo_file_ref (dir);
+    while (dir != NULL && pick < 0) {
+        g_autofree char *value = nemo_file_get_metadata (dir, NEMO_METADATA_KEY_SHOW_THUMBNAILS, NULL);
+        NemoFile *up;
 
-	use_preview = nemo_file_get_filesystem_use_preview (file);
-    if (use_preview == G_FILESYSTEM_PREVIEW_TYPE_NEVER && !file->details->has_preview_icon) {
-        /* file system says to never thumbnail anything */
-		return FALSE;
-	}
-    
-    /* Only care about the file size, if the thumbnail has not been created yet */
-	if (file->details->thumbnail_path == NULL &&
-	    nemo_file_get_size (file) > cached_thumbnail_limit) {
-		return FALSE;
-	}
-
-    if (file->details->thumbnail_access_problem) {
-        return FALSE;
-    }
-
-    if (!nemo_global_preferences_get_ignore_view_metadata ()) {
-        if (nemo_file_is_directory (file)) {
-            dir = nemo_file_ref (file);
-        } else {
-            dir = nemo_file_get_parent (file);
+        if (value != NULL && g_ascii_strcasecmp (value, "true") == 0) {
+            pick = 1;
+        } else if (value != NULL && g_ascii_strcasecmp (value, "false") == 0) {
+            pick = 0;
         }
-
-        if (nemo_global_preferences_get_inherit_show_thumbnails_preference ()) {
-            NemoFile *tmp = NULL;
-
-            while (dir != NULL) {
-                metadata_str = nemo_file_get_metadata(dir,
-                                                    NEMO_METADATA_KEY_SHOW_THUMBNAILS,
-                                                    NULL);
-                if (metadata_str == NULL) { // do this here to avoid string comparisons with a NULL string
-                    tmp = nemo_file_get_parent (dir);
-                    nemo_file_unref (dir);
-                    dir = tmp;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "true") == 0) {
-                    g_free(metadata_str);
-                    nemo_file_unref (dir);
-                    return TRUE;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "false") == 0) {
-                    g_free(metadata_str);
-                    nemo_file_unref (dir);
-                    return FALSE;
-                }
-                else {
-                    g_free(metadata_str);
-                    tmp = nemo_file_get_parent (dir);
-                    nemo_file_unref (dir);
-                    dir = tmp;
-                }
-            }
-        } else {
-            metadata_str = nemo_file_get_metadata (dir,
-                                                   NEMO_METADATA_KEY_SHOW_THUMBNAILS,
-                                                   NULL);
-            nemo_file_unref (dir);
-            if (metadata_str != NULL ) {
-                if (g_ascii_strcasecmp (metadata_str, "true") == 0) {
-                    g_free(metadata_str);
-                    return TRUE;
-                }
-                else if (g_ascii_strcasecmp (metadata_str, "false") == 0) {
-                    g_free(metadata_str);
-                    return FALSE;
-                }
-            }
-        }
+        up = walk_up ? nemo_file_get_parent (dir) : NULL;
+        nemo_file_unref (dir);
+        dir = up;
     }
+    nemo_file_unref (dir);
 
-    /* Use global preference */
+    return pick;
+}
+
+/* What Settings says, ignoring any per-folder or held pick. */
+static gboolean
+show_thumbnail_by_default (NemoFile *file, GFilesystemPreviewType use_preview)
+{
     if (show_image_thumbs == NEMO_SPEED_TRADEOFF_ALWAYS) {
         return TRUE;
     }
@@ -4625,71 +5277,253 @@ nemo_file_should_show_thumbnail (NemoFile *file)
         /* file system says we should treat file as if it's local */
         return TRUE;
     }
-    /* local files is the only left to check */
-    return nemo_file_is_local (file);
+    /* local files is the only left to check, and a share isn't local */
+    return nemo_file_is_local (file) && !nemo_file_is_on_a_share (file);
 }
 
-static void
-delete_failed_thumbnail_marker (NemoFile *file)
+/* What the folder shows with no pick of its own, so a pick equal to it is dropped (design.md, Per-folder view state). It reads the folder as the Show thumbnails toggle does, so the toggle and the store agree. */
+static gboolean
+show_thumbnails_fallback (NemoFile *folder)
 {
-    gchar *uri, *filename, *path;
-    GChecksum *checksum;
-    guint8 digest[16];
-    gsize digest_len = sizeof (digest);
-    gint success;
+    int pick = -1;
 
-    uri = nemo_file_get_uri (file);
-    checksum = g_checksum_new (G_CHECKSUM_MD5);
-    g_checksum_update (checksum, (const guchar *) uri, strlen (uri));
+    if (nemo_global_preferences_get_inherit_show_thumbnails_preference ()) {
+        NemoFile *parent = nemo_file_get_parent (folder);
 
-    g_checksum_get_digest (checksum, digest, &digest_len);
-    g_assert (digest_len == 16);
-
-    filename = g_strconcat (g_checksum_get_string (checksum), ".png", NULL);
-    g_checksum_free (checksum);
-
-    path = g_build_filename (g_get_user_cache_dir (),
-                             "thumbnails/fail/gnome-thumbnail-factory",
-                             filename,
-                             NULL);
-    g_free (filename);
-
-    success = g_unlink (path);
-
-    if (success != 0) {
-        if (errno != ENOENT && errno != EFAULT) {
-            g_warning ("Could not remove failed thumbnail marker for '%s'. The path was '%s'",
-                       file->details->display_name,
-                       path);
+        if (parent != NULL) {
+            pick = stored_show_thumbnails (parent);
+            nemo_file_unref (parent);
         }
     }
+    if (pick >= 0) {
+        return pick;
+    }
 
-    g_free (uri);
-    g_free (path);
+    return show_thumbnail_by_default (folder, nemo_file_get_filesystem_use_preview (folder));
 }
 
+/* View, Show thumbnails. Kept per folder while remembering is on, else held until the process ends, as the window holds its other picks. The default passed to the writer is the reader's fallback; with a fixed FALSE an untick was dropped and the folder went on showing thumbnails (2026112815520048). */
+void
+nemo_file_set_show_thumbnails (NemoFile *folder, gboolean show)
+{
+    g_return_if_fail (NEMO_IS_FILE (folder));
+
+    if (nemo_global_preferences_get_remember_folder_settings ()) {
+        nemo_file_set_boolean_metadata (folder, NEMO_METADATA_KEY_SHOW_THUMBNAILS, show_thumbnails_fallback (folder), show);
+    } else {
+        held_show_thumbnails = show ? 1 : 0;
+        emit_change_signals_for_all_files_in_all_directories ();
+    }
+}
+
+/* Reset view to defaults. */
+void
+nemo_file_forget_show_thumbnails (NemoFile *folder)
+{
+    g_return_if_fail (NEMO_IS_FILE (folder));
+
+    nemo_file_set_metadata (folder, NEMO_METADATA_KEY_SHOW_THUMBNAILS, NULL, NULL);
+    if (held_show_thumbnails >= 0) {
+        held_show_thumbnails = -1;
+        emit_change_signals_for_all_files_in_all_directories ();
+    }
+}
+
+gboolean
+nemo_file_should_show_thumbnail (NemoFile *file)
+{
+	GFilesystemPreviewType use_preview;
+    NemoFile *dir = NULL;
+    int pick = -1;
+
+    if (!NEMO_IS_FILE (file)) {
+        return FALSE;
+    }
+
+	use_preview = nemo_file_get_filesystem_use_preview (file);
+    if (use_preview == G_FILESYSTEM_PREVIEW_TYPE_NEVER && !file->details->has_preview_icon) {
+        /* file system says to never thumbnail anything */
+		return FALSE;
+	}
+    
+    /* The size limit is about making one. A thumbnail that already exists is
+     * shown whatever size the file is, and until the store has been asked
+     * nobody knows whether it has one. */
+	if (file->details->thumbnail == NULL &&
+	    file->details->thumbnail_path == NULL &&
+	    file->details->thumbnail_is_up_to_date &&
+	    (guint64) nemo_file_get_size (file) > cached_thumbnail_limit) {
+		return FALSE;
+	}
+
+    if (file->details->thumbnail_access_problem) {
+        return FALSE;
+    }
+
+    if (nemo_global_preferences_get_remember_folder_settings ()) {
+        dir = nemo_file_is_directory (file) ? nemo_file_ref (file) : nemo_file_get_parent (file);
+        if (dir != NULL) {
+            pick = stored_show_thumbnails (dir);
+            nemo_file_unref (dir);
+        }
+    } else {
+        pick = held_show_thumbnails;
+    }
+    if (pick >= 0) {
+        return pick;
+    }
+
+    return show_thumbnail_by_default (file, use_preview);
+}
+
+/* A refresh. The file cache forgets its copy and the freedesktop one stops
+ * being read for this file, so the next draw makes a new one. The freedesktop
+ * cache itself is left as it is, since it isn't ours to write. The forget is
+ * queued, since the file can be held by another copy for seconds. */
 void
 nemo_file_delete_thumbnail (NemoFile *file)
 {
-    if (file->details->thumbnail_path == NULL) {
-        if (file->details->thumbnailing_failed) {
-            delete_failed_thumbnail_marker (file);
-        }
+    g_autofree char *uri = nemo_file_get_uri (file);
 
+    nemo_cache_db_thumbnail_forget_later (uri);
+
+    file->details->thumbnail_ignore_shared = TRUE;
+    g_clear_pointer (&file->details->thumbnail_path, g_free);
+    set_held_thumbnail (file, NULL);
+    file->details->thumbnailing_failed = FALSE;
+    file->details->thumbnail_try_ruled_out = FALSE;
+    file->details->thumbnail_stored_size = 0;
+    file->details->thumbnail_asked_size = 0;
+    file->details->thumbnail_in_store = FALSE;
+    file->details->thumbnail_from_store = FALSE;
+
+    nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
+}
+
+void
+nemo_file_take_thumbnail (NemoFile                  *file,
+                          const NemoThumbnailLoaded *loaded)
+{
+    NemoFileDetails *details = file->details;
+
+    details->thumbnail_is_up_to_date = TRUE;
+
+    details->thumbnail_from_store = loaded->from_store;
+    details->thumbnail_stored_size = loaded->stored_size;
+    details->thumbnail_stored_capped = loaded->stored_capped;
+
+    if (loaded->failed) {
+        set_held_thumbnail (file, NULL);
+        details->thumbnailing_failed = TRUE;
         return;
     }
 
-    gint success;
+    /* Nothing stored for the file as it is now. A picture of an older
+       version stays up until the new one is made, rather than dropping to
+       the type icon in between. get_icon asks for the new one. */
+    if (loaded->pixbuf == NULL)
+        return;
 
-    nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
-    g_clear_object (&file->details->thumbnail);
+    set_held_thumbnail (file, NULL);
 
-    success = g_unlink (file->details->thumbnail_path);
+    /* A freedesktop thumbnail of an older version of the file. */
+    if (!loaded->from_store && loaded->shared_mtime != 0 &&
+        loaded->shared_mtime != details->mtime) {
+        g_clear_pointer (&details->thumbnail_path, g_free);
+        return;
+    }
 
-    if (success != 0) {
-        g_warning ("Could not remove thumb for '%s'.  The thumbnail path is '%s'",
-                   file->details->display_name,
-                   file->details->thumbnail_path);
+    set_held_thumbnail (file, loaded->pixbuf);
+    details->thumbnail_mtime = details->mtime;
+    details->thumbnail_capped = loaded->capped;
+}
+
+/* Called on every draw of a thumbnail too small for it. A copy held cut down
+ * is read again bigger; a stored copy that was cut down is made again bigger.
+ * One that is already the whole picture is left, since nothing bigger exists. */
+static void
+want_bigger_thumbnail (NemoFile *file, int want, int held)
+{
+    NemoFileDetails *details = file->details;
+    int step;
+
+    if (want <= held || details->is_thumbnailing) {
+        return;
+    }
+
+    step = nemo_thumbnail_size_step (want);
+
+    if (details->thumbnail_capped &&
+        (!details->thumbnail_from_store || details->thumbnail_stored_size > held)) {
+        nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
+        return;
+    }
+
+    if (details->thumbnail_stored_capped &&
+        details->thumbnail_stored_size < want &&
+        details->thumbnail_asked_size < step &&
+        nemo_can_thumbnail (file)) {
+        details->thumbnail_asked_size = step;
+        nemo_create_thumbnail (file, step);
+    }
+}
+
+gboolean
+nemo_file_wants_thumbnail_ahead (NemoFile *file)
+{
+    NemoFileDetails *details = file->details;
+
+    return details->load_deferred_attrs == NEMO_FILE_LOAD_DEFERRED_ATTRS_NO &&
+           details->thumbnail == NULL &&
+           details->can_read &&
+           !details->is_thumbnailing &&
+           !details->thumbnailing_failed &&
+           nemo_file_should_show_thumbnail (file) &&
+           nemo_file_thumbnail_type_ok (file);
+}
+
+gboolean
+nemo_file_wants_thumbnail_near_view (NemoFile *file)
+{
+    NemoFileDetails *details = file->details;
+
+    return details->thumbnail_in_store &&
+           details->thumbnail == NULL &&
+           !details->is_thumbnailing &&
+           nemo_file_should_show_thumbnail (file);
+}
+
+/* A picture read before anything was on screen goes back, so the file waits
+ * for its turn like the rest rather than showing the moment it scrolls in. */
+void
+nemo_file_forget_held_thumbnail (NemoFile *file)
+{
+    NemoFileDetails *details = file->details;
+
+    if (details->thumbnail == NULL)
+        return;
+
+    set_held_thumbnail (file, NULL);
+    details->thumbnail_is_up_to_date = FALSE;
+}
+
+/* Every picture counts toward the total, made or not. One held or already in
+ * the store is done, unless a bigger copy is on its way. One that couldn't
+ * be made is neither, or the count could never reach the total. */
+void
+nemo_file_count_thumbnail (NemoFile *file, guint *shown, guint *wanted)
+{
+    NemoFileDetails *details = file->details;
+
+    if (details->is_thumbnailing) {
+        (*wanted)++;
+    } else if (details->thumbnail != NULL || details->thumbnail_in_store) {
+        (*wanted)++;
+        (*shown)++;
+    } else if (!details->thumbnailing_failed &&
+               !details->thumbnail_access_problem &&
+               nemo_file_thumbnail_type_ok (file)) {
+        (*wanted)++;
     }
 }
 
@@ -4706,6 +5540,7 @@ prepend_icon_name (const char *name,
 	g_themed_icon_prepend_name(icon, name);
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GIcon *
 nemo_file_get_gicon (NemoFile *file,
 			 NemoFileIconFlags flags)
@@ -4871,6 +5706,7 @@ get_symbolic_icon_name_for_file (NemoFile *file)
     return NULL;
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_file_get_control_icon_name (NemoFile *file)
 {
@@ -4953,7 +5789,8 @@ nemo_file_set_pinning (NemoFile *file,
 {
     g_return_if_fail (NEMO_IS_FILE (file));
 
-    nemo_file_set_boolean_metadata (file, NEMO_METADATA_KEY_PINNED, TRUE, pin);
+    /* The default has to be the reader's, FALSE. The writer drops a value equal to the default it's given. */
+    nemo_file_set_boolean_metadata (file, NEMO_METADATA_KEY_PINNED, FALSE, pin);
 }
 
 gboolean
@@ -5002,6 +5839,20 @@ nemo_file_set_is_favorite (NemoFile *file,
     g_free (uri);
 }
 
+#ifdef G_OS_WIN32
+static void
+shell_icon_found (gpointer location)
+{
+	NemoFile *file = nemo_file_get_existing (location);
+
+	if (file != NULL) {
+		nemo_file_changed (file);
+		nemo_file_unref (file);
+	}
+}
+#endif
+
+/* Returns: (transfer full): unref with nemo_icon_info_unref */
 NemoIconInfo *
 nemo_file_get_icon (NemoFile *file,
 			int size,
@@ -5039,11 +5890,14 @@ nemo_file_get_icon (NemoFile *file,
                    modified_size, cached_thumbnail_size);
         }
 
+        file->details->thumbnail_want_size = modified_size;
+
 		if (file->details->thumbnail) {
 			int w, h, s;
 			double thumb_scale;
 
 			raw_pixbuf = g_object_ref (file->details->thumbnail);
+			nemo_thumbnail_memory_used (file);
 
 			w = gdk_pixbuf_get_width (raw_pixbuf);
 			h = gdk_pixbuf_get_height (raw_pixbuf);
@@ -5095,14 +5949,24 @@ nemo_file_get_icon (NemoFile *file,
 
 			g_object_unref (raw_pixbuf);
 
-			/* Don't scale up if more than 25%, then read the original
-			   image instead. */
-			if (modified_size > 256 * 1.25 * scale &&
-			    !file->details->thumbnail_wants_original &&
-			    nemo_can_thumbnail_internally (file)) {
-				/* Invalidate if we resize upward */
-				file->details->thumbnail_wants_original = TRUE;
-				nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
+			want_bigger_thumbnail (file, modified_size, MAX (w, h));
+
+			if (file->details->thumbnail_mtime != file->details->mtime &&
+			    file->details->thumbnail_is_up_to_date &&
+			    file->details->can_read &&
+			    !file->details->is_thumbnailing &&
+			    !file->details->thumbnailing_failed &&
+			    nemo_file_thumbnail_type_ok (file)) {
+				int step = nemo_thumbnail_size_step (modified_size);
+
+				file->details->thumbnail_asked_size = step;
+				nemo_create_thumbnail (file, step);
+			}
+
+			if (file->details->thumbnail_from_store) {
+				g_autofree char *uri = nemo_file_get_uri (file);
+
+				nemo_cache_db_note_render (nemo_cache_db_get (), uri);
 			}
 
 			DEBUG ("Returning thumbnailed image, at size %d %d",
@@ -5112,21 +5976,77 @@ nemo_file_get_icon (NemoFile *file,
             g_object_unref (scaled_pixbuf);
 
             return icon;
-		} else if (file->details->thumbnail_path == NULL &&
+		} else if (file->details->thumbnail_is_up_to_date &&
+			   file->details->thumbnail_path == NULL &&
 			   file->details->can_read &&
 			   !file->details->is_thumbnailing &&
-			   !file->details->thumbnailing_failed) {
-			if (nemo_can_thumbnail (file)) {
-				nemo_create_thumbnail (file);
-			}
+			   !file->details->thumbnailing_failed &&
+			   nemo_file_thumbnail_type_ok (file)) {
+			/* Only once the store has been asked, which is what
+			   up to date means here. Rendering before that would
+			   redo work a lookup was about to find. */
+			int step = nemo_thumbnail_size_step (modified_size);
+
+			file->details->thumbnail_asked_size = step;
+			nemo_create_thumbnail (file, step);
 		}
 	}
 
-    if (file->details->is_thumbnailing &&
-	    flags & NEMO_FILE_ICON_FLAGS_USE_THUMBNAILS)
-		gicon = g_themed_icon_new (ICON_NAME_THUMBNAIL_LOADING);
-	else
-		gicon = nemo_file_get_gicon (file, flags);
+#ifdef G_OS_WIN32
+	/* A shortcut shows its target's icon, which only the shell can find. The
+	   exception is a folder: the shell hands back its own art, which looks
+	   nothing like the folders around it, so the theme's is used instead.
+	   The shell is asked off the window's thread, and the plain icon stands
+	   in until it answers. */
+	if (lnk_is_cheap_to_read (file)) {
+		char *path;
+		GdkPixbuf *pixbuf = NULL;
+
+		if (lnk_target_is_dir (file)) {
+			GIcon *folder = g_themed_icon_new ("folder");
+
+			icon = nemo_icon_info_lookup (folder, size, scale);
+			g_object_unref (folder);
+
+			return icon;
+		}
+
+		path = nemo_file_get_path (file);
+		if (path != NULL) {
+			pixbuf = nemo_shell_icon_win32_lookup (path, size * scale, file->details->mtime,
+							       shell_icon_found, nemo_file_get_location (file),
+							       g_object_unref);
+		}
+
+		g_free (path);
+
+		if (pixbuf != NULL) {
+			icon = nemo_icon_info_new_for_pixbuf (pixbuf, scale);
+			g_object_unref (pixbuf);
+			return icon;
+		}
+	}
+#else
+	/* A Windows shortcut shows the icon of what it points at, worked out
+	   from the shortcut alone: the target may be on a share that isn't
+	   answering. */
+	if (lnk_is_cheap_to_read (file)) {
+		char *path = nemo_file_get_path (file);
+		GIcon *target_icon = path != NULL ? nemo_lnk_icon_for_path (path, file->details->mtime) : NULL;
+
+		g_free (path);
+		if (target_icon != NULL) {
+			icon = nemo_icon_info_lookup (target_icon, size, scale);
+			g_object_unref (target_icon);
+			return icon;
+		}
+	}
+#endif
+
+	/* No "loading" icon while a thumbnail is made. Few themes have one, so
+	   it drew as a stand-in that flashed between the type icon and the
+	   picture. The type icon stays up until the picture is ready. */
+	gicon = nemo_file_get_gicon (file, flags);
 
 	if (gicon) {
 		icon = nemo_icon_info_lookup (gicon, size, scale);
@@ -5142,6 +6062,7 @@ nemo_file_get_icon (NemoFile *file,
 	}
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GdkPixbuf *
 nemo_file_get_icon_pixbuf (NemoFile *file,
 			       int size,
@@ -5209,7 +6130,12 @@ nemo_file_get_trash_original_file_parent_as_string (NemoFile *file)
 
 	if (file->details->trash_orig_path != NULL) {
 		orig_file = nemo_file_get_trash_original_file (file);
+		// codeql[cpp/missing-null-test] set whenever trash_orig_path is
 		parent = nemo_file_get_parent (orig_file);
+		if (parent == NULL) {
+			nemo_file_unref (orig_file);
+			return NULL;
+		}
 		location = nemo_file_get_location (parent);
 
 		filename = g_file_get_parse_name (location);
@@ -5224,7 +6150,8 @@ nemo_file_get_trash_original_file_parent_as_string (NemoFile *file)
 	return NULL;
 }
 
-static const gchar *
+/* Only ever read by a DEBUG line, which is compiled out of a release build. */
+G_GNUC_UNUSED static const gchar *
 nemo_date_type_to_string (NemoDateType type)
 {
     switch (type) {
@@ -5428,9 +6355,18 @@ nemo_file_get_date_as_string (NemoFile       *file,
 static NemoSpeedTradeoffValue show_directory_item_count;
 
 static void
-show_directory_item_count_changed_callback (gpointer callback_data)
+show_directory_item_count_changed_callback (G_GNUC_UNUSED gpointer callback_data)
 {
 	show_directory_item_count = nemo_config_get_enum (nemo_preferences, NEMO_PREFERENCES_SHOW_DIRECTORY_ITEM_COUNTS);
+}
+
+/* Whether the file is worth spending an unbounded amount of time on. Not the
+   same question as nemo_file_is_local, which checks the folder it's in
+   and so says yes to a link that leads off the machine. */
+static gboolean
+file_is_cheap_to_read (NemoFile *file)
+{
+	return !nemo_file_is_on_a_share (file) && nemo_file_is_local (file);
 }
 
 static gboolean
@@ -5464,7 +6400,7 @@ get_speed_tradeoff_preference_for_file (NemoFile *file, NemoSpeedTradeoffValue v
 		return TRUE;
 	} else {
 		/* only local files */
-		return nemo_file_is_local (file);
+		return file_is_cheap_to_read (file);
 	}
 }
 
@@ -5559,6 +6495,7 @@ nemo_file_get_directory_item_count (NemoFile *file,
  * @files_count: Place to put count of files inside.
  * @unreadable_directory_count: Number of directories encountered
  * that were unreadable.
+ * @hidden_directory_count, @hidden_file_count: Hidden items, not in the counts above.
  * @total_size: Total size of all files and directories visited.
  * @force: Whether the deep counts should even be collected if
  * nemo_file_should_show_directory_item_count returns FALSE
@@ -5572,7 +6509,8 @@ nemo_file_get_deep_counts (NemoFile *file,
 			       guint *directory_count,
 			       guint *file_count,
 			       guint *unreadable_directory_count,
-                   guint *hidden_count,
+                   guint *hidden_directory_count,
+                   guint *hidden_file_count,
 			       goffset *total_size,
 			       gboolean force)
 {
@@ -5589,8 +6527,11 @@ nemo_file_get_deep_counts (NemoFile *file,
 		*total_size = 0;
 	}
 
-    if (hidden_count != NULL) {
-        *hidden_count = 0;
+    if (hidden_directory_count != NULL) {
+        *hidden_directory_count = 0;
+    }
+    if (hidden_file_count != NULL) {
+        *hidden_file_count = 0;
     }
 
 	g_return_val_if_fail (NEMO_IS_FILE (file), NEMO_REQUEST_DONE);
@@ -5605,7 +6546,7 @@ nemo_file_get_deep_counts (NemoFile *file,
 
 	return NEMO_FILE_CLASS (G_OBJECT_GET_CLASS (file))->get_deep_counts
 		(file, directory_count, file_count,
-		 unreadable_directory_count, hidden_count, total_size);
+		 unreadable_directory_count, hidden_directory_count, hidden_file_count, total_size);
 }
 
 void
@@ -5699,7 +6640,7 @@ set_attributes_get_info_callback (GObject *source_object,
 	op = callback_data;
 
 	error = NULL;
-	new_info = g_file_query_info_finish (G_FILE (source_object), res, &error);
+	new_info = nemo_query_listing_info_finish (G_FILE (source_object), res, &error);
 	if (new_info != NULL) {
 		if (nemo_file_update_info (op->file, new_info)) {
 			nemo_file_changed (op->file);
@@ -5731,12 +6672,12 @@ set_attributes_callback (GObject *source_object,
 					    &error);
 
 	if (res) {
-		g_file_query_info_async (G_FILE (source_object),
-					 NEMO_FILE_DEFAULT_ATTRIBUTES,
-					 0,
-					 G_PRIORITY_DEFAULT,
-					 op->cancellable,
-					 set_attributes_get_info_callback, op);
+		nemo_query_listing_info_async (G_FILE (source_object),
+					       NEMO_FILE_DEFAULT_ATTRIBUTES,
+					       op->file->details->link_look_wanted,
+					       G_PRIORITY_DEFAULT,
+					       op->cancellable,
+					       set_attributes_get_info_callback, op);
 	} else {
 		nemo_file_operation_complete (op, NULL, error);
 		g_error_free (error);
@@ -5891,6 +6832,7 @@ nemo_file_set_permissions (NemoFile *file,
 								     new_permissions);
         g_object_unref (location);
 		nemo_file_undo_manager_set_action (undo_info);
+		g_object_unref (undo_info);
 	}
 
 	info = g_file_info_new ();
@@ -5925,7 +6867,7 @@ nemo_file_can_get_selinux_context (NemoFile *file)
  * context
  * @file: NemoFile representing the file in question.
  *
- * Returns: Newly allocated string ready to display to the user.
+ * Returns: (transfer full): Newly allocated string ready to display to the user. Free with g_free.
  *
  **/
 char *
@@ -6097,7 +7039,7 @@ nemo_file_can_get_owner (NemoFile *file)
  *
  * @file: The file in question.
  *
- * Return value: A newly-allocated string.
+ * Return value: (transfer full): A newly-allocated string.
  */
 char *
 nemo_file_get_owner_name (NemoFile *file)
@@ -6209,6 +7151,7 @@ nemo_file_set_owner (NemoFile *file,
 								   current_owner,
 								   user_name_or_id);
 		nemo_file_undo_manager_set_action (undo_info);
+		g_object_unref (undo_info);
         g_object_unref (location);
 		g_free (current_owner);
 	}
@@ -6226,6 +7169,8 @@ nemo_file_set_owner (NemoFile *file,
  * "real name", the real name follows the standard user name, separated
  * by a carriage return. The caller is responsible for freeing this list
  * and its contents.
+ *
+ * Returns: (transfer full): free with g_list_free_full (list, g_free)
  */
 GList *
 nemo_get_user_names (void)
@@ -6280,7 +7225,7 @@ nemo_file_can_get_group (NemoFile *file)
  *
  * @file: The file in question.
  *
- * Return value: A newly-allocated string.
+ * Return value: (transfer full): A newly-allocated string.
  **/
 char *
 nemo_file_get_group_name (NemoFile *file)
@@ -6361,6 +7306,8 @@ nemo_get_group_names_for_user (void)
  * nemo_get_group_names:
  *
  * Get a list of all group names.
+ *
+ * Returns: (transfer full): free with g_list_free_full (list, g_free)
  */
 GList *
 nemo_get_all_group_names (void)
@@ -6387,6 +7334,8 @@ nemo_get_all_group_names (void)
  * can set the group of a specific file to.
  *
  * @file: The NemoFile in question.
+ *
+ * Returns: (transfer full): free with g_list_free_full (list, g_free)
  */
 GList *
 nemo_file_get_settable_group_names (NemoFile *file)
@@ -6487,6 +7436,7 @@ nemo_file_set_group (NemoFile *file,
 								   current_group,
 								   group_name_or_id);
 		nemo_file_undo_manager_set_action (undo_info);
+		g_object_unref (undo_info);
         g_object_unref (location);
 		g_free (current_group);
 	}
@@ -6575,6 +7525,87 @@ nemo_file_get_permissions_as_string (NemoFile *file)
 				 	: (sticky ? 'T' : '-'));
 }
 
+/* The Ext column's value. The parsing itself is in nemo-file-utilities.c so
+ * it can be checked without a NemoFile; folders never show one, the way
+ * Explorer's own column behaves. */
+static char *
+nemo_file_get_extension_as_string (NemoFile *file)
+{
+	if (nemo_file_is_directory (file)) {
+		return NULL;
+	}
+
+	return nemo_filename_get_extension (nemo_file_peek_name (file));
+}
+
+#ifdef G_OS_WIN32
+/* What the Permissions source column shows: whether the file's ACL entries
+ * came down from a parent folder, were set on the file itself, or both. Read
+ * once per info load and kept - the ACL fetch is a real system call, and this
+ * runs from the draw path. */
+static char *
+nemo_file_get_permissions_source_as_string (NemoFile *file)
+{
+	/* The ACL read follows a link and goes over the network for a share, up to 20 s for a dead one with the window waiting, so a share is left blank by the Owner column's rule. Asked each time rather than kept, since the share list can change before the next info load. */
+	if (nemo_file_is_on_a_share (file)) {
+		return NULL;
+	}
+
+	if (file->details->win32_perm_source == NEMO_WIN32_PERM_SOURCE_NOT_COMPUTED) {
+		char *path;
+
+		path = nemo_file_get_path (file);
+		file->details->win32_perm_source =
+			nemo_security_win32_permissions_source (path);
+		g_free (path);
+	}
+
+	switch (file->details->win32_perm_source) {
+	case NEMO_WIN32_PERM_SOURCE_INHERITED:
+		return g_strdup (_("Inherited"));
+	case NEMO_WIN32_PERM_SOURCE_LOCAL:
+		return g_strdup (_("Local"));
+	case NEMO_WIN32_PERM_SOURCE_MIXED:
+		return g_strdup (_("Mixed"));
+	default:
+		return NULL;
+	}
+}
+#endif
+
+/* GIO leaves an owner's display name empty on Windows, so it is looked up
+ * the first time a column asks and kept until the next info load. A share is
+ * skipped, since the owner lookup would go over the network per file. */
+static void
+read_owner_real (NemoFile *file)
+{
+#ifdef G_OS_WIN32
+	char *path;
+	char *full_name;
+
+	if (file->details->win32_owner_real_read) {
+		return;
+	}
+	file->details->win32_owner_real_read = TRUE;
+
+	if (file->details->owner_real != NULL || file->details->owner == NULL ||
+	    nemo_file_is_on_a_share (file)) {
+		return;
+	}
+
+	path = nemo_file_get_path (file);
+	full_name = nemo_security_win32_owner_full_name (path);
+	g_free (path);
+
+	if (full_name != NULL) {
+		file->details->owner_real = g_ref_string_new_intern (full_name);
+		g_free (full_name);
+	}
+#else
+	(void) file;
+#endif
+}
+
 /**
  * nemo_file_get_owner_as_string:
  *
@@ -6584,7 +7615,7 @@ nemo_file_get_permissions_as_string (NemoFile *file)
  * @include_real_name: Whether or not to append the real name (if any)
  * for this user after the user name.
  *
- * Returns: Newly allocated string ready to display to the user.
+ * Returns: (transfer full): Newly allocated string ready to display to the user.
  *
  **/
 char *
@@ -6592,13 +7623,18 @@ nemo_file_get_owner_as_string (NemoFile *file, gboolean include_real_name)
 {
 	char *user_name;
 
+	if (include_real_name) {
+		read_owner_real (file);
+	}
+
 	/* Before we have info on a file, the owner is unknown. */
 	if (file->details->owner == NULL &&
 	    file->details->owner_real == NULL) {
 		return NULL;
 	}
 
-	if (file->details->owner_real == NULL) {
+	/* An empty GECOS comes through as "", not as no name at all. */
+	if (file->details->owner_real == NULL || file->details->owner_real[0] == '\0') {
 		user_name = g_strdup (file->details->owner);
 	} else if (file->details->owner == NULL) {
 		user_name = g_strdup (file->details->owner_real);
@@ -6612,6 +7648,20 @@ nemo_file_get_owner_as_string (NemoFile *file, gboolean include_real_name)
 	}
 
 	return user_name;
+}
+
+/* The display name alone, or NULL when the system has none.
+ * Returns: (transfer full): free with g_free */
+char *
+nemo_file_get_owner_real_name (NemoFile *file)
+{
+	read_owner_real (file);
+
+	if (file->details->owner_real == NULL || file->details->owner_real[0] == '\0') {
+		return NULL;
+	}
+
+	return g_strdup (file->details->owner_real);
 }
 
 static char *
@@ -6716,7 +7766,6 @@ nemo_file_get_deep_count_as_string_internal (NemoFile *file,
 	guint directory_count;
 	guint file_count;
 	guint unreadable_count;
-    guint hidden_count;
 	guint total_count;
 	goffset total_size;
 	int prefix;
@@ -6733,7 +7782,7 @@ nemo_file_get_deep_count_as_string_internal (NemoFile *file,
 	g_assert (nemo_file_is_directory (file));
 
 	status = nemo_file_get_deep_counts
-		(file, &directory_count, &file_count, &unreadable_count, &hidden_count, &total_size, FALSE);
+		(file, &directory_count, &file_count, &unreadable_count, NULL, NULL, &total_size, FALSE);
 
 	/* Check whether any info is available. */
 	if (status == NEMO_REQUEST_NOT_STARTED) {
@@ -6858,10 +7907,10 @@ nemo_file_get_deep_directory_count_as_string (NemoFile *file)
  * @attribute_name: The name of the desired attribute. The currently supported
  * set includes "name", "type", "detailed_type", "mime_type", "size", "deep_size", "deep_directory_count",
  * "deep_file_count", "deep_total_count", "date_modified", "date_changed", "date_accessed",
- * "date_permissions", "owner", "group", "permissions", "octal_permissions", "uri", "where",
+ * "date_permissions", "owner", "owner_name", "owner_and_name", "extension", "permissions_source", "group", "permissions", "octal_permissions", "uri", "where",
  * "link_target", "volume", "free_space", "selinux_context", "trashed_on", "trashed_orig_path"
  *
- * Returns: Newly allocated string ready to display to the user, or NULL
+ * Returns: (transfer full): Newly allocated string ready to display to the user, or NULL
  * if the value is unknown or @attribute_name is not supported.
  *
  **/
@@ -6983,6 +8032,12 @@ nemo_file_get_string_attribute_q (NemoFile *file, GQuark attribute_q)
 		return nemo_file_get_octal_permissions_as_string (file);
 	}
 	if (attribute_q == attribute_owner_q) {
+		return nemo_file_get_owner_as_string (file, FALSE);
+	}
+	if (attribute_q == attribute_owner_name_q) {
+		return nemo_file_get_owner_real_name (file);
+	}
+	if (attribute_q == attribute_owner_and_name_q) {
 		return nemo_file_get_owner_as_string (file, TRUE);
 	}
 	if (attribute_q == attribute_group_q) {
@@ -7003,6 +8058,14 @@ nemo_file_get_string_attribute_q (NemoFile *file, GQuark attribute_q)
 	if (attribute_q == attribute_free_space_q) {
 		return nemo_file_get_volume_free_space (file);
 	}
+	if (attribute_q == attribute_extension_q) {
+		return nemo_file_get_extension_as_string (file);
+	}
+#ifdef G_OS_WIN32
+	if (attribute_q == attribute_permissions_source_q) {
+		return nemo_file_get_permissions_source_as_string (file);
+	}
+#endif
 
 	extension_attribute = NULL;
 
@@ -7019,6 +8082,7 @@ nemo_file_get_string_attribute_q (NemoFile *file, GQuark attribute_q)
 	return g_strdup (extension_attribute);
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_string_attribute (NemoFile *file, const char *attribute_name)
 {
@@ -7039,7 +8103,7 @@ nemo_file_get_string_attribute (NemoFile *file, const char *attribute_name)
  * @attribute_name: The name of the desired attribute. See the description of
  * nemo_file_get_string for the set of available attributes.
  *
- * Returns: Newly allocated string ready to display to the user, or a string
+ * Returns: (transfer full): Newly allocated string ready to display to the user, or a string
  * such as "unknown" if the value is unknown or @attribute_name is not supported.
  *
  **/
@@ -7071,7 +8135,7 @@ nemo_file_get_string_attribute_with_default_q (NemoFile *file, GQuark attribute_
 		return g_strdup (count_unreadable ? _("? items") : "...");
 	}
 	if (attribute_q == attribute_deep_size_q) {
-		status = nemo_file_get_deep_counts (file, NULL, NULL, NULL, NULL, NULL, FALSE);
+		status = nemo_file_get_deep_counts (file, NULL, NULL, NULL, NULL, NULL, NULL, FALSE);
 		if (status == NEMO_REQUEST_DONE) {
 			/* This means no contents at all were readable */
 			return g_strdup (_("? bytes"));
@@ -7081,7 +8145,7 @@ nemo_file_get_string_attribute_with_default_q (NemoFile *file, GQuark attribute_
 	if (attribute_q == attribute_deep_file_count_q
 	    || attribute_q == attribute_deep_directory_count_q
 	    || attribute_q == attribute_deep_total_count_q) {
-		status = nemo_file_get_deep_counts (file, NULL, NULL, NULL, NULL, NULL, FALSE);
+		status = nemo_file_get_deep_counts (file, NULL, NULL, NULL, NULL, NULL, NULL, FALSE);
 		if (status == NEMO_REQUEST_DONE) {
 			/* This means no contents at all were readable */
 			return g_strdup (_("? items"));
@@ -7101,6 +8165,11 @@ nemo_file_get_string_attribute_with_default_q (NemoFile *file, GQuark attribute_
 		/* If n/a */
 		return g_strdup ("");
 	}
+	if (attribute_q == attribute_extension_q ||
+	    attribute_q == attribute_permissions_source_q) {
+		/* Nothing worth showing is an ordinary answer here, not an unknown. */
+		return g_strdup ("");
+	}
 
 	/* Fallback, use for both unknown attributes and attributes
 	 * for which we have no more appropriate default.
@@ -7108,6 +8177,7 @@ nemo_file_get_string_attribute_with_default_q (NemoFile *file, GQuark attribute_
 	return g_strdup (_("unknown"));
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_string_attribute_with_default (NemoFile *file, const char *attribute_name)
 {
@@ -7240,7 +8310,8 @@ update_description_for_link (NemoFile *file, char *string)
 
 	if (nemo_file_is_symbolic_link (file) && !nemo_file_is_in_favorites (file)) {
 		g_assert (!nemo_file_is_broken_symbolic_link (file));
-		if (string == NULL) {
+		if (string == NULL || file->details->link_unfollowed) {
+			g_free (string);
 			return g_strdup (_("link"));
 		}
 		/* Note to localizers: convert file type string for file
@@ -7255,6 +8326,7 @@ update_description_for_link (NemoFile *file, char *string)
 	return string;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_type_as_string (NemoFile *file)
 {
@@ -7269,6 +8341,7 @@ nemo_file_get_type_as_string (NemoFile *file)
     return update_description_for_link (file, get_description (file, FALSE));
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_detailed_type_as_string (NemoFile *file)
 {
@@ -7308,7 +8381,7 @@ nemo_file_get_file_type (NemoFile *file)
  * Return this file's default mime type.
  * @file: NemoFile representing the file in question.
  *
- * Returns: The mime type.
+ * Returns: (transfer full): The mime type. Free with g_free.
  *
  **/
 char *
@@ -7341,10 +8414,7 @@ nemo_file_is_mime_type (NemoFile *file, const char *mime_type)
 	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
 	g_return_val_if_fail (mime_type != NULL, FALSE);
 
-	if (file->details->mime_type == NULL) {
-		return FALSE;
-	}
-	return g_content_type_is_a (file->details->mime_type, mime_type);
+	return nemo_content_type_is_a (file->details->mime_type, mime_type);
 }
 
 gboolean
@@ -7352,11 +8422,18 @@ nemo_file_is_launchable (NemoFile *file)
 {
 	gboolean type_can_be_executable;
 
+#ifdef G_OS_WIN32
+	/* GLib takes only .exe, .com and .bat, in lower case. Windows runs by
+	   name whatever PATHEXT lists. */
+	type_can_be_executable = file->details->name != NULL &&
+		nemo_name_is_on_pathext (file->details->name, g_getenv ("PATHEXT"));
+#else
 	type_can_be_executable = FALSE;
 	if (file->details->mime_type != NULL) {
 		type_can_be_executable =
 			g_content_type_can_be_executable (file->details->mime_type);
 	}
+#endif
 
 	return type_can_be_executable &&
 		nemo_file_can_get_permissions (file) &&
@@ -7374,7 +8451,7 @@ nemo_file_is_launchable (NemoFile *file)
  * @file: NemoFile representing the file in question.
  * @view_file: NemoFile representing the view's directory_as_file.
  *
- * Returns: A list of emblem names.
+ * Returns: (transfer full): A list of emblem names. Free with g_list_free_full (list, g_object_unref).
  *
  **/
 GList *
@@ -7406,10 +8483,16 @@ nemo_file_get_emblem_icons (NemoFile *file,
 	for (l = keywords; l != NULL; l = l->next) {
 		keyword = l->data;
 
-		icon_names[0] = g_strconcat ("emblem-", keyword, NULL);
-		icon_names[1] = keyword;
-		icon = g_themed_icon_new_from_names (icon_names, 2);
-		g_free (icon_names[0]);
+		/* Our own emblems already have their whole icon name; anything from a
+		   theme or from metadata gets the emblem- prefix tried first. */
+		if (g_str_has_prefix (keyword, "nemo-")) {
+			icon = g_themed_icon_new (keyword);
+		} else {
+			icon_names[0] = g_strconcat ("emblem-", keyword, NULL);
+			icon_names[1] = keyword;
+			icon = g_themed_icon_new_from_names (icon_names, 2);
+			g_free (icon_names[0]);
+		}
 
 		icons = g_list_prepend (icons, icon);
 	}
@@ -7449,7 +8532,7 @@ sort_keyword_list_and_remove_duplicates (GList *keywords)
  * Return this file's keywords.
  * @file: NemoFile representing the file in question.
  *
- * Returns: A list of keywords.
+ * Returns: (transfer full): A list of keywords. Free with g_list_free_full (list, g_free).
  *
  **/
 GList *
@@ -7485,12 +8568,36 @@ nemo_file_is_symbolic_link (NemoFile *file)
 	return file->details->is_symlink;
 }
 
+/* A link onto a share is listed as itself (nemo-dir-enum.h). Opening it or
+   going to it is someone asking, so from then on it is followed. */
+void
+nemo_file_look_at_link (NemoFile *file)
+{
+	g_return_if_fail (NEMO_IS_FILE (file));
+
+	file->details->link_look_wanted = TRUE;
+	if (file->details->link_unfollowed) {
+		nemo_file_invalidate_attributes (file,
+						 NEMO_FILE_ATTRIBUTE_INFO |
+						 NEMO_FILE_ATTRIBUTE_LINK_INFO);
+	}
+}
+
+gboolean
+nemo_file_link_is_unfollowed (NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
+
+	return file->details->link_unfollowed;
+}
+
 gboolean
 nemo_file_is_mountpoint (NemoFile *file)
 {
 	return file->details->is_mountpoint;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GMount *
 nemo_file_get_mount (NemoFile *file)
 {
@@ -7501,7 +8608,7 @@ nemo_file_get_mount (NemoFile *file)
 }
 
 static void
-file_mount_unmounted (GMount *mount,
+file_mount_unmounted (G_GNUC_UNUSED GMount *mount,
 		      gpointer data)
 {
 	NemoFile *file;
@@ -7546,8 +8653,36 @@ nemo_file_is_broken_symbolic_link (NemoFile *file)
 
 	g_return_val_if_fail (NEMO_IS_FILE (file), FALSE);
 
+	/* Nobody has looked where it goes, so it isn't known to be broken. */
+	if (file->details->link_unfollowed) {
+		return FALSE;
+	}
+
 	/* Non-broken symbolic links return the target's type for get_file_type. */
-	return nemo_file_get_file_type (file) == G_FILE_TYPE_SYMBOLIC_LINK;
+	if (nemo_file_get_file_type (file) == G_FILE_TYPE_SYMBOLIC_LINK) {
+		return TRUE;
+	}
+
+#ifdef G_OS_WIN32
+	/* Here GIO gives a link the type it has itself, a file or a folder,
+	   wherever it leads, so the type above never says. The answer is kept
+	   until the next info load, since the type column asks on every draw.
+	   A link on a share, or to one, is never looked into. */
+	if (file->details->is_symlink && !file->details->win32_link_end_read) {
+		GFile *location = nemo_file_get_location (file);
+		const char *path = g_file_peek_path (location);
+
+		file->details->win32_link_leads_nowhere =
+			path != NULL && !nemo_file_is_on_a_share (file) &&
+			nemo_win32_link_leads_nowhere_here (path);
+		file->details->win32_link_end_read = TRUE;
+		g_object_unref (location);
+	}
+
+	return file->details->is_symlink && file->details->win32_link_leads_nowhere;
+#else
+	return FALSE;
+#endif
 }
 
 static void
@@ -7584,7 +8719,7 @@ get_fs_free_cb (GObject *source_object,
  * Get a nicely formatted char with free space on the file's volume
  * @file: NemoFile representing the file in question.
  *
- * Returns: newly-allocated copy of file size in a formatted string
+ * Returns: (transfer full): newly-allocated copy of file size in a formatted string. Free with g_free.
  */
 char *
 nemo_file_get_volume_free_space (NemoFile *file)
@@ -7622,7 +8757,7 @@ nemo_file_get_volume_free_space (NemoFile *file)
  * Get the path of the volume the file resides on
  * @file: NemoFile representing the file in question.
  *
- * Returns: newly-allocated copy of the volume name of the target file,
+ * Returns: (transfer full): newly-allocated copy of the volume name of the target file,
  * if the volume name isn't set, it returns the mount path of the volume
  */
 char *
@@ -7652,13 +8787,13 @@ nemo_file_get_volume_name (NemoFile *file)
  * to call this function on a file that isn't a symbolic link.
  * @file: NemoFile representing the symbolic link in question.
  *
- * Returns: newly-allocated copy of the file path of the target of the symbolic link.
+ * Returns: (transfer full): newly-allocated copy of the file path of the target of the symbolic link. Free with g_free.
  */
 char *
 nemo_file_get_symbolic_link_target_path (NemoFile *file)
 {
 	if (!nemo_file_is_symbolic_link (file)) {
-		g_warning ("File has symlink target, but  is not marked as symlink");
+		g_warning ("File has symlink target, but  isn't marked as symlink");
 	}
 
 	return g_strdup (file->details->symlink_name);
@@ -7671,7 +8806,7 @@ nemo_file_get_symbolic_link_target_path (NemoFile *file)
  * to call this function on a file that isn't a symbolic link.
  * @file: NemoFile representing the symbolic link in question.
  *
- * Returns: newly-allocated copy of the uri of the target of the symbolic link.
+ * Returns: (transfer full): newly-allocated copy of the uri of the target of the symbolic link. Free with g_free.
  */
 char *
 nemo_file_get_symbolic_link_target_uri (NemoFile *file)
@@ -7680,7 +8815,7 @@ nemo_file_get_symbolic_link_target_uri (NemoFile *file)
 	char *target_uri;
 
 	if (!nemo_file_is_symbolic_link (file)) {
-		g_warning ("File has symlink target, but  is not marked as symlink");
+		g_warning ("File has symlink target, but  isn't marked as symlink");
 	}
 
 	if (file->details->symlink_name == NULL) {
@@ -7718,10 +8853,8 @@ nemo_file_get_symbolic_link_target_uri (NemoFile *file)
 gboolean
 nemo_file_is_nemo_link (NemoFile *file)
 {
-	if (file->details->mime_type == NULL) {
-		return FALSE;
-	}
-	return g_content_type_equals (file->details->mime_type, "application/x-desktop");
+	/* Equal, not is_a: a .theme file is a kind of desktop file and no link. */
+	return nemo_content_type_equals (file->details->mime_type, "application/x-desktop");
 }
 
 /**
@@ -7934,6 +9067,7 @@ nemo_file_is_in_admin (NemoFile *file)
     return nemo_directory_is_in_admin (file->details->directory);
 }
 
+/* Returns: (transfer none): owned by @file */
 GError *
 nemo_file_get_file_info_error (NemoFile *file)
 {
@@ -7988,12 +9122,14 @@ nemo_file_is_executable (NemoFile *file)
 	return file->details->can_execute;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_file_get_filesystem_id (NemoFile *file)
 {
 	return g_strdup (file->details->filesystem_id);
 }
 
+/* Returns: (transfer full): unref with nemo_file_unref */
 NemoFile *
 nemo_file_get_trash_original_file (NemoFile *file)
 {
@@ -8226,6 +9362,7 @@ add_line (GString *string, const gchar *add, gboolean prefix_newline)
     return g_string_append (string, add);
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_file_construct_tooltip (NemoFile *file, NemoFileTooltipFlags flags, gpointer search_dir)
 {
@@ -8279,26 +9416,32 @@ nemo_file_construct_tooltip (NemoFile *file, NemoFileTooltipFlags flags, gpointe
 
     if (flags & NEMO_FILE_TOOLTIP_FLAGS_ACCESS_DATE) {
         date = nemo_file_get_date_as_string (file, NEMO_DATE_TYPE_ACCESSED, TRUE);
-        tmp = g_strdup_printf (_("Accessed: %s"), date);
-        g_free (date);
-        string = add_line (string, tmp, TRUE);
-        g_free (tmp);
+        if (date != NULL) {
+            tmp = g_strdup_printf (_("Accessed: %s"), date);
+            g_free (date);
+            string = add_line (string, tmp, TRUE);
+            g_free (tmp);
+        }
     }
 
     if (flags & NEMO_FILE_TOOLTIP_FLAGS_MOD_DATE) {
         date = nemo_file_get_date_as_string (file, NEMO_DATE_TYPE_MODIFIED, TRUE);
-        tmp = g_strdup_printf (_("Modified: %s"), date);
-        g_free (date);
-        string = add_line (string, tmp, TRUE);
-        g_free (tmp);
+        if (date != NULL) {
+            tmp = g_strdup_printf (_("Modified: %s"), date);
+            g_free (date);
+            string = add_line (string, tmp, TRUE);
+            g_free (tmp);
+        }
     }
 
     if (flags & NEMO_FILE_TOOLTIP_FLAGS_CREATED_DATE) {
         date = nemo_file_get_date_as_string (file, NEMO_DATE_TYPE_CREATED, TRUE);
-        tmp = g_strdup_printf (_("Created: %s"), date);
-        g_free (date);
-        string = add_line (string, tmp, TRUE);
-        g_free (tmp);
+        if (date != NULL) {
+            tmp = g_strdup_printf (_("Created: %s"), date);
+            g_free (date);
+            string = add_line (string, tmp, TRUE);
+            g_free (tmp);
+        }
     }
 
     if (flags & NEMO_FILE_TOOLTIP_FLAGS_PATH) {
@@ -8474,6 +9617,12 @@ invalidate_favorite_check (NemoFile *file)
     file->details->favorite_checked = FALSE;
 }
 
+static void
+invalidate_owner (NemoFile *file)
+{
+	file->details->owner_is_up_to_date = FALSE;
+}
+
 void
 nemo_file_invalidate_extension_info_internal (NemoFile *file)
 {
@@ -8536,6 +9685,9 @@ nemo_file_invalidate_attributes_internal (NemoFile *file,
     if (REQUEST_WANTS_TYPE (request, REQUEST_FAVORITE_CHECK)) {
         invalidate_favorite_check (file);
     }
+	if (REQUEST_WANTS_TYPE (request, REQUEST_OWNER)) {
+		invalidate_owner (file);
+	}
 	/* FIXME bugzilla.gnome.org 45075: implement invalidating metadata */
 }
 
@@ -8566,11 +9718,33 @@ nemo_file_is_thumbnailing (NemoFile *file)
 	return file->details->is_thumbnailing;
 }
 
+gboolean
+nemo_file_thumbnail_type_ok (NemoFile *file)
+{
+	if (file->details->thumbnail_try_ruled_out)
+		return FALSE;
+
+	if (!file->details->thumbnail_type_ok) {
+		if (!nemo_can_thumbnail (file)) {
+			file->details->thumbnail_try_ruled_out = TRUE;
+			return FALSE;
+		}
+
+		file->details->thumbnail_type_ok = TRUE;
+	}
+
+	return TRUE;
+}
+
 void
 nemo_file_set_is_thumbnailing (NemoFile *file,
 				   gboolean is_thumbnailing)
 {
 	g_return_if_fail (NEMO_IS_FILE (file));
+
+	if (file->details->is_thumbnailing != is_thumbnailing) {
+		nemo_thumbnail_note_job (is_thumbnailing);
+	}
 
 	file->details->is_thumbnailing = is_thumbnailing;
 }
@@ -8612,7 +9786,8 @@ nemo_file_get_all_attributes (void)
 		NEMO_FILE_ATTRIBUTE_EXTENSION_INFO |
 		NEMO_FILE_ATTRIBUTE_THUMBNAIL |
 		NEMO_FILE_ATTRIBUTE_MOUNT |
-        NEMO_FILE_ATTRIBUTE_FAVORITE_CHECK;
+        NEMO_FILE_ATTRIBUTE_FAVORITE_CHECK |
+		NEMO_FILE_ATTRIBUTE_OWNER;
 }
 
 void
@@ -8678,16 +9853,32 @@ nemo_file_dump (NemoFile *file)
 	g_free (uri);
 }
 
+static void
+file_ref_one (gpointer data, G_GNUC_UNUSED gpointer user_data)
+{
+	nemo_file_ref (data);
+}
+
+/* Not a for loop: an unref can take the item out of the list being walked,
+   and g_list_foreach reads the next link first. */
+static void
+file_unref_one (gpointer data, G_GNUC_UNUSED gpointer user_data)
+{
+	nemo_file_unref (data);
+}
+
 /**
  * nemo_file_list_ref
  *
  * Ref all the files in a list.
  * @list: GList of files.
+ *
+ * Returns: (transfer none): @list itself; each file has one more ref, dropped with nemo_file_list_unref
  **/
 GList *
 nemo_file_list_ref (GList *list)
 {
-	g_list_foreach (list, (GFunc) nemo_file_ref, NULL);
+	g_list_foreach (list, file_ref_one, NULL);
 	return list;
 }
 
@@ -8700,7 +9891,7 @@ nemo_file_list_ref (GList *list)
 void
 nemo_file_list_unref (GList *list)
 {
-	g_list_foreach (list, (GFunc) nemo_file_unref, NULL);
+	g_list_foreach (list, file_unref_one, NULL);
 }
 
 /**
@@ -8721,6 +9912,8 @@ nemo_file_list_free (GList *list)
  *
  * Copy the list of files, making a new ref of each,
  * @list: GList of files.
+ *
+ * Returns: (transfer full): free with nemo_file_list_free
  **/
 GList *
 nemo_file_list_copy (GList *list)
@@ -8728,6 +9921,7 @@ nemo_file_list_copy (GList *list)
 	return g_list_copy (nemo_file_list_ref (list));
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_object_unref) */
 GList *
 nemo_file_list_from_uris (GList *uri_list)
 {
@@ -8813,6 +10007,7 @@ nemo_file_get_default_sort_type (NemoFile *file,
 	return retval;
 }
 
+/* Returns: (transfer none): an interned string */
 const gchar *
 nemo_file_get_default_sort_attribute (NemoFile *file,
 					  gboolean *reversed)
@@ -8850,6 +10045,8 @@ compare_by_display_name_cover (gconstpointer a, gconstpointer b)
  *
  * Sort the list of files by file name.
  * @list: GList of files.
+ *
+ * Returns: (transfer full): @list sorted in place, owned as @list was
  **/
 GList *
 nemo_file_list_sort_by_display_name (GList *list)
@@ -8944,10 +10141,12 @@ nemo_file_list_call_when_ready (GList *file_list,
 		file = NEMO_FILE (l->data);
 		/* Need to do this here, as the list can be modified by this call */
 		l = l->next;
+		EEL_ANALYZER_SKIP ("use-after-free") // remaining_files has the files still ahead, so data isn't freed yet
 		nemo_file_call_when_ready (file,
 					       attributes,
 					       file_list_file_ready_callback,
 					       data);
+		EEL_ANALYZER_END
 	}
 }
 
@@ -8976,10 +10175,13 @@ nemo_file_list_cancel_call_when_ready (NemoFileListHandle *handle)
 }
 
 static void
-thumbnail_limit_changed_callback (gpointer user_data)
+thumbnail_limit_changed_callback (G_GNUC_UNUSED gpointer user_data)
 {
-	cached_thumbnail_limit = nemo_config_get_int (nemo_preferences,
-						      NEMO_PREFERENCES_IMAGE_FILE_THUMBNAIL_LIMIT);
+	/* The preference offers up to 64 GB, so read it at full width: through
+	 * the gint accessor 8 GB truncated to 0 (nothing thumbnailed at all) and
+	 * 2 GB went negative, widening to near-G_MAXUINT64 (everything). */
+	cached_thumbnail_limit = (guint64) nemo_config_get_int64 (nemo_preferences,
+								  NEMO_PREFERENCES_IMAGE_FILE_THUMBNAIL_LIMIT);
 
 	/* Tell the world that icons might have changed. We could invent a narrower-scope
 	 * signal to mean only "thumbnails might have changed" if this ends up being slow
@@ -8989,7 +10191,7 @@ thumbnail_limit_changed_callback (gpointer user_data)
 }
 
 static void
-thumbnail_size_changed_callback (gpointer user_data)
+thumbnail_size_changed_callback (G_GNUC_UNUSED gpointer user_data)
 {
 	cached_thumbnail_size = nemo_config_get_int (nemo_icon_view_preferences,
 						    NEMO_PREFERENCES_ICON_VIEW_THUMBNAIL_SIZE);
@@ -9003,7 +10205,7 @@ thumbnail_size_changed_callback (gpointer user_data)
 }
 
 static void
-show_thumbnails_changed_callback (gpointer user_data)
+show_thumbnails_changed_callback (G_GNUC_UNUSED gpointer user_data)
 {
 	show_image_thumbs = nemo_config_get_enum (nemo_preferences, NEMO_PREFERENCES_SHOW_IMAGE_FILE_THUMBNAILS);
 
@@ -9014,8 +10216,16 @@ show_thumbnails_changed_callback (gpointer user_data)
 	emit_change_signals_for_all_files_in_all_directories ();
 }
 
+/* A new default in Settings beats the held pick, as it beats the window's held view. */
 static void
-mime_type_data_changed_callback (GObject *signaller, gpointer user_data)
+show_thumbnails_default_changed_callback (gpointer user_data)
+{
+	held_show_thumbnails = -1;
+	show_thumbnails_changed_callback (user_data);
+}
+
+static void
+mime_type_data_changed_callback (G_GNUC_UNUSED GObject *signaller, G_GNUC_UNUSED gpointer user_data)
 {
 	/* Tell the world that icons might have changed. We could invent a narrower-scope
 	 * signal to mean only "thumbnails might have changed" if this ends up being slow
@@ -9025,8 +10235,8 @@ mime_type_data_changed_callback (GObject *signaller, gpointer user_data)
 }
 
 static void
-icon_theme_changed_callback (GtkIconTheme *icon_theme,
-			     gpointer user_data)
+icon_theme_changed_callback (G_GNUC_UNUSED GtkIconTheme *icon_theme,
+			     G_GNUC_UNUSED gpointer user_data)
 {
 	/* Clear all pixmap caches as the icon => pixmap lookup changed */
 	nemo_icon_info_clear_caches ();
@@ -9039,17 +10249,17 @@ icon_theme_changed_callback (GtkIconTheme *icon_theme,
 }
 
 static void
-real_set_metadata (NemoFile  *file,
-		   const char    *key,
-		   const char    *value)
+real_set_metadata (G_GNUC_UNUSED NemoFile  *file,
+		   G_GNUC_UNUSED const char    *key,
+		   G_GNUC_UNUSED const char    *value)
 {
 	/* Dummy default impl */
 }
 
 static void
-real_set_metadata_as_list (NemoFile *file,
-			   const char   *key,
-			   char         **value)
+real_set_metadata_as_list (G_GNUC_UNUSED NemoFile *file,
+			   G_GNUC_UNUSED const char   *key,
+			   G_GNUC_UNUSED char         **value)
 {
 	/* Dummy default impl */
 }
@@ -9093,6 +10303,10 @@ nemo_file_class_init (NemoFileClass *class)
 	attribute_selinux_context_q = g_quark_from_static_string ("selinux_context");
 	attribute_octal_permissions_q = g_quark_from_static_string ("octal_permissions");
 	attribute_owner_q = g_quark_from_static_string ("owner");
+	attribute_owner_name_q = g_quark_from_static_string ("owner_name");
+	attribute_owner_and_name_q = g_quark_from_static_string ("owner_and_name");
+	attribute_extension_q = g_quark_from_static_string ("extension");
+	attribute_permissions_source_q = g_quark_from_static_string ("permissions_source");
 	attribute_group_q = g_quark_from_static_string ("group");
 	attribute_uri_q = g_quark_from_static_string ("uri");
 	attribute_where_q = g_quark_from_static_string ("where");
@@ -9136,14 +10350,14 @@ nemo_file_class_init (NemoFileClass *class)
 				  G_CALLBACK (thumbnail_limit_changed_callback),
 				  NULL);
 	thumbnail_size_changed_callback (NULL);
-	g_signal_connect_swapped (nemo_preferences,
+	g_signal_connect_swapped (nemo_icon_view_preferences,
 				  "changed::" NEMO_PREFERENCES_ICON_VIEW_THUMBNAIL_SIZE,
 				  G_CALLBACK (thumbnail_size_changed_callback),
 				  NULL);
 	show_thumbnails_changed_callback (NULL);
 	g_signal_connect_swapped (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_SHOW_IMAGE_FILE_THUMBNAILS,
-				  G_CALLBACK (show_thumbnails_changed_callback),
+				  G_CALLBACK (show_thumbnails_default_changed_callback),
 				  NULL);
     g_signal_connect_swapped (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_INHERIT_SHOW_THUMBNAILS,
@@ -9222,9 +10436,7 @@ nemo_file_add_search_result_data (NemoFile         *file,
                                search_dir,
                                result)) {
 
-#ifndef ENABLE_TRACKER // this is abnormal only in -advanced search.
         g_warning ("Search hits directory already existed - %s", nemo_file_peek_name (file));
-#endif
         return FALSE;
     }
 
@@ -9277,6 +10489,7 @@ nemo_file_get_search_result_count (NemoFile *file, gpointer search_dir)
     return 0;
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_file_get_search_result_count_as_string (NemoFile *file, gpointer search_dir)
 {
@@ -9289,6 +10502,7 @@ nemo_file_get_search_result_count_as_string (NemoFile *file, gpointer search_dir
     return NULL;
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_file_get_search_result_snippet (NemoFile *file, gpointer search_dir)
 {
@@ -9363,6 +10577,7 @@ nemo_self_check_file (void)
 
 	file_1 = nemo_file_get_by_uri ("file:///home/");
 
+	g_assert (file_1 != NULL);
 	EEL_CHECK_INTEGER_RESULT (G_OBJECT (file_1)->ref_count, 1);
 	EEL_CHECK_INTEGER_RESULT (G_OBJECT (file_1->details->directory)->ref_count, 1);
         EEL_CHECK_INTEGER_RESULT (nemo_directory_number_outstanding (), 1);

@@ -29,11 +29,17 @@
 
 #include <config.h>
 #include "nemo-clipboard.h"
+#include "nemo-clipboard-monitor.h"
+#include "nemo-file.h"
 #include "nemo-file-utilities.h"
 
 #include <glib/gi18n.h>
 #include <gtk/gtk.h>
 #include <string.h>
+
+#ifdef G_OS_WIN32
+#include "nemo-clipboard-win32.h"
+#endif
 
 typedef struct _TargetCallbackData TargetCallbackData;
 
@@ -102,28 +108,28 @@ text_view_select_all_callback (gpointer target)
 }
 
 static void
-action_cut_callback (GtkAction *action,
+action_cut_callback (G_GNUC_UNUSED GtkAction *action,
 		     gpointer callback_data)
 {
 	cut_callback (callback_data);
 }
 
 static void
-action_copy_callback (GtkAction *action,
+action_copy_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer callback_data)
 {
 	copy_callback (callback_data);
 }
 
 static void
-action_paste_callback (GtkAction *action,
+action_paste_callback (G_GNUC_UNUSED GtkAction *action,
 		       gpointer callback_data)
 {
 	paste_callback (callback_data);
 }
 
 static void
-action_select_all_callback (GtkAction *action,
+action_select_all_callback (G_GNUC_UNUSED GtkAction *action,
 			    gpointer callback_data)
 {
 	TargetCallbackData *target_data;
@@ -137,7 +143,7 @@ action_select_all_callback (GtkAction *action,
 }
 
 static void
-received_clipboard_contents (GtkClipboard     *clipboard,
+received_clipboard_contents (G_GNUC_UNUSED GtkClipboard     *clipboard,
 			     GtkSelectionData *selection_data,
 			     gpointer          data)
 {
@@ -253,8 +259,8 @@ text_buffer_update_sensitivity (GtkTextBuffer *buffer,
 
 static void
 text_buffer_delete_range (GtkTextBuffer *buffer,
-			  GtkTextIter   *iter1,
-			  GtkTextIter   *iter2,
+			  G_GNUC_UNUSED GtkTextIter   *iter1,
+			  G_GNUC_UNUSED GtkTextIter   *iter2,
 			  TargetCallbackData *target_data)
 {
 	text_buffer_update_sensitivity (buffer, target_data);
@@ -262,7 +268,7 @@ text_buffer_delete_range (GtkTextBuffer *buffer,
 
 static void
 text_buffer_mark_set (GtkTextBuffer *buffer,
-		      GtkTextIter *iter,
+		      G_GNUC_UNUSED GtkTextIter *iter,
 		      GtkTextMark *mark,
 		      TargetCallbackData *target_data)
 {
@@ -358,7 +364,7 @@ merge_out_clipboard_menu_items (GObject *widget_as_object,
 
 static gboolean
 focus_changed_callback (GtkWidget *widget,
-			GdkEventAny *event,
+			G_GNUC_UNUSED GdkEventAny *event,
 			gpointer callback_data)
 {
 	/* Connect the component to the container if the widget has focus. */
@@ -397,8 +403,8 @@ selection_changed_callback (GtkWidget *widget,
 }
 
 static void
-owner_change_callback (GtkClipboard        *clipboard,
-		       GdkEventOwnerChange *event,
+owner_change_callback (G_GNUC_UNUSED GtkClipboard        *clipboard,
+		       G_GNUC_UNUSED GdkEventOwnerChange *event,
 		       gpointer callback_data)
 {
 	TargetCallbackData *target_data;
@@ -441,7 +447,7 @@ static const GtkActionEntry clipboard_entries[] = {
   /* tooltip */               N_("Paste the text stored on the clipboard"),
                               G_CALLBACK (action_paste_callback) },
   /* name, stock id */      { "Select All", NULL,
-  /* label, accelerator */    N_("Select _All"), "<control>A",
+  /* label, accelerator */    N_("Select _all"), "<Primary>A",
   /* tooltip */               N_("Select all the text in a text field"),
                               G_CALLBACK (action_select_all_callback) },
 };
@@ -573,6 +579,7 @@ convert_lines_to_str_list (char **lines, gboolean *cut)
 	return g_list_reverse (result);
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList*
 nemo_clipboard_get_uri_list_from_selection_data (GtkSelectionData *selection_data,
 						     gboolean *cut,
@@ -601,11 +608,196 @@ nemo_clipboard_get_uri_list_from_selection_data (GtkSelectionData *selection_dat
 	return items;
 }
 
+/* Returns: (transfer none): owned by GTK */
 GtkClipboard *
 nemo_clipboard_get (GtkWidget *widget)
 {
 	return gtk_clipboard_get_for_display (gtk_widget_get_display (GTK_WIDGET (widget)),
 					      GDK_SELECTION_CLIPBOARD);
+}
+
+#ifdef GDK_WINDOWING_QUARTZ
+/* From macOS 11 GDK offers a target under a UTI it makes from the MIME type,
+ * then reads it back under the bare MIME type and finds nothing. This is that
+ * UTI for the copied files type, "?0=6:3=x-special/gnome-copied-files"
+ * encoded. */
+#define COPIED_FILES_UTI "dyn.ah62d4rv4gq81uppxsbw0g4pbru10s5xtrzww425tsby0n3brq3y023px"
+
+static GtkSelectionData *
+wait_for_copied_files_by_uti (GtkClipboard *clipboard,
+			      GdkAtom       target)
+{
+	GtkSelectionData *data;
+	guchar *bytes;
+	int length;
+
+	data = gtk_clipboard_wait_for_contents (clipboard,
+						gdk_atom_intern_static_string (COPIED_FILES_UTI));
+	if (data == NULL) {
+		return NULL;
+	}
+
+	length = gtk_selection_data_get_length (data);
+	if (length <= 0) {
+		gtk_selection_data_free (data);
+		return NULL;
+	}
+
+	/* Callers check the type, so it goes back under the one asked for. */
+	bytes = g_memdup2 (gtk_selection_data_get_data (data), (gsize) length);
+	gtk_selection_data_set (data, target, 8, bytes, length);
+	g_free (bytes);
+
+	return data;
+}
+#endif
+
+/* gtk_clipboard_wait_for_contents, which also finds copied files on macOS.
+ * Returns: (transfer full) (nullable): free with gtk_selection_data_free */
+GtkSelectionData *
+nemo_clipboard_wait_for_contents (GtkClipboard *clipboard,
+				  GdkAtom       target)
+{
+	GtkSelectionData *data;
+
+	data = gtk_clipboard_wait_for_contents (clipboard, target);
+
+#ifdef GDK_WINDOWING_QUARTZ
+	if ((data == NULL || gtk_selection_data_get_length (data) <= 0)
+	    && target == gdk_atom_intern_static_string ("x-special/gnome-copied-files")) {
+		GtkSelectionData *by_uti = wait_for_copied_files_by_uti (clipboard, target);
+
+		if (by_uti != NULL) {
+			if (data != NULL) {
+				gtk_selection_data_free (data);
+			}
+			data = by_uti;
+		}
+	}
+#endif
+
+	return data;
+}
+
+/* gtk_clipboard_request_contents, which also finds copied files on macOS. */
+void
+nemo_clipboard_request_contents (GtkClipboard            *clipboard,
+				 GdkAtom                  target,
+				 GtkClipboardReceivedFunc callback,
+				 gpointer                 user_data)
+{
+#ifdef GDK_WINDOWING_QUARTZ
+	/* GTK's own request waits there too. */
+	GtkSelectionData *data = nemo_clipboard_wait_for_contents (clipboard, target);
+
+	callback (clipboard, data, user_data);
+	if (data != NULL) {
+		gtk_selection_data_free (data);
+	}
+#else
+	gtk_clipboard_request_contents (clipboard, target, callback, user_data);
+#endif
+}
+
+/* Plain text on the clipboard, from a widget in the window doing the copying. */
+void
+nemo_clipboard_set_text (GtkWidget  *widget,
+			 const char *text)
+{
+	GtkClipboard *clipboard;
+
+	g_return_if_fail (GTK_IS_WIDGET (widget));
+	g_return_if_fail (text != NULL);
+
+#ifdef G_OS_WIN32
+	if (nemo_clipboard_win32_set_text (widget, text)) {
+		return;
+	}
+#endif
+
+	clipboard = nemo_clipboard_get (widget);
+	gtk_clipboard_set_text (clipboard, text, -1);
+	/* Let a clipboard manager keep the text once nemo is gone. */
+	gtk_clipboard_set_can_store (clipboard, NULL, 0);
+}
+
+#ifdef G_OS_WIN32
+/* The Windows clipboard wants the paths themselves, so the files have to be
+ * turned into uris here rather than in the callback the toolkit would have
+ * called later on. */
+static gboolean
+set_files_the_windows_way (GtkWidget *widget,
+			   GList     *files,
+			   gboolean   cut)
+{
+	GList *uris = NULL, *node;
+	gboolean published;
+
+	for (node = files; node != NULL; node = node->next) {
+		uris = g_list_prepend (uris, nemo_file_get_local_uri (node->data));
+	}
+
+	uris = g_list_reverse (uris);
+	published = nemo_clipboard_win32_set_files (widget, uris, cut);
+	g_list_free_full (uris, g_free);
+
+	return published;
+}
+#endif
+
+void
+nemo_clipboard_set_files (GtkWidget *widget,
+			  GList     *files,
+			  gboolean   cut)
+{
+	NemoClipboardInfo info;
+	gboolean published = FALSE;
+
+	g_return_if_fail (GTK_IS_WIDGET (widget));
+
+#ifdef G_OS_WIN32
+	published = set_files_the_windows_way (widget, files, cut);
+#endif
+
+	if (!published) {
+		GtkTargetList *target_list;
+		GtkTargetEntry *targets;
+		GtkClipboard *clipboard;
+		int n_targets;
+
+		target_list = gtk_target_list_new (NULL, 0);
+		gtk_target_list_add (target_list,
+				     gdk_atom_intern_static_string ("x-special/gnome-copied-files"),
+				     0, 0);
+		gtk_target_list_add_uri_targets (target_list, 0);
+		gtk_target_list_add_text_targets (target_list, 0);
+
+		targets = gtk_target_table_new_from_list (target_list, &n_targets);
+		gtk_target_list_unref (target_list);
+
+		clipboard = nemo_clipboard_get (widget);
+		gtk_clipboard_set_with_data (clipboard, targets, n_targets,
+					     nemo_get_clipboard_callback,
+					     nemo_clear_clipboard_callback, NULL);
+		gtk_clipboard_set_can_store (clipboard, NULL, 0);
+		gtk_target_table_free (targets, n_targets);
+	}
+
+	info.files = files;
+	info.cut = cut;
+	nemo_clipboard_monitor_set_clipboard_info (nemo_clipboard_monitor_get (), &info);
+}
+
+void
+nemo_clipboard_clear (GtkWidget *widget)
+{
+	g_return_if_fail (GTK_IS_WIDGET (widget));
+
+#ifdef G_OS_WIN32
+	nemo_clipboard_win32_clear ();
+#endif
+
+	gtk_clipboard_clear (nemo_clipboard_get (widget));
 }
 
 void
@@ -618,25 +810,36 @@ nemo_clipboard_clear_if_colliding_uris (GtkWidget *widget,
 	gboolean collision;
 
 	collision = FALSE;
-	data = gtk_clipboard_wait_for_contents (nemo_clipboard_get (widget),
-						copied_files_atom);
+	data = nemo_clipboard_wait_for_contents (nemo_clipboard_get (widget),
+						 copied_files_atom);
 	if (data == NULL) {
 		return;
 	}
 
 	clipboard_item_uris = nemo_clipboard_get_uri_list_from_selection_data (data, NULL,
 										   copied_files_atom);
+	gtk_selection_data_free (data);
 
-	for (l = (GList *) item_uris; l; l = l->next) {
-		if (g_list_find_custom ((GList *) item_uris, l->data,
-					(GCompareFunc) g_strcmp0)) {
-			collision = TRUE;
-			break;
+	if (clipboard_item_uris != NULL) {
+		/* A drag and a clipboard can each hold thousands. */
+		GHashTable *on_clipboard = g_hash_table_new (g_str_hash, g_str_equal);
+
+		for (l = clipboard_item_uris; l; l = l->next) {
+			g_hash_table_add (on_clipboard, l->data);
 		}
+
+		for (l = (GList *) item_uris; l; l = l->next) {
+			if (l->data != NULL && g_hash_table_contains (on_clipboard, l->data)) {
+				collision = TRUE;
+				break;
+			}
+		}
+
+		g_hash_table_destroy (on_clipboard);
 	}
-	
+
 	if (collision) {
-		gtk_clipboard_clear (nemo_clipboard_get (widget));
+		nemo_clipboard_clear (widget);
 	}
 	
 	if (clipboard_item_uris) {

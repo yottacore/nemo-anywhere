@@ -16,3 +16,6 @@ meson.add_install_script('meson_update_mime_database.py')
 
 # Update the Gtk icon cache
 meson.add_install_script('meson_update_icon_cache.py')
+
+# The bundled theme set is not installed as files any more - it is compiled
+# into the binary as a resource. See source/gresources/meson.build.

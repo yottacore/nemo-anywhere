@@ -11,7 +11,7 @@
 ##	- Version may be given with or without the leading v.
 ##	- Syntax: changelog-notes.bash <version> [changelog-path]
 
-##	Copyright © 2026 Bubbles (ID: XଌฅრX۳ᛟԃლፀƅꓩหδლც)
+##	Copyright (c) 2026 Bubbles
 ##	Licensed under The MIT License (MIT). Full text at:
 ##		https://mit-license.org/
 ##	SPDX-License-Identifier: MIT
@@ -25,9 +25,9 @@ esac
 version="${1#v}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 file="${2:-${here}/../../changelog.md}"
-[[ -f "$file" ]] || { echo "no changelog at ${file}" >&2; exit 1; }
+[[ -f "${file}" ]] || { echo "no changelog at ${file}" >&2; exit 1; }
 
-## Matched as a literal string, not a pattern - versions carry dots and hyphens.
+## Matched as a literal string, not a pattern, since versions have dots and hyphens.
 ## The template section at the top is commented out, so it is skipped rather than
 ## mistaken for a real release.
 notes="$(awk -v want="## v${version}" '
@@ -45,7 +45,7 @@ notes="$(awk -v want="## v${version}" '
 		if (NF) { while (held-- > 0) print ""; held = 0; print; started = 1 }
 		else if (started) held++
 	}
-' "$file")"
+' "${file}")"
 
-[[ -n "$notes" ]] || exit 1
-printf '%s\n' "$notes"
+[[ -n "${notes}" ]] || exit 1
+printf '%s\n' "${notes}"

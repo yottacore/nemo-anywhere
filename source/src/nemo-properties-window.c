@@ -29,6 +29,8 @@
 #include "nemo-desktop-item-properties.h"
 #include "nemo-error-reporting.h"
 #include "nemo-mime-actions.h"
+#include "nemo-properties-win32.h"
+#include "nemo-shortcut-properties.h"
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
@@ -103,8 +105,8 @@ struct NemoPropertiesWindowDetails {
 	unsigned int name_row;
 	char *pending_name;
 
-	GtkLabel *directory_contents_title_field;
-	GtkLabel *directory_contents_value_field;
+	GtkLabel *folders_value_field;
+	GtkLabel *files_value_field;
 	GtkLabel *size_value_field;
 	guint update_directory_contents_timeout_id;
 	guint update_files_timeout_id;
@@ -126,10 +128,6 @@ struct NemoPropertiesWindowDetails {
 	GList *mime_list;
 
 	gboolean deep_count_finished;
-
-	guint total_count;
-	goffset total_size;
-    guint hidden_count;
 
 	guint long_operation_underway;
 
@@ -463,10 +461,10 @@ reset_icon (NemoPropertiesWindow *properties_window)
 
 
 static void
-nemo_properties_window_drag_data_received (GtkWidget *widget, GdkDragContext *context,
-					       int x, int y,
+nemo_properties_window_drag_data_received (GtkWidget *widget, G_GNUC_UNUSED GdkDragContext *context,
+					       G_GNUC_UNUSED int x, G_GNUC_UNUSED int y,
 					       GtkSelectionData *selection_data,
-					       guint info, guint time)
+					       G_GNUC_UNUSED guint info, G_GNUC_UNUSED guint time)
 {
 	char **uris;
 	gboolean exactly_one;
@@ -482,7 +480,7 @@ nemo_properties_window_drag_data_received (GtkWidget *widget, GdkDragContext *co
 
 	if (!exactly_one) {
 		eel_show_error_dialog
-			(_("You cannot assign more than one custom icon at a time!"),
+			(_("You can't assign more than one custom icon at a time!"),
 			 _("Please drag just one image to set a custom icon."),
 			 window);
 	} else {
@@ -494,13 +492,13 @@ nemo_properties_window_drag_data_received (GtkWidget *widget, GdkDragContext *co
 			f = g_file_new_for_uri (uris[0]);
 			if (!g_file_is_native (f)) {
 				eel_show_error_dialog
-					(_("The file that you dropped is not local."),
+					(_("The file that you dropped isn't local."),
 					 _("You can only use local images as custom icons."),
 					 window);
 
 			} else {
 				eel_show_error_dialog
-					(_("The file that you dropped is not an image."),
+					(_("The file that you dropped isn't an image."),
 					 _("You can only use local images as custom icons."),
 					 window);
 			}
@@ -719,7 +717,7 @@ name_field_restore_original_name (NemoEntry *name_field)
 }
 
 static void
-rename_callback (NemoFile *file, GFile *res_loc, GError *error, gpointer callback_data)
+rename_callback (NemoFile *file, G_GNUC_UNUSED GFile *res_loc, GError *error, gpointer callback_data)
 {
 	NemoPropertiesWindow *window;
 
@@ -734,6 +732,26 @@ rename_callback (NemoFile *file, GFile *res_loc, GError *error, gpointer callbac
 		if (window->details->name_field != NULL) {
 			name_field_restore_original_name (NEMO_ENTRY (window->details->name_field));
 		}
+	}
+
+	g_object_unref (window);
+}
+
+static void
+nested_folder_done (G_GNUC_UNUSED GFile *top, GError *error, gpointer callback_data)
+{
+	NemoPropertiesWindow *window = NEMO_PROPERTIES_WINDOW (callback_data);
+	NemoFile *file = get_original_file (window);
+
+	/* The field took the typed path as its name, so a focus change wouldn't
+	   send it again. Put the real one back. */
+	if (error != NULL && window->details->name_field != NULL &&
+	    file != NULL && !nemo_file_is_gone (file)) {
+		char *name = nemo_file_get_display_name (file);
+
+		gtk_entry_set_text (GTK_ENTRY (window->details->name_field), name);
+		g_object_set_data_full (G_OBJECT (window->details->name_field),
+					"original_name", name, g_free);
 	}
 
 	g_object_unref (window);
@@ -781,8 +799,14 @@ name_field_done_editing (NemoEntry *name_field, NemoPropertiesWindow *window)
 		   This is needed so that we don't save the display name to the
 		   file when nothing is changed */
 		if (strcmp (new_name, original_name) != 0) {
-			set_pending_name (window, new_name);
 			g_object_ref (window);
+			if (nemo_rename_new_folder_nested (file, new_name, GTK_WINDOW (window),
+							   nested_folder_done, window)) {
+				g_object_set_data_full (G_OBJECT (name_field), "original_name",
+							new_name, g_free);
+				return;
+			}
+			set_pending_name (window, new_name);
 			nemo_file_rename (file, new_name,
 					      rename_callback, window);
 		}
@@ -793,7 +817,7 @@ name_field_done_editing (NemoEntry *name_field, NemoPropertiesWindow *window)
 
 static gboolean
 name_field_focus_out (NemoEntry *name_field,
-		      GdkEventFocus *event,
+		      G_GNUC_UNUSED GdkEventFocus *event,
 		      gpointer callback_data)
 {
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (callback_data));
@@ -833,7 +857,7 @@ update_properties_window_title (NemoPropertiesWindow *window)
 		if (file != NULL) {
 			g_free (title);
 			name = nemo_file_get_display_name (file);
-			title = g_strdup_printf (_("%s Properties"), name);
+			title = g_strdup_printf (_("%s properties"), name);
 			g_free (name);
 		}
 	}
@@ -844,7 +868,7 @@ update_properties_window_title (NemoPropertiesWindow *window)
 }
 
 static void
-clear_extension_callback (GtkWidget *page, gpointer data) {
+clear_extension_callback (GtkWidget *page, G_GNUC_UNUSED gpointer data) {
 	if (g_object_get_data (G_OBJECT (page), "is-extension-page")) {
 		gtk_widget_destroy (page);
 	}
@@ -937,9 +961,8 @@ get_mime_list (NemoPropertiesWindow *window)
 
 	ret = NULL;
 	for (l = window->details->target_files; l != NULL; l = l->next) {
-		ret = g_list_append (ret, nemo_file_get_mime_type (NEMO_FILE (l->data)));
+		ret = g_list_prepend (ret, nemo_file_get_mime_type (NEMO_FILE (l->data)));
 	}
-	ret = g_list_reverse (ret);
 	return ret;
 }
 
@@ -1281,7 +1304,7 @@ attach_value_field (NemoPropertiesWindow *window,
 
 static void
 group_change_callback (NemoFile *file,
-		       GFile *res_loc,
+		       G_GNUC_UNUSED GFile *res_loc,
 		       GError *error,
 		       NemoPropertiesWindow *window)
 {
@@ -1344,7 +1367,7 @@ schedule_group_change_timeout (NemoPropertiesWindow *window)
 	eel_timed_wait_start
 		((EelCancelCallback) cancel_group_change_callback,
 		 window,
-		 _("Cancel Group Change?"),
+		 _("Cancel group change?"),
 		 GTK_WINDOW (window));
 
 	nemo_file_set_group
@@ -1425,7 +1448,7 @@ changed_group_callback (GtkComboBox *combo_box, NemoFile *file)
 	group = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo_box));
 	cur_group = nemo_file_get_group_name (file);
 
-	if (group != NULL && strcmp (group, cur_group) != 0) {
+	if (group != NULL && g_strcmp0 (group, cur_group) != 0) {
 		/* Try to change file group. If this fails, complain to user. */
 		window = NEMO_PROPERTIES_WINDOW (gtk_widget_get_ancestor (GTK_WIDGET (combo_box), GTK_TYPE_WINDOW));
 
@@ -1552,7 +1575,6 @@ synch_groups_combo_box (GtkComboBox *combo_box, NemoFile *file)
 	GtkListStore *store;
 	const char *group_name;
 	char *current_group_name;
-	int group_index;
 	int current_group_index;
 
 	g_assert (GTK_IS_COMBO_BOX (combo_box));
@@ -1575,7 +1597,7 @@ synch_groups_combo_box (GtkComboBox *combo_box, NemoFile *file)
 		 */
 		gtk_list_store_clear (store);
 
-		for (node = groups, group_index = 0; node != NULL; node = node->next, ++group_index) {
+		for (node = groups; node != NULL; node = node->next) {
 			group_name = (const char *)node->data;
 			gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (combo_box), group_name);
 		}
@@ -1606,7 +1628,7 @@ synch_groups_combo_box (GtkComboBox *combo_box, NemoFile *file)
 static gboolean
 combo_box_row_separator_func (GtkTreeModel *model,
 			      GtkTreeIter  *iter,
-			      gpointer      data)
+			      G_GNUC_UNUSED gpointer      data)
 {
   	gchar *text;
 	gboolean ret;
@@ -1671,6 +1693,12 @@ attach_combo_box (GtkGrid *grid,
 	return GTK_COMBO_BOX (combo_box);
 }
 
+static void
+file_unref_closure (gpointer data, G_GNUC_UNUSED GClosure *closure)
+{
+	nemo_file_unref (data);
+}
+
 static GtkComboBox*
 attach_group_combo_box (GtkGrid *grid,
 			GtkWidget *sibling,
@@ -1689,14 +1717,14 @@ attach_group_combo_box (GtkGrid *grid,
 	g_signal_connect_data (combo_box, "changed",
 			       G_CALLBACK (changed_group_callback),
 			       nemo_file_ref (file),
-			       (GClosureNotify)nemo_file_unref, 0);
+			       file_unref_closure, 0);
 
 	return combo_box;
 }
 
 static void
 owner_change_callback (NemoFile *file,
-                       GFile 	    *result_location,
+                       G_GNUC_UNUSED GFile 	    *result_location,
 		       GError        *error,
 		       NemoPropertiesWindow *window)
 {
@@ -1759,7 +1787,7 @@ schedule_owner_change_timeout (NemoPropertiesWindow *window)
 	eel_timed_wait_start
 		((EelCancelCallback) cancel_owner_change_callback,
 		 window,
-		 _("Cancel Owner Change?"),
+		 _("Cancel owner change?"),
 		 GTK_WINDOW (window));
 
 	nemo_file_set_owner
@@ -1847,7 +1875,8 @@ changed_owner_callback (GtkComboBox *combo_box, NemoFile* file)
 	g_free (owner_text);
 	cur_owner = nemo_file_get_owner_name (file);
 
-	if (strcmp (new_owner, cur_owner) != 0) {
+	/* cur_owner is NULL while the owner isn't known */
+	if (g_strcmp0 (new_owner, cur_owner) != 0) {
 		/* Try to change file owner. If this fails, complain to user. */
 		window = NEMO_PROPERTIES_WINDOW (gtk_widget_get_ancestor (GTK_WIDGET (combo_box), GTK_TYPE_WINDOW));
 
@@ -1868,7 +1897,6 @@ synch_user_menu (GtkComboBox *combo_box, NemoFile *file)
 	GtkTreeIter iter;
 	char *user_name;
 	char *owner_name;
-	int user_index;
 	int owner_index;
 	char **name_array;
 	char *combo_text;
@@ -1893,7 +1921,7 @@ synch_user_menu (GtkComboBox *combo_box, NemoFile *file)
 		 */
 		gtk_list_store_clear (store);
 
-		for (node = users, user_index = 0; node != NULL; node = node->next, ++user_index) {
+		for (node = users; node != NULL; node = node->next) {
 			user_name = (char *)node->data;
 
 			name_array = g_strsplit (user_name, "\n", 2);
@@ -1914,7 +1942,7 @@ synch_user_menu (GtkComboBox *combo_box, NemoFile *file)
 		}
 	}
 
-	owner_name = nemo_file_get_string_attribute (file, "owner");
+	owner_name = nemo_file_get_string_attribute (file, "owner_and_name");
 	owner_index = tree_model_get_entry_index (model, 0, owner_name);
 
 	/* If owner wasn't in list, we prepend it (with a separator).
@@ -1973,7 +2001,7 @@ attach_owner_combo_box (GtkGrid *grid,
 	g_signal_connect_data (combo_box, "changed",
 			       G_CALLBACK (changed_owner_callback),
 			       nemo_file_ref (file),
-			       (GClosureNotify)nemo_file_unref, 0);
+			       file_unref_closure, 0);
 
 	return combo_box;
 }
@@ -2019,31 +2047,54 @@ file_size_for_display (goffset size)
 	return text;
 }
 
+static char *
+format_deep_count (guint count, guint hidden, gboolean unreadable, gboolean counting)
+{
+	g_autofree char *count_str = NULL;
+	g_autofree char *hidden_str = NULL;
+	char *text;
+
+	if (count == 0 && hidden == 0 && counting) {
+		return g_strdup ("...");
+	}
+
+	count_str = g_strdup_printf ("%'u", count);
+	if (hidden > 0) {
+		hidden_str = g_strdup_printf ("%'u", hidden);
+		text = g_strdup_printf (_("%1$s (and %2$s hidden)"), count_str, hidden_str);
+	} else {
+		text = g_strdup (count_str);
+	}
+
+	if (unreadable) {
+		char *temp = text;
+		text = g_strconcat (temp, " ", _("(some unreadable)"), NULL);
+		g_free (temp);
+	}
+
+	return text;
+}
+
 static void
 directory_contents_value_field_update (NemoPropertiesWindow *window)
 {
 	NemoRequestStatus file_status, status;
 	gchar *text, *temp;
-	guint directory_count;
-	guint file_count;
-	guint total_count;
-	guint unreadable_directory_count;
-    guint hidden_count;
-    guint total_hidden;
-	goffset total_size;
-	gboolean used_two_lines;
+	guint directory_count, file_count, unreadable;
+	guint hidden_directory_count, hidden_file_count;
+	guint total_directories = 0, total_files = 0;
+	guint total_hidden_directories = 0, total_hidden_files = 0;
+	gboolean any_unreadable = FALSE;
+	goffset total_size = 0;
+	goffset file_size;
+	gboolean multi;
 	NemoFile *file;
 	GList *l;
-	guint file_unreadable;
-	goffset file_size;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
 	status = NEMO_REQUEST_DONE;
-	total_count = window->details->total_count;
-	total_size = window->details->total_size;
-    total_hidden = window->details->hidden_count;
-	unreadable_directory_count = FALSE;
+	multi = is_multi_file_window (window);
 
 	for (l = window->details->target_files; l; l = l->next) {
 		file = NEMO_FILE (l->data);
@@ -2057,22 +2108,27 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 			file_status = nemo_file_get_deep_counts (file,
 					 &directory_count,
 					 &file_count,
-					 &file_unreadable,
-                     &hidden_count,
+					 &unreadable,
+					 &hidden_directory_count,
+					 &hidden_file_count,
 					 &file_size,
 					 TRUE);
-			total_count += (file_count + directory_count);
+			/* A selected folder counts as one of the selection's folders,
+			 * but a lone folder only reports what is inside it. */
+			total_directories += directory_count + (multi ? 1 : 0);
+			total_files += file_count;
+			total_hidden_directories += hidden_directory_count;
+			total_hidden_files += hidden_file_count;
 			total_size += file_size;
-			total_hidden += hidden_count;
-			if (file_unreadable) {
-				unreadable_directory_count = TRUE;
+			if (unreadable) {
+				any_unreadable = TRUE;
 			}
 
 			if (file_status != NEMO_REQUEST_DONE) {
 				status = file_status;
 			}
 		} else {
-			++total_count;
+			++total_files;
 			total_size += nemo_file_get_size (file);
 		}
 	}
@@ -2086,62 +2142,14 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 		return;
 	}
 
-	text = NULL;
-	used_two_lines = FALSE;
-
-	if (total_count == 0) {
-		switch (status) {
-		case NEMO_REQUEST_DONE:
-			if (unreadable_directory_count == 0) {
-				text = g_strdup (_("nothing"));
-			} else {
-				text = g_strdup (_("unreadable"));
-			}
-
-			break;
-                case NEMO_REQUEST_NOT_STARTED:
-                case NEMO_REQUEST_IN_PROGRESS:
-		default:
-			text = g_strdup ("...");
-		}
-	} else {
-		if (total_hidden > 0) {
-			text = g_strdup_printf (ngettext("%1$s item (and %2$s hidden)", "%1$s items (and %2$s hidden)", total_count),
-						g_strdup_printf("%'d", total_count),
-						g_strdup_printf("%'d", total_hidden));
-		} else {
-			text = g_strdup_printf (ngettext("%1$s item", "%1$s items", total_count),
-						g_strdup_printf("%'d", total_count));
-		}
-
-		if (unreadable_directory_count != 0) {
-			temp = text;
-			text = g_strconcat (temp, "\n",
-					    _("(some contents unreadable)"),
-					    NULL);
-			g_free (temp);
-			used_two_lines = TRUE;
-		}
-	}
-
-	gtk_label_set_text (window->details->directory_contents_value_field,
-			    text);
+	text = format_deep_count (total_directories, total_hidden_directories,
+				  any_unreadable, status != NEMO_REQUEST_DONE);
+	gtk_label_set_text (window->details->folders_value_field, text);
 	g_free (text);
 
-	/* Also set the title field here, with a trailing carriage return &
-	 * space if the value field has two lines. This is a hack to get the
-	 * "Contents:" title to line up with the first line of the
-	 * 2-line value. Maybe there's a better way to do this, but I
-	 * couldn't think of one.
-	 */
-	text = g_strdup (_("Contents:"));
-	if (used_two_lines) {
-		temp = text;
-		text = g_strconcat (temp, "\n ", NULL);
-		g_free (temp);
-	}
-	gtk_label_set_text (window->details->directory_contents_title_field,
-			    text);
+	text = format_deep_count (total_files, total_hidden_files,
+				  FALSE, status != NEMO_REQUEST_DONE);
+	gtk_label_set_text (window->details->files_value_field, text);
 	g_free (text);
 
 	/* Update the file size field with the selection or directory's total file size. */
@@ -2203,11 +2211,6 @@ attach_directory_contents_value_field (NemoPropertiesWindow *window,
 	NemoFile *file;
 
 	value_field = attach_value_label (grid, sibling, "");
-
-	g_assert (window->details->directory_contents_value_field == NULL);
-	window->details->directory_contents_value_field = value_field;
-
-	gtk_label_set_line_wrap (value_field, TRUE);
 
 	for (l = window->details->target_files; l; l = l->next) {
 		file = NEMO_FILE (l->data);
@@ -2277,16 +2280,16 @@ static void
 append_directory_contents_fields (NemoPropertiesWindow *window,
 				  GtkGrid *grid)
 {
-	GtkLabel *title_field, *value_field;
+	GtkLabel *title_field;
 
-	title_field = attach_title_field (grid, "");
-	window->details->directory_contents_title_field = title_field;
-	gtk_label_set_line_wrap (title_field, TRUE);
-
-	value_field = attach_directory_contents_value_field
+	title_field = attach_title_field (grid, _("Folders:"));
+	window->details->folders_value_field = attach_directory_contents_value_field
 		(window, grid, GTK_WIDGET (title_field));
+	gtk_label_set_mnemonic_widget (title_field, GTK_WIDGET (window->details->folders_value_field));
 
-	gtk_label_set_mnemonic_widget (title_field, GTK_WIDGET(value_field));
+	title_field = attach_title_field (grid, _("Files:"));
+	window->details->files_value_field = attach_value_label (grid, GTK_WIDGET (title_field), "");
+	gtk_label_set_mnemonic_widget (title_field, GTK_WIDGET (window->details->files_value_field));
 }
 
 /* append_size_field ()
@@ -2315,8 +2318,7 @@ append_size_field (NemoPropertiesWindow *window,
 static GtkWidget *
 create_page_with_hbox (GtkStack *stack,
 		       const char *name,
-		       const char *title,
-		       const char *help_uri)
+		       const char *title)
 {
 	GtkWidget *hbox;
 
@@ -2329,7 +2331,6 @@ create_page_with_hbox (GtkStack *stack,
 	gtk_container_set_border_width (GTK_CONTAINER (hbox), STACK_INNER_BORDER);
 	gtk_box_set_spacing (GTK_BOX (hbox), 12);
 	gtk_stack_add_titled(stack, hbox, name, title);
-	g_object_set_data_full (G_OBJECT (hbox), "help-uri", g_strdup (help_uri), g_free);
 
 	return hbox;
 }
@@ -2337,8 +2338,7 @@ create_page_with_hbox (GtkStack *stack,
 static GtkWidget *
 create_page_with_vbox (GtkStack *stack,
 		       const char *name,
-		       const char *title,
-		       const char *help_uri)
+		       const char *title)
 {
 	GtkWidget *vbox;
 	g_assert (GTK_IS_STACK (stack));
@@ -2349,7 +2349,6 @@ create_page_with_vbox (GtkStack *stack,
 	gtk_widget_show (vbox);
 	gtk_container_set_border_width (GTK_CONTAINER (vbox), STACK_INNER_BORDER);
 	gtk_stack_add_titled(stack, vbox, name, title);
-	g_object_set_data_full (G_OBJECT (vbox), "help-uri", g_strdup (help_uri), g_free);
 
 	return vbox;
 }
@@ -2758,6 +2757,7 @@ rgb_to_hls (gdouble *r,
   s = 0;
   h = 0;
 
+  // codeql[cpp/equality-on-floats] max and min are 2 of the 3 inputs, so the compare is exact
   if (max != min)
     {
       if (l <= 0.5)
@@ -2766,10 +2766,13 @@ rgb_to_hls (gdouble *r,
         s = (max - min) / (2 - max - min);
 
       delta = max -min;
+      // codeql[cpp/equality-on-floats] max is one of the 3, so the compare is exact
       if (red == max)
         h = (green - blue) / delta;
+      // codeql[cpp/equality-on-floats] max is one of the 3, so the compare is exact
       else if (green == max)
         h = 2 + (blue - red) / delta;
+      // codeql[cpp/equality-on-floats] max is one of the 3, so the compare is exact
       else if (blue == max)
         h = 4 + (red - green) / delta;
 
@@ -2926,6 +2929,7 @@ create_pie_widget (NemoPropertiesWindow *window)
 
 	file = get_original_file (window);
 
+	// codeql[cpp/missing-null-test] a properties window has at least one file
 	uri = nemo_file_get_activation_uri (file);
 
 	grid = GTK_GRID (gtk_grid_new ());
@@ -3029,6 +3033,7 @@ create_volume_usage_widget (NemoPropertiesWindow *window)
 
 	file = get_original_file (window);
 
+	// codeql[cpp/missing-null-test] a properties window has at least one file
 	uri = nemo_file_get_activation_uri (file);
 
 	location = g_file_new_for_uri (uri);
@@ -3061,8 +3066,7 @@ create_basic_page (NemoPropertiesWindow *window)
 	GtkWidget *icon_pixmap_widget;
 	GtkWidget *volume_usage;
 	GtkWidget *hbox, *vbox;
-	hbox = create_page_with_hbox (window->details->stack, "basic", _("Basic"),
-				      "help:gnome-help/nemo-file-properties-basic");
+	hbox = create_page_with_hbox (window->details->stack, "basic", _("Basic"));
 
 	/* Icon pixmap */
 
@@ -3110,6 +3114,22 @@ create_basic_page (NemoPropertiesWindow *window)
 					   GTK_WIDGET (window->details->name_label));
 		box = nemo_desktop_item_properties_make_box (label_size_group,
 								 window->details->target_files);
+
+		gtk_grid_attach_next_to (window->details->basic_grid, box,
+					 GTK_WIDGET (window->details->name_label),
+					 GTK_POS_BOTTOM, 2, 1);
+	}
+
+	/* The same editor for a Windows shortcut. */
+	if (nemo_shortcut_properties_should_show (window->details->target_files)) {
+		GtkSizeGroup *label_size_group;
+		GtkWidget *box;
+
+		label_size_group = gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL);
+		gtk_size_group_add_widget (label_size_group,
+					   GTK_WIDGET (window->details->name_label));
+		box = nemo_shortcut_properties_make_box (label_size_group,
+							 window->details->target_files);
 
 		gtk_grid_attach_next_to (window->details->basic_grid, box,
 					 GTK_WIDGET (window->details->name_label),
@@ -3311,7 +3331,7 @@ size_field_update (NemoPropertiesWindow *window)
 
 static void
 permission_change_callback (NemoFile *file,
-			    GFile *res_loc,
+			    G_GNUC_UNUSED GFile *res_loc,
 			    GError *error,
 			    gpointer callback_data)
 {
@@ -4180,7 +4200,7 @@ create_simple_permissions (NemoPropertiesWindow *window, GtkGrid *page_grid)
 		/* Static text in this case. */
 		value = attach_value_field (window,
 					    page_grid, GTK_WIDGET (owner_label),
-					    "owner",
+					    "owner_and_name",
 					    INCONSISTENT_STATE_STRING,
 					    FALSE);
 		gtk_label_set_mnemonic_widget (owner_label, value);
@@ -4292,13 +4312,13 @@ create_permission_checkboxes (NemoPropertiesWindow *window,
 				      owner_perm_label,
 				      is_folder);
 
-	w = add_permissions_checkbox (window,
-				      check_button_grid,
-				      w,
-				      PERMISSIONS_CHECKBOXES_EXECUTE,
-				      UNIX_PERM_USER_EXEC,
-				      owner_perm_label,
-				      is_folder);
+	add_permissions_checkbox (window,
+				  check_button_grid,
+				  w,
+				  PERMISSIONS_CHECKBOXES_EXECUTE,
+				  UNIX_PERM_USER_EXEC,
+				  owner_perm_label,
+				  is_folder);
 
 	w = add_permissions_checkbox (window,
 				      check_button_grid,
@@ -4316,13 +4336,13 @@ create_permission_checkboxes (NemoPropertiesWindow *window,
 				      group_perm_label,
 				      is_folder);
 
-	w = add_permissions_checkbox (window,
-				      check_button_grid,
-				      w,
-				      PERMISSIONS_CHECKBOXES_EXECUTE,
-				      UNIX_PERM_GROUP_EXEC,
-				      group_perm_label,
-				      is_folder);
+	add_permissions_checkbox (window,
+				  check_button_grid,
+				  w,
+				  PERMISSIONS_CHECKBOXES_EXECUTE,
+				  UNIX_PERM_GROUP_EXEC,
+				  group_perm_label,
+				  is_folder);
 
 	w = add_permissions_checkbox (window,
 				      check_button_grid,
@@ -4375,7 +4395,7 @@ create_advanced_permissions (NemoPropertiesWindow *window, GtkGrid *page_grid)
 		value = attach_value_field (window,
 					    page_grid,
 					    GTK_WIDGET (owner_label),
-					    "owner",
+					    "owner_and_name",
 					    INCONSISTENT_STATE_STRING,
 					    FALSE);
 		gtk_label_set_mnemonic_widget (owner_label, value);
@@ -4406,7 +4426,7 @@ create_advanced_permissions (NemoPropertiesWindow *window, GtkGrid *page_grid)
 
 	if (has_directory) {
 		if (has_file || window->details->has_recursive_apply) {
-			attach_title_field (page_grid, _("Folder Permissions:"));
+			attach_title_field (page_grid, _("Folder permissions:"));
 		}
 		create_permission_checkboxes (window, page_grid, TRUE);
 	}
@@ -4414,7 +4434,7 @@ create_advanced_permissions (NemoPropertiesWindow *window, GtkGrid *page_grid)
 
 	if (has_file || window->details->has_recursive_apply) {
 		if (has_directory) {
-			attach_title_field (page_grid, _("File Permissions:"));
+			attach_title_field (page_grid, _("File permissions:"));
 		}
 		create_permission_checkboxes (window, page_grid, FALSE);
 	}
@@ -4429,7 +4449,7 @@ create_advanced_permissions (NemoPropertiesWindow *window, GtkGrid *page_grid)
 }
 
 static void
-set_recursive_permissions_done (gboolean success,
+set_recursive_permissions_done (G_GNUC_UNUSED gboolean success,
 				gpointer callback_data)
 {
 	NemoPropertiesWindow *window;
@@ -4442,7 +4462,7 @@ set_recursive_permissions_done (gboolean success,
 
 
 static void
-apply_recursive_clicked (GtkWidget *recursive_button,
+apply_recursive_clicked (G_GNUC_UNUSED GtkWidget *recursive_button,
 			 NemoPropertiesWindow *window)
 {
 	guint32 file_permission, file_permission_mask;
@@ -4557,8 +4577,7 @@ create_permissions_page (NemoPropertiesWindow *window)
 	GList *file_list;
 
 	vbox = create_page_with_vbox (window->details->stack, "permissions",
-				      _("Permissions"),
-				      "help:gnome-help/nemo-file-properties-permissions");
+				      _("Permissions"));
 
 	file_list = window->details->original_files;
 
@@ -4571,7 +4590,7 @@ create_permissions_page (NemoPropertiesWindow *window)
 		if (!all_can_set_permissions (file_list)) {
 			add_prompt_and_separator (
 				vbox,
-				_("You are not the owner, so you cannot change these permissions."));
+				_("You aren't the owner, so you can't change these permissions."));
 		}
 
 		page_grid = GTK_GRID (create_grid_with_standard_properties ());
@@ -4608,7 +4627,7 @@ create_permissions_page (NemoPropertiesWindow *window)
 							   "width", 2,
 							   NULL);
 
-			button = gtk_button_new_with_mnemonic (_("Apply Permissions to Enclosed Files"));
+			button = gtk_button_new_with_mnemonic (_("Apply permissions to enclosed files"));
 			gtk_widget_show (button);
 			gtk_box_pack_start (GTK_BOX (hbox), button, FALSE, FALSE, 0);
 			g_signal_connect (button, "clicked",
@@ -4618,10 +4637,10 @@ create_permissions_page (NemoPropertiesWindow *window)
 	} else {
 		if (!is_multi_file_window (window)) {
 			file_name = nemo_file_get_display_name (get_target_file (window));
-			prompt_text = g_strdup_printf (_("The permissions of \"%s\" could not be determined."), file_name);
+			prompt_text = g_strdup_printf (_("The permissions of \"%s\" couldn't be determined."), file_name);
 			g_free (file_name);
 		} else {
-			prompt_text = g_strdup (_("The permissions of the selected file could not be determined."));
+			prompt_text = g_strdup (_("The permissions of the selected file couldn't be determined."));
 		}
 
 		add_prompt (vbox, prompt_text, TRUE);
@@ -4670,6 +4689,9 @@ append_extension_pages (NemoPropertiesWindow *window)
 					   page);
 
 			g_object_unref (page_widget);
+			/* Only its text goes on the stack. The page holds the label without sinking it, so a floating one is dropped here, as a container would. */
+			g_object_ref_sink (label);
+			g_object_unref (label);
 			g_object_unref (label);
 
 			g_object_unref (page);
@@ -4728,8 +4750,7 @@ get_pending_key (GList *file_list)
 
 	g_list_free_full (uris, g_free);
 
-	ret = key->str;
-	g_string_free (key, FALSE);
+	ret = g_string_free (key, FALSE);
 
 	return ret;
 }
@@ -4862,10 +4883,9 @@ create_open_with_page (NemoPropertiesWindow *window)
 	gtk_widget_show (vbox);
 	g_free (mime_type);
 
-	g_object_set_data_full (G_OBJECT (vbox), "help-uri", g_strdup ("help:gnome-help/files-open"), g_free);
 	gtk_container_set_border_width (GTK_CONTAINER (vbox), STACK_INNER_BORDER);
 	gtk_stack_add_titled (window->details->stack,
-				  vbox, "open_with", _("Open With"));
+				  vbox, "open_with", _("Open with"));
 }
 
 
@@ -4931,7 +4951,8 @@ create_properties_window (StartupData *startup_data)
 			attributes |= NEMO_FILE_ATTRIBUTE_DEEP_COUNTS;
 		}
 
-		attributes |= NEMO_FILE_ATTRIBUTE_INFO;
+		/* The basic page and the permissions page name the owner and group. */
+		attributes |= NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_OWNER;
 		nemo_file_monitor_add (file, &window->details->target_files, attributes);
 	}
 
@@ -4970,6 +4991,7 @@ create_properties_window (StartupData *startup_data)
 	stack_switcher = GTK_STACK_SWITCHER (gtk_stack_switcher_new ());
 	gtk_stack_switcher_set_stack (stack_switcher,
                               window->details->stack);
+	eel_gtk_tabs_keep_focus_off (GTK_WIDGET (stack_switcher));
 
 	gtk_stack_set_transition_type (window->details->stack,
                                GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
@@ -5003,7 +5025,6 @@ create_properties_window (StartupData *startup_data)
 	append_extension_pages (window);
 
 	gtk_dialog_add_buttons (GTK_DIALOG (window),
-				_("Help"), GTK_RESPONSE_HELP,
 				_("Close"), GTK_RESPONSE_CLOSE,
 				NULL);
 
@@ -5090,7 +5111,7 @@ parent_widget_destroyed_callback (GtkWidget *widget, gpointer callback_data)
 
 static void
 cancel_call_when_ready_callback (gpointer key,
-				 gpointer value,
+				 G_GNUC_UNUSED gpointer value,
 				 gpointer user_data)
 {
 	nemo_file_cancel_call_when_ready
@@ -5151,6 +5172,22 @@ is_directory_ready_callback (NemoFile *file,
 
 
 void
+nemo_properties_present (GList       *files,
+			 GtkWidget   *parent_widget,
+			 const gchar *startup_id)
+{
+	g_return_if_fail (files != NULL);
+
+#ifdef G_OS_WIN32
+	if (nemo_properties_win32_show (files, parent_widget)) {
+		return;
+	}
+#endif
+
+	nemo_properties_window_present (files, parent_widget, startup_id);
+}
+
+void
 nemo_properties_window_present (GList       *original_files,
 				    GtkWidget   *parent_widget,
 				    const gchar *startup_id)
@@ -5192,6 +5229,7 @@ nemo_properties_window_present (GList       *original_files,
 
 	/* Look to see if we're already waiting for a window for this file. */
 	if (g_hash_table_lookup (pending_lists, pending_key) != NULL) {
+		g_free (pending_key);
 		return;
 	}
 
@@ -5222,7 +5260,7 @@ nemo_properties_window_present (GList       *original_files,
 	eel_timed_wait_start
 		(cancel_create_properties_window_callback,
 		 startup_data,
-		 _("Creating Properties window."),
+		 _("Creating properties window."),
 		 parent_window == NULL ? NULL : GTK_WINDOW (parent_window));
 
 	for (l = startup_data->target_files; l != NULL; l = next) {
@@ -5239,26 +5277,7 @@ static void
 real_response (GtkDialog *dialog,
 	       int        response)
 {
-	GError *error = NULL;
-	NemoPropertiesWindow *window = NEMO_PROPERTIES_WINDOW (dialog);
-	GtkWidget *curpage;
-	const char *helpuri;
-
 	switch (response) {
-	case GTK_RESPONSE_HELP:
-		curpage = gtk_stack_get_visible_child (window->details->stack);
-		helpuri = g_object_get_data (G_OBJECT (curpage), "help-uri");
-		gtk_show_uri (gtk_window_get_screen (GTK_WINDOW (dialog)),
-			      helpuri ? helpuri : "help:gnome-help/files",
-			      gtk_get_current_event_time (),
-			      &error);
-		if (error != NULL) {
-			eel_show_error_dialog (_("There was an error displaying help."), error->message,
-					       GTK_WINDOW (dialog));
-			g_error_free (error);
-		}
-		break;
-
 	case GTK_RESPONSE_NONE:
 	case GTK_RESPONSE_CLOSE:
 	case GTK_RESPONSE_DELETE_EVENT:
@@ -5322,7 +5341,26 @@ real_destroy (GtkWidget *object)
 		window->details->update_files_timeout_id = 0;
 	}
 
-    window->details->icon_chooser = NULL;
+	/* A pending owner/group change would otherwise fire on the destroyed
+	   window - it is scheduled on a delay so the combo can settle. */
+	if (window->details->group_change_timeout != 0) {
+		g_source_remove (window->details->group_change_timeout);
+		window->details->group_change_timeout = 0;
+	}
+
+	if (window->details->owner_change_timeout != 0) {
+		g_source_remove (window->details->owner_change_timeout);
+		window->details->owner_change_timeout = 0;
+	}
+
+	/* The chooser outlives its window otherwise, and its answer would go to the freed one. Destroying it ends its gtk_dialog_run. */
+	if (window->details->icon_chooser != NULL) {
+		GtkWidget *chooser = window->details->icon_chooser;
+
+		g_object_remove_weak_pointer (G_OBJECT (chooser), (gpointer *) &window->details->icon_chooser);
+		window->details->icon_chooser = NULL;
+		gtk_widget_destroy (chooser);
+	}
 
 	GTK_WIDGET_CLASS (nemo_properties_window_parent_class)->destroy (object);
 }
@@ -5483,7 +5521,7 @@ icon_chooser_update_preview (GtkFileChooser *chooser,
 }
 
 static void
-select_image_button_callback (GtkWidget *widget,
+select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 			      NemoPropertiesWindow *window)
 {
 	GtkWidget *dialog, *preview;
@@ -5493,12 +5531,13 @@ select_image_button_callback (GtkWidget *widget,
 	gboolean revert_is_sensitive;
 	char *return_string;
 	gint response;
+	NemoPropertiesWindow *window_alive;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
 	image_uri = icon_name = NULL;
 
-	dialog = gtk_file_chooser_dialog_new (_("Select Custom Icon"),
+	dialog = gtk_file_chooser_dialog_new (_("Select custom icon"),
 	                                      GTK_WINDOW (window),
 	                                      GTK_FILE_CHOOSER_ACTION_OPEN,
 	                                      _("Revert"), NEMO_RESPONSE_REVERT,
@@ -5539,9 +5578,6 @@ select_image_button_callback (GtkWidget *widget,
 		if (revert_is_sensitive) {
 			break;
 		}
-
-		g_free (image_uri);
-		g_free (icon_name);
 	}
 
 	gtk_dialog_set_response_sensitive (GTK_DIALOG (dialog), NEMO_RESPONSE_REVERT, revert_is_sensitive);
@@ -5568,7 +5604,21 @@ select_image_button_callback (GtkWidget *widget,
 	g_object_add_weak_pointer (G_OBJECT (dialog),
 				   (gpointer *) &window->details->icon_chooser);
 
+	/* The window can close while the chooser runs, and real_destroy then destroys the chooser, so hold the dialog and watch the window. */
+	window_alive = window;
+	g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
+	g_object_ref (dialog);
+
 	response = gtk_dialog_run (GTK_DIALOG (dialog));
+
+	if (window_alive == NULL) {
+		g_free (image_uri);
+		g_free (icon_name);
+		gtk_widget_destroy (dialog);
+		g_object_unref (dialog);
+		return;
+	}
+	g_object_remove_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
 
 	switch (response) {
 		case NEMO_RESPONSE_REVERT:
@@ -5589,6 +5639,7 @@ select_image_button_callback (GtkWidget *widget,
 	g_free (icon_name);
 
 	gtk_widget_destroy (GTK_WIDGET (dialog));
+	g_object_unref (dialog);
 }
 
 static void

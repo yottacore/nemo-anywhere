@@ -83,10 +83,79 @@ NemoDesktopWindow GtkPaned {
     opacity: 1.0;
 }
 
-/* Dim the mouseover prelight on file-pane / tree rows so a hovered line
-   doesn't read as a half-selected one. Themes (Fluent) paint .view:hover at
-   ~0.08 alpha, close enough to selection to confuse; drop it well under that.
-   :not(:selected) keeps a hovered+selected row fully selected-looking. */
-.nemo-window treeview.view:hover:not(:selected) {
-	background-color: alpha(currentColor, 0.035);
+/* Where a bookmark dragged in Places will go. Themes draw a 1px line in
+   their drop color, which in some is close to the background, so it's drawn
+   here in the text color and thicker. dfpnp checks it in every bundled theme. */
+.places-treeview:drop(active).before,
+.places-treeview:drop(active).after {
+	border-image: none;
+	border-radius: 0;
+	border-color: currentColor;
+	border-style: none;
+}
+
+.places-treeview:drop(active).before {
+	border-top: 2px solid currentColor;
+}
+
+.places-treeview:drop(active).after {
+	border-bottom: 2px solid currentColor;
+}
+
+/* Same for the frame around a row a file would drop into, in any tree view.
+   The themes' frame is 1px in the same faint color. dfpp8 checks it. */
+treeview.view:drop(active):not(.before):not(.after) {
+	border-image: none;
+	border-radius: 0;
+	border: 2px solid currentColor;
+	box-shadow: none;
+}
+
+/* The hover tint on list and sidebar rows is set per tree view by
+   nemo-row-hover.c, since it is worked out from the theme's colors. */
+
+/* The bottom bar has the side-pane buttons again, so it needs room for a
+   button - but only just. Themes size both a button and the scale for a dialog,
+   which is far taller than this bar wants to be. */
+#nemo-statusbar {
+	padding: 0;
+}
+
+#nemo-statusbar button {
+	margin: 0;
+	padding: 1px 4px;
+	min-height: 0;
+	min-width: 0;
+}
+
+#nemo-statusbar statusbar,
+#nemo-statusbar scale,
+#nemo-statusbar scale trough {
+	margin: 0;
+	padding: 0;
+	min-height: 0;
+}
+
+#nemo-statusbar scale slider {
+	min-height: 13px;
+	min-width: 13px;
+	margin: -6px;
+}
+
+/* Most themes give an unselected tab no edge at all, so a row of them reads as
+   one strip with no telling where one tab stops. Draw a divider between any 2
+   adjacent tabs that are both unselected. */
+notebook > header.top > tabs > tab:not(:checked) + tab:not(:checked),
+notebook > header.bottom > tabs > tab:not(:checked) + tab:not(:checked) {
+	border-left: 1px solid alpha(currentColor, 0.25);
+}
+
+/* Escape parks the list view's cursor on the first row, where it shouldn't show. */
+.nemo-cursor-forgotten {
+	outline-style: none;
+}
+
+/* Nemo Anywhere shows the list cursor only when it's off the selection. */
+.nemo-focus-quiet {
+	outline-style: none;
 }

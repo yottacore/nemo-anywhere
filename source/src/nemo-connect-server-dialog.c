@@ -37,6 +37,7 @@
 
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-icon-names.h>
+#include <libnemo-private/nemo-share.h>
 
 /* TODO:
  * - name entry + pre-fill
@@ -107,11 +108,15 @@ enum {
 
 /* Remember to fill in descriptions below */
 static struct MethodInfo methods[] = {
-	/* FIXME: we need to alias ssh to sftp */
 	{ "sftp",  SHOW_PORT | SHOW_USER, 22 },
 	{ "ftp",  SHOW_PORT | SHOW_USER, 21 },
 	{ "ftp",  IS_ANONYMOUS | SHOW_PORT, 21 },
+#ifdef G_OS_WIN32
+	/* Windows connects to a share as the session does, so a user name would go unused */
+	{ "smb",  SHOW_SHARE, 0 },
+#else
 	{ "smb",  SHOW_SHARE | SHOW_USER | SHOW_DOMAIN, 0 },
+#endif
 	{ "dav",  SHOW_PORT | SHOW_USER, 80 },
 	/* FIXME: hrm, shouldn't it work? */
 	{ "davs", SHOW_PORT | SHOW_USER, 443 },
@@ -283,7 +288,7 @@ connect_dialog_set_info_bar_error (NemoConnectServerDialog *dialog,
 	case G_IO_ERROR_NOT_FOUND:
 		folder = gtk_entry_get_text (GTK_ENTRY (dialog->details->folder_entry));
 		server = gtk_entry_get_text (GTK_ENTRY (dialog->details->server_entry));
-		str = g_strdup_printf (_("The folder \"%s\" cannot be opened on \"%s\"."),
+		str = g_strdup_printf (_("The folder \"%s\" can't be opened on \"%s\"."),
 				       folder, server);
 		label = gtk_label_new (str);
 		entry = dialog->details->folder_entry;
@@ -293,7 +298,7 @@ connect_dialog_set_info_bar_error (NemoConnectServerDialog *dialog,
 		break;
 	case G_IO_ERROR_HOST_NOT_FOUND:
 		server = gtk_entry_get_text (GTK_ENTRY (dialog->details->server_entry));
-		str = g_strdup_printf (_("The server at \"%s\" cannot be found."), server);
+		str = g_strdup_printf (_("The server at \"%s\" can't be found."), server);
 		label = gtk_label_new (str);
 		entry = dialog->details->server_entry;
 
@@ -328,7 +333,7 @@ connect_dialog_set_info_bar_error (NemoConnectServerDialog *dialog,
 	dialog->details->info_bar_content = hbox;
 
 	gtk_button_set_label (GTK_BUTTON (dialog->details->connect_button),
-			      _("Try Again"));
+			      _("Try again"));
 	gtk_widget_set_sensitive (dialog->details->connect_button, TRUE);
 }
 
@@ -439,7 +444,7 @@ connect_dialog_request_additional_details (NemoConnectServerDialog *self,
 static void
 display_location_async_cb (GObject *source,
 			   GAsyncResult *res,
-			   gpointer user_data)
+			   G_GNUC_UNUSED gpointer user_data)
 {
 	NemoConnectServerDialog *dialog;
 	GError *error;
@@ -473,7 +478,11 @@ mount_enclosing_ready_cb (GObject *source,
 
 	g_file_mount_enclosing_volume_finish (location, res, &error);
 
-	if (!error || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED)) {
+	/* On Windows an smb:// address is its UNC path, an ordinary local file,
+	   which has no volume to mount and is shown as it is. */
+	if (!error || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED) ||
+	    (g_file_is_native (location) &&
+	     g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED))) {
 		/* volume is mounted, show it */
 		nemo_connect_server_dialog_display_location_async (dialog, location,
 								       display_location_async_cb, NULL);
@@ -516,7 +525,7 @@ connect_dialog_connect_to_server (NemoConnectServerDialog *dialog)
 	GtkTreeIter iter;
 	char *user, *initial_path, *server, *folder, *domain, *port_str;
 	char *t, *uri;
-	char *temp, *stripped_server;
+	char *stripped_server;
 	double port;
 
 	/* Get our method info */
@@ -528,13 +537,9 @@ connect_dialog_connect_to_server (NemoConnectServerDialog *dialog)
 
 	server = gtk_editable_get_chars (GTK_EDITABLE (dialog->details->server_entry), 0, -1);
 
-	temp = g_strconcat (meth->scheme, "://", NULL);
-	if (g_str_has_prefix (server, temp)) {
-		stripped_server = g_strdup (server + strlen (temp));
-		g_free (server);
-		server = stripped_server;
-	}
-	g_free (temp);
+	stripped_server = g_strdup (nemo_share_skip_scheme (server, meth->scheme));
+	g_free (server);
+	server = stripped_server;
 
 	user = NULL;
 	initial_path = g_strdup ("");
@@ -590,6 +595,7 @@ connect_dialog_connect_to_server (NemoConnectServerDialog *dialog)
 	/* port */
 	port = gtk_spin_button_get_value (GTK_SPIN_BUTTON (dialog->details->port_spinbutton));
 
+	// codeql[cpp/equality-on-floats] the spin button only holds whole numbers
 	if (port != 0 && port != meth->default_port) {
 		port_str = g_strdup_printf ("%d", (int) port);
 	} else {
@@ -673,7 +679,7 @@ connect_dialog_destroy (NemoConnectServerDialog *dialog)
 static void
 connect_dialog_response_cb (NemoConnectServerDialog *dialog,
 			    int response_id,
-			    gpointer data)
+			    G_GNUC_UNUSED gpointer data)
 {
 	switch (response_id) {
 	case RESPONSE_CONNECT:
@@ -796,7 +802,7 @@ sensitive_entry_changed_callback (GtkEditable *editable,
 }
 
 static void
-bind_visibility (NemoConnectServerDialog *dialog,
+bind_visibility (G_GNUC_UNUSED NemoConnectServerDialog *dialog,
 		 GtkWidget *source,
 		 GtkWidget *dest)
 {
@@ -826,7 +832,7 @@ nemo_connect_server_dialog_init (NemoConnectServerDialog *dialog)
 	content_area = gtk_dialog_get_content_area (GTK_DIALOG (dialog));
 
 	/* set dialog properties */
-	gtk_window_set_title (GTK_WINDOW (dialog), _("Connect to Server"));
+	gtk_window_set_title (GTK_WINDOW (dialog), _("Connect to server"));
 	gtk_container_set_border_width (GTK_CONTAINER (dialog), 6);
 	gtk_box_set_spacing (GTK_BOX (content_area), 2);
 	gtk_window_set_resizable (GTK_WINDOW (dialog), FALSE);
@@ -844,7 +850,7 @@ nemo_connect_server_dialog_init (NemoConnectServerDialog *dialog)
 
 	/* server settings label */
 	label = gtk_label_new (NULL);
-	str = g_strdup_printf ("<b>%s</b>", _("Server Details"));
+	str = g_strdup_printf ("<b>%s</b>", _("Server details"));
 	gtk_label_set_markup (GTK_LABEL (label), str);
 	g_free (str);
 	gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
@@ -1010,7 +1016,7 @@ nemo_connect_server_dialog_init (NemoConnectServerDialog *dialog)
 
 	/* user details label */
 	label = gtk_label_new (NULL);
-	str = g_strdup_printf ("<b>%s</b>", _("User Details"));
+	str = g_strdup_printf ("<b>%s</b>", _("User details"));
 	gtk_label_set_markup (GTK_LABEL (label), str);
 	g_free (str);
 	gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
@@ -1138,6 +1144,7 @@ nemo_connect_server_dialog_class_init (NemoConnectServerDialogClass *class)
 	g_type_class_add_private (class, sizeof (NemoConnectServerDialogDetails));
 }
 
+/* Returns: (transfer none): a toplevel; destroy with gtk_widget_destroy */
 GtkWidget *
 nemo_connect_server_dialog_new (NemoWindow *window)
 {
@@ -1154,7 +1161,7 @@ nemo_connect_server_dialog_new (NemoWindow *window)
 }
 
 gboolean
-nemo_connect_server_dialog_fill_details_finish (NemoConnectServerDialog *self,
+nemo_connect_server_dialog_fill_details_finish (G_GNUC_UNUSED NemoConnectServerDialog *self,
 						    GAsyncResult *result)
 {
 	return g_simple_async_result_get_op_res_gboolean (G_SIMPLE_ASYNC_RESULT (result));

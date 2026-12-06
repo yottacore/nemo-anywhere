@@ -1,81 +1,101 @@
 #!/usr/bin/env bash
 
-##	- Purpose: Stage a self-contained Windows runtime bundle for the NATIVE
-##	  (MSYS2/MinGW-w64) build of nemo-anywhere, so it runs on a box that has no
-##	  MSYS2 - and can ride the dogfood sync. The native analog of the cross
-##	  stager in utility/run-windows-build-via-wine.bash, but sourced from the
-##	  host's /mingw64 tree instead of the container sysroot.
-##	- Native /mingw64/bin holds EVERY installed package's DLLs, so a blind
-##	  bin/*.dll copy would be enormous. We copy only the dependency closure:
-##	  ldd is recursive on PE, so one pass per binary yields its full static
-##	  import set; we union the closures of the app exes, the pixbuf loaders
-##	  (dlopen'd, so not in the app's own ldd), and the runtime helper exes.
-##	- Layout produced under DEST (matches the win-run snapshot n8runfm reads):
+##	- Purpose: Stage a self-contained Windows runtime bundle for the native
+##	  MSYS2/MinGW-w64 build of nemo-anywhere, so it runs on a box that has no
+##	  MSYS2 and can go out with the dogfood sync. It's the native version of the
+##	  cross stager in utility/run-windows-build-via-wine.bash, but copies from
+##	  the host's /mingw64 tree instead of the container sysroot.
+##	- Native /mingw64/bin has every installed package's DLLs, so a blind
+##	  bin/*.dll copy would be huge. Only the dependency closure is copied. ldd
+##	  is recursive on PE, so one pass per binary gives its full static import
+##	  set. The closures of the app exes and the pixbuf loaders are joined, since
+##	  the loaders are dlopen'd and not in the app's own ldd.
+##	- Layout produced under DEST, the same as the win-run snapshot n8runfm reads:
 ##	    app/       nemo-anywhere.exe (single exe on Windows; extension lib is folded in)
 ##	    mingw64/bin, lib/gdk-pixbuf-2.0, share/{glib-2.0/schemas,icons,themes,thumbnailers}, etc
 ##	- Run under the mingw64 environment: MSYSTEM=MINGW64 bash cicd/win/stage-native.bash <build-dir> <dest-dir>
 ##	- Syntax: stage-native.bash <build-dir> <dest-dir>   (dest is wiped and rebuilt)
 
-##	Copyright © 2026 Bubbles (ID: XଌฅრX۳ᛟԃლፀƅꓩหδლც)
-##	Licensed under The MIT License (MIT). Full text at:
-##		https://mit-license.org/
-##	SPDX-License-Identifier: MIT
+##	Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)
+##	Licensed under the GNU General Public License, version 2 only.
+##	SPDX-License-Identifier: GPL-2.0-only
 
 set -Eeuo pipefail
 
 BUILD="${1:?usage: stage-native.bash <build-dir> <dest-dir>}"
 DEST="${2:?usage: stage-native.bash <build-dir> <dest-dir>}"
 MINGW="${MINGW_PREFIX:-/mingw64}"
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"	# .../github, for vendor/
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"	# .../repo, for vendor/
 
 fEcho(){ echo "[ $* ]"; }
 
+## The strip below rewrites the PE Time/Date field, and left to itself it writes
+## the clock, so 2 builds of one tag would differ. The workflow exports this in
+## the build step only, and that is a different shell, so compute it here. That
+## takes care of the local cicd-win.ps1 path too.
+# shellcheck source=../utility/include/source-date.bash
+source "${REPO}/cicd/utility/include/source-date.bash"
+# shellcheck source=../utility/include/pixbuf-loaders.bash
+source "${REPO}/cicd/utility/include/pixbuf-loaders.bash"
+# shellcheck source=../utility/include/thumbnailers.bash
+source "${REPO}/cicd/utility/include/thumbnailers.bash"
+# shellcheck source=../utility/include/run-temp.bash
+source "${REPO}/cicd/utility/include/run-temp.bash"
+fSetSourceDate "${REPO}"
+
 [[ -f "${BUILD}/src/nemo-anywhere.exe" ]] || { fEcho "FAILED: no exe at ${BUILD}/src/nemo-anywhere.exe"; exit 1; }
 
+[[ "${DEST}" == /* ]] || DEST="${PWD}/${DEST}"
 fEcho "Staging native runtime -> ${DEST}"
-rm -rf "${DEST}"
+fSafeRm_Under "${REPO}/cicd/artifacts" "${DEST}"
 mkdir -p "${DEST}/app" "${DEST}/mingw64/bin" "${DEST}/mingw64/lib" \
 	"${DEST}/mingw64/share/glib-2.0" "${DEST}/mingw64/etc"
 
-## App: just the main exe. The extension lib is statically linked in, so there's no
-## sibling dll; Windows builds a single exe - no helper exes either.
+## App: the main exe (the extension lib is statically linked in, so no sibling
+## dll). Office files are read in the app, so there are no converters. The
+## search helper definitions for programs a box may have go under share the way
+## the Linux install lays them out.
 cp "${BUILD}/src/"*.exe "${DEST}/app/"
+mkdir -p "${DEST}/mingw64/share/nemo-anywhere/search-helpers"
+cp "${REPO}/source/search-helpers/third-party/"*.nemo_search_helper \
+	"${DEST}/mingw64/share/nemo-anywhere/search-helpers/"
 
-## Runtime helper exes that GLib/GTK spawn or that nemo discovers as thumbnailers.
-## bin is on PATH in the launched app, so these resolve; the thumbnailer .thumbnailer
-## descriptors come across with share/thumbnailers below.
-helper_exes=(gdbus.exe gspawn-win64-helper.exe gspawn-win64-helper-console.exe
-	gdk-pixbuf-thumbnailer.exe gsf-office-thumbnailer.exe)
-for h in "${helper_exes[@]}"; do
-	[[ -f "${MINGW}/bin/${h}" ]] && cp "${MINGW}/bin/${h}" "${DEST}/mingw64/bin/"
-done
+## No program but the app's own exe (2026100917220603). Everything else the app
+## starts is on disk outside the bundle, through nemo-launch-win32.c, never
+## GLib's spawn helpers. No gdk-pixbuf-thumbnailer, since its descriptors are
+## left out (include/thumbnailers.bash), no gsf-office-thumbnailer, since the
+## app reads office files itself, and no gdbus.exe, since the copies use named
+## pipes. pack-portable.ps1 refuses a flat tree with any other exe.
 
-## gdk-pixbuf loaders (dlopen'd at runtime - not in the app's ldd), then rebuild the
-## cache so it points at these staged loaders rather than the host's absolute paths.
+## gdk-pixbuf loaders, which are dlopen'd at runtime and not in the app's ldd. Then
+## rebuild the cache so it points at these staged loaders rather than the host's
+## absolute paths.
 cp -r "${MINGW}/lib/gdk-pixbuf-2.0" "${DEST}/mingw64/lib/"
 
 ## Dependency closure. ldd is recursive on PE; keep only /mingw64 paths (System32 and
 ## the app-local dlls stay out of the bundle's mingw64/bin). Collect over every binary
-## that gets loaded: the app exe, the helper exes, and each pixbuf loader.
+## that gets loaded: the app exe and each pixbuf loader.
 closure_bins=("${DEST}/app/"*.exe)
-for h in "${helper_exes[@]}"; do [[ -f "${DEST}/mingw64/bin/${h}" ]] && closure_bins+=("${DEST}/mingw64/bin/${h}"); done
-while IFS= read -r loader; do closure_bins+=("$loader"); done < <(find "${DEST}/mingw64/lib/gdk-pixbuf-2.0" -name '*.dll')
+while IFS= read -r loader; do closure_bins+=("${loader}"); done < <(find "${DEST}/mingw64/lib/gdk-pixbuf-2.0" -name '*.dll')
 
 ## app/ on PATH so ldd resolves any app-local deps; collect the unique /mingw64 dlls.
 tmplist="$(mktemp)"
 for bin in "${closure_bins[@]}"; do
-	PATH="${DEST}/app:${MINGW}/bin:${PATH}" ldd "$bin" 2>/dev/null \
+	PATH="${DEST}/app:${MINGW}/bin:${PATH}" ldd "${bin}" 2>/dev/null \
 		| grep -oiE "${MINGW}/bin/[^ ]+\.dll" || true
-done | sort -u > "$tmplist"
-while IFS= read -r dll; do [[ -f "$dll" ]] && cp -n "$dll" "${DEST}/mingw64/bin/"; done < "$tmplist"
-ndll="$(wc -l < "$tmplist")"; rm -f "$tmplist"
+done | sort -u > "${tmplist}"
+while IFS= read -r dll; do [[ -f "${dll}" ]] && cp -n "${dll}" "${DEST}/mingw64/bin/"; done < "${tmplist}"
+ndll="$(wc -l < "${tmplist}")"; rm -f "${tmplist}"
 
 ## Rebuild the loader cache in-place (arch-independent text; the query tool writes
-## paths relative to the loader dir, so the bundle is relocatable).
+## paths relative to the loader dir, so the bundle is relocatable). A failed
+## query leaves an empty cache behind, which the check below refuses.
 if [[ -x "${MINGW}/bin/gdk-pixbuf-query-loaders.exe" ]]; then
 	( cd "${DEST}/mingw64" && GDK_PIXBUF_MODULEDIR="lib/gdk-pixbuf-2.0/2.10.0/loaders" \
 		"${MINGW}/bin/gdk-pixbuf-query-loaders.exe" > "lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" ) || true
 fi
+fCheckLoadersCache "${DEST}/mingw64/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache" \
+	|| { fEcho "FAILED: the bundle can't load images without its gdk-pixbuf loaders.cache"; exit 1; }
 
 ## Schemas: nemo's own merged with the GTK ones, compiled (the app hard-aborts on a
 ## missing schema). glib-compile-schemas output is arch-independent.
@@ -84,63 +104,30 @@ cp "${MINGW}/share/glib-2.0/schemas/"*.gschema.xml "${DEST}/mingw64/share/glib-2
 cp "${MINGW}/share/glib-2.0/schemas/gschema.dtd"   "${DEST}/mingw64/share/glib-2.0/schemas/" 2>/dev/null || true
 glib-compile-schemas "${DEST}/mingw64/share/glib-2.0/schemas" >/dev/null 2>&1 || true
 
-## Data: icons (Adwaita + hicolor fallbacks), themes, and the thumbnailer descriptors.
-for d in icons themes thumbnailers; do
-	[[ -d "${MINGW}/share/${d}" ]] && cp -r "${MINGW}/share/${d}" "${DEST}/mingw64/share/"
-done
+## Data: themes and the thumbnailer descriptors.
+[[ -d "${MINGW}/share/themes" ]] && cp -r "${MINGW}/share/themes" "${DEST}/mingw64/share/"
+fStageThumbnailers "${MINGW}/share/thumbnailers" "${DEST}/mingw64/share/thumbnailers" \
+	|| { fEcho "FAILED: thumbnailer descriptors"; exit 1; }
 
-## Vendored Windows-11 (Fluent) theme + icons - the native look. Adwaita/hicolor
-## above stay as the fallback the Fluent icon theme Inherits from.
-[[ -d "${REPO}/vendor/themes/Fluent" ]] && cp -r "${REPO}/vendor/themes/Fluent" "${DEST}/mingw64/share/themes/"
-[[ -d "${REPO}/vendor/icons/Fluent" ]]  && cp -r "${REPO}/vendor/icons/Fluent"  "${DEST}/mingw64/share/icons/"
-if [[ -x "${MINGW}/bin/gtk-update-icon-cache.exe" && -d "${DEST}/mingw64/share/icons/Fluent" ]]; then
-	"${MINGW}/bin/gtk-update-icon-cache.exe" -q -t -f "${DEST}/mingw64/share/icons/Fluent" 2>/dev/null || true
-fi
+## Icons: hicolor only. The sysroot's Adwaita and AdwaitaLegacy are 2693 files
+## for the ~180 names we ask of them, and 33 are X11 cursors that do nothing on
+## Windows. The packed exe pays for every file in it at every launch. Our own trimmed Adwaita is in vendor/icons with the rest.
+mkdir -p "${DEST}/mingw64/share/icons"
+[[ -d "${MINGW}/share/icons/hicolor" ]] && cp -r "${MINGW}/share/icons/hicolor" "${DEST}/mingw64/share/icons/"
+
+## The bundled theme set isn't staged here - it is compiled into the exe as a
+## resource (source/gresources/nemo-themes.gresource.xml). It used to be a
+## couple of thousand loose files under share/, and the packed exe charges
+## about 2.8 ms of launch time for every file in it.
 
 ## etc: fontconfig + gtk settings the runtime reads relative to the prefix.
 for d in fonts gtk-3.0; do
 	[[ -d "${MINGW}/etc/${d}" ]] && cp -r "${MINGW}/etc/${d}" "${DEST}/mingw64/etc/"
 done
 
-## GTK settings. The stock mingw64 etc/gtk-3.0 ships no settings.ini, so GTK falls
-## back to defaults: the Adwaita-Sans alias (not bundled -> a thin host substitute)
-## rendered with slight hinting and grayscale AA. That reads thin and mushy on
-## Windows. Pin the actual Windows UI font and turn on full hinting + subpixel so
-## text looks like the rest of the desktop. (Runtime query of the user's *chosen*
-## UI font could refine this later; Segoe UI 9 is the Windows default.)
-mkdir -p "${DEST}/mingw64/etc/gtk-3.0"
-cat > "${DEST}/mingw64/etc/gtk-3.0/settings.ini" <<-'INI'
-	[Settings]
-	gtk-font-name = Segoe UI 9
-	gtk-xft-antialias = 1
-	gtk-xft-hinting = 1
-	gtk-xft-hintstyle = hintfull
-	gtk-xft-rgba = rgb
-	gtk-theme-name = Fluent
-	gtk-icon-theme-name = Fluent
-INI
-
-## Fontconfig belt-and-suspenders: map the generic sans-serif to Segoe UI and force
-## the same full-hint + subpixel rendering at the fc layer, overriding the stock
-## conf.d (10-hinting-slight, 10-sub-pixel-none) that ships thin/grayscale.
-mkdir -p "${DEST}/mingw64/etc/fonts/conf.d"
-cat > "${DEST}/mingw64/etc/fonts/conf.d/99-nemo-anywhere.conf" <<-'FC'
-	<?xml version="1.0"?>
-	<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
-	<fontconfig>
-		<match target="pattern">
-			<test name="family"><string>sans-serif</string></test>
-			<edit name="family" mode="prepend" binding="strong"><string>Segoe UI</string></edit>
-		</match>
-		<match target="font">
-			<edit name="antialias" mode="assign"><bool>true</bool></edit>
-			<edit name="hinting" mode="assign"><bool>true</bool></edit>
-			<edit name="hintstyle" mode="assign"><const>hintfull</const></edit>
-			<edit name="rgba" mode="assign"><const>rgb</const></edit>
-			<edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
-		</match>
-	</fontconfig>
-FC
+## GTK settings and the font config, the same files every Windows bundle gets.
+## Without them GTK draws with Adwaita and a thin substitute font (2026101007562511).
+cp -r "${REPO}/cicd/win/bundle-etc/." "${DEST}/mingw64/etc/"
 
 ## Launcher at the bundle root. app/nemo-anywhere.exe can't be double-clicked
 ## directly: Windows only searches the exe's own dir + System32 + PATH for the 50+
@@ -161,7 +148,42 @@ launcher="${DEST}/nemo-anywhere.vbs"
 	printf '%s\r\n' "env(\"FREETYPE_PROPERTIES\") = \"truetype:interpreter-version=35\""
 	printf '%s\r\n' "sh.CurrentDirectory = base & \"app\""
 	printf '%s\r\n' "sh.Run \"\"\"\" & base & \"app\\nemo-anywhere.exe\"\"\", 1, False"
-} > "$launcher"
+} > "${launcher}"
+
+## meson's -Dstrip=true only runs on install, and neither Windows lane installs -
+## both copy out of the build directory, which is here. So the exes that go out
+## are stripped here instead. Until 20260919 they went out with full DWARF.
+strip_cmd=""
+for candidate in strip x86_64-w64-mingw32-strip llvm-strip; do
+	command -v "${candidate}" >/dev/null 2>&1 && { strip_cmd="${candidate}"; break; }
+done
+if [[ -n "${strip_cmd}" ]]; then
+	nstripped=0
+	## Not an && list: a failed strip on the right of one is skipped, the count
+	## stays where it was, and the stage goes on to report how many it stripped.
+	## That's how an unstripped exe used to go out.
+	for binary in "${DEST}/app/"*.exe; do
+		[[ -f "${binary}" ]] || continue
+		if strip_err="$("${strip_cmd}" --strip-debug "${binary}" 2>&1)"; then
+			nstripped=$(( nstripped + 1 ))
+		else
+			fEcho "FAILED: couldn't strip ${binary}: ${strip_err:-no error text}"
+			exit 1
+		fi
+	done
+	(( nstripped > 0 )) || { fEcho "FAILED: no app exe to strip in ${DEST}/app"; exit 1; }
+	fEcho "stripped ${nstripped} app exe(s) with ${strip_cmd}"
+	## The strip is the last thing to write the exe, so this is the stamp that
+	## goes out. A miss here means the bundle isn't reproducible from its tag.
+	pe="$(fPeTimestamp "${DEST}/app/nemo-anywhere.exe")"
+	[[ "${pe}" == "${SOURCE_DATE_EPOCH}" ]] \
+		|| { fEcho "FAILED: the staged exe is stamped ${pe:-nothing}, not ${SOURCE_DATE_EPOCH} - the strip is ignoring SOURCE_DATE_EPOCH"; exit 1; }
+	fEcho "staged exe stamped ${pe}"
+	bash "${REPO}/cicd/utility/check-win-build-flags.bash" --shipped "${DEST}/app/nemo-anywhere.exe" \
+		|| { fEcho "FAILED: the staged exe isn't a stripped release build"; exit 1; }
+else
+	fEcho "WARNING: no strip found, so the staged exes keep their debug sections"
+fi
 
 bundle_mb="$(du -sm "${DEST}" 2>/dev/null | cut -f1)"
 fEcho "OK: staged ${ndll} runtime dll(s); bundle ~${bundle_mb} MB -> ${DEST}"

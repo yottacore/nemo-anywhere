@@ -1,50 +1,37 @@
 # Windows code signing
 
-Two paths exist. The project uses SignPath Foundation for released binaries; the local path is kept for anyone who has a token/store certificate.
+Status: **deferred**. Releases have an unsigned exe, with the `.zip` as the fallback for anyone whose AV objects to the packed single exe.
 
-## A. SignPath Foundation (release CI) - the chosen path
+## Where this stands
 
-Free OV code signing for open-source projects, done in the cloud. The private key lives in SignPath's HSM; artifacts are signed by submitting them from CI. Two things to know up front:
+- SignPath Foundation was the chosen path for released binaries. The application was refused, so nothing signs the release today.
 
-- It only signs artifacts built by a verifiable CI build, so the released exe is built and signed in `.github/workflows/release-win.yml`, not locally. Local `cicd-win.ps1` stays for dev and dogfooding.
-- The signed publisher shown in Windows (UAC / SmartScreen / file Properties) is **SignPath Foundation**, not t00mietum or Nemo Anywhere.
+- The release-only GitHub Actions workflow exists because SignPath would only sign artifacts from a verifiable CI build. With SignPath gone, nothing forces the release build into hosted CI, and a local `cicd-win.ps1` cut works again. Most of the remaining options sign locally rather than in CI anyway.
 
-### Prerequisites before applying
+- `.github/workflows/release-win.yml` is kept as it is. It still builds and packs, and hands the exe to the local cut, which makes the release. The SignPath submission step is off behind its `SIGNPATH_API_TOKEN` gate, so there's nothing to undo if this is picked back up. The repo has no secrets or variables set, and the last tag build skipped the step.
 
-- OSI-approved license, no commercial dual-licensing. GPL-2.0-only qualifies.
+## Options, if this is revisited
 
-- Actively maintained, and **already released in the form to be signed**. SignPath wants a real release to point at, so cut the first `v<version>` release before applying.
+Since the 2026 changes, no certificate tier buys immediate SmartScreen clearance, EV included. Reputation builds with download volume whatever was paid, which argues for the cheapest option that works rather than the one that sounds most trusted.
 
-- Functionality described on the download/README page.
+- **Azure Artifact Signing** costs about $10/month on the Basic tier, and was called Trusted Signing before. It needs no hardware, issues short-lived certificates per signing from a Microsoft CA, and shows the validated identity of whoever signs as the publisher. It's the best CI fit by far, since the Azure signing action can replace the SignPath step and the rest of the workflow stays as it is. Eligibility is the catch. Individual sign-up is limited to the USA and Canada, and organization validation wants 3 years of verifiable legal existence.
 
-### One-time setup
+- **Certum Open Source Code Signing**: Roughly EUR 69 up front for the certificate, smartcard, and reader, then about EUR 29 a year. It's for individuals only, and it's revoked if used for commercially distributed software, which doesn't apply here. The certificate's Organization field reads "Open Source Developer" rather than the project name, which was SignPath's drawback too. The hardware card makes hosted CI awkward, but the SimplySign cloud variant shows up as a virtual card and would work through the `NEMO_SIGN_THUMBPRINT` path below.
 
-1. Apply for a SignPath Foundation account at signpath.org and create an organization for the project.
+- A commercial OV/EV cloud certificate, such as SSL.com eSigner or DigiCert, costs a few hundred a year. It's only worth it if the publisher string has to read as the project itself.
 
-2. Create a project (slug `nemo-anywhere`), an artifact configuration for the single exe, and a signing policy (e.g. `release-signing`).
+- Reapplying to SignPath isn't ruled out. If it's tried, first check whether the packed Enigma Virtual Box exe is a problem for them, since it's opaque to build verification. That's the same property behind the AV false-positive item on the backlog.
 
-3. Connect this GitHub repository as the trusted build system, so SignPath can verify each submission came from `release-win.yml` on a tag build.
+## Local signtool with your own certificate
 
-4. Generate an API token for CI submissions.
+This works today and doesn't depend on any of the above. `cicd-win.ps1` stage 5 signs the packed exe with `signtool`, set up entirely by env vars, so no secrets are kept in the repo:
 
-5. In the repo, set:
-	- Secret `SIGNPATH_API_TOKEN` - the API token.
-	- Variable `SIGNPATH_ORG_ID` - the SignPath organization id.
-	- Variable `SIGNPATH_POLICY_SLUG` - the signing policy slug (e.g. `release-signing`).
+- `NEMO_SIGN_THUMBPRINT`: the SHA-1 thumbprint of an installed certificate, in the store or on a hardware token. This one is preferred.
 
-Until `SIGNPATH_API_TOKEN` is set, the workflow still builds and attaches the unsigned exe - the sign step just skips. Once set, tag a release (`v<version>`) and the attached exe is signed.
+- `NEMO_SIGN_PFX`, with `NEMO_SIGN_PFX_PASSWORD`: a `.pfx` on disk, for testing or a self-signed certificate.
 
-### Follow-ups (not done yet)
+- `NEMO_SIGN_TS_URL`: the RFC-3161 timestamp URL. It defaults to a public TSA.
 
-- Sign the release `.zip` contents and, once it exists, the installer - the workflow signs only the single portable exe today.
+- `NEMO_SIGNTOOL`: the path to `signtool.exe`. Without it, PATH is searched, then the newest Windows SDK build.
 
-## B. Local signtool (token / store certificate)
-
-For a certificate you hold yourself (Certum OSS, Azure Trusted Signing, or a commercial EV cert), `cicd-win.ps1` stage 5 signs the packed exe locally via `signtool`, driven entirely by env vars - nothing secret is stored in the repo:
-
-- `NEMO_SIGN_THUMBPRINT` - SHA-1 thumbprint of an installed certificate (store or hardware token). Preferred.
-- `NEMO_SIGN_PFX` (+ `NEMO_SIGN_PFX_PASSWORD`) - a `.pfx` on disk (testing / self-signed).
-- `NEMO_SIGN_TS_URL` - RFC-3161 timestamp URL (defaults to a public TSA).
-- `NEMO_SIGNTOOL` - explicit `signtool.exe` path (else PATH, then the newest Windows SDK build).
-
-Unconfigured, signing is a no-op with a note, so the unsigned dev flow is never blocked. `-NoSign` skips it even when configured. This path signs with your own identity as the publisher, and needs no CI.
+When nothing is set, signing is skipped with a note, so the unsigned dev flow is never blocked. `-NoSign` skips it even when it's set up. This path signs with the certificate holder's identity as the publisher, and doesn't need CI.

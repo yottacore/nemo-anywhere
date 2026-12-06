@@ -35,12 +35,14 @@
 #include "nemo-pathbar.h"
 #include "nemo-window-private.h"
 #include "nemo-window-slot.h"
+#include "nemo-toolbar.h"
 #include "nemo-trash-bar.h"
 #include "nemo-view-factory.h"
 #include "nemo-x-content-bar.h"
 #include "nemo-interesting-folder-bar.h"
 #include "nemo-thumbnail-problem-bar.h"
 #include <eel/eel-accessibility.h>
+#include <eel/eel-analyzer.h>
 #include <eel/eel-debug.h>
 #include <eel/eel-glib-extensions.h>
 #include <eel/eel-stock-dialogs.h>
@@ -57,9 +59,13 @@
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-metadata.h>
+#include <libnemo-private/nemo-folder-settings.h>
+#include <libnemo-private/nemo-image-folders.h>
 #include <libnemo-private/nemo-module.h>
 #include <libnemo-private/nemo-monitor.h>
+#include <libnemo-private/nemo-network-win32.h>
 #include <libnemo-private/nemo-search-directory.h>
+#include <libnemo-private/nemo-share.h>
 
 #define DEBUG_FLAG NEMO_DEBUG_WINDOW
 #include <libnemo-private/nemo-debug.h>
@@ -103,6 +109,8 @@ static void load_new_location                         (NemoWindowSlot         *s
 						       gboolean                    tell_current_content_view,
 						       gboolean                    tell_new_content_view);
 static void location_has_really_changed               (NemoWindowSlot         *slot);
+static char *default_view_for_folder                  (NemoFile               *file);
+static gboolean view_takes_image_switch               (const char             *id);
 static void update_for_new_location                   (NemoWindowSlot         *slot);
 
 /* set_displayed_location:
@@ -226,9 +234,9 @@ handle_go_forward (NemoWindowSlot *slot,
 	for (i = 0; i < slot->location_change_distance; ++i) {
 		bookmark = NEMO_BOOKMARK (slot->forward_list->data);
 		slot->forward_list =
-			g_list_remove (slot->back_list, bookmark);
+			g_list_remove (slot->forward_list, bookmark);
 		slot->back_list =
-			g_list_prepend (slot->forward_list, bookmark);
+			g_list_prepend (slot->back_list, bookmark);
 	}
 
 	/* One bookmark falls out of back/forward lists and becomes viewed location */
@@ -304,7 +312,7 @@ viewed_file_changed_callback (NemoFile *file,
         */
         if (slot->viewed_file_seen) {
             /* auto-show existing parent. */
-            GFile *go_to_file, *parent, *location;
+            GFile *go_to_file, *parent_location, *location;
 
             /* Detecting a file is gone may happen in the
             * middle of a pending location change, we
@@ -323,12 +331,12 @@ viewed_file_changed_callback (NemoFile *file,
 
             go_to_file = NULL;
             location =  nemo_file_get_location (file);
-            parent = g_file_get_parent (location);
+            parent_location = g_file_get_parent (location);
             g_object_unref (location);
 
-            if (parent) {
-                go_to_file = nemo_find_existing_uri_in_hierarchy (parent);
-                g_object_unref (parent);
+            if (parent_location) {
+                go_to_file = nemo_find_existing_uri_in_hierarchy (parent_location);
+                g_object_unref (parent_location);
             }
 
             if (go_to_file != NULL) {
@@ -367,7 +375,6 @@ viewed_file_changed_callback (NemoFile *file,
         }
 
         nemo_window_slot_update_title (slot);
-        nemo_window_slot_update_icon (slot);
     }
 }
 
@@ -434,13 +441,21 @@ nemo_window_slot_open_location_full (NemoWindowSlot *slot,
         NemoWindow *target_window;
         NemoWindowPane *pane;
         NemoWindowSlot *target_slot;
-	NemoWindowOpenFlags slot_flags;
-	GFile *old_location;
+	NemoWindowOpenSlotFlags slot_flags;
+	GFile *old_location, *previous;
 	char *old_uri, *new_uri;
 	int new_slot_position;
 	GList *l;
 	gboolean use_same;
 	NemoApplication *app;
+#ifdef G_OS_WIN32
+	/* A command line, a link or a bookmark hands \\host over as a path. */
+	g_autoptr (GFile) server = nemo_network_win32_file_for_unc_server (location);
+
+	if (server != NULL) {
+		location = server;
+	}
+#endif
 
 	window = nemo_window_slot_get_window (slot);
 
@@ -477,12 +492,36 @@ nemo_window_slot_open_location_full (NemoWindowSlot *slot,
 	/* now get/create the window */
 	if (use_same) {
 		target_window = window;
+	} else if (nemo_application_window_per_process ()) {
+		/* The window is another process; there is nothing here to steer. */
+		GFile *selection = NULL;
+
+		if (new_selection != NULL) {
+			selection = nemo_file_get_location (NEMO_FILE (new_selection->data));
+		}
+		nemo_application_open_in_new_window (nemo_application_get_singleton (),
+						     gtk_window_get_screen (GTK_WINDOW (window)),
+						     location, selection);
+		g_clear_object (&selection);
+
+		/* Before the close, which can free the window. */
+		if (callback != NULL) {
+			callback (window, NULL, user_data);
+		}
+		if ((flags & NEMO_WINDOW_OPEN_FLAG_CLOSE_BEHIND) != 0) {
+			nemo_window_close (window);
+		}
+		return;
 	} else {
 		app = nemo_application_get_singleton ();
+        // codeql[cpp/missing-null-test] set when the application starts, before any window
         target_window = nemo_application_create_window (app, gtk_window_get_screen (GTK_WINDOW (window)));
 	}
 
     old_location = nemo_window_slot_get_location (slot);
+
+    /* Given none, begin_location_change selects no folder just left. */
+    previous = (flags & NEMO_WINDOW_OPEN_FLAG_SELECT_NOTHING) != 0 ? NULL : old_location;
 
     g_assert (target_window != NULL);
 
@@ -537,7 +576,7 @@ nemo_window_slot_open_location_full (NemoWindowSlot *slot,
 
     begin_location_change (target_slot,
                            location,
-                           old_location,
+                           previous,
                            new_selection,
                            NEMO_LOCATION_CHANGE_STANDARD,
                            0, NULL,
@@ -554,7 +593,7 @@ nemo_window_slot_open_location_full (NemoWindowSlot *slot,
         if (slot->location == NULL && slot->pending_location == NULL) {
             begin_location_change (slot,
                                    location,
-                                   old_location,
+                                   previous,
                                    new_selection,
                                    NEMO_LOCATION_CHANGE_STANDARD,
                                    0, NULL,
@@ -567,6 +606,7 @@ nemo_window_slot_open_location_full (NemoWindowSlot *slot,
     g_clear_object (&old_location);
 }
 
+/* Returns: (transfer none): a static string */
 const char *
 nemo_window_slot_get_content_view_id (NemoWindowSlot *slot)
 {
@@ -584,6 +624,43 @@ nemo_window_slot_content_view_matches_iid (NemoWindowSlot *slot,
 		return FALSE;
 	}
 	return g_strcmp0 (nemo_view_get_view_id (slot->content_view), iid) == 0;
+}
+
+/* While the lookup or the mount behind a change is still out, the host it
+   waits on. NULL for anything on this machine, and once it has answered. */
+static char *
+pending_host (NemoWindowSlot *slot)
+{
+	if (slot->pending_location == NULL ||
+	    (slot->determine_view_file == NULL && slot->mount_cancellable == NULL)) {
+		return NULL;
+	}
+
+	return nemo_share_host_to_reach (slot->pending_location);
+}
+
+gboolean
+nemo_window_slot_is_connecting (NemoWindowSlot *slot)
+{
+	g_autofree char *host = pending_host (slot);
+
+	return host != NULL;
+}
+
+void
+nemo_window_slot_sync_connecting (NemoWindowSlot *slot)
+{
+	g_autofree char *host = NULL;
+
+	if (slot->pane == NULL || slot != slot->pane->active_slot) {
+		return;
+	}
+
+	if (NEMO_IS_TOOLBAR (slot->pane->tool_bar)) {
+		host = pending_host (slot);
+		nemo_toolbar_set_connecting (NEMO_TOOLBAR (slot->pane->tool_bar), host);
+	}
+	nemo_window_sync_pointer (nemo_window_slot_get_window (slot));
 }
 
 static gboolean
@@ -729,6 +806,9 @@ begin_location_change (NemoWindowSlot        *slot,
         slot->determine_view_file = nemo_file_get (location);
 	g_assert (slot->determine_view_file != NULL);
 
+	/* Going there is the visit, so a link onto a share is followed now. */
+	nemo_file_look_at_link (slot->determine_view_file);
+
 	/* if the currently viewed file is marked gone while loading the new location,
 	 * this ensures that the window isn't destroyed */
         cancel_viewed_file_changed_callback (slot);
@@ -738,6 +818,9 @@ begin_location_change (NemoWindowSlot        *slot,
 				       NEMO_FILE_ATTRIBUTE_MOUNT,
                                        got_file_info_for_view_selection_callback,
 				       slot);
+
+	/* Already answered, if the file was known. */
+	nemo_window_slot_sync_connecting (slot);
 }
 
 typedef struct {
@@ -787,6 +870,20 @@ mount_not_mounted_callback (GObject *source_object,
 	g_object_unref (cancellable);
 }
 
+/* Find results aren't a folder, so they keep their own view rather than the
+ * window's: the list view, with find mode's own columns, or whatever view was
+ * picked while they're up, kept through a new query. */
+static char *
+find_mode_view_id (NemoWindowSlot *slot, GFile *location)
+{
+	if (slot->content_view != NULL && slot->location != NULL &&
+	    g_file_equal (slot->location, location)) {
+		return g_strdup (nemo_view_get_view_id (slot->content_view));
+	}
+
+	return g_strdup (NEMO_LIST_VIEW_IID);
+}
+
 static void
 got_file_info_for_view_selection_callback (NemoFile *file,
 					   gpointer callback_data)
@@ -796,11 +893,13 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 	char *mimetype;
 	NemoWindow *window;
 	NemoWindowSlot *slot;
-	NemoFile *parent_file, *tmp;
+	NemoFile *parent_file;
 	GFile *location;
 	GMountOperation *mount_op;
 	MountNotMountedData *data;
 	NemoApplication *app;
+	gboolean handed_view = FALSE;
+	char *handed_view_id;
 
 	slot = callback_data;
 	window = nemo_window_slot_get_window (slot);
@@ -831,6 +930,7 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 		g_object_unref (mount_op);
 
 		nemo_file_unref (file);
+		nemo_window_slot_sync_connecting (slot);
 
 		return;
 	}
@@ -864,7 +964,11 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 	nemo_file_unref (parent_file);
 	location = slot->pending_location;
 
+	/* Reached or failed, either way nothing waits on the host now. */
+	nemo_window_slot_sync_connecting (slot);
+
 	view_id = NULL;
+	handed_view_id = g_steal_pointer (&slot->pending_view_id);
 
         if (error == NULL ||
 	    (error->domain == G_IO_ERROR && error->code == G_IO_ERROR_NOT_SUPPORTED)) {
@@ -873,27 +977,23 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 		mimetype = nemo_file_get_mime_type (file);
 
 		/* Look in metadata for view */
-		if (nemo_global_preferences_get_inherit_folder_viewer_preference ()) {
-        if (nemo_global_preferences_get_ignore_view_metadata ()) {
-        view_id = g_strdup (nemo_window_get_ignore_meta_view_id (window));
-        } else {
-            parent_file = file;
-            nemo_file_ref(parent_file); // Do this once for the initial file
-            while (parent_file) {
-                view_id = nemo_file_get_metadata (parent_file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL);
-                tmp = nemo_file_get_parent (parent_file);
-                nemo_file_unref(parent_file);
-                if (view_id != NULL) {
-                    parent_file = NULL;
-                } else {
-                    parent_file = tmp;
-                }
-            }
-        }
-    } else {
-        view_id = nemo_global_preferences_get_ignore_view_metadata () ? g_strdup (nemo_window_get_ignore_meta_view_id (window)) :
-                                                                        nemo_file_get_metadata (file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL);
-    }
+		if (handed_view_id != NULL) {
+			view_id = g_steal_pointer (&handed_view_id);
+			handed_view = TRUE;
+		} else if (g_file_has_uri_scheme (location, "x-nemo-search")) {
+			view_id = find_mode_view_id (slot, location);
+		} else if (!nemo_global_preferences_get_remember_folder_settings ()) {
+			view_id = g_strdup (nemo_window_get_ignore_meta_view_id (window));
+
+			/* The switch after loading looks past the window's view, so
+			   when the answer is already known, do that now instead. */
+			if (view_takes_image_switch (view_id) && nemo_image_folders_wants_icon_view (file, NULL)) {
+				g_free (view_id);
+				view_id = g_strdup (NEMO_IMAGE_VIEW_IID);
+			}
+		} else {
+			view_id = nemo_folder_settings_get (file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL);
+		}
 
     if (view_id != NULL &&
 		    !nemo_view_factory_view_supports_uri (view_id,
@@ -902,6 +1002,12 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 							      mimetype)) {
 			g_free (view_id);
 			view_id = NULL;
+		}
+
+		/* The image folder switch already had its say where the tab came from;
+		   running it again would undo a view picked there. */
+		if (handed_view && view_id != NULL) {
+			g_set_object (&slot->image_view_checked, location);
 		}
 
 		/* Otherwise, use default */
@@ -913,7 +1019,7 @@ got_file_info_for_view_selection_callback (NemoFile *file,
             if (g_strcmp0 (name, "x-nemo-search") == 0) {
                 view_id = g_strdup (NEMO_LIST_VIEW_IID);
             } else {
-                view_id = nemo_global_preferences_get_default_folder_viewer_preference_as_iid ();
+                view_id = default_view_for_folder (file);
             }
 
             g_free (uri);
@@ -931,6 +1037,7 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 
 		g_free (mimetype);
 	}
+	g_free (handed_view_id);
 
 	if (view_id != NULL) {
 		create_content_view (slot, view_id);
@@ -963,8 +1070,9 @@ got_file_info_for_view_selection_callback (NemoFile *file,
 						GFile *root;
 
 						root = g_file_new_for_path ("/");
-						/* the last fallback is to go to a known place that can't be deleted! */
-						nemo_window_slot_open_location (slot, location, 0);
+						/* the last fallback is to go to a known place that can't be deleted!
+						 * Root, not the failing location, which retried forever. */
+						nemo_window_slot_open_location (slot, root, 0);
 						g_object_unref (root);
 					}
 				} else {
@@ -1176,6 +1284,7 @@ nemo_window_report_location_change (NemoWindow *window)
 
 	location = NULL;
 
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	if (slot->pending_location != NULL) {
 		location = slot->pending_location;
 	}
@@ -1427,9 +1536,13 @@ found_mount_cb (GObject *source_object,
 											found_content_type_cb,
 											data->cancellable,
 											data);
+			return;
 		}
 
-		return;
+		/* With content detection off nothing else takes the mount, the
+		   cancellable or the struct. */
+		g_object_unref (mount);
+		data->mount = NULL;
 	}
 
 	data->slot->find_mount_cancellable = NULL;
@@ -1514,6 +1627,7 @@ update_for_new_location (NemoWindowSlot *slot)
 			slot->find_mount_cancellable = NULL;
 		}
 
+		// codeql[cpp/memory-never-freed] freed in the mount lookup callback
 		data = g_new (FindMountData, 1);
 		data->slot = slot;
 		data->cancellable = g_cancellable_new ();
@@ -1532,12 +1646,15 @@ update_for_new_location (NemoWindowSlot *slot)
 	}
 
 	nemo_window_slot_update_title (slot);
-	nemo_window_slot_update_icon (slot);
 
 	if (slot == slot->pane->active_slot) {
 		nemo_window_pane_sync_location_widgets (slot->pane);
 
 		if (location_really_changed) {
+			if (slot->location_change_type == NEMO_LOCATION_CHANGE_BACK ||
+			    slot->location_change_type == NEMO_LOCATION_CHANGE_FORWARD) {
+				nemo_window_slot_recall_search_bar (slot);
+			}
 			nemo_window_pane_sync_search_widgets (slot->pane);
 		}
 	}
@@ -1563,8 +1680,10 @@ nemo_window_report_load_complete (NemoWindow *window,
 	g_assert (slot != NULL);
 
 	/* Only handle this if we're expecting it.
-	 * Don't handle it if its from an old view we've switched from */
-	if (view == slot->content_view) {
+	 * Don't handle it if its from an old view we've switched from.
+	 * Nor while another location is on its way in: that change hasn't
+	 * reported underway yet, and ending it here loses it (2026100611482306). */
+	if (view == slot->content_view && slot->pending_location == NULL) {
 		if (slot->pending_scroll_to != NULL) {
 			nemo_view_scroll_to_file (slot->content_view,
 						      slot->pending_scroll_to);
@@ -1606,6 +1725,7 @@ end_location_change (NemoWindowSlot *slot)
 	slot->pending_scroll_to = NULL;
 
 	free_location_change (slot);
+	nemo_window_slot_sync_connecting (slot);
 }
 
 static void
@@ -1673,7 +1793,7 @@ cancel_location_change (NemoWindowSlot *slot)
 }
 
 static void
-display_view_selection_failure (NemoWindow *window, NemoFile *file,
+display_view_selection_failure (G_GNUC_UNUSED NemoWindow *window, NemoFile *file,
 				GFile *location, GError *error)
 {
 	char *full_uri_for_display;
@@ -1683,7 +1803,7 @@ display_view_selection_failure (NemoWindow *window, NemoFile *file,
 	char *scheme_string;
 
 	/* Some sort of failure occurred. How 'bout we tell the user? */
-	full_uri_for_display = g_file_get_parse_name (location);
+	full_uri_for_display = nemo_location_get_display_name (location);
 	/* Truncate the URI so it doesn't get insanely wide. Note that even
 	 * though the dialog uses wrapped text, if the URI doesn't contain
 	 * white space then the text-wrapping code is too stupid to wrap it.
@@ -1697,22 +1817,22 @@ display_view_selection_failure (NemoWindow *window, NemoFile *file,
 	if (error == NULL) {
 		if (nemo_file_is_directory (file)) {
 			error_message = g_strdup_printf
-				(_("Could not display \"%s\"."),
+				(_("Couldn't display \"%s\"."),
 				 uri_for_display);
 			detail_message = g_strdup
 				(_("Nemo has no installed viewer capable of displaying the folder."));
 		} else {
 			error_message = g_strdup_printf
-				(_("Could not display \"%s\"."),
+				(_("Couldn't display \"%s\"."),
 				 uri_for_display);
 			detail_message = g_strdup
-				(_("The location is not a folder."));
+				(_("The location isn't a folder."));
 		}
 	} else if (error->domain == G_IO_ERROR) {
 		switch (error->code) {
 		case G_IO_ERROR_NOT_FOUND:
 			error_message = g_strdup_printf
-				(_("Could not find \"%s\"."),
+				(_("Couldn't find \"%s\"."),
 				 uri_for_display);
 			detail_message = g_strdup
 				(_("Please check the spelling and try again."));
@@ -1720,24 +1840,24 @@ display_view_selection_failure (NemoWindow *window, NemoFile *file,
 		case G_IO_ERROR_NOT_SUPPORTED:
 			scheme_string = g_file_get_uri_scheme (location);
 
-			error_message = g_strdup_printf (_("Could not display \"%s\"."),
+			error_message = g_strdup_printf (_("Couldn't display \"%s\"."),
 							 uri_for_display);
 			if (scheme_string != NULL) {
-				detail_message = g_strdup_printf (_("Nemo cannot handle \"%s\" locations."),
+				detail_message = g_strdup_printf (_("Nemo Anywhere can't handle \"%s\" locations."),
 								  scheme_string);
 			} else {
-				detail_message = g_strdup (_("Nemo cannot handle this kind of location."));
+				detail_message = g_strdup (_("Nemo Anywhere can't handle this kind of location."));
 			}
 			g_free (scheme_string);
 			break;
 		case G_IO_ERROR_NOT_MOUNTED:
-			error_message = g_strdup_printf (_("Could not display \"%s\"."),
+			error_message = g_strdup_printf (_("Couldn't display \"%s\"."),
 							 uri_for_display);
 			detail_message = g_strdup (_("Unable to mount the location."));
 			break;
 
 		case G_IO_ERROR_PERMISSION_DENIED:
-			error_message = g_strdup_printf (_("Could not display \"%s\"."),
+			error_message = g_strdup_printf (_("Couldn't display \"%s\"."),
 							 uri_for_display);
 			detail_message = g_strdup (_("Access was denied."));
 			break;
@@ -1748,7 +1868,7 @@ display_view_selection_failure (NemoWindow *window, NemoFile *file,
 			 * But this case is also hit for legitimate web addresses when
 			 * the proxy is set up wrong.
 			 */
-			error_message = g_strdup_printf (_("Could not display \"%s\", because the host could not be found."),
+			error_message = g_strdup_printf (_("Couldn't display \"%s\", because the host couldn't be found."),
 							 uri_for_display);
 			detail_message = g_strdup (_("Check that the spelling is correct and that your proxy settings are correct."));
 			break;
@@ -1763,9 +1883,11 @@ display_view_selection_failure (NemoWindow *window, NemoFile *file,
 	}
 
 	if (error_message == NULL) {
-		error_message = g_strdup_printf (_("Could not display \"%s\"."),
+		error_message = g_strdup_printf (_("Couldn't display \"%s\"."),
 						 uri_for_display);
+		EEL_ANALYZER_SKIP ("null-dereference") // every path with no error set error_message already
 		detail_message = g_strdup_printf (_("Error: %s\nPlease select another viewer and try again."), error->message);
+		EEL_ANALYZER_END
 	}
 
 	eel_show_error_dialog (error_message, detail_message, NULL);
@@ -1783,7 +1905,10 @@ nemo_window_slot_stop_loading (NemoWindowSlot *slot)
 
 	window = nemo_window_slot_get_window (slot);
 
-	nemo_view_stop_loading (slot->content_view);
+	/* A window opened straight onto a share has no view until it answers. */
+	if (slot->content_view != NULL) {
+		nemo_view_stop_loading (slot->content_view);
+	}
 
 	if (slot->new_content_view != NULL) {
 		window->details->temporarily_ignore_view_signals = TRUE;
@@ -1794,9 +1919,32 @@ nemo_window_slot_stop_loading (NemoWindowSlot *slot)
         cancel_location_change (slot);
 }
 
-void
-nemo_window_slot_set_content_view (NemoWindowSlot *slot,
-				       const char *id)
+/* Every view but the image view itself, which the switch would only reload. */
+static gboolean
+view_takes_image_switch (const char *id)
+{
+	return g_strcmp0 (id, NEMO_LIST_VIEW_IID) == 0 ||
+	       g_strcmp0 (id, NEMO_COMPACT_VIEW_IID) == 0 ||
+	       g_strcmp0 (id, NEMO_ICON_VIEW_IID) == 0;
+}
+
+static char *
+default_view_for_folder (NemoFile *file)
+{
+	if (nemo_image_folders_wants_icon_view (file, NULL)) {
+		return g_strdup (NEMO_IMAGE_VIEW_IID);
+	}
+
+	return nemo_global_preferences_get_default_folder_viewer_preference_as_iid ();
+}
+
+/* save stores the view on the folder, when per-folder settings are on. hold
+ * makes it the window's view, when they are off. */
+static void
+switch_content_view (NemoWindowSlot *slot,
+		     const char     *id,
+		     gboolean        save,
+		     gboolean        hold)
 {
 	NemoFile *file;
 	char *uri;
@@ -1817,16 +1965,26 @@ nemo_window_slot_set_content_view (NemoWindowSlot *slot,
 
 	file = nemo_file_get (slot->location);
 
-    if (nemo_global_preferences_get_ignore_view_metadata ()) {
-        nemo_window_set_ignore_meta_view_id (nemo_window_slot_get_window (slot), id);
-    } else {
+    /* A view picked in find mode lasts as long as the search, and is never the
+     * folder's. */
+    if (g_file_has_uri_scheme (slot->location, "x-nemo-search")) {
+        save = hold = FALSE;
+    }
+
+    if (!nemo_global_preferences_get_remember_folder_settings ()) {
+        if (hold) {
+            nemo_window_set_ignore_meta_view_id (nemo_window_slot_get_window (slot), id);
+        }
+    } else if (save) {
         gchar *default_id;
 
-        /* Picking the view that is already the default is not a per-folder choice,
-         * so pass it as the default and let it go unstored.
+        /* Picking the view that is already the default isn't a per-folder choice,
+         * so pass it as the default and let it go unstored. For a folder of
+         * images the default is the image view, so going back to any other view
+         * there is stored and sticks.
          */
-        default_id = nemo_global_preferences_get_default_folder_viewer_preference_as_iid ();
-        nemo_file_set_metadata (file, NEMO_METADATA_KEY_DEFAULT_VIEW, default_id, id);
+        default_id = default_view_for_folder (file);
+        nemo_folder_settings_set (file, NEMO_METADATA_KEY_DEFAULT_VIEW, default_id, id);
         g_free (default_id);
     }
 
@@ -1837,11 +1995,101 @@ nemo_window_slot_set_content_view (NemoWindowSlot *slot,
     if (nemo_view_get_selection_count (slot->content_view) == 0) {
             /* If there is no selection, queue a scroll to the same icon that
              * is currently visible */
+            g_free (slot->pending_scroll_to);
             slot->pending_scroll_to = nemo_view_get_first_visible_file (slot->content_view);
     }
 	slot->location_change_type = NEMO_LOCATION_CHANGE_RELOAD;
 
         create_content_view (slot, id);
+}
+
+void
+nemo_window_slot_set_content_view (NemoWindowSlot *slot,
+				   const char     *id)
+{
+	switch_content_view (slot, id, TRUE, TRUE);
+}
+
+/* A new default view applies to folders that have none of their own saved,
+ * without saving anything into them. */
+void
+nemo_window_slot_follow_default_view (NemoWindowSlot *slot,
+				      const char     *default_id)
+{
+	NemoFile *file;
+	char *saved_id;
+
+	if (slot->location == NULL) {
+		return;
+	}
+
+	/* Find results keep their own view. The folders behind them still take
+	   the new default. */
+	if (g_file_has_uri_scheme (slot->location, "x-nemo-search")) {
+		if (!nemo_global_preferences_get_remember_folder_settings ()) {
+			nemo_window_set_ignore_meta_view_id (nemo_window_slot_get_window (slot), default_id);
+		}
+		return;
+	}
+
+	file = nemo_file_get (slot->location);
+	saved_id = nemo_global_preferences_get_remember_folder_settings () ?
+		nemo_folder_settings_get (file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL) : NULL;
+	nemo_file_unref (file);
+
+	if (saved_id == NULL) {
+		switch_content_view (slot, default_id, FALSE, TRUE);
+	}
+	g_free (saved_id);
+}
+
+/* Once per visit, so a switch back to list view by hand isn't undone by the
+ * reload that switch itself causes. Nothing is stored and the window keeps its
+ * own view, so the next folder opens as it would have. */
+void
+nemo_window_slot_check_image_view (NemoWindowSlot *slot)
+{
+	NemoFile *file;
+	char *saved_id;
+
+	/* A load that ends while another location is on its way in is the old
+	 * folder's, and a switch now would lose the new one (2026100611482306). */
+	if (slot->location == NULL || slot->content_view == NULL || slot->pending_location != NULL ||
+	    (slot->image_view_checked != NULL &&
+	     g_file_equal (slot->image_view_checked, slot->location))) {
+		return;
+	}
+
+	g_set_object (&slot->image_view_checked, slot->location);
+
+	file = nemo_file_get (slot->location);
+
+	if (nemo_config_get_boolean (nemo_icon_view_preferences,
+				     NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH)) {
+		NemoDirectory *directory = nemo_directory_get_for_file (file);
+
+		if (!NEMO_IS_SEARCH_DIRECTORY (directory)) {
+			nemo_image_folders_look_ahead (directory);
+		}
+		nemo_directory_unref (directory);
+	}
+
+	if (!nemo_window_slot_content_view_matches_iid (slot, NEMO_LIST_VIEW_IID) &&
+	    !nemo_window_slot_content_view_matches_iid (slot, NEMO_COMPACT_VIEW_IID) &&
+	    !nemo_window_slot_content_view_matches_iid (slot, NEMO_ICON_VIEW_IID)) {
+		nemo_file_unref (file);
+		return;
+	}
+
+	saved_id = nemo_global_preferences_get_remember_folder_settings () ?
+		nemo_folder_settings_get (file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL) : NULL;
+
+	if (nemo_image_folders_wants_icon_view (file, saved_id)) {
+		switch_content_view (slot, NEMO_IMAGE_VIEW_IID, FALSE, FALSE);
+	}
+
+	g_free (saved_id);
+	nemo_file_unref (file);
 }
 
 void
@@ -1870,6 +2118,7 @@ nemo_window_back_or_forward (NemoWindow *window,
 	GFile *old_location;
 
 	slot = nemo_window_get_active_slot (window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	list = back ? slot->back_list : slot->forward_list;
 
         len = (guint) g_list_length (list);

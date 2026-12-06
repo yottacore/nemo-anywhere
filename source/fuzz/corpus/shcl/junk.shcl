@@ -1,0 +1,16 @@
+:::
+key with no colon
+: value with no key
+	orphan indent under nothing
+key: "unterminated quote
+"unterminated key: value
+key:: doubled separator
+[[[
+=== not a heading
+key: value: another
+   mixed   spacing	and	tabs
+#
+###
+key:
+# A list the way format 2 wrote one, which is an error line now.
+favorites: /home/a, /home/b

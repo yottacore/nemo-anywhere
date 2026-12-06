@@ -41,6 +41,7 @@
 
 #include <libnemo-private/nemo-clipboard.h>
 #include <libnemo-private/nemo-dnd.h>
+#include <libnemo-private/nemo-file-utilities.h>
 
 #define GET_ANCESTOR(obj) \
 	GTK_WINDOW (gtk_widget_get_ancestor (GTK_WIDGET (obj), GTK_TYPE_WINDOW))
@@ -77,6 +78,7 @@ typedef struct {
 	GdkPoint point;
 } NetscapeUrlDropLink;
 
+#ifndef G_OS_WIN32
 static void
 revert_slashes (char *string)
 {
@@ -87,6 +89,7 @@ revert_slashes (char *string)
 		string++;
 	}
 }
+#endif
 
 static void
 handle_netscape_url_drop_link_cb (GObject *source_object,
@@ -125,7 +128,15 @@ handle_netscape_url_drop_link_cb (GObject *source_object,
 
 	/* The filename can't contain slashes, strip em.
 	   (the basename of http://foo/ is http://foo/) */
+#ifdef G_OS_WIN32
+	/* A backslash is a separator here too, and a title can have ":" or "?",
+	   or be "NUL". */
+	link_name = nemo_file_name_make_valid (data->link_name);
+	g_free (data->link_name);
+	data->link_name = link_name;
+#else
 	revert_slashes (link_name);
+#endif
 
     monitor_num = nemo_desktop_utils_get_monitor_for_widget (GTK_WIDGET (data->view));
 
@@ -167,7 +178,7 @@ nemo_view_handle_netscape_url_drop (NemoView  *view,
 	f = g_file_new_for_uri (target_uri);
 
 	if (!g_file_is_native (f)) {
-		eel_show_warning_dialog (_("Drag and drop is not supported."),
+		eel_show_warning_dialog (_("Drag and drop isn't supported."),
 					 _("Drag and drop is only supported on local file systems."),
                                          GET_ANCESTOR (view));
 		g_object_unref (f);
@@ -201,7 +212,7 @@ nemo_view_handle_netscape_url_drop (NemoView  *view,
 	    (action != GDK_ACTION_COPY) &&
 	    (action != GDK_ACTION_MOVE) &&
 	    (action != GDK_ACTION_LINK)) {
-		eel_show_warning_dialog (_("Drag and drop is not supported."),
+		eel_show_warning_dialog (_("Drag and drop isn't supported."),
 					 _("An invalid drag type was used."),
                                          GET_ANCESTOR (view));
 		g_object_unref (f);
@@ -210,7 +221,7 @@ nemo_view_handle_netscape_url_drop (NemoView  *view,
 	}
 
 	if (action == GDK_ACTION_LINK) {
-		if (g_strcmp0 (title, NULL) == 0 || strlen (title) == 0) {
+		if (title == NULL || title[0] == '\0') {
 			link_name = g_strdup (url);
 		} else {
 			link_name = g_strdup (title);
@@ -242,9 +253,11 @@ nemo_view_handle_netscape_url_drop (NemoView  *view,
 
 		uri_list = g_list_append (uri_list, url);
 
-		nemo_view_move_copy_items (view, uri_list, points,
-                                               target_uri,
-                                               action, x, y);
+		if (nemo_drag_confirm_drop (GTK_WIDGET (view), action, uri_list, target_uri)) {
+			nemo_view_move_copy_items (view, uri_list, points,
+                                                       target_uri,
+                                                       action, x, y);
+		}
 
 		g_list_free (uri_list);
 		g_array_free (points, TRUE);
@@ -267,10 +280,13 @@ nemo_view_handle_uri_list_drop (NemoView  *view,
 	char *container_uri;
 	int n_uris, i;
 	GArray *points;
+	gboolean asked;
 
 	if (item_uris == NULL) {
 		return;
 	}
+
+	asked = (action == GDK_ACTION_ASK);
 
 	container_uri = NULL;
 	if (target_uri == NULL) {
@@ -294,7 +310,7 @@ nemo_view_handle_uri_list_drop (NemoView  *view,
 	    (action != GDK_ACTION_COPY) &&
 	    (action != GDK_ACTION_MOVE) &&
 	    (action != GDK_ACTION_LINK)) {
-		eel_show_warning_dialog (_("Drag and drop is not supported."),
+		eel_show_warning_dialog (_("Drag and drop isn't supported."),
 					 _("An invalid drag type was used."),
                                          GET_ANCESTOR (view));
 		g_free (container_uri);
@@ -304,9 +320,10 @@ nemo_view_handle_uri_list_drop (NemoView  *view,
 	n_uris = 0;
 	uri_list = g_uri_list_extract_uris (item_uris);
 	for (i = 0; uri_list[i] != NULL; i++) {
-		real_uri_list = g_list_append (real_uri_list, uri_list[i]);
+		real_uri_list = g_list_prepend (real_uri_list, uri_list[i]);
 		n_uris++;
 	}
+	real_uri_list = g_list_reverse (real_uri_list);
 	g_free (uri_list);
 
 	/* do nothing if no real uris are left */
@@ -327,9 +344,13 @@ nemo_view_handle_uri_list_drop (NemoView  *view,
 
 	view_widget_to_file_operation_position_xy (view, &x, &y);
 
-	nemo_view_move_copy_items (view, real_uri_list, points,
-				       target_uri != NULL ? target_uri : container_uri,
-				       action, x, y);
+	/* The ask menu already put the question, so don't put it twice. */
+	if (asked || nemo_drag_confirm_drop (GTK_WIDGET (view), action, real_uri_list,
+					     target_uri != NULL ? target_uri : container_uri)) {
+		nemo_view_move_copy_items (view, real_uri_list, points,
+					       target_uri != NULL ? target_uri : container_uri,
+					       action, x, y);
+	}
 
 	g_list_free_full (real_uri_list, g_free);
 
@@ -435,6 +456,9 @@ nemo_view_drop_proxy_received_uris (NemoView *view,
 					GdkDragAction action)
 {
 	char *container_uri;
+	gboolean asked;
+
+	asked = (action == GDK_ACTION_ASK);
 
 	container_uri = NULL;
 	if (target_uri == NULL) {
@@ -449,6 +473,12 @@ nemo_view_drop_proxy_received_uris (NemoView *view,
 		if (action == 0) {
 			return;
 		}
+	}
+
+	if (!asked && !nemo_drag_confirm_drop (GTK_WIDGET (view), action, source_uri_list,
+					       target_uri != NULL ? target_uri : container_uri)) {
+		g_free (container_uri);
+		return;
 	}
 
 	nemo_clipboard_clear_if_colliding_uris (GTK_WIDGET (view),

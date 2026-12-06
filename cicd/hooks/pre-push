@@ -1,74 +1,143 @@
 #!/usr/bin/env bash
 
-##	- Purpose: Local merge gate. The stand-in for a hosted CI: nothing reaches an
-##	  integration branch (main/dev) unverified, even without a full cicd run.
+##	- Purpose: Local merge gate, in place of a hosted CI. Nothing goes to the
+##	  release branch, main, unverified, even without a full cicd run.
 ##	- Behavior (per push ref):
-##	   - push to main or dev  -> run `cicd/cicd.bash --gate` (format-check + lints +
-##	     tests, fail-fast, nothing mutated). A failure blocks the push.
+##	   - push to main         -> run the merge gate, every check of a plain run
+##	     with nothing mutated. A failure blocks the push. Which gate depends on
+##	     the box: `cicd/cicd.bash --merge-gate` on unix, `cicd-win.ps1
+##	     -MergeGate` on a Windows checkout, where cicd.bash has no docker to
+##	     build in.
+##	   - push to main that changes only paths in cicd/hooks/gate-skip-paths.txt
+##	     -> nothing below runs, since it can't change what's released.
 ##	   - push to main         -> also a version-bump guard: source/meson.build must
-##	     be a strict version increase over what's already on main, and (once one
-##	     exists) the README "Release-<ver>" badge must match. So a release merge
-##	     can't ship the same-or-lower version.
-##	   - any other branch     -> not gated (feature branches push freely).
+##	     be a strict version increase over what's already on main, and, once one
+##	     exists, the README "Release-<ver>" badge must match. So a release merge
+##	     can't publish the same or a lower version. Both are read from the commit
+##	     being pushed, not the working tree.
+##	   - push to main         -> refused when the tracked files differ from the
+##	     commit being pushed: another branch checked out, or uncommitted edits.
+##	     The gate builds and lints the working tree, so it would pass or fail
+##	     something other than what is pushed.
+##	   - any other branch     -> not gated. dev included: a chunk is built and
+##	     tested before it is merged there, and a full run's own publish would
+##	     only repeat the checks it already made.
 ##	- Skips: first push of a ref, branch deletes.
 ##	- Override: `git push --no-verify`, or SKIP_GATE=1.
-##	- Install: cicd/hooks/install.bash (copies this to .git/hooks/pre-push).
+##	- Install: cicd/hooks/install.bash, which copies this to .git/hooks/pre-push.
 
-##	Copyright © 2026 t00mietum (ID: f⍒Ê🝅ĜᛎỹqFẅ▿⍢Ŷ‡ʬẼᛏ🜣)
-##	Licensed under The MIT License (MIT). Full text at:
-##		https://mit-license.org/
-##	SPDX-License-Identifier: MIT
+##	Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)
+##	Licensed under the GNU General Public License, version 2 only.
+##	SPDX-License-Identifier: GPL-2.0-only
 
 
 set -Eeuo pipefail
 
+## meson.build: first `version : '...'`.
+## The lookbehind matters: without it `meson_version` on the same project() line
+## matches first, and only the field order would keep it right.
+_ver_from(){ grep -oP "(?<![_[:alnum:]])version\s*:\s*'\K[^']+" "$1" 2>/dev/null | head -1; }
+
+## Returns 0 when $2 is a strict increase over $1, 1 when they are equal and 2
+## when $2 is lower. Map '-' to '~' first, as package.bash does, so a
+## prerelease sorts below its release. Plain sort -V puts 1.0.0-beta2 after
+## 1.0.0, which wrongly blocked the beta->final push.
+fVersionOrder(){
+	[[ "$1" == "$2" ]] && return 1
+	local top
+	top="$(printf '%s\n%s\n' "${1//-/\~}" "${2//-/\~}" | sort -V | tail -1)"
+	[[ "${top}" == "${2//-/\~}" ]] && return 0
+	return 2
+}
+
+## True when $1..$2 changes only paths no build reads, per gate-skip-paths.txt
+## as it is in $2. False when that can't be told: a first push, a remote sha
+## this clone doesn't have, or no list.
+fOnlySkipPaths(){
+	local -r old="$1" new="$2" zero="0000000000000000000000000000000000000000"
+	local list files f pat hit
+	[[ "${old}" != "${zero}" ]] || return 1
+	git cat-file -e "${old}^{commit}" 2>/dev/null || return 1
+	list="$(git show "${new}:cicd/hooks/gate-skip-paths.txt" 2>/dev/null | grep -v -e '^##' -e '^[[:space:]]*$' || true)"
+	[[ -n "${list}" ]] || return 1
+	files="$(git diff --name-only --no-renames "${old}" "${new}" --)" || return 1
+	[[ -n "${files}" ]] || return 1
+	while IFS= read -r f; do
+		hit=0
+		while IFS= read -r pat; do
+			# shellcheck disable=SC2053  ## the pattern is a glob on purpose.
+			[[ "${f}" == ${pat} ]] && { hit=1; break; }
+		done <<< "${list}"
+		((hit)) || return 1
+	done <<< "${files}"
+	return 0
+}
+
+## Sourced by cicd/hooks/test-pre-push.bash for the functions above.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
 [[ "${SKIP_GATE:-0}" == "1" ]] && exit 0
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-## From .git/hooks/ the repo root is two up; from cicd/hooks/ (running in-tree) also two up.
 root="$(git rev-parse --show-toplevel)"
 z="0000000000000000000000000000000000000000"
 
-## meson.build: first `version : '...'`.
-_ver_from(){ grep -oP "version\s*:\s*'\K[^']+" "$1" 2>/dev/null | head -1; }
-
 gate_ran=0
 run_gate(){ ((gate_ran)) && return 0; gate_ran=1
-	echo "[ pre-push gate: cicd.bash --gate ]"
-	"${root}/cicd/cicd.bash" --gate
+	## cicd.bash builds in a container, so on Windows it would find no docker,
+	## skip, and pass without having built anything. Use the native pipeline there.
+	case "$(uname -s)" in
+		MINGW*|MSYS*|CYGWIN*)
+			echo "[ pre-push gate: cicd-win.ps1 -MergeGate ]"
+			pwsh -NoProfile -File "${root}/cicd/cicd-win.ps1" -MergeGate
+			;;
+		*)
+			echo "[ pre-push gate: cicd.bash --merge-gate ]"
+			"${root}/cicd/cicd.bash" --merge-gate
+			;;
+	esac
 }
 
 ## git feeds "<localref> <localsha> <remoteref> <remotesha>" lines on stdin.
-while read -r localref localsha remoteref remotesha; do
-	[[ "$localsha" == "$z" ]] && continue          # branch delete: skip
+while read -r _ localsha remoteref remotesha; do
+	[[ "${localsha}" == "${z}" ]] && continue          # branch delete: skip
 	branch="${remoteref#refs/heads/}"
-	case "$branch" in
-		main|dev) run_gate ;;
-		*) continue ;;
-	esac
+	[[ "${branch}" == "main" ]] || continue
+	if fOnlySkipPaths "${remotesha}" "${localsha}"; then
+		echo "[ pre-push: only paths no build reads, so no merge gate ]"
+		continue
+	fi
 
-	## Version-bump guard: main only, and only when main already has a version to
-	## compare against (skips the very first push to main).
-	if [[ "$branch" == "main" && "$remotesha" != "$z" ]]; then
-		newver="$(_ver_from "${root}/source/meson.build")"
-		oldver="$(git show "${remotesha}:source/meson.build" 2>/dev/null | grep -oP "version\s*:\s*'\K[^']+" | head -1 || true)"
-		if [[ -n "$oldver" && -n "$newver" ]]; then
-			if [[ "$newver" == "$oldver" ]]; then
+	## Version-bump guard, only when main already has a version to compare
+	## against, so never on the first push to main.
+	if [[ "${remotesha}" != "${z}" ]]; then
+		newver="$(git show "${localsha}:source/meson.build" 2>/dev/null | _ver_from /dev/stdin || true)"
+		oldver="$(git show "${remotesha}:source/meson.build" 2>/dev/null | _ver_from /dev/stdin || true)"
+		if [[ -n "${oldver}" && -n "${newver}" ]]; then
+			order=0
+			fVersionOrder "${oldver}" "${newver}" || order=$?
+			if [[ "${order}" == "1" ]]; then
 				echo "FAILED: push to main does not bump the version (still ${newver}); bump source/meson.build on dev first" >&2
 				exit 1
 			fi
-			## Strict increase via version sort (approximates semver precedence,
-			## incl. most prerelease ordering). Highest must be the new version.
-			top="$(printf '%s\n%s\n' "$oldver" "$newver" | sort -V | tail -1)"
-			[[ "$top" == "$newver" ]] || { echo "FAILED: main version ${newver} is not greater than ${oldver}" >&2; exit 1; }
+			[[ "${order}" == "0" ]] || { echo "FAILED: main version ${newver} is not greater than ${oldver}" >&2; exit 1; }
 		fi
-		## README release badge must match (once such a badge exists). shields.io
-		## escapes '-' as '--'. No badge yet = nothing to enforce (first release adds it).
-		if grep -q "Release-[^ )]*-" "${root}/README.md" 2>/dev/null; then
+		## The README release badge must match, once there is one. shields.io
+		## escapes '-' as '--'. No badge yet = nothing to enforce, and the first release adds it.
+		readme="$(git show "${localsha}:README.md" 2>/dev/null || true)"
+		if grep -q "Release-[^ )]*-" <<<"${readme}"; then
 			badge_ver="${newver//-/--}"
-			grep -q "Release-${badge_ver}-" "${root}/README.md" || { echo "FAILED: README release badge != ${newver}; update it on dev before the release merge" >&2; exit 1; }
+			grep -q "Release-${badge_ver}-" <<<"${readme}" || { echo "FAILED: README release badge != ${newver}; update it on dev before the release merge" >&2; exit 1; }
 		fi
 	fi
+
+	## Untracked files are left out: the lints only ever add them to what they check.
+	differs="$(git -C "${root}" diff --name-only "${localsha}" --)"
+	if [[ -n "${differs}" ]]; then
+		echo "FAILED: the working tree isn't the commit pushed to main (${localsha:0:12}), so the gate would test something else. Check that commit out, with nothing uncommitted. Differs:" >&2
+		head -20 <<<"${differs}" >&2
+		exit 1
+	fi
+	run_gate
 done
 
 exit 0

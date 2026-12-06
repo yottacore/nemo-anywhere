@@ -36,6 +36,12 @@
 
 #include <glib/gi18n.h>
 #include <gio/gio.h>
+#include <eel/eel-gtk-extensions.h>
+#include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-global-preferences.h>
+
+/* Floor for a tab label, so a one-letter folder still gets a usable tab. */
+#define TAB_MIN_WIDTH_CHARS 8
 #include <gtk/gtk.h>
 
 #define AFTER_ALL_TABS -1
@@ -85,7 +91,7 @@ nemo_notebook_class_init (NemoNotebookClass *klass)
 
 /* FIXME remove when gtknotebook's func for this becomes public, bug #.... */
 static NemoNotebook *
-find_notebook_at_pointer (gint abs_x, gint abs_y)
+find_notebook_at_pointer (G_GNUC_UNUSED gint abs_x, G_GNUC_UNUSED gint abs_y)
 {
 	GdkDeviceManager *manager;
 	GdkDevice *pointer;
@@ -194,14 +200,31 @@ nemo_notebook_find_tab_num_at_pos (NemoNotebook *notebook,
 	return AFTER_ALL_TABS;
 }
 
-static gboolean ctrl_key_is_down = FALSE;
+/* Per notebook. A Ctrl release can go to another window, say after an
+ * alt-tab mid-chord, which left one shared flag stuck on everywhere. */
+#define CTRL_DOWN_KEY "nemo-notebook-ctrl-down"
+
+static gboolean
+ctrl_key_is_down (NemoNotebook *notebook)
+{
+	return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (notebook), CTRL_DOWN_KEY));
+}
 
 /* user_data = if this is a callback for a keydown (else a keyup) */
 static gboolean
 control_key_checker_cb(NemoNotebook *notebook, GdkEventKey *event, gpointer user_data)
 {
 	if (event->keyval == GDK_KEY_Control_L || event->keyval == GDK_KEY_Control_R)
-		ctrl_key_is_down = GPOINTER_TO_INT (user_data);
+		g_object_set_data (G_OBJECT (notebook), CTRL_DOWN_KEY, user_data);
+
+	return FALSE;
+}
+
+/* Losing the keyboard means the release will never arrive here. */
+static gboolean
+focus_out_clears_ctrl_cb (NemoNotebook *notebook, G_GNUC_UNUSED GdkEventFocus *event, G_GNUC_UNUSED gpointer user_data)
+{
+	g_object_set_data (G_OBJECT (notebook), CTRL_DOWN_KEY, GINT_TO_POINTER (FALSE));
 
 	return FALSE;
 }
@@ -212,7 +235,7 @@ notebook_tab_shortcut_cb(NemoNotebook *notebook, GtkDirectionType direction, gpo
 	/* the "focus" event is fired if tab/shift+tab is pressed, so we only
 	 * need to check if ctrl is pressed down here.
 	 */
-	if (ctrl_key_is_down)
+	if (ctrl_key_is_down (notebook))
 	{
 		/* change the selected tab. work out if we need to do any wrap-around */
 		int last    = gtk_notebook_get_n_pages (GTK_NOTEBOOK(user_data)) - 1;
@@ -230,12 +253,236 @@ notebook_tab_shortcut_cb(NemoNotebook *notebook, GtkDirectionType direction, gpo
 	return TRUE;
 }
 
+
+/* The tab strip is hidden with a single tab unless the preference says otherwise. */
+static void
+sync_tab_visibility (GtkNotebook *gnotebook)
+{
+	gtk_notebook_set_show_tabs (gnotebook,
+				    gtk_notebook_get_n_pages (gnotebook) > 1 ||
+				    nemo_config_get_boolean (nemo_preferences,
+							     NEMO_PREFERENCES_ALWAYS_SHOW_TABS));
+}
+
+/* What a tab costs beyond its title: padding, the close button and the gap to
+ * the next tab. Read off neighbors that are on screen, since the theme decides
+ * most of it, and the smallest reading wins so a tab still showing its spinner
+ * doesn't count. With fewer than 2 tabs showing, the last reading stands.
+ */
+static int
+tab_chrome_px (GtkNotebook *gnotebook)
+{
+	GtkAllocation here, next;
+	GtkWidget *label, *next_label = NULL;
+	int pages, i, chrome = G_MAXINT;
+
+	pages = gtk_notebook_get_n_pages (gnotebook);
+	for (i = pages - 1; i >= 0; i--) {
+		GtkWidget *tab_label;
+
+		tab_label = gtk_notebook_get_tab_label (gnotebook, gtk_notebook_get_nth_page (gnotebook, i));
+		label = (tab_label != NULL) ? g_object_get_data (G_OBJECT (tab_label), "label") : NULL;
+		if (label == NULL || !gtk_widget_get_mapped (label)) {
+			next_label = NULL;
+			continue;
+		}
+		if (next_label != NULL) {
+			gtk_widget_get_allocation (label, &here);
+			gtk_widget_get_allocation (next_label, &next);
+			chrome = MIN (chrome, ABS (next.x - here.x) - here.width);
+		}
+		next_label = label;
+	}
+
+	if (chrome != G_MAXINT && chrome > 0) {
+		g_object_set_data (G_OBJECT (gnotebook), "tab-chrome", GINT_TO_POINTER (chrome));
+		return chrome;
+	}
+	return GPOINTER_TO_INT (g_object_get_data (G_OBJECT (gnotebook), "tab-chrome"));
+}
+
+/* Each tab sized to its own title, between the 2 percentages of the strip's
+ * width. GtkNotebook hands a tab its minimum width, so the title's width has to
+ * become the minimum. Measured with a layout, since an average character width
+ * was out by nearly 2x.
+ */
+static gboolean
+clamp_tab_widths (GtkNotebook *gnotebook, const GtkAllocation *allocation, int active)
+{
+	gboolean changed = FALSE;
+	int min_px, max_px, pages, avail, i;
+	gint **widths;
+	guint *form_counts, *chosen;
+	GtkWidget **labels;
+
+	min_px = allocation->width *
+		 CLAMP (nemo_config_get_int (nemo_preferences, NEMO_PREFERENCES_TAB_WIDTH_MIN_PERCENT), 0, 100) / 100;
+	max_px = allocation->width *
+		 CLAMP (nemo_config_get_int (nemo_preferences, NEMO_PREFERENCES_TAB_WIDTH_MAX_PERCENT), 0, 100) / 100;
+	max_px = MAX (max_px, min_px);
+	pages = gtk_notebook_get_n_pages (gnotebook);
+	if (pages == 0) {
+		return FALSE;
+	}
+
+	widths = g_new0 (gint *, pages);
+	form_counts = g_new0 (guint, pages);
+	chosen = g_new0 (guint, pages);
+	labels = g_new0 (GtkWidget *, pages);
+
+	/* A tab showing a path has shorter spellings of it to fall back on when
+	   the row gets crowded; any other title has only itself. */
+	for (i = 0; i < pages; i++) {
+		GtkWidget *tab_label;
+		PangoLayout *layout;
+		gchar **forms;
+		const char *only[] = { NULL, NULL };
+		guint j;
+
+		tab_label = gtk_notebook_get_tab_label (gnotebook, gtk_notebook_get_nth_page (gnotebook, i));
+		labels[i] = (tab_label != NULL) ? g_object_get_data (G_OBJECT (tab_label), "label") : NULL;
+		if (labels[i] == NULL) {
+			form_counts[i] = 1;
+			widths[i] = g_new0 (gint, 1);
+			continue;
+		}
+
+		forms = g_object_get_data (G_OBJECT (labels[i]), "path-forms");
+		if (forms == NULL) {
+			only[0] = gtk_label_get_text (GTK_LABEL (labels[i]));
+			forms = (gchar **) only;
+		}
+		form_counts[i] = g_strv_length (forms);
+		widths[i] = g_new0 (gint, form_counts[i]);
+
+		layout = gtk_widget_create_pango_layout (labels[i], NULL);
+		for (j = 0; j < form_counts[i]; j++) {
+			pango_layout_set_text (layout, forms[j], -1);
+			pango_layout_get_pixel_size (layout, &widths[i][j], NULL);
+		}
+		g_object_unref (layout);
+	}
+
+	avail = allocation->width - pages * tab_chrome_px (gnotebook);
+	active = CLAMP (active, 0, pages - 1);
+	nemo_path_forms_fit (pages, (const gint *const *) widths, form_counts,
+			     active, min_px, max_px, avail, chosen);
+
+	for (i = 0; i < pages; i++) {
+		gchar **forms;
+		int want, current;
+
+		if (labels[i] == NULL) {
+			continue;
+		}
+
+		/* Every set here is guarded, because this runs from size-allocate and
+		   each one queues a resize. */
+		forms = g_object_get_data (G_OBJECT (labels[i]), "path-forms");
+		if (forms != NULL &&
+		    g_strcmp0 (gtk_label_get_text (GTK_LABEL (labels[i])), forms[chosen[i]]) != 0) {
+			gtk_label_set_text (GTK_LABEL (labels[i]), forms[chosen[i]]);
+			changed = TRUE;
+		}
+
+		/* The tab in front keeps whatever its path needs; anything it doesn't
+		   take is no use to the others, which are already at the cap. */
+		want = (i == active) ? MAX (widths[i][chosen[i]], min_px)
+				     : CLAMP (widths[i][chosen[i]], min_px, max_px);
+		gtk_widget_get_size_request (labels[i], &current, NULL);
+		if (current != want) {
+			gtk_widget_set_size_request (labels[i], want, -1);
+			changed = TRUE;
+		}
+	}
+
+	for (i = 0; i < pages; i++) {
+		g_free (widths[i]);
+	}
+	g_free (widths);
+	g_free (form_counts);
+	g_free (chosen);
+	g_free (labels);
+
+	return changed;
+}
+
+static void
+remove_source (gpointer id)
+{
+	g_source_remove (GPOINTER_TO_UINT (id));
+}
+
+static gboolean
+relayout_tabs_idle (gpointer user_data)
+{
+	g_object_steal_data (G_OBJECT (user_data), "tab-relayout");
+	gtk_widget_queue_resize (GTK_WIDGET (user_data));
+	return G_SOURCE_REMOVE;
+}
+
+/* Refits against whichever tab is in front now. */
+static gboolean
+refit_tabs (GtkNotebook *gnotebook, int active)
+{
+	GtkAllocation allocation;
+
+	gtk_widget_get_allocation (GTK_WIDGET (gnotebook), &allocation);
+	return clamp_tab_widths (gnotebook, &allocation, active);
+}
+
+static void
+notebook_size_allocate_cb (GtkWidget *widget, GtkAllocation *allocation, G_GNUC_UNUSED gpointer user_data)
+{
+	/* A resize queued from inside size-allocate can be dropped, which left a
+	   tab showing its new text in its old width. The pass this queues changes
+	   nothing, so it stops there. */
+	if (clamp_tab_widths (GTK_NOTEBOOK (widget), allocation,
+			      gtk_notebook_get_current_page (GTK_NOTEBOOK (widget))) &&
+	    g_object_get_data (G_OBJECT (widget), "tab-relayout") == NULL) {
+		g_object_set_data_full (G_OBJECT (widget), "tab-relayout",
+					GUINT_TO_POINTER (g_idle_add (relayout_tabs_idle, widget)),
+					remove_source);
+	}
+}
+
+/* The tab moving to the front is the one allowed to show its whole path, so the
+   row has to be laid out again. page_num is used rather than asking, since the
+   notebook hasn't finished switching yet. */
+static void
+notebook_switch_page_cb (GtkNotebook *gnotebook, G_GNUC_UNUSED GtkWidget *page, guint page_num,
+			 G_GNUC_UNUSED gpointer user_data)
+{
+	refit_tabs (gnotebook, (int) page_num);
+}
+
+static void
+tab_prefs_changed_cb (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer user_data)
+{
+	GtkNotebook *gnotebook = GTK_NOTEBOOK (user_data);
+
+	sync_tab_visibility (gnotebook);
+	refit_tabs (gnotebook, gtk_notebook_get_current_page (gnotebook));
+}
+
 static void
 nemo_notebook_init (NemoNotebook *notebook)
 {
 	gtk_notebook_set_scrollable (GTK_NOTEBOOK (notebook), TRUE);
 	gtk_notebook_set_show_border (GTK_NOTEBOOK (notebook), FALSE);
 	gtk_notebook_set_show_tabs (GTK_NOTEBOOK (notebook), FALSE);
+	eel_gtk_notebook_keep_focus_off_tabs (GTK_NOTEBOOK (notebook));
+
+	g_signal_connect (notebook, "size-allocate",
+			  G_CALLBACK (notebook_size_allocate_cb), NULL);
+	g_signal_connect (notebook, "switch-page",
+			  G_CALLBACK (notebook_switch_page_cb), NULL);
+	g_signal_connect_object (nemo_preferences, "changed::" NEMO_PREFERENCES_ALWAYS_SHOW_TABS,
+				 G_CALLBACK (tab_prefs_changed_cb), notebook, 0);
+	g_signal_connect_object (nemo_preferences, "changed::" NEMO_PREFERENCES_TAB_WIDTH_MIN_PERCENT,
+				 G_CALLBACK (tab_prefs_changed_cb), notebook, 0);
+	g_signal_connect_object (nemo_preferences, "changed::" NEMO_PREFERENCES_TAB_WIDTH_MAX_PERCENT,
+				 G_CALLBACK (tab_prefs_changed_cb), notebook, 0);
 
 	/* Make it so that pressing ctrl+tab/ctrl+shift+tab switches the currently
 	 * focused tab.
@@ -249,6 +496,8 @@ nemo_notebook_init (NemoNotebook *notebook)
 			  G_CALLBACK(control_key_checker_cb), GINT_TO_POINTER (TRUE));
 	g_signal_connect (notebook, "key-release-event",
 			  G_CALLBACK(control_key_checker_cb), GINT_TO_POINTER (FALSE));
+	g_signal_connect (notebook, "focus-out-event",
+			  G_CALLBACK(focus_out_clears_ctrl_cb), NULL);
 }
 
 void
@@ -291,7 +540,7 @@ nemo_notebook_sync_tab_label (NemoNotebook *notebook,
 				  NemoWindowSlot *slot)
 {
 	GtkWidget *hbox, *label;
-	char *location_name;
+	char *location_name, *path;
 
 	g_return_if_fail (NEMO_IS_NOTEBOOK (notebook));
 	g_return_if_fail (NEMO_IS_WINDOW_SLOT (slot));
@@ -302,13 +551,31 @@ nemo_notebook_sync_tab_label (NemoNotebook *notebook,
 	label = GTK_WIDGET (g_object_get_data (G_OBJECT (hbox), "label"));
 	g_return_if_fail (GTK_IS_WIDGET (label));
 
-	gtk_label_set_text (GTK_LABEL (label), slot->title);
+	path = nemo_compute_title_path_for_location (slot->location);
+	if (path != NULL) {
+		/* A path loses its start rather than the folder's own name when even
+		   its shortest spelling has no room. */
+		g_object_set_data_full (G_OBJECT (label), "path-forms",
+					nemo_path_forms (path, nemo_path_get_display_separator (),
+							 nemo_path_display_home ()),
+					(GDestroyNotify) g_strfreev);
+		gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_START);
+		gtk_label_set_text (GTK_LABEL (label), path);
+		g_free (path);
+	} else {
+		g_object_set_data (G_OBJECT (label), "path-forms", NULL);
+		gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
+		gtk_label_set_text (GTK_LABEL (label), slot->title);
+	}
+
+	refit_tabs (GTK_NOTEBOOK (notebook),
+		    gtk_notebook_get_current_page (GTK_NOTEBOOK (notebook)));
 
 	if (slot->location != NULL) {
 		/* Set the tooltip on the label's parent (the tab label hbox),
 		 * so it covers all of the tab label.
 		 */
-		location_name = g_file_get_parse_name (slot->location);
+		location_name = nemo_location_get_display_name (slot->location);
 		gtk_widget_set_tooltip_text (gtk_widget_get_parent (label), location_name);
 		g_free (location_name);
 	} else {
@@ -317,7 +584,7 @@ nemo_notebook_sync_tab_label (NemoNotebook *notebook,
 }
 
 static void
-close_button_clicked_cb (GtkWidget *widget,
+close_button_clicked_cb (G_GNUC_UNUSED GtkWidget *widget,
 			 NemoWindowSlot *slot)
 {
 	GtkWidget *notebook;
@@ -329,7 +596,7 @@ close_button_clicked_cb (GtkWidget *widget,
 }
 
 static GtkWidget *
-build_tab_label (NemoNotebook *nb, NemoWindowSlot *slot)
+build_tab_label (G_GNUC_UNUSED NemoNotebook *nb, NemoWindowSlot *slot)
 {
 	GtkWidget *hbox, *label, *close_button, *image, *spinner, *icon;
 
@@ -349,7 +616,7 @@ build_tab_label (NemoNotebook *nb, NemoWindowSlot *slot)
 
 	/* setup label */
 	label = gtk_label_new (NULL);
-    gtk_label_set_width_chars (GTK_LABEL (label), 8);
+	gtk_label_set_width_chars (GTK_LABEL (label), TAB_MIN_WIDTH_CHARS);
 	gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
 	gtk_label_set_single_line_mode (GTK_LABEL (label), TRUE);
 	gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
@@ -402,8 +669,7 @@ nemo_notebook_insert_page (GtkNotebook *gnotebook,
 										     menu_label,
 										     position);
 
-	gtk_notebook_set_show_tabs (gnotebook,
-				    gtk_notebook_get_n_pages (gnotebook) > 1);
+	sync_tab_visibility (gnotebook);
 	gtk_notebook_set_tab_reorderable (gnotebook, tab_widget, TRUE);
 	gtk_notebook_set_tab_detachable (gnotebook, tab_widget, TRUE);
 
@@ -424,14 +690,14 @@ nemo_notebook_add_tab (NemoNotebook *notebook,
 
 	tab_label = build_tab_label (notebook, slot);
 
-	position = gtk_notebook_insert_page (GTK_NOTEBOOK (notebook),
-					     GTK_WIDGET (slot),
-					     tab_label,
-					     position);
+	gtk_notebook_insert_page (GTK_NOTEBOOK (notebook),
+				  GTK_WIDGET (slot),
+				  tab_label,
+				  position);
 
 	gtk_container_child_set (GTK_CONTAINER (notebook),
 				 GTK_WIDGET (slot),
-				 "tab-expand", TRUE,
+				 "tab-expand", FALSE,
 				 NULL);
 
 	nemo_notebook_sync_tab_label (notebook, slot);
@@ -459,8 +725,7 @@ nemo_notebook_remove (GtkContainer *container,
 	GtkNotebook *gnotebook = GTK_NOTEBOOK (container);
 	GTK_CONTAINER_CLASS (nemo_notebook_parent_class)->remove (container, tab_widget);
 
-	gtk_notebook_set_show_tabs (gnotebook,
-				    gtk_notebook_get_n_pages (gnotebook) > 1);
+	sync_tab_visibility (gnotebook);
 
 }
 

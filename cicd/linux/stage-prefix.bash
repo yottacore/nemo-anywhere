@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 
-##	- Purpose: Turn a finished Linux build into the relocatable prefix released
-##	  as the release tarball - the unix half of the asset contract in design.md
-##	  (one top-level folder, entry point bin/nemo-anywhere).
-##	- Thin prefix by design: the GTK3 runtime is NOT bundled on Linux, it comes
-##	  from the distro. Only nemo's own binaries, libs and data are here (~5MB).
-##	- Runs INSIDE the build container (meson, glib-compile-schemas and
-##	  gtk-update-icon-cache all have to be the ones the build used).
-##	- The real binary moves to libexec/ so bin/nemo-anywhere can be the wrapper
-##	  that wires the environment. Everything the app looks up through XDG_DATA_DIRS
-##	  (actions, search helpers, icons, mime) then resolves wherever the folder ends up.
+##	- Purpose: Turn a finished Linux build into the relocatable prefix in the
+##	  release tarball. It's the unix half of the asset contract in design.md, with
+##	  one top-level folder and bin/nemo-anywhere as the entry point.
+##	- Thin prefix on purpose. The GTK3 runtime isn't bundled on Linux, and comes
+##	  from the distro. Only the app's own binaries, libs, and data are here (~5MB).
+##	- Runs inside the build container, since meson, glib-compile-schemas, and
+##	  gtk-update-icon-cache all have to be the ones the build used.
+##	- One executable, at bin/nemo-anywhere, with no wrapper script in front of it.
+##	  It points XDG_DATA_DIRS and PATH at its own folder on startup, and the release
+##	  build has the extension API inside it, so the prefix runs from anywhere.
+##	  A build with the shared extension library finds it through an $ORIGIN rpath.
 ##	- Syntax: stage-prefix.bash <build-dir> <dest-dir>   (dest is wiped and rebuilt)
 
-##	Copyright © 2026 Bubbles (ID: XଌฅრX۳ᛟԃლፀƅꓩหδლც)
-##	Licensed under The MIT License (MIT). Full text at:
-##		https://mit-license.org/
-##	SPDX-License-Identifier: MIT
+##	Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)
+##	Licensed under the GNU General Public License, version 2 only.
+##	SPDX-License-Identifier: GPL-2.0-only
 
 set -Eeuo pipefail
 
@@ -24,6 +24,8 @@ DEST="${2:?usage: stage-prefix.bash <build-dir> <dest-dir>}"
 SLUG="nemo-anywhere"
 
 fEcho(){ echo "[ $* ]"; }
+# shellcheck source=../utility/include/run-temp.bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../utility/include/run-temp.bash"
 
 [[ -x "${BUILD}/src/${SLUG}" ]] || { fEcho "FAILED: no binary at ${BUILD}/src/${SLUG}"; exit 1; }
 
@@ -33,16 +35,21 @@ fEcho(){ echo "[ $* ]"; }
 
 fEcho "Staging Linux prefix -> ${DEST}"
 staging="$(mktemp -d)"
-trap 'rm -rf "${staging}"' EXIT
+trap 'fSafeRm_IfThere "${staging}" || true' EXIT
 DESTDIR="${staging}" meson install -C "${BUILD}" >/dev/null
 
-## The configured prefix is wherever bin/<slug> landed under the scratch root; take
+## The configured prefix is wherever bin/<slug> ended up under the scratch root; take
 ## it from the tree rather than assuming, so a re-prefixed build still stages.
 installed="$(find "${staging}" -type f -path "*/bin/${SLUG}" -print -quit)"
 [[ -n "${installed}" ]] || { fEcho "FAILED: meson install produced no bin/${SLUG}"; exit 1; }
 prefix="$(cd "$(dirname "${installed}")/.." && pwd)"
 
-rm -rf "${DEST}"
+## Same guards install.bash puts on its own removals: absolute, and named after
+## the app. ${2:?} alone would accept "/" or "$HOME".
+[[ "${DEST:0:1}" == "/" ]] || { fEcho "FAILED: dest must be an absolute path: ${DEST}"; exit 1; }
+[[ "$(basename "${DEST}")" == "${SLUG}" ]] || { fEcho "FAILED: dest must be named ${SLUG}: ${DEST}"; exit 1; }
+
+fSafeRm_Under "${DEST%/*}" "${DEST}"
 mkdir -p "$(dirname "${DEST}")"
 mv "${prefix}" "${DEST}"
 
@@ -50,60 +57,42 @@ mv "${prefix}" "${DEST}"
 #••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 # Post-install steps meson skips under DESTDIR
 
-## Settings moved off GSettings, so there is usually nothing to compile - but keep
-## handling a schema if one ever ships again.
+## Settings moved off GSettings, so there's usually nothing to compile, but keep
+## handling a schema in case one comes back.
 fEcho "Compiling schemas and icon cache"
 if [[ -d "${DEST}/share/glib-2.0/schemas" ]]; then
 	glib-compile-schemas "${DEST}/share/glib-2.0/schemas"
 fi
 gtk-update-icon-cache -qtf "${DEST}/share/icons/hicolor" 2>/dev/null || true
 
-## Nothing here is meant to be built against - the SDK headers, pkg-config files and
+## Nothing here is meant to be built against. The SDK headers, pkg-config files, and
 ## the .so devel symlink only matter to someone compiling an extension.
-rm -rf "${DEST}/include" "${DEST}"/lib/*/pkgconfig
-find "${DEST}/lib" -maxdepth 2 -type l -name "lib${SLUG}-extension.so" -delete
+fSafeRm_Under "${DEST}" "${DEST}/include" "${DEST}"/lib/*/pkgconfig
+if [[ -d "${DEST}/lib" ]]; then
+	find "${DEST}/lib" -maxdepth 2 -type l -name "lib${SLUG}-extension.so" -delete
+	find "${DEST}/lib" -type d -empty -delete
+fi
 
+## Files no program reads unless they sit under a system data dir. This prefix is
+## relocatable and the packages put it under /opt, so in every artifact we release
+## they are dead weight. A distro doing its own `meson install --prefix=/usr` still
+## gets them; the install rules are untouched.
+##  - mime, polkit: read only out of /usr/share by their own daemons
+##  - man: only on MANPATH
+##  - gtksourceview: syntax files for editing .nemo_action files in someone else's editor
+##  - dbus-1: activation, which the app now writes into the user's own service dir
+##            at startup, naming the path this copy runs from
+fEcho "Dropping data only a system install would use"
+fSafeRm_Under "${DEST}" "${DEST}/share/mime" "${DEST}/share/polkit-1" "${DEST}/share/man" "${DEST}/share/dbus-1" "${DEST}"/share/gtksourceview-*
 
-#••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
-# Entry point
+## Same again for the icons. Every one the app draws with is compiled into the
+## binary, so what's installed here is the copy a system icon theme would offer
+## to other programs, and this prefix isn't one. The app icon itself stays:
+## package.bash lifts it into /usr/share/icons and the launcher points a menu
+## entry at it.
+find "${DEST}/share/icons" -type f ! -path "*/apps/*" -delete
+find "${DEST}/share/icons" -type d -empty -delete
 
-## The prefix has to run from anywhere - the installer drops it in ~/.local/share or
-## /opt, and links ~/.local/bin/nemo-anywhere at this wrapper - so every path is
-## derived from the wrapper's own resolved location, never baked in.
-fEcho "Writing bin/${SLUG} wrapper"
-mkdir -p "${DEST}/libexec"
-mv "${DEST}/bin/${SLUG}" "${DEST}/libexec/${SLUG}"
-cat > "${DEST}/bin/${SLUG}" <<-'WRAPPER'
-	#!/bin/sh
-	# Entry point for a relocatable nemo-anywhere prefix. Resolves its own location
-	# (following the symlink the installer puts on PATH) and points the runtime at
-	# this folder: the extension lib and the data dirs that carry nemo's actions,
-	# search helpers, icons and mime info.
-
-	self="$0"
-	while [ -L "$self" ]; do
-		link="$(readlink "$self")"
-		case "$link" in
-			/*) self="$link" ;;
-			 *) self="$(dirname "$self")/$link" ;;
-		esac
-	done
-	prefix="$(cd "$(dirname "$self")/.." && pwd)"
-
-	LD_LIBRARY_PATH="${prefix}/lib/x86_64-linux-gnu:${prefix}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
-	XDG_DATA_DIRS="${prefix}/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
-	PATH="${prefix}/bin:${PATH}"
-	export LD_LIBRARY_PATH XDG_DATA_DIRS PATH
-
-	# Settings no longer use GSettings, so there is normally no schema here.
-	if [ -d "${prefix}/share/glib-2.0/schemas" ]; then
-		GSETTINGS_SCHEMA_DIR="${prefix}/share/glib-2.0/schemas${GSETTINGS_SCHEMA_DIR:+:${GSETTINGS_SCHEMA_DIR}}"
-		export GSETTINGS_SCHEMA_DIR
-	fi
-
-	exec "${prefix}/libexec/nemo-anywhere" "$@"
-WRAPPER
-chmod 755 "${DEST}/bin/${SLUG}"
 
 fEcho "Staged $(du -sh "${DEST}" | cut -f1) at ${DEST}"
 

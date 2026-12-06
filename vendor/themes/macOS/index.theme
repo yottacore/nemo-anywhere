@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=macOS
+Comment=macOS style
+X-Nemo-Style=macOS
+X-Nemo-Modes=light
+X-Nemo-Counterpart=macOS-dark
+
+[X-GNOME-Metatheme]
+GtkTheme=macOS

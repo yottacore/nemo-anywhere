@@ -7,6 +7,7 @@
 <accelerator action="TabsMoveRight"/>
 <accelerator action="ZoomInAccel"/>
 <accelerator action="ZoomInAccel2"/>
+<accelerator action="NewTabAccel"/>
 <accelerator action="ZoomOutAccel"/>
 <menubar name="MenuBar">
 	<menu action="File">
@@ -58,8 +59,8 @@
 		<separator/>
 		<placeholder name="Show Hide Placeholder">
 			<menu action="Sidebar List">
-				<menuitem name="Sidebar Places" action="Sidebar Places"/>
-				<menuitem name="Sidebar Tree" action="Sidebar Tree"/>
+				<menuitem name="Show Hide Places" action="Show Hide Places"/>
+				<menuitem name="Show Hide Tree" action="Show Hide Tree"/>
 				<separator/>
 				<menuitem name="Show Hide Sidebar" action="Show Hide Sidebar"/>
 			</menu>
@@ -87,9 +88,10 @@
 		</placeholder>
 		<placeholder name="View Choices">
             <separator/>
-            <menuitem name="Icon View" action="IconView"/>
             <menuitem name="List View" action="ListView"/>
             <menuitem name="Compact View" action="CompactView"/>
+            <menuitem name="Icon View" action="IconView"/>
+            <menuitem name="Image View" action="ImageView"/>
 		</placeholder>
 	</menu>
 	<placeholder name="Other Menus">

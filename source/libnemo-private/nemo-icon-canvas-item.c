@@ -81,6 +81,8 @@ struct NemoIconCanvasItemDetails {
 	/* Size of the text at current font. */
 	int text_dx;
 	int text_width;
+	/* Part of text_width kept for the compact view's mark. */
+	int checkmark_room;
 
 	/* actual size required for rendering the text to display */
 	int text_height;
@@ -147,7 +149,9 @@ enum {
     	PROP_HIGHLIGHTED_FOR_DROP,
 	PROP_HIGHLIGHTED_FOR_CLIPBOARD,
     PROP_PINNED,
-    PROP_FAV_UNAVAILABLE
+    PROP_FAV_UNAVAILABLE,
+	PROP_DIM_CHECKMARK,
+	PROP_FOCUS_OUTLINE
 };
 
 typedef enum {
@@ -173,6 +177,8 @@ static void     draw_pixbuf                          (GdkPixbuf                 
 						      cairo_t                       *cr,
 						      int                            x,
 						      int                            y);
+static PangoLayout *create_label_layout              (NemoIconCanvasItem        *item,
+						      const char                    *text);
 static PangoLayout *get_label_layout                 (PangoLayout                  **layout,
 						      NemoIconCanvasItem        *item,
 						      const char                    *text);
@@ -181,6 +187,13 @@ static gboolean hit_test_stretch_handle              (NemoIconCanvasItem        
 						      GtkCornerType *corner);
 
 static void       nemo_icon_canvas_item_ensure_bounds_up_to_date (NemoIconCanvasItem *icon_item);
+static gboolean   shows_dim_checkmark                  (NemoIconCanvasItem        *item);
+static int        measure_checkmark_room               (NemoIconCanvasItem        *item);
+static void       draw_name_checkmark                  (NemoIconCanvasItem        *item,
+						        cairo_t                   *cr,
+						        GtkStyleContext           *context,
+						        const EelIRect            *text_rect);
+static gboolean   shows_focus_outline                  (NemoIconCanvasItem        *item);
 
 /* Object initialization function for the icon item. */
 static void
@@ -275,7 +288,7 @@ static void
 nemo_icon_canvas_item_set_property (GObject        *object,
 					guint           property_id,
 					const GValue   *value,
-					GParamSpec     *pspec)
+					G_GNUC_UNUSED GParamSpec     *pspec)
 {
 	NemoIconCanvasItem *item;
 	NemoIconCanvasItemDetails *details;
@@ -393,7 +406,7 @@ static void
 nemo_icon_canvas_item_get_property (GObject        *object,
 					guint           property_id,
 					GValue         *value,
-					GParamSpec     *pspec)
+					G_GNUC_UNUSED GParamSpec     *pspec)
 {
 	NemoIconCanvasItemDetails *details;
 
@@ -416,6 +429,14 @@ nemo_icon_canvas_item_get_property (GObject        *object,
         case PROP_HIGHLIGHTED_AS_KEYBOARD_FOCUS:
 		g_value_set_boolean (value, details->is_highlighted_as_keyboard_focus);
                 break;
+
+	case PROP_DIM_CHECKMARK:
+		g_value_set_boolean (value, shows_dim_checkmark (NEMO_ICON_CANVAS_ITEM (object)));
+		break;
+
+	case PROP_FOCUS_OUTLINE:
+		g_value_set_boolean (value, shows_focus_outline (NEMO_ICON_CANVAS_ITEM (object)));
+		break;
 
         case PROP_HIGHLIGHTED_FOR_DROP:
 		g_value_set_boolean (value, details->is_highlighted_for_drop);
@@ -454,6 +475,7 @@ get_scaled_icon_size (NemoIconCanvasItem *item,
        *height = (pixbuf == NULL) ? 0 : (gdk_pixbuf_get_height (pixbuf) / scale);
 }
 
+/* Returns: (transfer full): free with cairo_surface_destroy */
 cairo_surface_t *
 nemo_icon_canvas_item_get_drag_surface (NemoIconCanvasItem *item)
 {
@@ -904,6 +926,7 @@ measure_label_text (NemoIconCanvasItem *item)
 		details->text_height_for_layout = 0;
 		details->text_height_for_entire_text = 0;
 		details->text_width = 0;
+		details->checkmark_room = 0;
 		return;
 	}
 
@@ -982,8 +1005,9 @@ measure_label_text (NemoIconCanvasItem *item)
 
 	/* add some extra space for highlighting even when we don't highlight so things won't move */
 
+    details->checkmark_room = measure_checkmark_room (item);
     if (IS_COMPACT_VIEW (container)) {
-        details->text_width += TEXT_BACK_PADDING_X;
+        details->text_width += TEXT_BACK_PADDING_X + details->checkmark_room;
         details->text_height_for_layout += TEXT_BACK_PADDING_Y*2;
     } else {
         /* extra slop for nicer highlighting */
@@ -1098,8 +1122,10 @@ draw_label_text (NemoIconCanvasItem *item,
 		gtk_style_context_restore (context);
 	}
 
+	draw_name_checkmark (item, cr, context, &text_rect);
+
 	if (container->details->label_position == NEMO_ICON_LABEL_POSITION_BESIDE) {
-		x = text_rect.x0 + 2;
+		x = text_rect.x0 + 2 + (is_rtl_label_beside ? 0 : details->checkmark_room);
         y = text_rect.y0;
 	} else {
 		x = text_rect.x0 + ((text_rect.x1 - text_rect.x0) - max_text_width) / 2;
@@ -1152,7 +1178,7 @@ draw_label_text (NemoIconCanvasItem *item,
         gtk_style_context_restore (context);
 	}
 
-	if (item->details->is_highlighted_as_keyboard_focus) {
+	if (shows_focus_outline (item)) {
 		if (needs_highlight) {
 			state = GTK_STATE_FLAG_SELECTED;
 		}
@@ -1351,11 +1377,129 @@ map_surface (NemoIconCanvasItem *icon_item)
 	return icon_item->details->rendered_surface;
 }
 
+#define CHECKMARK_TEXT "\u2713"
+
+/* Under Nemo Anywhere a dim mark follows the selection (2026102407515571).
+   The compact view's goes by the name, not the icon. */
+static gboolean
+shows_dim_checkmark (NemoIconCanvasItem *item)
+{
+	NemoIconContainer *container;
+
+	if (nemo_global_preferences_get_selection_model () != NEMO_SELECTION_MODEL_ANYWHERE ||
+	    EEL_CANVAS_ITEM (item)->canvas == NULL) {
+		return FALSE;
+	}
+	container = NEMO_ICON_CONTAINER (EEL_CANVAS_ITEM (item)->canvas);
+
+	return !container->details->is_desktop &&
+	       (item->details->is_highlighted_for_selection || container->details->marks_all);
+}
+
+/* Every name in the compact view keeps room for the mark on its icon side, so
+   names don't shift as the selection changes. */
+static int
+measure_checkmark_room (NemoIconCanvasItem *item)
+{
+	NemoIconContainer *container = NEMO_ICON_CONTAINER (EEL_CANVAS_ITEM (item)->canvas);
+	PangoLayout *layout;
+	int width;
+
+	if (!IS_COMPACT_VIEW (container) || container->details->is_desktop ||
+	    nemo_global_preferences_get_selection_model () != NEMO_SELECTION_MODEL_ANYWHERE) {
+		return 0;
+	}
+
+	layout = create_label_layout (item, CHECKMARK_TEXT);
+	pango_layout_get_pixel_size (layout, &width, NULL);
+	g_object_unref (layout);
+
+	return width + 2;
+}
+
+/* In the label's font, on the selection frame already drawn under it. */
+static void
+draw_name_checkmark (NemoIconCanvasItem *item,
+                     cairo_t            *cr,
+                     GtkStyleContext    *context,
+                     const EelIRect     *text_rect)
+{
+	PangoLayout *layout;
+	int x;
+
+	if (item->details->checkmark_room == 0 || item->details->is_renaming ||
+	    !shows_dim_checkmark (item)) {
+		return;
+	}
+
+	x = nemo_icon_container_is_layout_rtl (NEMO_ICON_CONTAINER (EEL_CANVAS_ITEM (item)->canvas)) ?
+	    text_rect->x1 - item->details->checkmark_room : text_rect->x0 + 2;
+
+	layout = create_label_layout (item, CHECKMARK_TEXT);
+	gtk_style_context_save (context);
+	/* Off the highlight, as when the tree marks every item, it's the dim
+	   text color, as on a list view row not selected. */
+	gtk_style_context_set_state (context, item->details->is_highlighted_for_selection ?
+				     GTK_STATE_FLAG_SELECTED | GTK_STATE_FLAG_INSENSITIVE :
+				     GTK_STATE_FLAG_INSENSITIVE);
+	gtk_render_layout (context, cr, x, text_rect->y0, layout);
+	gtk_style_context_restore (context);
+	g_object_unref (layout);
+}
+
+/* Nemo Anywhere outlines the focus only while it is on an icon not selected,
+   as after a Ctrl+arrow (2026102412041969). */
+static gboolean
+shows_focus_outline (NemoIconCanvasItem *item)
+{
+	return item->details->is_highlighted_as_keyboard_focus &&
+	       !(item->details->is_highlighted_for_selection &&
+		 nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE);
+}
+
+/* The icon's top-left corner, on a patch of the selection color so it reads
+   on any thumbnail. Dim is the insensitive look, as in the list view's column.
+   No bigger than there, and shrunk to fit a small icon. */
+static void
+draw_dim_checkmark (NemoIconCanvasItem *item,
+                    cairo_t            *cr,
+                    GtkStyleContext    *context,
+                    const EelIRect     *icon_rect)
+{
+	PangoLayout *layout;
+	int width, height, side, room;
+	double scale;
+
+	if (!shows_dim_checkmark (item) || IS_COMPACT_VIEW (NEMO_ICON_CONTAINER (EEL_CANVAS_ITEM (item)->canvas))) {
+		return;
+	}
+
+	layout = gtk_widget_create_pango_layout (GTK_WIDGET (EEL_CANVAS_ITEM (item)->canvas), CHECKMARK_TEXT);
+	pango_layout_get_pixel_size (layout, &width, &height);
+	side = MAX (MAX (width, height), 1);
+	room = MIN (icon_rect->x1 - icon_rect->x0, icon_rect->y1 - icon_rect->y0) * 2 / 5;
+	scale = room < side ? (double) MAX (room, 1) / side : 1.0;
+
+	gtk_style_context_save (context);
+	cairo_save (cr);
+	cairo_translate (cr, icon_rect->x0, icon_rect->y0);
+	cairo_scale (cr, scale, scale);
+
+	gtk_style_context_set_state (context, GTK_STATE_FLAG_SELECTED);
+	gtk_render_background (context, cr, 0, 0, side, side);
+	gtk_style_context_set_state (context, GTK_STATE_FLAG_SELECTED | GTK_STATE_FLAG_INSENSITIVE);
+	gtk_render_layout (context, cr, (side - width) / 2.0, (side - height) / 2.0, layout);
+
+	cairo_restore (cr);
+	gtk_style_context_restore (context);
+	g_object_unref (layout);
+}
+
 /* Draw the icon item for non-anti-aliased mode. */
 static void
 nemo_icon_canvas_item_draw (EelCanvasItem *item,
                                 cairo_t *cr,
-                                cairo_region_t *region)
+                                G_GNUC_UNUSED cairo_region_t *region)
 {
 	NemoIconContainer *container;
 	NemoIconCanvasItem *icon_item;
@@ -1388,6 +1532,8 @@ nemo_icon_canvas_item_draw (EelCanvasItem *item,
 
 	/* Draw stretching handles (if necessary). */
 	draw_stretch_handles (icon_item, cr, &icon_rect);
+
+	draw_dim_checkmark (icon_item, cr, context, &icon_rect);
 
 	/* Draw the label text. */
 	draw_label_text (icon_item, cr, icon_rect);
@@ -1472,7 +1618,7 @@ create_label_layout (NemoIconCanvasItem *item,
     if (pango_font_description_get_size (desc) > 0) {
         pango_font_description_set_size (desc,
                                          pango_font_description_get_size (desc) +
-                                         container->details->font_size_table [container->details->zoom_level]);
+                                         container->details->label_font_offset);
     }
 
     if (item->details->fav_unavailable) {
@@ -1603,7 +1749,7 @@ hit_test (NemoIconCanvasItem *icon_item, EelIRect canvas_rect)
 
 /* Point handler for the icon canvas item. */
 static double
-nemo_icon_canvas_item_point (EelCanvasItem *item, double x, double y, int cx, int cy,
+nemo_icon_canvas_item_point (EelCanvasItem *item, G_GNUC_UNUSED double x, G_GNUC_UNUSED double y, int cx, int cy,
 				 EelCanvasItem **actual_item)
 {
 	EelIRect canvas_rect;
@@ -1961,6 +2107,7 @@ nemo_icon_canvas_item_hit_test_rectangle (NemoIconCanvasItem *item, EelIRect can
 	return hit_test (item, canvas_rect);
 }
 
+/* Returns: (transfer none): owned by @icon_item */
 const char *
 nemo_icon_canvas_item_get_editable_text (NemoIconCanvasItem *icon_item)
 {
@@ -1981,6 +2128,14 @@ nemo_icon_canvas_item_set_renaming (NemoIconCanvasItem *item, gboolean state)
 
 	item->details->is_renaming = state;
 	eel_canvas_item_request_update (EEL_CANVAS_ITEM (item));
+}
+
+/* In canvas pixels, 0 where there's no room kept. */
+int
+nemo_icon_canvas_item_get_checkmark_room (NemoIconCanvasItem *item)
+{
+	measure_label_text (item);
+	return item->details->checkmark_room;
 }
 
 double
@@ -2008,9 +2163,11 @@ nemo_icon_canvas_item_get_max_text_width (NemoIconCanvasItem *item)
     } else {
         /* normal icon view */
         if (container->details->is_desktop) {
-            return nemo_get_desktop_text_width_for_zoom_level (nemo_icon_container_get_zoom_level (container));
+            return nemo_get_desktop_text_width (nemo_icon_container_get_icon_size (container));
         } else {
-            return nemo_get_icon_text_width_for_zoom_level (nemo_icon_container_get_zoom_level (container));
+            /* As wide as the icon above it, with a floor. */
+            return MAX (nemo_icon_container_get_icon_size (container),
+                        NEMO_ICON_LABEL_WIDTH_MIN);
         }
     }
 }
@@ -2036,7 +2193,7 @@ nemo_icon_canvas_item_get_fixed_text_height_for_layout (NemoIconCanvasItem *item
 
     container = NEMO_ICON_CONTAINER (EEL_CANVAS_ITEM (item)->canvas);
 
-    if (nemo_icon_container_get_zoom_level (container) == NEMO_ZOOM_LEVEL_SMALLEST) {
+    if (nemo_icon_container_get_icon_size (container) < NEMO_ICON_SIZE_LABEL_MIN) {
         // No label/info, just a bit of padding.
         return 0;
     }
@@ -2129,8 +2286,24 @@ nemo_icon_canvas_item_class_init (NemoIconCanvasItemClass *class)
         PROP_FAV_UNAVAILABLE,
         g_param_spec_boolean ("fav-unavailable",
                               "fav-unavailable",
-                              "backing file is a favorite and is not reachable",
+                              "backing file is a favorite and isn't reachable",
                       FALSE, G_PARAM_READWRITE));
+
+	/* For the selection tests, since the mark is only drawn. */
+	g_object_class_install_property (
+		object_class,
+		PROP_DIM_CHECKMARK,
+		g_param_spec_boolean ("dim-checkmark",
+				      "dim checkmark",
+				      "whether Nemo Anywhere's dim checkmark is drawn on the icon",
+				      FALSE, G_PARAM_READABLE));
+	g_object_class_install_property (
+		object_class,
+		PROP_FOCUS_OUTLINE,
+		g_param_spec_boolean ("focus-outline",
+				      "focus outline",
+				      "whether the keyboard focus outline is drawn on the icon",
+				      FALSE, G_PARAM_READABLE));
 
 	item_class->update = nemo_icon_canvas_item_update;
 	item_class->draw = nemo_icon_canvas_item_draw;
@@ -2283,7 +2456,7 @@ nemo_icon_canvas_item_accessible_do_action (AtkAction *accessible,
 }
 
 static int
-nemo_icon_canvas_item_accessible_get_n_actions (AtkAction *accessible)
+nemo_icon_canvas_item_accessible_get_n_actions (G_GNUC_UNUSED AtkAction *accessible)
 {
 	return LAST_ACTION;
 }
@@ -2306,7 +2479,7 @@ nemo_icon_canvas_item_accessible_action_get_description (AtkAction *accessible,
 }
 
 static const char *
-nemo_icon_canvas_item_accessible_action_get_name (AtkAction *accessible, int i)
+nemo_icon_canvas_item_accessible_action_get_name (G_GNUC_UNUSED AtkAction *accessible, int i)
 {
 	g_assert (i < LAST_ACTION);
 
@@ -2314,7 +2487,7 @@ nemo_icon_canvas_item_accessible_action_get_name (AtkAction *accessible, int i)
 }
 
 static const char *
-nemo_icon_canvas_item_accessible_action_get_keybinding (AtkAction *accessible,
+nemo_icon_canvas_item_accessible_action_get_keybinding (G_GNUC_UNUSED AtkAction *accessible,
 							    int i)
 {
 	g_assert (i < LAST_ACTION);
@@ -2476,6 +2649,8 @@ nemo_icon_canvas_item_accessible_get_image_position
 	NemoIconCanvasItem *item;
 	gint x_offset, y_offset, itmp;
 
+	*x = -1;
+	*y = -1;
 	item = NEMO_ICON_CANVAS_ITEM (atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (image)));
 	if (!item) {
 		return;
@@ -2499,6 +2674,10 @@ nemo_icon_canvas_item_accessible_get_image_position
 		}
 	}
 	atk_component_get_position (ATK_COMPONENT (image), x, y, coord_type);
+	/* Scrolled out of sight: no place, as the extents say. */
+	if (*x == G_MININT) {
+		return;
+	}
 	*x += x_offset;
 	*y += y_offset;
 }
@@ -2726,16 +2905,18 @@ nemo_icon_canvas_item_accessible_text_interface_init (AtkTextIface *iface)
 }
 
 typedef struct {
-	AtkGObjectAccessible parent;
+	EelCanvasItemAccessible parent;
 } NemoIconCanvasItemAccessible;
 
 typedef struct {
-	AtkGObjectAccessibleClass parent_class;
+	EelCanvasItemAccessibleClass parent_class;
 } NemoIconCanvasItemAccessibleClass;
 
+/* The canvas item's accessible gives the extents, which the picture and
+   text positions below are measured from. */
 G_DEFINE_TYPE_WITH_CODE (NemoIconCanvasItemAccessible,
 			 nemo_icon_canvas_item_accessible,
-			 ATK_TYPE_GOBJECT_ACCESSIBLE,
+			 eel_canvas_item_accessible_get_type (),
 			 G_IMPLEMENT_INTERFACE (ATK_TYPE_IMAGE,
 						nemo_icon_canvas_item_accessible_image_interface_init)
 			 G_IMPLEMENT_INTERFACE (ATK_TYPE_TEXT,
@@ -2838,7 +3019,7 @@ nemo_icon_canvas_item_accessible_class_init (NemoIconCanvasItemAccessibleClass *
 }
 
 static void
-nemo_icon_canvas_item_accessible_init (NemoIconCanvasItemAccessible *self)
+nemo_icon_canvas_item_accessible_init (G_GNUC_UNUSED NemoIconCanvasItemAccessible *self)
 {
 }
 
@@ -2885,7 +3066,7 @@ nemo_icon_canvas_item_accessible_factory_get_accessible_type (void)
 }
 
 static void
-nemo_icon_canvas_item_accessible_factory_init (NemoIconCanvasItemAccessibleFactory *self)
+nemo_icon_canvas_item_accessible_factory_init (G_GNUC_UNUSED NemoIconCanvasItemAccessibleFactory *self)
 {
 }
 

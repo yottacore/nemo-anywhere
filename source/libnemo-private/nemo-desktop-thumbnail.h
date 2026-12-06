@@ -30,6 +30,7 @@
 
 #include <glib.h>
 #include <glib-object.h>
+#include <gio/gio.h>
 #include <time.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
@@ -39,6 +40,9 @@ typedef enum {
   NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL,
   NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE
 } NemoDesktopThumbnailSize;
+
+/* The folder our own failure records go in, under the cache's fail dir. */
+#define NEMO_DESKTOP_THUMBNAIL_FAIL_APPNAME "nemo-anywhere-thumbnail-factory"
 
 #define NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY		(nemo_desktop_thumbnail_factory_get_type ())
 #define NEMO_DESKTOP_THUMBNAIL_FACTORY(obj)	(G_TYPE_CHECK_INSTANCE_CAST ((obj), NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY, NemoDesktopThumbnailFactory))
@@ -77,6 +81,14 @@ gboolean               nemo_desktop_thumbnail_factory_can_thumbnail (NemoDesktop
 GdkPixbuf *            nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *factory,
 									   const char            *uri,
 									   const char            *mime_type);
+GdkPixbuf *            nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailFactory *factory,
+										   const char            *uri,
+										   const char            *mime_type,
+										   int                    size,
+										   GCancellable          *cancellable);
+gboolean               nemo_desktop_thumbnail_factory_can_make (NemoDesktopThumbnailFactory *factory,
+								 const char            *uri,
+								 const char            *mime_type);
 void                   nemo_desktop_thumbnail_factory_save_thumbnail (NemoDesktopThumbnailFactory *factory,
 								       GdkPixbuf             *thumbnail,
 								       const char            *uri,

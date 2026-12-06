@@ -25,6 +25,7 @@
 #include "nemo-icon-private.h"
 #include "nemo-file.h"
 
+/* Returns: (transfer full): free with nemo_centered_placement_grid_free */
 NemoCenteredPlacementGrid *
 nemo_centered_placement_grid_new (NemoIconContainer *container, gboolean horizontal)
 {
@@ -41,7 +42,7 @@ nemo_centered_placement_grid_new (NemoIconContainer *container, gboolean horizon
     /* Get container dimensions */
     gtk_widget_get_allocation (GTK_WIDGET (container), &allocation);
 
-    icon_size = nemo_get_desktop_icon_size_for_zoom_level (container->details->zoom_level);
+    icon_size = nemo_get_desktop_icon_size (container->details->icon_size);
 
     width  = nemo_icon_container_get_canvas_width (container, allocation);
     height = nemo_icon_container_get_canvas_height (container, allocation);
@@ -466,6 +467,7 @@ get_icon_at_grid_position (NemoCenteredPlacementGrid *grid,
     return NULL;
 }
 
+/* Returns: (transfer full): free with nemo_drag_destroy_selection_list */
 GList *
 nemo_centered_placement_grid_clear_grid_for_selection (NemoCenteredPlacementGrid *grid,
                                                        gint                       start_x,
@@ -573,6 +575,7 @@ nemo_centered_placement_grid_clear_grid_for_selection (NemoCenteredPlacementGrid
     for (p = drag_sel_list; p != NULL; p = p->next) {
         item = p->data;
 
+        // codeql[cpp/inconsistent-null-check] NULL is fine, the next call takes it
         icon = nemo_icon_container_get_icon_by_uri (grid->container, item->uri);
 
         nemo_centered_placement_grid_nominal_to_icon_position (grid,

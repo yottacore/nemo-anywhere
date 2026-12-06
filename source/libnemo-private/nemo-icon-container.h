@@ -156,6 +156,9 @@ typedef struct {
                                                gboolean           visible);
 	char *       (* get_icon_description)     (NemoIconContainer *container,
 						   NemoIconData *data);
+	/* What Enter and the other keys open, with a ref on each. The selection
+	   when unset. */
+	GList *      (* get_acted_on)             (NemoIconContainer *container);
 	int          (* compare_icons)            (NemoIconContainer *container,
 						   NemoIconData *icon_a,
 						   NemoIconData *icon_b);
@@ -207,7 +210,7 @@ typedef struct {
                                            int *x1_return, int *y1_return,
                                            int *x2_return, int *y2_return,
                                            NemoIconCanvasItemBoundsUsage usage);
-    void         (*set_zoom_level)        (NemoIconContainer *container, gint new_level);
+    void         (*set_icon_size)         (NemoIconContainer *container, gint size);
 	/* Notifications for the whole container. */
 	void	     (* band_select_started)	  (NemoIconContainer *container);
 	void	     (* band_select_ended)	  (NemoIconContainer *container);
@@ -252,10 +255,14 @@ gboolean          nemo_icon_container_add                           (NemoIconCon
 									 NemoIconData       *data);
 void              nemo_icon_container_layout_now                    (NemoIconContainer *container);
 gboolean          nemo_icon_container_remove                        (NemoIconContainer  *view,
-									 NemoIconData       *data);
+									 NemoIconData       *data,
+									 gboolean            own_delete);
 void              nemo_icon_container_for_each                      (NemoIconContainer  *view,
 									 NemoIconCallback    callback,
 									 gpointer                callback_data);
+/* The data of each icon, first to last as the view sorts them, even before
+ * the next layout has put them in that order. Free the list, not the data. */
+GList *           nemo_icon_container_get_data_in_order             (NemoIconContainer  *container);
 void              nemo_icon_container_request_update                (NemoIconContainer  *view,
 									 NemoIconData       *data);
 void              nemo_icon_container_invalidate_labels             (NemoIconContainer  *container);
@@ -302,6 +309,7 @@ void              nemo_icon_container_set_highlighted_for_clipboard (NemoIconCon
 /* operations on all icons */
 void              nemo_icon_container_unselect_all                  (NemoIconContainer  *view);
 void              nemo_icon_container_select_all                    (NemoIconContainer  *view);
+void              nemo_icon_container_forget_selection              (NemoIconContainer  *container);
 
 
 /* operations on the selection */
@@ -313,6 +321,8 @@ void			  nemo_icon_container_invert_selection				(NemoIconContainer  *view);
 void              nemo_icon_container_set_selection                 (NemoIconContainer  *view,
 									 GList                  *selection);
 GArray    *       nemo_icon_container_get_selected_icon_locations   (NemoIconContainer  *view);
+gboolean          nemo_icon_container_get_selection_menu_rect       (NemoIconContainer  *container,
+									     GdkRectangle       *rect);
 gboolean          nemo_icon_container_has_stretch_handles           (NemoIconContainer  *container);
 gboolean          nemo_icon_container_is_stretched                  (NemoIconContainer  *container);
 void              nemo_icon_container_show_stretch_handles          (NemoIconContainer  *container);
@@ -320,9 +330,9 @@ void              nemo_icon_container_unstretch                     (NemoIconCon
 void              nemo_icon_container_start_renaming_selected_item  (NemoIconContainer  *container,
 									 gboolean                select_all);
 /* options */
-NemoZoomLevel nemo_icon_container_get_zoom_level                (NemoIconContainer  *view);
-void              nemo_icon_container_set_zoom_level                (NemoIconContainer  *view,
-									 int                     new_zoom_level);
+gint              nemo_icon_container_get_icon_size                 (NemoIconContainer  *view);
+void              nemo_icon_container_set_icon_size                 (NemoIconContainer  *view,
+									 gint                    size);
 void              nemo_icon_container_set_single_click_mode         (NemoIconContainer  *container,
 									 gboolean                single_click_mode);
 void              nemo_icon_container_set_click_to_rename_enabled (NemoIconContainer *container,
@@ -333,16 +343,15 @@ gboolean          nemo_icon_container_get_is_fixed_size             (NemoIconCon
 void              nemo_icon_container_set_is_fixed_size             (NemoIconContainer  *container,
 									 gboolean                is_fixed_size);
 gboolean          nemo_icon_container_get_is_desktop                (NemoIconContainer  *container);
+void              nemo_icon_container_set_marks_all                 (NemoIconContainer  *container,
+									 gboolean                marks_all);
 void              nemo_icon_container_set_is_desktop                (NemoIconContainer  *container,
 									 gboolean                is_desktop);
-gboolean          nemo_icon_container_get_show_desktop_tooltips     (NemoIconContainer *container);
-void              nemo_icon_container_set_show_desktop_tooltips     (NemoIconContainer *container,
-                                                                              gboolean  show_tooltips);
 void              nemo_icon_container_reset_scroll_region           (NemoIconContainer  *container);
 void              nemo_icon_container_set_font                      (NemoIconContainer  *container,
 									 const char             *font); 
-void              nemo_icon_container_set_font_size_table           (NemoIconContainer  *container,
-									 const int               font_size_table[NEMO_ZOOM_LEVEL_LARGEST + 1]);
+void              nemo_icon_container_set_label_font_offset         (NemoIconContainer  *container,
+									 int                     points);
 void              nemo_icon_container_set_margins                   (NemoIconContainer  *container,
 									 int                     left_margin,
 									 int                     right_margin,

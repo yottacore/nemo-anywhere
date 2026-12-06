@@ -1,25 +1,198 @@
 # Schema for the nemo-anywhere config file.
 # Declares every setting's type, default and (where closed) allowed values.
 # Plain SHCL - nothing compiles it. See vendor/shcl for the language.
+# Settings search also finds a field by the words in its "# aliases: [a, b]" row, which the build turns into a table. The row is a comment because SHCL refuses a schema key it doesn't know.
 
 field: favorites
 	type: string-array
-	desc: Favorite files and folders
 
 field: favorites-root-metadata
 	type: string-array
-	desc: Metadata for the favorites root
+
+field: appearance.gtk-theme
+	type: string
+	default: 
+	desc: "Widget theme name, or empty for the platform's own"
+	# aliases: [theme, skin, style]
+
+field: appearance.icon-theme
+	type: string
+	default: 
+	desc: "Icon theme name, or empty for the platform's own"
+	# aliases: [icons, icon set]
+
+field: appearance.mode
+	type: string
+	allowed: [system, light, dark]
+	default: system
+	desc: "Light or dark, or whichever the system uses"
+	# aliases: [dark mode, light mode, night mode, color scheme]
+
+field: archive.create-with-7z
+	type: string
+	default: "{{PROGRAM}} a {{FORMAT}} {{LEVEL}} {{THREADS}} -y -bsp1 -spd -sccUTF-8 {{PASSWORD}} {{SPLIT}} {{SOLID}} {{LINKS}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}"
+	desc: "Command line 7-Zip is run with to create an archive. Each {{NAME}} stands for something the Compress dialog fills in; drop one and that option stops working. Base flags only, which the app adds to or changes as a job needs; edit only to suit a different version of the program. Empty the line for the built-in one."
+
+field: archive.create-with-rar
+	type: string
+	default: "{{PROGRAM}} a {{LEVEL}} {{THREADS}} -y -scfr {{PASSWORD}} {{SPLIT}} {{SOLID}} {{DEDUPE}} {{RECOVERY}} {{LOCK}} {{LINKS}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}"
+	desc: "Command line rar is run with to create an archive. Same placeholders as the 7-Zip line, plus {{DEDUPE}}, {{RECOVERY}} and {{LOCK}}, which only rar has. Base flags only, which the app adds to or changes as a job needs; edit only to suit a different version of the program."
+
+field: archive.extract-with-7z
+	type: string
+	default: "{{PROGRAM}} x -y -bsp1 -spd {{PASSWORD}} -o{{TARGET_FOLDER}} -- {{SOURCE_ARCHIVE}}"
+	desc: "Command line 7-Zip is run with to extract an archive. Base flags only, which the app adds to or changes as a job needs; edit only to suit a different version of the program. Empty the line for the built-in one."
+
+field: archive.extract-with-rar
+	type: string
+	default: "{{PROGRAM}} x -y {{PASSWORD}} -- {{SOURCE_ARCHIVE}} {{TARGET_FOLDER_WITH_SEPARATOR}}"
+	desc: "Command line rar or unrar is run with to extract an archive. Base flags only, which the app adds to or changes as a job needs; edit only to suit a different version of the program. Empty the line for the built-in one."
+
+field: archive.last-each
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-encrypt-names
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-dedupe
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-follow-links
+	type: bool
+	default: false
+	desc: "Replaced by last-symlinks. Read once, then dropped"
+
+field: archive.last-follow-nested
+	type: bool
+	default: true
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-format
+	type: string
+	default: zip
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-junctions
+	type: string
+	allowed: [like-symlinks, ignore, follow, store-as-junctions, store-as-symlinks]
+	default: like-symlinks
+	desc: What the Compress dialog starts from next time. Windows only
+
+field: archive.last-level
+	type: int
+	default: 5
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-lock
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-recovery
+	type: bool
+	default: true
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-solid
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-split
+	type: bool
+	default: false
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-split-size
+	type: string
+	default: "2 GiB"
+	desc: What the Compress dialog starts from next time
+
+field: archive.last-store-links
+	type: bool
+	default: true
+	desc: "Replaced by last-symlinks. Read once, then dropped"
+
+field: archive.last-symlinks
+	type: string
+	allowed: [ignore, follow, store-as-symlinks]
+	default: ignore
+	desc: What the Compress dialog starts from next time
 
 field: compact-view.all-columns-have-same-width
 	type: bool
 	default: false
-	desc: All columns have same width
+	desc: "Every column in compact view is as wide as the widest one"
 
-field: compact-view.default-zoom-level
-	type: string
-	allowed: smallest, smaller, small, standard, large, larger, largest
-	default: standard
-	desc: Default compact view zoom level
+field: compact-view.default-icon-size
+	type: int
+	default: 100
+	desc: Icon size as a percent of the standard 64 pixels
+
+field: debug.testguard-all-deletes
+	type: bool
+	default: true
+	desc: "Ask before every trash and delete, naming the code that asked. Scaffolding for finding a removal nothing accounts for"
+
+field: file-cache.max-size-gib
+	type: float
+	default: 2
+	desc: "Largest the file cache may get, in GiB. The least recently drawn thumbnails go first. 0 for no limit"
+	# aliases: [cache size, disk cache]
+
+field: file-cache.memory-gib
+	type: float
+	default: 1
+	desc: "Most memory the thumbnails held ready to draw may take, in GiB. Past it only those near the view are held. 0 holds only what is on screen"
+
+field: file-cache.max-age-days
+	type: int
+	default: 180
+	desc: Drop a thumbnail not drawn for this many days. 0 to keep them however old
+
+field: file-cache.drop-missing
+	type: bool
+	default: true
+	desc: "Forget a local file that is gone from a folder that is still there. A folder that is missing entirely is left alone, since it may be on a drive that isn't plugged in"
+
+field: file-cache.checksum-full-reads
+	type: bool
+	default: true
+	desc: "Keep a file's checksum in the file cache whenever the whole file is read anyway. A thumbnail's checksum is always kept. When this is off, save-checksum doesn't write anything either"
+	# aliases: [blake3, hash, checksum]
+
+field: file-cache.save-checksum
+	type: bool
+	default: false
+	desc: "Write each checksum onto the file it belongs to, as the extended attributes user.blake3.b64u, .bytes and .mtime. On Windows these are alternate data streams, which only local NTFS and ReFS drives keep"
+	# aliases: [blake3, hash, xattr, extended attributes, alternate data streams]
+
+field: file-cache.save-checksum-external
+	type: bool
+	default: false
+	desc: "Write checksums onto files on external drives too, such as USB sticks, USB disks, and SD cards, while save-checksum is on. When this is off, those files are left as they are, but their checksums still go in the file cache"
+	# aliases: [blake3, hash, xattr, extended attributes, alternate data streams, usb, removable]
+
+field: file-cache.prune-min-hours
+	type: int
+	default: 4
+	desc: Soonest the file cache is cleaned up again. The next time is picked at random between this and prune-max-hours
+
+field: file-cache.prune-max-hours
+	type: int
+	default: 24
+	desc: Latest the file cache is cleaned up again
+
+field: file-cache.prune-idle-minutes
+	type: int
+	default: 5
+	desc: Wait until no thumbnails have been drawn for this many minutes before cleaning up. 0 to not wait
 
 field: interface.clock-use-24h
 	type: bool
@@ -27,11 +200,24 @@ field: interface.clock-use-24h
 
 field: media-handling.automount
 	type: bool
-	default: true
+	default: false
+	desc: "Mount removable media when it's plugged in, and at startup"
+	# aliases: [auto mount, usb, removable drives, autoplay]
 
 field: media-handling.automount-open
 	type: bool
-	default: true
+	default: false
+	desc: Open a window on media as soon as it's mounted
+
+field: performance.clone-min-kib
+	type: int
+	default: 64
+	desc: "Files smaller than this are copied in full rather than cloned, on file systems that can clone. 0 to always clone, 1024 at most"
+
+field: performance.cpu-percent
+	type: int
+	default: 50
+	desc: Share of the machine's CPU cores compression may use
 
 field: privacy.remember-recent-files
 	type: bool
@@ -40,793 +226,900 @@ field: privacy.remember-recent-files
 field: terminal.exec
 	type: string
 	default: ""
+	desc: "Terminal used for Open in Terminal, or empty to let the system pick"
+	# aliases: [console, shell, command prompt, terminal emulator]
 
 field: terminal.exec-arg
 	type: string
 	default: -e
-
-field: desktop.background-fade
-	type: bool
-	default: true
-	desc: Fade the background on change
-
-field: desktop.computer-icon-visible
-	type: bool
-	default: false
-	desc: Computer icon visible on desktop
-
-field: desktop.desktop-layout
-	type: string
-	default: true::false
-	desc: Desktop layout
-
-field: desktop.font
-	type: string
-	default: Noto Sans 10
-	desc: Desktop font
-
-field: desktop.home-icon-visible
-	type: bool
-	default: false
-	desc: Home icon visible on desktop
-
-field: desktop.horizontal-grid-adjust
-	type: float
-	default: 1.0
-	desc: Horizontal desktop grid adjustment
-
-field: desktop.ignored-desktop-handlers
-	type: string-array
-	default: conky, csd-background
-	desc: List of desktop-handling to ignore when determining whether or not to manager the desktop.
-
-field: desktop.network-icon-visible
-	type: bool
-	default: false
-	desc: Network Servers icon visible on the desktop
+	desc: Argument that terminal takes before a command
 
 field: desktop.show-desktop-icons
 	type: bool
 	default: true
-	desc: Deprecated: Allow Nemo to manage the desktop
-
-field: desktop.show-orphaned-desktop-icons
-	type: bool
-	default: true
-	desc: Whether to show icons from inactive monitors on another monitor
 
 field: desktop.text-ellipsis-limit
 	type: int
 	default: 2
-	desc: Text Ellipsis Limit
-
-field: desktop.trash-icon-visible
-	type: bool
-	default: false
-	desc: Trash icon visible on desktop
+	desc: Lines of a name under a desktop icon before it is cut short
 
 field: desktop.use-desktop-grid
 	type: bool
 	default: true
-	desc: Which desktop view type to use
-
-field: desktop.vertical-grid-adjust
-	type: float
-	default: 1.0
-	desc: Vertical desktop grid adjustment
-
-field: desktop.volumes-visible
-	type: bool
-	default: false
-	desc: Show mounted volumes on the desktop
 
 field: icon-view.captions
 	type: string-array
-	default: none, size, date_modified
-	desc: List of possible captions on icons
+	default: [none, size, date_modified]
+	desc: Extra details shown under an icon
 
-field: icon-view.default-use-tighter-layout
+field: icon-view.default-icon-size
+	type: int
+	default: 100
+	desc: Icon size as a percent of the standard 64 pixels
+	# aliases: [zoom, icon size]
+
+field: icon-view.default-image-icon-size
+	type: int
+	default: 500
+	desc: "Icon size for a folder that's mostly images, as a percent of the standard 64 pixels"
+
+field: icon-view.image-folder-min-images
+	type: int
+	default: 2
+	desc: Fewest images a folder needs to count as mostly images
+
+field: icon-view.image-folder-min-percent
+	type: int
+	default: 50
+	desc: "Share of a folder's files, sub-folders not counted, that must be images for it to count as mostly images"
+
+field: icon-view.image-folder-switch
 	type: bool
-	default: false
-	desc: deprecated - not used
-
-field: icon-view.default-zoom-level
-	type: string
-	allowed: smallest, smaller, small, standard, large, larger, largest
-	default: standard
-	desc: Default icon zoom level
+	default: true
+	desc: "Show a folder that is mostly images in image thumbnail view, unless it has a view of its own"
 
 field: icon-view.labels-beside-icons
 	type: bool
 	default: false
-	desc: Put labels beside icons
+	desc: "Put each name beside its icon, rather than under it"
 
 field: icon-view.text-ellipsis-limit
 	type: string-array
-	default: 3
-	desc: Text Ellipsis Limit
+	default: [3]
+	desc: Lines of a name under an icon before it is cut short
 
 field: icon-view.thumbnail-size
 	type: int
 	default: 64
-	desc: Default Thumbnail Icon Size
+	desc: Thumbnail size in pixels
+
+field: list-view.column-fit-percent
+	type: int
+	default: 90
+	desc: "Share of the values Name and Location still show when the row is short of room, and the share other variable columns show by default. Name counts every file, or each distinct name once in find results; the others count each distinct value once."
 
 field: list-view.default-column-order
 	type: string-array
-	default: name, size, type, date_modified, owner, group, permissions
-	desc: Default column order in the list view
+	default: [name, where, size, extension, type, date_modified, owner, owner_name, owner_and_name, group, permissions]
 
 field: list-view.default-visible-columns
 	type: string-array
-	default: name, size, type, date_modified, owner, group, permissions
-	desc: Default list of columns visible in the list view
+	default: [name, size, extension, type, date_modified, owner, group, permissions]
 
-field: list-view.default-zoom-level
-	type: string
-	allowed: smallest, smaller, small, standard, large, larger, largest
-	default: small
-	desc: Default list zoom level
+field: list-view.default-icon-size
+	type: int
+	default: 75
+	desc: Icon size as a percent of the standard 64 pixels
 
 field: list-view.enable-folder-expansion
 	type: bool
+	default: true
+	desc: Let a folder be expanded in place to show what's in it
+	# aliases: [tree view, expanders, disclosure triangles]
+
+field: list-view.row-hover-color
+	type: string
+	default: 
+	desc: "Color of the row under the pointer, in any form CSS takes. Empty uses the theme's nemo_row_hover color, or a faint tint of the selection color if it has none. transparent turns it off"
+
+field: list-view.row-shading
+	type: bool
 	default: false
-	desc: If true, allow folders with content to be expanded in the current view.
+	desc: Shade every other row
+	# aliases: [zebra stripes, alternating rows, striped rows]
+
+field: list-view.row-shading-color
+	type: string
+	default: 
+	desc: "Color of the shaded rows, in any form CSS takes. Empty uses the theme's nemo_row_shading color, or a faint tint of the text color if it has none"
 
 field: plugins.disabled-actions
 	type: string-array
-	desc: List of NemoActions -not- to load.
+	default: [90_new-launcher.nemo_action, 90_new-workspace.nemo_action, 91_delete-workspace.nemo_action, 92_show-expo.nemo_action, add-desklets.nemo_action, change-background.nemo_action, set-as-background.nemo_action, set-resolution.nemo_action]
+	desc: Action files that are switched off. The Cinnamon-only ones that come with the app start here
 
 field: plugins.disabled-extensions
 	type: string-array
-	desc: List of extensions -not- to load.
 
 field: plugins.disabled-scripts
 	type: string-array
-	desc: List of scripts -not- to load.
+
+field: preferences.always-show-tabs
+	type: bool
+	default: false
+	desc: Show the tab strip even with only 1 tab
+	# aliases: [tab bar]
 
 field: preferences.always-use-browser
 	type: bool
 	default: true
-	desc: Enables the classic Nemo behavior, where all windows are browsers
+	desc: "Every window is a browser window, with a toolbar and history"
 
 field: preferences.bulk-rename-tool
 	type: string
 	default: ""
-	desc: Bulk rename utility
+	desc: "Program run for a bulk rename. Unset means the first known renamer that's installed, or else the first known one"
+	# aliases: [mass rename, batch rename, multi rename, renamer]
 
 field: preferences.click-double-parent-folder
 	type: bool
 	default: false
-	desc: If true, double click left on blank area will go to parent folder
+	desc: Double-clicking empty space goes to the parent folder
 
 field: preferences.click-policy
 	type: string
-	allowed: single, double
+	allowed: [single, double]
 	default: double
-	desc: Type of click used to launch/open files
+	desc: One click or two to open a file
+	# aliases: [single click, double click, open items]
 
 field: preferences.close-device-view-on-device-eject
 	type: bool
 	default: false
-	desc: Whether to close a view of a removeable device instead of navigating Home
+	desc: "Close the window when its device is ejected, rather than going home"
+
+field: preferences.confirm-drag-copy
+	type: bool
+	default: false
+	desc: Ask before a drop copies files
+
+field: preferences.confirm-drag-move
+	type: bool
+	default: true
+	desc: Ask before a drop moves files
 
 field: preferences.confirm-move-to-trash
 	type: bool
 	default: true
-	desc: Whether to ask for confirmation when moving files to Trash
+	desc: "Ask each time files are about to go to the Trash"
+	# aliases: [recycle bin, delete confirmation, are you sure]
 
 field: preferences.confirm-trash
 	type: bool
 	default: true
-	desc: Whether to ask for confirmation when deleting files, or emptying Trash
+	desc: Ask before deleting outright or emptying the Trash
+	# aliases: [empty recycle bin, are you sure]
 
-field: preferences.context-menus-show-all-actions
-	type: bool
-	default: false
-	desc: deprecated - no longer used
+field: preferences.confirm-many-items
+	type: int
+	default: 20
+	desc: "Ask before trashing or deleting this many items at once, whatever the two above say (0 for never)"
 
 field: preferences.date-format
 	type: string
-	allowed: locale, iso, informal
+	allowed: [locale, iso, informal]
 	default: iso
-	desc: Date Format
+	desc: "How dates are written in the views and the Properties window"
+	# aliases: [time format, timestamp]
 
 field: preferences.default-folder-viewer
 	type: string
-	allowed: icon-view, compact-view, list-view
+	allowed: [icon-view, compact-view, list-view, image-view]
 	default: list-view
-	desc: Default folder viewer
+	desc: "The view a folder opens in when it has no view of its own"
+	# aliases: [view mode, layout, default view]
 
 field: preferences.default-sort-in-reverse-order
 	type: bool
 	default: false
-	desc: Reverse sort order in new windows
+	desc: "Sort from last to first, for a folder with no sort of its own"
+	# aliases: [descending, sort direction]
 
 field: preferences.default-sort-order
 	type: string
-	allowed: manually, name, size, type, detailed_type, mtime, atime, trash-time
+	allowed: [manually, name, size, type, detailed_type, mtime, atime, trash-time]
 	default: name
-	desc: Default sort order
+	desc: "What a folder is sorted by when it has no sort of its own"
+	# aliases: [arrange by, order by]
 
 field: preferences.deferred-attribute-preload-limit
 	type: int
 	default: 150
-	desc: Maximum number of files to preload deferred attributes for when opening a directory
+	desc: How many files a folder reads extra details for up front
 
 field: preferences.desktop-is-home-dir
 	type: bool
 	default: false
-	desc: Nemo uses the users home folder as the desktop
 
 field: preferences.detect-content
 	type: bool
-	default: true
-	desc: If true, enable detection of the type of content of a mounted media and display a suggested application to open the media.
+	default: false
+	desc: Look inside mounted media to suggest a program for it
 
 field: preferences.disable-menu-warning
 	type: bool
 	default: false
-	desc: Don't show the explainer message when turning off the main menu
+	desc: Skip the explanation shown when the menu bar is turned off
 
 field: preferences.enable-delete
 	type: bool
 	default: true
-	desc: Whether to enable immediate deletion
+	desc: "Offer Delete, which skips the Trash"
+	# aliases: [permanent delete, bypass trash, shift delete]
 
 field: preferences.enable-mime-actions-make-executable
 	type: bool
 	default: false
-	desc: Display the 'Make executable and run' button in the mime-action dialog (open an unknown filetype)
+	desc: Offer to make an unknown file executable and run it
 
 field: preferences.executable-text-activation
 	type: string
-	allowed: launch, display, ask
+	allowed: [launch, display, ask]
 	default: ask
-	desc: What to do with executable text files when activated
+	desc: What opening an executable text file does
+	# aliases: [run scripts, shell scripts]
 
 field: preferences.expand-row-on-dnd-dwell
 	type: bool
 	default: true
-	desc: During drag-and-drop operations, automatically expand rows when hovering them briefly
-
-field: preferences.ignore-view-metadata
-	type: bool
-	default: false
-	desc: Whether to ignore folder metadata for view zoom levels and layouts
+	desc: Hovering a folder during a drag opens it
 
 field: preferences.image-viewers-with-external-sort
 	type: string-array
-	default: xviewer, feh, sxiv
-	desc: Image viewer executables to pass sort order to
+	default: [xviewer, feh, sxiv]
+	desc: Image viewers that are told the current sort order
 
-field: preferences.inherit-folder-viewer
+field: preferences.inherit-view-settings
 	type: bool
-	default: false
-	desc: Inherit the view type (icon, compact, list) from parent to children
+	default: true
+	desc: A folder with nothing saved uses the settings of the nearest parent folder that has some
 
 field: preferences.inherit-show-thumbnails
 	type: bool
-	default: false
-	desc: Inherit thumbnail visibility from parent
+	default: true
+	desc: A folder shows thumbnails if its parent did
 
 field: preferences.last-server-connect-method
 	type: int
 	default: 2
-	desc: Last server connect method used
 
 field: preferences.mouse-back-button
 	type: int
 	default: 8
-	desc: Mouse button to activate the "Back" command in browser window
+	desc: Mouse button that goes back
 
 field: preferences.mouse-forward-button
 	type: int
 	default: 9
-	desc: Mouse button to activate the "Forward" command in browser window
+	desc: Mouse button that goes forward
 
 field: preferences.mouse-use-extra-buttons
 	type: bool
 	default: true
-	desc: Use extra mouse button events in Nemo' browser window
+	desc: Use the extra mouse buttons for back and forward
 
 field: preferences.never-queue-file-ops
 	type: bool
 	default: false
-	desc: If true, all file operations will start immediately
+	desc: Start every file operation at once rather than queueing them
+
+field: preferences.remember-folder-settings
+	type: bool
+	default: false
+	desc: "Each folder keeps its own view, zoom, sort, and columns"
+	# aliases: [per-folder view, folder view memory]
+
+field: preferences.remember-folder-sort
+	type: bool
+	default: false
+	desc: "Each folder keeps its own sort. A folder without one takes the sort of the nearest parent folder that has one"
+	# aliases: [per-folder sort, folder sort memory, sort order]
+
+field: preferences.rename-selects-whole-name
+	type: bool
+	default: true
+	desc: "Renaming selects the whole name, extension included"
+	# aliases: [file extension, f2]
+
+field: preferences.rename-swap-keys
+	type: bool
+	default: false
+	desc: "Under Nemo Anywhere, F2 selects the whole name and Shift+F2 leaves the extension out"
+	# aliases: [file extension, f2, shift+f2, whole name]
+
+field: preferences.paste-target
+	type: string
+	allowed: [nemo-anywhere, nemo-classic, macos-dolphin]
+	default: nemo-anywhere
+	desc: Where pasted and new items go
+	# aliases: [paste into, new folder, target folder, dolphin, finder]
 
 field: preferences.quick-renames-with-pause-in-between
 	type: bool
 	default: false
-	desc: Enables renaming of icons by two times clicking with pause between clicks
+	desc: Start a rename with 2 slow clicks on a name
+
+field: preferences.selection-model
+	type: string
+	allowed: [nemo-anywhere-v1, nemo-classic, nemo-anywhere]
+	default: nemo-anywhere
+	desc: How clicks and keys select and focus files and folders
+	# aliases: [behavior model, emulation, explorer, finder]
 
 field: preferences.show-advanced-permissions
 	type: bool
 	default: false
-	desc: Show advanced permissions in the file property dialog
+	desc: "Show permissions in the Properties window as Unix-style boxes, with the rarer options too"
+	# aliases: [chmod, rwx, octal]
 
 field: preferences.show-bookmarks-in-to-menus
 	type: bool
 	default: true
-	desc: Whether to list bookmarks in the Move To/Copy To menus
+	desc: List bookmarks in the Move To and Copy To menus
 
 field: preferences.show-compact-view-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Compact View button in nemo toolbar
+	desc: "Show the Compact view button on the toolbar"
 
 field: preferences.show-computer-icon-toolbar
 	type: bool
 	default: false
-	desc: Show Computer button in nemo toolbar
+	desc: "Show the Computer button on the toolbar"
 
 field: preferences.show-directory-item-counts
 	type: string
-	allowed: always, local-only, never
+	allowed: [always, local-only, never]
 	default: local-only
-	desc: When to show number of items in a folder
+	desc: When to count what is in a folder
+	# aliases: [folder size, item count]
 
 field: preferences.show-edit-icon-toolbar
 	type: bool
 	default: true
-	desc: Show toggle button location entry/pathbar
+	desc: Show the button that swaps the path buttons for a typed location
 
 field: preferences.show-full-path-titles
 	type: bool
 	default: false
-	desc: Whether to show the full path of the current view in the title bar and tab bars
+	desc: Show the whole path in the title bar and on tabs
+	# aliases: [title bar, window title]
 
 field: preferences.show-hidden-files
 	type: bool
 	default: false
-	desc: Whether to show hidden files
+	desc: "Show hidden files and folders"
+	# aliases: [dot files, dotfiles, hidden items, invisible files]
 
 field: preferences.show-home-icon-toolbar
 	type: bool
 	default: false
-	desc: Show Home button in nemo toolbar
+	desc: "Show the Home button on the toolbar"
 
 field: preferences.show-icon-view-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Icon View button in nemo toolbar
+	desc: "Show the Icon view button on the toolbar"
 
 field: preferences.show-image-thumbnails
 	type: string
-	allowed: always, local-only, never
+	allowed: [always, local-only, never]
 	default: local-only
-	desc: When to show thumbnails of image files
+	desc: When to draw thumbnails
+	# aliases: [previews, preview images]
+
+field: preferences.show-image-view-icon-toolbar
+	type: bool
+	default: true
+	desc: "Show the Image thumbnail view button on the toolbar"
 
 field: preferences.show-list-view-icon-toolbar
 	type: bool
 	default: true
-	desc: Show List View button in nemo toolbar
+	desc: "Show the Detailed view button on the toolbar"
 
 field: preferences.show-location-entry
 	type: bool
 	default: false
-	desc: Show the location entry by default
+	desc: Start with a typed location instead of path buttons
 
 field: preferences.show-new-folder-icon-toolbar
 	type: bool
 	default: false
-	desc: Show new folder button in nemo toolbar
+	desc: "Show the New folder button on the toolbar"
 
 field: preferences.show-next-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Next button in nemo toolbar
+	desc: "Show the Next button on the toolbar"
 
 field: preferences.show-open-in-terminal-toolbar
 	type: bool
 	default: false
-	desc: Show open in terminal in the nemo toolbar
+	desc: "Show the Open in terminal button on the toolbar"
 
 field: preferences.show-places-in-to-menus
 	type: bool
 	default: true
-	desc: Whether to list places in the Move To/Copy To menus
+	desc: List places in the Move To and Copy To menus
 
 field: preferences.show-previous-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Previous button in nemo toolbar
+	desc: "Show the Previous button on the toolbar"
 
 field: preferences.show-reload-icon-toolbar
 	type: bool
 	default: false
-	desc: Show refresh button in nemo toolbar
+	desc: "Show the Refresh button on the toolbar"
 
 field: preferences.show-root-warning
 	type: bool
 	default: true
-	desc: Show warning when opening as root
+	desc: Warn before opening a window as root
 
 field: preferences.show-search-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Search button in nemo toolbar
+	desc: "Show the Search button on the toolbar"
+
+field: preferences.show-shortcut-extension
+	type: bool
+	default: false
+	desc: Count a shortcut's .lnk or .desktop extension as part of its name
 
 field: preferences.show-show-thumbnails-toolbar
 	type: bool
 	default: false
-	desc: Show Thumbnails button in nemo toolbar
+	desc: "Show the Show thumbnails button on the toolbar"
 
 field: preferences.show-toggle-extra-pane-toolbar
 	type: bool
 	default: false
-	desc: Show Extra Pane button in nemo toolbar
+	desc: "Show the Extra pane button on the toolbar"
 
 field: preferences.show-up-icon-toolbar
 	type: bool
 	default: true
-	desc: Show Up button in nemo toolbar
+	desc: "Show the Up button on the toolbar"
 
 field: preferences.size-prefixes
 	type: string
-	allowed: base-10, base-10-full, base-2, base-2-full
-	default: base-10
-	desc: Prefixes used for file sizes
+	allowed: [base-10, base-10-full, base-2, base-2-full]
+	default: base-2
+	desc: Whether sizes count in 1024s or 1000s
+	# aliases: [units, kib, kb, binary units, decimal units]
 
 field: preferences.sort-directories-first
 	type: bool
 	default: true
-	desc: Show folders first in windows
+	desc: "List folders before files, whatever the sort"
+	# aliases: [folders on top, folders before files, group folders]
 
 field: preferences.sort-favorites-first
 	type: bool
 	default: true
-	desc: Show favorites first in windows
+	desc: "List favorites before other files, whatever the sort"
 
 field: preferences.start-with-dual-pane
 	type: bool
 	default: false
-	desc: Whether to default to showing dual-pane view when a new window is opened
+	desc: "Open each new window with 2 panes side by side"
+	# aliases: [split view, dual pane, two panes, commander]
 
 field: preferences.swap-trash-delete
 	type: bool
 	default: false
-	desc: Whether to swap the hotkeys for Trash and Delete
+	desc: Swap the Trash and Delete keys
+	# aliases: [delete key, shift delete]
+
+field: preferences.tab-width-max-percent
+	type: int
+	default: 25
+	desc: "Widest a tab may get, as a percentage of the tab strip"
+
+field: preferences.tab-width-min-percent
+	type: int
+	default: 10
+	desc: "Narrowest a tab may get, as a percentage of the tab strip"
 
 field: preferences.tabs-open-position
 	type: string
-	allowed: after-current-tab, end
+	allowed: [after-current-tab, end]
 	default: after-current-tab
-	desc: Where to position newly open tabs in browser windows.
+	desc: Where a new tab goes
 
 field: preferences.thumbnail-limit
 	type: int
-	default: 1048576
-	desc: Maximum image size for thumbnailing
+	default: 104857600
+	desc: "Largest image a thumbnail is made for, in bytes"
+	# aliases: [preview size limit, max file size]
 
 field: preferences.thumbnail-threads
 	type: int
 	default: -1
-	desc: Number of threads to dedicate to thumbnailing. -1 to let the program decide. The maximum allowed threads is half the number of logical processors, regardless of what is set here. If you change this setting you must restart Nemo for it to take effect.
+	desc: "Threads used to make thumbnails, -1 for half the processors. Takes effect on restart."
 
 field: preferences.tooltips-in-icon-view
 	type: bool
 	default: false
-	desc: Show tooltips when hovering on items in an icon or compact view
+	desc: "Show a tooltip when the pointer rests on an item in icon and compact view"
+	# aliases: [hover, info tips, flyover]
 
 field: preferences.tooltips-in-list-view
 	type: bool
 	default: false
-	desc: Show tooltips when hovering on items in a list view
-
-field: preferences.tooltips-on-desktop
-	type: bool
-	default: false
-	desc: Show tooltips for desktop items
+	desc: "Show a tooltip when the pointer rests on an item in detailed view"
 
 field: preferences.tooltips-show-access-date
 	type: bool
 	default: false
-	desc: Show file accessed date in tooltip
+	desc: "Show the accessed date in a tooltip"
 
 field: preferences.tooltips-show-birth-date
 	type: bool
 	default: false
-	desc: Show file creation (birth) date in tooltip
+	desc: Show the creation date in a tooltip
 
 field: preferences.tooltips-show-file-type
 	type: bool
 	default: false
-	desc: Show detailed file type in tooltip
+	desc: "Show the detailed file type in a tooltip"
 
 field: preferences.tooltips-show-mod-date
 	type: bool
 	default: false
-	desc: Show file modified date in tooltip
+	desc: "Show the modified date in a tooltip"
 
 field: preferences.tooltips-show-path
 	type: bool
 	default: false
-	desc: Show full path in tooltip
+	desc: "Show the item's location in a tooltip"
 
 field: preferences.treat-root-as-normal
 	type: bool
 	default: false
-	desc: Suppress any safeguards when running nemo/nemo-desktop as the root user. For some systems there is only a root user.
+	desc: Drop the safeguards that apply when running as root
+
+field: preferences.window-per-process
+	type: bool
+	default: true
+	desc: Each new window runs as its own process
+
+field: preferences.zoom-resizes-window
+	type: bool
+	default: true
+	desc: Zooming in or out from the keyboard or the View menu resizes the window to match
+	# aliases: [zoom, window size, resize window]
+
+field: preferences.menu-config.background-menu-compress
+	type: bool
+	default: true
+	desc: "Show Compress when right-clicking empty space"
+
+field: preferences.menu-config.background-menu-copy-path
+	type: bool
+	default: true
+	desc: "Show Copy path when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-create-new-folder
 	type: bool
 	default: true
-	desc: Show the background context menu's Create New Folder item.
+	desc: "Show Create new folder when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-open-as-root
 	type: bool
 	default: true
-	desc: Show the background context menu's Open as Root item.
+	desc: "Show Open as root when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-open-in-terminal
 	type: bool
 	default: true
-	desc: Show the background context menu's Open in Terminal item.
+	desc: "Show Open in terminal when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-paste
 	type: bool
 	default: true
-	desc: Show the background context menu's Paste item.
+	desc: "Show Paste when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-properties
 	type: bool
 	default: true
-	desc: Show the background context menu's Properties item.
+	desc: "Show Properties when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-scripts
 	type: bool
 	default: true
-	desc: Show the background context menu's Scripts submenu.
+	desc: "Show Scripts when right-clicking empty space"
 
 field: preferences.menu-config.background-menu-show-hidden-files
 	type: bool
 	default: true
-	desc: Show the background context menu's Show Hidden Files item.
-
-field: preferences.menu-config.desktop-menu-customize
-	type: bool
-	default: true
-	desc: Show the background context menu's Customize item (new-style desktop only).
+	desc: "Show Show hidden files when right-clicking empty space"
 
 field: preferences.menu-config.iconview-menu-arrange-items
 	type: bool
 	default: true
-	desc: Show the background context menu's Arrange Items submenu (icon view only).
+	desc: "Show Arrange items when right-clicking empty space in icon view"
 
 field: preferences.menu-config.iconview-menu-organize-by-name
 	type: bool
 	default: true
-	desc: Show the background context menu's Organize by Name item (icon view only).
+	desc: "Show Organize by name when right-clicking empty space in icon view"
+
+field: preferences.menu-config.selection-menu-compress
+	type: bool
+	default: true
+	desc: "Show Compress when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-copy
 	type: bool
 	default: true
-	desc: Show the selection context menu's Copy item.
+	desc: "Show Copy when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-copy-to
 	type: bool
 	default: false
-	desc: Show the selection context menu's Copy To submenu.
+	desc: "Show Copy to when right-clicking selected items"
+
+field: preferences.menu-config.selection-menu-copy-path
+	type: bool
+	default: true
+	desc: "Show Copy path when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-cut
 	type: bool
 	default: true
-	desc: Show the selection context menu's Cut item.
+	desc: "Show Cut when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-duplicate
 	type: bool
 	default: false
-	desc: Show the selection context menu's Duplicate item.
+	desc: "Show Duplicate when right-clicking selected items"
+
+field: preferences.menu-config.selection-menu-extract
+	type: bool
+	default: true
+	desc: "Show Extract when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-favorite
 	type: bool
 	default: true
-	desc: Show the selection context menu's Favorite/Unfavorite item.
+	desc: "Show Favorite when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-make-link
 	type: bool
-	default: false
-	desc: Show the selection context menu's Create Link item.
+	default: true
+	desc: "Show Make symlink or shortcut when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-move-to
 	type: bool
 	default: false
-	desc: Show the selection context menu's Move To submenu.
+	desc: "Show Move to when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-move-to-trash
 	type: bool
 	default: true
-	desc: Show the selection context menu's Move to Trash item.
+	desc: "Show Move to Trash when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open
 	type: bool
 	default: true
-	desc: Show the selection context menu's Open item.
+	desc: "Show Open when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-as-root
 	type: bool
 	default: true
-	desc: Show the selection context menu's Open As Root item.
+	desc: "Show Open as root when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-new-tab
 	type: bool
 	default: true
-	desc: Show the selection context menu's Open in New Tab item.
+	desc: "Show Open in new tab when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-new-window
 	type: bool
 	default: true
-	desc: Show the selection context menu's Open in New Window item.
+	desc: "Show Open in new window when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-open-in-terminal
 	type: bool
 	default: true
-	desc: Show the selection context menu's Open in Terminal item.
+	desc: "Show Open in terminal when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-paste
 	type: bool
 	default: true
-	desc: Show the selection context menu's Paste item.
+	desc: "Show Paste when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-pin
 	type: bool
 	default: true
-	desc: Show the selection context menu's Pin/Unpin item.
+	desc: "Show Pin when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-properties
 	type: bool
 	default: true
-	desc: Show the selection context menu's Properties item.
+	desc: "Show Properties when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-rename
 	type: bool
 	default: true
-	desc: Show the selection context menu's Rename item.
+	desc: "Show Rename when right-clicking selected items"
 
 field: preferences.menu-config.selection-menu-scripts
 	type: bool
 	default: true
-	desc: Show the selection context menu's Scripts submenu.
+	desc: "Show Scripts when right-clicking selected items"
 
 field: search.disabled-search-helpers
 	type: string-array
-	desc: List of search helper filenames to skip when using content search.
+	desc: Content-search helpers to skip
+
+field: search.group-by-folder
+	type: bool
+	default: false
+	desc: Group results under the folder holding them instead of one flat list
 
 field: search.search-content-case-sensitive
 	type: bool
 	default: false
-	desc: Stores the most recent state of the content search case toggle
 
 field: search.search-content-use-raw
 	type: bool
 	default: false
-	desc: Treat patterns as raw bytes, not utf-8
+	desc: Match content as raw bytes rather than text
 
 field: search.search-content-use-regex
 	type: bool
 	default: false
-	desc: Stores the most recent state of the content search regex toggle
 
 field: search.search-file-case-sensitive
 	type: bool
 	default: false
-	desc: Stores the most recent state of the file search case toggle
 
 field: search.search-files-recursively
 	type: bool
 	default: true
-	desc: Recurse into subfolders when performing a search
 
 field: search.search-files-use-regex
 	type: bool
 	default: false
-	desc: Stores the most recent state of the file search regex toggle
 
 field: search.search-regex-format
 	type: string
 	default: pcre
-	desc: valid formats: pcre, javascript
+	desc: "Regex flavor: pcre or javascript"
 
 field: search.search-reverse-sort
 	type: bool
 	default: false
-	desc: Reverse the direction of the sort when viewing search results
 
 field: search.search-skip-folders
 	type: string-array
-	default: /dev, /proc, /sys, dosdevices, .git
-	desc: Paths or folder names to never recurse into when searching
+	default: [/dev, /proc, /sys, dosdevices, .git]
+	desc: Paths or folder names a search never enters
 
 field: search.search-sort-column
 	type: string
 	default: ""
-	desc: Column to sort on when viewing search results
 
 field: search.search-visible-columns
 	type: string-array
-	desc: Saved list of columns visible in the search view.
 
-field: sidebar-panels.tree.show-only-directories
+field: state.first-run-done
 	type: bool
-	default: true
-	desc: Only show folders in the tree side pane
+	default: false
+	desc: Clear this to get the platform's default bookmarks back on the next start.
 
 field: thumbnailers.disable
 	type: string-array
-	desc: Disable external thumbnailers for these mime types
+	desc: Mime types not to use an external thumbnailer for
 
 field: thumbnailers.disable-all
 	type: bool
 	default: false
-	desc: Disable all external thumbnailers
+
+field: windows.path-separator
+	type: string
+	allowed: [backslash, slash]
+	default: backslash
+	desc: Which separator paths are shown with
+
+field: windows.allow-slash-input
+	type: bool
+	default: true
+	desc: Accept a forward slash as a separator in a typed location
+
+field: windows.show-dot-files
+	type: bool
+	default: false
+	desc: Show files whose name starts with a dot. Separate from the Windows hidden flag.
+
+field: windows.use-search-index
+	type: bool
+	default: false
+	desc: Answer a search from the Windows Search index where the folder is indexed
+
+field: windows.associations
+	type: string-array
+	desc: "The program to open a type with, as <extension>=<command line> with %1 for the file"
+
+field: windows.terminal-candidates
+	type: string-array
+	default: [wt.exe, pwsh.exe, powershell.exe, cmd.exe]
+	desc: "Terminals to try for Open in Terminal, in order"
 
 field: window-state.bookmarks-expanded
 	type: bool
 	default: true
-	desc: Expand Bookmark section in places sidebar
 
 field: window-state.devices-expanded
 	type: bool
 	default: true
-	desc: Expand Devices section in places sidebar
 
 field: window-state.geometry
 	type: string
 	default: ""
-	desc: The geometry string for a navigation window.
 
 field: window-state.maximized
 	type: bool
 	default: false
-	desc: Whether the navigation window should be maximized.
 
 field: window-state.my-computer-expanded
 	type: bool
 	default: true
-	desc: Expand My Computer section in places sidebar
 
 field: window-state.network-expanded
 	type: bool
 	default: true
-	desc: Expand Network section in places sidebar
-
-field: window-state.side-pane-view
-	type: string
-	default: places
-	desc: Side pane view
 
 field: window-state.sidebar-bookmark-breakpoint
 	type: int
 	default: -1
-	desc: Index of the bookmark list to jump to the dedicated sidebar bookmark section
+	desc: Bookmark index where the dedicated sidebar section starts
+
+field: window-state.sidebar-tree-width
+	type: int
+	default: 480
+	desc: Width of the tree view pane
 
 field: window-state.sidebar-width
 	type: int
-	default: 170
-	desc: Width of the side pane
-
-field: window-state.start-with-location-bar
-	type: bool
-	default: true
-	desc: Show location bar in new windows
+	default: 240
+	desc: Width of the places pane
 
 field: window-state.start-with-menu-bar
 	type: bool
 	default: true
-	desc: Show menu bar in new windows
+	desc: Show the menu bar in new windows
 
-field: window-state.start-with-sidebar
+field: window-state.start-with-places
 	type: bool
 	default: true
-	desc: Show side pane in new windows
+	desc: Show the places pane in new windows
 
 field: window-state.start-with-status-bar
 	type: bool
 	default: true
-	desc: Show status bar in new windows
+	desc: Show the status bar in new windows
 
 field: window-state.start-with-toolbar
 	type: bool
 	default: true
-	desc: Show toolbar in new windows
+	desc: Show the toolbar in new windows
 
+field: window-state.start-with-tree
+	type: bool
+	default: false
+	desc: Show the tree view pane in new windows

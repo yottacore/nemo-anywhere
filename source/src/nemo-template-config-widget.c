@@ -10,8 +10,14 @@
 #include "nemo-file.h"
 #include "nemo-global-preferences.h"
 #include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-file-operations.h>
+#include <libnemo-private/nemo-program-choosing.h>
+#include "nemo-error-reporting.h"
 
 #include <glib.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-launch-win32.h>
+#endif
 
 G_DEFINE_TYPE (NemoTemplateConfigWidget, nemo_template_config_widget, NEMO_TYPE_CONFIG_BASE_WIDGET);
 
@@ -41,6 +47,15 @@ static GtkTargetEntry drop_targets[] = {
 static void refresh_widget (NemoTemplateConfigWidget *widget);
 static void start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row);
 static void template_info_free (TemplateInfo *info);
+/* NULL once the settings dialog is gone. */
+static GtkWindow *
+widget_window (gpointer widget)
+{
+    GtkWidget *top = gtk_widget_get_toplevel (GTK_WIDGET (widget));
+
+    return GTK_IS_WINDOW (top) ? GTK_WINDOW (top) : NULL;
+}
+
 static void
 template_info_free (TemplateInfo *info)
 {
@@ -66,10 +81,10 @@ cancel_file_monitors (NemoTemplateConfigWidget *widget)
 }
 
 static void
-on_dir_changed (GFileMonitor     *monitor,
-                GFile            *file,
-                GFile            *other_file,
-                GFileMonitorEvent event_type,
+on_dir_changed (G_GNUC_UNUSED GFileMonitor     *monitor,
+                G_GNUC_UNUSED GFile            *file,
+                G_GNUC_UNUSED GFile            *other_file,
+                G_GNUC_UNUSED GFileMonitorEvent event_type,
                 gpointer          user_data)
 {
     NemoTemplateConfigWidget *widget = NEMO_TEMPLATE_CONFIG_WIDGET (user_data);
@@ -93,7 +108,7 @@ monitor_path (NemoTemplateConfigWidget *widget, const gchar *path)
 }
 
 static void
-on_row_selected (GtkWidget *box,
+on_row_selected (G_GNUC_UNUSED GtkWidget *box,
                   GtkWidget *row,
                   gpointer   user_data)
 {
@@ -105,7 +120,7 @@ on_row_selected (GtkWidget *box,
 }
 
 static void
-on_row_activated (GtkWidget *box,
+on_row_activated (G_GNUC_UNUSED GtkWidget *box,
                   GtkWidget *row,
                   gpointer   user_data)
 {
@@ -289,7 +304,7 @@ refresh_widget (NemoTemplateConfigWidget *widget)
 }
 
 static void
-on_remove_row_clicked (GtkWidget *button, gpointer user_data)
+on_remove_row_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
     NemoTemplateConfigWidget *widget = NEMO_TEMPLATE_CONFIG_WIDGET (user_data);
     GtkListBoxRow *row = gtk_list_box_get_selected_row (GTK_LIST_BOX (NEMO_CONFIG_BASE_WIDGET (widget)->listbox));
@@ -299,9 +314,15 @@ on_remove_row_clicked (GtkWidget *button, gpointer user_data)
     }
 
     TemplateInfo *info = g_object_get_data (G_OBJECT (row), "template-info");
-    GFile *file = g_file_new_for_path (info->path);
-    g_file_delete_async (file, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
-    g_object_unref (file);
+    GtkWidget *toplevel = gtk_widget_get_toplevel (GTK_WIDGET (widget));
+    GList *files = g_list_prepend (NULL, g_file_new_for_path (info->path));
+
+    /* A template is a file of the person's own. It goes to the trash through
+     * the same job as any other, so it is asked about and logged. */
+    nemo_file_operations_trash_or_delete (files,
+                                          GTK_IS_WINDOW (toplevel) ? GTK_WINDOW (toplevel) : NULL,
+                                          NULL, NULL);
+    g_list_free_full (files, g_object_unref);
 }
 
 static void
@@ -310,10 +331,54 @@ on_rename_entry_changed (GtkEditable *editable, gpointer user_data)
     GtkDialog *dialog = GTK_DIALOG (user_data);
     GtkEntry *entry = GTK_ENTRY (editable);
     gchar *text = g_strdup (gtk_entry_get_text (entry));
+    gboolean name_ok = nemo_name_hint_update (g_object_get_data (G_OBJECT (dialog), "name-hint"),
+                                              gtk_entry_get_text (entry));
 
     g_strstrip (text); 
-    gtk_widget_set_sensitive (gtk_dialog_get_widget_for_response (dialog, GTK_RESPONSE_ACCEPT), *text != '\0');
+    gtk_widget_set_sensitive (gtk_dialog_get_widget_for_response (dialog, GTK_RESPONSE_ACCEPT),
+                              *text != '\0' && name_ok);
     g_free (text);
+}
+
+typedef struct {
+    NemoTemplateConfigWidget *widget;
+    gchar *new_name;
+} TemplateRename;
+
+static void
+template_renamed (GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    TemplateRename *rename = user_data;
+    GError *error = NULL;
+    GFile *renamed = g_file_set_display_name_finish (G_FILE (source), res, &error);
+
+    if (renamed != NULL) {
+        g_object_unref (renamed);
+    } else {
+        NemoFile *file = nemo_file_get (G_FILE (source));
+
+        nemo_report_error_renaming_file (file, rename->new_name, error, widget_window (rename->widget));
+        nemo_file_unref (file);
+        g_error_free (error);
+    }
+
+    g_object_unref (rename->widget);
+    g_free (rename->new_name);
+    g_free (rename);
+}
+
+void
+nemo_template_config_widget_rename (NemoTemplateConfigWidget *widget,
+                                    const gchar              *path,
+                                    const gchar              *new_name)
+{
+    GFile *file = g_file_new_for_path (path);
+    TemplateRename *rename = g_new0 (TemplateRename, 1);
+
+    rename->widget = g_object_ref (widget);
+    rename->new_name = g_strdup (new_name);
+    g_file_set_display_name_async (file, new_name, G_PRIORITY_DEFAULT, NULL, template_renamed, rename);
+    g_object_unref (file);
 }
 
 static void
@@ -337,13 +402,15 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
     GtkWidget *entry = gtk_entry_new ();
     gtk_entry_set_activates_default (GTK_ENTRY (entry), TRUE);
     gtk_box_pack_start (GTK_BOX (content), entry, FALSE, FALSE, 0);
+    GtkWidget *hint = nemo_name_hint_new ();
+    gtk_box_pack_start (GTK_BOX (content), hint, FALSE, FALSE, 0);
+    g_object_set_data (G_OBJECT (rename_dialog), "name-hint", hint);
     gtk_entry_set_text (GTK_ENTRY (entry), info->name);
     g_signal_connect (GTK_EDITABLE (entry), "changed", G_CALLBACK (on_rename_entry_changed), rename_dialog);
 
     gtk_widget_show_all (rename_dialog);
     response = gtk_dialog_run (GTK_DIALOG (rename_dialog));
     if (response == GTK_RESPONSE_ACCEPT) {
-        GFile *file = g_file_new_for_path (info->path);
         gchar **basename_tuple = get_filename_tuple (info->path);
         gchar *new_name = NULL;
 
@@ -355,8 +422,7 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
 
         g_strfreev (basename_tuple);
 
-        g_file_set_display_name_async (file, new_name, G_PRIORITY_DEFAULT, NULL, NULL, NULL);
-        g_object_unref (file);
+        nemo_template_config_widget_rename (widget, info->path, new_name);
         g_free (new_name);
     }
 
@@ -364,50 +430,83 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
 }
 
 static void
-import_template (NemoTemplateConfigWidget *widget,
-                 const gchar              *filename)
+templates_added (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean success, gpointer user_data)
 {
-    GFile *source, *dest;
-    gchar *basename, *template_dir, *dest_path;
+    NemoTemplateConfigWidget *widget = user_data;
 
-    if (!g_path_is_absolute (filename) && !g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
-        g_warning ("Invalid file path or uri: %s", filename);
-        return;
+    /* Nothing is watching the folder to list it. */
+    if (widget->dir_monitors == NULL && widget_window (widget) != NULL) {
+        refresh_widget (widget);
     }
+
+    g_object_unref (widget);
+}
+
+/* Returns: (transfer full) (nullable): the URI, or NULL for something that's neither a full path nor a URI */
+static gchar *
+import_source_uri (const gchar *filename)
+{
+    GFile *source;
+    gchar *uri;
 
     if (g_path_is_absolute (filename)) {
         source = g_file_new_for_path (filename);
-    }
-    else
-    if (g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
+    } else if (g_uri_is_valid (filename, G_URI_FLAGS_NONE, NULL)) {
         source = g_file_new_for_uri (filename);
-    }
-    else {
+    } else {
         g_warning ("Invalid file path or uri: %s", filename);
+        return NULL;
+    }
+
+    uri = g_file_get_uri (source);
+    g_object_unref (source);
+
+    return uri;
+}
+
+/* Through the copy job, as Remove goes through the trash job: a name already in the folder gets the usual conflict question, rather than a copy that replaced the old template unasked. One job for a whole drop, so the question's "apply to all" covers it. */
+static void
+import_uris (NemoTemplateConfigWidget *widget, const GList *uris)
+{
+    gchar *template_dir;
+    GFile *dir;
+    gchar *dir_uri;
+
+    if (uris == NULL) {
         return;
     }
 
-    basename = g_file_get_basename (source);
     nemo_ensure_valid_templates_directory ();
     template_dir = nemo_get_templates_directory ();
-    dest_path = g_build_filename (template_dir, basename, NULL);
-    dest = g_file_new_for_path (dest_path);
+    dir = g_file_new_for_path (template_dir);
+    dir_uri = g_file_get_uri (dir);
 
-    g_file_copy_async (source, dest, G_FILE_COPY_OVERWRITE, G_PRIORITY_DEFAULT, NULL, NULL, NULL, NULL, NULL);
+    nemo_file_operations_copy_move (uris, NULL, dir_uri, GDK_ACTION_COPY, GTK_WIDGET (widget),
+                                    templates_added, g_object_ref (widget));
 
-    g_free (basename);
+    g_free (dir_uri);
+    g_object_unref (dir);
     g_free (template_dir);
-    g_free (dest_path);
-    g_object_unref (source);
-    g_object_unref (dest);
+}
 
-    if (g_list_length (widget->dir_monitors) == 0) {
-        refresh_widget (widget);
+void
+nemo_template_config_widget_import (NemoTemplateConfigWidget *widget,
+                                    const gchar              *filename)
+{
+    gchar *uri = import_source_uri (filename);
+    GList *uris;
+
+    if (uri == NULL) {
+        return;
     }
+
+    uris = g_list_prepend (NULL, uri);
+    import_uris (widget, uris);
+    g_list_free_full (uris, g_free);
 }
 
 static gboolean
-file_has_valid_app_association (const GtkFileFilterInfo *filter_info, gpointer data)
+file_has_valid_app_association (const GtkFileFilterInfo *filter_info, G_GNUC_UNUSED gpointer data)
 {
     g_autofree gchar *content_type = g_content_type_from_mime_type (filter_info->mime_type);
     g_autoptr(GAppInfo) app_info = g_app_info_get_default_for_type (content_type, FALSE);
@@ -416,7 +515,7 @@ file_has_valid_app_association (const GtkFileFilterInfo *filter_info, gpointer d
 }
 
 static void
-on_new_template_clicked (GtkWidget *button, gpointer user_data)
+on_new_template_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
     NemoTemplateConfigWidget *widget = NEMO_TEMPLATE_CONFIG_WIDGET (user_data);
     GtkWidget *dialog;
@@ -444,7 +543,7 @@ on_new_template_clicked (GtkWidget *button, gpointer user_data)
         gchar *selected_filename = gtk_file_chooser_get_filename (file_chooser);
 
         if (selected_filename != NULL) {
-            import_template (widget, selected_filename);
+            nemo_template_config_widget_import (widget, selected_filename);
         }
 
         g_free (selected_filename);
@@ -453,8 +552,22 @@ on_new_template_clicked (GtkWidget *button, gpointer user_data)
     gtk_widget_destroy (dialog);
 }
 
+#ifndef G_OS_WIN32
 static void
-on_rename_row_clicked (GtkWidget *button, gpointer user_data)
+template_opened (G_GNUC_UNUSED GObject *source, GAsyncResult *res, gpointer user_data)
+{
+    GError *error = NULL;
+
+    if (!g_app_info_launch_default_for_uri_finish (res, &error)) {
+        nemo_show_start_error (widget_window (user_data), error);
+        g_error_free (error);
+    }
+    g_object_unref (user_data);
+}
+#endif
+
+static void
+on_rename_row_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
     NemoTemplateConfigWidget *widget = NEMO_TEMPLATE_CONFIG_WIDGET (user_data);
     GtkWidget *row = GTK_WIDGET (gtk_list_box_get_selected_row (GTK_LIST_BOX (NEMO_CONFIG_BASE_WIDGET (widget)->listbox)));
@@ -467,7 +580,7 @@ on_rename_row_clicked (GtkWidget *button, gpointer user_data)
 }
 
 static void
-on_edit_template_clicked (GtkWidget *button, gpointer user_data)
+on_edit_template_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
 {
     NemoTemplateConfigWidget *widget = NEMO_TEMPLATE_CONFIG_WIDGET (user_data);
     GtkWidget *row = GTK_WIDGET (gtk_list_box_get_selected_row (GTK_LIST_BOX (NEMO_CONFIG_BASE_WIDGET (widget)->listbox)));
@@ -477,20 +590,32 @@ on_edit_template_clicked (GtkWidget *button, gpointer user_data)
     }
 
     TemplateInfo *info = g_object_get_data (G_OBJECT (row), "template-info");
+
+#ifdef G_OS_WIN32
+    GError *error = NULL;
+
+    if (!nemo_launch_win32_open_path (info->path, NULL, &error)) {
+        nemo_show_start_error (GTK_WINDOW (gtk_widget_get_toplevel (row)), error);
+        g_clear_error (&error);
+    }
+#else
     GFile *file = g_file_new_for_path (info->path);
     gchar *uri = g_file_get_uri (file);
     g_object_unref (file);
 
     GAppLaunchContext *context = G_APP_LAUNCH_CONTEXT (gdk_display_get_app_launch_context (gdk_display_get_default ()));
 
-    g_app_info_launch_default_for_uri_async (uri, context, NULL, NULL, NULL);
+    nemo_launch_context_use_user_environ (context);
+
+    g_app_info_launch_default_for_uri_async (uri, context, NULL, template_opened, g_object_ref (widget));
     g_object_unref (context);
 
     g_free (uri);
+#endif
 }
 
 static void
-on_open_folder_clicked (GtkWidget *button, NemoTemplateConfigWidget *widget)
+on_open_folder_clicked (G_GNUC_UNUSED GtkWidget *button, G_GNUC_UNUSED NemoTemplateConfigWidget *widget)
 {
     gchar *path = NULL;
     nemo_ensure_valid_templates_directory ();
@@ -500,17 +625,16 @@ on_open_folder_clicked (GtkWidget *button, NemoTemplateConfigWidget *widget)
     nemo_application_open_location (nemo_application_get_singleton (),
                                     location,
                                     NULL,
-                                    NEMO_APP_SLUG,
-                                    FALSE);
+                                    NEMO_APP_SLUG);
 
     g_free (path);
     g_object_unref (location);
 }
 
 static void
-on_drag_data_received(GtkWidget *widget,
+on_drag_data_received(G_GNUC_UNUSED GtkWidget *widget,
                       GdkDragContext *context,
-                      gint x, gint y,
+                      G_GNUC_UNUSED gint x, G_GNUC_UNUSED gint y,
                       GtkSelectionData *data,
                       guint target_type,
                       guint time,
@@ -526,15 +650,24 @@ on_drag_data_received(GtkWidget *widget,
             gchar **uris = g_uri_list_extract_uris((const gchar*)raw_data);
 
             if (uris != NULL && uris[0] != NULL) {
+                GList *list = NULL;
+
                 for (int i = 0; uris[i] != NULL; i++) {
-                    import_template (self, uris[i]);
+                    gchar *uri = import_source_uri (uris[i]);
+
+                    if (uri != NULL) {
+                        list = g_list_prepend (list, uri);
+                    }
                 }
 
-                g_strfreev(uris);
+                list = g_list_reverse (list);
+                import_uris (self, list);
+                g_list_free_full (list, g_free);
                 success = TRUE;
             }
+            g_strfreev (uris);
         } else if (target_type == TARGET_TEXT_PLAIN) {
-            import_template (self, (const gchar *) raw_data);
+            nemo_template_config_widget_import (self, (const gchar *) raw_data);
             success = TRUE;
         }
     }
@@ -545,9 +678,9 @@ on_drag_data_received(GtkWidget *widget,
 static gboolean
 on_drag_motion (GtkWidget *widget,
                 GdkDragContext *context,
-                gint x, gint y,
+                G_GNUC_UNUSED gint x, G_GNUC_UNUSED gint y,
                 guint time,
-                gpointer user_data)
+                G_GNUC_UNUSED gpointer user_data)
 {
     GdkAtom target = gtk_drag_dest_find_target(widget, context, NULL);
 
@@ -673,6 +806,7 @@ nemo_template_config_widget_init (NemoTemplateConfigWidget *self)
     on_row_selected (NEMO_CONFIG_BASE_WIDGET (self)->listbox, NULL, self);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_template_config_widget_new (void)
 {

@@ -26,6 +26,7 @@
 #define NEMO_ICON_CONTAINER_PRIVATE_H
 
 #include <eel/eel-glib-extensions.h>
+#include <eel/eel-gtk-extensions.h>
 #include <libnemo-private/nemo-icon-canvas-item.h>
 #include <libnemo-private/nemo-icon-container.h>
 #include <libnemo-private/nemo-icon-dnd.h>
@@ -38,6 +39,7 @@ typedef struct {
 
 	EelCanvasItem *selection_rectangle;
 	EelDRect prev_rect;
+	double end_x, end_y;		/* the pointer's corner, in world */
 	guint timer_id;
 
 	guint prev_x, prev_y;
@@ -45,6 +47,7 @@ typedef struct {
 	int last_adj_x;
 	int last_adj_y;
 	gboolean active;
+	guint button;
 } NemoIconRubberbandInfo;
 
 typedef enum {
@@ -130,6 +133,8 @@ struct NemoIconContainerDetails {
 
 	/* Current icon for keyboard navigation. */
 	NemoIcon *keyboard_focus;
+	/* Nemo Anywhere: the icon last clicked, where Ctrl and Shift keys count from while there's no keyboard focus. Never drawn, so a click shows no outline (2026112815520054). */
+	NemoIcon *click_focus;
 	NemoIcon *keyboard_rubberband_start;
 
 	/* Rubberbanding status. */
@@ -177,6 +182,17 @@ struct NemoIconContainerDetails {
 	StretchState stretch_start;
 	gboolean drag_allow_moves;
 
+	/* A band that starts once the press moves: a right press, or Ctrl or
+	 * Shift on an icon not yet selected. band_keep is Ctrl, which adds to
+	 * the selection where anything else replaces it. band_noted means each
+	 * icon's was_selected_before_rubberband is from before the press. */
+	guint band_pending;
+	gboolean band_keep;
+	gboolean band_noted;
+	int band_press_x, band_press_y;
+	EelMenuPress menu_press;
+	gboolean menu_on_icon;
+
 	gboolean icon_selected_on_button_down;
 	guint double_click_button[2];
 	gboolean skip_rename_on_release;
@@ -206,11 +222,13 @@ struct NemoIconContainerDetails {
 	/* Used to coalesce selection changed signals in some cases */
 	guint selection_changed_id;
 
-	/* zoom level */
-	int zoom_level;
-	
-	/* font sizes used to draw labels */
-	int font_size_table[NEMO_ZOOM_LEVEL_LARGEST + 1];
+	/* icon size in pixels, at a scale factor of 1 */
+	int icon_size;
+
+	/* points added to the label font. Flat across sizes in a window, since
+	   a name is a name whatever the icon under it is; the desktop sets its
+	   own. */
+	int label_font_offset;
 
 	/* State used so arrow keys don't wander if icons aren't lined up.
 	 */
@@ -253,12 +271,14 @@ struct NemoIconContainerDetails {
 	/* Is the container for a desktop window */
 	gboolean is_desktop;
 
+	/* Nemo Anywhere: every item draws the dim mark, selected or not. */
+	gboolean marks_all;
+
     /* Used by desktop grid container only */
     gboolean horizontal;
     gint h_adjust;
     gint v_adjust;
 
-    gboolean show_desktop_tooltips;
     gboolean show_icon_view_tooltips;
 
 	/* Ignore the visible area the next time the scroll region is recomputed */
@@ -302,6 +322,7 @@ struct NemoIconContainerDetails {
 
     gint ok_to_load_deferred_attrs;
     guint update_visible_icons_id;
+    guint reveal_icons_id;
 
     GQueue *lazy_icon_load_queue;
     guint lazy_icon_load_id;

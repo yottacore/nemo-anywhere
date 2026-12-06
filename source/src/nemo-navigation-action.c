@@ -96,6 +96,7 @@ fill_menu (NemoWindow *window,
 
 	slot = nemo_window_get_active_slot (window);
 	
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	list = back ? slot->back_list : slot->forward_list;
 	index = 0;
 	while (list != NULL) {
@@ -123,31 +124,17 @@ show_menu (NemoNavigationAction *self,
 	GtkWidget *menu;
 
 	window = self->priv->window;
-	
-	menu = gtk_menu_new ();
 
-	switch (self->priv->direction) {
-	case NEMO_NAVIGATION_DIRECTION_FORWARD:
-		fill_menu (window, menu, FALSE);
-		break;
-	case NEMO_NAVIGATION_DIRECTION_BACK:
-		fill_menu (window, menu, TRUE);
-		break;
- 	case NEMO_NAVIGATION_DIRECTION_UP:
- 		return;
- 	case NEMO_NAVIGATION_DIRECTION_RELOAD:
- 		return;
- 	case NEMO_NAVIGATION_DIRECTION_HOME:
- 		return;
- 	case NEMO_NAVIGATION_DIRECTION_COMPUTER:
- 		return;
- 	case NEMO_NAVIGATION_DIRECTION_EDIT:
- 		return;
-	default:
-		g_assert_not_reached ();
-		break;
+	/* Only history has a menu. */
+	if (self->priv->direction != NEMO_NAVIGATION_DIRECTION_FORWARD &&
+	    self->priv->direction != NEMO_NAVIGATION_DIRECTION_BACK) {
+		return;
 	}
 
+	menu = gtk_menu_new ();
+	fill_menu (window, menu, self->priv->direction == NEMO_NAVIGATION_DIRECTION_BACK);
+
+        eel_gtk_menu_destroy_on_close (GTK_MENU (menu));
         gtk_menu_popup (GTK_MENU (menu), NULL, NULL, NULL, NULL,
                         button, event_time);
 }
@@ -159,6 +146,7 @@ popup_menu_timeout_cb (gpointer data)
 {
         NemoNavigationAction *self = data;
 
+        self->priv->popup_timeout_id = 0;
         show_menu (self, 1, gtk_get_current_event_time ());
 
         return FALSE;
@@ -230,12 +218,12 @@ is_new_tab_event(GdkEventButton *event) {
 	   as new_tab_action only if it's an actual button press to prevent
 	   calling new_tab_action the third time. */
 	return (event->button == 2
-		|| (event->button == 1 && event->state & GDK_CONTROL_MASK))
+		|| (event->button == 1 && event->state & eel_gtk_primary_mask (event->window)))
 	       && event->type == GDK_BUTTON_PRESS;
 }
 
 static gboolean
-tool_button_press_cb (GtkButton *button,
+tool_button_press_cb (G_GNUC_UNUSED GtkButton *button,
                       GdkEventButton *event,
                       gpointer user_data)
 {
@@ -260,8 +248,8 @@ tool_button_press_cb (GtkButton *button,
 }
 
 static gboolean
-tool_button_release_cb (GtkButton *button,
-                        GdkEventButton *event,
+tool_button_release_cb (G_GNUC_UNUSED GtkButton *button,
+                        G_GNUC_UNUSED GdkEventButton *event,
                         gpointer user_data)
 {
         NemoNavigationAction *self = user_data;
@@ -319,7 +307,7 @@ static void
 nemo_navigation_action_set_property (GObject *object,
 					 guint prop_id,
 					 const GValue *value,
-					 GParamSpec *pspec)
+					 G_GNUC_UNUSED GParamSpec *pspec)
 {
 	NemoNavigationAction *nav;
 
@@ -346,7 +334,7 @@ static void
 nemo_navigation_action_get_property (GObject *object,
 					 guint prop_id,
 					 GValue *value,
-					 GParamSpec *pspec)
+					 G_GNUC_UNUSED GParamSpec *pspec)
 {
 	NemoNavigationAction *nav;
 

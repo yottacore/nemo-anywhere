@@ -47,6 +47,7 @@
 #include <libnemo-private/nemo-dnd.h>
 #include <libnemo-private/nemo-file-dnd.h>
 #include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-thumbnails.h>
 #include <libnemo-private/nemo-ui-utilities.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-icon-container.h>
@@ -54,8 +55,12 @@
 #include <libnemo-private/nemo-icon.h>
 #include <libnemo-private/nemo-link.h>
 #include <libnemo-private/nemo-metadata.h>
+#include <libnemo-private/nemo-folder-settings.h>
+#include <libnemo-private/nemo-column-utilities.h>
 #include <libnemo-private/nemo-clipboard.h>
 #include <libnemo-private/nemo-desktop-utils.h>
+#include <libnemo-private/nemo-thumbnail-memory.h>
+#include <libnemo-private/nemo-shortcuts.h>
 
 #define DEBUG_FLAG NEMO_DEBUG_ICON_VIEW
 #include <libnemo-private/nemo-debug.h>
@@ -111,6 +116,11 @@ struct NemoIconViewDetails
 	guint icon_merge_id;
 
 	gboolean compact;
+	/* Image thumbnail view: always at the picture size, whatever is in the folder. */
+	gboolean image;
+
+	guint render_ahead_id;
+	gboolean render_ahead_again;
 
 	gulong clipboard_handler_id;
 
@@ -132,42 +142,42 @@ static const SortCriterion sort_criteria[] = {
 		NEMO_FILE_SORT_BY_DISPLAY_NAME,
 		"name",
 		"Sort by Name",
-		N_("by _Name"),
+		N_("by _name"),
 		N_("Keep icons sorted by name in rows")
 	},
 	{
 		NEMO_FILE_SORT_BY_SIZE,
 		"size",
 		"Sort by Size",
-		N_("by _Size"),
+		N_("by _size"),
 		N_("Keep icons sorted by size in rows")
 	},
 	{
 		NEMO_FILE_SORT_BY_TYPE,
 		"type",
 		"Sort by Type",
-		N_("by _Type"),
+		N_("by _type"),
 		N_("Keep icons sorted by type in rows")
 	},
     {
         NEMO_FILE_SORT_BY_DETAILED_TYPE,
         "detailed_type",
         "Sort by Detailed Type",
-        N_("by _Detailed Type"),
+        N_("by _detailed type"),
         N_("Keep icons sorted by detailed type in rows")
     },
 	{
 		NEMO_FILE_SORT_BY_MTIME,
 		"modification date",
 		"Sort by Modification Date",
-		N_("by Modification _Date"),
+		N_("by modification _date"),
 		N_("Keep icons sorted by modification date in rows")
 	},
 	{
 		NEMO_FILE_SORT_BY_TRASHED_TIME,
 		"trashed",
 		"Sort by Trash Time",
-		N_("by T_rash Time"),
+		N_("by T_rash time"),
 		N_("Keep icons sorted by trash time in rows")
 	}
 };
@@ -175,8 +185,8 @@ static const SortCriterion sort_criteria[] = {
 static void                 nemo_icon_view_set_directory_sort_by        (NemoIconView           *icon_view,
 									     NemoFile         *file,
 									     const char           *sort_by);
-static void                 nemo_icon_view_set_zoom_level               (NemoIconView           *view,
-									     NemoZoomLevel     new_level,
+static void                 set_icon_size                              (NemoIconView           *view,
+									     gint                  new_size,
 									     gboolean              always_emit);
 static void                 nemo_icon_view_update_click_mode            (NemoIconView           *icon_view);
 static void                 nemo_icon_view_update_click_to_rename_mode  (NemoIconView           *icon_view);
@@ -219,15 +229,10 @@ nemo_icon_view_destroy (GtkWidget *object)
 		icon_view->details->icons_not_positioned = NULL;
 	}
 
+	g_clear_handle_id (&icon_view->details->render_ahead_id, g_source_remove);
+
 	GTK_WIDGET_CLASS (nemo_icon_view_parent_class)->destroy (object);
 }
-
-static void
-sync_directory_monitor_number (NemoIconView *view, NemoFile *file)
-{
-    /* No-op without the desktop shell (per-monitor desktop directories are gone). */
-}
-
 
 static NemoIconContainer *
 get_icon_container (NemoIconView *icon_view)
@@ -235,10 +240,21 @@ get_icon_container (NemoIconView *icon_view)
 	return NEMO_ICON_CONTAINER (icon_view->details->icon_container);
 }
 
+/* Returns: (transfer none): owned by @icon_view */
 NemoIconContainer *
 nemo_icon_view_get_icon_container (NemoIconView *icon_view)
 {
 	return get_icon_container (icon_view);
+}
+
+static void
+nemo_icon_view_marks_all_changed (NemoView *view)
+{
+	NemoIconContainer *container = get_icon_container (NEMO_ICON_VIEW (view));
+
+	if (container != NULL) {
+		nemo_icon_container_set_marks_all (container, nemo_view_get_marks_all (view));
+	}
 }
 
 static gboolean
@@ -259,17 +275,17 @@ real_set_sort_criterion (NemoIconView *icon_view,
 
 	file = nemo_view_get_directory_as_file (NEMO_VIEW (icon_view));
 
-    sync_directory_monitor_number (icon_view, file);
-
 	if (clear) {
-		nemo_file_set_metadata (file,
-                                NEMO_METADATA_KEY_ICON_VIEW_SORT_BY,
-                                NULL,
-                                NULL);
-		nemo_file_set_metadata (file,
-                                NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED,
-                                NULL,
-                                NULL);
+        if (nemo_file_is_in_search (file)) {
+            nemo_search_sort_forget ();
+        } else if (!nemo_folder_settings_sort_per_folder ()) {
+            NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
+
+            nemo_window_set_ignore_meta_sort_column (window, NULL);
+            nemo_window_set_ignore_meta_sort_direction (window, SORT_NULL);
+        } else {
+            nemo_folder_settings_forget_sort (file);
+        }
         icon_view->details->sort =
             get_sort_criterion_by_sort_type (get_default_sort_order (file, &icon_view->details->sort_reversed));
     } else if (set_metadata) {
@@ -325,7 +341,7 @@ nemo_icon_view_clean_up (NemoIconView *icon_view)
 }
 
 static void
-action_clean_up_callback (GtkAction *action, gpointer callback_data)
+action_clean_up_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	nemo_icon_view_clean_up (NEMO_ICON_VIEW (callback_data));
 }
@@ -338,7 +354,7 @@ nemo_icon_view_using_auto_layout (NemoIconView *icon_view)
 }
 
 static void
-action_sort_radio_callback (GtkAction *action,
+action_sort_radio_callback (G_GNUC_UNUSED GtkAction *action,
 			    GtkRadioAction *current,
 			    NemoIconView *view)
 {
@@ -367,7 +383,7 @@ list_covers (NemoIconData *data, gpointer callback_data)
 }
 
 static void
-unref_cover (NemoIconData *data, gpointer callback_data)
+unref_cover (NemoIconData *data, G_GNUC_UNUSED gpointer callback_data)
 {
 	nemo_file_unref (NEMO_FILE (data));
 }
@@ -442,7 +458,8 @@ nemo_icon_view_remove_file (NemoView *view, NemoFile *file, NemoDirectory *direc
 	icon_view = NEMO_ICON_VIEW (view);
 
 	if (nemo_icon_container_remove (get_icon_container (icon_view),
-					    NEMO_ICON_CONTAINER_ICON_DATA (file))) {
+					    NEMO_ICON_CONTAINER_ICON_DATA (file),
+					    nemo_view_take_own_delete (view, file))) {
 		nemo_file_unref (file);
 	}
 }
@@ -588,7 +605,7 @@ update_layout_menus (NemoIconView *view)
 	gtk_action_set_sensitive (action, !is_auto_layout);
 
 	if (nemo_icon_view_is_desktop (view)) {
-		gtk_action_set_label (action, _("_Organize Desktop by Name"));
+		gtk_action_set_label (action, _("_Organize desktop by name"));
 	}
 
 	action = gtk_action_group_get_action (view->details->icon_action_group,
@@ -601,11 +618,74 @@ update_layout_menus (NemoIconView *view)
 }
 
 
+/* The list and icon views share one sort, kept as a list column. Find results
+   keep their own. A window not remembering per folder keeps one for every
+   folder in it. Otherwise it's the folder's.
+   Returns: (transfer full) (nullable): NULL for the default, else free with g_free */
+static char *
+saved_sort_column (NemoIconView *icon_view, NemoFile *file, gboolean *reversed)
+{
+	char *column = NULL;
+	gboolean ignored;
+	gint direction;
+
+	if (reversed == NULL) {
+		reversed = &ignored;
+	}
+	get_default_sort_order (file, reversed);
+
+	if (nemo_file_is_in_search (file)) {
+		nemo_search_sort_get (&column, reversed);
+	} else if (!nemo_folder_settings_sort_per_folder ()) {
+		NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
+
+		column = g_strdup (nemo_window_get_ignore_meta_sort_column (window));
+		direction = nemo_window_get_ignore_meta_sort_direction (window);
+		if (direction > SORT_NULL) {
+			*reversed = direction == SORT_DESCENDING;
+		}
+	} else {
+		column = nemo_folder_settings_get_sort_column (file);
+		*reversed = nemo_folder_settings_get_sort_reversed (file, *reversed);
+	}
+
+	return column;
+}
+
+static void
+save_sort (NemoIconView *icon_view, NemoFile *file, const char *sort_by, gboolean reversed)
+{
+	const char *column, *default_column;
+	gboolean default_reversed;
+
+	/* One the list view has no column for leaves the shared sort alone. */
+	column = nemo_folder_settings_column_for_icon_sort (sort_by);
+	if (column == NULL) {
+		return;
+	}
+
+	if (nemo_file_is_in_search (file)) {
+		default_column = nemo_folder_settings_default_sort_column (file, &default_reversed);
+		nemo_search_sort_save (column, reversed, default_column, default_reversed);
+	} else if (!nemo_folder_settings_sort_per_folder ()) {
+		NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
+
+		nemo_window_set_ignore_meta_sort_column (window, column);
+		nemo_window_set_ignore_meta_sort_direction (window, reversed ? SORT_DESCENDING : SORT_ASCENDING);
+	} else {
+		nemo_folder_settings_set_sort_column (file, column);
+		nemo_folder_settings_set_sort_reversed (file, reversed);
+	}
+}
+
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_icon_view_get_directory_sort_by (NemoIconView *icon_view,
 					  NemoFile *file)
 {
 	const SortCriterion *default_sort_criterion;
+	const char *sort_by;
+	char *column;
 
 	if (!nemo_icon_view_supports_auto_layout (icon_view)) {
 		return g_strdup ("name");
@@ -614,11 +694,12 @@ nemo_icon_view_get_directory_sort_by (NemoIconView *icon_view,
 	default_sort_criterion = get_sort_criterion_by_sort_type (get_default_sort_order (file, NULL));
 	g_return_val_if_fail (default_sort_criterion != NULL, NULL);
 
-    sync_directory_monitor_number (icon_view, file);
+	/* A column the icon view can't sort by, such as owner, shows the default. */
+	column = saved_sort_column (icon_view, file, NULL);
+	sort_by = nemo_folder_settings_icon_sort_for_column (column);
+	g_free (column);
 
-    return nemo_file_get_metadata (file,
-                                   NEMO_METADATA_KEY_ICON_VIEW_SORT_BY,
-                                   default_sort_criterion->metadata_text);
+	return g_strdup (sort_by != NULL ? sort_by : default_sort_criterion->metadata_text);
 }
 
 static NemoFileSortType
@@ -652,21 +733,11 @@ nemo_icon_view_set_directory_sort_by (NemoIconView *icon_view,
 					  NemoFile *file,
 					  const char *sort_by)
 {
-	const SortCriterion *default_sort_criterion;
-
 	if (!nemo_icon_view_supports_auto_layout (icon_view)) {
 		return;
 	}
 
-	default_sort_criterion = get_sort_criterion_by_sort_type (get_default_sort_order (file, NULL));
-	g_return_if_fail (default_sort_criterion != NULL);
-
-    sync_directory_monitor_number (icon_view, file);
-
-    nemo_file_set_metadata (file,
-                            NEMO_METADATA_KEY_ICON_VIEW_SORT_BY,
-                            default_sort_criterion->metadata_text,
-                            sort_by);
+	save_sort (icon_view, file, sort_by, icon_view->details->sort_reversed);
 }
 
 gboolean
@@ -679,13 +750,9 @@ nemo_icon_view_get_directory_sort_reversed (NemoIconView *icon_view,
 		return FALSE;
 	}
 
-	get_default_sort_order (file, &reversed);
+	g_free (saved_sort_column (icon_view, file, &reversed));
 
-    sync_directory_monitor_number (icon_view, file);
-
-    return nemo_file_get_boolean_metadata (file,
-                                           NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED,
-                                           reversed);
+	return reversed;
 }
 
 static void
@@ -693,20 +760,14 @@ nemo_icon_view_set_directory_sort_reversed (NemoIconView *icon_view,
 						NemoFile *file,
 						gboolean sort_reversed)
 {
-	gboolean reversed;
-
-	if (!nemo_icon_view_supports_auto_layout (icon_view)) {
+	/* Icons placed by hand have no order, and their direction isn't the
+	   list's to take. */
+	if (!nemo_icon_view_supports_auto_layout (icon_view) || icon_view->details->sort == NULL ||
+	    !nemo_icon_view_using_auto_layout (icon_view)) {
 		return;
 	}
 
-	get_default_sort_order (file, &reversed);
-
-    sync_directory_monitor_number (icon_view, file);
-
-    nemo_file_set_boolean_metadata (file,
-                                    NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED,
-                                    reversed,
-                                    sort_reversed);
+	save_sort (icon_view, file, icon_view->details->sort->metadata_text, sort_reversed);
 }
 
 static gboolean
@@ -723,8 +784,6 @@ nemo_icon_view_get_directory_keep_aligned (NemoIconView *icon_view,
 		return FALSE;
 	}
 
-    sync_directory_monitor_number (icon_view, file);
-
     return nemo_file_get_boolean_metadata (file,
                                            NEMO_METADATA_KEY_ICON_VIEW_KEEP_ALIGNED,
                                            get_default_directory_keep_aligned ());
@@ -738,8 +797,6 @@ nemo_icon_view_set_directory_keep_aligned (NemoIconView *icon_view,
 	if (!nemo_icon_view_supports_keep_aligned (icon_view)) {
 		return;
 	}
-
-    sync_directory_monitor_number (icon_view, file);
 
     nemo_file_set_boolean_metadata (file,
                                     NEMO_METADATA_KEY_ICON_VIEW_KEEP_ALIGNED,
@@ -759,8 +816,6 @@ nemo_icon_view_get_directory_auto_layout (NemoIconView *icon_view,
 		return TRUE;
 	}
 
-    sync_directory_monitor_number (icon_view, file);
-
     return nemo_file_get_boolean_metadata (file,
                                            NEMO_METADATA_KEY_ICON_VIEW_AUTO_LAYOUT,
                                            TRUE);
@@ -776,8 +831,6 @@ nemo_icon_view_set_directory_auto_layout (NemoIconView *icon_view,
 		return;
 	}
 
-    sync_directory_monitor_number (icon_view, file);
-
     nemo_file_set_boolean_metadata (file,
                                     NEMO_METADATA_KEY_ICON_VIEW_AUTO_LAYOUT,
                                     TRUE,
@@ -785,12 +838,10 @@ nemo_icon_view_set_directory_auto_layout (NemoIconView *icon_view,
 }
 
 void
-nemo_icon_view_set_directory_horizontal_layout (NemoIconView *icon_view,
+nemo_icon_view_set_directory_horizontal_layout (G_GNUC_UNUSED NemoIconView *icon_view,
                                                 NemoFile     *file,
                                                 gboolean      horizontal)
 {
-    sync_directory_monitor_number (icon_view, file);
-
     nemo_file_set_boolean_metadata (file,
                                     NEMO_METADATA_KEY_DESKTOP_GRID_HORIZONTAL,
                                     FALSE,
@@ -798,38 +849,32 @@ nemo_icon_view_set_directory_horizontal_layout (NemoIconView *icon_view,
 }
 
 gboolean
-nemo_icon_view_get_directory_horizontal_layout (NemoIconView *icon_view,
+nemo_icon_view_get_directory_horizontal_layout (G_GNUC_UNUSED NemoIconView *icon_view,
                                                 NemoFile     *file)
 {
-    sync_directory_monitor_number (icon_view, file);
-
     return nemo_file_get_boolean_metadata (file,
                                            NEMO_METADATA_KEY_DESKTOP_GRID_HORIZONTAL,
                                            FALSE);
 }
 
 void
-nemo_icon_view_set_directory_grid_adjusts (NemoIconView *icon_view,
+nemo_icon_view_set_directory_grid_adjusts (G_GNUC_UNUSED NemoIconView *icon_view,
                                            NemoFile     *file,
                                            gint          horizontal,
                                            gint          vertical)
 {
-    sync_directory_monitor_number (icon_view, file);
-
     nemo_file_set_desktop_grid_adjusts (file,
                                         NEMO_METADATA_KEY_DESKTOP_GRID_ADJUST,
                                         horizontal, vertical);
 }
 
 void
-nemo_icon_view_get_directory_grid_adjusts (NemoIconView *icon_view,
+nemo_icon_view_get_directory_grid_adjusts (G_GNUC_UNUSED NemoIconView *icon_view,
                                            NemoFile     *file,
                                            gint         *horizontal,
                                            gint         *vertical)
 {
     gint h, v;
-
-    sync_directory_monitor_number (icon_view, file);
 
     nemo_file_get_desktop_grid_adjusts (file,
                                         NEMO_METADATA_KEY_DESKTOP_GRID_ADJUST,
@@ -899,23 +944,82 @@ get_sort_criterion_by_sort_type (NemoFileSortType sort_type)
 	return &sort_criteria[0];
 }
 
-#define DEFAULT_ZOOM_LEVEL(icon_view) icon_view->details->compact ? default_compact_zoom_level : default_zoom_level
-
-static NemoZoomLevel
-get_default_zoom_level (NemoIconView *icon_view)
+/* Both settings are a percent of the standard size, which is how the
+   settings window shows them. */
+static gint
+get_default_icon_size (NemoIconView *icon_view)
 {
-	NemoZoomLevel default_zoom_level, default_compact_zoom_level;
+	gint percent;
 
-	default_zoom_level = nemo_config_get_enum (nemo_icon_view_preferences,
-						  NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ZOOM_LEVEL);
-	default_compact_zoom_level = nemo_config_get_enum (nemo_compact_view_preferences,
-							  NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ZOOM_LEVEL);
+	if (NEMO_ICON_VIEW_GET_CLASS (icon_view)->use_grid_container) {
+		return NEMO_ICON_SIZE_STANDARD;
+	}
 
-    if (NEMO_ICON_VIEW_GET_CLASS (icon_view)->use_grid_container) {
-        return NEMO_ZOOM_LEVEL_STANDARD;
-    }
+	if (icon_view->details->compact) {
+		percent = nemo_config_get_int (nemo_compact_view_preferences,
+					       NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ICON_SIZE);
+	} else {
+		percent = nemo_config_get_int (nemo_icon_view_preferences,
+					       icon_view->details->image
+						 ? NEMO_PREFERENCES_ICON_VIEW_DEFAULT_IMAGE_ICON_SIZE
+						 : NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE);
+	}
 
-	return CLAMP (DEFAULT_ZOOM_LEVEL(icon_view), NEMO_ZOOM_LEVEL_SMALLEST, NEMO_ZOOM_LEVEL_LARGEST);
+	return nemo_icon_size_from_percent (percent);
+}
+
+/* Which of the folder's saved sizes applies. A folder keeps one for the image
+   view and one for icon view. */
+static const char *
+icon_size_key (NemoIconView *icon_view)
+{
+	if (icon_view->details->compact) {
+		return NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL;
+	}
+
+	return icon_view->details->image
+		? NEMO_METADATA_KEY_ICON_VIEW_IMAGE_ZOOM_LEVEL
+		: NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL;
+}
+
+/* With per-folder settings off the window keeps the size instead, one for
+   the image view and one for icon view. 0 means nothing is held. */
+static gint
+held_icon_size (NemoIconView *icon_view)
+{
+	NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
+
+	return icon_view->details->image
+		? nemo_window_get_ignore_meta_image_icon_size (window)
+		: nemo_window_get_ignore_meta_icon_size (window);
+}
+
+static void
+hold_icon_size (NemoIconView *icon_view, gint size)
+{
+	NemoWindow *window = nemo_view_get_nemo_window (NEMO_VIEW (icon_view));
+
+	if (icon_view->details->image) {
+		nemo_window_set_ignore_meta_image_icon_size (window, size);
+	} else {
+		nemo_window_set_ignore_meta_icon_size (window, size);
+	}
+}
+
+/* A folder's saved size, which is a number of pixels now and was one of 7
+   levels before that. */
+static gint
+saved_icon_size (NemoFile *file, const char *key, gint fallback)
+{
+	gint saved;
+
+	saved = nemo_folder_settings_get_int (file, key, fallback);
+
+	if (nemo_icon_size_is_legacy_level (saved)) {
+		return nemo_icon_size_from_legacy_level (saved);
+	}
+
+	return nemo_icon_size_clamp (saved);
 }
 
 static void
@@ -925,8 +1029,10 @@ set_labels_beside_icons (NemoIconView *icon_view)
 
 	if (nemo_icon_view_supports_labels_beside_icons (icon_view)) {
 		labels_beside = nemo_icon_view_is_compact (icon_view) ||
-			nemo_config_get_boolean (nemo_icon_view_preferences,
-						NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS);
+			nemo_folder_settings_get_boolean (nemo_view_get_directory_as_file (NEMO_VIEW (icon_view)),
+							  NEMO_METADATA_KEY_ICON_VIEW_LABELS_BESIDE_ICONS,
+							  nemo_config_get_boolean (nemo_icon_view_preferences,
+										   NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS));
 
 		if (labels_beside) {
 			nemo_icon_container_set_label_position
@@ -946,10 +1052,30 @@ set_columns_same_width (NemoIconView *icon_view)
 	gboolean all_columns_same_width;
 
 	if (nemo_icon_view_is_compact (icon_view)) {
-		all_columns_same_width = nemo_config_get_boolean (nemo_compact_view_preferences,
-								 NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH);
+		all_columns_same_width =
+			nemo_folder_settings_get_boolean (nemo_view_get_directory_as_file (NEMO_VIEW (icon_view)),
+							  NEMO_METADATA_KEY_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH,
+							  nemo_config_get_boolean (nemo_compact_view_preferences,
+										   NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH));
 		nemo_icon_container_set_all_columns_same_width (get_icon_container (icon_view), all_columns_same_width);
 	}
+}
+
+/* A caption with owner or group names needs them loaded, which on Windows
+   is done only for a view that shows one. */
+static void
+update_wants_owner (NemoIconView *icon_view)
+{
+	static const char *const owner_captions[] = { "owner", "owner_name", "owner_and_name", "group", NULL };
+	char **captions = nemo_config_get_strv (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_CAPTIONS);
+	gboolean wants = FALSE;
+	gint i;
+
+	for (i = 0; captions != NULL && captions[i] != NULL && !wants; i++) {
+		wants = g_strv_contains (owner_captions, captions[i]);
+	}
+	g_strfreev (captions);
+	nemo_view_set_wants_owner (NEMO_VIEW (icon_view), wants);
 }
 
 static void
@@ -958,16 +1084,20 @@ nemo_icon_view_begin_loading (NemoView *view)
 	NemoIconView *icon_view;
 	GtkWidget *icon_container;
 	NemoFile *file;
-	int level;
+	int size;
     int h_adjust, v_adjust;
 	char *sort_name, *uri;
 
 	g_return_if_fail (NEMO_IS_ICON_VIEW (view));
 
 	icon_view = NEMO_ICON_VIEW (view);
+	update_wants_owner (icon_view);
 	file = nemo_view_get_directory_as_file (view);
 	uri = nemo_file_get_uri (file);
 	icon_container = GTK_WIDGET (get_icon_container (icon_view));
+
+	g_clear_handle_id (&icon_view->details->render_ahead_id, g_source_remove);
+	icon_view->details->render_ahead_again = FALSE;
 
     nemo_icon_container_set_ok_to_load_deferred_attrs (NEMO_ICON_CONTAINER (icon_container), FALSE);
 
@@ -980,27 +1110,18 @@ nemo_icon_view_begin_loading (NemoView *view)
 
 	/* Set up the zoom level from the metadata. */
 	if (nemo_view_supports_zooming (NEMO_VIEW (icon_view))) {
-        if (nemo_global_preferences_get_ignore_view_metadata () && !NEMO_ICON_VIEW_GET_CLASS (view)->use_grid_container) {
-            if (nemo_window_get_ignore_meta_zoom_level (nemo_view_get_nemo_window (view)) == -1) {
-                nemo_window_set_ignore_meta_zoom_level (nemo_view_get_nemo_window (view), get_default_zoom_level (icon_view));
+        if (!nemo_global_preferences_get_remember_folder_settings () && !NEMO_ICON_VIEW_GET_CLASS (view)->use_grid_container) {
+            if (held_icon_size (icon_view) == 0) {
+                hold_icon_size (icon_view, get_default_icon_size (icon_view));
             }
 
-            level = nemo_window_get_ignore_meta_zoom_level (nemo_view_get_nemo_window (NEMO_VIEW (icon_view)));
+            size = held_icon_size (icon_view);
         } else {
-            sync_directory_monitor_number (icon_view, file);
-
-            if (icon_view->details->compact) {
-                level = nemo_file_get_integer_metadata (file,
-                                                        NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL,
-                                                        get_default_zoom_level (icon_view));
-            } else {
-                level = nemo_file_get_integer_metadata (file,
-                                                        NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL,
-                                                        get_default_zoom_level (icon_view));
-    		}
+            size = saved_icon_size (file, icon_size_key (icon_view),
+                                    get_default_icon_size (icon_view));
         }
 
-		nemo_icon_view_set_zoom_level (icon_view, level, TRUE);
+		set_icon_size (icon_view, size, TRUE);
 	}
 
 	/* Set the sort mode.
@@ -1043,7 +1164,7 @@ nemo_icon_view_begin_loading (NemoView *view)
 }
 
 static void
-icon_view_notify_clipboard_info (NemoClipboardMonitor *monitor,
+icon_view_notify_clipboard_info (G_GNUC_UNUSED NemoClipboardMonitor *monitor,
                                  NemoClipboardInfo *info,
                                  NemoIconView *icon_view)
 {
@@ -1056,6 +1177,84 @@ icon_view_notify_clipboard_info (NemoClipboardMonitor *monitor,
 
 	nemo_icon_container_set_highlighted_for_clipboard (
 							       get_icon_container (icon_view), icon_data);
+}
+
+/* The image view gets all of a folder's pictures made now, strictly top down in the
+ * order the view shows them, rather than each one only once it scrolls into
+ * view. Only on a local disk: over a network this would read every picture in
+ * the folder whether it is looked at or not. */
+static void
+render_folder_ahead (NemoIconView *icon_view, gboolean just_loaded)
+{
+	NemoView *view = NEMO_VIEW (icon_view);
+	NemoFile *folder = nemo_view_get_directory_as_file (view);
+	NemoIconContainer *container = get_icon_container (icon_view);
+	GList *files, *l;
+
+	if (!icon_view->details->image ||
+	    folder == NULL ||
+	    !nemo_file_is_local (folder) ||
+	    nemo_file_is_on_a_share (folder)) {
+		return;
+	}
+
+	if (just_loaded) {
+		nemo_thumbnail_memory_flush_hidden ();
+	}
+
+	files = nemo_icon_container_get_data_in_order (container);
+
+	/* The first files a folder lists are read before anything is on screen,
+	   in whatever order the disk gave them. Nothing has drawn them yet, so
+	   they are taken over here and go in their turn like the rest. */
+	for (l = files; just_loaded && l != NULL; l = l->next) {
+		NemoFile *file = l->data;
+
+		if (nemo_file_get_load_deferred_attrs (file) == NEMO_FILE_LOAD_DEFERRED_ATTRS_PRELOAD) {
+			nemo_file_set_load_deferred_attrs (file, NEMO_FILE_LOAD_DEFERRED_ATTRS_NO);
+			nemo_file_forget_held_thumbnail (file);
+		}
+	}
+
+	nemo_thumbnail_render_ahead (files,
+				     nemo_icon_container_get_icon_size (container) *
+				     gtk_widget_get_scale_factor (GTK_WIDGET (icon_view)));
+	g_list_free (files);
+}
+
+static gboolean
+render_folder_ahead_again (gpointer data)
+{
+	NemoIconView *icon_view = data;
+
+	icon_view->details->render_ahead_id = 0;
+	if (icon_view->details->render_ahead_again) {
+		icon_view->details->render_ahead_again = FALSE;
+		render_folder_ahead (icon_view, FALSE);
+	}
+
+	return G_SOURCE_REMOVE;
+}
+
+/* A new sort changes which file is first, and a new size what each is made
+ * at, so the folder is queued again. Straight away, or a picture redrawn at
+ * the new size meanwhile would be made out of turn. A slider drag is a new
+ * size every step, so the steps after the first wait until it settles. */
+static void
+queue_render_folder_ahead (NemoIconView *icon_view)
+{
+	if (!icon_view->details->image) {
+		return;
+	}
+
+	if (icon_view->details->render_ahead_id == 0) {
+		render_folder_ahead (icon_view, FALSE);
+	} else {
+		g_source_remove (icon_view->details->render_ahead_id);
+		icon_view->details->render_ahead_again = TRUE;
+	}
+
+	icon_view->details->render_ahead_id = g_timeout_add (300, render_folder_ahead_again, icon_view);
 }
 
 static void
@@ -1072,58 +1271,54 @@ nemo_icon_view_end_loading (NemoView *view,
 	icon_container = GTK_WIDGET (get_icon_container (icon_view));
 	nemo_icon_container_end_loading (NEMO_ICON_CONTAINER (icon_container), all_files_seen);
 
+	if (all_files_seen) {
+		render_folder_ahead (icon_view, TRUE);
+	}
+
 	monitor = nemo_clipboard_monitor_get ();
 	info = nemo_clipboard_monitor_get_clipboard_info (monitor);
     nemo_icon_container_set_ok_to_load_deferred_attrs (NEMO_ICON_CONTAINER (icon_container), TRUE);
 	icon_view_notify_clipboard_info (monitor, info, icon_view);
 }
 
-static NemoZoomLevel
-nemo_icon_view_get_zoom_level (NemoView *view)
+static gint
+nemo_icon_view_get_icon_size (NemoView *view)
 {
-	g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), NEMO_ZOOM_LEVEL_STANDARD);
+	g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), NEMO_ICON_SIZE_STANDARD);
 
-	return nemo_icon_container_get_zoom_level (get_icon_container (NEMO_ICON_VIEW (view)));
+	return nemo_icon_container_get_icon_size (get_icon_container (NEMO_ICON_VIEW (view)));
 }
 
 static void
-nemo_icon_view_set_zoom_level (NemoIconView *view,
-				   NemoZoomLevel new_level,
-				   gboolean always_emit)
+set_icon_size (NemoIconView *view,
+		   gint     new_size,
+		   gboolean always_emit)
 {
 	NemoIconContainer *icon_container;
 
 	g_return_if_fail (NEMO_IS_ICON_VIEW (view));
-	g_return_if_fail (new_level >= NEMO_ZOOM_LEVEL_SMALLEST &&
-			  new_level <= NEMO_ZOOM_LEVEL_LARGEST);
+
+	new_size = nemo_icon_size_clamp (new_size);
 
 	icon_container = get_icon_container (view);
-	if (nemo_icon_container_get_zoom_level (icon_container) == new_level) {
+	if (nemo_icon_container_get_icon_size (icon_container) == new_size) {
 		if (always_emit) {
 			g_signal_emit_by_name (view, "zoom_level_changed");
 		}
 		return;
 	}
 
-    if (nemo_global_preferences_get_ignore_view_metadata () && !NEMO_ICON_VIEW_GET_CLASS (view)->use_grid_container) {
-        nemo_window_set_ignore_meta_zoom_level (nemo_view_get_nemo_window (NEMO_VIEW (view)), new_level);
+    if (!nemo_global_preferences_get_remember_folder_settings () && !NEMO_ICON_VIEW_GET_CLASS (view)->use_grid_container) {
+        hold_icon_size (view, new_size);
     } else {
-        sync_directory_monitor_number (view, nemo_view_get_directory_as_file (NEMO_VIEW (view)));
-
-        if (view->details->compact) {
-            nemo_file_set_integer_metadata (nemo_view_get_directory_as_file (NEMO_VIEW (view)),
-                                            NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL,
-                                            get_default_zoom_level (view),
-                                            new_level);
-        } else {
-            nemo_file_set_integer_metadata (nemo_view_get_directory_as_file (NEMO_VIEW (view)),
-                                            NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL,
-                                            get_default_zoom_level (view),
-                                            new_level);
-        }
+        nemo_folder_settings_set_int (nemo_view_get_directory_as_file (NEMO_VIEW (view)),
+                                      icon_size_key (view),
+                                      get_default_icon_size (view),
+                                      new_size);
     }
 
-	nemo_icon_container_set_zoom_level (icon_container, new_level);
+	nemo_icon_container_set_icon_size (icon_container, new_size);
+	queue_render_folder_ahead (view);
 
 	g_signal_emit_by_name (view, "zoom_level_changed");
 
@@ -1133,50 +1328,40 @@ nemo_icon_view_set_zoom_level (NemoIconView *view,
 }
 
 static void
-nemo_icon_view_bump_zoom_level (NemoView *view, int zoom_increment)
+nemo_icon_view_bump_icon_size (NemoView *view, int direction)
 {
-	NemoZoomLevel new_level;
-
 	g_return_if_fail (NEMO_IS_ICON_VIEW (view));
 
-	new_level = nemo_icon_view_get_zoom_level (view) + zoom_increment;
-
-	if (new_level >= NEMO_ZOOM_LEVEL_SMALLEST &&
-	    new_level <= NEMO_ZOOM_LEVEL_LARGEST) {
-		nemo_view_zoom_to_level (view, new_level);
-	}
+	nemo_view_set_icon_size (view, nemo_icon_size_step (nemo_icon_view_get_icon_size (view),
+							    direction));
 }
 
 static void
-nemo_icon_view_zoom_to_level (NemoView *view,
-			    NemoZoomLevel zoom_level)
+nemo_icon_view_set_icon_size_vfunc (NemoView *view,
+			    gint size)
 {
-	NemoIconView *icon_view;
-
 	g_assert (NEMO_IS_ICON_VIEW (view));
 
-	icon_view = NEMO_ICON_VIEW (view);
-	nemo_icon_view_set_zoom_level (icon_view, zoom_level, FALSE);
+	set_icon_size (NEMO_ICON_VIEW (view), size, FALSE);
 }
 
 static void
-nemo_icon_view_restore_default_zoom_level (NemoView *view)
+nemo_icon_view_restore_default_icon_size (NemoView *view)
 {
 	NemoIconView *icon_view;
 
 	g_return_if_fail (NEMO_IS_ICON_VIEW (view));
 
 	icon_view = NEMO_ICON_VIEW (view);
-	nemo_view_zoom_to_level
-		(view, get_default_zoom_level (icon_view));
+	nemo_view_set_icon_size (view, get_default_icon_size (icon_view));
 }
 
-static NemoZoomLevel
-nemo_icon_view_get_default_zoom_level (NemoView *view)
+static gint
+nemo_icon_view_get_default_icon_size_vfunc (NemoView *view)
 {
-    g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), NEMO_ZOOM_LEVEL_NULL);
+    g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), NEMO_ICON_SIZE_STANDARD);
 
-    return get_default_zoom_level(NEMO_ICON_VIEW (view));
+    return get_default_icon_size (NEMO_ICON_VIEW (view));
 }
 
 static gboolean
@@ -1184,8 +1369,7 @@ nemo_icon_view_can_zoom_in (NemoView *view)
 {
 	g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), FALSE);
 
-	return nemo_icon_view_get_zoom_level (view)
-		< NEMO_ZOOM_LEVEL_LARGEST;
+	return nemo_icon_view_get_icon_size (view) < NEMO_ICON_SIZE_MAX;
 }
 
 static gboolean
@@ -1193,8 +1377,7 @@ nemo_icon_view_can_zoom_out (NemoView *view)
 {
 	g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), FALSE);
 
-	return nemo_icon_view_get_zoom_level (view)
-		> NEMO_ZOOM_LEVEL_SMALLEST;
+	return nemo_icon_view_get_icon_size (view) > NEMO_ICON_SIZE_MIN;
 }
 
 static gboolean
@@ -1240,7 +1423,7 @@ nemo_icon_view_get_selection_count (NemoView *view)
 }
 
 static void
-count_item (NemoIconData *icon_data,
+count_item (G_GNUC_UNUSED NemoIconData *icon_data,
 	    gpointer callback_data)
 {
 	guint *count;
@@ -1283,6 +1466,7 @@ nemo_icon_view_set_sort_criterion_by_sort_type (NemoIconView     *icon_view,
 
 	set_sort_criterion (icon_view, sort, TRUE);
 	nemo_icon_container_sort (get_icon_container (icon_view));
+	queue_render_folder_ahead (icon_view);
 	nemo_icon_view_reveal_selection (NEMO_VIEW (icon_view));
 }
 
@@ -1299,6 +1483,7 @@ action_reversed_order_callback (GtkAction *action,
 			       gtk_toggle_action_get_active (GTK_TOGGLE_ACTION (action)),
 			       TRUE)) {
 		nemo_icon_container_sort (get_icon_container (icon_view));
+		queue_render_folder_ahead (icon_view);
 		nemo_icon_view_reveal_selection (NEMO_VIEW (icon_view));
 	}
 }
@@ -1361,7 +1546,8 @@ layout_changed_callback (NemoIconContainer *container,
 static gboolean
 nemo_icon_view_can_rename_file (NemoView *view, NemoFile *file)
 {
-	if (!(nemo_icon_view_get_zoom_level (view) > NEMO_ZOOM_LEVEL_SMALLEST)) {
+	/* Too small to show a name is too small to type one into. */
+	if (nemo_icon_view_get_icon_size (view) < NEMO_ICON_SIZE_LABEL_MIN) {
 		return FALSE;
 	}
 
@@ -1382,9 +1568,9 @@ nemo_icon_view_start_renaming_file (NemoView *view,
 }
 
 static const GtkActionEntry icon_view_entries[] = {
-  /* name, stock id, label */  { "Arrange Items", NULL, N_("Arran_ge Items") },
+  /* name, stock id, label */  { "Arrange Items", NULL, N_("Arran_ge items"), NULL, NULL, NULL },
   /* name, stock id */         { "Clean Up", NULL,
-  /* label, accelerator */       N_("_Organize by Name"), NULL,
+  /* label, accelerator */       N_("_Organize by name"), NULL,
   /* tooltip */                  N_("Reposition icons to better fit in the window and avoid overlapping"),
                                  G_CALLBACK (action_clean_up_callback) },
 };
@@ -1392,12 +1578,12 @@ static const GtkActionEntry icon_view_entries[] = {
 static const GtkToggleActionEntry icon_view_toggle_entries[] = {
 
   /* name, stock id */      { "Reversed Order", NULL,
-  /* label, accelerator */    N_("Re_versed Order"), NULL,
+  /* label, accelerator */    N_("Re_versed order"), NULL,
   /* tooltip */               N_("Display icons in the opposite order"),
                               G_CALLBACK (action_reversed_order_callback),
                               0 },
   /* name, stock id */      { "Keep Aligned", NULL,
-  /* label, accelerator */    N_("_Keep Aligned"), NULL,
+  /* label, accelerator */    N_("_Keep aligned"), NULL,
   /* tooltip */               N_("Keep icons lined up on a grid"),
                               G_CALLBACK (action_keep_aligned_callback),
                               0 },
@@ -1409,30 +1595,47 @@ static const GtkRadioActionEntry arrange_radio_entries[] = {
     N_("Leave icons wherever they are dropped"),
     NEMO_FILE_SORT_NONE },
   { "Sort by Name", NULL,
-    N_("By _Name"), NULL,
+    N_("By _name"), NULL,
     N_("Keep icons sorted by name in rows"),
     NEMO_FILE_SORT_BY_DISPLAY_NAME },
   { "Sort by Size", NULL,
-    N_("By _Size"), NULL,
+    N_("By _size"), NULL,
     N_("Keep icons sorted by size in rows"),
     NEMO_FILE_SORT_BY_SIZE },
   { "Sort by Type", NULL,
-    N_("By _Type"), NULL,
+    N_("By _type"), NULL,
     N_("Keep icons sorted by type in rows"),
     NEMO_FILE_SORT_BY_TYPE },
   { "Sort by Detailed Type", NULL,
-    N_("By _Detailed Type"), NULL,
+    N_("By _detailed type"), NULL,
     N_("Keep icons sorted by detailed type in rows"),
     NEMO_FILE_SORT_BY_DETAILED_TYPE },
   { "Sort by Modification Date", NULL,
-    N_("By Modification _Date"), NULL,
+    N_("By modification _date"), NULL,
     N_("Keep icons sorted by modification date in rows"),
     NEMO_FILE_SORT_BY_MTIME },
   { "Sort by Trash Time", NULL,
-    N_("By T_rash Time"), NULL,
+    N_("By T_rash time"), NULL,
     N_("Keep icons sorted by trash time in rows"),
     NEMO_FILE_SORT_BY_TRASHED_TIME },
 };
+
+/* The Keyboard tab lists these before the window has opened an icon view. */
+static void
+note_shortcuts (void)
+{
+	GtkActionGroup *action_group = gtk_action_group_new ("IconViewActions");
+
+	gtk_action_group_set_translation_domain (action_group, GETTEXT_PACKAGE);
+	gtk_action_group_add_actions (action_group, icon_view_entries, G_N_ELEMENTS (icon_view_entries), NULL);
+	gtk_action_group_add_toggle_actions (action_group, icon_view_toggle_entries, G_N_ELEMENTS (icon_view_toggle_entries), NULL);
+	gtk_action_group_add_radio_actions (action_group, arrange_radio_entries, G_N_ELEMENTS (arrange_radio_entries),
+					    -1, NULL, NULL);
+	nemo_shortcuts_note_actions (action_group, icon_view_entries, G_N_ELEMENTS (icon_view_entries));
+	nemo_shortcuts_note_toggle_actions (action_group, icon_view_toggle_entries, G_N_ELEMENTS (icon_view_toggle_entries));
+	nemo_shortcuts_note_radio_actions (action_group, arrange_radio_entries, G_N_ELEMENTS (arrange_radio_entries));
+	g_object_unref (action_group);
+}
 
 static void
 nemo_icon_view_merge_menus (NemoView *view)
@@ -1465,6 +1668,9 @@ nemo_icon_view_merge_menus (NemoView *view)
 					    -1,
 					    G_CALLBACK (action_sort_radio_callback),
 					    icon_view);
+	nemo_shortcuts_note_actions (action_group, icon_view_entries, G_N_ELEMENTS (icon_view_entries));
+	nemo_shortcuts_note_toggle_actions (action_group, icon_view_toggle_entries, G_N_ELEMENTS (icon_view_toggle_entries));
+	nemo_shortcuts_note_radio_actions (action_group, arrange_radio_entries, G_N_ELEMENTS (arrange_radio_entries));
 
 	gtk_ui_manager_insert_action_group (ui_manager, action_group, 0);
 	g_object_unref (action_group); /* owned by ui manager */
@@ -1533,14 +1739,15 @@ nemo_icon_view_reset_to_defaults (NemoView *view)
 		(icon_container, get_default_directory_keep_aligned ());
 
 	nemo_icon_container_sort (icon_container);
+	queue_render_folder_ahead (icon_view);
 
 	update_layout_menus (icon_view);
 
-	nemo_icon_view_restore_default_zoom_level (view);
+	nemo_icon_view_restore_default_icon_size (view);
 
-    if (nemo_global_preferences_get_ignore_view_metadata ()) {
+    if (!nemo_global_preferences_get_remember_folder_settings ()) {
         NemoWindow *window = nemo_view_get_nemo_window (view);
-        nemo_window_set_ignore_meta_zoom_level (window, NEMO_ZOOM_LEVEL_NULL);
+        nemo_window_forget_ignore_meta_icon_sizes (window);
     }
 }
 
@@ -1681,10 +1888,12 @@ icon_container_activate_alternate_callback (NemoIconContainer *container,
 
 	if (nemo_config_get_boolean (nemo_preferences,
 				    NEMO_PREFERENCES_ALWAYS_USE_BROWSER)) {
-		if (event->type == GDK_BUTTON_PRESS ||
-		    event->type == GDK_BUTTON_RELEASE ||
-		    event->type == GDK_2BUTTON_PRESS ||
-		    event->type == GDK_3BUTTON_PRESS) {
+		if (event == NULL) {
+			/* emitted outside an event: plain open */
+		} else if (event->type == GDK_BUTTON_PRESS ||
+			   event->type == GDK_BUTTON_RELEASE ||
+			   event->type == GDK_2BUTTON_PRESS ||
+			   event->type == GDK_3BUTTON_PRESS) {
 			button_event = (GdkEventButton *) event;
 			open_in_window = ((button_event->state & GDK_SHIFT_MASK) != 0);
 			open_in_tab = !open_in_window;
@@ -1695,6 +1904,9 @@ icon_container_activate_alternate_callback (NemoIconContainer *container,
 		}
 	} else {
 		close_behind = TRUE;
+	}
+	if (event != NULL) {
+		gdk_event_free (event);
 	}
 
 	if (open_in_tab) {
@@ -1934,14 +2146,12 @@ icon_position_changed_callback (NemoIconContainer *container,
 
 	g_ascii_dtostr (scale_string, sizeof (scale_string), position->scale);
 
-    sync_directory_monitor_number (icon_view, file);
-
 	nemo_file_set_metadata (file, NEMO_METADATA_KEY_ICON_SCALE, "1.0", scale_string);
 }
 
 /* Attempt to change the filename to the new text.  Notify user if operation fails. */
 static void
-icon_rename_ended_cb (NemoIconContainer *container,
+icon_rename_ended_cb (G_GNUC_UNUSED NemoIconContainer *container,
 		      NemoFile *file,
 		      const char *new_name,
 		      NemoIconView *icon_view)
@@ -1957,11 +2167,15 @@ icon_rename_ended_cb (NemoIconContainer *container,
 		return;
 	}
 
+	if (nemo_view_rename_new_folder_nested (NEMO_VIEW (icon_view), file, new_name)) {
+		return;
+	}
+
 	nemo_rename_file (file, new_name, NULL, NULL);
 }
 
 static void
-icon_rename_started_cb (NemoIconContainer *container,
+icon_rename_started_cb (G_GNUC_UNUSED NemoIconContainer *container,
 			GtkWidget *widget,
 			gpointer callback_data)
 {
@@ -2032,6 +2246,7 @@ text_attribute_names_changed_callback (gpointer callback_data)
 
 	icon_view = NEMO_ICON_VIEW (callback_data);
 
+	update_wants_owner (icon_view);
 	nemo_icon_container_request_update_all (get_icon_container (icon_view));
 }
 
@@ -2077,12 +2292,23 @@ default_sort_in_reverse_order_changed_callback (gpointer callback_data)
 	nemo_icon_container_request_update_all (icon_container);
 }
 
+/* The callback below is connected per view, so every open tab hears a default
+ * change. Only the one being looked at should give up its pinned zoom. */
+static gboolean
+view_is_frontmost (NemoView *view)
+{
+	NemoWindow *window = nemo_view_get_nemo_window (view);
+
+	return window != NULL &&
+	       nemo_window_get_active_slot (window) == nemo_view_get_nemo_window_slot (view);
+}
+
 static void
-default_zoom_level_changed_callback (gpointer callback_data)
+default_icon_size_changed_callback (gpointer callback_data)
 {
 	NemoIconView *icon_view;
 	NemoFile *file;
-	int level;
+	int size;
 
 	g_return_if_fail (NEMO_IS_ICON_VIEW (callback_data));
 
@@ -2091,35 +2317,20 @@ default_zoom_level_changed_callback (gpointer callback_data)
 	if (nemo_view_supports_zooming (NEMO_VIEW (icon_view))) {
 		file = nemo_view_get_directory_as_file (NEMO_VIEW (icon_view));
 
-        /* Setting a new default is an instruction about the folder in front of you,
-         * so let go of whatever zoom that folder had pinned and take the default.
-         */
-        if (nemo_global_preferences_get_ignore_view_metadata ()) {
-            nemo_window_set_ignore_meta_zoom_level (nemo_view_get_nemo_window (NEMO_VIEW (icon_view)), -1);
-        } else {
-            nemo_file_set_metadata (file,
-                                    nemo_icon_view_is_compact (icon_view) ? NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL
-                                                                          : NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL,
-                                    NULL, NULL);
+        /* A new default is meant for the folder in front, so its window drops the zoom it had. A folder that remembers its own settings keeps them. */
+        if (view_is_frontmost (NEMO_VIEW (icon_view)) &&
+            !nemo_global_preferences_get_remember_folder_settings ()) {
+            nemo_window_forget_ignore_meta_icon_sizes (nemo_view_get_nemo_window (NEMO_VIEW (icon_view)));
         }
 
-        if (nemo_global_preferences_get_ignore_view_metadata () &&
-            nemo_window_get_ignore_meta_zoom_level (nemo_view_get_nemo_window (NEMO_VIEW (icon_view))) > -1) {
-            level = nemo_window_get_ignore_meta_zoom_level (nemo_view_get_nemo_window (NEMO_VIEW (icon_view)));
+        if (!nemo_global_preferences_get_remember_folder_settings () &&
+            held_icon_size (icon_view) > 0) {
+            size = held_icon_size (icon_view);
         } else {
-            sync_directory_monitor_number (icon_view, file);
-
-            if (nemo_icon_view_is_compact (icon_view)) {
-                level = nemo_file_get_integer_metadata (file,
-                                                        NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL,
-                                                        get_default_zoom_level (icon_view));
-            } else {
-                level = nemo_file_get_integer_metadata (file,
-                                                        NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL,
-                                                        get_default_zoom_level (icon_view));
-            }
+            size = saved_icon_size (file, icon_size_key (icon_view),
+                                    get_default_icon_size (icon_view));
         }
-        nemo_view_zoom_to_level (NEMO_VIEW (icon_view), level);
+        nemo_view_set_icon_size (NEMO_VIEW (icon_view), size);
     }
 }
 
@@ -2175,23 +2386,23 @@ nemo_icon_view_sort_favorites_first_changed (NemoView *directory_view)
 }
 
 static gboolean
-icon_view_can_accept_item (NemoIconContainer *container,
+icon_view_can_accept_item (G_GNUC_UNUSED NemoIconContainer *container,
 			   NemoFile *target_item,
 			   const char *item_uri,
-			   NemoView *view)
+			   G_GNUC_UNUSED NemoView *view)
 {
 	return nemo_drag_can_accept_item (target_item, item_uri);
 }
 
 static char *
-icon_view_get_container_uri (NemoIconContainer *container,
+icon_view_get_container_uri (G_GNUC_UNUSED NemoIconContainer *container,
 			     NemoView *view)
 {
 	return nemo_view_get_uri (view);
 }
 
 static void
-icon_view_move_copy_items (NemoIconContainer *container,
+icon_view_move_copy_items (G_GNUC_UNUSED NemoIconContainer *container,
 			   const GList *item_uris,
 			   GArray *relative_item_points,
 			   const char *target_dir,
@@ -2199,6 +2410,10 @@ icon_view_move_copy_items (NemoIconContainer *container,
 			   int x, int y,
 			   NemoView *view)
 {
+	if (!nemo_drag_confirm_drop (GTK_WIDGET (view), copy_action, item_uris, target_dir)) {
+		return;
+	}
+
 	nemo_clipboard_clear_if_colliding_uris (GTK_WIDGET (view),
 						    item_uris,
 						    nemo_view_get_copied_files_atom (view));
@@ -2237,7 +2452,7 @@ nemo_icon_view_update_click_to_rename_mode (NemoIconView *icon_view)
 }
 
 static gboolean
-get_stored_layout_timestamp (NemoIconContainer *container,
+get_stored_layout_timestamp (G_GNUC_UNUSED NemoIconContainer *container,
 			     NemoIconData *icon_data,
 			     time_t *timestamp,
 			     NemoIconView *view)
@@ -2253,14 +2468,10 @@ get_stored_layout_timestamp (NemoIconContainer *container,
 
 		file = nemo_directory_get_corresponding_file (directory);
 
-        sync_directory_monitor_number (view, file);
-
         *timestamp = nemo_file_get_time_metadata (file, NEMO_METADATA_KEY_ICON_VIEW_LAYOUT_TIMESTAMP);
 
 		nemo_file_unref (file);
 	} else {
-        sync_directory_monitor_number (view, NEMO_FILE (icon_data));
-
         *timestamp = nemo_file_get_time_metadata (NEMO_FILE (icon_data), NEMO_METADATA_KEY_ICON_POSITION_TIMESTAMP);
 	}
 
@@ -2268,7 +2479,7 @@ get_stored_layout_timestamp (NemoIconContainer *container,
 }
 
 static gboolean
-store_layout_timestamp (NemoIconContainer *container,
+store_layout_timestamp (G_GNUC_UNUSED NemoIconContainer *container,
 			NemoIconData *icon_data,
 			const time_t *timestamp,
 			NemoIconView *view)
@@ -2284,15 +2495,11 @@ store_layout_timestamp (NemoIconContainer *container,
 
 		file = nemo_directory_get_corresponding_file (directory);
 
-        sync_directory_monitor_number (view, file);
-
 		nemo_file_set_time_metadata (file,
                                      NEMO_METADATA_KEY_ICON_VIEW_LAYOUT_TIMESTAMP,
                                      (time_t) *timestamp);
 		nemo_file_unref (file);
 	} else {
-        sync_directory_monitor_number (view, NEMO_FILE (icon_data));
-
 		nemo_file_set_time_metadata (NEMO_FILE (icon_data),
                                      NEMO_METADATA_KEY_ICON_POSITION_TIMESTAMP,
                                      (time_t) *timestamp);
@@ -2302,7 +2509,7 @@ store_layout_timestamp (NemoIconContainer *container,
 }
 
 static gboolean
-focus_in_event_callback (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+focus_in_event_callback (G_GNUC_UNUSED GtkWidget *widget, G_GNUC_UNUSED GdkEventFocus *event, gpointer user_data)
 {
 	NemoWindowSlot *slot;
 	NemoIconView *icon_view = NEMO_ICON_VIEW (user_data);
@@ -2314,17 +2521,36 @@ focus_in_event_callback (GtkWidget *widget, GdkEventFocus *event, gpointer user_
 	return FALSE;
 }
 
+/* Runs after the container, so Escape still cancels a rename or a stretch
+   before it gets as far as the selection. */
 static gboolean
-button_press_callback (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+key_press_event_callback (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+	NemoView *view = NEMO_VIEW (user_data);
+
+	if (event->keyval != GDK_KEY_Escape) {
+		return FALSE;
+	}
+
+	/* As in the list view: a selection first, then find mode. */
+	if (nemo_view_get_selection_count (view) > 0 ||
+	    !nemo_window_slot_close_search (nemo_view_get_nemo_window_slot (view))) {
+		nemo_icon_container_forget_selection (NEMO_ICON_CONTAINER (widget));
+	}
+
+	return TRUE;
+}
+
+static gboolean
+button_press_callback (G_GNUC_UNUSED GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
 {
     NemoView *view = NEMO_VIEW (user_data);
     GdkEventButton *event_button = (GdkEventButton *)event;
     gint selection_count = nemo_view_get_selection_count (NEMO_VIEW (view));
 
-    if (!nemo_view_get_active (view) && selection_count > 0) {
-        NemoWindowSlot *slot = nemo_view_get_nemo_window_slot (view);
-        nemo_window_slot_make_hosting_pane_active (slot);
-        return GDK_EVENT_STOP;
+    /* The click that wakes the other pane counts too. */
+    if (!nemo_view_get_active (view)) {
+        nemo_window_slot_make_hosting_pane_active (nemo_view_get_nemo_window_slot (view));
     }
 
     /* double left click on blank will go to parent folder */
@@ -2338,6 +2564,89 @@ button_press_callback (GtkWidget *widget, GdkEventFocus *event, gpointer user_da
     }
 
     return GDK_EVENT_PROPAGATE;
+}
+
+/* The view's own selection and focus rules, on top of the container's, one
+   set per selection model. See
+   design_docs/20261020-103804_behavior-models.md, "The setting". */
+typedef struct {
+	gboolean (*button_press) (GtkWidget *widget, GdkEventFocus *event, gpointer user_data);
+	gboolean (*focus_in) (GtkWidget *widget, GdkEventFocus *event, gpointer user_data);
+	gboolean (*key_press) (GtkWidget *widget, GdkEventKey *event, gpointer user_data);
+} IconViewRules;
+
+static const IconViewRules rules_anywhere_v1 = {
+	.button_press = button_press_callback,
+	.focus_in = focus_in_event_callback,
+	.key_press = key_press_event_callback,
+};
+
+/* Upstream 6.6.4: a click in the other pane of a split view only wakes it
+   while it has a selection, and the click goes no further. */
+static gboolean
+classic_button_press_callback (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+{
+	NemoView *view = NEMO_VIEW (user_data);
+
+	if (!nemo_view_get_active (view) && nemo_view_get_selection_count (view) > 0) {
+		nemo_window_slot_make_hosting_pane_active (nemo_view_get_nemo_window_slot (view));
+		return GDK_EVENT_STOP;
+	}
+	return button_press_callback (widget, event, user_data);
+}
+
+/* Upstream has no key handler of its own here, so Escape keeps the selection. */
+static gboolean
+classic_key_press_event_callback (G_GNUC_UNUSED GtkWidget *widget,
+				  G_GNUC_UNUSED GdkEventKey *event,
+				  G_GNUC_UNUSED gpointer user_data)
+{
+	return FALSE;
+}
+
+static const IconViewRules rules_classic = {
+	.button_press = classic_button_press_callback,
+	.focus_in = focus_in_event_callback,
+	.key_press = classic_key_press_event_callback,
+};
+
+/* Nemo Anywhere: v1's for now. */
+static const IconViewRules rules_anywhere = {
+	.button_press = button_press_callback,
+	.focus_in = focus_in_event_callback,
+	.key_press = key_press_event_callback,
+};
+
+static const IconViewRules *
+icon_view_rules (void)
+{
+	switch (nemo_global_preferences_get_selection_model ()) {
+	case NEMO_SELECTION_MODEL_ANYWHERE_V1:
+		return &rules_anywhere_v1;
+	case NEMO_SELECTION_MODEL_CLASSIC:
+		return &rules_classic;
+	case NEMO_SELECTION_MODEL_ANYWHERE:
+		return &rules_anywhere;
+	}
+	g_return_val_if_reached (&rules_anywhere_v1);
+}
+
+static gboolean
+model_button_press (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+{
+	return icon_view_rules ()->button_press (widget, event, user_data);
+}
+
+static gboolean
+model_focus_in (GtkWidget *widget, GdkEventFocus *event, gpointer user_data)
+{
+	return icon_view_rules ()->focus_in (widget, event, user_data);
+}
+
+static gboolean
+model_key_press (GtkWidget *widget, GdkEventKey *event, gpointer user_data)
+{
+	return icon_view_rules ()->key_press (widget, event, user_data);
 }
 
 static NemoIconContainer *
@@ -2360,9 +2669,11 @@ create_icon_container (NemoIconView *icon_view)
 	gtk_widget_set_can_focus (GTK_WIDGET (icon_container), TRUE);
 
     g_signal_connect_object (icon_container, "button_press_event",
-                 G_CALLBACK (button_press_callback), icon_view, 0);
+                 G_CALLBACK (model_button_press), icon_view, 0);
 	g_signal_connect_object (icon_container, "focus_in_event",
-				 G_CALLBACK (focus_in_event_callback), icon_view, 0);
+				 G_CALLBACK (model_focus_in), icon_view, 0);
+	g_signal_connect_object (icon_container, "key_press_event",
+				 G_CALLBACK (model_key_press), icon_view, G_CONNECT_AFTER);
 	g_signal_connect_object (icon_container, "activate",
 				 G_CALLBACK (icon_container_activate_callback), icon_view, 0);
 	g_signal_connect_object (icon_container, "activate_alternate",
@@ -2423,7 +2734,7 @@ create_icon_container (NemoIconView *icon_view)
 
 /* Handles an URL received from Mozilla */
 static void
-icon_view_handle_netscape_url (NemoIconContainer *container, const char *encoded_url,
+icon_view_handle_netscape_url (G_GNUC_UNUSED NemoIconContainer *container, const char *encoded_url,
 			       const char *target_uri,
 			       GdkDragAction action, int x, int y, NemoIconView *view)
 {
@@ -2432,7 +2743,7 @@ icon_view_handle_netscape_url (NemoIconContainer *container, const char *encoded
 }
 
 static void
-icon_view_handle_uri_list (NemoIconContainer *container, const char *item_uris,
+icon_view_handle_uri_list (G_GNUC_UNUSED NemoIconContainer *container, const char *item_uris,
 			   const char *target_uri,
 			   GdkDragAction action, int x, int y, NemoIconView *view)
 {
@@ -2441,7 +2752,7 @@ icon_view_handle_uri_list (NemoIconContainer *container, const char *item_uris,
 }
 
 static void
-icon_view_handle_text (NemoIconContainer *container, const char *text,
+icon_view_handle_text (G_GNUC_UNUSED NemoIconContainer *container, const char *text,
 		       const char *target_uri,
 		       GdkDragAction action, int x, int y, NemoIconView *view)
 {
@@ -2450,12 +2761,22 @@ icon_view_handle_text (NemoIconContainer *container, const char *text,
 }
 
 static void
-icon_view_handle_raw (NemoIconContainer *container, const char *raw_data,
+icon_view_handle_raw (G_GNUC_UNUSED NemoIconContainer *container, const char *raw_data,
 		      int length, const char *target_uri, const char *direct_save_uri,
 		      GdkDragAction action, int x, int y, NemoIconView *view)
 {
 	nemo_view_handle_raw_drop (NEMO_VIEW (view),
 				       raw_data, length, target_uri, direct_save_uri, action, x, y);
+}
+
+static gboolean
+icon_view_get_selection_menu_rect (NemoView *view, GdkRectangle *rect)
+{
+	NemoIconContainer *container = get_icon_container (NEMO_ICON_VIEW (view));
+
+	return nemo_icon_container_get_selection_menu_rect (container, rect) &&
+	       gtk_widget_translate_coordinates (GTK_WIDGET (container), GTK_WIDGET (view),
+						 rect->x, rect->y, &rect->x, &rect->y);
 }
 
 static char *
@@ -2501,6 +2822,9 @@ nemo_icon_view_get_id (NemoView *view)
 {
 	if (nemo_icon_view_is_compact (NEMO_ICON_VIEW (view))) {
 		return FM_COMPACT_VIEW_ID;
+	}
+	if (NEMO_ICON_VIEW (view)->details->image) {
+		return NEMO_IMAGE_VIEW_ID;
 	}
 
 	return NEMO_ICON_VIEW_ID;
@@ -2562,40 +2886,30 @@ nemo_icon_view_set_property (GObject         *object,
 }
 
 static void
+nemo_icon_view_get_property (GObject    *object,
+			     guint       prop_id,
+			     GValue     *value,
+			     GParamSpec *pspec)
+{
+	switch (prop_id) {
+	case PROP_COMPACT:
+		g_value_set_boolean (value, NEMO_ICON_VIEW (object)->details->compact);
+		break;
+	default:
+		G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+		break;
+	}
+}
+
+static void
 nemo_icon_view_finalize (GObject *object)
 {
 	NemoIconView *icon_view;
 
 	icon_view = NEMO_ICON_VIEW (object);
 
+	g_clear_handle_id (&icon_view->details->render_ahead_id, g_source_remove);
 	g_free (icon_view->details);
-
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      default_sort_order_changed_callback,
-					      icon_view);
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      default_sort_in_reverse_order_changed_callback,
-					      icon_view);
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      image_display_policy_changed_callback,
-					      icon_view);
-
-	g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-					      default_zoom_level_changed_callback,
-					      icon_view);
-	g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-					      labels_beside_icons_changed_callback,
-					      icon_view);
-	g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-					      text_attribute_names_changed_callback,
-					      icon_view);
-
-	g_signal_handlers_disconnect_by_func (nemo_compact_view_preferences,
-					      default_zoom_level_changed_callback,
-					      icon_view);
-	g_signal_handlers_disconnect_by_func (nemo_compact_view_preferences,
-					      all_columns_same_width_changed_callback,
-					      icon_view);
 
 	G_OBJECT_CLASS (nemo_icon_view_parent_class)->finalize (object);
 }
@@ -2622,39 +2936,43 @@ nemo_icon_view_constructed (GObject *object)
                                              NEMO_ICON_LAYOUT_L_R_T_B);
     }
 
-    g_signal_connect_swapped (nemo_preferences,
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_DEFAULT_SORT_ORDER,
                   G_CALLBACK (default_sort_order_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_preferences,
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_DEFAULT_SORT_IN_REVERSE_ORDER,
                   G_CALLBACK (default_sort_in_reverse_order_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_preferences,
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_SHOW_IMAGE_FILE_THUMBNAILS,
                   G_CALLBACK (image_display_policy_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_icon_view_preferences,
-                  "changed::" NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ZOOM_LEVEL,
-                  G_CALLBACK (default_zoom_level_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_icon_view_preferences,
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_icon_view_preferences,
+                  "changed::" NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE,
+                  G_CALLBACK (default_icon_size_changed_callback),
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_icon_view_preferences,
+                  "changed::" NEMO_PREFERENCES_ICON_VIEW_DEFAULT_IMAGE_ICON_SIZE,
+                  G_CALLBACK (default_icon_size_changed_callback),
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_icon_view_preferences,
                   "changed::" NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS,
                   G_CALLBACK (labels_beside_icons_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_icon_view_preferences,
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_icon_view_preferences,
                   "changed::" NEMO_PREFERENCES_ICON_VIEW_CAPTIONS,
                   G_CALLBACK (text_attribute_names_changed_callback),
-                  icon_view);
+                  icon_view, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_compact_view_preferences,
-                  "changed::" NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ZOOM_LEVEL,
-                  G_CALLBACK (default_zoom_level_changed_callback),
-                  icon_view);
-    g_signal_connect_swapped (nemo_compact_view_preferences,
+    g_signal_connect_object (nemo_compact_view_preferences,
+                  "changed::" NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ICON_SIZE,
+                  G_CALLBACK (default_icon_size_changed_callback),
+                  icon_view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_compact_view_preferences,
                   "changed::" NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH,
                   G_CALLBACK (all_columns_same_width_changed_callback),
-                  icon_view);
+                  icon_view, G_CONNECT_SWAPPED);
 
     g_signal_connect_object (get_icon_container (icon_view), "handle_netscape_url",
                  G_CALLBACK (icon_view_handle_netscape_url), icon_view, 0);
@@ -2685,6 +3003,7 @@ nemo_icon_view_class_init (NemoIconViewClass *klass)
 	oclass = G_OBJECT_CLASS (klass);
 
 	oclass->set_property = nemo_icon_view_set_property;
+	oclass->get_property = nemo_icon_view_get_property;
 	oclass->finalize = nemo_icon_view_finalize;
     oclass->constructed = nemo_icon_view_constructed;
 
@@ -2694,7 +3013,7 @@ nemo_icon_view_class_init (NemoIconViewClass *klass)
 
 	nemo_view_class->add_file = nemo_icon_view_add_file;
 	nemo_view_class->begin_loading = nemo_icon_view_begin_loading;
-	nemo_view_class->bump_zoom_level = nemo_icon_view_bump_zoom_level;
+	nemo_view_class->bump_icon_size = nemo_icon_view_bump_icon_size;
 	nemo_view_class->can_rename_file = nemo_icon_view_can_rename_file;
 	nemo_view_class->can_zoom_in = nemo_icon_view_can_zoom_in;
 	nemo_view_class->can_zoom_out = nemo_icon_view_can_zoom_out;
@@ -2710,15 +3029,15 @@ nemo_icon_view_class_init (NemoIconViewClass *klass)
 	nemo_view_class->is_empty = nemo_icon_view_is_empty;
 	nemo_view_class->remove_file = nemo_icon_view_remove_file;
 	nemo_view_class->reset_to_defaults = nemo_icon_view_reset_to_defaults;
-	nemo_view_class->restore_default_zoom_level = nemo_icon_view_restore_default_zoom_level;
-    nemo_view_class->get_default_zoom_level = nemo_icon_view_get_default_zoom_level;
+	nemo_view_class->restore_default_icon_size = nemo_icon_view_restore_default_icon_size;
+    nemo_view_class->get_default_icon_size = nemo_icon_view_get_default_icon_size_vfunc;
 	nemo_view_class->reveal_selection = nemo_icon_view_reveal_selection;
 	nemo_view_class->select_all = nemo_icon_view_select_all;
 	nemo_view_class->set_selection = nemo_icon_view_set_selection;
 	nemo_view_class->invert_selection = nemo_icon_view_invert_selection;
 	nemo_view_class->compare_files = compare_files;
-	nemo_view_class->zoom_to_level = nemo_icon_view_zoom_to_level;
-	nemo_view_class->get_zoom_level = nemo_icon_view_get_zoom_level;
+	nemo_view_class->set_icon_size = nemo_icon_view_set_icon_size_vfunc;
+	nemo_view_class->get_icon_size = nemo_icon_view_get_icon_size;
         nemo_view_class->click_policy_changed = nemo_icon_view_click_policy_changed;
         nemo_view_class->click_to_rename_mode_changed = nemo_icon_view_click_to_rename_mode_changed;
         nemo_view_class->merge_menus = nemo_icon_view_merge_menus;
@@ -2727,10 +3046,12 @@ nemo_icon_view_class_init (NemoIconViewClass *klass)
         nemo_view_class->sort_favorites_first_changed = nemo_icon_view_sort_favorites_first_changed;
         nemo_view_class->start_renaming_file = nemo_icon_view_start_renaming_file;
         nemo_view_class->update_menus = nemo_icon_view_update_menus;
+	nemo_view_class->marks_all_changed = nemo_icon_view_marks_all_changed;
 	nemo_view_class->using_manual_layout = nemo_icon_view_using_manual_layout;
 	nemo_view_class->widget_to_file_operation_position = nemo_icon_view_widget_to_file_operation_position;
 	nemo_view_class->get_view_id = nemo_icon_view_get_id;
 	nemo_view_class->get_first_visible_file = icon_view_get_first_visible_file;
+	nemo_view_class->get_selection_menu_rect = icon_view_get_selection_menu_rect;
 	nemo_view_class->scroll_to_file = icon_view_scroll_to_file;
 
 	properties[PROP_COMPACT] =
@@ -2738,7 +3059,7 @@ nemo_icon_view_class_init (NemoIconViewClass *klass)
 				      "Compact",
 				      "Whether this view provides a compact listing",
 				      FALSE,
-				      G_PARAM_WRITABLE);
+				      G_PARAM_READWRITE);
 	properties[PROP_SUPPORTS_AUTO_LAYOUT] =
 		g_param_spec_boolean ("supports-auto-layout",
 				      "Supports auto layout",
@@ -2812,10 +3133,26 @@ nemo_compact_view_create (NemoWindowSlot *slot)
     return NEMO_VIEW (view);
 }
 
+static NemoView *
+nemo_image_view_create (NemoWindowSlot *slot)
+{
+	NemoIconView *view;
+
+	view = g_object_new (NEMO_TYPE_ICON_VIEW,
+			     "window-slot", slot,
+			     NULL);
+	gtk_style_context_add_class (gtk_widget_get_style_context (GTK_WIDGET (view)), GTK_STYLE_CLASS_VIEW);
+
+	set_compact_view (view, FALSE);
+	view->details->image = TRUE;
+
+	return NEMO_VIEW (view);
+}
+
 static gboolean
 nemo_icon_view_supports_uri (const char *uri,
 			   GFileType file_type,
-			   const char *mime_type)
+			   G_GNUC_UNUSED const char *mime_type)
 {
 	if (file_type == G_FILE_TYPE_DIRECTORY) {
 		return TRUE;
@@ -2842,7 +3179,7 @@ static NemoViewInfo nemo_icon_view = {
 	(char *)NEMO_ICON_VIEW_ID,
 	/* translators: this is used in the view selection dropdown
 	 * of navigation windows and in the preferences dialog */
-	(char *)N_("Icon View"),
+	(char *)N_("Icon view"),
 	/* translators: this is used in the view menu */
 	(char *)N_("_Icons"),
 	(char *)N_("The icon view encountered an error."),
@@ -2856,13 +3193,24 @@ static NemoViewInfo nemo_compact_view = {
 	(char *)FM_COMPACT_VIEW_ID,
 	/* translators: this is used in the view selection dropdown
 	 * of navigation windows and in the preferences dialog */
-	(char *)N_("Compact View"),
+	(char *)N_("Compact view"),
 	/* translators: this is used in the view menu */
 	(char *)N_("_Compact"),
 	(char *)N_("The compact view encountered an error."),
 	(char *)N_("The compact view encountered an error while starting up."),
 	(char *)N_("Display this location with the compact view."),
 	nemo_compact_view_create,
+	nemo_icon_view_supports_uri
+};
+
+static NemoViewInfo nemo_image_view = {
+	(char *)NEMO_IMAGE_VIEW_ID,
+	(char *)N_("Image thumbnail view"),
+	(char *)N_("_Image thumbnails"),
+	(char *)N_("The image thumbnail view encountered an error."),
+	(char *)N_("The image thumbnail view encountered an error while starting up."),
+	(char *)N_("Display this location with the image thumbnail view."),
+	nemo_image_view_create,
 	nemo_icon_view_supports_uri
 };
 
@@ -2875,6 +3223,7 @@ nemo_icon_view_is_compact (NemoIconView *view)
 void
 nemo_icon_view_register (void)
 {
+	nemo_shortcuts_add_source (note_shortcuts);
 	TRANSLATE_VIEW_INFO (nemo_icon_view)
 		nemo_view_factory_register (&nemo_icon_view);
 }
@@ -2884,5 +3233,12 @@ nemo_icon_view_compact_register (void)
 {
 	TRANSLATE_VIEW_INFO (nemo_compact_view)
 		nemo_view_factory_register (&nemo_compact_view);
+}
+
+void
+nemo_icon_view_image_register (void)
+{
+	TRANSLATE_VIEW_INFO (nemo_image_view)
+		nemo_view_factory_register (&nemo_image_view);
 }
 

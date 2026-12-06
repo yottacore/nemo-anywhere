@@ -30,7 +30,12 @@
 #include "nemo-mime-application-chooser.h"
 
 #include "nemo-file.h"
+#include "nemo-file-utilities.h"
 #include "nemo-signaller.h"
+#include "nemo-user-text.h"
+#ifdef G_OS_WIN32
+#include "nemo-associations-win32.h"
+#endif
 #include <eel/eel-stock-dialogs.h>
 #include <eel/eel-string.h>
 
@@ -73,7 +78,7 @@ static GParamSpec *properties[NUM_PROPERTIES] = { NULL, };
 G_DEFINE_TYPE (NemoMimeApplicationChooser, nemo_mime_application_chooser, GTK_TYPE_BOX);
 
 static void
-add_clicked_cb (GtkButton *button,
+add_clicked_cb (G_GNUC_UNUSED GtkButton *button,
 		gpointer user_data)
 {
 	NemoMimeApplicationChooser *chooser = user_data;
@@ -96,7 +101,7 @@ add_clicked_cb (GtkButton *button,
 }
 
 static void
-remove_clicked_cb (GtkMenuItem *item,
+remove_clicked_cb (G_GNUC_UNUSED GtkMenuItem *item,
 		   gpointer user_data)
 {
 	NemoMimeApplicationChooser *chooser = user_data;
@@ -110,7 +115,7 @@ remove_clicked_cb (GtkMenuItem *item,
 		if (!g_app_info_remove_supports_type (info,
 						      chooser->details->content_type,
 						      &error)) {
-			eel_show_error_dialog (_("Could not forget association"),
+			eel_show_error_dialog (_("Couldn't forget association"),
 					       error->message,
 					       GTK_WINDOW (gtk_widget_get_toplevel (GTK_WIDGET (chooser))));
 			g_error_free (error);
@@ -125,7 +130,7 @@ remove_clicked_cb (GtkMenuItem *item,
 }
 
 static void
-populate_popup_cb (GtkAppChooserWidget *widget,
+populate_popup_cb (G_GNUC_UNUSED GtkAppChooserWidget *widget,
 		   GtkMenu *menu,
 		   GAppInfo *app,
 		   gpointer user_data)
@@ -143,22 +148,82 @@ populate_popup_cb (GtkAppChooserWidget *widget,
 	}
 }
 
+/* What opens the type today, the way the rest of the app sees it. */
+static GAppInfo *
+default_app_for_type (NemoMimeApplicationChooser *chooser)
+{
+	GAppInfo *app = NULL;
+
+#ifdef G_OS_WIN32
+	app = nemo_associations_win32_default_for_type (chooser->details->content_type);
+#endif
+	if (app == NULL) {
+		app = g_app_info_get_default_for_type (chooser->details->content_type, FALSE);
+	}
+
+	return app;
+}
+
 static void
-reset_clicked_cb (GtkButton *button,
+reset_clicked_cb (G_GNUC_UNUSED GtkButton *button,
                   gpointer   user_data)
 {
 	NemoMimeApplicationChooser *chooser;
 
 	chooser = NEMO_MIME_APPLICATION_CHOOSER (user_data);
 
+#ifdef G_OS_WIN32
+	nemo_associations_win32_set_override (chooser->details->content_type, NULL);
+#endif
 	g_app_info_reset_type_associations (chooser->details->content_type);
 	gtk_app_chooser_refresh (GTK_APP_CHOOSER (chooser->details->open_with_widget));
     gtk_entry_set_text (GTK_ENTRY (chooser->details->custom_entry), "");
 	g_signal_emit_by_name (nemo_signaller_get_current (), "mime_data_changed");
 }
 
+/* Say so when the choice can't be made. Windows keeps the per-user default
+   under a hash it won't let a program write, so glib refuses outright. */
 static void
-set_as_default_clicked_cb (GtkButton *button,
+set_default_or_say_why (NemoMimeApplicationChooser *chooser,
+			GAppInfo *info)
+{
+	GError *error = NULL;
+	GtkWidget *toplevel;
+
+	if (info == NULL) {
+		return;
+	}
+
+#ifdef G_OS_WIN32
+	/* Into the settings file, never the registry. */
+	if (nemo_associations_win32_set_default (info, chooser->details->content_type)) {
+		return;
+	}
+#endif
+
+	if (g_app_info_set_as_default_for_type (info, chooser->details->content_type,
+						&error)) {
+		return;
+	}
+
+	toplevel = gtk_widget_get_toplevel (GTK_WIDGET (chooser));
+
+	{
+		char *primary = g_strdup_printf (_("Couldn't make \"%s\" the default application."),
+						 g_app_info_get_display_name (info));
+
+		eel_show_error_dialog (primary,
+				       error != NULL ? error->message : NULL,
+				       gtk_widget_is_toplevel (toplevel) ?
+				       GTK_WINDOW (toplevel) : NULL);
+		g_free (primary);
+	}
+
+	g_clear_error (&error);
+}
+
+static void
+set_as_default_clicked_cb (G_GNUC_UNUSED GtkButton *button,
 			   gpointer user_data)
 {
 	NemoMimeApplicationChooser *chooser = user_data;
@@ -166,10 +231,10 @@ set_as_default_clicked_cb (GtkButton *button,
 
     if (!chooser->details->custom_info) {
         info = gtk_app_chooser_get_app_info (GTK_APP_CHOOSER (chooser->details->open_with_widget));
-        g_app_info_set_as_default_for_type (info, chooser->details->content_type, NULL);
+        set_default_or_say_why (chooser, info);
     } else {
         info = chooser->details->custom_info;
-        g_app_info_set_as_default_for_type (info, chooser->details->content_type, NULL);
+        set_default_or_say_why (chooser, info);
     }
 
     gtk_app_chooser_refresh (GTK_APP_CHOOSER (chooser->details->open_with_widget));
@@ -212,7 +277,7 @@ app_info_can_add (GAppInfo *info,
 }
 
 static void
-application_selected_cb (GtkAppChooserWidget *widget,
+application_selected_cb (G_GNUC_UNUSED GtkAppChooserWidget *widget,
 			 GAppInfo *info,
 			 gpointer user_data)
 {
@@ -221,7 +286,7 @@ application_selected_cb (GtkAppChooserWidget *widget,
 
     gtk_entry_set_text (GTK_ENTRY (chooser->details->custom_entry), "");
 
-    default_app = g_app_info_get_default_for_type (chooser->details->content_type, FALSE);
+    default_app = default_app_for_type (chooser);
     gtk_widget_set_sensitive (chooser->details->set_as_default_button,
                               (!default_app || !g_app_info_equal (info, default_app)));
 
@@ -236,7 +301,7 @@ application_selected_cb (GtkAppChooserWidget *widget,
 
 static void
 application_activated_cb (GtkAppChooserWidget *widget,
-                                     GAppInfo *info,
+                                     G_GNUC_UNUSED GAppInfo *info,
                                      gpointer  user_data)
 {
     NemoMimeApplicationChooser *chooser = user_data;
@@ -252,9 +317,9 @@ validate_entry (GtkEntry *entry, const gchar *str)
     gint argcp = 0;
     gchar **argvp = NULL;
     gboolean ret = FALSE;
-    if (g_shell_parse_argv (str, &argcp, &argvp, NULL)) {
+    if (nemo_user_text_split_command (str, &argcp, &argvp, NULL)) {
         if (argcp > 0) {
-            gchar *path_exec = g_find_program_in_path (argvp[0]);
+            gchar *path_exec = nemo_find_program (argvp[0]);
             if (path_exec) {
                 ret = TRUE;
             } else {
@@ -279,9 +344,15 @@ validate_entry (GtkEntry *entry, const gchar *str)
         gtk_entry_set_icon_from_icon_name (entry,
                                            GTK_ENTRY_ICON_SECONDARY,
                                            "stop");
+#ifdef G_OS_WIN32
+        gtk_entry_set_icon_tooltip_text (entry,
+                                         GTK_ENTRY_ICON_SECONDARY,
+                                         _("Not a valid executable. Put a path with spaces in double quotes."));
+#else
         gtk_entry_set_icon_tooltip_text (entry,
                                          GTK_ENTRY_ICON_SECONDARY,
                                          _("Not a valid executable.  Spaces in the file path must be escaped with backslash (\\)."));
+#endif
     }
 
     return ret;
@@ -295,7 +366,7 @@ get_nice_name (const gchar *entry)
     gint argcp = 0;
     gchar **argvp = NULL;
 
-    if (g_shell_parse_argv (entry, &argcp, &argvp, NULL)) {
+    if (nemo_user_text_split_command (entry, &argcp, &argvp, NULL)) {
         if (argcp > 0) {
             exec_path = argvp[0];
             GFile *file = g_file_new_for_path (exec_path);
@@ -319,18 +390,18 @@ custom_entry_changed_cb (GtkEditable *entry, gpointer user_data)
 
     if (!empty && validate_entry (GTK_ENTRY (entry), entry_text)) {
         GAppInfo *default_app;
-        gchar *cl = g_strdup_printf ("%s", entry_text);
-
-        GAppInfo *info = g_app_info_create_from_commandline (cl, get_nice_name (cl),
+        g_autofree gchar *nice_name = get_nice_name (entry_text);
+        GAppInfo *info = g_app_info_create_from_commandline (entry_text, nice_name,
                                                              G_APP_INFO_CREATE_NONE, NULL);
-        default_app = g_app_info_get_default_for_type (chooser->details->content_type, FALSE);
+        default_app = default_app_for_type (chooser);
+        /* macOS's GIO makes no app info from a command line, so info can be NULL there. */
         gtk_widget_set_sensitive (chooser->details->set_as_default_button,
-                      !g_app_info_equal (info, default_app));
+                      info != NULL && (default_app == NULL || !g_app_info_equal (info, default_app)));
 
         gtk_widget_set_sensitive (chooser->details->add_button,
-                      app_info_can_add (info, chooser->details->content_type));
+                      info != NULL && app_info_can_add (info, chooser->details->content_type));
 
-        g_object_unref (default_app);
+        g_clear_object (&default_app);
         if (chooser->details->custom_info != NULL) {
             g_object_unref (chooser->details->custom_info);
             chooser->details->custom_info = NULL;
@@ -367,7 +438,7 @@ custom_app_set (NemoMimeApplicationChooser *chooser,
                 GtkFileChooser             *dialog)
 {
     gchar *unquoted = gtk_file_chooser_get_filename (dialog);
-    gchar *quoted = g_shell_quote (unquoted);
+    gchar *quoted = nemo_user_text_quote (unquoted);
 
     gtk_entry_set_text (GTK_ENTRY (chooser->details->custom_entry), quoted);
     gtk_widget_grab_focus (chooser->details->custom_entry);
@@ -414,7 +485,9 @@ nemo_mime_application_chooser_apply_labels (NemoMimeApplicationChooser *chooser)
 		/* here we assume all files are of the same content type */
 		if (g_content_type_is_unknown (chooser->details->content_type)) {
 			extension = get_extension_from_file (NEMO_FILE (chooser->details->files->data));
+		}
 
+		if (extension != NULL) {
 			/* the %s here is a file extension */
 			description = g_strdup_printf (_("%s document"), extension);
 		} else {
@@ -432,7 +505,9 @@ nemo_mime_application_chooser_apply_labels (NemoMimeApplicationChooser *chooser)
 
 		if (g_content_type_is_unknown (chooser->details->content_type)) {
 			extension = get_extension (basename);
+		}
 
+		if (extension != NULL) {
 			/* the %s here is a file extension */
 			description = g_strdup_printf (_("%s document"), extension);
 		} else {
@@ -457,7 +532,7 @@ nemo_mime_application_chooser_apply_labels (NemoMimeApplicationChooser *chooser)
 }
 
 static gboolean
-exec_filter_func (const GtkFileFilterInfo *info, gpointer data)
+exec_filter_func (const GtkFileFilterInfo *info, G_GNUC_UNUSED gpointer data)
 {
     if (info->contains & GTK_FILE_FILTER_FILENAME) {
         if (g_file_test (info->filename, G_FILE_TEST_IS_EXECUTABLE))
@@ -468,7 +543,7 @@ exec_filter_func (const GtkFileFilterInfo *info, gpointer data)
 }
 
 static void
-on_file_chooser_button_clicked (GtkButton                  *button,
+on_file_chooser_button_clicked (G_GNUC_UNUSED GtkButton                  *button,
                                 NemoMimeApplicationChooser *chooser)
 {
     GtkWidget *dialog;
@@ -754,6 +829,7 @@ nemo_mime_application_chooser_class_init (NemoMimeApplicationChooserClass *class
 	g_type_class_add_private (class, sizeof (NemoMimeApplicationChooserDetails));
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_mime_application_chooser_new (const char *uri,
                                         GList *files,
@@ -772,6 +848,7 @@ nemo_mime_application_chooser_new (const char *uri,
 	return chooser;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GAppInfo *
 nemo_mime_application_chooser_get_info (NemoMimeApplicationChooser *chooser)
 {
@@ -781,6 +858,7 @@ nemo_mime_application_chooser_get_info (NemoMimeApplicationChooser *chooser)
         return g_object_ref (chooser->details->custom_info);
 }
 
+/* Returns: (transfer none): owned by @chooser */
 const gchar *
 nemo_mime_application_chooser_get_uri (NemoMimeApplicationChooser *chooser)
 {

@@ -33,9 +33,39 @@
 
 G_BEGIN_DECLS
 
+/* Machine-wide, not per-feature: how much of this computer a job may use. */
+#define NEMO_PERFORMANCE_GROUP			"performance"
+#define NEMO_PREFERENCES_CPU_PERCENT	"cpu-percent"
+#define NEMO_PREFERENCES_CLONE_MIN_KIB	"clone-min-kib"
+
+/* Developer scaffolding, off for everyone else. */
+#define NEMO_DEBUG_GROUP						"debug"
+#define NEMO_PREFERENCES_TESTGUARD_ALL_DELETES	"testguard-all-deletes"
+
+/* The file cache and when it is cleaned up. */
+#define NEMO_FILE_CACHE_GROUP				"file-cache"
+#define NEMO_FILE_CACHE_MAX_SIZE_GIB			"max-size-gib"
+#define NEMO_FILE_CACHE_MEMORY_GIB			"memory-gib"
+#define NEMO_FILE_CACHE_MAX_AGE_DAYS			"max-age-days"
+#define NEMO_FILE_CACHE_DROP_MISSING			"drop-missing"
+#define NEMO_FILE_CACHE_CHECKSUM_FULL_READS		"checksum-full-reads"
+#define NEMO_FILE_CACHE_SAVE_CHECKSUM			"save-checksum"
+#define NEMO_FILE_CACHE_SAVE_CHECKSUM_EXTERNAL		"save-checksum-external"
+#define NEMO_FILE_CACHE_PRUNE_MIN_HOURS			"prune-min-hours"
+#define NEMO_FILE_CACHE_PRUNE_MAX_HOURS			"prune-max-hours"
+#define NEMO_FILE_CACHE_PRUNE_IDLE_MINUTES		"prune-idle-minutes"
+
+/* Windows */
+#define NEMO_PREFERENCES_WINDOW_PER_PROCESS	"window-per-process"
+
+/* Drag and drop options */
+#define NEMO_PREFERENCES_CONFIRM_DRAG_MOVE	"confirm-drag-move"
+#define NEMO_PREFERENCES_CONFIRM_DRAG_COPY	"confirm-drag-copy"
+
 /* Trash options */
 #define NEMO_PREFERENCES_CONFIRM_MOVE_TO_TRASH	"confirm-move-to-trash"
 #define NEMO_PREFERENCES_CONFIRM_TRASH			"confirm-trash"
+#define NEMO_PREFERENCES_CONFIRM_MANY_ITEMS		"confirm-many-items"
 #define NEMO_PREFERENCES_ENABLE_DELETE			"enable-delete"
 #define NEMO_PREFERENCES_SWAP_TRASH_DELETE      "swap-trash-delete"
 
@@ -43,9 +73,22 @@ G_BEGIN_DECLS
 #define NEMO_PREFERENCES_DESKTOP_IS_HOME_DIR                "desktop-is-home-dir"
 
 /* Display  */
+/* Appearance: light/dark mode plus the chosen widget and icon themes. */
+#define NEMO_PREFERENCES_APPEARANCE_MODE		"mode"
+#define NEMO_PREFERENCES_APPEARANCE_GTK_THEME	"gtk-theme"
+#define NEMO_PREFERENCES_APPEARANCE_ICON_THEME	"icon-theme"
+
 #define NEMO_PREFERENCES_SHOW_HIDDEN_FILES			"show-hidden-files"
+#define NEMO_PREFERENCES_SHOW_SHORTCUT_EXTENSION		"show-shortcut-extension"
 #define NEMO_PREFERENCES_SHOW_ADVANCED_PERMISSIONS		"show-advanced-permissions"
 #define NEMO_PREFERENCES_DATE_FORMAT            "date-format"
+
+/* Windows only. These live in the "windows" group, and the preferences
+   dialog shows them on a page of their own. */
+#define NEMO_PREFERENCES_PATH_SEPARATOR			"path-separator"
+#define NEMO_PREFERENCES_ALLOW_SLASH_INPUT		"allow-slash-input"
+#define NEMO_PREFERENCES_SHOW_DOT_FILES			"show-dot-files"
+#define NEMO_PREFERENCES_USE_SEARCH_INDEX		"use-search-index"
 
 /* Mouse */
 #define NEMO_PREFERENCES_MOUSE_USE_EXTRA_BUTTONS		"mouse-use-extra-buttons"
@@ -65,11 +108,16 @@ typedef enum
 	NEMO_NEW_TAB_POSITION_END,
 } NemoNewTabPosition;
 
-/* Sidebar panels  */
-#define NEMO_PREFERENCES_TREE_SHOW_ONLY_DIRECTORIES         "show-only-directories"
-
 /* Single/Double click preference  */
 #define NEMO_PREFERENCES_CLICK_POLICY			"click-policy"
+
+/* What a rename starts out with selected: the whole name, or just the part
+ * before the extension */
+#define NEMO_PREFERENCES_RENAME_SELECTS_WHOLE_NAME "rename-selects-whole-name"
+
+/* Under Nemo Anywhere, F2 takes the whole name and Shift+F2 leaves the
+ * extension out, rather than the other way round */
+#define NEMO_PREFERENCES_RENAME_SWAP_KEYS "rename-swap-keys"
 
 /* Quick renames with two single clicks and pause in-between*/
 #define NEMO_PREFERENCES_CLICK_TO_RENAME "quick-renames-with-pause-in-between"
@@ -83,6 +131,9 @@ typedef enum
 /* Spatial or browser mode */
 #define NEMO_PREFERENCES_ALWAYS_USE_BROWSER			"always-use-browser"
 #define NEMO_PREFERENCES_NEW_TAB_POSITION			"tabs-open-position"
+#define NEMO_PREFERENCES_ALWAYS_SHOW_TABS			"always-show-tabs"
+#define NEMO_PREFERENCES_TAB_WIDTH_MIN_PERCENT		"tab-width-min-percent"
+#define NEMO_PREFERENCES_TAB_WIDTH_MAX_PERCENT		"tab-width-max-percent"
 
 #define NEMO_PREFERENCES_SHOW_LOCATION_ENTRY		"show-location-entry"
 #define NEMO_PREFERENCES_SHOW_PREVIOUS_ICON_TOOLBAR     "show-previous-icon-toolbar"
@@ -98,23 +149,29 @@ typedef enum
 #define NEMO_PREFERENCES_SHOW_ICON_VIEW_ICON_TOOLBAR   "show-icon-view-icon-toolbar"
 #define NEMO_PREFERENCES_SHOW_LIST_VIEW_ICON_TOOLBAR   "show-list-view-icon-toolbar"
 #define NEMO_PREFERENCES_SHOW_COMPACT_VIEW_ICON_TOOLBAR   "show-compact-view-icon-toolbar"
+#define NEMO_PREFERENCES_SHOW_IMAGE_VIEW_ICON_TOOLBAR   "show-image-view-icon-toolbar"
 #define NEMO_PREFERENCES_SHOW_ROOT_WARNING                "show-root-warning"
 #define NEMO_PREFERENCES_SHOW_SHOW_THUMBNAILS_TOOLBAR     "show-show-thumbnails-toolbar"
 #define NEMO_PREFERENCES_SHOW_TOGGLE_EXTRA_PANE_TOOLBAR "show-toggle-extra-pane-toolbar"
 
 /* Which views should be displayed for new windows */
 #define NEMO_WINDOW_STATE_START_WITH_STATUS_BAR		"start-with-status-bar"
-#define NEMO_WINDOW_STATE_START_WITH_SIDEBAR		"start-with-sidebar"
+#define NEMO_WINDOW_STATE_START_WITH_PLACES		"start-with-places"
+#define NEMO_WINDOW_STATE_START_WITH_TREE		"start-with-tree"
 #define NEMO_WINDOW_STATE_START_WITH_TOOLBAR		"start-with-toolbar"
 #define NEMO_WINDOW_STATE_START_WITH_MENU_BAR           "start-with-menu-bar"
-#define NEMO_WINDOW_STATE_SIDE_PANE_VIEW                    "side-pane-view"
 #define NEMO_WINDOW_STATE_GEOMETRY				"geometry"
 #define NEMO_WINDOW_STATE_MAXIMIZED				"maximized"
 #define NEMO_WINDOW_STATE_SIDEBAR_WIDTH			"sidebar-width"
+#define NEMO_WINDOW_STATE_SIDEBAR_TREE_WIDTH		"sidebar-tree-width"
 #define NEMO_WINDOW_STATE_MY_COMPUTER_EXPANDED  "my-computer-expanded"
 #define NEMO_WINDOW_STATE_BOOKMARKS_EXPANDED    "bookmarks-expanded"
 #define NEMO_WINDOW_STATE_DEVICES_EXPANDED      "devices-expanded"
 #define NEMO_WINDOW_STATE_NETWORK_EXPANDED      "network-expanded"
+
+/* App state - things nemo records about itself rather than settings anyone picks */
+#define NEMO_STATE_GROUP                        "state"
+#define NEMO_STATE_FIRST_RUN_DONE               "first-run-done"
 
 /* Sorting order */
 #define NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST		"sort-directories-first"
@@ -124,14 +181,16 @@ typedef enum
 
 /* The default folder viewer - one of the two enums below */
 #define NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER		"default-folder-viewer"
-#define NEMO_PREFERENCES_INHERIT_FOLDER_VIEWER		"inherit-folder-viewer"
+#define NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS		"inherit-view-settings"
 
 #define NEMO_PREFERENCES_SHOW_FULL_PATH_TITLES      "show-full-path-titles"
 
 #define NEMO_PREFERENCES_CLOSE_DEVICE_VIEW_ON_EJECT "close-device-view-on-device-eject"
 
 #define NEMO_PREFERENCES_START_WITH_DUAL_PANE "start-with-dual-pane"
-#define NEMO_PREFERENCES_IGNORE_VIEW_METADATA "ignore-view-metadata"
+#define NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS "remember-folder-settings"
+#define NEMO_PREFERENCES_REMEMBER_FOLDER_SORT "remember-folder-sort"
+#define NEMO_PREFERENCES_ZOOM_RESIZES_WINDOW "zoom-resizes-window"
 #define NEMO_PREFERENCES_SHOW_BOOKMARKS_IN_TO_MENUS "show-bookmarks-in-to-menus"
 #define NEMO_PREFERENCES_SHOW_PLACES_IN_TO_MENUS "show-places-in-to-menus"
 
@@ -144,18 +203,24 @@ enum
 	NEMO_DEFAULT_FOLDER_VIEWER_ICON_VIEW,
 	NEMO_DEFAULT_FOLDER_VIEWER_COMPACT_VIEW,
 	NEMO_DEFAULT_FOLDER_VIEWER_LIST_VIEW,
-	NEMO_DEFAULT_FOLDER_VIEWER_OTHER
+	NEMO_DEFAULT_FOLDER_VIEWER_OTHER,
+	NEMO_DEFAULT_FOLDER_VIEWER_IMAGE_VIEW
 };
 
 /* These IIDs are used by the preferences code and in nemo-application.c */
 #define NEMO_ICON_VIEW_IID		"OAFIID:Nemo_File_Manager_Icon_View"
 #define NEMO_COMPACT_VIEW_IID	"OAFIID:Nemo_File_Manager_Compact_View"
 #define NEMO_LIST_VIEW_IID		"OAFIID:Nemo_File_Manager_List_View"
+#define NEMO_IMAGE_VIEW_IID		"OAFIID:Nemo_File_Manager_Image_View"
 #define NEMO_DESKTOP_ICON_VIEW_IID  "OAFIID:Nemo_File_Manager_Desktop_Icon_View"
 #define NEMO_DESKTOP_ICON_GRID_VIEW_IID  "OAFIID:Nemo_File_Manager_Desktop_Icon_Grid_View"
 
 /* Icon View */
-#define NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ZOOM_LEVEL		"default-zoom-level"
+#define NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE		"default-icon-size"
+#define NEMO_PREFERENCES_ICON_VIEW_DEFAULT_IMAGE_ICON_SIZE	"default-image-icon-size"
+#define NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_IMAGES	"image-folder-min-images"
+#define NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_PERCENT	"image-folder-min-percent"
+#define NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH		"image-folder-switch"
 #define NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS		"labels-beside-icons"
 
 /* Which text attributes appear beneath icon names */
@@ -169,14 +234,18 @@ enum
 #define NEMO_PREFERENCES_DESKTOP_TEXT_ELLIPSIS_LIMIT		"text-ellipsis-limit"
 
 /* Compact View */
-#define NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ZOOM_LEVEL		"default-zoom-level"
+#define NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ICON_SIZE		"default-icon-size"
 #define NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH	"all-columns-have-same-width"
 
 /* List View */
-#define NEMO_PREFERENCES_LIST_VIEW_DEFAULT_ZOOM_LEVEL		"default-zoom-level"
+#define NEMO_PREFERENCES_LIST_VIEW_DEFAULT_ICON_SIZE		"default-icon-size"
 #define NEMO_PREFERENCES_LIST_VIEW_DEFAULT_VISIBLE_COLUMNS		"default-visible-columns"
 #define NEMO_PREFERENCES_LIST_VIEW_DEFAULT_COLUMN_ORDER		"default-column-order"
 #define NEMO_PREFERENCES_LIST_VIEW_ENABLE_EXPANSION         "enable-folder-expansion"
+#define NEMO_PREFERENCES_LIST_VIEW_COLUMN_FIT_PERCENT       "column-fit-percent"
+#define NEMO_PREFERENCES_LIST_VIEW_ROW_SHADING             "row-shading"
+#define NEMO_PREFERENCES_LIST_VIEW_ROW_SHADING_COLOR       "row-shading-color"
+#define NEMO_PREFERENCES_LIST_VIEW_ROW_HOVER_COLOR         "row-hover-color"
 
 #define NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS "thumbnail-threads"
 
@@ -205,31 +274,30 @@ typedef enum
 #define NEMO_PREFERENCES_IMAGE_FILE_THUMBNAIL_LIMIT	"thumbnail-limit"
 #define NEMO_PREFERENCES_INHERIT_SHOW_THUMBNAILS "inherit-show-thumbnails"
 
-#define NEMO_PREFERENCES_DESKTOP_FONT		   "font"
-#define NEMO_PREFERENCES_DESKTOP_HOME_VISIBLE          "home-icon-visible"
-#define NEMO_PREFERENCES_DESKTOP_COMPUTER_VISIBLE      "computer-icon-visible"
-#define NEMO_PREFERENCES_DESKTOP_TRASH_VISIBLE         "trash-icon-visible"
-#define NEMO_PREFERENCES_DESKTOP_VOLUMES_VISIBLE	   "volumes-visible"
-#define NEMO_PREFERENCES_DESKTOP_NETWORK_VISIBLE       "network-icon-visible"
-#define NEMO_PREFERENCES_DESKTOP_BACKGROUND_FADE       "background-fade"
-#define NEMO_PREFERENCES_DESKTOP_IGNORED_DESKTOP_HANDLERS "ignored-desktop-handlers"
-
 /* bulk rename utility */
 #define NEMO_PREFERENCES_BULK_RENAME_TOOL              "bulk-rename-tool"
 
 /* Lockdown */
 #define NEMO_PREFERENCES_LOCKDOWN_COMMAND_LINE         "disable-command-line"
 
-/* Desktop background */
-#define NEMO_PREFERENCES_DESKTOP_LAYOUT "desktop-layout"
-#define NEMO_PREFERENCES_SHOW_ORPHANED_DESKTOP_ICONS "show-orphaned-desktop-icons"
+/* Desktop */
 #define NEMO_PREFERENCES_SHOW_DESKTOP   "show-desktop-icons"    /* DEPRECATED */
 #define NEMO_PREFERENCES_USE_DESKTOP_GRID "use-desktop-grid"
-#define NEMO_PREFERENCES_DESKTOP_HORIZONTAL_GRID_ADJUST "horizontal-grid-adjust"
-#define NEMO_PREFERENCES_DESKTOP_VERTICAL_GRID_ADJUST "vertical-grid-adjust"
 
 /* File size unit prefix */
 #define NEMO_PREFERENCES_SIZE_PREFIXES			"size-prefixes"
+
+/* Which rules clicks and keys select and focus by. Only built models and
+   the one being built are listed. See design_docs/20261020-103804_behavior-models.md. */
+#define NEMO_PREFERENCES_SELECTION_MODEL		"selection-model"
+
+typedef enum
+{
+	NEMO_SELECTION_MODEL_ANYWHERE_V1,
+	NEMO_SELECTION_MODEL_CLASSIC,
+	/* Affirmative switch off. Not in the dropdown until built (2026102019174440). */
+	NEMO_SELECTION_MODEL_ANYWHERE
+} NemoSelectionModel;
 
 /* media handling */
 
@@ -241,7 +309,6 @@ typedef enum
 #define GNOME_DESKTOP_TERMINAL_EXEC        "exec"
 
 /* Tooltips */
-#define NEMO_PREFERENCES_TOOLTIPS_DESKTOP              "tooltips-on-desktop"
 #define NEMO_PREFERENCES_TOOLTIPS_ICON_VIEW            "tooltips-in-icon-view"
 #define NEMO_PREFERENCES_TOOLTIPS_LIST_VIEW            "tooltips-in-list-view"
 #define NEMO_PREFERENCES_TOOLTIP_FILE_TYPE             "tooltips-show-file-type"
@@ -281,30 +348,52 @@ typedef enum
 #define NEMO_PREFERENCES_SEARCH_VISIBLE_COLUMNS        "search-visible-columns"
 #define NEMO_PREFERENCES_SEARCH_SORT_COLUMN            "search-sort-column"
 #define NEMO_PREFERENCES_SEARCH_REVERSE_SORT           "search-reverse-sort"
+/* Where paste, new folder, new file and open in terminal go when the list
+   view shows more than one folder. See design_docs/20261020-103804_behavior-models.md. */
+#define NEMO_PREFERENCES_PASTE_TARGET			"paste-target"
+
+typedef enum
+{
+	NEMO_PASTE_TARGET_ANYWHERE,
+	NEMO_PASTE_TARGET_CLASSIC,
+	NEMO_PASTE_TARGET_VIEWED_FOLDER
+} NemoPasteTarget;
+
+#define NEMO_PREFERENCES_SEARCH_GROUP_BY_FOLDER        "group-by-folder"
 
 void nemo_global_preferences_init                      (void);
 void nemo_global_preferences_finalize                  (void);
 char *nemo_global_preferences_get_default_folder_viewer_preference_as_iid (void);
-gboolean nemo_global_preferences_get_inherit_folder_viewer_preference (void);
+gboolean nemo_global_preferences_get_inherit_view_settings (void);
 gboolean nemo_global_preferences_get_inherit_show_thumbnails_preference (void);
-gboolean nemo_global_preferences_get_ignore_view_metadata (void);
+gboolean nemo_global_preferences_get_remember_folder_settings (void);
+gboolean nemo_global_preferences_get_remember_folder_sort (void);
 int nemo_global_preferences_get_size_prefix_preference (void);
+NemoSelectionModel nemo_global_preferences_get_selection_model (void);
+NemoPasteTarget nemo_global_preferences_get_paste_target (void);
+int nemo_global_preferences_get_cpu_thread_count (void);
 char *nemo_global_preferences_get_desktop_iid (void);
 gint nemo_global_preferences_get_tooltip_flags (void);
 gboolean nemo_global_preferences_should_load_plugin (const gchar *name, const gchar *key);
 gchar **nemo_global_preferences_get_fileroller_mimetypes (void);
+
+#ifdef G_OS_WIN32
+/* Ctrl+H on Windows: attribute-hidden files and dot-files both follow show. */
+void nemo_global_preferences_set_show_all_hidden (gboolean show);
+#endif
 
 extern NemoConfigGroup *nemo_preferences;
 extern NemoConfigGroup *nemo_icon_view_preferences;
 extern NemoConfigGroup *nemo_list_view_preferences;
 extern NemoConfigGroup *nemo_compact_view_preferences;
 extern NemoConfigGroup *nemo_desktop_preferences;
-extern NemoConfigGroup *nemo_tree_sidebar_preferences;
 extern NemoConfigGroup *nemo_window_state;
 extern NemoConfigGroup *nemo_plugin_preferences;
 extern NemoConfigGroup *nemo_menu_config_preferences;
 extern NemoConfigGroup *nemo_search_preferences;
 extern NemoConfigGroup *nemo_media_handling_preferences;
+extern NemoConfigGroup *nemo_appearance_preferences;
+extern NemoConfigGroup *nemo_windows_preferences;
 
 /* Cached for fast access and used in nemo-file.c for constructing date/time strings */
 extern GTimeZone      *prefs_current_timezone;

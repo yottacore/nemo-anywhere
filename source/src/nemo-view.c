@@ -32,6 +32,7 @@
 #include "nemo-view.h"
 
 #include "nemo-actions.h"
+#include "nemo-archive-dialog.h"
 #include "nemo-error-reporting.h"
 #include "nemo-list-view.h"
 #include "nemo-mime-actions.h"
@@ -47,9 +48,13 @@
 #include <gdk/gdkx.h>
 #endif
 
+#include <libnemo-private/nemo-thumbnail-memory.h>
 #ifdef G_OS_WIN32
 #include "nemo-view-win32.h"
+#include <libnemo-private/nemo-clipboard-win32.h>
+#include <libnemo-private/nemo-launch-win32.h>
 #endif
+#include <libnemo-private/nemo-user-text.h>
 #include <gdk/gdkkeysyms.h>
 #include <gtk/gtk.h>
 #include <glib.h>
@@ -64,23 +69,32 @@
 #include <eel/eel-stock-dialogs.h>
 #include <eel/eel-string.h>
 #include <eel/eel-vfs-extensions.h>
+#include <eel/eel-analyzer.h>
 
 #include <libnemo-extension/nemo-menu-provider.h>
 #include <libnemo-private/nemo-bookmark.h>
+#include <libnemo-private/nemo-shortcut-win32.h>
+#include <libnemo-private/nemo-link-win32.h>
 #include <libnemo-private/nemo-clipboard.h>
 #include <libnemo-private/nemo-clipboard-monitor.h>
 #include <libnemo-private/nemo-search-directory.h>
 #include <libnemo-private/nemo-directory.h>
+#include <libnemo-private/nemo-delete-guard.h>
 #include <libnemo-private/nemo-dnd.h>
 #include <libnemo-private/nemo-file-attributes.h>
 #include <libnemo-private/nemo-file-changes-queue.h>
 #include <libnemo-private/nemo-file-dnd.h>
+#include <libnemo-private/nemo-extract.h>
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-private.h>
+#include <libnemo-private/nemo-affirmative.h>
+#include <libnemo-private/nemo-paste-target.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-link.h>
+#include <libnemo-private/nemo-link-edit.h>
 #include <libnemo-private/nemo-metadata.h>
+#include <libnemo-private/nemo-folder-settings.h>
 #include <libnemo-private/nemo-recent.h>
 #include <libnemo-private/nemo-module.h>
 #include <libnemo-private/nemo-program-choosing.h>
@@ -94,6 +108,7 @@
 #include <libnemo-private/nemo-separator-action.h>
 #include <libnemo-private/nemo-action-manager.h>
 #include <libnemo-private/nemo-mime-application-chooser.h>
+#include <libnemo-private/nemo-shortcuts.h>
 
 #define DEBUG_FLAG NEMO_DEBUG_DIRECTORY_VIEW
 #include <libnemo-private/nemo-debug.h>
@@ -193,6 +208,7 @@ struct NemoViewDetails
 {
 	NemoWindow *window;
 	NemoWindowSlot *slot;
+	gboolean marks_all;
 	NemoDirectory *model;
 	NemoFile *directory_as_file;
 	NemoFile *location_popup_directory_as_file;
@@ -221,6 +237,7 @@ struct NemoViewDetails
 
 	guint display_selection_idle_id;
 	guint update_menus_timeout_id;
+	gint64 update_menus_due;
 	guint update_status_idle_id;
 	guint reveal_selection_idle_id;
 
@@ -257,6 +274,8 @@ struct NemoViewDetails
 	 * after it finishes loading the directory and its view.
 	 */
 	gboolean loading;
+	/* Rows have gone in since the folder started loading. */
+	gboolean first_rows_in;
 	gboolean menu_states_untrustworthy;
 	gboolean scripts_invalid;
 	gboolean templates_invalid;
@@ -280,10 +299,17 @@ struct NemoViewDetails
 	gboolean show_hidden_files;
 	gboolean ignore_hidden_file_preferences;
 
+	/* Something shown needs the owner or group names. Also the client of the
+	   monitors that load them. */
+	gboolean wants_owner;
+
 	gboolean batching_selection_level;
 	gboolean selection_changed_while_batched;
 
 	gboolean selection_was_removed;
+
+	/* What this view's own trash and delete took, until the view sees it go or changes folder. Only those hand the selection on (2026112815520015). */
+	GHashTable *own_deletes;
 
 	gboolean metadata_for_directory_as_file_pending;
 	gboolean metadata_for_files_in_directory_pending;
@@ -295,6 +321,8 @@ struct NemoViewDetails
 	guint open_with_merge_id;
 
 	GList *subdirectory_list;
+	/* Opened by an expander, and none of their files shown yet. */
+	GList *unshown_subdirectories;
 
     guint copy_move_merge_ids[4];
     GtkActionGroup *copy_move_action_groups[4];
@@ -325,7 +353,8 @@ static void     nemo_view_duplicate_selection              (NemoView      *view,
 							        GArray               *item_locations);
 static void     nemo_view_create_links_for_files           (NemoView      *view,
 							        GList                *files,
-							        GArray               *item_locations);
+							        GArray               *item_locations,
+							        const NemoLinkOptions *options);
 static void     trash_or_delete_files                          (GtkWindow            *parent_window,
 								const GList          *files,
 								gboolean              delete_if_all_already_in_trash,
@@ -424,6 +453,8 @@ real_get_backing_uri (NemoView *view)
  *
  * Returns the URI for the target location of new directory, new file, new
  * link and paste operations.
+ *
+ * Returns: (transfer full): free with g_free
  */
 
 char *
@@ -432,6 +463,15 @@ nemo_view_get_backing_uri (NemoView *view)
 	g_return_val_if_fail (NEMO_IS_VIEW (view), NULL);
 
 	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_backing_uri (view);
+}
+
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_view_get_beside_uri (NemoView *view)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), NULL);
+
+	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_beside_uri (view);
 }
 
 /**
@@ -525,8 +565,8 @@ nemo_view_reset_to_defaults (NemoView *view)
     }
 
     file = view->details->slot->viewed_file;
-    nemo_file_set_metadata(file, NEMO_METADATA_KEY_SHOW_THUMBNAILS, NULL, NULL);
-    nemo_file_set_metadata(file, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL, NULL);
+    nemo_file_forget_show_thumbnails (file);
+    nemo_folder_settings_forget (file);
     gtk_action_activate (gtk_action_group_get_action (nemo_window_get_main_action_group (window), NEMO_ACTION_RELOAD));
 }
 
@@ -639,14 +679,14 @@ nemo_view_is_empty (NemoView *view)
 }
 
 /**
- * nemo_view_bump_zoom_level:
+ * nemo_view_bump_icon_size:
  *
- * bump the current zoom level by invoking the relevant subclass through the slot
+ * step to the next size by invoking the relevant subclass through the slot
  *
  **/
 void
-nemo_view_bump_zoom_level (NemoView *view,
-			       int zoom_increment)
+nemo_view_bump_icon_size (NemoView *view,
+			      int direction)
 {
 	g_return_if_fail (NEMO_IS_VIEW (view));
 
@@ -654,18 +694,18 @@ nemo_view_bump_zoom_level (NemoView *view,
 		return;
 	}
 
-	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->bump_zoom_level (view, zoom_increment);
+	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->bump_icon_size (view, direction);
 }
 
 /**
- * nemo_view_zoom_to_level:
+ * nemo_view_set_icon_size:
  *
- * Set the current zoom level by invoking the relevant subclass through the slot
+ * Set the current size by invoking the relevant subclass through the slot
  *
  **/
 void
-nemo_view_zoom_to_level (NemoView *view,
-			     NemoZoomLevel zoom_level)
+nemo_view_set_icon_size (NemoView *view,
+			     gint size)
 {
 	g_return_if_fail (NEMO_IS_VIEW (view));
 
@@ -673,19 +713,19 @@ nemo_view_zoom_to_level (NemoView *view,
 		return;
 	}
 
-	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->zoom_to_level (view, zoom_level);
+	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->set_icon_size (view, size);
 }
 
-NemoZoomLevel
-nemo_view_get_zoom_level (NemoView *view)
+gint
+nemo_view_get_icon_size (NemoView *view)
 {
-	g_return_val_if_fail (NEMO_IS_VIEW (view), NEMO_ZOOM_LEVEL_STANDARD);
+	g_return_val_if_fail (NEMO_IS_VIEW (view), NEMO_ICON_SIZE_STANDARD);
 
 	if (!nemo_view_supports_zooming (view)) {
-		return NEMO_ZOOM_LEVEL_STANDARD;
+		return NEMO_ICON_SIZE_STANDARD;
 	}
 
-	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_zoom_level (view);
+	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_icon_size (view);
 }
 
 /**
@@ -739,13 +779,13 @@ nemo_view_supports_zooming (NemoView *view)
 }
 
 /**
- * nemo_view_restore_default_zoom_level:
+ * nemo_view_restore_default_icon_size:
  *
- * restore to the default zoom level by invoking the relevant subclass through the slot
+ * restore to the default size by invoking the relevant subclass through the slot
  *
  **/
 void
-nemo_view_restore_default_zoom_level (NemoView *view)
+nemo_view_restore_default_icon_size (NemoView *view)
 {
 	g_return_if_fail (NEMO_IS_VIEW (view));
 
@@ -753,29 +793,17 @@ nemo_view_restore_default_zoom_level (NemoView *view)
 		return;
 	}
 
-	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->restore_default_zoom_level (view);
+	NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->restore_default_icon_size (view);
 }
 
-/*
-static NemoZoomLevel
-nemo_view_get_default_zoom_level (NemoView *view)
-{
-    g_return_if_fail (NEMO_IS_VIEW (view));
-
-    if (!nemo_view_supports_zooming (view)) {
-        return -1;
-    }
-
-    NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_default_zoom_level (view);
-}
-*/
-
+/* Returns: (transfer none): a static string */
 const char *
 nemo_view_get_view_id (NemoView *view)
 {
 	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_view_id (view);
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_view_get_first_visible_file (NemoView *view)
 {
@@ -794,11 +822,11 @@ nemo_view_scroll_to_file (NemoView *view,
  *
  * Get a list of NemoFile pointers that represents the
  * currently-selected items in this view. Subclasses must override
- * the signal handler for the 'get_selection' signal. Callers are
- * responsible for g_free-ing the list (but not its data).
+ * the signal handler for the 'get_selection' signal. Each file is
+ * reffed, so free it with nemo_file_list_free.
  * @view: NemoView whose selected items are of interest.
  *
- * Return value: GList of NemoFile pointers representing the selection.
+ * Return value: (transfer full): GList of NemoFile pointers representing the selection.
  *
  **/
 GList *
@@ -807,6 +835,45 @@ nemo_view_get_selection (NemoView *view)
 	g_return_val_if_fail (NEMO_IS_VIEW (view), NULL);
 
 	return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->get_selection (view);
+}
+
+/* The checked group goes here (2026102019174514). Until there is one, it's
+   the selection, as with the switch off. */
+static GList *
+checked_group (NemoView *view, gboolean for_transfer)
+{
+	return for_transfer ? nemo_view_get_selection_for_file_transfer (view) :
+			      nemo_view_get_selection (view);
+}
+
+/* What a command acts on: the checked group when there is one, else the
+   selection. See the design doc's "What a command acts on". */
+static GList *
+view_acted_on (NemoView *view)
+{
+	if (nemo_affirmative_at (NEMO_AFFIRM_ACTS_ON)) {
+		return checked_group (view, FALSE);
+	}
+	return nemo_view_get_selection (view);
+}
+
+static GList *
+view_acted_on_for_transfer (NemoView *view)
+{
+	if (nemo_affirmative_at (NEMO_AFFIRM_ACTS_ON)) {
+		return checked_group (view, TRUE);
+	}
+	return nemo_view_get_selection_for_file_transfer (view);
+}
+
+/* For the views' own keys, such as Enter, which act on what a command would.
+   Returns: (transfer full): free with nemo_file_list_free */
+GList *
+nemo_view_get_acted_on (NemoView *view)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), NULL);
+
+	return view_acted_on (view);
 }
 
 /**
@@ -818,7 +885,7 @@ nemo_view_get_selection (NemoView *view)
  * is owned by the view's icon container and should not be freed.
  * @view: NemoView whose selected items are of interest.
  *
- * Return value: GList of NemoFile pointers representing the selection.
+ * Return value: (transfer none): GList of NemoFile pointers representing the selection.
  *
  **/
 GList *
@@ -892,8 +959,10 @@ bookmark_callback_data_new (NemoView *view,
 }
 
 static void
-bookmark_callback_data_free (BookmarkCallbackData *data)
+bookmark_callback_data_free (gpointer callback_data, G_GNUC_UNUSED GClosure *closure)
 {
+    BookmarkCallbackData *data = callback_data;
+
     g_free ((char *)data->dest_uri);
     g_free (data);
 }
@@ -918,8 +987,10 @@ application_launch_parameters_new (GAppInfo *application,
 }
 
 static void
-application_launch_parameters_free (ApplicationLaunchParameters *parameters)
+application_launch_parameters_free (gpointer data, G_GNUC_UNUSED GClosure *closure)
 {
+	ApplicationLaunchParameters *parameters = data;
+
 	g_object_unref (parameters->application);
 	nemo_file_list_free (parameters->files);
 
@@ -1022,8 +1093,10 @@ script_launch_parameters_new (NemoFile *file,
 }
 
 static void
-script_launch_parameters_free (ScriptLaunchParameters *parameters)
+script_launch_parameters_free (gpointer data, G_GNUC_UNUSED GClosure *closure)
 {
+	ScriptLaunchParameters *parameters = data;
+
 	g_object_unref (parameters->directory_view);
 	nemo_file_unref (parameters->file);
 	g_free (parameters);
@@ -1045,13 +1118,16 @@ create_template_parameters_new (NemoFile *file,
 }
 
 static void
-create_templates_parameters_free (CreateTemplateParameters *parameters)
+create_templates_parameters_free (gpointer data, G_GNUC_UNUSED GClosure *closure)
 {
+	CreateTemplateParameters *parameters = data;
+
 	g_object_unref (parameters->directory_view);
 	nemo_file_unref (parameters->file);
 	g_free (parameters);
 }
 
+/* Returns: (transfer none) */
 NemoWindow *
 nemo_view_get_nemo_window (NemoView  *view)
 {
@@ -1060,12 +1136,36 @@ nemo_view_get_nemo_window (NemoView  *view)
 	return view->details->window;
 }
 
+/* Returns: (transfer none) */
 NemoWindowSlot *
 nemo_view_get_nemo_window_slot (NemoView  *view)
 {
 	g_assert (view->details->slot != NULL);
 
 	return view->details->slot;
+}
+
+gboolean
+nemo_view_get_marks_all (NemoView *view)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
+
+	return view->details->marks_all;
+}
+
+/* Set by the folder tree (#2026111013031729). */
+void
+nemo_view_set_marks_all (NemoView *view, gboolean marks_all)
+{
+	g_return_if_fail (NEMO_IS_VIEW (view));
+
+	if (view->details->marks_all == marks_all) {
+		return;
+	}
+	view->details->marks_all = marks_all;
+	if (NEMO_VIEW_GET_CLASS (view)->marks_all_changed != NULL) {
+		NEMO_VIEW_GET_CLASS (view)->marks_all_changed (view);
+	}
 }
 
 /* Returns the GtkWindow that this directory view occupies, or NULL
@@ -1193,7 +1293,7 @@ get_is_desktop_view (NemoView *view)
 void
 nemo_view_preview_files (NemoView *view,
 			     GList *files,
-			     GArray *locations)
+			     G_GNUC_UNUSED GArray *locations)
 {
 	NemoPreviewer *previewer;
 	gchar *uri;
@@ -1256,7 +1356,7 @@ nemo_view_activate_file (NemoView *view,
 }
 
 static void
-action_open_callback (GtkAction *action,
+action_open_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer callback_data)
 {
 	GList *selection;
@@ -1264,7 +1364,7 @@ action_open_callback (GtkAction *action,
 
 	view = NEMO_VIEW (callback_data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	nemo_view_activate_files (view,
 				      selection,
 				      0,
@@ -1273,7 +1373,7 @@ action_open_callback (GtkAction *action,
 }
 
 static void
-action_open_close_parent_callback (GtkAction *action,
+action_open_close_parent_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer callback_data)
 {
 	GList *selection;
@@ -1281,7 +1381,7 @@ action_open_close_parent_callback (GtkAction *action,
 
 	view = NEMO_VIEW (callback_data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	nemo_view_activate_files (view,
 				      selection,
 				      NEMO_WINDOW_OPEN_FLAG_CLOSE_BEHIND,
@@ -1291,7 +1391,7 @@ action_open_close_parent_callback (GtkAction *action,
 
 
 static void
-action_open_alternate_callback (GtkAction *action,
+action_open_alternate_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer callback_data)
 {
 	NemoView *view;
@@ -1299,7 +1399,7 @@ action_open_alternate_callback (GtkAction *action,
 	GtkWindow *window;
 
 	view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 
 	window = nemo_view_get_containing_window (view);
 
@@ -1311,7 +1411,7 @@ action_open_alternate_callback (GtkAction *action,
 }
 
 static void
-action_open_new_tab_callback (GtkAction *action,
+action_open_new_tab_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer callback_data)
 {
 	NemoView *view;
@@ -1319,7 +1419,7 @@ action_open_new_tab_callback (GtkAction *action,
 	GtkWindow *window;
 
 	view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 
 	window = nemo_view_get_containing_window (view);
 
@@ -1425,7 +1525,7 @@ open_with_other_program (NemoView *view)
 
 	g_assert (NEMO_IS_VIEW (view));
 
-       	selection = nemo_view_get_selection (view);
+       	selection = view_acted_on (view);
 
 	if (selection_contains_one_item_in_menu_callback (view, selection)) {
 		choose_program (view, NEMO_FILE (selection->data));
@@ -1435,7 +1535,7 @@ open_with_other_program (NemoView *view)
 }
 
 static void
-action_other_application_callback (GtkAction *action,
+action_other_application_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer callback_data)
 {
 	g_assert (NEMO_IS_VIEW (callback_data));
@@ -1444,21 +1544,44 @@ action_other_application_callback (GtkAction *action,
 }
 
 static void
+remember_own_deletes (NemoView *view, GList *files)
+{
+	for (GList *l = files; l != NULL; l = l->next) {
+		g_hash_table_add (view->details->own_deletes, nemo_file_ref (l->data));
+	}
+}
+
+/* TRUE when file is leaving the view through its own trash or delete, rather than another program, a hidden-files switch or a move. A selected file going that way hands the selection to its neighbor (2026101613053690). Any other removal leaves the rest of the selection alone. */
+gboolean
+nemo_view_take_own_delete (NemoView *view, NemoFile *file)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
+
+	return g_hash_table_remove (view->details->own_deletes, file);
+}
+
+static void
 trash_or_delete_selected_files (NemoView *view)
 {
         GList *selection;
+
+	if (nemo_delete_guard_key_too_soon (GTK_WIDGET (view))) {
+		gtk_widget_error_bell (GTK_WIDGET (view));
+		return;
+	}
 
 	/* This might be rapidly called multiple times for the same selection
 	 * when using keybindings. So we remember if the current selection
 	 * was already removed (but the view doesn't know about it yet).
 	 */
 	if (!view->details->selection_was_removed) {
-		selection = nemo_view_get_selection_for_file_transfer (view);
+		selection = view_acted_on_for_transfer (view);
 
         if (selection == NULL) {
             return;
         }
 
+		remember_own_deletes (view, selection);
 		trash_or_delete_files (nemo_view_get_containing_window (view),
 				       selection, TRUE,
 				       view);
@@ -1483,7 +1606,7 @@ real_trash (NemoView *view)
 }
 
 static void
-action_trash_callback (GtkAction *action,
+action_trash_callback (G_GNUC_UNUSED GtkAction *action,
 		       gpointer callback_data)
 {
         trash_or_delete_selected_files (NEMO_VIEW (callback_data));
@@ -1496,7 +1619,12 @@ delete_selected_files (NemoView *view)
 	GList *node;
 	GList *locations;
 
-	selection = nemo_view_get_selection_for_file_transfer (view);
+	if (nemo_delete_guard_key_too_soon (GTK_WIDGET (view))) {
+		gtk_widget_error_bell (GTK_WIDGET (view));
+		return;
+	}
+
+	selection = view_acted_on_for_transfer (view);
 	if (selection == NULL) {
 		return;
 	}
@@ -1508,21 +1636,22 @@ delete_selected_files (NemoView *view)
 	}
 	locations = g_list_reverse (locations);
 
-	nemo_file_operations_delete (locations, nemo_view_get_containing_window (view), NULL, NULL);
+	remember_own_deletes (view, selection);
+	nemo_file_operations_delete_by_user (locations, nemo_view_get_containing_window (view), NULL, NULL);
 
 	g_list_free_full (locations, g_object_unref);
         nemo_file_list_free (selection);
 }
 
 static void
-action_delete_callback (GtkAction *action,
+action_delete_callback (G_GNUC_UNUSED GtkAction *action,
 			gpointer callback_data)
 {
         delete_selected_files (NEMO_VIEW (callback_data));
 }
 
 static void
-action_restore_from_trash_callback (GtkAction *action,
+action_restore_from_trash_callback (G_GNUC_UNUSED GtkAction *action,
 				    gpointer callback_data)
 {
 	NemoView *view;
@@ -1530,7 +1659,7 @@ action_restore_from_trash_callback (GtkAction *action,
 
 	view = NEMO_VIEW (callback_data);
 
-	selection = nemo_view_get_selection_for_file_transfer (view);
+	selection = view_acted_on_for_transfer (view);
 	nemo_restore_files_from_trash (selection,
 					   nemo_view_get_containing_window (view));
 
@@ -1554,7 +1683,7 @@ real_delete (NemoView *view)
 }
 
 static void
-action_duplicate_callback (GtkAction *action,
+action_duplicate_callback (G_GNUC_UNUSED GtkAction *action,
 			   gpointer callback_data)
 {
         NemoView *view;
@@ -1562,7 +1691,7 @@ action_duplicate_callback (GtkAction *action,
         GArray *selected_item_locations;
 
         view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection_for_file_transfer (view);
+	selection = view_acted_on_for_transfer (view);
 	if (selection_not_empty_in_menu_callback (view, selection)) {
 		/* FIXME bugzilla.gnome.org 45061:
 		 * should change things here so that we use a get_icon_locations (view, selection).
@@ -1579,20 +1708,15 @@ action_duplicate_callback (GtkAction *action,
 }
 
 static void
-action_create_link_callback (GtkAction *action,
-			     gpointer callback_data)
+create_links_for_selection (NemoView *view, const NemoLinkOptions *options)
 {
-        NemoView *view;
         GList *selection;
         GArray *selected_item_locations;
 
-        g_assert (NEMO_IS_VIEW (callback_data));
-
-        view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	if (selection_not_empty_in_menu_callback (view, selection)) {
 		selected_item_locations = nemo_view_get_selected_icon_locations (view);
-	        nemo_view_create_links_for_files (view, selection, selected_item_locations);
+	        nemo_view_create_links_for_files (view, selection, selected_item_locations, options);
 	        g_array_free (selected_item_locations, TRUE);
 	}
 
@@ -1600,7 +1724,64 @@ action_create_link_callback (GtkAction *action,
 }
 
 static void
-action_pin_unpin_file_callback (GtkAction *action,
+action_edit_link_callback (G_GNUC_UNUSED GtkAction *action,
+			   gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+	GList *selection;
+
+	selection = view_acted_on (view);
+	if (selection != NULL && selection->next == NULL) {
+		GFile *location = nemo_file_get_location (NEMO_FILE (selection->data));
+
+		nemo_link_edit_ask (nemo_view_get_containing_window (view), location);
+		g_object_unref (location);
+	}
+	nemo_file_list_free (selection);
+}
+
+/* Asks what kind of links to make first. */
+static void
+action_create_link_callback (G_GNUC_UNUSED GtkAction *action,
+			     gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+	NemoLinkOptions options;
+	GList *selection, *l;
+	GFile *destination;
+	char *dir_uri;
+	int n_folders = 0, n_files = 0;
+	gboolean go;
+
+	selection = view_acted_on (view);
+	if (!selection_not_empty_in_menu_callback (view, selection)) {
+		nemo_file_list_free (selection);
+		return;
+	}
+	for (l = selection; l != NULL; l = l->next) {
+		if (nemo_file_is_directory (NEMO_FILE (l->data))) {
+			n_folders++;
+		} else {
+			n_files++;
+		}
+	}
+	nemo_file_list_free (selection);
+
+	dir_uri = nemo_view_get_beside_uri (view);
+	destination = g_file_new_for_uri (dir_uri);
+	g_free (dir_uri);
+
+	go = nemo_link_options_ask (nemo_view_get_containing_window (view), destination,
+				    n_folders, n_files, FALSE, &options);
+	g_object_unref (destination);
+
+	if (go) {
+		create_links_for_selection (view, &options);
+	}
+}
+
+static void
+action_pin_unpin_file_callback (G_GNUC_UNUSED GtkAction *action,
                                 gpointer   callback_data)
 {
     NemoView *view;
@@ -1611,7 +1792,7 @@ action_pin_unpin_file_callback (GtkAction *action,
 
     view = NEMO_VIEW (callback_data);
 
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     if (g_list_length (selection) < 1) {
         g_warning ("No selection to pin - why?");
@@ -1637,7 +1818,7 @@ action_pin_unpin_file_callback (GtkAction *action,
 }
 
 static void
-action_favorite_unfavorite_file_callback (GtkAction *action,
+action_favorite_unfavorite_file_callback (G_GNUC_UNUSED GtkAction *action,
                                           gpointer   callback_data)
 {
     NemoView *view;
@@ -1648,7 +1829,7 @@ action_favorite_unfavorite_file_callback (GtkAction *action,
 
     view = NEMO_VIEW (callback_data);
 
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     if (g_list_length (selection) < 1) {
         g_warning ("Favorites - no selection - why?");
@@ -1674,7 +1855,7 @@ action_favorite_unfavorite_file_callback (GtkAction *action,
 }
 
 static void
-action_select_all_callback (GtkAction *action,
+action_select_all_callback (G_GNUC_UNUSED GtkAction *action,
 			    gpointer callback_data)
 {
 	g_assert (NEMO_IS_VIEW (callback_data));
@@ -1683,12 +1864,143 @@ action_select_all_callback (GtkAction *action,
 }
 
 static void
-action_invert_selection_callback (GtkAction *action,
+action_select_none_callback (G_GNUC_UNUSED GtkAction *action,
+			     gpointer callback_data)
+{
+	g_assert (NEMO_IS_VIEW (callback_data));
+
+	nemo_view_call_set_selection (callback_data, NULL);
+}
+
+static void
+action_invert_selection_callback (G_GNUC_UNUSED GtkAction *action,
 				  gpointer callback_data)
 {
 	g_assert (NEMO_IS_VIEW (callback_data));
 
 	nemo_view_invert_selection (callback_data);
+}
+
+static void action_properties_callback (GtkAction *action, gpointer callback_data);
+
+/* Select all, Select none, Invert selection and Ctrl+I, one set per
+   selection model. See design_docs/20261020-103804_behavior-models.md,
+   "The setting", "Keyboard" and "Menus". A NULL select_none leaves the
+   entry out of the Edit menu. */
+typedef struct {
+	void (*select_all) (GtkAction *action, gpointer callback_data);
+	void (*select_none) (GtkAction *action, gpointer callback_data);
+	void (*invert_selection) (GtkAction *action, gpointer callback_data);
+	void (*primary_i) (GtkAction *action, gpointer callback_data);
+} ViewSelectRules;
+
+static const ViewSelectRules rules_anywhere_v1 = {
+	.select_all = action_select_all_callback,
+	.select_none = NULL,
+	.invert_selection = action_invert_selection_callback,
+	.primary_i = action_properties_callback,
+};
+
+/* Upstream 6.6.4's are the same as ours. */
+static const ViewSelectRules rules_classic = {
+	.select_all = action_select_all_callback,
+	.select_none = NULL,
+	.invert_selection = action_invert_selection_callback,
+	.primary_i = action_properties_callback,
+};
+
+/* The checkmark halves of Ctrl+A and Ctrl+I go here (2026102019174514).
+   Until then they select, as with the switch off. */
+static void
+checkmark_all (GtkAction *action, gpointer callback_data)
+{
+	action_select_all_callback (action, callback_data);
+}
+
+static void
+invert_checkmarks (GtkAction *action, gpointer callback_data)
+{
+	action_invert_selection_callback (action, callback_data);
+}
+
+static void
+anywhere_select_all (GtkAction *action, gpointer callback_data)
+{
+	if (nemo_affirmative_at (NEMO_AFFIRM_SELECT_ALL)) {
+		checkmark_all (action, callback_data);
+	} else {
+		action_select_all_callback (action, callback_data);
+	}
+}
+
+static void
+anywhere_invert (GtkAction *action, gpointer callback_data)
+{
+	if (nemo_affirmative_at (NEMO_AFFIRM_INVERT)) {
+		invert_checkmarks (action, callback_data);
+	} else {
+		action_invert_selection_callback (action, callback_data);
+	}
+}
+
+/* With its switch off, Nemo Anywhere adds Select none, and Ctrl+I inverts
+   the selection as Ctrl+Shift+I does. Properties keeps Alt+Enter. */
+static const ViewSelectRules rules_anywhere = {
+	.select_all = anywhere_select_all,
+	.select_none = action_select_none_callback,
+	.invert_selection = anywhere_invert,
+	.primary_i = anywhere_invert,
+};
+
+static const ViewSelectRules *
+view_select_rules (void)
+{
+	switch (nemo_global_preferences_get_selection_model ()) {
+	case NEMO_SELECTION_MODEL_ANYWHERE_V1:
+		return &rules_anywhere_v1;
+	case NEMO_SELECTION_MODEL_CLASSIC:
+		return &rules_classic;
+	case NEMO_SELECTION_MODEL_ANYWHERE:
+		return &rules_anywhere;
+	}
+	g_return_val_if_reached (&rules_anywhere_v1);
+}
+
+static void
+model_select_all (GtkAction *action, gpointer callback_data)
+{
+	view_select_rules ()->select_all (action, callback_data);
+}
+
+static void
+model_invert_selection (GtkAction *action, gpointer callback_data)
+{
+	view_select_rules ()->invert_selection (action, callback_data);
+}
+
+static void
+model_select_none (GtkAction *action, gpointer callback_data)
+{
+	const ViewSelectRules *rules = view_select_rules ();
+
+	/* The entry is hidden then, but its action can still be called by name. */
+	if (rules->select_none != NULL) {
+		rules->select_none (action, callback_data);
+	}
+}
+
+static void
+model_primary_i (GtkAction *action, gpointer callback_data)
+{
+	view_select_rules ()->primary_i (action, callback_data);
+}
+
+/* A dialog that isn't modal can outlive its tab, and its answer goes to the view, so the dialog is closed with the view. */
+static void
+dialog_close_with_view (GtkWidget *dialog, NemoView *view)
+{
+	g_signal_connect_object (view, "destroy", G_CALLBACK (gtk_widget_destroy),
+				 dialog, G_CONNECT_SWAPPED);
 }
 
 static void
@@ -1723,9 +2035,7 @@ pattern_select_response_cb (GtkWidget *dialog, int response, gpointer user_data)
 		break;
 	case GTK_RESPONSE_HELP :
 		error = NULL;
-		gtk_show_uri (gtk_window_get_screen (GTK_WINDOW (dialog)),
-			      "help:gnome-help/files-select",
-			      gtk_get_current_event_time (), &error);
+		nemo_show_uri (GTK_WINDOW (dialog), "help:gnome-help/files-select", &error);
 		if (error) {
 			eel_show_error_dialog (_("There was an error displaying help."), error->message,
 					       GTK_WINDOW (dialog));
@@ -1747,7 +2057,7 @@ select_pattern (NemoView *view)
 	GtkWidget *entry;
 	char *example_pattern;
 
-	dialog = gtk_dialog_new_with_buttons (_("Select Items Matching"),
+	dialog = gtk_dialog_new_with_buttons (_("Select items matching"),
 					      nemo_view_get_containing_window (view),
 					      GTK_DIALOG_DESTROY_WITH_PARENT,
 					      GTK_STOCK_HELP,
@@ -1798,11 +2108,12 @@ select_pattern (NemoView *view)
 	g_signal_connect (dialog, "response",
 			  G_CALLBACK (pattern_select_response_cb),
 			  view);
+	dialog_close_with_view (dialog, view);
 	gtk_widget_show_all (dialog);
 }
 
 static void
-action_select_pattern_callback (GtkAction *action,
+action_select_pattern_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer callback_data)
 {
 	g_assert (NEMO_IS_VIEW (callback_data));
@@ -1811,7 +2122,7 @@ action_select_pattern_callback (GtkAction *action,
 }
 
 static void
-action_reset_to_defaults_callback (GtkAction *action,
+action_reset_to_defaults_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer callback_data)
 {
 	g_assert (NEMO_IS_VIEW (callback_data));
@@ -1821,7 +2132,7 @@ action_reset_to_defaults_callback (GtkAction *action,
 
 
 static void
-hidden_files_mode_changed (NemoWindow *window,
+hidden_files_mode_changed (G_GNUC_UNUSED NemoWindow *window,
 			   gpointer callback_data)
 {
 	NemoView *directory_view;
@@ -1832,12 +2143,12 @@ hidden_files_mode_changed (NemoWindow *window,
 }
 
 static void
-action_empty_trash_callback (GtkAction *action,
+action_empty_trash_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer callback_data)
 {
         g_assert (NEMO_IS_VIEW (callback_data));
 
-	nemo_file_operations_empty_trash (GTK_WIDGET (callback_data));
+	nemo_file_operations_empty_trash_by_user (GTK_WIDGET (callback_data));
 }
 
 typedef struct {
@@ -1891,6 +2202,7 @@ rename_file (NemoView *view, NemoFile *new_file)
 	if (NEMO_IS_LIST_VIEW (view)) {
 		nemo_view_select_file (view, new_file);
 
+		// codeql[cpp/memory-never-freed] freed by the timeout's destroy notify
 		data = g_new (RenameData, 1);
 		data->view = g_object_ref (view);
 		data->new_file = nemo_file_ref (new_file);
@@ -1913,18 +2225,44 @@ rename_file (NemoView *view, NemoFile *new_file)
 	nemo_view_reveal_selection (view);
 }
 
+typedef struct {
+	GFile *location;
+	gboolean fresh;
+} RevealData;
+
+static void
+reveal_data_free (gpointer data, G_GNUC_UNUSED GClosure *closure)
+{
+	RevealData *reveal = data;
+
+	g_object_unref (reveal->location);
+	g_free (reveal);
+}
+
+/* A folder New folder made can take a path as its first name. */
+static void
+rename_new_file (NemoView *view, NemoFile *new_file, gboolean fresh)
+{
+	if (fresh) {
+		nemo_file_set_fresh_folder (new_file, TRUE);
+	}
+	rename_file (view, new_file);
+}
+
 static void
 reveal_newly_added_folder (NemoView *view, NemoFile *new_file,
-			   NemoDirectory *directory, GFile *target_location)
+			   G_GNUC_UNUSED NemoDirectory *directory, RevealData *reveal)
 {
 	GFile *location;
 
 	location = nemo_file_get_location (new_file);
-	if (g_file_equal (location, target_location)) {
+	if (g_file_equal (location, reveal->location)) {
+		gboolean fresh = reveal->fresh;
+
 		g_signal_handlers_disconnect_by_func (view,
 						      G_CALLBACK (reveal_newly_added_folder),
-						      (void *) target_location);
-		rename_file (view, new_file);
+						      reveal);
+		rename_new_file (view, new_file, fresh);
 	}
 	g_object_unref (location);
 }
@@ -1932,12 +2270,13 @@ reveal_newly_added_folder (NemoView *view, NemoFile *new_file,
 typedef struct {
 	NemoView *directory_view;
 	GHashTable *added_locations;
+	gboolean fresh;		/* New folder, not a new file */
 } NewFolderData;
 
 
 static void
-track_newly_added_locations (NemoView *view, NemoFile *new_file,
-			     NemoDirectory *directory, gpointer user_data)
+track_newly_added_locations (G_GNUC_UNUSED NemoView *view, NemoFile *new_file,
+			     G_GNUC_UNUSED NemoDirectory *directory, gpointer user_data)
 {
 	NewFolderData *data;
 
@@ -1948,7 +2287,7 @@ track_newly_added_locations (NemoView *view, NemoFile *new_file,
 
 static void
 new_folder_done (GFile *new_folder,
-		 gboolean success,
+		 G_GNUC_UNUSED gboolean success,
 		 gpointer user_data)
 {
 	NemoView *directory_view;
@@ -1981,8 +2320,13 @@ new_folder_done (GFile *new_folder,
 
 	if (g_hash_table_lookup_extended (data->added_locations, new_folder, NULL, NULL)) {
 		/* The file was already added */
-		rename_file (directory_view, file);
+		rename_new_file (directory_view, file, data->fresh);
 	} else {
+		RevealData *reveal = g_new0 (RevealData, 1);
+
+		reveal->location = g_object_ref (new_folder);
+		reveal->fresh = data->fresh;
+
 		/* We need to run after the default handler adds the folder we want to
 		 * operate on. The ADD_FILE signal is registered as G_SIGNAL_RUN_LAST, so we
 		 * must use connect_after.
@@ -1990,8 +2334,8 @@ new_folder_done (GFile *new_folder,
 		g_signal_connect_data (directory_view,
 				       "add_file",
 				       G_CALLBACK (reveal_newly_added_folder),
-				       g_object_ref (new_folder),
-				       (GClosureNotify)g_object_unref,
+				       reveal,
+				       reveal_data_free,
 				       G_CONNECT_AFTER);
 	}
 	nemo_file_unref (file);
@@ -2008,6 +2352,77 @@ new_folder_done (GFile *new_folder,
 }
 
 
+static void
+select_nested_top_when_added (NemoView *view, NemoFile *new_file,
+			      G_GNUC_UNUSED NemoDirectory *directory, RevealData *reveal)
+{
+	GFile *location = nemo_file_get_location (new_file);
+
+	if (g_file_equal (location, reveal->location)) {
+		g_signal_handlers_disconnect_by_func (view,
+						      G_CALLBACK (select_nested_top_when_added),
+						      reveal);
+		nemo_view_select_file (view, new_file);
+		nemo_view_reveal_selection (view);
+	}
+	g_object_unref (location);
+}
+
+/* The top folder of the path is the one in this folder, made or already
+   there, and gets the selection the way a plain new folder does. */
+static void
+nested_folder_done (GFile *top, GError *error, gpointer callback_data)
+{
+	NemoView **weak_view = callback_data;
+	NemoView *view = *weak_view;
+	NemoFile *file;
+
+	if (view != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+	}
+	g_free (weak_view);
+
+	if (view == NULL || error != NULL || top == NULL) {
+		return;
+	}
+
+	file = nemo_file_get (top);
+	if (view->details->model != NULL &&
+	    nemo_directory_contains_file (view->details->model, file)) {
+		nemo_view_select_file (view, file);
+		nemo_view_reveal_selection (view);
+	} else {
+		RevealData *reveal = g_new0 (RevealData, 1);
+
+		reveal->location = g_object_ref (top);
+		g_signal_connect_data (view, "add_file",
+				       G_CALLBACK (select_nested_top_when_added),
+				       reveal, reveal_data_free, G_CONNECT_AFTER);
+	}
+	nemo_file_unref (file);
+}
+
+gboolean
+nemo_view_rename_new_folder_nested (NemoView *view, NemoFile *file, const char *new_name)
+{
+	NemoView **weak_view;
+
+	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
+
+	weak_view = g_new0 (NemoView *, 1);
+	*weak_view = view;
+	g_object_add_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+
+	if (nemo_rename_new_folder_nested (file, new_name, nemo_view_get_containing_window (view),
+					   nested_folder_done, weak_view)) {
+		return TRUE;
+	}
+
+	g_object_remove_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+	g_free (weak_view);
+	return FALSE;
+}
+
 static NewFolderData *
 new_folder_data_new (NemoView *directory_view)
 {
@@ -2015,6 +2430,7 @@ new_folder_data_new (NemoView *directory_view)
 
 	data = g_new (NewFolderData, 1);
 	data->directory_view = directory_view;
+	data->fresh = FALSE;
 	data->added_locations = g_hash_table_new_full (g_file_hash, (GEqualFunc)g_file_equal,
 						       g_object_unref, NULL);
 	g_object_add_weak_pointer (G_OBJECT (data->directory_view),
@@ -2047,6 +2463,7 @@ nemo_view_new_folder (NemoView *view)
 	GdkPoint *pos;
 
 	data = new_folder_data_new (view);
+	data->fresh = TRUE;
 
 	g_signal_connect_data (view,
 			       "add_file",
@@ -2153,7 +2570,7 @@ nemo_view_new_file (NemoView *directory_view,
 }
 
 static void
-action_new_folder_callback (GtkAction *action,
+action_new_folder_callback (G_GNUC_UNUSED GtkAction *action,
 			    gpointer callback_data)
 {
         g_assert (NEMO_IS_VIEW (callback_data));
@@ -2162,7 +2579,7 @@ action_new_folder_callback (GtkAction *action,
 }
 
 static void
-action_new_empty_file_callback (GtkAction *action,
+action_new_empty_file_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer callback_data)
 {
         g_assert (NEMO_IS_VIEW (callback_data));
@@ -2170,18 +2587,29 @@ action_new_empty_file_callback (GtkAction *action,
 	nemo_view_new_file (NEMO_VIEW (callback_data), NULL, NULL);
 }
 
+/* @own_window skips the platform's sheet and goes straight to ours - the second
+   properties item on Windows, where the shell sheet has nowhere to put a custom
+   icon, an emblem, an annotation, or an extension page. */
 static void
-action_properties_callback (GtkAction *action,
-			    gpointer callback_data)
+show_properties (NemoView *view,
+		 GList    *files,
+		 gboolean  own_window)
 {
-        NemoView *view;
+	if (own_window) {
+		nemo_properties_window_present (files, GTK_WIDGET (view), NULL);
+	} else {
+		nemo_properties_present (files, GTK_WIDGET (view), NULL);
+	}
+}
+
+static void
+present_selection_properties (NemoView *view,
+			      gboolean  own_window)
+{
         GList *selection;
 	GList *files;
 
-        g_assert (NEMO_IS_VIEW (callback_data));
-
-        view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	if (g_list_length (selection) == 0) {
 		if (view->details->directory_as_file != NULL) {
             if (NEMO_IS_SEARCH_DIRECTORY (view->details->model)) {
@@ -2190,26 +2618,22 @@ action_properties_callback (GtkAction *action,
                 files = g_list_append (NULL, nemo_file_ref (view->details->directory_as_file));
             }
 
-			nemo_properties_window_present (files, GTK_WIDGET (view), NULL);
+			show_properties (view, files, own_window);
 
 			nemo_file_list_free (files);
 		}
 	} else {
-		nemo_properties_window_present (selection, GTK_WIDGET (view), NULL);
+		show_properties (view, selection, own_window);
 	}
         nemo_file_list_free (selection);
 }
 
 static void
-action_location_properties_callback (GtkAction *action,
-				     gpointer   callback_data)
+present_location_properties (NemoView *view,
+			     gboolean  own_window)
 {
-	NemoView *view;
-	GList           *files;
+	GList *files;
 
-	g_assert (NEMO_IS_VIEW (callback_data));
-
-	view = NEMO_VIEW (callback_data);
 	g_assert (NEMO_IS_FILE (view->details->location_popup_directory_as_file));
 
     if (NEMO_IS_SEARCH_DIRECTORY (view->details->model)) {
@@ -2218,9 +2642,45 @@ action_location_properties_callback (GtkAction *action,
         files = g_list_append (NULL, nemo_file_ref (view->details->location_popup_directory_as_file));
     }
 
-	nemo_properties_window_present (files, GTK_WIDGET (view), NULL);
+	show_properties (view, files, own_window);
 
 	nemo_file_list_free (files);
+}
+
+static void
+action_properties_callback (G_GNUC_UNUSED GtkAction *action,
+			    gpointer callback_data)
+{
+        g_assert (NEMO_IS_VIEW (callback_data));
+
+	present_selection_properties (NEMO_VIEW (callback_data), FALSE);
+}
+
+static void
+action_advanced_properties_callback (G_GNUC_UNUSED GtkAction *action,
+				     gpointer callback_data)
+{
+        g_assert (NEMO_IS_VIEW (callback_data));
+
+	present_selection_properties (NEMO_VIEW (callback_data), TRUE);
+}
+
+static void
+action_location_properties_callback (G_GNUC_UNUSED GtkAction *action,
+				     gpointer   callback_data)
+{
+	g_assert (NEMO_IS_VIEW (callback_data));
+
+	present_location_properties (NEMO_VIEW (callback_data), FALSE);
+}
+
+static void
+action_location_advanced_properties_callback (G_GNUC_UNUSED GtkAction *action,
+					      gpointer   callback_data)
+{
+	g_assert (NEMO_IS_VIEW (callback_data));
+
+	present_location_properties (NEMO_VIEW (callback_data), TRUE);
 }
 
 static gboolean
@@ -2241,7 +2701,7 @@ all_files_in_trash (GList *files)
 }
 
 static gboolean
-all_selected_items_in_trash (NemoView *view, GList *selection)
+all_selected_items_in_trash (G_GNUC_UNUSED NemoView *view, GList *selection)
 {
 	gboolean result;
 
@@ -2296,42 +2756,63 @@ nemo_view_should_sort_favorites_first (NemoView *view)
 	return view->details->sort_favorites_first;
 }
 
+#ifdef G_OS_WIN32
+/* Windows shows dot-files under a switch of their own, so flipping it means
+ * reading the listing again. */
+static void
+dot_files_preference_changed_callback (gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	if (view->details->model != NULL) {
+		load_directory (view, view->details->model);
+	}
+}
+#endif
+
+/* Both follow the folder's saved settings when it has some, else the preference.
+ * The first call comes before any folder is loaded, when there is no class
+ * handler worth running yet. */
+static void
+update_sort_firsts (NemoView *view, gboolean notify)
+{
+	NemoFile *file = view->details->directory_as_file;
+	gboolean directories_first, favorites_first;
+
+	directories_first = nemo_folder_settings_get_boolean (file, NEMO_METADATA_KEY_SORT_DIRECTORIES_FIRST,
+							      nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST));
+	favorites_first = nemo_folder_settings_get_boolean (file, NEMO_METADATA_KEY_SORT_FAVORITES_FIRST,
+							    nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_FAVORITES_FIRST));
+
+	if (directories_first != view->details->sort_directories_first) {
+		view->details->sort_directories_first = directories_first;
+		if (notify) {
+			NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->sort_directories_first_changed (view);
+		}
+	}
+
+	if (favorites_first != view->details->sort_favorites_first) {
+		view->details->sort_favorites_first = favorites_first;
+		if (notify) {
+			NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->sort_favorites_first_changed (view);
+		}
+	}
+}
+
 static void
 sort_directories_first_changed_callback (gpointer callback_data)
 {
-	NemoView *view;
-	gboolean preference_value;
-
-	view = NEMO_VIEW (callback_data);
-
-	preference_value =
-		nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
-
-	if (preference_value != view->details->sort_directories_first) {
-		view->details->sort_directories_first = preference_value;
-		return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->sort_directories_first_changed (view);
-	}
+	update_sort_firsts (NEMO_VIEW (callback_data), TRUE);
 }
 
 static void
 sort_favorites_first_changed_callback (gpointer callback_data)
 {
-	NemoView *view;
-	gboolean preference_value;
-
-	view = NEMO_VIEW (callback_data);
-
-	preference_value =
-		nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_FAVORITES_FIRST);
-
-	if (preference_value != view->details->sort_favorites_first) {
-		view->details->sort_favorites_first = preference_value;
-		return NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view))->sort_favorites_first_changed (view);
-	}
+	update_sort_firsts (NEMO_VIEW (callback_data), TRUE);
 }
 
 static void
-swap_delete_keybinding_changed_callback (gpointer callback_data)
+swap_delete_keybinding_changed_callback (G_GNUC_UNUSED gpointer callback_data)
 {
     GtkBindingSet *binding_set = gtk_binding_set_find ("NemoView");
 
@@ -2385,8 +2866,8 @@ set_up_scripts_directory_global (void)
 }
 
 static void
-scripts_added_or_changed_callback (NemoDirectory *directory,
-				   GList *files,
+scripts_added_or_changed_callback (G_GNUC_UNUSED NemoDirectory *directory,
+				   G_GNUC_UNUSED GList *files,
 				   gpointer callback_data)
 {
 	NemoView *view;
@@ -2400,8 +2881,8 @@ scripts_added_or_changed_callback (NemoDirectory *directory,
 }
 
 static void
-templates_added_or_changed_callback (NemoDirectory *directory,
-				     GList *files,
+templates_added_or_changed_callback (G_GNUC_UNUSED NemoDirectory *directory,
+				     G_GNUC_UNUSED GList *files,
 				     gpointer callback_data)
 {
 	NemoView *view;
@@ -2506,7 +2987,7 @@ remove_directory_from_templates_directory_list (NemoView *view,
 }
 
 static void
-slot_active (NemoWindowSlot *slot,
+slot_active (G_GNUC_UNUSED NemoWindowSlot *slot,
 	     NemoView *view)
 {
 	if (view->details->active) {
@@ -2520,7 +3001,7 @@ slot_active (NemoWindowSlot *slot,
 }
 
 static void
-slot_inactive (NemoWindowSlot *slot,
+slot_inactive (G_GNUC_UNUSED NemoWindowSlot *slot,
 	       NemoView *view)
 {
 	if (!view->details->active) {
@@ -2550,7 +3031,7 @@ static void slot_changed_pane (NemoWindowSlot *slot,
 }
 
 static void
-plugin_prefs_changed (NemoConfigGroup *settings, gchar *key, gpointer user_data)
+plugin_prefs_changed (G_GNUC_UNUSED NemoConfigGroup *settings, G_GNUC_UNUSED gchar *key, gpointer user_data)
 {
     scripts_added_or_changed_callback (NULL, NULL, user_data);
 }
@@ -2657,7 +3138,7 @@ update_undo_actions (NemoView *view)
 }
 
 static void
-undo_manager_changed_cb (NemoFileUndoManager* manager,
+undo_manager_changed_cb (G_GNUC_UNUSED NemoFileUndoManager* manager,
 			 NemoView *view)
 {
     if (view->details->dir_action_group == NULL) {
@@ -2735,6 +3216,9 @@ nemo_view_init (NemoView *view)
 				       file_and_directory_equal,
 				       (GDestroyNotify)file_and_directory_free,
 				       NULL);
+	view->details->own_deletes =
+		g_hash_table_new_full (g_direct_hash, g_direct_equal,
+				       (GDestroyNotify) nemo_file_unref, NULL);
 
 	gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (view),
 					GTK_POLICY_AUTOMATIC,
@@ -2767,11 +3251,7 @@ nemo_view_init (NemoView *view)
 				 G_CALLBACK (user_dirs_changed),
 				 view, G_CONNECT_SWAPPED);
 
-	view->details->sort_directories_first =
-		nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
-
-	view->details->sort_favorites_first =
-		nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_FAVORITES_FIRST);
+	update_sort_firsts (view, FALSE);
 
 	g_signal_connect_object (nemo_trash_monitor_get (), "trash_state_changed",
 				 G_CALLBACK (nemo_view_trash_state_changed_callback), view, 0);
@@ -2786,39 +3266,50 @@ nemo_view_init (NemoView *view)
 
 	gtk_widget_show (GTK_WIDGET (view));
 
-	g_signal_connect_swapped (nemo_preferences,
-				  "changed::" NEMO_PREFERENCES_ENABLE_DELETE,
-				  G_CALLBACK (schedule_update_menus_callback), view);
-    g_signal_connect_swapped (nemo_menu_config_preferences,
-                              "changed",
-                              G_CALLBACK (schedule_update_menus_callback), view);
-    g_signal_connect_swapped (nemo_preferences,
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_ENABLE_DELETE,
+				 G_CALLBACK (schedule_update_menus_callback), view, G_CONNECT_SWAPPED);
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_SELECTION_MODEL,
+				 G_CALLBACK (schedule_update_menus_callback), view, G_CONNECT_SWAPPED);
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_SELECTION_MODEL,
+				 G_CALLBACK (nemo_view_display_selection_info), view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_menu_config_preferences,
+                             "changed",
+                             G_CALLBACK (schedule_update_menus_callback), view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_SWAP_TRASH_DELETE,
-                  G_CALLBACK (swap_delete_keybinding_changed_callback), view);
-	g_signal_connect_swapped (nemo_preferences,
-				  "changed::" NEMO_PREFERENCES_CLICK_POLICY,
-				  G_CALLBACK(click_policy_changed_callback),
-				  view);
-    g_signal_connect_swapped (nemo_preferences,
+                  G_CALLBACK (swap_delete_keybinding_changed_callback), view, G_CONNECT_SWAPPED);
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_CLICK_POLICY,
+				 G_CALLBACK(click_policy_changed_callback),
+				 view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_CLICK_TO_RENAME,
                   G_CALLBACK(click_to_rename_changed_callback),
-                  view);
-	g_signal_connect_swapped (nemo_preferences,
-				  "changed::" NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST,
-				  G_CALLBACK(sort_directories_first_changed_callback), view);
-	g_signal_connect_swapped (nemo_preferences,
-				  "changed::" NEMO_PREFERENCES_SORT_FAVORITES_FIRST,
-				  G_CALLBACK(sort_favorites_first_changed_callback), view);
-	g_signal_connect_swapped (nemo_window_state,
-				  "changed::" NEMO_WINDOW_STATE_START_WITH_STATUS_BAR,
-				  G_CALLBACK (nemo_view_display_selection_info), view);
+                  view, G_CONNECT_SWAPPED);
+#ifdef G_OS_WIN32
+	g_signal_connect_object (nemo_windows_preferences,
+				 "changed::" NEMO_PREFERENCES_SHOW_DOT_FILES,
+				 G_CALLBACK (dot_files_preference_changed_callback), view, G_CONNECT_SWAPPED);
+#endif
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST,
+				 G_CALLBACK(sort_directories_first_changed_callback), view, G_CONNECT_SWAPPED);
+	g_signal_connect_object (nemo_preferences,
+				 "changed::" NEMO_PREFERENCES_SORT_FAVORITES_FIRST,
+				 G_CALLBACK(sort_favorites_first_changed_callback), view, G_CONNECT_SWAPPED);
+	g_signal_connect_object (nemo_window_state,
+				 "changed::" NEMO_WINDOW_STATE_START_WITH_STATUS_BAR,
+				 G_CALLBACK (nemo_view_display_selection_info), view, G_CONNECT_SWAPPED);
 
-    g_signal_connect_swapped (nemo_preferences,
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_SHOW_BOOKMARKS_IN_TO_MENUS,
-                  G_CALLBACK (nemo_to_menu_preferences_changed_callback), view);
-    g_signal_connect_swapped (nemo_preferences,
+                  G_CALLBACK (nemo_to_menu_preferences_changed_callback), view, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
                   "changed::" NEMO_PREFERENCES_SHOW_PLACES_IN_TO_MENUS,
-                  G_CALLBACK (nemo_to_menu_preferences_changed_callback), view);
+                  G_CALLBACK (nemo_to_menu_preferences_changed_callback), view, G_CONNECT_SWAPPED);
 
     nemo_to_menu_preferences_changed_callback (view);
 
@@ -2826,13 +3317,13 @@ nemo_view_init (NemoView *view)
 	g_signal_connect_object (manager, "undo-changed",
 				 G_CALLBACK (undo_manager_changed_cb), view, 0);
 
-    g_signal_connect (nemo_plugin_preferences,
-                      "changed::" NEMO_PLUGIN_PREFERENCES_DISABLED_SCRIPTS,
-                      G_CALLBACK (plugin_prefs_changed), view);
+    g_signal_connect_object (nemo_plugin_preferences,
+                             "changed::" NEMO_PLUGIN_PREFERENCES_DISABLED_SCRIPTS,
+                             G_CALLBACK (plugin_prefs_changed), view, 0);
 
 	/* Accessibility */
 	atk_object = gtk_widget_get_accessible (GTK_WIDGET (view));
-	atk_object_set_name (atk_object, _("Content View"));
+	atk_object_set_name (atk_object, _("Content view"));
 	atk_object_set_description (atk_object, _("View of the current folder"));
 
     view->details->action_manager = nemo_action_manager_new ();
@@ -2971,6 +3462,7 @@ nemo_view_destroy (GtkWidget *object)
 	}
 
 	if (view->details->model) {
+		nemo_thumbnail_memory_folder_hidden (view->details->model);
 		nemo_directory_unref (view->details->model);
 		view->details->model = NULL;
 	}
@@ -2979,8 +3471,6 @@ nemo_view_destroy (GtkWidget *object)
 		nemo_file_unref (view->details->directory_as_file);
 		view->details->directory_as_file = NULL;
 	}
-
-    g_signal_handlers_disconnect_by_func (nemo_plugin_preferences, G_CALLBACK (plugin_prefs_changed), view);
 
 	GTK_WIDGET_CLASS (nemo_view_parent_class)->destroy (object);
 }
@@ -2992,27 +3482,6 @@ nemo_view_finalize (GObject *object)
 
 	view = NEMO_VIEW (object);
 
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      schedule_update_menus_callback, view);
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      click_policy_changed_callback, view);
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                          click_to_rename_changed_callback, view);
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      sort_directories_first_changed_callback, view);
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      sort_favorites_first_changed_callback, view);
-	g_signal_handlers_disconnect_by_func (nemo_window_state,
-					      nemo_view_display_selection_info, view);
-    g_signal_handlers_disconnect_by_func (nemo_menu_config_preferences,
-                          schedule_update_menus_callback, view);
-
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                          nemo_to_menu_preferences_changed_callback, view);
-
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                          schedule_update_menus, view);
-
 	unschedule_pop_up_location_context_menu (view);
 	if (view->details->location_popup_event != NULL) {
 		gdk_event_free ((GdkEvent *) view->details->location_popup_event);
@@ -3023,8 +3492,28 @@ nemo_view_finalize (GObject *object)
     g_clear_pointer (&view->details->detail_string, g_free);
 
 	g_hash_table_destroy (view->details->non_ready_files);
+	g_hash_table_destroy (view->details->own_deletes);
 
 	G_OBJECT_CLASS (nemo_view_parent_class)->finalize (object);
+}
+
+/* The status bar's third line, for when the selection is what a command
+   acts on. See design_docs/20261020-103804_behavior-models.md, "Status bar
+   and dialogs". */
+static char *
+status_line_selected (const char *selected, const char *free_space)
+{
+	return free_space != NULL ?
+		g_strdup_printf (_("Ready to act on %s;  Free space: %s"), selected, free_space) :
+		g_strdup_printf (_("Ready to act on %s"), selected);
+}
+
+/* The first 2 lines, for checked items and the note when the selection
+   differs, go here (2026102019174514). Until then only the third shows. */
+static char *
+status_line_checked (const char *selected, const char *free_space)
+{
+	return status_line_selected (selected, free_space);
 }
 
 /**
@@ -3052,6 +3541,7 @@ nemo_view_display_selection_info (NemoView *view)
 	char *view_status_string;
 	char *free_space_str;
 	char *obj_selected_free_space_str;
+	gboolean showing_search;
 	NemoFile *file;
 
 	g_return_if_fail (NEMO_IS_VIEW (view));
@@ -3072,6 +3562,7 @@ nemo_view_display_selection_info (NemoView *view)
 	obj_selected_free_space_str = NULL;
 	status_string = NULL;
 	view_status_string = NULL;
+	showing_search = NEMO_IS_SEARCH_DIRECTORY (view->details->model);
 
 	for (p = selection; p != NULL; p = p->next) {
 		file = p->data;
@@ -3091,7 +3582,7 @@ nemo_view_display_selection_info (NemoView *view)
 		}
 
 		if (first_item_name == NULL) {
-			first_item_name = nemo_file_get_display_name (file);
+			first_item_name = nemo_file_get_status_name (file, showing_search);
 		}
 	}
 
@@ -3103,6 +3594,7 @@ nemo_view_display_selection_info (NemoView *view)
 
 	if (folder_count != 0) {
 		if (folder_count == 1 && non_folder_count == 0) {
+			// codeql[cpp/missing-null-test] set from the first selected item, and there's one
 			folder_count_str = g_strdup_printf (_("\"%s\" selected"), first_item_name);
 		} else {
 			folder_count_str = g_strdup_printf (ngettext("%'d folder selected",
@@ -3145,6 +3637,7 @@ nemo_view_display_selection_info (NemoView *view)
 		if (folder_count == 0) {
 			if (non_folder_count == 1) {
 				items_string = g_strdup_printf (_("\"%s\" selected"),
+								// codeql[cpp/missing-null-test] set from the first selected item, and there's one
 								first_item_name);
 			} else {
 				items_string = g_strdup_printf (ngettext("%'d item selected",
@@ -3196,7 +3689,7 @@ nemo_view_display_selection_info (NemoView *view)
 		item_count_str = g_strdup_printf (ngettext ("%'u item", "%'u items", item_count), item_count);
 
 		if (free_space_str != NULL) {
-			status_string = g_strdup_printf (_("%s, Free space: %s"), item_count_str, free_space_str);
+			status_string = g_strdup_printf (_("%s, free space: %s"), item_count_str, free_space_str);
 			g_free (item_count_str);
 		} else {
 			status_string = item_count_str;
@@ -3207,24 +3700,32 @@ nemo_view_display_selection_info (NemoView *view)
 
 		if (free_space_str != NULL) {
 			status_string = g_strdup_printf ("%s, %s",
+							 // codeql[cpp/missing-null-test] set above whenever non_folder_count isn't 0
 							 non_folder_str,
+							 // codeql[cpp/missing-null-test] set above whenever free_space_str is
 							 obj_selected_free_space_str);
 		}
 	} else if (non_folder_count == 0) {
 		view_status_string = g_strdup_printf ("%s%s",
+						      // codeql[cpp/missing-null-test] set above whenever folder_count isn't 0
 						      folder_count_str,
+						      // codeql[cpp/missing-null-test] set above whenever folder_count isn't 0
 						      folder_item_count_str);
 
 		if (free_space_str != NULL) {
 			status_string = g_strdup_printf ("%s%s, %s",
 							 folder_count_str,
 							 folder_item_count_str,
+							 // codeql[cpp/missing-null-test] set above whenever free_space_str is
 							 obj_selected_free_space_str);
 		}
 	} else {
 		view_status_string = g_strdup_printf ("%s%s, %s",
+						      // codeql[cpp/missing-null-test] set above whenever folder_count isn't 0
 						      folder_count_str,
+						      // codeql[cpp/missing-null-test] set above whenever folder_count isn't 0
 						      folder_item_count_str,
+						      // codeql[cpp/missing-null-test] set above whenever non_folder_count isn't 0
 						      non_folder_str);
 
 		if (obj_selected_free_space_str != NULL) {
@@ -3238,6 +3739,19 @@ nemo_view_display_selection_info (NemoView *view)
 			g_free (view->details->detail_string);
 		}
 		view->details->detail_string = g_strdup ("");
+	}
+
+	/* Nemo Anywhere's line says what a command would act on. With its switch
+	   off that's always the selection. See
+	   design_docs/20261020-103804_behavior-models.md, "Status bar and dialogs". */
+	if (view_status_string != NULL &&
+	    nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE) {
+		g_free (status_string);
+		if (nemo_affirmative_at (NEMO_AFFIRM_LISTS_DIFFER)) {
+			status_string = status_line_checked (view_status_string, free_space_str);
+		} else {
+			status_string = status_line_selected (view_status_string, free_space_str);
+		}
 	}
 
 	g_free (free_space_str);
@@ -3386,6 +3900,12 @@ debuting_files_data_free (DebutingFilesData *data)
 	g_free (data);
 }
 
+static void
+debuting_files_data_closure_free (gpointer data, G_GNUC_UNUSED GClosure *closure)
+{
+	debuting_files_data_free (data);
+}
+
 /* This signal handler watch for the arrival of the icons created
  * as the result of a file operation. Once the last one is detected
  * it selects and reveals them all.
@@ -3393,7 +3913,7 @@ debuting_files_data_free (DebutingFilesData *data)
 static void
 debuting_files_add_file_callback (NemoView *view,
 				  NemoFile *new_file,
-				  NemoDirectory *directory,
+				  G_GNUC_UNUSED NemoDirectory *directory,
 				  DebutingFilesData *data)
 {
 	GFile *location;
@@ -3436,9 +3956,9 @@ copy_move_done_data_free (CopyMoveDoneData *data)
 }
 
 static void
-pre_copy_move_add_file_callback (NemoView *view,
+pre_copy_move_add_file_callback (G_GNUC_UNUSED NemoView *view,
 				 NemoFile *new_file,
-				 NemoDirectory *directory,
+				 G_GNUC_UNUSED NemoDirectory *directory,
 				 CopyMoveDoneData *data)
 {
 	nemo_file_ref (new_file);
@@ -3517,7 +4037,7 @@ remove_not_really_moved_files (gpointer key,
  */
 static void
 copy_move_done_callback (GHashTable *debuting_files,
-			 gboolean success,
+			 G_GNUC_UNUSED gboolean success,
 			 gpointer data)
 {
 	NemoView  *directory_view;
@@ -3572,7 +4092,7 @@ copy_move_done_callback (GHashTable *debuting_files,
 					       "add_file",
 					       G_CALLBACK (debuting_files_add_file_callback),
 					       debuting_files_data,
-					       (GClosureNotify) debuting_files_data_free,
+					       debuting_files_data_closure_free,
 					       G_CONNECT_AFTER);
 		}
 		/* Schedule menu update for undo items */
@@ -3602,11 +4122,18 @@ still_should_show_file (NemoView *view, NemoFile *file, NemoDirectory *directory
 		view_file_still_belongs (view, file, directory);
 }
 
+/* The first files of a folder wait for their thumbnails, so a screenful of
+   pictures doesn't draw plain icons and then swap them. A folder opened by its
+   expander shows its rows at once, and the thumbnails fill in. */
 static gboolean
-ready_to_load (NemoFile *file)
+ready_to_load (NemoView *view, FileAndDirectory *pending)
 {
-	return nemo_file_check_if_ready (file,
-					     NEMO_FILE_ATTRIBUTES_FOR_ICON);
+	NemoFileAttributes wanted = NEMO_FILE_ATTRIBUTES_FOR_ICON;
+
+	if (pending->directory != view->details->model) {
+		wanted &= ~NEMO_FILE_ATTRIBUTE_THUMBNAIL;
+	}
+	return nemo_file_check_if_ready (pending->file, wanted);
 }
 
 static int
@@ -3665,7 +4192,7 @@ process_new_files (NemoView *view)
 		pending = (FileAndDirectory *)node->data;
 		in_non_ready = g_hash_table_lookup (non_ready_files, pending) != NULL;
 		if (nemo_view_should_show_file (view, pending->file)) {
-			if (ready_to_load (pending->file)) {
+			if (ready_to_load (view, pending)) {
 				if (in_non_ready) {
 					g_hash_table_remove (non_ready_files, pending);
 				}
@@ -3689,7 +4216,7 @@ process_new_files (NemoView *view)
 	for (node = new_changed_files; node != NULL; node = next) {
 		next = node->next;
 		pending = (FileAndDirectory *)node->data;
-		if (!still_should_show_file (view, pending->file, pending->directory) || ready_to_load (pending->file)) {
+		if (!still_should_show_file (view, pending->file, pending->directory) || ready_to_load (view, pending)) {
 			if (g_hash_table_lookup (non_ready_files, pending) != NULL) {
 				g_hash_table_remove (non_ready_files, pending);
 				if (still_should_show_file (view, pending->file, pending->directory)) {
@@ -3752,6 +4279,11 @@ process_old_files (NemoView *view)
 
 		g_signal_emit (view, signals[END_FILE_CHANGES], 0);
 
+		/* The status timer starts with the first change of a burst, so it
+		   can go off while the last few are still queued here. Counting
+		   again after they are in is what leaves the count right. */
+		schedule_update_status (view);
+
 		if (files_changed != NULL) {
 			selection = nemo_view_get_selection (view);
 			files = file_and_directory_list_to_files (files_changed);
@@ -3786,6 +4318,9 @@ display_pending_files (NemoView *view)
 	}
 
 	process_new_files (view);
+	if (view->details->old_added_files != NULL) {
+		view->details->first_rows_in = TRUE;
+	}
 	process_old_files (view);
 
 	if (view->details->model != NULL
@@ -4028,26 +4563,79 @@ schedule_changes (NemoView *view)
 		g_timeout_add (UPDATE_INTERVAL_TIMEOUT_INTERVAL, changes_timeout_callback, view);
 }
 
+static gboolean
+pending_file_waits (NemoView *view, FileAndDirectory *pending)
+{
+	return still_should_show_file (view, pending->file, pending->directory) &&
+		!ready_to_load (view, pending);
+}
+
+/* The view's own folder shows its first rows as soon as they're listed and its
+   last ones as soon as it's all read, with a big one still batched by the
+   update timer in between. Either waits while one of its first files is still
+   having its thumbnail looked up. Item counts fill in after, like any change. */
+static void
+display_at_once_if_ready (NemoView *view)
+{
+	GHashTableIter iter;
+	gpointer pending;
+	GList *node;
+
+	if (!view->details->loading || view->details->model == NULL) {
+		return;
+	}
+	if (!nemo_directory_are_all_files_seen (view->details->model) &&
+	    (view->details->first_rows_in || view->details->new_added_files == NULL)) {
+		return;
+	}
+
+	for (node = view->details->new_added_files; node != NULL; node = node->next) {
+		if (pending_file_waits (view, node->data)) {
+			return;
+		}
+	}
+	g_hash_table_iter_init (&iter, view->details->non_ready_files);
+	while (g_hash_table_iter_next (&iter, &pending, NULL)) {
+		if (pending_file_waits (view, pending)) {
+			return;
+		}
+	}
+
+	schedule_idle_display_of_pending_files (view);
+}
+
 static void
 files_added_callback (NemoDirectory *directory,
 		      GList *files,
 		      gpointer callback_data)
 {
 	NemoView *view;
-	GtkWindow *window;
-	char *uri;
 
 	view = NEMO_VIEW (callback_data);
 
-	window = nemo_view_get_containing_window (view);
-	uri = nemo_view_get_uri (view);
-	DEBUG_FILES (files, "Files added in window %p: %s",
-		     window, uri ? uri : "(no directory)");
-	g_free (uri);
+	/* No uri allocation per batch unless something reads it. */
+	if (DEBUGGING) {
+		char *uri = nemo_view_get_uri (view);
+
+		DEBUG_FILES (files, "Files added in window %p: %s",
+			     nemo_view_get_containing_window (view),
+			     uri ? uri : "(no directory)");
+		g_free (uri);
+	}
 
 	schedule_changes (view);
 
 	queue_pending_files (view, directory, files, &view->details->new_added_files);
+
+	/* A folder opened by its expander shows its first rows at once. After
+	   that a big one comes in batches, like the view's own folder. */
+	if (files != NULL && g_list_find (view->details->unshown_subdirectories, directory) != NULL) {
+		view->details->unshown_subdirectories =
+			g_list_remove (view->details->unshown_subdirectories, directory);
+		schedule_idle_display_of_pending_files (view);
+	} else if (directory == view->details->model) {
+		display_at_once_if_ready (view);
+	}
 
 	/* The number of items could have changed */
 	schedule_update_status (view);
@@ -4059,20 +4647,26 @@ files_changed_callback (NemoDirectory *directory,
 			gpointer callback_data)
 {
 	NemoView *view;
-	GtkWindow *window;
-	char *uri;
 
 	view = NEMO_VIEW (callback_data);
 
-	window = nemo_view_get_containing_window (view);
-	uri = nemo_view_get_uri (view);
-	DEBUG_FILES (files, "Files changed in window %p: %s",
-		     window, uri ? uri : "(no directory)");
-	g_free (uri);
+	if (DEBUGGING) {
+		char *uri = nemo_view_get_uri (view);
+
+		DEBUG_FILES (files, "Files changed in window %p: %s",
+			     nemo_view_get_containing_window (view),
+			     uri ? uri : "(no directory)");
+		g_free (uri);
+	}
 
 	schedule_changes (view);
 
 	queue_pending_files (view, directory, files, &view->details->new_changed_files);
+
+	/* One of the first files may have been waiting on its thumbnail. */
+	if (directory == view->details->model) {
+		display_at_once_if_ready (view);
+	}
 
 	/* The free space or the number of items could have changed */
 	schedule_update_status (view);
@@ -4084,7 +4678,7 @@ files_changed_callback (NemoDirectory *directory,
 }
 
 static void
-done_loading_callback (NemoDirectory *directory,
+done_loading_callback (G_GNUC_UNUSED NemoDirectory *directory,
 		       gpointer callback_data)
 {
 	NemoView *view;
@@ -4092,18 +4686,11 @@ done_loading_callback (NemoDirectory *directory,
 	view = NEMO_VIEW (callback_data);
 
 	process_new_files (view);
-	if (g_hash_table_size (view->details->non_ready_files) == 0) {
-		/* Unschedule a pending update and schedule a new one with the minimal
-		 * update interval. This gives the view a short chance at gathering the
-		 * (cached) deep counts.
-		 */
-		unschedule_display_of_pending_files (view);
-		schedule_timeout_display_of_pending_files (view, UPDATE_INTERVAL_MIN);
-	}
+	display_at_once_if_ready (view);
 }
 
 static void
-load_error_callback (NemoDirectory *directory,
+load_error_callback (G_GNUC_UNUSED NemoDirectory *directory,
 		     GError *error,
 		     gpointer callback_data)
 {
@@ -4144,6 +4731,77 @@ real_load_error (NemoView *view, GError *error)
 	view->details->reported_load_error = TRUE;
 }
 
+/* The last rows of a folder opened by its expander go in once it's all read,
+   not a batch interval later. */
+static void
+subdirectory_done_loading_callback (G_GNUC_UNUSED NemoDirectory *directory,
+				    gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	if (view->details->new_added_files != NULL) {
+		schedule_idle_display_of_pending_files (view);
+	}
+}
+
+/* Its own client, so turning it on or off leaves the view's own monitors
+   alone. Where the owner comes with the info this adds nothing. */
+static void
+owner_monitor_add (NemoView *view, NemoDirectory *directory)
+{
+	nemo_directory_file_monitor_add (directory,
+					 &view->details->wants_owner,
+					 view->details->show_hidden_files,
+					 NEMO_FILE_ATTRIBUTE_OWNER,
+					 NULL, NULL);
+}
+
+static void
+owner_monitor_remove (NemoView *view, NemoDirectory *directory)
+{
+	nemo_directory_file_monitor_remove (directory, &view->details->wants_owner);
+}
+
+/* For a subclass that shows owner or group names, such as in a column or a
+   caption. */
+void
+nemo_view_set_wants_owner (NemoView *view, gboolean wants_owner)
+{
+	GList *l;
+
+	g_return_if_fail (NEMO_IS_VIEW (view));
+
+	wants_owner = wants_owner != FALSE;
+	if (view->details->wants_owner == wants_owner) {
+		return;
+	}
+	view->details->wants_owner = wants_owner;
+
+	if (view->details->model == NULL || view->details->done_loading_handler_id == 0) {
+		return;
+	}
+	for (l = view->details->subdirectory_list; l != NULL; l = l->next) {
+		if (wants_owner) {
+			owner_monitor_add (view, l->data);
+		} else {
+			owner_monitor_remove (view, l->data);
+		}
+	}
+	if (wants_owner) {
+		owner_monitor_add (view, view->details->model);
+	} else {
+		owner_monitor_remove (view, view->details->model);
+	}
+}
+
+gboolean
+nemo_view_get_wants_owner (NemoView *view)
+{
+	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
+
+	return view->details->wants_owner;
+}
+
 void
 nemo_view_add_subdirectory (NemoView  *view,
 				NemoDirectory*directory)
@@ -4153,6 +4811,10 @@ nemo_view_add_subdirectory (NemoView  *view,
 	g_assert (!g_list_find (view->details->subdirectory_list, directory));
 
 	nemo_directory_ref (directory);
+
+	/* Before the monitor, which hands over what is already listed at once. */
+	view->details->unshown_subdirectories =
+		g_list_prepend (view->details->unshown_subdirectories, directory);
 
 	attributes =
 		NEMO_FILE_ATTRIBUTES_FOR_ICON |
@@ -4167,6 +4829,9 @@ nemo_view_add_subdirectory (NemoView  *view,
 					     view->details->show_hidden_files,
 					     attributes,
 					     files_added_callback, view);
+	if (view->details->wants_owner) {
+		owner_monitor_add (view, directory);
+	}
 
 	g_signal_connect
 		(directory, "files_added",
@@ -4174,6 +4839,9 @@ nemo_view_add_subdirectory (NemoView  *view,
 	g_signal_connect
 		(directory, "files_changed",
 		 G_CALLBACK (files_changed_callback), view);
+	g_signal_connect
+		(directory, "done_loading",
+		 G_CALLBACK (subdirectory_done_loading_callback), view);
 
 	view->details->subdirectory_list = g_list_prepend (
 							   view->details->subdirectory_list, directory);
@@ -4187,6 +4855,8 @@ nemo_view_remove_subdirectory (NemoView  *view,
 
 	view->details->subdirectory_list = g_list_remove (
 							  view->details->subdirectory_list, directory);
+	view->details->unshown_subdirectories =
+		g_list_remove (view->details->unshown_subdirectories, directory);
 
 	g_signal_handlers_disconnect_by_func (directory,
 					      G_CALLBACK (files_added_callback),
@@ -4194,8 +4864,12 @@ nemo_view_remove_subdirectory (NemoView  *view,
 	g_signal_handlers_disconnect_by_func (directory,
 					      G_CALLBACK (files_changed_callback),
 					      view);
+	g_signal_handlers_disconnect_by_func (directory,
+					      G_CALLBACK (subdirectory_done_loading_callback),
+					      view);
 
 	nemo_directory_file_monitor_remove (directory, &view->details->model);
+	owner_monitor_remove (view, directory);
 
 	nemo_directory_unref (directory);
 }
@@ -4215,6 +4889,7 @@ nemo_view_get_loading (NemoView *view)
 	return view->details->loading;
 }
 
+/* Returns: (transfer none): owned by the window */
 GtkUIManager *
 nemo_view_get_ui_manager (NemoView  *view)
 {
@@ -4230,7 +4905,7 @@ nemo_view_get_ui_manager (NemoView  *view)
  * Get the model for this NemoView.
  * @view: NemoView of interest.
  *
- * Return value: NemoDirectory for this view.
+ * Return value: (transfer none): NemoDirectory for this view.
  *
  **/
 NemoDirectory *
@@ -4281,7 +4956,8 @@ offset_drop_points (GArray *relative_item_points,
 
 static void
 nemo_view_create_links_for_files (NemoView *view, GList *files,
-				      GArray *relative_item_points)
+				      GArray *relative_item_points,
+				      const NemoLinkOptions *options)
 {
 	GList *uris;
 	char *dir_uri;
@@ -4307,9 +4983,9 @@ nemo_view_create_links_for_files (NemoView *view, GList *files,
 			    DUPLICATE_VERTICAL_ICON_OFFSET);
 
         copy_move_done_data = pre_copy_move (view);
-	dir_uri = nemo_view_get_backing_uri (view);
-	nemo_file_operations_copy_move (uris, relative_item_points, dir_uri, GDK_ACTION_LINK,
-					    GTK_WIDGET (view), copy_move_done_callback, copy_move_done_data);
+	dir_uri = nemo_view_get_beside_uri (view);
+	nemo_file_operations_symlink (uris, relative_item_points, dir_uri, options,
+				      GTK_WIDGET (view), copy_move_done_callback, copy_move_done_data);
 	g_free (dir_uri);
 	g_list_free_full (uris, g_free);
 }
@@ -4354,7 +5030,7 @@ nemo_view_duplicate_selection (NemoView *view, GList *files,
  */
 
 static gboolean
-special_link_in_selection (NemoView *view, GList *selection)
+special_link_in_selection (NemoView *view, G_GNUC_UNUSED GList *selection)
 {
 	g_return_val_if_fail (NEMO_IS_VIEW (view), FALSE);
 
@@ -4422,24 +5098,33 @@ directory_in_selection (NemoView *view, GList *selection)
     return has_dir;
 }
 
+/* The job can end after its window closed and took the view with it, so it holds a weak pointer, never the view. */
 static void
-trash_or_delete_done_cb (GHashTable *debuting_uris,
+trash_or_delete_done_cb (G_GNUC_UNUSED GHashTable *debuting_uris,
 			 gboolean user_cancel,
-			 NemoView *view)
+			 gpointer callback_data)
 {
-	if (user_cancel) {
-		view->details->selection_was_removed = FALSE;
+	NemoView **weak_view = callback_data;
+	NemoView *view = *weak_view;
+
+	if (view != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+		if (user_cancel) {
+			view->details->selection_was_removed = FALSE;
+		}
 	}
+	g_free (weak_view);
 }
 
 static void
 trash_or_delete_files (GtkWindow *parent_window,
 		       const GList *files,
-		       gboolean delete_if_all_already_in_trash,
+		       G_GNUC_UNUSED gboolean delete_if_all_already_in_trash,
 		       NemoView *view)
 {
 	GList *locations;
 	const GList *node;
+	NemoView **weak_view;
 
 	locations = NULL;
 	for (node = files; node != NULL; node = node->next) {
@@ -4449,15 +5134,19 @@ trash_or_delete_files (GtkWindow *parent_window,
 
 	locations = g_list_reverse (locations);
 
-	nemo_file_operations_trash_or_delete (locations,
-						  parent_window,
-						  (NemoDeleteCallback) trash_or_delete_done_cb,
-						  view);
+	weak_view = g_new0 (NemoView *, 1);
+	*weak_view = view;
+	g_object_add_weak_pointer (G_OBJECT (view), (gpointer *) weak_view);
+
+	nemo_file_operations_trash_or_delete_by_user (locations,
+							  parent_window,
+							  trash_or_delete_done_cb,
+							  weak_view);
 	g_list_free_full (locations, g_object_unref);
 }
 
 static gboolean
-can_rename_file (NemoView *view, NemoFile *file)
+can_rename_file (G_GNUC_UNUSED NemoView *view, NemoFile *file)
 {
 	return nemo_file_can_rename (file);
 }
@@ -4478,7 +5167,7 @@ nemo_view_set_is_renaming (NemoView *view,
 static void
 start_renaming_file (NemoView *view,
 		     NemoFile *file,
-		     gboolean select_all)
+		     G_GNUC_UNUSED gboolean select_all)
 {
 	view->details->is_renaming = TRUE;
 
@@ -4515,6 +5204,7 @@ open_one_in_new_window (gpointer data, gpointer callback_data)
 				     NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
 }
 
+/* Returns: (transfer none): owned by @view */
 NemoFile *
 nemo_view_get_directory_as_file (NemoView *view)
 {
@@ -4524,7 +5214,7 @@ nemo_view_get_directory_as_file (NemoView *view)
 }
 
 static void
-open_with_launch_application_callback (GtkAction *action,
+open_with_launch_application_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer callback_data)
 {
 	ApplicationLaunchParameters *launch_parameters;
@@ -4696,6 +5386,7 @@ add_application_to_open_with_menu (NemoView *view,
 	char *tip;
 	char *label;
 	char *action_name;
+	char *app_name;
 	char *escaped_app;
 	GtkAction *action;
 	GIcon *app_icon;
@@ -4703,11 +5394,13 @@ add_application_to_open_with_menu (NemoView *view,
 
 	launch_parameters = application_launch_parameters_new
 		(application, files, view);
-	escaped_app = eel_str_double_underscores (g_app_info_get_name (application));
+	app_name = nemo_mime_get_application_name (application);
+	escaped_app = eel_str_double_underscores (app_name);
+	g_free (app_name);
 	if (submenu)
 		label = g_strdup_printf ("%s", escaped_app);
 	else
-		label = g_strdup_printf (_("Open With %s"), escaped_app);
+		label = g_strdup_printf (_("Open with %s"), escaped_app);
 
 	tip = g_strdup_printf (ngettext ("Use \"%s\" to open the selected item",
 					 "Use \"%s\" to open the selected items",
@@ -4735,7 +5428,7 @@ add_application_to_open_with_menu (NemoView *view,
 	g_signal_connect_data (action, "activate",
 			       G_CALLBACK (open_with_launch_application_callback),
 			       launch_parameters,
-			       (GClosureNotify)application_launch_parameters_free, 0);
+			       application_launch_parameters_free, 0);
 
 	gtk_action_group_add_action (view->details->open_with_action_group,
 				     action);
@@ -4768,7 +5461,7 @@ add_application_to_open_with_menu (NemoView *view,
 }
 
 static void
-get_x_content_async_callback (const char **content,
+get_x_content_async_callback (G_GNUC_UNUSED const char **content,
 			      gpointer user_data)
 {
 	NemoView *view;
@@ -4934,35 +5627,45 @@ reset_open_with_menu (NemoView *view, GList *selection, gboolean filter_default)
 	}
 }
 
-static void
-move_copy_selection_to_location (NemoView *view,
-                 int copy_action,
-                 char *target_uri)
+/* Returns: (transfer full): URIs of what a move or copy acts on, or NULL */
+static GList *
+transfer_uris (NemoView *view)
 {
     GList *selection, *uris, *l;
 
-    selection = nemo_view_get_selection_for_file_transfer (view);
-    if (selection == NULL) {
-        return;
-    }
+    selection = view_acted_on_for_transfer (view);
 
     uris = NULL;
     for (l = selection; l != NULL; l = l->next) {
         uris = g_list_prepend (uris,
                        nemo_file_get_uri ((NemoFile *) l->data));
     }
-    uris = g_list_reverse (uris);
+    nemo_file_list_free (selection);
+
+    return g_list_reverse (uris);
+}
+
+static void
+move_copy_selection_to_location (NemoView *view,
+                 int copy_action,
+                 char *target_uri)
+{
+    GList *uris;
+
+    uris = transfer_uris (view);
+    if (uris == NULL) {
+        return;
+    }
 
     nemo_view_move_copy_items (view, uris, NULL, target_uri,
                        copy_action,
                        0, 0);
 
     g_list_free_full (uris, g_free);
-    nemo_file_list_free (selection);
 }
 
 static void
-action_move_bookmark_callback (GtkAction *action, gpointer callback_data)
+action_move_bookmark_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
     NemoView *view;
     BookmarkCallbackData *data;
@@ -4973,7 +5676,7 @@ action_move_bookmark_callback (GtkAction *action, gpointer callback_data)
 }
 
 static void
-action_copy_bookmark_callback (GtkAction *action, gpointer callback_data)
+action_copy_bookmark_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
     NemoView *view;
     BookmarkCallbackData *data;
@@ -5007,12 +5710,12 @@ setup_bookmark_action(      char *action_name,
         g_signal_connect_data (action, "activate",
                G_CALLBACK (action_move_bookmark_callback),
                bookmark_callback_data_new(view, mount_uri),
-               (GClosureNotify)bookmark_callback_data_free, 0);
+               bookmark_callback_data_free, 0);
     } else {
         g_signal_connect_data (action, "activate",
                G_CALLBACK (action_copy_bookmark_callback),
                bookmark_callback_data_new(view, mount_uri),
-               (GClosureNotify)bookmark_callback_data_free, 0);
+               bookmark_callback_data_free, 0);
     }
 
     gtk_action_group_add_action (action_group, action);
@@ -5237,7 +5940,7 @@ reset_move_copy_to_menu (NemoView *view)
 
         /* add mounts that has no volume (/etc/mtab mounts, ftp, sftp,...) */
         volume_monitor = g_volume_monitor_get ();
-        mounts = g_volume_monitor_get_mounts (volume_monitor);
+        mounts = nemo_get_mounts (volume_monitor);
 
         for (l = mounts; l != NULL; l = l->next) {
             mount = l->data;
@@ -5434,7 +6137,7 @@ reset_move_copy_to_menu (NemoView *view)
 }
 
 static void
-disconnect_bookmark (gpointer data, gpointer callback_data)
+disconnect_bookmark (gpointer data, G_GNUC_UNUSED gpointer callback_data)
 {
     GtkAction *action = GTK_ACTION (data);
     g_signal_handlers_disconnect_matched (action,
@@ -5496,8 +6199,10 @@ typedef struct
 
 
 static void
-extension_action_callback_data_free (ExtensionActionCallbackData *data)
+extension_action_callback_data_free (gpointer callback_data, G_GNUC_UNUSED GClosure *closure)
 {
+	ExtensionActionCallbackData *data = callback_data;
+
 	g_object_unref (data->item);
 	nemo_file_list_free (data->selection);
 
@@ -5539,7 +6244,7 @@ search_in_menu_items (GList* items, const char *item_name)
 }
 
 static void
-extension_action_callback (GtkAction *action,
+extension_action_callback (G_GNUC_UNUSED GtkAction *action,
 			   gpointer callback_data)
 {
 	ExtensionActionCallbackData *data;
@@ -5656,7 +6361,7 @@ add_extension_action_for_files (NemoView *view,
 	g_signal_connect_data (action, "activate",
 			       G_CALLBACK (extension_action_callback),
 			       data,
-			       (GClosureNotify)extension_action_callback_data_free, 0);
+			       extension_action_callback_data_free, 0);
 
     if (gtk_action_group_get_action (view->details->extensions_menu_action_group, gtk_action_get_name (GTK_ACTION (action))) == NULL) {
         gtk_action_group_add_action (view->details->extensions_menu_action_group,
@@ -5768,8 +6473,7 @@ reset_extension_actions_menu (NemoView *view, GList *selection)
 	if (items != NULL) {
 		add_extension_menu_items (view, selection, items, "");
 
-		g_list_foreach (items, (GFunc) g_object_unref, NULL);
-		g_list_free (items);
+		g_list_free_full (items, g_object_unref);
 	}
 }
 
@@ -5808,6 +6512,7 @@ get_file_names_as_parameter_array (GList *selection,
 		return NULL;
 	}
 
+	// codeql[cpp/memory-never-freed] the caller frees it
 	parameters = g_new (char *, g_list_length (selection) + 1);
 
 	model_location = nemo_directory_get_location (model);
@@ -5994,7 +6699,7 @@ unset_script_environment_variables (void)
 }
 
 static void
-run_script_callback (GtkAction *action, gpointer callback_data)
+run_script_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	ScriptLaunchParameters *launch_parameters;
 	GdkScreen *screen;
@@ -6012,12 +6717,11 @@ run_script_callback (GtkAction *action, gpointer callback_data)
 	g_assert (local_file_path != NULL);
 	g_free (file_uri);
 
-	quoted_path = g_shell_quote (local_file_path);
-	g_free (local_file_path);
+	quoted_path = nemo_user_text_quote (local_file_path);
 
 	old_working_dir = change_to_view_directory (launch_parameters->directory_view);
 
-	selected_files = nemo_view_get_selection (launch_parameters->directory_view);
+	selected_files = view_acted_on (launch_parameters->directory_view);
 	set_script_environment_variables (launch_parameters->directory_view, selected_files);
 
 	parameters = get_file_names_as_parameter_array (selected_files,
@@ -6027,6 +6731,7 @@ run_script_callback (GtkAction *action, gpointer callback_data)
 
 	DEBUG ("run_script_callback, script_path=\"%s\" (omitting script parameters)",
 	       local_file_path);
+	g_free (local_file_path);
 
 	nemo_launch_application_from_command_array (screen, quoted_path, FALSE,
 							(const char * const *) parameters);
@@ -6079,7 +6784,7 @@ add_script_to_scripts_menus (NemoView *directory_view,
 	g_signal_connect_data (action, "activate",
 			       G_CALLBACK (run_script_callback),
 			       launch_parameters,
-			       (GClosureNotify)script_launch_parameters_free, 0);
+			       script_launch_parameters_free, 0);
 
 	gtk_action_group_add_action_with_accel (directory_view->details->scripts_action_group,
 						action, NULL);
@@ -6291,7 +6996,7 @@ run_action_callback (NemoAction *action, gpointer callback_data)
     NemoView *view = NEMO_VIEW (callback_data);
     GList *selected_files;
 
-    selected_files = nemo_view_get_selection (view);
+    selected_files = view_acted_on (view);
     NemoFile *parent = nemo_view_get_directory_as_file (view);
 
     nemo_action_activate (action, selected_files, parent, GTK_WINDOW (view->details->window));
@@ -6378,7 +7083,7 @@ update_actions_menu (NemoView *view)
 }
 
 static void
-create_template_callback (GtkAction *action, gpointer callback_data)
+create_template_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	CreateTemplateParameters *parameters;
 
@@ -6427,7 +7132,7 @@ add_template_to_templates_menus (NemoView *directory_view,
 	g_signal_connect_data (action, "activate",
 			       G_CALLBACK (create_template_callback),
 			       parameters,
-			       (GClosureNotify)create_templates_parameters_free, 0);
+			       create_templates_parameters_free, 0);
 
 	gtk_action_group_add_action (directory_view->details->templates_action_group,
 				     action);
@@ -6665,35 +7370,10 @@ copy_or_cut_files (NemoView *view,
 		   GList           *clipboard_contents,
 		   gboolean         cut)
 {
-    GtkClipboard *clipboard;
 	int count;
 	char *status_string, *name;
-	NemoClipboardInfo info;
-        GtkTargetList *target_list;
-        GtkTargetEntry *targets;
-        int n_targets;
 
-	info.files = clipboard_contents;
-	info.cut = cut;
-
-        target_list = gtk_target_list_new (NULL, 0);
-        gtk_target_list_add (target_list, copied_files_atom, 0, 0);
-        gtk_target_list_add_uri_targets (target_list, 0);
-        gtk_target_list_add_text_targets (target_list, 0);
-
-        targets = gtk_target_table_new_from_list (target_list, &n_targets);
-        gtk_target_list_unref (target_list);
-
-    clipboard = nemo_clipboard_get (GTK_WIDGET (view));
-
-    gtk_clipboard_set_with_data (clipboard,
-                                 targets, n_targets,
-                                 nemo_get_clipboard_callback, nemo_clear_clipboard_callback,
-                                 NULL);
-    gtk_clipboard_set_can_store (clipboard, NULL, 0);
-    gtk_target_table_free (targets, n_targets);
-
-	nemo_clipboard_monitor_set_clipboard_info (nemo_clipboard_monitor_get (), &info);
+	nemo_clipboard_set_files (GTK_WIDGET (view), clipboard_contents, cut);
 
 	count = g_list_length (clipboard_contents);
 	if (count == 1) {
@@ -6709,23 +7389,8 @@ copy_or_cut_files (NemoView *view,
 		}
 		g_free (name);
 	} else {
-		if (cut) {
-			/* translators: this is preceded with a string of form 'N selected items' (N more than 1) */
-			status_string = g_strdup_printf (ngettext("The %'d selected item will be moved "
-								  "if you select the Paste command",
-								  "The %'d selected items%s will be moved "
-								  "if you select the Paste command",
-								  count),
-							 count, view->details->detail_string);
-		} else {
-			/* translators: this is preceded with a string of form 'N selected items' (N more than 1) */
-			status_string = g_strdup_printf (ngettext("The %'d selected item will be copied "
-								  "if you select the Paste command",
-								  "The %'d selected items%s will be copied "
-								  "if you select the Paste command",
-								  count),
-							 count, view->details->detail_string);
-		}
+		status_string = g_strdup_printf (nemo_affirmative_counted (cut ? NEMO_AFFIRM_COUNTED_CUT : NEMO_AFFIRM_COUNTED_COPY, count),
+						 count, view->details->detail_string);
 	}
 
 	nemo_window_slot_set_status (view->details->slot,
@@ -6734,7 +7399,7 @@ copy_or_cut_files (NemoView *view,
 }
 
 static void
-action_copy_files_callback (GtkAction *action,
+action_copy_files_callback (G_GNUC_UNUSED GtkAction *action,
 			    gpointer callback_data)
 {
 	NemoView *view;
@@ -6742,8 +7407,591 @@ action_copy_files_callback (GtkAction *action,
 
 	view = NEMO_VIEW (callback_data);
 
-	selection = nemo_view_get_selection_for_file_transfer (view);
+	selection = view_acted_on_for_transfer (view);
 	copy_or_cut_files (view, selection, FALSE);
+	nemo_file_list_free (selection);
+}
+
+/* A recent or favorites item has a virtual uri that nothing else understands, so the path of the file it stands for is copied instead. */
+static void
+copy_paths_to_clipboard (NemoView *view,
+			 GList    *files,
+			 gchar     separator)
+{
+	GList *locations = NULL;
+	GList *l;
+	guint count;
+	char *text;
+	char *status_string;
+
+	for (l = files; l != NULL; l = l->next) {
+		NemoFile *file = NEMO_FILE (l->data);
+		GFile *location;
+
+		if (nemo_file_is_in_recent (file) || nemo_file_is_in_favorites (file)) {
+			location = nemo_file_get_activation_location (file);
+		} else {
+			location = nemo_file_get_location (file);
+		}
+
+		if (location != NULL) {
+			locations = g_list_prepend (locations, location);
+		}
+	}
+
+	locations = g_list_reverse (locations);
+	count = g_list_length (locations);
+	text = nemo_build_path_list_text (locations, separator);
+	g_list_free_full (locations, g_object_unref);
+
+	if (text == NULL) {
+		return;
+	}
+
+	nemo_clipboard_set_text (GTK_WIDGET (view), text);
+
+	status_string = g_strdup_printf (ngettext ("Copied the path to the clipboard",
+						   "Copied %'u paths to the clipboard",
+						   count),
+					 count);
+	nemo_window_slot_set_status (view->details->slot, status_string, NULL, FALSE);
+
+	g_free (status_string);
+	g_free (text);
+}
+
+static void
+copy_selection_paths (NemoView *view,
+		      gchar     separator)
+{
+	GList *selection;
+
+	selection = view_acted_on (view);
+	copy_paths_to_clipboard (view, selection, separator);
+	nemo_file_list_free (selection);
+}
+
+static void
+copy_one_path (NemoView *view,
+	       NemoFile *file,
+	       gchar     separator)
+{
+	GList *files;
+
+	g_return_if_fail (file != NULL);
+
+	files = g_list_append (NULL, file);
+	copy_paths_to_clipboard (view, files, separator);
+	g_list_free (files);
+}
+
+static void
+action_copy_path_callback (G_GNUC_UNUSED GtkAction *action,
+			   gpointer callback_data)
+{
+	copy_selection_paths (NEMO_VIEW (callback_data), nemo_path_get_display_separator ());
+}
+
+/* The other spelling of the same path. Windows only - nowhere else has 2. */
+static void
+action_copy_path_alt_callback (G_GNUC_UNUSED GtkAction *action,
+			       gpointer callback_data)
+{
+	copy_selection_paths (NEMO_VIEW (callback_data), nemo_path_get_other_separator ());
+}
+
+static void
+action_background_copy_path_callback (G_GNUC_UNUSED GtkAction *action,
+				      gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	copy_one_path (view, nemo_view_get_directory_as_file (view),
+		       nemo_path_get_display_separator ());
+}
+
+static void
+action_background_copy_path_alt_callback (G_GNUC_UNUSED GtkAction *action,
+					  gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	copy_one_path (view, nemo_view_get_directory_as_file (view),
+		       nemo_path_get_other_separator ());
+}
+
+static void
+action_location_copy_path_callback (G_GNUC_UNUSED GtkAction *action,
+				    gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	copy_one_path (view, view->details->location_popup_directory_as_file,
+		       nemo_path_get_display_separator ());
+}
+
+static void
+action_location_copy_path_alt_callback (G_GNUC_UNUSED GtkAction *action,
+					gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+
+	copy_one_path (view, view->details->location_popup_directory_as_file,
+		       nemo_path_get_other_separator ());
+}
+
+/* The only place that deliberately hands a location to Explorer, because the
+   item says Explorer on it. One selected entry at a time, and only one that has
+   a local path - there is nothing to show Explorer for a remote uri. */
+static void
+action_open_in_explorer_callback (G_GNUC_UNUSED GtkAction *action,
+				  G_GNUC_UNUSED gpointer callback_data)
+{
+#ifdef G_OS_WIN32
+	NemoView *view = NEMO_VIEW (callback_data);
+	GList *selection;
+	NemoFile *file;
+	GFile *location;
+	gchar *path;
+
+	selection = view_acted_on (view);
+
+	if (g_list_length (selection) != 1) {
+		nemo_file_list_free (selection);
+		return;
+	}
+
+	file = NEMO_FILE (selection->data);
+	location = nemo_file_get_location (file);
+	path = g_file_get_path (location);
+
+	if (path != NULL) {
+		nemo_view_win32_open_in_explorer (path, nemo_file_is_directory (file));
+	}
+
+	g_free (path);
+	g_object_unref (location);
+	nemo_file_list_free (selection);
+#endif
+}
+
+/* The label names the separator the paths aren't being shown with, so it
+   is set each time a menu is built. Windows only - nowhere else has a second
+   separator, and there the item isn't shown at all. */
+static void
+update_copy_path_alt_action (NemoView   *view,
+			     const char *action_name,
+			     G_GNUC_UNUSED gint        count)
+{
+	GtkAction *action;
+
+	action = gtk_action_group_get_action (view->details->dir_action_group, action_name);
+	if (action == NULL) {
+		return;
+	}
+
+#ifdef G_OS_WIN32
+	{
+		char *label = g_strdup_printf (ngettext ("Copy path _as \"%c\"",
+							 "Copy paths _as \"%c\"", count),
+					       nemo_path_get_other_separator ());
+
+		gtk_action_set_sensitive (action, count > 0);
+		g_object_set (action, "label", label, NULL);
+		g_free (label);
+	}
+#else
+	gtk_action_set_visible (action, FALSE);
+#endif
+}
+
+/* The dialog asks for the rest; all it needs from here is what to compress,
+   where to offer to put it, and whether that is the whole folder. */
+static void
+compress_files (NemoView *view,
+		GList *files,
+		GFile *default_dir,
+		gboolean whole_folder)
+{
+	GList *locations = NULL;
+	GList *l;
+	gboolean links_or_folders = FALSE;
+
+	if (files == NULL) {
+		return;
+	}
+
+	/* From what the listing already knows, so a selection on a slow share
+	   doesn't wait on a question per item. */
+	for (l = files; l != NULL; l = l->next) {
+		NemoFile *file = NEMO_FILE (l->data);
+
+		locations = g_list_prepend (locations, nemo_file_get_location (file));
+		links_or_folders = links_or_folders ||
+				   nemo_file_is_directory (file) ||
+				   nemo_file_is_symbolic_link (file);
+	}
+	locations = g_list_reverse (locations);
+
+	nemo_archive_dialog_show (GTK_WINDOW (nemo_view_get_nemo_window (view)),
+				  locations, default_dir, whole_folder, links_or_folders);
+
+	g_list_free_full (locations, g_object_unref);
+}
+
+/* Whether a selection of several is everything the folder is showing, which is
+   what lets the archive take the folder's name. Counting is enough: a selection
+   is always a subset of what is displayed. A search result set has no folder to
+   be named after, so it never counts. */
+static gboolean
+selection_is_whole_folder (NemoView *view,
+			   GList *selection)
+{
+	GList *file_list;
+	GList *l;
+	guint shown = 0;
+
+	if (view->details->model == NULL ||
+	    NEMO_IS_SEARCH_DIRECTORY (view->details->model)) {
+		return FALSE;
+	}
+
+	file_list = nemo_directory_get_file_list (view->details->model);
+	for (l = file_list; l != NULL; l = l->next) {
+		if (nemo_view_should_show_file (view, NEMO_FILE (l->data))) {
+			shown++;
+		}
+	}
+	nemo_file_list_free (file_list);
+
+	return shown > 0 && shown == g_list_length (selection);
+}
+
+/* Compressing one folder offers to put the archive beside it rather than inside
+   it, which is where a person would look for it - and a drive root, which has
+   no beside, keeps itself. */
+static void
+compress_one_folder (NemoView *view,
+		     NemoFile *file)
+{
+	GFile *location;
+	GFile *parent;
+	GList *files;
+
+	g_return_if_fail (file != NULL);
+
+	location = nemo_file_get_location (file);
+	parent = g_file_get_parent (location);
+
+	files = g_list_append (NULL, file);
+	compress_files (view, files, parent != NULL ? parent : location, FALSE);
+	g_list_free (files);
+
+	g_clear_object (&parent);
+	g_object_unref (location);
+}
+
+static void
+action_compress_callback (G_GNUC_UNUSED GtkAction *action,
+			  gpointer callback_data)
+{
+	NemoView *view;
+	GList *selection;
+	GFile *directory;
+	char *uri;
+
+	view = NEMO_VIEW (callback_data);
+
+	selection = view_acted_on (view);
+	if (selection == NULL) {
+		return;
+	}
+
+	uri = nemo_view_get_beside_uri (view);
+	directory = uri != NULL ? g_file_new_for_uri (uri) : NULL;
+
+	compress_files (view, selection, directory,
+			selection_is_whole_folder (view, selection));
+
+	g_clear_object (&directory);
+	g_free (uri);
+	nemo_file_list_free (selection);
+}
+
+static void
+action_background_compress_callback (G_GNUC_UNUSED GtkAction *action,
+				     gpointer callback_data)
+{
+	NemoView *view;
+
+	view = NEMO_VIEW (callback_data);
+
+	compress_one_folder (view, nemo_view_get_directory_as_file (view));
+}
+
+static void
+action_location_compress_callback (G_GNUC_UNUSED GtkAction *action,
+				   gpointer callback_data)
+{
+	NemoView *view;
+
+	view = NEMO_VIEW (callback_data);
+
+	compress_one_folder (view, view->details->location_popup_directory_as_file);
+}
+
+/* Whether every selected item is something we could unpack. All of them rather
+   than any: the menu acts on the whole selection, and having part of it quietly
+   ignored is worse than the items not being offered at all. */
+static gboolean
+selection_is_all_archives (GList *selection)
+{
+	GList *l;
+
+	if (selection == NULL) {
+		return FALSE;
+	}
+
+	for (l = selection; l != NULL; l = l->next) {
+		NemoFile *file = NEMO_FILE (l->data);
+		char *name;
+		gboolean recognized;
+
+		if (nemo_file_is_directory (file)) {
+			return FALSE;
+		}
+
+		name = nemo_file_get_name (file);
+		recognized = name != NULL && nemo_extract_is_archive_name (name);
+		g_free (name);
+
+		if (!recognized) {
+			return FALSE;
+		}
+	}
+
+	return TRUE;
+}
+
+static GList *
+selection_locations (GList *selection)
+{
+	GList *locations = NULL;
+	GList *l;
+
+	for (l = selection; l != NULL; l = l->next) {
+		locations = g_list_prepend (locations, nemo_file_get_location (NEMO_FILE (l->data)));
+	}
+
+	return g_list_reverse (locations);
+}
+
+static void
+extract_selection (NemoView          *view,
+		   GFile             *destination_dir,
+		   NemoExtractLayout  layout)
+{
+	GList *selection;
+	GList *locations;
+
+	if (destination_dir == NULL) {
+		return;
+	}
+
+	selection = view_acted_on (view);
+	if (selection == NULL) {
+		return;
+	}
+
+	locations = selection_locations (selection);
+
+	nemo_extract_files (locations, destination_dir, layout,
+			    GTK_WINDOW (nemo_view_get_nemo_window (view)), NULL, NULL);
+
+	g_list_free_full (locations, g_object_unref);
+	nemo_file_list_free (selection);
+}
+
+/* Into the folder being viewed, laid out the way the archive stores it - so one
+   made from a folder brings that folder with it rather than its contents. */
+static void
+action_extract_here_callback (G_GNUC_UNUSED GtkAction *action,
+			      gpointer callback_data)
+{
+	NemoView *view;
+	GFile *directory;
+	char *uri;
+
+	view = NEMO_VIEW (callback_data);
+
+	uri = nemo_view_get_beside_uri (view);
+	directory = uri != NULL ? g_file_new_for_uri (uri) : NULL;
+
+	extract_selection (view, directory, NEMO_EXTRACT_HERE);
+
+	g_clear_object (&directory);
+	g_free (uri);
+}
+
+/* A folder each, named after the archive. This is the answer to one that would
+   otherwise scatter its contents across the folder being viewed. */
+static void
+action_extract_to_folder_callback (G_GNUC_UNUSED GtkAction *action,
+				   gpointer callback_data)
+{
+	NemoView *view;
+	GFile *directory;
+	char *uri;
+
+	view = NEMO_VIEW (callback_data);
+
+	uri = nemo_view_get_beside_uri (view);
+	directory = uri != NULL ? g_file_new_for_uri (uri) : NULL;
+
+	extract_selection (view, directory, NEMO_EXTRACT_TO_SUBFOLDER);
+
+	g_clear_object (&directory);
+	g_free (uri);
+}
+
+static void
+extract_locations_free (gpointer data)
+{
+	g_list_free_full (data, g_object_unref);
+}
+
+static void
+browse_extract_to_response_cb (GtkDialog *dialog,
+			       int response,
+			       G_GNUC_UNUSED gpointer callback_data)
+{
+	if (response == GTK_RESPONSE_OK) {
+		GList *locations = g_object_get_data (G_OBJECT (dialog), "nemo-extract-files");
+		GFile *destination = gtk_file_chooser_get_file (GTK_FILE_CHOOSER (dialog));
+
+		/* Not the view, because its tab can be closed while the chooser is up. */
+		if (locations != NULL && destination != NULL) {
+			nemo_extract_files (locations, destination, NEMO_EXTRACT_HERE,
+					    gtk_window_get_transient_for (GTK_WINDOW (dialog)), NULL, NULL);
+		}
+
+		g_clear_object (&destination);
+	}
+
+	gtk_widget_destroy (GTK_WIDGET (dialog));
+}
+
+/* What to unpack is taken now rather than when the chooser is answered: the
+   chooser isn't modal, so the selection can have moved on by then. */
+static void
+action_extract_to_callback (G_GNUC_UNUSED GtkAction *action,
+			    gpointer callback_data)
+{
+	NemoView *view;
+	GtkWidget *dialog;
+	GList *selection;
+	GList *locations;
+	char *uri;
+
+	view = NEMO_VIEW (callback_data);
+
+	selection = view_acted_on (view);
+	if (selection == NULL) {
+		return;
+	}
+
+	locations = selection_locations (selection);
+	nemo_file_list_free (selection);
+
+	dialog = gtk_file_chooser_dialog_new (_("Select target folder for extraction"),
+					      nemo_view_get_containing_window (view),
+					      GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+					      GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL,
+					      GTK_STOCK_OPEN, GTK_RESPONSE_OK,
+					      NULL);
+
+	gtk_file_chooser_set_local_only (GTK_FILE_CHOOSER (dialog), FALSE);
+
+	uri = nemo_view_get_backing_uri (view);
+	if (uri != NULL) {
+		gtk_file_chooser_set_current_folder_uri (GTK_FILE_CHOOSER (dialog), uri);
+		g_free (uri);
+	}
+
+	g_object_set_data_full (G_OBJECT (dialog), "nemo-extract-files", locations,
+				extract_locations_free);
+
+	g_signal_connect (dialog, "response",
+			  G_CALLBACK (browse_extract_to_response_cb), NULL);
+
+	gtk_widget_show (dialog);
+}
+
+/* What the gvfs archive backend reads. A split volume is left out, since it
+   only ever sees the one file. */
+static const char *mountable_archive_types[] = {
+	"application/x-7z-compressed",
+	"application/x-cd-image",
+	"application/x-cpio",
+	"application/x-rar",
+	"application/x-rar-compressed",
+	"application/x-7z-compressed-tar",
+	"application/x-bzip-compressed-tar",
+	"application/x-compressed-tar",
+	"application/x-tar",
+	"application/zip",
+	NULL
+};
+
+static gboolean
+selection_is_mountable_archive (GList *selection)
+{
+	NemoFile *file;
+	int i;
+
+	if (selection == NULL || selection->next != NULL ||
+	    !nemo_archive_mount_supported ()) {
+		return FALSE;
+	}
+
+	file = NEMO_FILE (selection->data);
+	if (nemo_file_is_directory (file)) {
+		return FALSE;
+	}
+
+	for (i = 0; mountable_archive_types[i] != NULL; i++) {
+		if (nemo_file_is_mime_type (file, mountable_archive_types[i])) {
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+/* Opening the archive:// location is enough. The slot mounts anything that is
+   not mounted yet, and shows the error if that fails. */
+static void
+action_mount_archive_callback (G_GNUC_UNUSED GtkAction *action,
+			       gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+	GList *selection;
+	GFile *archive;
+	GFile *location;
+
+	selection = view_acted_on (view);
+	if (!selection_is_mountable_archive (selection)) {
+		nemo_file_list_free (selection);
+		return;
+	}
+
+	archive = nemo_file_get_location (NEMO_FILE (selection->data));
+	location = nemo_archive_mount_location (archive);
+
+	nemo_window_slot_open_location (view->details->slot, location, 0);
+
+	g_object_unref (location);
+	g_object_unref (archive);
 	nemo_file_list_free (selection);
 }
 
@@ -6761,10 +8009,11 @@ move_copy_selection_to_next_pane (NemoView *view,
 	g_return_if_fail (dest_location != NULL);
 
 	move_copy_selection_to_location (view, copy_action, dest_location);
+	g_free (dest_location);
 }
 
 static void
-action_copy_to_next_pane_callback (GtkAction *action, gpointer callback_data)
+action_copy_to_next_pane_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoView *view;
 
@@ -6774,7 +8023,7 @@ action_copy_to_next_pane_callback (GtkAction *action, gpointer callback_data)
 }
 
 static void
-action_move_to_next_pane_callback (GtkAction *action, gpointer callback_data)
+action_move_to_next_pane_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoWindowSlot *slot;
 	char *dest_location;
@@ -6789,10 +8038,11 @@ action_move_to_next_pane_callback (GtkAction *action, gpointer callback_data)
 	g_return_if_fail (dest_location != NULL);
 
 	move_copy_selection_to_location (view, GDK_ACTION_MOVE, dest_location);
+	g_free (dest_location);
 }
 
 static void
-action_copy_to_home_callback (GtkAction *action, gpointer callback_data)
+action_copy_to_home_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoView *view;
 	char *dest_location;
@@ -6805,7 +8055,7 @@ action_copy_to_home_callback (GtkAction *action, gpointer callback_data)
 }
 
 static void
-action_move_to_home_callback (GtkAction *action, gpointer callback_data)
+action_move_to_home_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoView *view;
 	char *dest_location;
@@ -6818,78 +8068,79 @@ action_move_to_home_callback (GtkAction *action, gpointer callback_data)
 }
 
 static void
-action_copy_to_desktop_callback (GtkAction *action, gpointer callback_data)
+action_copy_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoView *view;
 	char *dest_location;
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_COPY, dest_location);
 	g_free (dest_location);
 }
 
 static void
-action_move_to_desktop_callback (GtkAction *action, gpointer callback_data)
+action_move_to_desktop_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
 	NemoView *view;
 	char *dest_location;
 
 	view = NEMO_VIEW (callback_data);
 
+	nemo_ensure_desktop_directory ();
 	dest_location = nemo_get_desktop_directory_uri ();
 	move_copy_selection_to_location (view, GDK_ACTION_MOVE, dest_location);
 	g_free (dest_location);
+}
+
+static void
+transfer_uris_free (gpointer data)
+{
+    g_list_free_full (data, g_free);
+}
+
+/* The files were taken when the chooser opened, because it isn't modal and the selection can have changed since. The view is still needed, to select what the move or copy made and to record the undo. */
+static void
+browse_move_copy_to_response (GtkDialog *dialog, gint response, NemoView *view, int copy_action)
+{
+    GList *uris;
+    gchar *uri;
+
+    if (response == GTK_RESPONSE_OK) {
+        uris = g_object_get_data (G_OBJECT (dialog), "nemo-transfer-uris");
+        uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
+        if (uris != NULL && uri != NULL) {
+            nemo_view_move_copy_items (view, uris, NULL, uri, copy_action, 0, 0);
+        }
+        g_free (uri);
+    }
+
+    gtk_widget_destroy (GTK_WIDGET (dialog));
 }
 
 static void
 browse_move_to_response_cb (GtkDialog *dialog, gint response, NemoView *view)
 {
-    gchar *uri;
-
-    switch (response) {
-        case GTK_RESPONSE_OK:
-            uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
-            move_copy_selection_to_location (view, GDK_ACTION_MOVE, uri);
-            g_free (uri);
-            break;
-        case GTK_RESPONSE_CANCEL:
-        default:
-            break;
-    }
-
-    gtk_widget_destroy (GTK_WIDGET (dialog));
+    browse_move_copy_to_response (dialog, response, view, GDK_ACTION_MOVE);
 }
 
 static void
 browse_copy_to_response_cb (GtkDialog *dialog, gint response, NemoView *view)
 {
-    gchar *uri;
-
-    switch (response) {
-        case GTK_RESPONSE_OK:
-            uri = gtk_file_chooser_get_uri (GTK_FILE_CHOOSER (dialog));
-            move_copy_selection_to_location (view, GDK_ACTION_COPY, uri);
-            g_free (uri);
-            break;
-        case GTK_RESPONSE_CANCEL:
-        default:
-            break;
-    }
-
-    gtk_widget_destroy (GTK_WIDGET (dialog));
+    browse_move_copy_to_response (dialog, response, view, GDK_ACTION_COPY);
 }
 
 static void
-action_browse_for_move_to_folder_callback (GtkAction *action, gpointer callback_data)
+action_browse_for_move_to_folder_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
     GtkWidget *dialog;
     NemoView *view;
 
     view = NEMO_VIEW (callback_data);
 
-    dialog = gtk_file_chooser_dialog_new (_("Select Target Folder For Move"),
+    dialog = gtk_file_chooser_dialog_new (_("Select target folder for move"),
                                           nemo_view_get_containing_window (view),
                                           GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
                                           GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL,
@@ -6897,22 +8148,26 @@ action_browse_for_move_to_folder_callback (GtkAction *action, gpointer callback_
                                           NULL);
 
     gtk_file_chooser_set_local_only (GTK_FILE_CHOOSER (dialog), FALSE);
+
+    g_object_set_data_full (G_OBJECT (dialog), "nemo-transfer-uris",
+                            transfer_uris (view), transfer_uris_free);
 
     g_signal_connect (dialog, "response",
                       G_CALLBACK (browse_move_to_response_cb), view);
+    dialog_close_with_view (dialog, view);
 
     gtk_widget_show (dialog);
 }
 
 static void
-action_browse_for_copy_to_folder_callback (GtkAction *action, gpointer callback_data)
+action_browse_for_copy_to_folder_callback (G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
     GtkWidget *dialog;
     NemoView *view;
 
     view = NEMO_VIEW (callback_data);
 
-    dialog = gtk_file_chooser_dialog_new (_("Select Target Folder For Copy"),
+    dialog = gtk_file_chooser_dialog_new (_("Select target folder for copy"),
                                           nemo_view_get_containing_window (view),
                                           GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
                                           GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL,
@@ -6921,14 +8176,18 @@ action_browse_for_copy_to_folder_callback (GtkAction *action, gpointer callback_
 
     gtk_file_chooser_set_local_only (GTK_FILE_CHOOSER (dialog), FALSE);
 
+    g_object_set_data_full (G_OBJECT (dialog), "nemo-transfer-uris",
+                            transfer_uris (view), transfer_uris_free);
+
     g_signal_connect (dialog, "response",
                       G_CALLBACK (browse_copy_to_response_cb), view);
+    dialog_close_with_view (dialog, view);
 
     gtk_widget_show (dialog);
 }
 
 static void
-action_cut_files_callback (GtkAction *action,
+action_cut_files_callback (G_GNUC_UNUSED GtkAction *action,
 			   gpointer callback_data)
 {
 	NemoView *view;
@@ -6936,7 +8195,7 @@ action_cut_files_callback (GtkAction *action,
 
 	view = NEMO_VIEW (callback_data);
 
-	selection = nemo_view_get_selection_for_file_transfer (view);
+	selection = view_acted_on_for_transfer (view);
 	copy_or_cut_files (view, selection, TRUE);
 	nemo_file_list_free (selection);
 }
@@ -6953,6 +8212,13 @@ paste_clipboard_data (NemoView *view,
 	item_uris = nemo_clipboard_get_uri_list_from_selection_data (selection_data, &cut,
 									 copied_files_atom);
 
+#ifdef G_OS_WIN32
+	/* A copy made in another program has only the Windows format. */
+	if (item_uris == NULL) {
+		item_uris = nemo_clipboard_win32_get_files (&cut);
+	}
+#endif
+
 	if (item_uris == NULL|| destination_uri == NULL) {
 		nemo_window_slot_set_status (view->details->slot,
 						 _("There is nothing on the clipboard to paste."),
@@ -6965,7 +8231,7 @@ paste_clipboard_data (NemoView *view,
 
 		/* If items are cut then remove from clipboard */
 		if (cut) {
-			gtk_clipboard_clear (nemo_clipboard_get (GTK_WIDGET (view)));
+			nemo_clipboard_clear (GTK_WIDGET (view));
 		}
 
 		g_list_free_full (item_uris, g_free);
@@ -6973,7 +8239,7 @@ paste_clipboard_data (NemoView *view,
 }
 
 static void
-paste_clipboard_received_callback (GtkClipboard     *clipboard,
+paste_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
 				   GtkSelectionData *selection_data,
 				   gpointer          data)
 {
@@ -6999,7 +8265,7 @@ typedef struct {
 } PasteIntoData;
 
 static void
-paste_into_clipboard_received_callback (GtkClipboard     *clipboard,
+paste_into_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
 					GtkSelectionData *selection_data,
 					gpointer          callback_data)
 {
@@ -7025,7 +8291,7 @@ paste_into_clipboard_received_callback (GtkClipboard     *clipboard,
 }
 
 static void
-action_paste_files_callback (GtkAction *action,
+action_paste_files_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer callback_data)
 {
 	NemoView *view;
@@ -7033,7 +8299,7 @@ action_paste_files_callback (GtkAction *action,
 	view = NEMO_VIEW (callback_data);
 
 	g_object_ref (view);
-	gtk_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
+	nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
 					copied_files_atom,
 					paste_clipboard_received_callback,
 					view);
@@ -7048,12 +8314,13 @@ paste_into (NemoView *view,
 	g_assert (NEMO_IS_VIEW (view));
 	g_assert (NEMO_IS_FILE (target));
 
+	// codeql[cpp/memory-never-freed] freed in the clipboard callback
 	data = g_new (PasteIntoData, 1);
 
 	data->view = g_object_ref (view);
 	data->target = nemo_file_ref (target);
 
-	gtk_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
+	nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
 					copied_files_atom,
 					paste_into_clipboard_received_callback,
 					data);
@@ -7061,7 +8328,7 @@ paste_into (NemoView *view,
 
 #ifndef G_OS_WIN32
 static void
-cb_open_as_root_watch (GPid pid, gint status, gpointer user_data)
+cb_open_as_root_watch (GPid pid, G_GNUC_UNUSED gint status, G_GNUC_UNUSED gpointer user_data)
 {
     g_spawn_close_pid(pid);
 }
@@ -7077,7 +8344,7 @@ open_as_admin (NemoView *view, const gchar *path) {
 #endif
 
 static void
-open_as_root (NemoView *view, const gchar *path)
+open_as_root (G_GNUC_UNUSED NemoView *view, const gchar *path)
 {
 #ifdef G_OS_WIN32
     /* Windows has no pkexec/admin:// - relaunch ourselves elevated at this path
@@ -7092,16 +8359,17 @@ open_as_root (NemoView *view, const gchar *path)
         return;
     }
 
-    gchar *argv[4];
-    argv[0] = (gchar *)"pkexec";
-    argv[1] = (gchar *)NEMO_APP_SLUG;
-    argv[2] = g_strdup (path);
-    argv[3] = NULL;
+    g_autofree char *exe = nemo_get_exe_path ();
+    g_auto(GStrv) argv = nemo_open_as_root_argv (exe, path, gdk_display_get_name (gtk_widget_get_display (GTK_WIDGET (view))), NULL);
     GPid pid;
-    g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
-                  NULL, NULL, &pid, NULL);
-    g_child_watch_add(pid, (GChildWatchFunc)cb_open_as_root_watch, NULL);
-    g_free (argv[2]);
+
+    if (argv == NULL) {
+        g_warning ("Open as Root: can't name our own program or the display");
+        return;
+    }
+    if (g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, NULL)) {
+        g_child_watch_add (pid, (GChildWatchFunc) cb_open_as_root_watch, NULL);
+    }
 #endif
 }
 
@@ -7122,6 +8390,19 @@ open_in_terminal (const gchar *path)
 
     gsetting_terminal = nemo_desktop_settings_get_terminal_exec ();
 
+    /* Off a desktop that publishes one, and with nothing set, this comes back
+       empty and the spawn below silently did nothing - while launching a
+       program in a terminal fell back to a scan of the known ones. Agree. */
+    if (gsetting_terminal == NULL || *gsetting_terminal == '\0') {
+        g_free (gsetting_terminal);
+        gsetting_terminal = eel_gnome_get_fallback_terminal_exec ();
+    }
+
+    if (gsetting_terminal == NULL) {
+        g_message ("Couldn't find a terminal emulator");
+        return;
+    }
+
     token = g_strsplit (gsetting_terminal, " ", 0);
     argv = g_new (gchar *, g_strv_length (token) + 1);
     for (i = 0; token[i] != NULL; i++) {
@@ -7129,7 +8410,7 @@ open_in_terminal (const gchar *path)
     }
     argv[i] = NULL;
 
-    g_spawn_async (path, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
+    nemo_spawn_for_user (path, argv, G_SPAWN_SEARCH_PATH, NULL, NULL);
 
     g_free (gsetting_terminal);
     g_strfreev (token);
@@ -7137,15 +8418,21 @@ open_in_terminal (const gchar *path)
 }
 #endif
 
+void
+nemo_view_open_in_terminal (const gchar *path)
+{
+    open_in_terminal (path);
+}
+
 static void
-action_paste_files_into_callback (GtkAction *action,
+action_paste_files_into_callback (G_GNUC_UNUSED GtkAction *action,
 				  gpointer callback_data)
 {
 	NemoView *view;
 	GList *selection;
 
 	view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	if (selection != NULL) {
 		paste_into (view, NEMO_FILE (selection->data));
 		nemo_file_list_free (selection);
@@ -7153,15 +8440,64 @@ action_paste_files_into_callback (GtkAction *action,
 
 }
 
+static gboolean can_paste_into_file (NemoFile *file);
+
+/* Ctrl+Shift+V, per the target setting. Under Nemo Anywhere plain paste
+   follows the selection, so this one goes to the viewed folder. Under
+   macOS/Dolphin plain paste goes there, so this one is Paste into folder.
+   Nemo Classic has no key. See design_docs/20261020-103804_behavior-models.md,
+   "Ctrl+Shift+V". */
 static void
-action_open_as_root_callback (GtkAction *action,
+action_paste_into_viewed_callback (G_GNUC_UNUSED GtkAction *action,
+				   gpointer callback_data)
+{
+	NemoView *view = NEMO_VIEW (callback_data);
+	GList *selection;
+
+	switch (nemo_global_preferences_get_paste_target ()) {
+	case NEMO_PASTE_TARGET_ANYWHERE:
+		if (view->details->directory_as_file != NULL) {
+			paste_into (view, view->details->directory_as_file);
+		}
+		break;
+	case NEMO_PASTE_TARGET_VIEWED_FOLDER:
+		selection = view_acted_on (view);
+		if (selection != NULL && selection->next == NULL &&
+		    can_paste_into_file (NEMO_FILE (selection->data))) {
+			paste_into (view, NEMO_FILE (selection->data));
+		}
+		nemo_file_list_free (selection);
+		break;
+	case NEMO_PASTE_TARGET_CLASSIC:
+		break;
+	}
+}
+
+/* Whether Ctrl+Shift+V has something to do, the clipboard aside. */
+static gboolean
+paste_key_offered (NemoView *view, GList *selection)
+{
+	switch (nemo_global_preferences_get_paste_target ()) {
+	case NEMO_PASTE_TARGET_ANYWHERE:
+		return !nemo_view_is_read_only (view);
+	case NEMO_PASTE_TARGET_VIEWED_FOLDER:
+		return selection != NULL && selection->next == NULL &&
+		       can_paste_into_file (NEMO_FILE (selection->data));
+	case NEMO_PASTE_TARGET_CLASSIC:
+		break;
+	}
+	return FALSE;
+}
+
+static void
+action_open_as_root_callback (G_GNUC_UNUSED GtkAction *action,
 				  gpointer callback_data)
 {
 	NemoView *view;
 	GList *selection;
 
 	view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	if (selection != NULL) {
         gchar *path = nemo_file_get_path (NEMO_FILE (selection->data));
 		open_as_root (view, path);
@@ -7185,14 +8521,14 @@ action_open_as_root_callback (GtkAction *action,
 }
 
 static void
-action_follow_symlink_callback (GtkAction *action,
+action_follow_symlink_callback (G_GNUC_UNUSED GtkAction *action,
                                 gpointer callback_data)
 {
     NemoView *view;
     GList *selection;
 
     view = NEMO_VIEW (callback_data);
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     if (g_list_length (selection) != 1) {
         nemo_file_list_free (selection);
@@ -7213,11 +8549,7 @@ action_follow_symlink_callback (GtkAction *action,
             nemo_view_set_selection (view, l);
             nemo_file_list_free (l);
         } else {
-            if (get_is_desktop_view (view)) {
-                nemo_mime_launch_fm_and_select_file (location);
-            } else {
-                nemo_window_slot_open_location (view->details->slot, location, 0);
-            }
+            nemo_window_slot_open_location (view->details->slot, location, 0);
         }
 
         g_free (uri);
@@ -7231,7 +8563,7 @@ action_follow_symlink_callback (GtkAction *action,
 }
 
 static void
-action_open_containing_folder_callback (GtkAction *action,
+action_open_containing_folder_callback (G_GNUC_UNUSED GtkAction *action,
                                         gpointer callback_data)
 {
     NemoView *view;
@@ -7242,7 +8574,7 @@ action_open_containing_folder_callback (GtkAction *action,
     NemoFile *location;
 
     view = NEMO_VIEW (callback_data);
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     if (g_list_length (selection) != 1) {
         nemo_file_list_free (selection);
@@ -7262,20 +8594,21 @@ action_open_containing_folder_callback (GtkAction *action,
 }
 
 static void
-action_open_in_terminal_callback(GtkAction *action,
+action_open_in_terminal_callback(G_GNUC_UNUSED GtkAction *action,
 				  gpointer callback_data)
 {
 	NemoView *view;
 	GList *selection;
 
 	view = NEMO_VIEW (callback_data);
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	if (selection != NULL) {
         gchar *path;
         if (nemo_file_is_directory (NEMO_FILE (selection->data))) {
             path = nemo_file_get_path (NEMO_FILE (selection->data));
         } else {
             NemoFile *location = nemo_file_get_parent (NEMO_FILE (selection->data));
+            // codeql[cpp/missing-null-test] only a folder can be a root
             path = nemo_file_get_path (location);
             nemo_file_unref (location);
         }
@@ -7298,6 +8631,49 @@ action_open_in_terminal_callback(GtkAction *action,
     }
 }
 
+#ifdef G_OS_WIN32
+/* The tool is a line the user typed, split the Windows way, and each file goes
+   after it as an argument of its own, as a path a Windows program can open. */
+static void
+invoke_external_bulk_rename_utility (NemoView *view,
+				     GList *selection)
+{
+	GtkWindow *window = nemo_view_get_containing_window (view);
+	char *bulk_rename_tool = get_bulk_rename_tool ();
+	char **tool_argv = NULL;
+	GPtrArray *args;
+	GError *error = NULL;
+	GList *walk;
+	int i;
+
+	if (!nemo_user_text_split_command (bulk_rename_tool, NULL, &tool_argv, &error)) {
+		nemo_show_start_error (window, error);
+		g_clear_error (&error);
+		g_free (bulk_rename_tool);
+		return;
+	}
+
+	args = g_ptr_array_new_with_free_func (g_free);
+	for (i = 0; tool_argv[i] != NULL; i++) {
+		g_ptr_array_add (args, g_strdup (tool_argv[i]));
+	}
+	for (walk = selection; walk != NULL; walk = walk->next) {
+		char *path = nemo_file_get_path (NEMO_FILE (walk->data));
+
+		g_ptr_array_add (args, path != NULL ? path : nemo_file_get_uri (NEMO_FILE (walk->data)));
+	}
+	g_ptr_array_add (args, NULL);
+
+	if (!nemo_launch_win32_spawn ((const gchar * const *) args->pdata, FALSE, &error)) {
+		nemo_show_start_error (window, error);
+		g_clear_error (&error);
+	}
+
+	g_ptr_array_free (args, TRUE);
+	g_strfreev (tool_argv);
+	g_free (bulk_rename_tool);
+}
+#else
 static void
 invoke_external_bulk_rename_utility (NemoView *view,
 				     GList *selection)
@@ -7313,9 +8689,14 @@ invoke_external_bulk_rename_utility (NemoView *view,
 	bulk_rename_tool = get_bulk_rename_tool ();
 	cmd = g_string_new (bulk_rename_tool);
 	g_free (bulk_rename_tool);
+	/* Paths, as on Windows: a renamer only has to take a list of files. A
+	   place with no local path still goes as its address. */
 	for (walk = selection; walk; walk = walk->next) {
 		file = walk->data;
-		parameter = nemo_file_get_uri (file);
+		parameter = nemo_file_get_path (file);
+		if (parameter == NULL) {
+			parameter = nemo_file_get_uri (file);
+		}
 		quoted_parameter = g_shell_quote (parameter);
 		g_free (parameter);
 		cmd = g_string_append (cmd, " ");
@@ -7323,20 +8704,12 @@ invoke_external_bulk_rename_utility (NemoView *view,
 		g_free (quoted_parameter);
 	}
 
-        guint i = 0;
-
-	// Escape percents
-	for (i = 0; i < strlen(cmd->str); i++) {
-		if (cmd->str[i] == '%') {
-			g_string_insert_c(cmd, i++, '%');
-		}
-	}
-
 	/* spawning and error handling */
 	nemo_launch_application_from_command (gtk_widget_get_screen (GTK_WIDGET (view)),
 						  cmd->str, FALSE, NULL);
 	g_string_free (cmd, TRUE);
 }
+#endif
 
 static void
 real_action_undo (NemoView *view)
@@ -7357,14 +8730,14 @@ real_action_redo (NemoView *view)
 }
 
 static void
-action_undo_callback (GtkAction *action,
+action_undo_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer callback_data)
 {
 	real_action_undo (NEMO_VIEW (callback_data));
 }
 
 static void
-action_redo_callback (GtkAction *action,
+action_redo_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer callback_data)
 {
 	real_action_redo (NEMO_VIEW (callback_data));
@@ -7379,7 +8752,7 @@ real_action_rename (NemoView *view,
 
 	g_assert (NEMO_IS_VIEW (view));
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 
 	if (selection_not_empty_in_menu_callback (view, selection)) {
 		/* If there is more than one file selected, invoke a batch renamer */
@@ -7402,24 +8775,24 @@ real_action_rename (NemoView *view,
 }
 
 static void
-action_rename_callback (GtkAction *action,
+action_rename_callback (G_GNUC_UNUSED GtkAction *action,
 			gpointer callback_data)
 {
-	real_action_rename (NEMO_VIEW (callback_data), FALSE);
+	real_action_rename (NEMO_VIEW (callback_data), nemo_rename_key_takes_whole (FALSE));
 }
 
 static void
-action_rename_select_all_callback (GtkAction *action,
+action_rename_select_all_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer callback_data)
 {
-	real_action_rename (NEMO_VIEW (callback_data), TRUE);
+	real_action_rename (NEMO_VIEW (callback_data), nemo_rename_key_takes_whole (TRUE));
 }
 
 static void
-file_mount_callback (NemoFile  *file,
-		     GFile         *result_location,
+file_mount_callback (G_GNUC_UNUSED NemoFile  *file,
+		     G_GNUC_UNUSED GFile         *result_location,
 		     GError        *error,
-		     gpointer       callback_data)
+		     G_GNUC_UNUSED gpointer       callback_data)
 {
 	if (error != NULL &&
 	    (error->domain != G_IO_ERROR ||
@@ -7432,8 +8805,8 @@ file_mount_callback (NemoFile  *file,
 }
 
 static void
-file_unmount_callback (NemoFile  *file,
-		       GFile         *result_location,
+file_unmount_callback (G_GNUC_UNUSED NemoFile  *file,
+		       G_GNUC_UNUSED GFile         *result_location,
 		       GError        *error,
 		       gpointer       callback_data)
 {
@@ -7452,8 +8825,8 @@ file_unmount_callback (NemoFile  *file,
 }
 
 static void
-file_eject_callback (NemoFile  *file,
-		     GFile         *result_location,
+file_eject_callback (G_GNUC_UNUSED NemoFile  *file,
+		     G_GNUC_UNUSED GFile         *result_location,
 		     GError        *error,
 		     gpointer       callback_data)
 {
@@ -7472,10 +8845,10 @@ file_eject_callback (NemoFile  *file,
 }
 
 static void
-file_stop_callback (NemoFile  *file,
-		    GFile         *result_location,
+file_stop_callback (G_GNUC_UNUSED NemoFile  *file,
+		    G_GNUC_UNUSED GFile         *result_location,
 		    GError        *error,
-		    gpointer       callback_data)
+		    G_GNUC_UNUSED gpointer       callback_data)
 {
 	if (error != NULL &&
 	    (error->domain != G_IO_ERROR ||
@@ -7487,7 +8860,7 @@ file_stop_callback (NemoFile  *file,
 }
 
 static void
-action_mount_volume_callback (GtkAction *action,
+action_mount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer data)
 {
 	NemoFile *file;
@@ -7497,7 +8870,7 @@ action_mount_volume_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
 
@@ -7513,7 +8886,7 @@ action_mount_volume_callback (GtkAction *action,
 }
 
 static void
-action_unmount_volume_callback (GtkAction *action,
+action_unmount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer data)
 {
 	NemoFile *file;
@@ -7522,7 +8895,7 @@ action_unmount_volume_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
@@ -7538,7 +8911,7 @@ action_unmount_volume_callback (GtkAction *action,
 }
 
 static void
-action_eject_volume_callback (GtkAction *action,
+action_eject_volume_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer data)
 {
 	NemoFile *file;
@@ -7547,7 +8920,7 @@ action_eject_volume_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
 
@@ -7563,10 +8936,10 @@ action_eject_volume_callback (GtkAction *action,
 }
 
 static void
-file_start_callback (NemoFile  *file,
-		     GFile         *result_location,
+file_start_callback (G_GNUC_UNUSED NemoFile  *file,
+		     G_GNUC_UNUSED GFile         *result_location,
 		     GError        *error,
-		     gpointer       callback_data)
+		     G_GNUC_UNUSED gpointer       callback_data)
 {
 	if (error != NULL &&
 	    (error->domain != G_IO_ERROR ||
@@ -7579,7 +8952,7 @@ file_start_callback (NemoFile  *file,
 }
 
 static void
-action_start_volume_callback (GtkAction *action,
+action_start_volume_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer   data)
 {
 	NemoFile *file;
@@ -7589,7 +8962,7 @@ action_start_volume_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
 
@@ -7604,7 +8977,7 @@ action_start_volume_callback (GtkAction *action,
 }
 
 static void
-action_stop_volume_callback (GtkAction *action,
+action_stop_volume_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer   data)
 {
 	NemoFile *file;
@@ -7613,7 +8986,7 @@ action_stop_volume_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
 
@@ -7629,7 +9002,7 @@ action_stop_volume_callback (GtkAction *action,
 }
 
 static void
-action_detect_media_callback (GtkAction *action,
+action_detect_media_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer   data)
 {
 	NemoFile *file;
@@ -7638,7 +9011,7 @@ action_detect_media_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	for (l = selection; l != NULL; l = l->next) {
 		file = NEMO_FILE (l->data);
 
@@ -7650,7 +9023,7 @@ action_detect_media_callback (GtkAction *action,
 }
 
 static void
-action_self_mount_volume_callback (GtkAction *action,
+action_self_mount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer data)
 {
 	NemoFile *file;
@@ -7671,7 +9044,7 @@ action_self_mount_volume_callback (GtkAction *action,
 }
 
 static void
-action_self_unmount_volume_callback (GtkAction *action,
+action_self_unmount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				     gpointer data)
 {
 	NemoFile *file;
@@ -7691,7 +9064,7 @@ action_self_unmount_volume_callback (GtkAction *action,
 }
 
 static void
-action_self_eject_volume_callback (GtkAction *action,
+action_self_eject_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer data)
 {
 	NemoFile *file;
@@ -7711,7 +9084,7 @@ action_self_eject_volume_callback (GtkAction *action,
 }
 
 static void
-action_self_start_volume_callback (GtkAction *action,
+action_self_start_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer   data)
 {
 	NemoFile *file;
@@ -7731,7 +9104,7 @@ action_self_start_volume_callback (GtkAction *action,
 }
 
 static void
-action_self_stop_volume_callback (GtkAction *action,
+action_self_stop_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				  gpointer   data)
 {
 	NemoFile *file;
@@ -7752,7 +9125,7 @@ action_self_stop_volume_callback (GtkAction *action,
 }
 
 static void
-action_self_detect_media_callback (GtkAction *action,
+action_self_detect_media_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer   data)
 {
 	NemoFile *file;
@@ -7769,7 +9142,7 @@ action_self_detect_media_callback (GtkAction *action,
 }
 
 static void
-action_location_mount_volume_callback (GtkAction *action,
+action_location_mount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer data)
 {
 	NemoFile *file;
@@ -7790,7 +9163,7 @@ action_location_mount_volume_callback (GtkAction *action,
 }
 
 static void
-action_location_unmount_volume_callback (GtkAction *action,
+action_location_unmount_volume_callback (G_GNUC_UNUSED GtkAction *action,
 					 gpointer data)
 {
 	NemoFile *file;
@@ -7811,7 +9184,7 @@ action_location_unmount_volume_callback (GtkAction *action,
 }
 
 static void
-action_location_eject_volume_callback (GtkAction *action,
+action_location_eject_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer data)
 {
 	NemoFile *file;
@@ -7832,7 +9205,7 @@ action_location_eject_volume_callback (GtkAction *action,
 }
 
 static void
-action_location_start_volume_callback (GtkAction *action,
+action_location_start_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer   data)
 {
 	NemoFile *file;
@@ -7852,7 +9225,7 @@ action_location_start_volume_callback (GtkAction *action,
 }
 
 static void
-action_location_stop_volume_callback (GtkAction *action,
+action_location_stop_volume_callback (G_GNUC_UNUSED GtkAction *action,
 				      gpointer   data)
 {
 	NemoFile *file;
@@ -7873,7 +9246,7 @@ action_location_stop_volume_callback (GtkAction *action,
 }
 
 static void
-action_location_detect_media_callback (GtkAction *action,
+action_location_detect_media_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer   data)
 {
 	NemoFile *file;
@@ -7891,8 +9264,8 @@ action_location_detect_media_callback (GtkAction *action,
 
 static void
 connect_to_server_response_callback (GtkDialog *dialog,
-				     int response_id,
-				     gpointer data)
+				     G_GNUC_UNUSED int response_id,
+				     G_GNUC_UNUSED gpointer data)
 {
 #ifdef GIO_CONVERSION_DONE
 	GtkEntry *entry;
@@ -7924,7 +9297,7 @@ connect_to_server_response_callback (GtkDialog *dialog,
 }
 
 static void
-entry_activate_callback (GtkEntry *entry,
+entry_activate_callback (G_GNUC_UNUSED GtkEntry *entry,
 			 gpointer user_data)
 {
 	GtkDialog *dialog;
@@ -7934,7 +9307,7 @@ entry_activate_callback (GtkEntry *entry,
 }
 
 static void
-action_connect_to_server_link_callback (GtkAction *action,
+action_connect_to_server_link_callback (G_GNUC_UNUSED GtkAction *action,
 					gpointer data)
 {
 	NemoFile *file;
@@ -7952,7 +9325,7 @@ action_connect_to_server_link_callback (GtkAction *action,
 
         view = NEMO_VIEW (data);
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 
 	if (g_list_length (selection) != 1) {
 		nemo_file_list_free (selection);
@@ -7967,7 +9340,7 @@ action_connect_to_server_link_callback (GtkAction *action,
 	name = nemo_file_get_display_name (file);
 
 	if (uri != NULL) {
-		title = g_strdup_printf (_("Connect to Server %s"), name);
+		title = g_strdup_printf (_("Connect to server %s"), name);
 		dialog = gtk_dialog_new_with_buttons (title,
 						      nemo_view_get_containing_window (view),
 						      0,
@@ -8019,7 +9392,7 @@ action_connect_to_server_link_callback (GtkAction *action,
 }
 
 static void
-action_location_open_alternate_callback (GtkAction *action,
+action_location_open_alternate_callback (G_GNUC_UNUSED GtkAction *action,
 					 gpointer   callback_data)
 {
 	NemoView *view;
@@ -8037,7 +9410,7 @@ action_location_open_alternate_callback (GtkAction *action,
 }
 
 static void
-action_location_open_in_new_tab_callback (GtkAction *action,
+action_location_open_in_new_tab_callback (G_GNUC_UNUSED GtkAction *action,
 					  gpointer   callback_data)
 {
 	NemoView *view;
@@ -8056,7 +9429,7 @@ action_location_open_in_new_tab_callback (GtkAction *action,
 }
 
 static void
-action_location_open_callback (GtkAction *action,
+action_location_open_callback (G_GNUC_UNUSED GtkAction *action,
 			       gpointer   callback_data)
 {
 	NemoView *view;
@@ -8073,7 +9446,7 @@ action_location_open_callback (GtkAction *action,
 }
 
 static void
-action_location_open_in_terminal_callback (GtkAction *action,
+action_location_open_in_terminal_callback (G_GNUC_UNUSED GtkAction *action,
 					   gpointer   callback_data)
 {
 	NemoView *view;
@@ -8095,7 +9468,7 @@ action_location_open_in_terminal_callback (GtkAction *action,
 }
 
 static void
-action_location_open_as_root_callback (GtkAction *action,
+action_location_open_as_root_callback (G_GNUC_UNUSED GtkAction *action,
 				       gpointer   callback_data)
 {
 	NemoView *view;
@@ -8117,7 +9490,7 @@ action_location_open_as_root_callback (GtkAction *action,
 }
 
 static void
-action_location_new_folder_callback (GtkAction *action,
+action_location_new_folder_callback (G_GNUC_UNUSED GtkAction *action,
 				     gpointer   callback_data)
 {
 	NemoView *view;
@@ -8133,6 +9506,7 @@ action_location_new_folder_callback (GtkAction *action,
 	}
 
 	data = new_folder_data_new (view);
+	data->fresh = TRUE;
 	g_signal_connect_data (view, "add_file",
 			       G_CALLBACK (track_newly_added_locations), data,
 			       (GClosureNotify) NULL, G_CONNECT_AFTER);
@@ -8144,7 +9518,7 @@ action_location_new_folder_callback (GtkAction *action,
 }
 
 static void
-action_location_cut_callback (GtkAction *action,
+action_location_cut_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer   callback_data)
 {
 	NemoView *view;
@@ -8162,7 +9536,7 @@ action_location_cut_callback (GtkAction *action,
 }
 
 static void
-action_location_copy_callback (GtkAction *action,
+action_location_copy_callback (G_GNUC_UNUSED GtkAction *action,
 			       gpointer   callback_data)
 {
 	NemoView *view;
@@ -8180,7 +9554,7 @@ action_location_copy_callback (GtkAction *action,
 }
 
 static void
-action_location_paste_files_into_callback (GtkAction *action,
+action_location_paste_files_into_callback (G_GNUC_UNUSED GtkAction *action,
 					   gpointer callback_data)
 {
 	NemoView *view;
@@ -8195,7 +9569,7 @@ action_location_paste_files_into_callback (GtkAction *action,
 }
 
 static void
-action_location_trash_callback (GtkAction *action,
+action_location_trash_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer   callback_data)
 {
 	NemoView *view;
@@ -8215,7 +9589,7 @@ action_location_trash_callback (GtkAction *action,
 }
 
 static void
-action_location_delete_callback (GtkAction *action,
+action_location_delete_callback (G_GNUC_UNUSED GtkAction *action,
 				 gpointer   callback_data)
 {
 	NemoView *view;
@@ -8231,14 +9605,14 @@ action_location_delete_callback (GtkAction *action,
 	location = nemo_file_get_location (file);
 
 	files = g_list_append (NULL, location);
-	nemo_file_operations_delete (files, nemo_view_get_containing_window (view),
-					 NULL, NULL);
+	nemo_file_operations_delete_by_user (files, nemo_view_get_containing_window (view),
+						 NULL, NULL);
 
 	g_list_free_full (files, g_object_unref);
 }
 
 static void
-action_location_restore_from_trash_callback (GtkAction *action,
+action_location_restore_from_trash_callback (G_GNUC_UNUSED GtkAction *action,
 					     gpointer callback_data)
 {
 	NemoView *view;
@@ -8281,71 +9655,86 @@ nemo_view_init_show_hidden_files (NemoView *view)
 }
 
 static const GtkActionEntry directory_view_entries[] = {
-  /* name, stock id, label */  { "New Documents", "document-new-symbolic", N_("Create New _Document") },
-  /* name, stock id, label */  { "Open With", NULL, N_("Open Wit_h"),
-				 NULL, N_("Choose a program with which to open the selected item") },
+  /* name, stock id, label */  { "New Documents", "document-new-symbolic", N_("Create new _document"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "Open With", NULL, N_("Open wit_h"),
+				 NULL, N_("Choose a program with which to open the selected item"), NULL },
   /* name, stock id */         { "Properties", "document-properties-symbolic",
+#ifdef G_OS_WIN32
+  /* label, accelerator */       N_("_Windows properties (Alt+Enter)"), "<alt>Return",
+  /* tooltip */                  N_("Show the Windows properties of each selected item"),
+#else
   /* label, accelerator */       N_("_Properties"), "<alt>Return",
   /* tooltip */                  N_("View or modify the properties of each selected item"),
+#endif
 				 G_CALLBACK (action_properties_callback) },
+  /* Properties under Nemo Anywhere v1 and Nemo Classic, else Invert selection */
   /* name, stock id */         { "PropertiesAccel", NULL,
-  /* label, accelerator */       "PropertiesAccel", "<control>I",
+  /* label, accelerator */       N_("Invert selection or properties, by model"), "<Primary>I",
   /* tooltip */                  NULL,
-				 G_CALLBACK (action_properties_callback) },
+				 G_CALLBACK (model_primary_i) },
+  /* name, stock id */         { NEMO_ACTION_ADVANCED_PROPERTIES, "document-properties-symbolic",
+  /* label, accelerator */       N_("_Properties"), "<Primary>Return",
+  /* tooltip */                  N_("View or modify the properties of each selected item"),
+				 G_CALLBACK (action_advanced_properties_callback) },
   /* name, stock id */         { "New Folder", "folder-new-symbolic",
-  /* label, accelerator */       N_("Create New _Folder"), "<control><shift>N",
+  /* label, accelerator */       N_("Create new _folder"), "<Primary><shift>N",
   /* tooltip */                  N_("Create a new empty folder inside this folder"),
 				 G_CALLBACK (action_new_folder_callback) },
-  /* name, stock id, label */  { "No Templates", NULL, N_("No templates installed") },
+  /* name, stock id, label */  { "No Templates", NULL, N_("No templates installed"), NULL, NULL, NULL },
   /* name, stock id */         { "New Empty Document", NULL,
     /* translators: this is used to indicate that a document doesn't contain anything */
-  /* label, accelerator */       N_("_Empty Document"), NULL,
+  /* label, accelerator */       N_("_Empty document"), NULL,
   /* tooltip */                  N_("Create a new empty document inside this folder"),
 				 G_CALLBACK (action_new_empty_file_callback) },
   /* name, stock id */         { "Open", NULL,
-  /* label, accelerator */       N_("_Open"), "<control>o",
+  /* label, accelerator */       N_("_Open"), "<Primary>o",
   /* tooltip */                  N_("Open the selected item in this window"),
                  G_CALLBACK (action_open_callback) },
   /* name, stock id */         { "OpenAccel", NULL,
-  /* label, accelerator */       "OpenAccel", "<alt>Down",
+  /* label, accelerator */       N_("Open, second key"), "<alt>Down",
   /* tooltip */                  NULL,
 				 G_CALLBACK (action_open_callback) },
   /* name, stock id */         { "OpenAlternate", NULL,
-  /* label, accelerator */       N_("Open in Navigation Window"), "<control><shift>o",
+  /* label, accelerator */       N_("Open in navigation window"), "<Primary><shift>o",
   /* tooltip */                  N_("Open each selected item in a navigation window"),
 				 G_CALLBACK (action_open_alternate_callback) },
   /* name, stock id */         { "OpenInNewTab", NULL,
-  /* label, accelerator */       N_("Open in New _Tab"), "<control><shift>t",
+  /* label, accelerator */       N_("Open in new _tab"), NULL, /* Ctrl+Shift+T is NewTabAccel's */
   /* tooltip */                  N_("Open each selected item in a new tab"),
 				 G_CALLBACK (action_open_new_tab_callback) },
   /* name, stock id */         { NEMO_ACTION_OPEN_IN_TERMINAL, "utilities-terminal-symbolic",
-  /* label, accelerator */       N_("Open in Terminal"), "",
+  /* label, accelerator */       N_("Open in terminal"), "",
   /* tooltip */                  N_("Open terminal in the selected folder"),
 				 G_CALLBACK (action_open_in_terminal_callback) },
   /* name, stock id */         { NEMO_ACTION_OPEN_AS_ROOT, "dialog-password-symbolic",
 #ifdef G_OS_WIN32
-  /* label, accelerator */       N_("Open as Administrator"), "",
+  /* label, accelerator */       N_("Open as administrator"), "",
   /* tooltip */                  N_("Open the folder with administrator privileges"),
 #else
-  /* label, accelerator */       N_("Open as Root"), "",
+  /* label, accelerator */       N_("Open as root"), "",
   /* tooltip */                  N_("Open the folder with administration privileges"),
 #endif
 				 G_CALLBACK (action_open_as_root_callback) },
+
+  /* name, stock id */         { NEMO_ACTION_OPEN_IN_EXPLORER, "folder-open-symbolic",
+  /* label, accelerator */       N_("Open with Explorer"), "",
+  /* tooltip */                  N_("Show the selected item in Windows Explorer"),
+				 G_CALLBACK (action_open_in_explorer_callback) },
 
   /* name, stock id */         { NEMO_ACTION_FOLLOW_SYMLINK, "go-jump-symbolic",
   /* label, accelerator */       N_("Follow link to original file"), "",
   /* tooltip */                  N_("Navigate to the original file that this symbolic link points to"),
                  G_CALLBACK (action_follow_symlink_callback) },
   /* name, stock id */         { NEMO_ACTION_OPEN_CONTAINING_FOLDER, "go-jump-symbolic",
-  /* label, accelerator */       N_("Open containing folder"), "<control><alt>O",
+  /* label, accelerator */       N_("Open containing folder"), "<Primary><alt>O",
   /* tooltip */                  N_("Navigate to the folder that the selected item is stored in"),
                  G_CALLBACK (action_open_containing_folder_callback) },
   /* name, stock id */         { "OtherApplication1", NULL,
-  /* label, accelerator */       N_("Other _Application..."), NULL,
+  /* label, accelerator */       N_("Other _application..."), NULL,
   /* tooltip */                  N_("Choose another application with which to open the selected item"),
 				 G_CALLBACK (action_other_application_callback) },
   /* name, stock id */         { "OtherApplication2", NULL,
-  /* label, accelerator */       N_("Open With Other _Application..."), NULL,
+  /* label, accelerator */       N_("Open with other _application..."), NULL,
   /* tooltip */                  N_("Choose another application with which to open the selected item"),
 				 G_CALLBACK (action_other_application_callback) },
   /* name, stock id */         { "Empty Trash", NULL,
@@ -8353,51 +9742,106 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Delete all items in the Trash"),
 				 G_CALLBACK (action_empty_trash_callback) },
   /* name, stock id */         { "Cut", "edit-cut-symbolic",
-  /* label, accelerator */       N_("Cu_t"), "<control>X",
+  /* label, accelerator */       N_("Cu_t"), "<Primary>X",
   /* tooltip */                  N_("Prepare the selected files to be moved with a Paste command"),
 				 G_CALLBACK (action_cut_files_callback) },
   /* name, stock id */         { "Copy", "edit-copy-symbolic",
-  /* label, accelerator */       N_("_Copy"), "<control>C",
+  /* label, accelerator */       N_("_Copy"), "<Primary>C",
   /* tooltip */                  N_("Prepare the selected files to be copied with a Paste command"),
 				 G_CALLBACK (action_copy_files_callback) },
+  /* name, stock id */         { NEMO_ACTION_COPY_PATH, "edit-copy-symbolic",
+  /* label, accelerator */       N_("Cop_y path"), "<Primary><shift>C",
+  /* tooltip */                  N_("Copy the full path of each selected item to the clipboard"),
+				 G_CALLBACK (action_copy_path_callback) },
+  /* name, stock id */         { NEMO_ACTION_BACKGROUND_COPY_PATH, "edit-copy-symbolic",
+  /* label, accelerator */       N_("Cop_y path"), "",
+  /* tooltip */                  N_("Copy the full path of this folder to the clipboard"),
+				 G_CALLBACK (action_background_copy_path_callback) },
+  /* The label has the separator, so it is filled in when the menu is built. */
+  /* name, stock id */         { NEMO_ACTION_COPY_PATH_ALT, "edit-copy-symbolic",
+  /* label, accelerator */       NULL, "",
+  /* tooltip */                  N_("Copy the full path of each selected item with the other separator"),
+				 G_CALLBACK (action_copy_path_alt_callback) },
+  /* name, stock id */         { NEMO_ACTION_BACKGROUND_COPY_PATH_ALT, "edit-copy-symbolic",
+  /* label, accelerator */       NULL, "",
+  /* tooltip */                  N_("Copy the full path of this folder with the other separator"),
+				 G_CALLBACK (action_background_copy_path_alt_callback) },
+  /* name, stock id */         { NEMO_ACTION_COMPRESS, "package-x-generic",
+  /* label, accelerator */       N_("Co_mpress..."), "",
+  /* tooltip */                  N_("Create an archive holding the selected items"),
+				 G_CALLBACK (action_compress_callback) },
+  /* name, stock id */         { NEMO_ACTION_BACKGROUND_COMPRESS, "package-x-generic",
+  /* label, accelerator */       N_("Co_mpress..."), "",
+  /* tooltip */                  N_("Create an archive holding this folder"),
+				 G_CALLBACK (action_background_compress_callback) },
+  /* name, stock id */         { NEMO_ACTION_EXTRACT_HERE, "package-x-generic",
+  /* label, accelerator */       N_("E_xtract here"), "",
+  /* tooltip */                  N_("Unpack the selected archives into this folder"),
+				 G_CALLBACK (action_extract_here_callback) },
+  /* name, stock id */         { NEMO_ACTION_EXTRACT_TO_FOLDER, "package-x-generic",
+  /* label, accelerator */       N_("Extract to _folder"), "",
+  /* tooltip */                  N_("Unpack each selected archive into a folder named after it"),
+				 G_CALLBACK (action_extract_to_folder_callback) },
+  /* name, stock id */         { NEMO_ACTION_EXTRACT_TO, "package-x-generic",
+  /* label, accelerator */       N_("Extract _to..."), "",
+  /* tooltip */                  N_("Unpack the selected archives into a folder you choose"),
+				 G_CALLBACK (action_extract_to_callback) },
+  /* name, stock id */         { NEMO_ACTION_MOUNT_ARCHIVE, "package-x-generic",
+  /* label, accelerator */       N_("Mou_nt archive"), "",
+  /* tooltip */                  N_("Browse the archive's contents without unpacking it"),
+				 G_CALLBACK (action_mount_archive_callback) },
   /* name, stock id */         { "Paste", "edit-paste-symbolic",
-  /* label, accelerator */       N_("_Paste"), "<control>V",
+  /* label, accelerator */       N_("_Paste"), "<Primary>V",
   /* tooltip */                  N_("Move or copy files previously selected by a Cut or Copy command"),
 				 G_CALLBACK (action_paste_files_callback) },
   /* We make accelerator "" instead of null here to not inherit the stock
      accelerator for paste */
   /* name, stock id */         { "Paste Files Into", "edit-paste-symbolic",
-  /* label, accelerator */       N_("_Paste Into Folder"), "",
+  /* label, accelerator */       N_("_Paste into folder"), "",
   /* tooltip */                  N_("Move or copy files previously selected by a Cut or Copy command into the selected folder"),
 				 G_CALLBACK (action_paste_files_into_callback) },
-  /* name, stock id, label */  { "CopyToMenu", NULL, N_("Cop_y to") },
-  /* name, stock id, label */  { "MoveToMenu", NULL, N_("M_ove to") },
+  /* name, stock id */         { NEMO_ACTION_PASTE_INTO_VIEWED, "edit-paste-symbolic",
+  /* label, accelerator */       N_("Paste into vie_wed folder"), "<Primary><Shift>V",
+  /* tooltip */                  N_("Move or copy the files last cut or copied into the folder being viewed, whatever is selected"),
+				 G_CALLBACK (action_paste_into_viewed_callback) },
+  /* name, stock id, label */  { NEMO_ACTION_EXTRACT_MENU, "package-x-generic", N_("E_xtract"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "CopyToMenu", NULL, N_("Cop_y to"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "MoveToMenu", NULL, N_("M_ove to"), NULL, NULL, NULL },
   /* name, stock id */         { "Select All", NULL,
-  /* label, accelerator */       N_("Select _All"), "<control>A",
+  /* label, accelerator */       N_("Select _all"), "<Primary>A",
   /* tooltip */                  N_("Select all items in this window"),
-				 G_CALLBACK (action_select_all_callback) },
+				 G_CALLBACK (model_select_all) },
+  /* name, stock id */         { NEMO_ACTION_SELECT_NONE, NULL,
+  /* label, accelerator */       N_("Select _none"), NULL,
+  /* tooltip */                  N_("Clear the selection in this window"),
+				 G_CALLBACK (model_select_none) },
   /* name, stock id */         { "Select Pattern", NULL,
-  /* label, accelerator */       N_("Select I_tems Matching..."), "<control>S",
+  /* label, accelerator */       N_("Select i_tems matching..."), "<Primary>S",
   /* tooltip */                  N_("Select items in this window matching a given pattern"),
 				 G_CALLBACK (action_select_pattern_callback) },
   /* name, stock id */         { "Invert Selection", NULL,
-  /* label, accelerator */       N_("_Invert Selection"), "<control><shift>I",
-  /* tooltip */                  N_("Select all and only the items that are not currently selected"),
-				 G_CALLBACK (action_invert_selection_callback) },
+  /* label, accelerator */       N_("_Invert selection"), "<Primary><shift>I",
+  /* tooltip */                  N_("Select all and only the items that aren't currently selected"),
+				 G_CALLBACK (model_invert_selection) },
   /* name, stock id */         { "Duplicate", NULL,
   /* label, accelerator */       N_("D_uplicate"), NULL,
   /* tooltip */                  N_("Duplicate each selected item"),
 				 G_CALLBACK (action_duplicate_callback) },
+  /* Control on macOS too, where Cmd+M minimizes */
   /* name, stock id */         { "Create Link", NULL,
-  /* label, accelerator */       N_("Ma_ke Link"), "<control>M",
-  /* tooltip */                  N_("Create a symbolic link for each selected item"),
+  /* label, accelerator */       N_("Ma_ke link..."), "<control>M",
+  /* tooltip */                  N_("Make a symlink, hardlink, junction, or Windows shortcut to each selected item"),
 				 G_CALLBACK (action_create_link_callback) },
+  /* name, stock id */         { "Edit Link", NULL,
+  /* label, accelerator */       N_("_Edit link..."), NULL,
+  /* tooltip */                  N_("Change where the selected link points, or its name"),
+				 G_CALLBACK (action_edit_link_callback) },
   /* name, stock id */         { "Rename", NULL,
   /* label, accelerator */       N_("_Rename..."), "F2",
   /* tooltip */                  N_("Rename selected item"),
 				 G_CALLBACK (action_rename_callback) },
   /* name, stock id */         { "RenameSelectAll", NULL,
-  /* label, accelerator */       "RenameSelectAll", "<shift>F2",
+  /* label, accelerator */       N_("Rename with the whole name selected"), "<shift>F2",
   /* tooltip */                  NULL,
 				 G_CALLBACK (action_rename_select_all_callback) },
   /* name, stock id */         { "Trash", NULL,
@@ -8413,11 +9857,11 @@ static const GtkActionEntry directory_view_entries[] = {
 				 NULL,
                  G_CALLBACK (action_restore_from_trash_callback) },
  /* name, stock id */          { "Undo", "edit-undo-symbolic",
- /* label, accelerator */        N_("_Undo"), "<control>Z",
+ /* label, accelerator */        N_("_Undo"), "<Primary>Z",
  /* tooltip */                   N_("Undo the last action"),
                                  G_CALLBACK (action_undo_callback) },
  /* name, stock id */	       { "Redo", "edit-redo-symbolic",
- /* label, accelerator */        N_("_Redo"), "<control>Y",
+ /* label, accelerator */        N_("_Redo"), "<Primary>Y",
  /* tooltip */                   N_("Redo the last undone action"),
                                  G_CALLBACK (action_redo_callback) },
   /*
@@ -8427,11 +9871,11 @@ static const GtkActionEntry directory_view_entries[] = {
    * it is a mixture of both ATM.
    */
   /* name, stock id */         { "Reset to Defaults", NULL,
-  /* label, accelerator */       N_("Reset View to _Defaults"), NULL,
-  /* tooltip */                  N_("Reset sorting order and zoom level to match preferences for this view"),
+  /* label, accelerator */       N_("Reset view to _defaults"), NULL,
+  /* tooltip */                  N_("Reset sorting order and zoom level to match settings for this view"),
 				 G_CALLBACK (action_reset_to_defaults_callback) },
   /* name, stock id */         { "Connect To Server Link", NULL,
-  /* label, accelerator */       N_("Connect To This Server"), NULL,
+  /* label, accelerator */       N_("Connect to this server"), NULL,
   /* tooltip */                  N_("Make a permanent connection to this server"),
 				 G_CALLBACK (action_connect_to_server_link_callback) },
   /* name, stock id */         { "Mount Volume", "drive-removable-media-symbolic",
@@ -8455,7 +9899,7 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Stop the selected volume"),
 				 G_CALLBACK (action_stop_volume_callback) },
   /* name, stock id */         { "Poll", NULL,
-  /* label, accelerator */       N_("_Detect Media"), NULL,
+  /* label, accelerator */       N_("_Detect media"), NULL,
   /* tooltip */                  N_("Detect media in the selected drive"),
 				 G_CALLBACK (action_detect_media_callback) },
   /* name, stock id */         { "Self Mount Volume", "drive-removable-media-symbolic",
@@ -8479,20 +9923,20 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Stop the volume associated with the open folder"),
 				 G_CALLBACK (action_self_stop_volume_callback) },
   /* name, stock id */         { "Self Poll", NULL,
-  /* label, accelerator */       N_("_Detect Media"), NULL,
+  /* label, accelerator */       N_("_Detect media"), NULL,
   /* tooltip */                  N_("Detect media in the selected drive"),
 				 G_CALLBACK (action_self_detect_media_callback) },
   /* name, stock id */         { "OpenCloseParent", NULL,
-  /* label, accelerator */       N_("Open File and Close window"), "<alt><shift>Down",
+  /* label, accelerator */       N_("Open file and close window"), "<alt><shift>Down",
   /* tooltip */                  NULL,
 				 G_CALLBACK (action_open_close_parent_callback) },
   /* Location-specific actions */
   /* name, stock id */         { NEMO_ACTION_LOCATION_OPEN_ALTERNATE, NULL,
-  /* label, accelerator */       N_("Open in Navigation Window"), "",
+  /* label, accelerator */       N_("Open in navigation window"), "",
   /* tooltip */                  N_("Open this folder in a navigation window"),
 				 G_CALLBACK (action_location_open_alternate_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_OPEN_IN_NEW_TAB, NULL,
-  /* label, accelerator */       N_("Open in New _Tab"), "",
+  /* label, accelerator */       N_("Open in new _tab"), "",
   /* tooltip */                  N_("Open this folder in a new tab"),
 				 G_CALLBACK (action_location_open_in_new_tab_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_OPEN, NULL,
@@ -8500,20 +9944,20 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Open this folder"),
 				 G_CALLBACK (action_location_open_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_OPEN_IN_TERMINAL, "utilities-terminal-symbolic",
-  /* label, accelerator */       N_("Open in Terminal"), "",
+  /* label, accelerator */       N_("Open in terminal"), "",
   /* tooltip */                  N_("Open a terminal in this folder"),
 				 G_CALLBACK (action_location_open_in_terminal_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_OPEN_AS_ROOT, "dialog-password-symbolic",
 #ifdef G_OS_WIN32
-  /* label, accelerator */       N_("Open as Administrator"), "",
+  /* label, accelerator */       N_("Open as administrator"), "",
   /* tooltip */                  N_("Open this folder with administrator privileges"),
 #else
-  /* label, accelerator */       N_("Open as Root"), "",
+  /* label, accelerator */       N_("Open as root"), "",
   /* tooltip */                  N_("Open this folder with administration privileges"),
 #endif
 				 G_CALLBACK (action_location_open_as_root_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_NEW_FOLDER, "folder-new-symbolic",
-  /* label, accelerator */       N_("Create New _Folder"), "",
+  /* label, accelerator */       N_("Create new _folder"), "",
   /* tooltip */                  N_("Create a new empty folder inside this folder"),
 				 G_CALLBACK (action_location_new_folder_callback) },
 
@@ -8525,8 +9969,20 @@ static const GtkActionEntry directory_view_entries[] = {
   /* label, accelerator */       N_("_Copy"), "",
   /* tooltip */                  N_("Prepare this folder to be copied with a Paste command"),
 				 G_CALLBACK (action_location_copy_callback) },
+  /* name, stock id */         { NEMO_ACTION_LOCATION_COPY_PATH, "edit-copy-symbolic",
+  /* label, accelerator */       N_("Cop_y path"), "",
+  /* tooltip */                  N_("Copy the full path of this folder to the clipboard"),
+				 G_CALLBACK (action_location_copy_path_callback) },
+  /* name, stock id */         { NEMO_ACTION_LOCATION_COPY_PATH_ALT, "edit-copy-symbolic",
+  /* label, accelerator */       NULL, "",
+  /* tooltip */                  N_("Copy the full path of this folder with the other separator"),
+				 G_CALLBACK (action_location_copy_path_alt_callback) },
+  /* name, stock id */         { NEMO_ACTION_LOCATION_COMPRESS, "package-x-generic",
+  /* label, accelerator */       N_("Co_mpress..."), "",
+  /* tooltip */                  N_("Create an archive holding this folder"),
+				 G_CALLBACK (action_location_compress_callback) },
   /* name, stock id */         { NEMO_ACTION_LOCATION_PASTE_FILES_INTO, "edit-paste-symbolic",
-  /* label, accelerator */       N_("_Paste Into Folder"), "",
+  /* label, accelerator */       N_("_Paste into folder"), "",
   /* tooltip */                  N_("Move or copy files previously selected by a Cut or Copy command into this folder"),
 				 G_CALLBACK (action_location_paste_files_into_callback) },
 
@@ -8563,14 +10019,23 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Stop the volume associated with this folder"),
 				 G_CALLBACK (action_location_stop_volume_callback) },
   /* name, stock id */         { "Location Poll", NULL,
-  /* label, accelerator */       N_("_Detect Media"), NULL,
+  /* label, accelerator */       N_("_Detect media"), NULL,
   /* tooltip */                  N_("Detect media in the selected drive"),
 				 G_CALLBACK (action_location_detect_media_callback) },
 
   /* name, stock id */         { "LocationProperties", "document-properties-symbolic",
+#ifdef G_OS_WIN32
+  /* label, accelerator */       N_("_Windows properties"), NULL,
+  /* tooltip */                  N_("Show the Windows properties of this folder"),
+#else
   /* label, accelerator */       N_("_Properties"), NULL,
   /* tooltip */                  N_("View or modify the properties of this folder"),
+#endif
 				 G_CALLBACK (action_location_properties_callback) },
+  /* name, stock id */         { NEMO_ACTION_LOCATION_ADVANCED_PROPERTIES, "document-properties-symbolic",
+  /* label, accelerator */       N_("_Properties"), NULL,
+  /* tooltip */                  N_("View or modify the properties of this folder"),
+				 G_CALLBACK (action_location_advanced_properties_callback) },
 
   /* name, stock id, label */  {NEMO_ACTION_COPY_TO_NEXT_PANE, NULL, N_("_Other pane"),
 				NULL, N_("Copy the current selection to the other pane in the window"),
@@ -8603,11 +10068,11 @@ static const GtkActionEntry directory_view_entries[] = {
                 N_("Browse for a folder to copy the selection to"),
                 G_CALLBACK (action_browse_for_copy_to_folder_callback) },
                                {NEMO_ACTION_PIN_FILE, "view-pin-symbolic",
-                N_("P_in"), "<control><shift>D",
+                N_("P_in"), "<Primary><shift>D",
                 N_("Pin the selected file so it always appears at the top of this location's file list"),
                 G_CALLBACK (action_pin_unpin_file_callback) },
                                {NEMO_ACTION_UNPIN_FILE, "view-pin-symbolic",
-                N_("Unp_in"), "<control><shift>D",
+                N_("Unp_in"), "<Primary><shift>D",
                 N_("Unpin the selected file from the top of this location's file list"),
                 G_CALLBACK (action_pin_unpin_file_callback) },
                                {NEMO_ACTION_FAVORITE_FILE, "starred-symbolic",
@@ -8621,10 +10086,10 @@ static const GtkActionEntry directory_view_entries[] = {
 };
 
 static void
-connect_proxy (NemoView *view,
+connect_proxy (G_GNUC_UNUSED NemoView *view,
                GtkAction *action,
                GtkWidget *proxy,
-               GtkActionGroup *action_group)
+               G_GNUC_UNUSED GtkActionGroup *action_group)
 {
     if (strcmp (gtk_action_get_name (action), NEMO_ACTION_NEW_EMPTY_DOCUMENT) == 0 &&
         GTK_IS_IMAGE_MENU_ITEM (proxy)) {
@@ -8639,8 +10104,8 @@ connect_proxy (NemoView *view,
 
 static void
 pre_activate (NemoView *view,
-	      GtkAction *action,
-	      GtkActionGroup *action_group)
+	      G_GNUC_UNUSED GtkAction *action,
+	      G_GNUC_UNUSED GtkActionGroup *action_group)
 {
 	GdkEvent *event;
 	GtkWidget *proxy;
@@ -8651,7 +10116,10 @@ pre_activate (NemoView *view,
 	activated_from_popup = FALSE;
 
 	event = gtk_get_current_event ();
-	proxy = gtk_get_event_widget (event);
+	proxy = event != NULL ? gtk_get_event_widget (event) : NULL;
+	if (event != NULL) {
+		gdk_event_free (event);
+	}
 
 	if (proxy != NULL) {
 		GtkWidget *toplevel;
@@ -8690,6 +10158,7 @@ real_merge_menus (NemoView *view)
 	gtk_action_group_add_actions (action_group,
 				      directory_view_entries, G_N_ELEMENTS (directory_view_entries),
 				      view);
+	nemo_shortcuts_note_actions (action_group, directory_view_entries, G_N_ELEMENTS (directory_view_entries));
 
 	tooltip = g_strdup_printf (_("Run scripts"));
 	/* Create a script action here specially because its tooltip is dynamic */
@@ -8700,6 +10169,13 @@ real_merge_menus (NemoView *view)
 
 	action = gtk_action_group_get_action (action_group, NEMO_ACTION_NO_TEMPLATES);
 	gtk_action_set_sensitive (action, FALSE);
+
+#ifndef G_OS_WIN32
+	/* Nothing in the location menu re-reads this one, so it is set the once.
+	   Off Windows both properties items open the same window. */
+	action = gtk_action_group_get_action (action_group, NEMO_ACTION_LOCATION_ADVANCED_PROPERTIES);
+	gtk_action_set_visible (action, FALSE);
+#endif
 
 	g_signal_connect_object (action_group, "connect-proxy",
 				 G_CALLBACK (connect_proxy), G_OBJECT (view),
@@ -8751,7 +10227,7 @@ can_paste_into_file (NemoFile *file)
 }
 
 static void
-clipboard_targets_received (GtkClipboard     *clipboard,
+clipboard_targets_received (G_GNUC_UNUSED GtkClipboard     *clipboard,
                             GdkAtom          *targets,
                             int               n_targets,
 			    gpointer          user_data)
@@ -8781,8 +10257,15 @@ clipboard_targets_received (GtkClipboard     *clipboard,
 		}
 	}
 
+#ifdef G_OS_WIN32
+	/* Another program's copy has no nemo format to look for. */
+	if (!can_paste) {
+		can_paste = nemo_clipboard_win32_has_files ();
+	}
+#endif
 
-	selection = nemo_view_get_selection (view);
+
+	selection = view_acted_on (view);
 	count = g_list_length (selection);
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
@@ -8795,6 +10278,11 @@ clipboard_targets_received (GtkClipboard     *clipboard,
 	gtk_action_set_sensitive (action,
 	                          can_paste && count == 1 &&
 	                          can_paste_into_file (NEMO_FILE (selection->data)));
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_PASTE_INTO_VIEWED);
+	gtk_action_set_sensitive (action,
+				  can_paste && paste_key_offered (view, selection));
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_LOCATION_PASTE_FILES_INTO);
@@ -9064,6 +10552,7 @@ update_restore_from_trash_action (GtkAction *action,
 		if (is_self) {
 			g_assert (g_list_length (files) == 1);
 			g_assert (original_location != NULL);
+			// codeql[cpp/missing-null-test] set whenever original_location is
 			tooltip = g_strdup_printf (_("Move the open folder out of the trash to \"%s\""), original_name);
 		} else if (files_are_all_directories (files)) {
 			if (original_name != NULL) {
@@ -9219,11 +10708,11 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("Connect to the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Start Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Start multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Start the selected multi-disk drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("U_nlock Drive"));
+			gtk_action_set_label (action, _("U_nlock drive"));
 			gtk_action_set_tooltip (action, _("Unlock the selected drive"));
 			break;
 		}
@@ -9240,7 +10729,7 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("Stop the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_SHUTDOWN:
-			gtk_action_set_label (action, _("_Safely Remove Drive"));
+			gtk_action_set_label (action, _("_Safely remove drive"));
 			gtk_action_set_tooltip (action, _("Safely remove the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_NETWORK:
@@ -9248,11 +10737,11 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("Disconnect the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Stop Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Stop multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Stop the selected multi-disk drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("_Lock Drive"));
+			gtk_action_set_label (action, _("_Lock drive"));
 			gtk_action_set_tooltip (action, _("Lock the selected drive"));
 			break;
 		}
@@ -9306,11 +10795,11 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("Connect to the drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Start Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Start multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Start the multi-disk drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("_Unlock Drive"));
+			gtk_action_set_label (action, _("_Unlock drive"));
 			gtk_action_set_tooltip (action, _("Unlock the drive associated with the open folder"));
 			break;
 		}
@@ -9327,7 +10816,7 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("_Stop the drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_SHUTDOWN:
-			gtk_action_set_label (action, _("_Safely Remove Drive"));
+			gtk_action_set_label (action, _("_Safely remove drive"));
 			gtk_action_set_tooltip (action, _("Safely remove the drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_NETWORK:
@@ -9335,11 +10824,11 @@ real_update_menus_volumes (NemoView *view,
 			gtk_action_set_tooltip (action, _("Disconnect the drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Stop Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Stop multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Stop the multi-disk drive associated with the open folder"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("_Lock Drive"));
+			gtk_action_set_label (action, _("_Lock drive"));
 			gtk_action_set_tooltip (action, _("Lock the drive associated with the open folder"));
 			break;
 		}
@@ -9410,11 +10899,11 @@ real_update_location_menu_volumes (NemoView *view)
 			gtk_action_set_tooltip (action, _("Connect to the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Start Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Start multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Start the selected multi-disk drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("_Unlock Drive"));
+			gtk_action_set_label (action, _("_Unlock drive"));
 			gtk_action_set_tooltip (action, _("Unlock the selected drive"));
 			break;
 		}
@@ -9431,7 +10920,7 @@ real_update_location_menu_volumes (NemoView *view)
 			gtk_action_set_tooltip (action, _("Stop the selected volume"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_SHUTDOWN:
-			gtk_action_set_label (action, _("_Safely Remove Drive"));
+			gtk_action_set_label (action, _("_Safely remove drive"));
 			gtk_action_set_tooltip (action, _("Safely remove the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_NETWORK:
@@ -9439,11 +10928,11 @@ real_update_location_menu_volumes (NemoView *view)
 			gtk_action_set_tooltip (action, _("Disconnect the selected drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (action, _("_Stop Multi-disk Drive"));
+			gtk_action_set_label (action, _("_Stop multi-disk drive"));
 			gtk_action_set_tooltip (action, _("Stop the selected multi-disk drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
-			gtk_action_set_label (action, _("_Lock Drive"));
+			gtk_action_set_label (action, _("_Lock drive"));
 			gtk_action_set_tooltip (action, _("Lock the selected drive"));
 			break;
 		}
@@ -9454,6 +10943,8 @@ real_update_location_menu_volumes (NemoView *view)
 	gtk_action_set_visible (action, show_poll);
 }
 
+static void action_relabel (GtkAction *action, const char *label);
+
 /* TODO: we should split out this routine into two functions:
  * Update on clipboard changes
  * Update on selection changes
@@ -9463,6 +10954,7 @@ real_update_paste_menu (NemoView *view,
 			GList *selection,
 			gint selection_count)
 {
+	const NemoPasteKey *paste_key;
 	gboolean can_paste_files_into;
 	gboolean selection_is_read_only;
     gboolean selection_contains_recent;
@@ -9470,9 +10962,11 @@ real_update_paste_menu (NemoView *view,
 	gboolean is_read_only;
 	GtkAction *action;
 
+	EEL_ANALYZER_SKIP ("null-dereference") // selection_count is the length of selection
 	selection_is_read_only = selection_count == 1 &&
 		(!nemo_file_can_write (NEMO_FILE (selection->data)) &&
 		 !nemo_file_has_activation_uri (NEMO_FILE (selection->data)));
+	EEL_ANALYZER_END
 
 	is_read_only = nemo_view_is_read_only (view);
 
@@ -9488,6 +10982,16 @@ real_update_paste_menu (NemoView *view,
 	gtk_action_set_sensitive (action, !is_read_only);
 
     gtk_action_set_visible (action, !selection_contains_recent && !selection_contains_favorites);
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_PASTE_INTO_VIEWED);
+	paste_key = nemo_paste_target_key (nemo_global_preferences_get_paste_target ());
+	if (paste_key != NULL) {
+		action_relabel (action, _(paste_key->label));
+		gtk_action_set_tooltip (action, _(paste_key->tooltip));
+	}
+	gtk_action_set_sensitive (action, paste_key_offered (view, selection));
+	gtk_action_set_visible (action, paste_key != NULL && !selection_contains_recent && !selection_contains_favorites);
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_PASTE_FILES_INTO);
@@ -9520,11 +11024,13 @@ real_update_location_menu (NemoView *view)
 	show_open_in_new_tab = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_ALWAYS_USE_BROWSER);
 	show_open_alternate = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_ALWAYS_USE_BROWSER);
 
+	update_copy_path_alt_action (view, NEMO_ACTION_LOCATION_COPY_PATH_ALT, 1);
+
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_LOCATION_OPEN_ALTERNATE);
 	gtk_action_set_visible (action, show_open_alternate);
 
-	label = _("Open in New _Window");
+	label = _("Open in new _window");
 	g_object_set (action,
 		      "label", label,
 		      NULL);
@@ -9533,17 +11039,18 @@ real_update_location_menu (NemoView *view)
 					      NEMO_ACTION_LOCATION_OPEN_IN_NEW_TAB);
 	gtk_action_set_visible (action, show_open_in_new_tab);
 
-	label = _("Open in New _Tab");
+	label = _("Open in new _tab");
 	g_object_set (action,
 		      "label", label,
 		      NULL);
 
 	file = view->details->location_popup_directory_as_file;
 	g_assert (NEMO_IS_FILE (file));
-	/* INFO is always loaded for these files; MOUNT/FILESYSTEM_INFO may still be
-	   pending for a path-bar ancestor. We pop up now regardless (see
-	   schedule_pop_up_location_context_menu) - the volume items just stay hidden
-	   until that info exists, rather than deferring the whole menu. */
+	/* The menu pops up before the mount info is in, so the volume items stay
+	   hidden till then. INFO can be missing too on a slow mount, and the
+	   cleared defaults say can_write and can_delete, which offered Trash and
+	   New folder on read-only ancestors. */
+	gboolean info_ready = nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
 
 	is_special_link = FALSE;
 	is_desktop_or_home_dir = nemo_file_is_home (file)
@@ -9551,8 +11058,6 @@ real_update_location_menu (NemoView *view)
 
     is_recent = nemo_file_is_in_recent (file);
 
-	/* Path-bar folder actions: Open, terminal, admin, new folder inside.
-	   Terminal/admin need a real local path; new folder needs write access. */
 	{
 		char *local_path = nemo_file_get_path (file);
 		gboolean has_local_path = local_path != NULL;
@@ -9570,9 +11075,12 @@ real_update_location_menu (NemoView *view)
 		action = gtk_action_group_get_action (view->details->dir_action_group,
 						      NEMO_ACTION_LOCATION_OPEN_AS_ROOT);
 		gtk_action_set_visible (action, !is_recent && has_local_path && !nemo_user_is_root ());
+#ifdef G_OS_WIN32
+		gtk_action_set_sensitive (action, !nemo_view_win32_is_elevated ());
+#endif
 
-		/* New folder lands inside this segment, so only offer it for the
-		   folder actually on display - an ancestor segment would create
+		/* New folder goes inside this segment, so only offer it for the
+		   folder on display - an ancestor segment would create
 		   somewhere you can't see. */
 		gboolean is_current_dir = FALSE;
 		if (view->details->directory_as_file != NULL) {
@@ -9586,13 +11094,19 @@ real_update_location_menu (NemoView *view)
 		action = gtk_action_group_get_action (view->details->dir_action_group,
 						      NEMO_ACTION_LOCATION_NEW_FOLDER);
 		gtk_action_set_visible (action, !is_recent);
-		gtk_action_set_sensitive (action, is_current_dir && nemo_file_can_write (file));
+		gtk_action_set_sensitive (action, is_current_dir && info_ready && nemo_file_can_write (file));
 	}
 
 	can_delete_file =
+		info_ready &&
 		nemo_file_can_delete (file) &&
 		!is_special_link &&
 		!is_desktop_or_home_dir;
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_LOCATION_COMPRESS);
+	gtk_action_set_visible (action, !is_recent && !nemo_file_is_in_trash (file));
+	gtk_action_set_sensitive (action, info_ready && nemo_file_can_read (file));
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_LOCATION_CUT);
@@ -9603,7 +11117,7 @@ real_update_location_menu (NemoView *view)
 					      NEMO_ACTION_LOCATION_PASTE_FILES_INTO);
 	g_object_set_data (G_OBJECT (action),
 			   "can-paste-according-to-destination",
-			   GINT_TO_POINTER (can_paste_into_file (file)));
+			   GINT_TO_POINTER (info_ready && can_paste_into_file (file)));
 	gtk_action_set_sensitive (action,
                               !is_recent &&
                               GPOINTER_TO_INT (g_object_get_data (G_OBJECT (action),
@@ -9621,7 +11135,7 @@ real_update_location_menu (NemoView *view)
 			show_delete = FALSE;
 		}
 
-		label = _("_Delete Permanently");
+		label = _("_Delete permanently");
 		tip = _("Delete the open folder permanently");
 		show_separate_delete_command = FALSE;
 	} else {
@@ -9664,7 +11178,7 @@ real_update_location_menu (NemoView *view)
 }
 
 static void
-clipboard_changed_callback (NemoClipboardMonitor *monitor, NemoView *view)
+clipboard_changed_callback (G_GNUC_UNUSED NemoClipboardMonitor *monitor, NemoView *view)
 {
 	GList *selection;
 	gint selection_count;
@@ -9673,7 +11187,7 @@ clipboard_changed_callback (NemoClipboardMonitor *monitor, NemoView *view)
 		return;
 	}
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	selection_count = g_list_length (selection);
 
 	real_update_paste_menu (view, selection, selection_count);
@@ -9714,7 +11228,7 @@ update_configurable_context_menu_items (NemoView *view)
     GtkUIManager *ui_manager;
     GtkWidget *item;
     GtkAction *action;
-    gint i;
+    guint i;
 
     ui_manager = nemo_window_get_ui_manager (view->details->window);
 
@@ -9741,6 +11255,22 @@ update_configurable_context_menu_items (NemoView *view)
 
         gtk_widget_set_visible (item, gtk_action_get_visible (action) && pref_visible);
     }
+}
+
+/* Menus update on every selection change, and a relabel rebuilds the item. */
+static void
+action_relabel (GtkAction *action, const char *label)
+{
+	if (g_strcmp0 (gtk_action_get_label (action), label) != 0) {
+		gtk_action_set_label (action, label);
+	}
+}
+
+/* The 4 checkmark entries and Uncheck all show here (2026102019174514).
+   There aren't any yet. */
+static void
+checkmark_entries_show (G_GNUC_UNUSED NemoView *view)
+{
 }
 
 static void
@@ -9777,7 +11307,7 @@ real_update_menus (NemoView *view)
     gboolean first_selected_is_pinned;
     gboolean trash_supported;
 
-	selection = nemo_view_get_selection (view);
+	selection = view_acted_on (view);
 	selection_count = g_list_length (selection);
 
 	selection_contains_special_link = special_link_in_selection (view, selection);
@@ -9796,7 +11326,6 @@ real_update_menus (NemoView *view)
                      && !selection_contains_special_link;
 
 	can_duplicate_files = can_create_files && can_copy_files;
-	/* Windows uses .lnk shell shortcuts in place of POSIX symlinks. */
 	can_link_files = can_create_files && can_copy_files;
 
     is_desktop_view = get_is_desktop_view (view);
@@ -9835,15 +11364,58 @@ real_update_menus (NemoView *view)
     action = gtk_action_group_get_action (view->details->dir_action_group,
                                          NEMO_ACTION_OPEN_AS_ROOT);
     gtk_action_set_visible (action, (!(nemo_user_is_root () || showing_admin_enabled_directory (view))) && no_selection_or_one_dir);
+#ifdef G_OS_WIN32
+    /* Windows has no root uid to test, so the item stayed live in an already
+       elevated copy and a second UAC prompt bought nothing. */
+    gtk_action_set_sensitive (action, !nemo_view_win32_is_elevated ());
+#endif
 
     action = gtk_action_group_get_action (view->details->dir_action_group,
                                          NEMO_ACTION_OPEN_IN_TERMINAL);
     gtk_action_set_visible (action, no_selection_or_one_dir);
 
+    action = gtk_action_group_get_action (view->details->dir_action_group,
+                                         NEMO_ACTION_OPEN_IN_EXPLORER);
+#ifdef G_OS_WIN32
+    {
+        /* One entry at a time, and one Explorer can be pointed at:
+           a remote uri has no path to hand it. */
+        gboolean can_show = FALSE;
+
+        if (selection_count == 1) {
+            GFile *location = nemo_file_get_location (NEMO_FILE (selection->data));
+            gchar *path = g_file_get_path (location);
+
+            can_show = path != NULL;
+            g_free (path);
+            g_object_unref (location);
+        }
+
+        gtk_action_set_visible (action, can_show);
+    }
+#else
+    gtk_action_set_visible (action, FALSE);
+#endif
+
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_NEW_FOLDER);
 	gtk_action_set_sensitive (action, can_create_files);
     gtk_action_set_visible (action, !selection_contains_recent && !selection_contains_favorites);
+
+	{
+		NemoFile *directory_file = view->details->directory_as_file;
+		gboolean can_compress_directory =
+			directory_file != NULL &&
+			!nemo_file_is_in_recent (directory_file) &&
+			!nemo_file_is_in_favorites (directory_file) &&
+			!nemo_file_is_in_trash (directory_file);
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      NEMO_ACTION_BACKGROUND_COMPRESS);
+		gtk_action_set_visible (action, can_compress_directory);
+		gtk_action_set_sensitive (action, can_compress_directory &&
+					  nemo_file_can_read (directory_file));
+	}
 
 	can_open = show_app = selection_count != 0;
 
@@ -9874,7 +11446,7 @@ real_update_menus (NemoView *view)
 		char *escaped_app;
 
 		escaped_app = eel_str_double_underscores (g_app_info_get_name (app));
-		label_with_underscore = g_strdup_printf (_("_Open With %s"),
+		label_with_underscore = g_strdup_printf (_("_Open with %s"),
 							 escaped_app);
 
 		app_icon = g_app_info_get_icon (app);
@@ -9921,10 +11493,10 @@ real_update_menus (NemoView *view)
 	gtk_action_set_visible (action, show_open_alternate);
 
 	if (selection_count == 0 || selection_count == 1) {
-		label_with_underscore = g_strdup (_("Open in New _Window"));
+		label_with_underscore = g_strdup (_("Open in new _window"));
 	} else {
-		label_with_underscore = g_strdup_printf (ngettext("Open in %'d New _Window",
-								  "Open in %'d New _Windows",
+		label_with_underscore = g_strdup_printf (ngettext("Open in %'d new _window",
+								  "Open in %'d new _windows",
 								  selection_count),
 							 selection_count);
 	}
@@ -9941,10 +11513,10 @@ real_update_menus (NemoView *view)
 	gtk_action_set_visible (action, show_open_in_new_tab);
 
 	if (selection_count == 0 || selection_count == 1) {
-		label_with_underscore = g_strdup (_("Open in New _Tab"));
+		label_with_underscore = g_strdup (_("Open in new _tab"));
 	} else {
-		label_with_underscore = g_strdup_printf (ngettext("Open in %'d New _Tab",
-								  "Open in %'d New _Tabs",
+		label_with_underscore = g_strdup_printf (ngettext("Open in %'d new _tab",
+								  "Open in %'d new _tabs",
 								  selection_count),
 							 selection_count);
 	}
@@ -9959,7 +11531,7 @@ real_update_menus (NemoView *view)
     reset_move_copy_to_menu (view);
 
 	if (selection_contains_trash) {
-		label = _("_Delete Permanently");
+		label = _("_Delete permanently");
 		tip = _("Delete all selected items permanently");
 		show_separate_delete_command = FALSE;
 	} else {
@@ -10010,13 +11582,25 @@ real_update_menus (NemoView *view)
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_CREATE_LINK);
+	/* Always something to offer, even on Windows without the symlink
+	   privilege: a junction needs none and nor does a hardlink. The dialog
+	   grays what this machine can't make. */
 	gtk_action_set_sensitive (action, can_link_files);
     gtk_action_set_visible (action, !selection_contains_recent && !selection_contains_favorites);
 	g_object_set (action, "label",
-		      ngettext ("Ma_ke Link",
-			      	"Ma_ke Links",
+		      ngettext ("Ma_ke link...",
+			      	"Ma_ke links...",
 				selection_count),
 		      NULL);
+
+	/* A hardlink has nothing to change, so it isn't offered one. */
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_EDIT_LINK);
+	gtk_action_set_visible (action, selection_count == 1 &&
+				!selection_contains_recent && !selection_contains_favorites &&
+				nemo_file_is_local (NEMO_FILE (selection->data)) &&
+				(nemo_file_is_symbolic_link (NEMO_FILE (selection->data)) ||
+				 nemo_file_is_lnk (NEMO_FILE (selection->data))));
 
 	show_properties = (!is_desktop_view || selection_count > 0);
 
@@ -10026,9 +11610,17 @@ real_update_menus (NemoView *view)
 	gtk_action_set_sensitive (action, show_properties);
 
 	if (selection_count == 0) {
+#ifdef G_OS_WIN32
+		gtk_action_set_tooltip (action, _("Show the Windows properties of the open folder"));
+#else
 		gtk_action_set_tooltip (action, _("View or modify the properties of the open folder"));
+#endif
 	} else {
+#ifdef G_OS_WIN32
+		gtk_action_set_tooltip (action, _("Show the Windows properties of each selected item"));
+#else
 		gtk_action_set_tooltip (action, _("View or modify the properties of each selected item"));
+#endif
 	}
 
 	gtk_action_set_visible (action, show_properties);
@@ -10036,7 +11628,17 @@ real_update_menus (NemoView *view)
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_PROPERTIES_ACCEL);
 
+	gtk_action_set_sensitive (action, view_select_rules ()->primary_i == action_properties_callback ?
+					  show_properties : !nemo_view_is_empty (view));
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_ADVANCED_PROPERTIES);
+#ifdef G_OS_WIN32
 	gtk_action_set_sensitive (action, show_properties);
+	gtk_action_set_visible (action, show_properties);
+#else
+	gtk_action_set_visible (action, FALSE);
+#endif
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_EMPTY_TRASH);
@@ -10051,6 +11653,17 @@ real_update_menus (NemoView *view)
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_SELECT_ALL);
 	gtk_action_set_sensitive (action, !nemo_view_is_empty (view));
+	action_relabel (action, nemo_affirmative_word (NEMO_AFFIRM_WORD_SELECT_ALL));
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_SELECT_NONE);
+	gtk_action_set_sensitive (action, !nemo_view_is_empty (view));
+	gtk_action_set_visible (action, view_select_rules ()->select_none != NULL);
+	action_relabel (action, nemo_affirmative_word (NEMO_AFFIRM_WORD_SELECT_NONE));
+
+	if (nemo_affirmative_at (NEMO_AFFIRM_MENU_ENTRIES)) {
+		checkmark_entries_show (view);
+	}
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_SELECT_PATTERN);
@@ -10059,6 +11672,7 @@ real_update_menus (NemoView *view)
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_INVERT_SELECTION);
 	gtk_action_set_sensitive (action, !nemo_view_is_empty (view));
+	action_relabel (action, nemo_affirmative_word (NEMO_AFFIRM_WORD_INVERT));
 
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_CUT);
@@ -10068,6 +11682,57 @@ real_update_menus (NemoView *view)
 	action = gtk_action_group_get_action (view->details->dir_action_group,
 					      NEMO_ACTION_COPY);
 	gtk_action_set_sensitive (action, can_copy_files);
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_COPY_PATH);
+	gtk_action_set_sensitive (action, selection_count > 0);
+	g_object_set (action, "label",
+		      ngettext ("Cop_y path", "Cop_y paths", selection_count),
+		      NULL);
+
+	update_copy_path_alt_action (view, NEMO_ACTION_COPY_PATH_ALT, selection_count);
+	update_copy_path_alt_action (view, NEMO_ACTION_BACKGROUND_COPY_PATH_ALT, 1);
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_COMPRESS);
+	gtk_action_set_sensitive (action, selection_count > 0 && can_copy_files);
+	gtk_action_set_visible (action, !selection_contains_recent && !selection_contains_favorites);
+
+	{
+		/* Shown only when the whole selection is something we could
+		   unpack, so for the ordinary selection holding no archive at
+		   all the items are absent rather than grayed. */
+		gboolean is_archives = selection_is_all_archives (selection);
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      NEMO_ACTION_EXTRACT_MENU);
+		gtk_action_set_visible (action, is_archives);
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      NEMO_ACTION_EXTRACT_HERE);
+		gtk_action_set_visible (action, is_archives);
+		gtk_action_set_sensitive (action, is_archives && can_create_files);
+
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      NEMO_ACTION_EXTRACT_TO_FOLDER);
+		gtk_action_set_visible (action, is_archives);
+		gtk_action_set_sensitive (action, is_archives && can_create_files);
+		g_object_set (action, "label",
+			      ngettext ("Extract to _folder", "Extract each to its own _folder",
+					selection_count),
+			      NULL);
+
+		/* This one writes wherever it is pointed, so the folder being
+		   viewed being read-only isn't its problem. */
+		action = gtk_action_group_get_action (view->details->dir_action_group,
+						      NEMO_ACTION_EXTRACT_TO);
+		gtk_action_set_visible (action, is_archives);
+		gtk_action_set_sensitive (action, is_archives);
+	}
+
+	action = gtk_action_group_get_action (view->details->dir_action_group,
+					      NEMO_ACTION_MOUNT_ARCHIVE);
+	gtk_action_set_visible (action, selection_is_mountable_archive (selection));
 
 	real_update_paste_menu (view, selection, selection_count);
 
@@ -10206,7 +11871,7 @@ nemo_view_update_actions_and_extensions (NemoView *view)
         update_actions_menu (view);
     }
 
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     update_actions_visibility (view, selection, FALSE);
     reset_extension_actions_menu (view, selection);
@@ -10224,7 +11889,7 @@ update_accelerated_actions (NemoView *view)
         update_actions_menu (view);
     }
 
-    selection = nemo_view_get_selection (view);
+    selection = view_acted_on (view);
 
     update_actions_visibility (view, selection, TRUE);
 
@@ -10245,6 +11910,10 @@ void
 nemo_view_pop_up_selection_context_menu  (NemoView *view,
 					      GdkEventButton  *event)
 {
+	NemoViewClass *view_class;
+	GdkRectangle item;
+	gboolean have_item = FALSE;
+
 	g_assert (NEMO_IS_VIEW (view));
 
 	/* Make the context menu items not flash as they update to proper disabled,
@@ -10253,9 +11922,15 @@ nemo_view_pop_up_selection_context_menu  (NemoView *view,
     nemo_view_update_actions_and_extensions (view);
     update_context_menu_position_from_event (view, event);
 
-    eel_pop_up_context_menu (create_popup_menu (view, NEMO_VIEW_POPUP_PATH_SELECTION),
-                             (GdkEvent *) event,
-                             GTK_WIDGET (view));
+    view_class = NEMO_VIEW_CLASS (G_OBJECT_GET_CLASS (view));
+    if (event == NULL && view_class->get_selection_menu_rect != NULL) {
+        have_item = view_class->get_selection_menu_rect (view, &item);
+    }
+
+    eel_pop_up_context_menu_at_item (create_popup_menu (view, NEMO_VIEW_POPUP_PATH_SELECTION),
+                                     (GdkEvent *) event,
+                                     GTK_WIDGET (view),
+                                     have_item ? &item : NULL);
 }
 
 /**
@@ -10309,9 +11984,7 @@ location_popup_file_attributes_ready (NemoFile *file,
 	g_assert (NEMO_IS_VIEW (view));
 	g_assert (file == view->details->location_popup_directory_as_file);
 
-	/* Just a warm-load completion (see schedule_pop_up_location_context_menu) -
-	   the menu was already popped up synchronously, so there's nothing to do but
-	   let the now-cached mount/filesystem info benefit the next right-click. */
+	/* The menu is already up. This only warms the info for the next one. */
 }
 
 static void
@@ -10343,8 +12016,7 @@ schedule_pop_up_location_context_menu (NemoView *view,
 		unschedule_pop_up_location_context_menu (view);
 		view->details->location_popup_directory_as_file = nemo_file_ref (file);
 
-		/* Warm mount/filesystem info in the background so a later right-click on
-		   this segment can show the volume items. We don't wait on it - see below. */
+		/* For the volume items of a later right-click. Not waited on. */
 		if (!nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO |
 						     NEMO_FILE_ATTRIBUTE_MOUNT |
 						     NEMO_FILE_ATTRIBUTE_FILESYSTEM_INFO)) {
@@ -10357,12 +12029,7 @@ schedule_pop_up_location_context_menu (NemoView *view,
 		}
 	}
 
-	/* Pop up synchronously, inside this button-press, so the menu grab stays tied
-	   to the press. The old code deferred the popup to the call_when_ready callback
-	   whenever the file wasn't loaded yet; that fired after the button release with
-	   a stale event, so the menu flashed open and shut and you had to right-click a
-	   second time. INFO is already loaded for path-bar segments, so the core items
-	   are correct; the volume items just stay hidden until the warm-load lands. */
+	/* Popped up now, inside the press, so the grab stays tied to it. When it waited for the load, it popped up after the release and flashed shut. */
 	real_pop_up_location_context_menu (view);
 }
 
@@ -10400,6 +12067,8 @@ nemo_view_pop_up_location_context_menu (NemoView *view,
 static void
 real_schedule_update_menus (NemoView *view, guint update_interval)
 {
+	gint64 due;
+
 	/* Don't schedule updates after destroy (#349551),
  	 * or if we are not active.
 	 */
@@ -10409,15 +12078,23 @@ real_schedule_update_menus (NemoView *view, guint update_interval)
 	}
 
 	view->details->menu_states_untrustworthy = TRUE;
-	/* Schedule a menu update with the current update interval */
-    if (view->details->update_menus_timeout_id != 0) {
-        g_source_remove (view->details->update_menus_timeout_id);
-        view->details->update_menus_timeout_id = 0;
-    }
 
-    view->details->update_menus_timeout_id = g_timeout_add (update_interval,
-                                                            update_menus_timeout_callback,
-                                                            view);
+	due = g_get_monotonic_time () + (gint64) update_interval * 1000;
+
+	/* Never later than one already waiting. Thumbnails being made change
+	   files many times a second, and a wait started over on each change
+	   kept a new selection from the menus, so F2 did nothing. */
+	if (view->details->update_menus_timeout_id != 0) {
+		if (view->details->update_menus_due <= due) {
+			return;
+		}
+		g_source_remove (view->details->update_menus_timeout_id);
+	}
+
+	view->details->update_menus_due = due;
+	view->details->update_menus_timeout_id = g_timeout_add (update_interval,
+								update_menus_timeout_callback,
+								view);
 }
 
 static void
@@ -10490,14 +12167,13 @@ schedule_update_status (NemoView *view)
 void
 nemo_view_notify_selection_changed (NemoView *view)
 {
-	GtkWindow *window;
 	GList *selection;
 
 	g_return_if_fail (NEMO_IS_VIEW (view));
 
 	selection = nemo_view_get_selection (view);
-	window = nemo_view_get_containing_window (view);
-	DEBUG_FILES (selection, "Selection changed in window %p", window);
+	DEBUG_FILES (selection, "Selection changed in window %p",
+		     nemo_view_get_containing_window (view));
     nemo_file_list_free (selection);
 
 	view->details->selection_was_removed = FALSE;
@@ -10531,7 +12207,7 @@ nemo_view_notify_selection_changed (NemoView *view)
 }
 
 static void
-file_changed_callback (NemoFile *file, gpointer callback_data)
+file_changed_callback (G_GNUC_UNUSED NemoFile *file, gpointer callback_data)
 {
 	NemoView *view = NEMO_VIEW (callback_data);
 
@@ -10563,8 +12239,10 @@ load_directory (NemoView *view,
 
 	nemo_view_stop_loading (view);
 	g_signal_emit (view, signals[CLEAR], 0);
+	g_hash_table_remove_all (view->details->own_deletes);
 
 	view->details->loading = TRUE;
+	view->details->first_rows_in = FALSE;
 
 	/* Update menus when directory is empty, before going to new
 	 * location, so they won't have any false lingering knowledge
@@ -10582,12 +12260,19 @@ load_directory (NemoView *view,
 	old_directory = view->details->model;
 	nemo_directory_ref (directory);
 	view->details->model = directory;
+	/* Shown first, so a reload of the same folder never counts as leaving it. */
+	nemo_thumbnail_memory_folder_shown (directory);
+	if (old_directory != NULL) {
+		nemo_thumbnail_memory_folder_hidden (old_directory);
+	}
 	nemo_directory_unref (old_directory);
 
 	old_file = view->details->directory_as_file;
 	view->details->directory_as_file =
 		nemo_directory_get_corresponding_file (directory);
 	nemo_file_unref (old_file);
+
+	update_sort_firsts (view, TRUE);
 
 	view->details->reported_load_error = FALSE;
 
@@ -10644,15 +12329,6 @@ finish_loading (NemoView *view)
 	/* Assume we have now all information to show window */
 	nemo_window_view_visible  (view->details->window, NEMO_VIEW (view));
 
-	if (nemo_directory_are_all_files_seen (view->details->model)) {
-		/* Unschedule a pending update and schedule a new one with the minimal
-		 * update interval. This gives the view a short chance at gathering the
-		 * (cached) deep counts.
-		 */
-		unschedule_display_of_pending_files (view);
-		schedule_timeout_display_of_pending_files (view, UPDATE_INTERVAL_MIN);
-	}
-
 	/* Start loading. */
 
 	/* Connect handlers to learn about loading progress. */
@@ -10682,6 +12358,9 @@ finish_loading (NemoView *view)
 					     view->details->show_hidden_files,
 					     attributes,
 					     files_added_callback, view);
+	if (view->details->wants_owner) {
+		owner_monitor_add (view, view->details->model);
+	}
 
     	view->details->files_added_handler_id = g_signal_connect
 		(view->details->model, "files_added",
@@ -10689,6 +12368,9 @@ finish_loading (NemoView *view)
 	view->details->files_changed_handler_id = g_signal_connect
 		(view->details->model, "files_changed",
 		 G_CALLBACK (files_changed_callback), view);
+
+	/* A folder that's already all read gets no done_loading. */
+	display_at_once_if_ready (view);
 }
 
 static void
@@ -10719,7 +12401,7 @@ metadata_for_directory_as_file_ready_callback (NemoFile *file,
 
 static void
 metadata_for_files_in_directory_ready_callback (NemoDirectory *directory,
-				   		GList *files,
+				   		G_GNUC_UNUSED GList *files,
 			           		gpointer callback_data)
 {
 	NemoView *view;
@@ -10775,6 +12457,7 @@ disconnect_model_handlers (NemoView *view)
 					    view);
 	nemo_directory_file_monitor_remove (view->details->model,
 						&view->details->model);
+	owner_monitor_remove (view, view->details->model);
 	nemo_file_monitor_remove (view->details->directory_as_file,
 				      &view->details->directory_as_file);
 }
@@ -10930,6 +12613,7 @@ nemo_view_set_show_foreign (NemoView *view,
 	view->details->show_foreign_files = show_foreign;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_view_get_uri (NemoView *view)
 {
@@ -10960,11 +12644,8 @@ nemo_view_move_copy_items (NemoView *view,
 	target_file = nemo_file_get_existing_by_uri (target_uri);
 	/* special-case "command:" here instead of starting a move/copy */
 	if (target_file != NULL && nemo_file_is_launcher (target_file)) {
+		nemo_mime_launch_desktop_file (nemo_view_get_containing_window (view), target_file, item_uris);
 		nemo_file_unref (target_file);
-		nemo_launch_desktop_file (
-					      gtk_widget_get_screen (GTK_WIDGET (view)),
-					      target_uri, item_uris,
-					      nemo_view_get_containing_window (view));
 		return;
 	} else if (copy_action == GDK_ACTION_COPY &&
 		   nemo_is_file_roller_installed () &&
@@ -10979,7 +12660,7 @@ nemo_view_move_copy_items (NemoView *view,
 		nemo_file_unref (target_file);
 
         unescaped = g_uri_unescape_string (target_uri, "");
-		quoted_uri = g_shell_quote (unescaped);
+		quoted_uri = nemo_user_text_quote (unescaped);
 
 		command = g_strconcat ("file-roller -a ", quoted_uri, NULL);
 
@@ -10988,7 +12669,7 @@ nemo_view_move_copy_items (NemoView *view,
 
 		for (l = item_uris; l != NULL; l = l->next) {
             unescaped = g_uri_unescape_string ((char *) l->data, "");
-            quoted_uri = g_shell_quote (unescaped);
+            quoted_uri = nemo_user_text_quote (unescaped);
 
 			tmp = g_strconcat (command, " ", quoted_uri, NULL);
 			g_free (command);
@@ -11017,8 +12698,8 @@ nemo_view_move_copy_items (NemoView *view,
 }
 
 static void
-nemo_view_trash_state_changed_callback (NemoTrashMonitor *trash_monitor,
-					    gboolean state, gpointer callback_data)
+nemo_view_trash_state_changed_callback (G_GNUC_UNUSED NemoTrashMonitor *trash_monitor,
+					    G_GNUC_UNUSED gboolean state, gpointer callback_data)
 {
 	NemoView *view;
 
@@ -11058,7 +12739,7 @@ nemo_view_get_active (NemoView *view)
 }
 
 static GArray *
-real_get_selected_icon_locations (NemoView *view)
+real_get_selected_icon_locations (G_GNUC_UNUSED NemoView *view)
 {
         /* By default, just return an empty list. */
         return g_array_new (FALSE, TRUE, sizeof (GdkPoint));
@@ -11118,16 +12799,16 @@ nemo_view_handle_scroll_event (NemoView *directory_view,
 	static gdouble total_delta_y = 0;
 	gdouble delta_x, delta_y;
 
-	if (event->state & GDK_CONTROL_MASK) {
+	if (event->state & eel_gtk_primary_mask (event->window)) {
 		switch (event->direction) {
 		case GDK_SCROLL_UP:
 			/* Zoom In */
-			nemo_view_bump_zoom_level (directory_view, 1);
+			nemo_view_bump_icon_size (directory_view, 1);
 			return TRUE;
 
 		case GDK_SCROLL_DOWN:
 			/* Zoom Out */
-			nemo_view_bump_zoom_level (directory_view, -1);
+			nemo_view_bump_icon_size (directory_view, -1);
 			return TRUE;
 
 		case GDK_SCROLL_SMOOTH:
@@ -11140,12 +12821,12 @@ nemo_view_handle_scroll_event (NemoView *directory_view,
 			if (total_delta_y >= 1) {
 				total_delta_y = 0;
 				/* emulate scroll down */
-				nemo_view_bump_zoom_level (directory_view, -1);
+				nemo_view_bump_icon_size (directory_view, -1);
 				return TRUE;
 			} else if (total_delta_y <= - 1) {
 				total_delta_y = 0;
 				/* emulate scroll up */
-				nemo_view_bump_zoom_level (directory_view, 1);
+				nemo_view_bump_icon_size (directory_view, 1);
 				return TRUE;
 			} else {
 				/* eat event */
@@ -11357,6 +13038,7 @@ nemo_view_class_init (NemoViewClass *klass)
 	klass->can_rename_file = can_rename_file;
 	klass->start_renaming_file = start_renaming_file;
 	klass->get_backing_uri = real_get_backing_uri;
+	klass->get_beside_uri = real_get_backing_uri;
 	klass->using_manual_layout = real_using_manual_layout;
         klass->merge_menus = real_merge_menus;
         klass->unmerge_menus = real_unmerge_menus;

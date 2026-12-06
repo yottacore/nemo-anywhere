@@ -2,6 +2,12 @@
  *
  * Adapted from libxapp 2.8.8 (favorite-vfs-file-monitor.c, LGPL-2.1-or-later,
  * © Linux Mint team), relicensed under GPL-2.0 per LGPL-2.1 section 3.
+ *
+ * Upstream disabled some functions with an early return and left the body
+ * compiling. Those bodies are commented out here instead, so the dead code
+ * can't drift or be read as live. They stay in the file because they are the
+ * reference if the feature is ever turned back on; the reason each one is off
+ * is the comment above its return.
  */
 
 #include "nemo-favorites.h"
@@ -20,15 +26,12 @@ typedef struct
 
 struct _NemoFavoriteVfsFileMonitor
 {
-    GObject parent_instance;
-    NemoFavoriteVfsFileMonitorPrivate *priv;
+    GFileMonitor parent_instance;
 };
 
 G_DEFINE_TYPE_WITH_PRIVATE(NemoFavoriteVfsFileMonitor, \
                            nemo_favorite_vfs_file_monitor, \
                            G_TYPE_FILE_MONITOR)
-
-GFile *_nemo_favorite_vfs_file_new_for_info (NemoFavoriteInfo *info);
 
 // static void
 // rename_favorite (GFile *old_file,
@@ -47,15 +50,15 @@ GFile *_nemo_favorite_vfs_file_new_for_info (NemoFavoriteInfo *info);
 //     g_free (new_file_uri);
 // }
 
-static void
-favorite_real_file_changed (GFileMonitor     *rfmonitor,
-                            GFile            *file,
-                            GFile            *other_file,
-                            GFileMonitorEvent event_type,
-                            gpointer          user_data)
-{
-    // Disabled
-    return;
+// static void
+// favorite_real_file_changed (GFileMonitor     *rfmonitor,
+//                             GFile            *file,
+//                             GFile            *other_file,
+//                             GFileMonitorEvent event_type,
+//                             gpointer          user_data)
+// {
+//     // Disabled
+//     return;
 
 //     g_return_if_fail (NEMO_FAVORITE_IS_VFS_FILE_MONITOR (user_data));
 //     NemoFavoriteVfsFileMonitor *monitor = NEMO_FAVORITE_VFS_FILE_MONITOR (user_data);
@@ -136,85 +139,74 @@ favorite_real_file_changed (GFileMonitor     *rfmonitor,
 //         default:
 //             g_warn_if_reached ();
 //     }
-}
+// }
 
 static void
-unmonitor_files (NemoFavoriteVfsFileMonitor *monitor)
+unmonitor_files (G_GNUC_UNUSED NemoFavoriteVfsFileMonitor *monitor)
 {
     /* Disabled. See below */
     return;
 
-    NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private (monitor);
+//     NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private (monitor);
 
-    if (priv->file_monitors != NULL)
-    {
-        g_hash_table_destroy (priv->file_monitors);
-        priv->file_monitors = NULL;
-    }
+//     if (priv->file_monitors != NULL)
+//     {
+//         g_hash_table_destroy (priv->file_monitors);
+//         priv->file_monitors = NULL;
+//     }
 }
 
 static void
-monitor_files (NemoFavoriteVfsFileMonitor *monitor)
+monitor_files (G_GNUC_UNUSED NemoFavoriteVfsFileMonitor *monitor)
 {
 
     /* Disabled - this isn't necessary right now but could be expanded to help
      * support less integrated apps. */
     return;
 
-    NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private (monitor);
-    GList *iter;
+//     NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private (monitor);
+//     GList *iter;
 
-    priv->file_monitors = g_hash_table_new_full (g_str_hash, g_str_equal,
-                                                 g_free, (GDestroyNotify) g_object_unref);
+//     priv->file_monitors = g_hash_table_new_full (g_str_hash, g_str_equal,
+//                                                  g_free, (GDestroyNotify) g_object_unref);
 
-    for (iter = priv->infos; iter != NULL; iter = iter->next)
-    {
-        NemoFavoriteInfo *info = (NemoFavoriteInfo *) iter->data;
-        GFileMonitor *real_monitor;
-        GFile *real_file;
-        GError *error;
+//     for (iter = priv->infos; iter != NULL; iter = iter->next)
+//     {
+//         NemoFavoriteInfo *info = (NemoFavoriteInfo *) iter->data;
+//         GFileMonitor *real_monitor;
+//         GFile *real_file;
+//         GError *error;
 
-        g_debug ("Monitoring real file: %s\n", info->uri);
+//         g_debug ("Monitoring real file: %s\n", info->uri);
 
-        error = NULL;
-        real_file = g_file_new_for_uri (info->uri);
-        real_monitor = g_file_monitor (real_file,
-                                       G_FILE_MONITOR_WATCH_MOVES,
-                                       NULL,
-                                       &error);
-        g_object_unref (real_file);
+//         error = NULL;
+//         real_file = g_file_new_for_uri (info->uri);
+//         real_monitor = g_file_monitor (real_file,
+//                                        G_FILE_MONITOR_WATCH_MOVES,
+//                                        NULL,
+//                                        &error);
+//         g_object_unref (real_file);
 
-        if (real_monitor == NULL)
-        {
-            if (error != NULL)
-            {
-                g_warning ("Unable to add file monitor for '%s': %s", info->uri, error->message);
-                g_error_free (error);
-            }
+//         if (real_monitor == NULL)
+//         {
+//             if (error != NULL)
+//             {
+//                 g_warning ("Unable to add file monitor for '%s': %s", info->uri, error->message);
+//                 g_error_free (error);
+//             }
 
-            continue;
-        }
+//             continue;
+//         }
 
-        g_hash_table_insert (priv->file_monitors,
-                             (gpointer) g_strdup (info->uri),
-                             (gpointer) real_monitor);
+//         g_hash_table_insert (priv->file_monitors,
+//                              (gpointer) g_strdup (info->uri),
+//                              (gpointer) real_monitor);
 
-        g_signal_connect (real_monitor,
-                          "changed",
-                          G_CALLBACK (favorite_real_file_changed),
-                          monitor);
-    }
-}
-
-static gint
-find_info_by_uri (gconstpointer ptr_a,
-                  gconstpointer ptr_b)
-{
-    NemoFavoriteInfo *info = (NemoFavoriteInfo *) ptr_a;
-    const gchar *uri = (gchar *) ptr_b;
-
-    // GCompareFunc returns 0 when there's a match.
-    return g_strcmp0 (info->uri, uri);
+//         g_signal_connect (real_monitor,
+//                           "changed",
+//                           G_CALLBACK (favorite_real_file_changed),
+//                           monitor);
+//     }
 }
 
 static void
@@ -228,6 +220,7 @@ favorites_changed (NemoFavorites *favorites,
     NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private (monitor);
     GList *added, *removed;
     GList *iter, *new_infos;
+    GHashTable *old_uris, *new_uris;
 
     if (g_file_monitor_is_cancelled (G_FILE_MONITOR (monitor)))
     {
@@ -238,13 +231,26 @@ favorites_changed (NemoFavorites *favorites,
 
     new_infos = nemo_favorites_get_favorites (favorites, NULL);
 
+    /* Sets of borrowed uris, so each side is one pass rather than a walk of
+     * the other list per entry. */
+    old_uris = g_hash_table_new (g_str_hash, g_str_equal);
+    new_uris = g_hash_table_new (g_str_hash, g_str_equal);
+
+    for (iter = priv->infos; iter != NULL; iter = iter->next)
+    {
+        g_hash_table_add (old_uris, ((NemoFavoriteInfo *) iter->data)->uri);
+    }
+
+    for (iter = new_infos; iter != NULL; iter = iter->next)
+    {
+        g_hash_table_add (new_uris, ((NemoFavoriteInfo *) iter->data)->uri);
+    }
+
     for (iter = priv->infos; iter != NULL; iter = iter->next)
     {
         NemoFavoriteInfo *old_info = (NemoFavoriteInfo *) iter->data;
-        GList *res = g_list_find_custom (new_infos,
-                                         (gpointer) old_info->uri,
-                                         (GCompareFunc) find_info_by_uri);
-        if (res == NULL)
+
+        if (!g_hash_table_contains (new_uris, old_info->uri))
         {
             removed = g_list_prepend (removed, old_info);
         }
@@ -253,14 +259,15 @@ favorites_changed (NemoFavorites *favorites,
     for (iter = new_infos; iter != NULL; iter = iter->next)
     {
         NemoFavoriteInfo *new_info = (NemoFavoriteInfo *) iter->data;
-        GList *res = g_list_find_custom (priv->infos,
-                                         (gpointer) new_info->uri,
-                                         (GCompareFunc) find_info_by_uri);
-        if (res == NULL)
+
+        if (!g_hash_table_contains (old_uris, new_info->uri))
         {
             added = g_list_prepend (added, new_info);
         }
     }
+
+    g_hash_table_unref (old_uris);
+    g_hash_table_unref (new_uris);
 
     for (iter = removed; iter != NULL; iter = iter->next)
     {
@@ -310,7 +317,7 @@ favorites_changed (NemoFavorites *favorites,
 }
 
 static void
-mounts_changed (GVolumeMonitor *mount_mon,
+mounts_changed (G_GNUC_UNUSED GVolumeMonitor *mount_mon,
                 GMount         *mount,
                 gpointer        user_data)
 {
@@ -455,6 +462,7 @@ nemo_favorite_vfs_file_monitor_class_init (NemoFavoriteVfsFileMonitorClass *klas
     monitor_class->cancel = nemo_favorite_vfs_file_monitor_cancel;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFileMonitor *
 nemo_favorite_vfs_file_monitor_new (void)
 {

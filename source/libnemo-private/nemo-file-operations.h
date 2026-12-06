@@ -30,6 +30,8 @@
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 
+#include "nemo-link-copy.h"
+
 typedef void (* NemoCopyCallback)      (GHashTable *debuting_uris,
 					    gboolean    success,
 					    gpointer    callback_data);
@@ -45,6 +47,10 @@ typedef void (* NemoMountCallback)     (GVolume    *volume,
 					    gboolean    success,
 					    GObject    *callback_data_object);
 typedef void (* NemoUnmountCallback)   (gpointer    callback_data);
+/* top is the first folder of the path, the one in the folder it started in. */
+typedef void (* NemoNestCallback)      (GFile      *top,
+					    GError     *error,
+					    gpointer    callback_data);
 
 /* FIXME: int copy_action should be an enum */
 
@@ -55,6 +61,17 @@ void nemo_file_operations_copy_move   (const GList               *item_uris,
 					   GtkWidget                 *parent_view,
 					   NemoCopyCallback       done_callback,
 					   gpointer                   done_callback_data);
+/* Same as copy_move with the link action, except on Windows, where this makes a
+   real symlink and the link action makes a .lnk shortcut. */
+/* options NULL makes the old default: a symlink with an absolute path, or on
+   Windows a junction for a folder wherever one will do. */
+void nemo_file_operations_symlink      (const GList               *item_uris,
+					   GArray                    *relative_item_points,
+					   const char                *target_dir_uri,
+					   const NemoLinkOptions     *options,
+					   GtkWidget                 *parent_view,
+					   NemoCopyCallback       done_callback,
+					   gpointer                   done_callback_data);
 void nemo_file_operations_copy_file (GFile *source_file,
 					 GFile *target_dir,
 					 const gchar *source_display_name,
@@ -62,7 +79,10 @@ void nemo_file_operations_copy_file (GFile *source_file,
 					 GtkWindow *parent_window,
 					 NemoCopyCallback done_callback,
 					 gpointer done_callback_data);
-void nemo_file_operations_empty_trash (GtkWidget                 *parent_view);
+void nemo_file_operations_empty_trash_by_user (GtkWidget         *parent_view);
+gboolean nemo_file_operations_empty_trash_asks (gboolean          by_user);
+gboolean nemo_file_operations_delete_from_trash_asks (gboolean     by_user,
+							  guint             count);
 void nemo_file_operations_new_folder  (GtkWidget                 *parent_view,
 					   GdkPoint                  *target_point,
 					   const char                *parent_dir_uri,
@@ -84,6 +104,28 @@ void nemo_file_operations_new_file_from_template (GtkWidget               *paren
 						      NemoCreateCallback   done_callback,
 						      gpointer                 data);
 
+/* A new folder named with a path. fresh_folder is the folder New folder just
+   made, and becomes the first folder of the path not there yet. parts comes
+   from nemo_new_folder_path_split. Undo removes what was made, deepest first,
+   while each is still empty. */
+void nemo_file_operations_nest_new_folder (GtkWidget                 *parent_view,
+					   GFile                     *fresh_folder,
+					   const char * const        *parts,
+					   NemoNestCallback           done_callback,
+					   gpointer                   done_callback_data);
+/* Redo and undo of that. made is top first. */
+void nemo_file_operations_nest_make_again (GList                     *made,
+					   GtkWindow                 *parent_window,
+					   NemoNestCallback           done_callback,
+					   gpointer                   done_callback_data);
+void nemo_file_operations_nest_unmake     (GList                     *made,
+					   GtkWindow                 *parent_window,
+					   NemoNestCallback           done_callback,
+					   gpointer                   done_callback_data);
+
+/* Only for a trash or delete that follows from something done in a window,
+   such as undo or a drop. These always ask. Nothing outside a window may start
+   one, and lint-c.bash has the list of callers. */
 void nemo_file_operations_delete          (GList                  *files,
 					       GtkWindow              *parent_window,
 					       NemoDeleteCallback  done_callback,
@@ -92,6 +134,17 @@ void nemo_file_operations_trash_or_delete (GList                  *files,
 					       GtkWindow              *parent_window,
 					       NemoDeleteCallback  done_callback,
 					       gpointer                done_callback_data);
+
+/* The same 2, for a trash or delete a person asked for with a command in a
+   window. Only these may skip the question when the preferences say so. */
+void nemo_file_operations_delete_by_user          (GList                  *files,
+						   GtkWindow              *parent_window,
+						   NemoDeleteCallback  done_callback,
+						   gpointer                done_callback_data);
+void nemo_file_operations_trash_or_delete_by_user (GList                  *files,
+						   GtkWindow              *parent_window,
+						   NemoDeleteCallback  done_callback,
+						   gpointer                done_callback_data);
 
 void nemo_file_set_permissions_recursive (const char                     *directory,
 					      guint32                         file_permissions,
@@ -136,10 +189,14 @@ void nemo_file_operations_duplicate (GList                *files,
 					 GtkWindow            *parent_window,
 					 NemoCopyCallback  done_callback,
 					 gpointer              done_callback_data);
+/* options is the Make link dialog's answer, or NULL. With none, symlink says
+   whether Windows makes a symlink or a shortcut; elsewhere it is a symlink. */
 void nemo_file_operations_link      (GList                *files,
 					 GArray               *relative_item_points,
 					 GFile                *target_dir,
 					 GtkWindow            *parent_window,
+					 gboolean              symlink,
+					 const NemoLinkOptions *options,
 					 NemoCopyCallback  done_callback,
 					 gpointer              done_callback_data);
 void nemo_file_mark_desktop_file_trusted (GFile           *file,

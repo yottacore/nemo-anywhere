@@ -33,8 +33,6 @@
 #define NEMO_ACTION_BACK "Back"
 #define NEMO_ACTION_COMPUTER "Computer"
 #define NEMO_ACTION_UP "Up"
-#define NEMO_ACTION_UP_ACCEL "UpAccel"
-#define NEMO_ACTION_UP_ACCEL "UpAccel"
 #define NEMO_ACTION_FORWARD "Forward"
 #define NEMO_ACTION_SHOW_HIDE_SIDEBAR "Show Hide Sidebar"
 
@@ -51,6 +49,7 @@
 #define NEMO_ACTION_COMPACT_VIEW "CompactView"
 #define NEMO_ACTION_ICON_VIEW "IconView"
 #define NEMO_ACTION_LIST_VIEW "ListView"
+#define NEMO_ACTION_IMAGE_VIEW "ImageView"
 #define NEMO_ACTION_GO_HOME "Home"
 #define NEMO_ACTION_ADD_BOOKMARK "Add Bookmark"
 #define NEMO_ACTION_EDIT_BOOKMARKS "Edit Bookmarks"
@@ -59,6 +58,7 @@
 #define NEMO_ACTION_ZOOM_OUT "Zoom Out"
 #define NEMO_ACTION_ZOOM_NORMAL "Zoom Normal"
 #define NEMO_ACTION_SHOW_HIDDEN_FILES "Show Hidden Files"
+#define NEMO_ACTION_SHOW_DOT_FILES "Show Dot Files"
 #define NEMO_ACTION_CLOSE "Close"
 #define NEMO_ACTION_SEARCH "Search"
 #define NEMO_ACTION_FOLDER_WINDOW "Folder Window"
@@ -79,14 +79,34 @@
 #define NEMO_ACTION_PROPERTIES "Properties"
 #define NEMO_ACTION_PROPERTIES_ACCEL "PropertiesAccel"
 #define NEMO_ACTION_LOCATION_PROPERTIES "LocationProperties"
+/* Windows only: the way back to our own properties window, which the shell
+   sheet has no room for. Hidden everywhere else, where it would be a second
+   item opening the same window as the first. */
+#define NEMO_ACTION_ADVANCED_PROPERTIES "AdvancedProperties"
+#define NEMO_ACTION_LOCATION_ADVANCED_PROPERTIES "LocationAdvancedProperties"
 #define NEMO_ACTION_NO_TEMPLATES "No Templates"
 #define NEMO_ACTION_EMPTY_TRASH "Empty Trash"
 #define NEMO_ACTION_CUT "Cut"
 #define NEMO_ACTION_LOCATION_CUT "LocationCut"
 #define NEMO_ACTION_COPY "Copy"
 #define NEMO_ACTION_LOCATION_COPY "LocationCopy"
+#define NEMO_ACTION_COPY_PATH "CopyPath"
+#define NEMO_ACTION_BACKGROUND_COPY_PATH "BackgroundCopyPath"
+#define NEMO_ACTION_LOCATION_COPY_PATH "LocationCopyPath"
+#define NEMO_ACTION_COPY_PATH_ALT "CopyPathAlt"
+#define NEMO_ACTION_BACKGROUND_COPY_PATH_ALT "BackgroundCopyPathAlt"
+#define NEMO_ACTION_LOCATION_COPY_PATH_ALT "LocationCopyPathAlt"
+#define NEMO_ACTION_COMPRESS "Compress"
+#define NEMO_ACTION_BACKGROUND_COMPRESS "BackgroundCompress"
+#define NEMO_ACTION_LOCATION_COMPRESS "LocationCompress"
+#define NEMO_ACTION_EXTRACT_MENU "ExtractMenu"
+#define NEMO_ACTION_EXTRACT_HERE "ExtractHere"
+#define NEMO_ACTION_EXTRACT_TO_FOLDER "ExtractToFolder"
+#define NEMO_ACTION_EXTRACT_TO "ExtractTo"
+#define NEMO_ACTION_MOUNT_ARCHIVE "MountArchive"
 #define NEMO_ACTION_PASTE "Paste"
 #define NEMO_ACTION_PASTE_FILES_INTO "Paste Files Into"
+#define NEMO_ACTION_PASTE_INTO_VIEWED "PasteIntoViewed"
 #define NEMO_ACTION_COPY_TO_NEXT_PANE "Copy to next pane"
 #define NEMO_ACTION_MOVE_TO_NEXT_PANE "Move to next pane"
 #define NEMO_ACTION_COPY_TO_HOME "Copy to Home"
@@ -101,7 +121,9 @@
 #define NEMO_ACTION_RENAME "Rename"
 #define NEMO_ACTION_DUPLICATE "Duplicate"
 #define NEMO_ACTION_CREATE_LINK "Create Link"
+#define NEMO_ACTION_EDIT_LINK "Edit Link"
 #define NEMO_ACTION_SELECT_ALL "Select All"
+#define NEMO_ACTION_SELECT_NONE "Select None"
 #define NEMO_ACTION_INVERT_SELECTION "Invert Selection"
 #define NEMO_ACTION_SELECT_PATTERN "Select Pattern"
 #define NEMO_ACTION_TRASH "Trash"
@@ -153,6 +175,8 @@
 #define NEMO_ACTION_OPEN_IN_TERMINAL "OpenInTerminal"
 #define NEMO_ACTION_FOLLOW_SYMLINK "FollowSymbolicLink"
 #define NEMO_ACTION_OPEN_CONTAINING_FOLDER "OpenContainingFolder"
+/* Windows only: the deliberate way out to Explorer, on one selected entry. */
+#define NEMO_ACTION_OPEN_IN_EXPLORER "OpenInExplorer"
 
 #define NEMO_ACTION_PLUGIN_MANAGER "NemoPluginManager"
 
@@ -163,7 +187,6 @@
 #define NEMO_ACTION_UNPIN_FILE      "Unpin File"
 #define NEMO_ACTION_FAVORITE_FILE        "Favorite File"
 #define NEMO_ACTION_UNFAVORITE_FILE      "Unfavorite File"
-#define NEMO_ACTION_DESKTOP_OVERLAY "Desktop Overlay"
 
 #define NEMO_ACTION_SIDEBAR_REMOVE "Remove Bookmark"
 #define NEMO_ACTION_SIDEBAR_DETECT_MEDIA "Detect Media"
@@ -198,6 +221,25 @@ static const ConfigurableMenuItemInfo CONFIGURABLE_MENU_ITEM_INFO [] = {
     { NEMO_ACTION_COPY, "selection_menu__copy_check",
      "/selection/File Clipboard Actions/Copy", "selection-menu-copy" },
 
+    { NEMO_ACTION_COPY_PATH, "selection_menu__copy_path_check",
+     "/selection/File Clipboard Actions/CopyPath", "selection-menu-copy-path" },
+    { NEMO_ACTION_COPY_PATH_ALT, NULL,
+     "/selection/File Clipboard Actions/CopyPathAlt", "selection-menu-copy-path" },
+
+    { NEMO_ACTION_COMPRESS, "selection_menu__compress_check",
+     "/selection/File Actions/Compress", "selection-menu-compress" },
+
+    { NEMO_ACTION_EXTRACT_MENU, "selection_menu__extract_check",
+     "/selection/File Actions/ExtractMenu", "selection-menu-extract" },
+    { NEMO_ACTION_EXTRACT_HERE, NULL,
+     "/selection/File Actions/ExtractMenu/ExtractHere", "selection-menu-extract" },
+    { NEMO_ACTION_EXTRACT_TO_FOLDER, NULL,
+     "/selection/File Actions/ExtractMenu/ExtractToFolder", "selection-menu-extract" },
+    { NEMO_ACTION_EXTRACT_TO, NULL,
+     "/selection/File Actions/ExtractMenu/ExtractTo", "selection-menu-extract" },
+    { NEMO_ACTION_MOUNT_ARCHIVE, NULL,
+     "/selection/File Actions/MountArchive", "selection-menu-extract" },
+
     { NEMO_ACTION_PASTE_FILES_INTO, "selection_menu__paste_check",
      "/selection/File Clipboard Actions/Paste Files Into", "selection-menu-paste" },
 
@@ -216,6 +258,8 @@ static const ConfigurableMenuItemInfo CONFIGURABLE_MENU_ITEM_INFO [] = {
 
     { NEMO_ACTION_CREATE_LINK, "selection_menu__make_link_check",
      "/selection/File Actions/Create Link", "selection-menu-make-link" },
+    { NEMO_ACTION_EDIT_LINK, NULL,
+     "/selection/File Actions/Edit Link", "selection-menu-make-link" },
 
     { NEMO_ACTION_RENAME, "selection_menu__rename_check",
      "/selection/File Actions/Rename", "selection-menu-rename" },
@@ -252,6 +296,14 @@ static const ConfigurableMenuItemInfo CONFIGURABLE_MENU_ITEM_INFO [] = {
     { NEMO_ACTION_OPEN_AS_ROOT, "background_menu__open_as_root_check",
      "/background/Before Zoom Items/OpenAsRoot", "background-menu-open-as-root" },
 
+    { NEMO_ACTION_BACKGROUND_COMPRESS, "background_menu__compress_check",
+     "/background/Before Zoom Items/File Actions/BackgroundCompress", "background-menu-compress" },
+
+    { NEMO_ACTION_BACKGROUND_COPY_PATH, "background_menu__copy_path_check",
+     "/background/Before Zoom Items/File Clipboard Actions/BackgroundCopyPath", "background-menu-copy-path" },
+    { NEMO_ACTION_BACKGROUND_COPY_PATH_ALT, NULL,
+     "/background/Before Zoom Items/File Clipboard Actions/BackgroundCopyPathAlt", "background-menu-copy-path" },
+
     { NEMO_ACTION_SHOW_HIDDEN_FILES, "background_menu__show_hidden_files_check",
      "/background/Before Zoom Items/Show Hidden Files", "background-menu-show-hidden-files" },
 
@@ -267,10 +319,6 @@ static const ConfigurableMenuItemInfo CONFIGURABLE_MENU_ITEM_INFO [] = {
 
     { NEMO_ACTION_CLEAN_UP, "iconview_menu__organize_by_name_check",
      "/background/Before Zoom Items/View Items/Clean Up", "iconview-menu-organize-by-name" },
-
-     // Desktop (new)
-    { NEMO_ACTION_DESKTOP_OVERLAY, "desktop_menu__customize_check",
-     "/background/Before Zoom Items/View Items/Desktop Overlay", "desktop-menu-customize" },
 };
 
 #define CONFIGURABLE_MENU_ITEM_COUNT (G_N_ELEMENTS (CONFIGURABLE_MENU_ITEM_INFO))

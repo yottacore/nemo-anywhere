@@ -39,7 +39,6 @@ struct NemoQueryDetails {
     gboolean file_use_regex;
     gboolean content_case_sensitive;
     gboolean content_use_regex;
-    gboolean count_hits;
     gboolean recurse;
 };
 
@@ -76,12 +75,14 @@ nemo_query_init (NemoQuery *query)
 						      NemoQueryDetails);
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoQuery *
 nemo_query_new (void)
 {
 	return g_object_new (NEMO_TYPE_QUERY,  NULL);
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_query_get_file_pattern (NemoQuery *query)
 {
@@ -99,6 +100,7 @@ nemo_query_set_file_pattern (NemoQuery *query, const char *text)
 	query->details->file_pattern = g_strstrip (g_strdup (text));
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_query_get_content_pattern (NemoQuery *query)
 {
@@ -127,6 +129,7 @@ nemo_query_has_content_pattern (NemoQuery *query)
     return query->details->content_pattern != NULL;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_query_get_location (NemoQuery *query)
 {
@@ -144,6 +147,7 @@ nemo_query_set_location (NemoQuery *query, const char *uri)
 	query->details->location_uri = g_strdup (uri);
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_query_get_mime_types (NemoQuery *query)
 {
@@ -186,6 +190,7 @@ nemo_query_get_show_hidden (NemoQuery *query)
     return query->details->show_hidden;
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_query_to_readable_string (NemoQuery *query)
 {
@@ -194,7 +199,8 @@ nemo_query_to_readable_string (NemoQuery *query)
     GFile *file;
     gchar *location_title, *readable;
 
-	if (!query || !query->details->file_pattern || query->details->file_pattern[0] == '\0') {
+	if (!query || !query->details->file_pattern || query->details->file_pattern[0] == '\0' ||
+	    query->details->location_uri == NULL) {
 		return g_strdup (_("Search"));
 	}
 
@@ -268,21 +274,6 @@ nemo_query_set_use_content_regex (NemoQuery *query, gboolean content_use_regex)
     g_return_if_fail (NEMO_IS_QUERY (query));
 
     query->details->content_use_regex = content_use_regex;
-}
-
-gboolean
-nemo_query_get_count_hits (NemoQuery *query)
-{
-    g_return_val_if_fail (NEMO_IS_QUERY (query), FALSE);
-    return query->details->count_hits;
-}
-
-void
-nemo_query_set_count_hits (NemoQuery *query, gboolean count_hits)
-{
-    g_return_if_fail (NEMO_IS_QUERY (query));
-
-    query->details->count_hits = count_hits;
 }
 
 gboolean

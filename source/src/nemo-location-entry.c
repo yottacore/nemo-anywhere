@@ -39,6 +39,8 @@
 #include <gdk/gdkkeysyms.h>
 #include <glib/gi18n.h>
 #include <gio/gio.h>
+#include <eel/eel-gtk-extensions.h>
+#include <eel/eel-vfs-extensions.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-entry.h>
 #include <libnemo-private/nemo-icon-dnd.h>
@@ -134,7 +136,7 @@ entry_would_have_inserted_characters (const GdkEventKey *event)
 		return FALSE;
 	default:
 		if (event->keyval >= 0x20 && event->keyval <= 0xFF) {
-			if ((event->state & GDK_CONTROL_MASK) != 0) {
+			if ((event->state & (GDK_CONTROL_MASK | eel_gtk_primary_mask (event->window))) != 0) {
 				return FALSE;
 			}
 			if ((event->state & GDK_MOD1_MASK) != 0) {
@@ -183,7 +185,7 @@ position_and_selection_are_at_end (GtkEditable *editable)
 }
 
 static void
-got_completion_data_callback (GFilenameCompleter *completer,
+got_completion_data_callback (G_GNUC_UNUSED GFilenameCompleter *completer,
 			      NemoLocationEntry *entry)
 {
 	if (entry->details->idle_id) {
@@ -214,7 +216,7 @@ editable_event_after_callback (GtkEntry *entry,
 	 * they can validly be used to extend the selection.
 	 */
 	if ((keyevent->keyval == GDK_KEY_Right || keyevent->keyval == GDK_KEY_End) &&
-	    !(keyevent->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK)) && 
+	    !(keyevent->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | eel_gtk_primary_mask (keyevent->window))) &&
 	    gtk_editable_get_selection_bounds (editable, NULL, NULL)) {
 		set_position_and_selection_to_end (editable);
 	}
@@ -275,7 +277,7 @@ destroy (GtkWidget *object)
 
 static void
 nemo_location_entry_text_changed (NemoLocationEntry *entry,
-				      GParamSpec            *pspec)
+				      G_GNUC_UNUSED GParamSpec            *pspec)
 {
 	if (entry->details->setting_special_text) {
 		return;
@@ -286,9 +288,9 @@ nemo_location_entry_text_changed (NemoLocationEntry *entry,
 
 static void
 nemo_location_entry_icon_release (GtkEntry *gentry,
-				      GtkEntryIconPosition position,
-				      GdkEvent *event,
-				      gpointer unused)
+				      G_GNUC_UNUSED GtkEntryIconPosition position,
+				      G_GNUC_UNUSED GdkEvent *event,
+				      G_GNUC_UNUSED gpointer unused)
 {
 	switch (NEMO_LOCATION_ENTRY (gentry)->details->secondary_action) {
 	case NEMO_LOCATION_ENTRY_ACTION_GOTO:
@@ -328,9 +330,13 @@ nemo_location_entry_activate (GtkEntry *entry)
 	entry_text = g_strdup (gtk_entry_get_text (entry));
 
 	if (entry_text != NULL && *entry_text != '\0') {
+		/* Something that expands is already a whole path, so it must not be
+		 * hung off the current folder - same reason as the ~ below. */
+		char *expandable = eel_expand_user_input (entry_text);
+
 		uri_scheme = g_uri_parse_scheme (entry_text);
 
-              if (!g_path_is_absolute (entry_text) && uri_scheme == NULL && entry_text[0] != '~') {
+              if (!g_path_is_absolute (entry_text) && uri_scheme == NULL && entry_text[0] != '~' && expandable == NULL) {
                   g_strstrip (entry_text); 
                   if (entry_text[0] == '/') {
                     gtk_entry_set_text (entry, entry_text);
@@ -344,6 +350,7 @@ nemo_location_entry_activate (GtkEntry *entry)
 
         g_free (entry_text);
 		g_free (uri_scheme);
+		g_free (expandable);
 	}
 
 	GTK_ENTRY_CLASS (nemo_location_entry_parent_class)->activate (entry);
@@ -437,6 +444,7 @@ nemo_location_entry_init (NemoLocationEntry *entry)
 		          G_CALLBACK (got_completion_data_callback), entry);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_location_entry_new (void)
 {

@@ -139,7 +139,8 @@ vfs_file_get_deep_counts (NemoFile *file,
 			  guint *directory_count,
 			  guint *file_count,
 			  guint *unreadable_directory_count,
-              guint *hidden_count,
+              guint *hidden_directory_count,
+              guint *hidden_file_count,
 			  goffset *total_size)
 {
 	GFileType type;
@@ -156,8 +157,11 @@ vfs_file_get_deep_counts (NemoFile *file,
 	if (total_size != NULL) {
 		*total_size = 0;
 	}
-    if (hidden_count != NULL) {
-        *hidden_count = 0;
+    if (hidden_directory_count != NULL) {
+        *hidden_directory_count = 0;
+    }
+    if (hidden_file_count != NULL) {
+        *hidden_file_count = 0;
     }
 
 	if (!nemo_file_is_directory (file)) {
@@ -177,8 +181,11 @@ vfs_file_get_deep_counts (NemoFile *file,
 		if (total_size != NULL) {
 			*total_size = file->details->deep_size;
 		}
-        if (hidden_count != NULL) {
-            *hidden_count = file->details->deep_hidden_count;
+        if (hidden_directory_count != NULL) {
+            *hidden_directory_count = file->details->deep_hidden_directory_count;
+        }
+        if (hidden_file_count != NULL) {
+            *hidden_file_count = file->details->deep_hidden_file_count;
         }
 		return file->details->deep_counts_status;
 	}
@@ -329,7 +336,7 @@ vfs_file_mount (NemoFile                   *file,
 		if (callback) {
 			error = NULL;
 			g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                                             _("This file cannot be mounted"));
+                                             _("This file can't be mounted"));
 			callback (file, NULL, error, callback_data);
 			g_error_free (error);
 		}
@@ -507,7 +514,7 @@ vfs_file_start (NemoFile                   *file,
 		if (callback) {
 			error = NULL;
 			g_set_error_literal (&error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED,
-                                             _("This file cannot be started"));
+                                             _("This file can't be started"));
 			callback (file, NULL, error, callback_data);
 			g_error_free (error);
 		}
@@ -631,7 +638,7 @@ vfs_file_poll_for_media (NemoFile *file)
 }
 
 static void
-nemo_vfs_file_init (NemoVFSFile *file)
+nemo_vfs_file_init (G_GNUC_UNUSED NemoVFSFile *file)
 {
 }
 

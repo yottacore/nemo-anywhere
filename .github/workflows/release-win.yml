@@ -1,19 +1,23 @@
 # Release-only Windows build, pack, and sign.
 #
-# Why this exists: SignPath Foundation (free OSS code signing) will only sign
-# artifacts built by a verifiable CI system - it will not sign a locally-built
-# exe. So the released Windows single-exe is built and packed here, then submitted
-# to SignPath for signing. Day-to-day dev and dogfooding stay local (cicd-win.ps1);
-# only the release artifact runs through this.
+# SignPath Foundation, which signs open source code for free, only signs
+# artifacts built by a verifiable CI system, never a locally-built exe. That
+# application was refused and signing is deferred, so for now this is the
+# reproducible public build of the released Windows single-exe. Day-to-day dev
+# and dogfooding stay local in cicd-win.ps1, and only the release artifact runs
+# through this.
 #
 # It mirrors the known-good local chain: MSYS2/mingw64 meson+ninja build ->
 # stage-native.bash (self-contained bundle) -> pack-portable.ps1 (EVB single exe).
 #
-# Signing is gated on the SIGNPATH_API_TOKEN secret: until the SignPath project is
-# approved and the secret/vars are set, the job still builds and attaches the
-# UNSIGNED exe, so it never hard-fails on a missing cert. See cicd/win/signing.md
-# for the one-time SignPath setup (and note the signed publisher shows as
-# "SignPath Foundation", not the project).
+# The SignPath step below is left in place but dormant: it is gated on the
+# SIGNPATH_API_TOKEN secret, which isn't set, so the job hands over the unsigned
+# exe and never hard-fails on a missing cert. Nothing here needs unpicking
+# if signing is picked back up. See cicd/win/signing.md for where that stands and
+# what the alternatives are.
+#
+# It never touches the release. The local cut waits for this run, downloads the
+# exe and makes the release with every file at once.
 #
 # Triggers: a pushed v* tag (the release cut), or a manual run for a build/pack
 # smoke without releasing.
@@ -26,7 +30,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # attach assets to the GitHub Release
+  contents: read
   id-token: write   # SignPath origin verification (OIDC)
 
 jobs:
@@ -37,29 +41,41 @@ jobs:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: MSYS2 mingw64 toolchain
-        uses: msys2/setup-msys2@v2
+      # The action's commit fixes the dated base install it extracts, and the
+      # toolchain on top of it comes from cicd/win/msys2-pins.txt, so a tag
+      # builds from the same packages whenever it runs. msys2-pins.bash moves them.
+      # MSYS2 has deprecated MINGW64. The pins keep its packages from going away
+      # under a tag, so its warning is acknowledged until every Windows lane
+      # moves to UCRT64 (2026110920004210).
+      - name: MSYS2 base
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
         with:
           msystem: MINGW64
-          update: true
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-gtk3
-            mingw-w64-x86_64-json-glib
-            mingw-w64-x86_64-libexif
-            mingw-w64-x86_64-libgsf
-            mingw-w64-x86_64-meson
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-desktop-file-utils
-            intltool
+          update: false
+          suppress-deprecation-warnings: msystem-mingw64
+
+      - name: MSYS2 mingw64 toolchain
+        shell: msys2 {0}
+        run: bash cicd/win/msys2-pins.bash install
+
+      # The linker writes a timestamp into the PE header, and left alone it writes
+      # the clock, so the same tag would build to different bytes every run.
+      # The pinned MSYS2 has no git, so the runner's own git reads the date.
+      - name: Commit date
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
       - name: Build (meson + ninja)
         shell: msys2 {0}
         run: |
-          meson setup -Dxmp=false build source
+          [[ -n "${SOURCE_DATE_EPOCH:-}" ]] || { echo "no SOURCE_DATE_EPOCH" >&2; exit 1; }
+          export SOURCE_DATE_EPOCH
+          # A manual run isn't a release, so its version line keeps the date.
+          release=false
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then release=true; fi
+          meson setup --buildtype=release -Dstrip=true -Db_lto=true -Db_lto_threads=4 -Dxmp=false "-Drelease=${release}" build source
           ninja -C build
 
       - name: Stage self-contained runtime bundle
@@ -69,7 +85,18 @@ jobs:
       - name: Pack single exe (Enigma Virtual Box)
         shell: pwsh
         run: |
-          choco install enigmavirtualbox --ignore-checksums -y
+          # The community feed hands out a 503 often enough to lose a release cut
+          # on its own, so the install gets a few tries before the job gives up.
+          # Pinned like the toolchain, since the packer writes the exe too.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $installed = $false
+          foreach ($try in 1..3) {
+            choco install enigmavirtualbox --version 9.20 --ignore-checksums -y --no-progress
+            if ($LASTEXITCODE -eq 0) { $installed = $true; break }
+            Write-Host "choco install failed on attempt $try"
+            Start-Sleep -Seconds (20 * $try)
+          }
+          if (-not $installed) { throw "couldn't install Enigma Virtual Box" }
           pwsh -File cicd/win/pack-portable.ps1
           if (-not (Test-Path cicd/artifacts/win-portable/nemo-anywhere.exe)) {
             throw "pack produced no exe"
@@ -77,15 +104,15 @@ jobs:
 
       - name: Upload unsigned exe (build artifact + input to signing)
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nemo-anywhere-win64-unsigned
           path: cicd/artifacts/win-portable/nemo-anywhere.exe
           if-no-files-found: error
 
-      # Submit the built exe to SignPath. Skipped (leaving the exe unsigned) until
+      # Submit the built exe to SignPath. Skipped, leaving the exe unsigned, until
       # SIGNPATH_API_TOKEN is set, so an unconfigured repo still produces a build.
-      # Input names track the action's README - re-check them at setup time.
+      # Input names follow the action's README, so re-check them at setup time.
       - name: Sign with SignPath
         id: sign
         if: ${{ env.SIGNPATH_API_TOKEN != '' }}
@@ -100,36 +127,26 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed
 
-      # Notes come from the changelog section for this version. Writes nothing when
-      # the version has no section, and the publish step then falls back to the
-      # generated commit list rather than an empty body.
-      - name: Release notes from changelog
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: bash cicd/utility/changelog-notes.bash "${GITHUB_REF_NAME}" > release-notes.md || rm -f release-notes.md
-
-      # Attach to the release on a tag build. Prefer the signed exe when present.
-      # Creates the release if the tag push arrived before release.bash made one.
-      # A SemVer prerelease tag (a hyphen after the version core, e.g. v1.0.0-rc1 or
-      # v0.9.0-beta) is marked prerelease; a plain v<version> is marked latest. The
-      # flag and the notes are enforced on edit too, so a release that already
-      # existed ends up with both right.
-      - name: Publish to release
-        if: startsWith(github.ref, 'refs/tags/')
+      # The release itself is made on the Linux box, in one step with every
+      # platform's files, so this only hands over the exe. It goes up as the
+      # release-files artifact, already under its release name, where
+      # cicd/utility/release.bash waits for it.
+      - name: Release file
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           $exe = if (Test-Path signed/nemo-anywhere.exe) { "signed/nemo-anywhere.exe" }
                  else { "cicd/artifacts/win-portable/nemo-anywhere.exe" }
-          $rel = if ($env:TAG -match '-') { "--prerelease" } else { "--latest" }
-          $notes = "release-notes.md"
-          if ((Test-Path $notes) -and (Get-Item $notes).Length -gt 0) {
-            gh release create "$env:TAG" --verify-tag --title "$env:TAG" --notes-file $notes $rel 2>$null
-            gh release edit "$env:TAG" $rel --notes-file $notes 2>$null
-          } else {
-            gh release create "$env:TAG" --verify-tag --title "$env:TAG" --generate-notes $rel 2>$null
-            gh release edit "$env:TAG" $rel 2>$null
+          $ver = (Select-String -Path source/meson.build -Pattern "(?<![_\w])version\s*:\s*'([^']+)'" | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $ver) { throw "no version in source/meson.build" }
+          if ($env:GITHUB_REF -like 'refs/tags/*' -and $env:GITHUB_REF_NAME -ne "v$ver") {
+            throw "tag $env:GITHUB_REF_NAME isn't v$ver from source/meson.build"
           }
-          gh release upload "$env:TAG" "$exe" --clobber
+          New-Item -ItemType Directory -Force release-files | Out-Null
+          Copy-Item -LiteralPath $exe -Destination "release-files/nemo-anywhere-$ver-windows-x86_64-portable.exe"
+
+      - name: Upload release file
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: release-files/
+          if-no-files-found: error

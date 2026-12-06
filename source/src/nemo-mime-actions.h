@@ -39,6 +39,9 @@ GList *                nemo_mime_get_applications_for_file            (NemoFile 
 GAppInfo *             nemo_mime_get_default_application_for_files    (GList                   *files);
 GList *                nemo_mime_get_applications_for_files           (GList                   *file);
 
+/* What to call a program in the menu. Free with g_free. */
+char *                 nemo_mime_get_application_name                 (GAppInfo                *app);
+
 gboolean               nemo_mime_file_opens_in_view                   (NemoFile            *file);
 gboolean               nemo_mime_file_opens_in_external_app           (NemoFile            *file);
 void                   nemo_mime_activate_files                       (GtkWindow               *parent_window,
@@ -52,6 +55,10 @@ void                   nemo_mime_activate_file                        (GtkWindow
 									   NemoFile            *file,
 									   const char              *launch_directory,
 									   NemoWindowOpenFlags  flags);
-void                   nemo_mime_launch_fm_and_select_file            (GFile *file);
+
+/* Runs a launcher with the files given, asking first when it isn't trusted. */
+void                   nemo_mime_launch_desktop_file                  (GtkWindow               *parent_window,
+									   NemoFile            *file,
+									   const GList             *parameter_uris);
 
 #endif /* NEMO_MIME_ACTIONS_H */

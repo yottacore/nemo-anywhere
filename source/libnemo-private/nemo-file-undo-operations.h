@@ -31,6 +31,8 @@
 #include <gio/gio.h>
 #include <gtk/gtk.h>
 
+#include "nemo-link-copy.h"
+
 typedef enum {
 	NEMO_FILE_UNDO_OP_COPY,
 	NEMO_FILE_UNDO_OP_DUPLICATE,
@@ -98,6 +100,9 @@ void nemo_file_undo_info_get_strings (NemoFileUndoInfo *self,
 					  gchar **redo_label,
 					  gchar **redo_description);
 
+/* TRUE when the job left nothing for undo to take back, such as a copy whose one file was skipped. */
+gboolean nemo_file_undo_info_is_empty (NemoFileUndoInfo *self);
+
 /* copy/move/duplicate/link/restore from trash */
 #define NEMO_TYPE_FILE_UNDO_INFO_EXT         (nemo_file_undo_info_ext_get_type ())
 #define NEMO_FILE_UNDO_INFO_EXT(o)           (G_TYPE_CHECK_INSTANCE_CAST ((o), NEMO_TYPE_FILE_UNDO_INFO_EXT, NemoFileUndoInfoExt))
@@ -127,6 +132,10 @@ NemoFileUndoInfo *nemo_file_undo_info_ext_new (NemoFileUndoOp op_type,
 void nemo_file_undo_info_ext_add_origin_target_pair (NemoFileUndoInfoExt *self,
 							 GFile                   *origin,
 							 GFile                   *target);
+/* What a redo of Make link makes, the way the first run was asked. */
+void nemo_file_undo_info_ext_set_link (NemoFileUndoInfoExt   *self,
+				       gboolean               symlink,
+				       const NemoLinkOptions *options);
 
 /* create new file/folder */
 #define NEMO_TYPE_FILE_UNDO_INFO_CREATE         (nemo_file_undo_info_create_get_type ())
@@ -155,6 +164,10 @@ void nemo_file_undo_info_create_set_data (NemoFileUndoInfoCreate *self,
 					      GFile                      *file,
 					      const char                 *template,
 					      gint                        length);
+/* A new folder named with a path: every folder it made, top first. Undo
+   removes them deepest first while each is still empty. */
+void nemo_file_undo_info_create_set_folders (NemoFileUndoInfoCreate *self,
+					     GList                  *made);
 
 /* rename */
 #define NEMO_TYPE_FILE_UNDO_INFO_RENAME         (nemo_file_undo_info_rename_get_type ())

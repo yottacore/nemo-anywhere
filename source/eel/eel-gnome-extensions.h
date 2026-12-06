@@ -29,8 +29,11 @@
 
 #include <gtk/gtk.h>
 
-/* Open up a new terminal, optionally passing in a command to execute */
-void          eel_gnome_open_terminal_on_screen                       (const char               *command,
-								       GdkScreen                *screen);
+/* The command line that runs @command in a terminal, each word an argument of its own. NULL when no terminal is found. Free with g_strfreev. */
+char **       eel_gnome_terminal_argv                                 (const char * const       *command);
+
+/* First of the known terminals on PATH, or NULL. The same fallback the
+   launch uses. Caller frees. */
+char *        eel_gnome_get_fallback_terminal_exec                    (void);
 								 
 #endif /* EEL_GNOME_EXTENSIONS_H */

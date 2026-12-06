@@ -33,6 +33,7 @@
 #include "nemo-location-bar.h"
 #include "nemo-notebook.h"
 #include "nemo-pathbar.h"
+#include "nemo-tab-move.h"
 #include "nemo-toolbar.h"
 #include "nemo-window-manage-views.h"
 #include "nemo-window-private.h"
@@ -42,6 +43,8 @@
 
 #include <glib/gi18n.h>
 
+#include <eel/eel-gtk-extensions.h>
+#include <eel/eel-vfs-extensions.h>
 #include <libnemo-private/nemo-clipboard.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-entry.h>
@@ -204,17 +207,30 @@ nemo_window_pane_hide_temporary_bars (NemoWindowPane *pane)
 }
 
 static void
-location_entry_changed_cb (NemoToolbar *toolbar, gboolean val, gpointer data)
+location_entry_changed_cb (G_GNUC_UNUSED NemoToolbar *toolbar, G_GNUC_UNUSED gboolean val, gpointer data)
 {
     NemoWindowPane *pane = NEMO_WINDOW_PANE (data);
     nemo_window_pane_ensure_location_bar (pane);
 }
 
 static void
-navigation_bar_cancel_callback (GtkWidget *widget,
+navigation_bar_cancel_callback (G_GNUC_UNUSED GtkWidget *widget,
 				NemoWindowPane *pane)
 {
 	GtkAction *location;
+	GtkWidget *focus;
+
+	/* Hand the focus back before the entry goes. The stack holding it would
+	   pass the focus to the first path button, and the entry's focus-out would
+	   forget where to return it. */
+	focus = gtk_window_get_focus (GTK_WINDOW (pane->window));
+	if (focus != NULL && gtk_widget_is_ancestor (focus, pane->location_bar)) {
+		if (pane->last_focus_widget != NULL) {
+			restore_focus_widget (pane);
+		} else {
+			nemo_window_pane_grab_focus (pane);
+		}
+	}
 
     location = gtk_action_group_get_action (pane->action_group,
                           NEMO_ACTION_TOGGLE_LOCATION);
@@ -226,7 +242,7 @@ navigation_bar_cancel_callback (GtkWidget *widget,
 }
 
 static void
-navigation_bar_location_changed_callback (GtkWidget *widget,
+navigation_bar_location_changed_callback (G_GNUC_UNUSED GtkWidget *widget,
                                           GFile *location,
                                           NemoWindowPane *pane)
 {
@@ -248,8 +264,8 @@ navigation_bar_location_changed_callback (GtkWidget *widget,
 }
 
 static gboolean
-toolbar_focus_in_callback (GtkWidget *widget,
-			   GdkEventFocus *event,
+toolbar_focus_in_callback (G_GNUC_UNUSED GtkWidget *widget,
+			   G_GNUC_UNUSED GdkEventFocus *event,
 			   gpointer user_data)
 {
 	NemoWindowPane *pane = user_data;
@@ -258,8 +274,31 @@ toolbar_focus_in_callback (GtkWidget *widget,
 	return FALSE;
 }
 
+/* Escape leaves entry mode, and so does anything that takes the focus off the
+   entry. Losing the whole window isn't that - a typed path should still be
+   there on the way back. */
+static gboolean
+toolbar_focus_out_callback (G_GNUC_UNUSED GtkWidget *widget,
+			    G_GNUC_UNUSED GdkEventFocus *event,
+			    gpointer user_data)
+{
+	NemoWindowPane *pane = user_data;
+
+	if (nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_LOCATION_ENTRY) ||
+	    !gtk_window_has_toplevel_focus (GTK_WINDOW (pane->window))) {
+		return FALSE;
+	}
+
+	/* The focus has gone where it was wanted, so forget the widget the cancel
+	   would otherwise hand it back to. */
+	unset_focus_widget (pane);
+	g_signal_emit_by_name (pane->location_bar, "cancel");
+
+	return FALSE;
+}
+
 static void
-path_bar_location_changed_callback (GtkWidget *widget,
+path_bar_location_changed_callback (G_GNUC_UNUSED GtkWidget *widget,
 				    GFile *location,
 				    NemoWindowPane *pane)
 {
@@ -293,16 +332,26 @@ path_bar_button_pressed_callback (GtkWidget *widget,
 
 	if (event->button == GDK_BUTTON_SECONDARY) {
 		slot = nemo_window_get_active_slot (pane->window);
+		// codeql[cpp/missing-null-test] a window has its first pane before this runs
 		view = slot->content_view;
 		if (view != NULL) {
 			button_location = nemo_path_bar_get_path_for_button (
 				NEMO_PATH_BAR (pane->path_bar), widget);
 			if (button_location != NULL) {
-				uri = g_file_get_uri (button_location);
-				nemo_view_pop_up_location_context_menu (
-					view, event, uri);
+				/* The button for the folder on show gets the list's own
+				   background menu, so the same items are one click away
+				   wherever you ask for them. The ancestors keep the
+				   shorter location menu. */
+				if (slot->location != NULL &&
+				    g_file_equal (button_location, slot->location)) {
+					nemo_view_pop_up_background_context_menu (view, event);
+				} else {
+					uri = g_file_get_uri (button_location);
+					nemo_view_pop_up_location_context_menu (
+						view, event, uri);
+					g_free (uri);
+				}
 				g_object_unref (button_location);
-				g_free (uri);
 				return GDK_EVENT_STOP;
 			}
 		}
@@ -322,7 +371,7 @@ path_bar_button_released_callback (GtkWidget *widget,
 	NemoWindowSlot *slot;
 	NemoWindowOpenFlags flags;
 	GFile *button_location;
-	int mask;
+	guint mask;
 	gboolean handle_button_release;
 
 	mask = event->state & gtk_accelerator_get_default_mod_mask ();
@@ -336,12 +385,13 @@ path_bar_button_released_callback (GtkWidget *widget,
 
 		if (event->button == 2 && mask == 0) {
 			flags = NEMO_WINDOW_OPEN_FLAG_NEW_TAB;
-		} else if (event->button == 1 && mask == GDK_CONTROL_MASK) {
+		} else if (event->button == 1 && mask == eel_gtk_primary_mask (event->window)) {
 			flags = NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW;
 		}
 
 		if (flags != 0) {
 			slot = nemo_window_get_active_slot (pane->window);
+			// codeql[cpp/missing-null-test] a window has its first pane before this runs
 			nemo_window_slot_open_location (slot, button_location, flags);
 			g_object_unref (button_location);
 			return TRUE;
@@ -356,6 +406,7 @@ path_bar_button_released_callback (GtkWidget *widget,
         NemoView *view;
 
         slot = nemo_window_get_active_slot (pane->window);
+        // codeql[cpp/missing-null-test] a window has its first pane before this runs
         view = slot->content_view;
         
         if (view != NULL) {
@@ -383,15 +434,15 @@ path_bar_button_released_callback (GtkWidget *widget,
 
 static void
 path_bar_button_drag_begin_callback (GtkWidget *widget,
-				     GdkEventButton *event,
-				     gpointer user_data)
+				     G_GNUC_UNUSED GdkEventButton *event,
+				     G_GNUC_UNUSED gpointer user_data)
 {
 	g_object_set_data (G_OBJECT (widget), "handle-button-release",
 			   GINT_TO_POINTER (FALSE));
 }
 
 static void
-notebook_popup_menu_new_tab_cb (GtkMenuItem *menuitem,
+notebook_popup_menu_new_tab_cb (G_GNUC_UNUSED GtkMenuItem *menuitem,
 				gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -402,7 +453,7 @@ notebook_popup_menu_new_tab_cb (GtkMenuItem *menuitem,
 
 static void
 path_bar_path_set_callback (GtkWidget *widget,
-			    GFile *location,
+			    G_GNUC_UNUSED GFile *location,
 			    NemoWindowPane *pane)
 {
 	GList *children, *l;
@@ -451,14 +502,14 @@ reorder_tab (NemoWindowPane *pane, int offset)
 }
 
 static void
-notebook_popup_menu_move_left_cb (GtkMenuItem *menuitem,
+notebook_popup_menu_move_left_cb (G_GNUC_UNUSED GtkMenuItem *menuitem,
 				  gpointer user_data)
 {
 	reorder_tab (NEMO_WINDOW_PANE (user_data), -1);
 }
 
 static void
-notebook_popup_menu_move_right_cb (GtkMenuItem *menuitem,
+notebook_popup_menu_move_right_cb (G_GNUC_UNUSED GtkMenuItem *menuitem,
 				   gpointer user_data)
 {
 	reorder_tab (NEMO_WINDOW_PANE (user_data), 1);
@@ -466,7 +517,7 @@ notebook_popup_menu_move_right_cb (GtkMenuItem *menuitem,
 
 /* emitted when the user clicks the "close" button of tabs */
 static void
-notebook_tab_close_requested (NemoNotebook *notebook,
+notebook_tab_close_requested (G_GNUC_UNUSED NemoNotebook *notebook,
 			      NemoWindowSlot *slot,
 			      NemoWindowPane *pane)
 {
@@ -474,7 +525,7 @@ notebook_tab_close_requested (NemoNotebook *notebook,
 }
 
 static void
-notebook_popup_menu_close_cb (GtkMenuItem *menuitem,
+notebook_popup_menu_close_cb (G_GNUC_UNUSED GtkMenuItem *menuitem,
 			      gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -501,6 +552,7 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 	GtkWidget *popup;
 	GtkWidget *item;
 	GtkWidget *image;
+	GtkWidget *page;
 	int button, event_time;
 	gboolean can_move_left, can_move_right;
 	NemoNotebook *notebook;
@@ -514,7 +566,7 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 
 	popup = gtk_menu_new();
 
-	item = gtk_menu_item_new_with_mnemonic (_("_New Tab"));
+	item = gtk_menu_item_new_with_mnemonic (_("_New tab"));
 	g_signal_connect (item, "activate",
 			  G_CALLBACK (notebook_popup_menu_new_tab_cb),
 			  pane);
@@ -531,7 +583,7 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 	g_object_set_data (G_OBJECT (pane), "num_target_tab", 
 			   GINT_TO_POINTER (num_target_tab));
 
-	item = gtk_menu_item_new_with_mnemonic (_("Move Tab _Left"));
+	item = gtk_menu_item_new_with_mnemonic (_("Move tab _left"));
 	g_signal_connect (item, "activate",
 			  G_CALLBACK (notebook_popup_menu_move_left_cb),
 			  pane);
@@ -539,7 +591,7 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 			       item);
 	gtk_widget_set_sensitive (item, can_move_left);
 
-	item = gtk_menu_item_new_with_mnemonic (_("Move Tab _Right"));
+	item = gtk_menu_item_new_with_mnemonic (_("Move tab _right"));
 	g_signal_connect (item, "activate",
 			  G_CALLBACK (notebook_popup_menu_move_right_cb),
 			  pane);
@@ -547,10 +599,16 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 			       item);
 	gtk_widget_set_sensitive (item, can_move_right);
 
+	page = gtk_notebook_get_nth_page (GTK_NOTEBOOK (notebook), num_target_tab);
+	if (page != NULL) {
+		gtk_menu_shell_append (GTK_MENU_SHELL (popup),
+				       nemo_tab_move_menu_item_new (NEMO_WINDOW_SLOT (page)));
+	}
+
 	gtk_menu_shell_append (GTK_MENU_SHELL (popup),
 			       gtk_separator_menu_item_new ());
 
-	item = gtk_image_menu_item_new_with_mnemonic (_("_Close Tab"));
+	item = gtk_image_menu_item_new_with_mnemonic (_("_Close tab"));
 	image = gtk_image_new_from_stock (GTK_STOCK_CLOSE, GTK_ICON_SIZE_MENU);
 	gtk_image_menu_item_set_image (GTK_IMAGE_MENU_ITEM (item), image);
 	g_signal_connect (item, "activate",
@@ -568,17 +626,17 @@ notebook_popup_menu_show (NemoWindowPane *pane,
 		event_time = gtk_get_current_event_time ();
 	}
 
-	/* TODO is this correct? */
 	gtk_menu_attach_to_widget (GTK_MENU (popup),
 				   pane->notebook,
 				   NULL);
+	eel_gtk_menu_destroy_on_close (GTK_MENU (popup));
 
 	gtk_menu_popup (GTK_MENU (popup), NULL, NULL, NULL, NULL,
 			button, event_time);
 }
 
 static gboolean
-notebook_button_press_cb (GtkWidget *widget,
+notebook_button_press_cb (G_GNUC_UNUSED GtkWidget *widget,
                           GdkEventButton *event,
                           gpointer user_data)
 {
@@ -621,7 +679,7 @@ notebook_button_press_cb (GtkWidget *widget,
 }
 
 static gboolean
-notebook_popup_menu_cb (GtkWidget *widget,
+notebook_popup_menu_cb (G_GNUC_UNUSED GtkWidget *widget,
 			gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -637,8 +695,8 @@ notebook_popup_menu_cb (GtkWidget *widget,
 }
 
 static gboolean
-notebook_switch_page_cb (GtkNotebook *notebook,
-			 GtkWidget *page,
+notebook_switch_page_cb (G_GNUC_UNUSED GtkNotebook *notebook,
+			 G_GNUC_UNUSED GtkWidget *page,
 			 unsigned int page_num,
 			 NemoWindowPane *pane)
 {
@@ -659,9 +717,9 @@ notebook_switch_page_cb (GtkNotebook *notebook,
 }
 
 static void
-notebook_page_removed_cb (GtkNotebook *notebook,
+notebook_page_removed_cb (G_GNUC_UNUSED GtkNotebook *notebook,
 			  GtkWidget *page,
-			  guint page_num,
+			  G_GNUC_UNUSED guint page_num,
 			  gpointer user_data)
 {
 	NemoWindowPane *pane = user_data;
@@ -683,9 +741,9 @@ notebook_page_removed_cb (GtkNotebook *notebook,
 }
 
 static void
-notebook_page_added_cb (GtkNotebook *notebook,
+notebook_page_added_cb (G_GNUC_UNUSED GtkNotebook *notebook,
 			GtkWidget *page,
-			guint page_num,
+			G_GNUC_UNUSED guint page_num,
 			gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -729,9 +787,9 @@ notebook_page_added_cb (GtkNotebook *notebook,
 static GtkNotebook *
 notebook_create_window_cb (GtkNotebook *notebook,
 			   GtkWidget *page,
-			   gint x,
-			   gint y,
-			   gpointer user_data)
+			   G_GNUC_UNUSED gint x,
+			   G_GNUC_UNUSED gint y,
+			   G_GNUC_UNUSED gpointer user_data)
 {
 	NemoApplication *app;
 	NemoWindow *new_window;
@@ -742,11 +800,24 @@ notebook_create_window_cb (GtkNotebook *notebook,
 		return NULL;
 	}
 
+	slot = NEMO_WINDOW_SLOT (page);
+
+	if (nemo_application_window_per_process ()) {
+		/* A page can't move into another process, so it is handed over:
+		 * to the window it was dropped on, or to a new one. */
+		nemo_tab_move_tear_off (slot);
+
+		return NULL;
+	}
+
+	if (nemo_tab_move_is_only_tab (slot)) {
+		return NULL;
+	}
+
 	app = NEMO_APPLICATION (g_application_get_default ());
+
 	new_window = nemo_application_create_window
 		(app, gtk_widget_get_screen (GTK_WIDGET (notebook)));
-
-	slot = NEMO_WINDOW_SLOT (page);
 	g_object_set_data (G_OBJECT (slot), "dnd-window-slot",
 			   GINT_TO_POINTER (TRUE));
 
@@ -778,13 +849,15 @@ action_show_hide_search_callback (GtkAction *action,
 			restore_focus_widget (pane);
 
 			if (slot->query_editor != NULL) {
-                /* If closing the search bar, restore the original location */
-                location = g_file_new_for_uri (nemo_query_editor_get_base_uri (slot->query_editor));
+				const char *base_uri = nemo_query_editor_get_base_uri (slot->query_editor);
 
-				/* Last try: use the home directory as the return location */
-				if (location == NULL) {
+				/* Back to the folder searched. A search page nothing is known
+				   of has none, and would only go back to itself. */
+				if (base_uri != NULL && !eel_uri_is_search (base_uri)) {
+					location = g_file_new_for_uri (base_uri);
+				} else {
 					location = g_file_new_for_path (g_get_home_dir ());
-				}	
+				}
 
 				nemo_window_go_to (window, location);
 				g_object_unref (location);
@@ -807,8 +880,8 @@ setup_search_action (NemoWindowPane *pane)
 }
 
 static void
-toolbar_action_group_activated_callback (GtkActionGroup *action_group,
-					 GtkAction *action,
+toolbar_action_group_activated_callback (G_GNUC_UNUSED GtkActionGroup *action_group,
+					 G_GNUC_UNUSED GtkAction *action,
 					 gpointer user_data)
 {
 	NemoWindowPane *pane = user_data;
@@ -866,7 +939,7 @@ nemo_window_pane_dispose (GObject *object)
 	G_OBJECT_CLASS (nemo_window_pane_parent_class)->dispose (object);
 }
 
-gboolean
+static gboolean
 only_show_active_pane_toolbar_mapping (GValue                *value,
                                        const NemoConfigValue *config_value,
                                        gpointer               user_data)
@@ -886,7 +959,7 @@ only_show_active_pane_toolbar_mapping (GValue                *value,
 }
 
 static gboolean
-toolbar_check_admin_cb (NemoToolbar *toolbar, NemoWindowPane *pane)
+toolbar_check_admin_cb (G_GNUC_UNUSED NemoToolbar *toolbar, NemoWindowPane *pane)
 {
     NemoWindowSlot *slot;
 
@@ -973,6 +1046,8 @@ nemo_window_pane_constructed (GObject *obj)
 				 G_CALLBACK (navigation_bar_cancel_callback), pane, 0);
 	g_signal_connect_object (nemo_location_bar_get_entry (NEMO_LOCATION_BAR (pane->location_bar)), "focus-in-event",
 				 G_CALLBACK (toolbar_focus_in_callback), pane, 0);
+	g_signal_connect_object (nemo_location_bar_get_entry (NEMO_LOCATION_BAR (pane->location_bar)), "focus-out-event",
+				 G_CALLBACK (toolbar_focus_out_callback), pane, 0);
 
 	/* initialize the notebook */
 	pane->notebook = g_object_new (NEMO_TYPE_NOTEBOOK, NULL);
@@ -1055,6 +1130,7 @@ nemo_window_pane_init (NemoWindowPane *pane)
 	gtk_style_context_add_class (context, "nemo-window-pane");
 }
 
+/* Returns: (transfer floating) */
 NemoWindowPane *
 nemo_window_pane_new (NemoWindow *window)
 {
@@ -1130,17 +1206,35 @@ nemo_window_pane_sync_up_actions (NemoWindowPane *pane)
     action = gtk_action_group_get_action (action_group,
                                           NEMO_ACTION_UP);
     gtk_action_set_sensitive (action, allowed);
-    action = gtk_action_group_get_action (action_group,
-                          NEMO_ACTION_UP_ACCEL);
-    gtk_action_set_sensitive (action, allowed);
 }
 
+/* Returns: (transfer none): owned by @pane */
 GtkActionGroup *
 nemo_window_pane_get_toolbar_action_group (NemoWindowPane *pane)
 {
 	g_return_val_if_fail (NEMO_IS_WINDOW_PANE (pane), NULL);
 
 	return pane->toolbar_action_group;
+}
+
+/* Redraw whatever shows a path, without any of the rest of a location
+   change - the user has only changed how it is written. */
+void
+nemo_window_pane_resync_path_spelling (NemoWindowPane *pane)
+{
+	NemoWindowSlot *slot = pane->active_slot;
+	char *uri;
+
+	if (slot == NULL || slot->location == NULL) {
+		return;
+	}
+
+	uri = nemo_window_slot_get_location_uri (slot);
+	nemo_location_bar_set_location (NEMO_LOCATION_BAR (pane->location_bar), uri);
+	g_free (uri);
+
+	nemo_path_bar_clear_buttons (NEMO_PATH_BAR (pane->path_bar));
+	nemo_path_bar_set_path (NEMO_PATH_BAR (pane->path_bar), slot->location);
 }
 
 void
@@ -1179,6 +1273,7 @@ nemo_window_pane_sync_location_widgets (NemoWindowPane *pane)
 
 		nemo_navigation_state_set_boolean (nav_state,
 						       NEMO_ACTION_BACK,
+						       // codeql[cpp/missing-null-test] a window has its first pane before this runs
 						       active_slot->back_list != NULL);
 		nemo_navigation_state_set_boolean (nav_state,
 						       NEMO_ACTION_FORWARD,
@@ -1187,6 +1282,7 @@ nemo_window_pane_sync_location_widgets (NemoWindowPane *pane)
 	}
 
     nemo_toolbar_update_for_location (NEMO_TOOLBAR (pane->tool_bar));
+    nemo_window_slot_sync_connecting (slot);
 }
 
 static void
@@ -1330,20 +1426,27 @@ nemo_window_pane_remove_slot_unsafe (NemoWindowPane *pane,
 	page_num = gtk_notebook_page_num (notebook, GTK_WIDGET (slot));
 	g_assert (page_num >= 0);
 
+	/* Torn down here, not on the last unref. A tab menu, a drag or an idle
+	   can still hold the slot, and when this is the last tab the window is
+	   gone before that ref is dropped, while the view's teardown still needs
+	   the window. */
+	g_object_ref (slot);
 	g_signal_handlers_block_by_func (notebook,
 					 G_CALLBACK (notebook_switch_page_cb),
 					 pane);
-	/* this will call gtk_widget_destroy on the slot */
 	gtk_notebook_remove_page (notebook, page_num);
 	g_signal_handlers_unblock_by_func (notebook,
 					   G_CALLBACK (notebook_switch_page_cb),
 					   pane);
 
-	gtk_notebook_set_show_tabs (notebook,
-				    gtk_notebook_get_n_pages (notebook) > 1);
+	/* The notebook's own remove already set the tab strip, preference included. */
 	pane->slots = g_list_remove (pane->slots, slot);
+	gtk_widget_destroy (GTK_WIDGET (slot));
+	/* cppcheck-suppress doubleFree ; drops the ref taken above, the destroy only drops the notebook's */
+	g_object_unref (slot);
 }
 
+/* Returns: (transfer none): owned by @pane */
 NemoWindowSlot *
 nemo_window_pane_open_slot (NemoWindowPane *pane,
 				NemoWindowOpenSlotFlags flags)

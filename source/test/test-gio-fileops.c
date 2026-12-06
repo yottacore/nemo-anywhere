@@ -7,6 +7,8 @@
 #include <glib/gstdio.h>
 #include <string.h>
 
+#include "test-scratch.h"
+
 static int failures = 0;
 
 static void
@@ -39,8 +41,8 @@ static int monitor_events = 0;
 static GMainLoop *monitor_loop = NULL;
 
 static void
-on_monitor_changed (GFileMonitor *monitor, GFile *file, GFile *other,
-                    GFileMonitorEvent event, gpointer user_data)
+on_monitor_changed (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other,
+                    G_GNUC_UNUSED GFileMonitorEvent event, G_GNUC_UNUSED gpointer user_data)
 {
 	monitor_events++;
 	if (monitor_loop)
@@ -68,7 +70,7 @@ write_file (GFile *f, const char *contents)
 }
 
 int
-main (int argc, char *argv[])
+main (void)
 {
 	GError *error = NULL;
 	gchar *base_path;
@@ -76,7 +78,9 @@ main (int argc, char *argv[])
 	GFileInfo *info;
 	gboolean ok;
 
-	base_path = g_dir_make_tmp ("nemo-fileops-XXXXXX", &error);
+	/* The trash below goes to the home's trash, the real one unless this. */
+	g_free (test_scratch_config_home ("nemo-fileops-home-XXXXXX"));
+	base_path = test_scratch_dir ("nemo-fileops-XXXXXX", &error);
 	if (base_path == NULL) {
 		g_printerr ("cannot create temp dir: %s\n", error->message);
 		return 1;
@@ -92,7 +96,7 @@ main (int argc, char *argv[])
 	check (ok, "copy file", error);
 	error = NULL;
 
-	/* copy onto existing without overwrite -> EXISTS (conflict dialog path) */
+	/* copy onto existing without overwrite -> EXISTS, for the conflict dialog */
 	ok = g_file_copy (src, dst, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &error);
 	check (!ok && g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS),
 	       "copy-no-overwrite raises EXISTS", NULL);
@@ -105,7 +109,7 @@ main (int argc, char *argv[])
 	check (ok, "copy overwrite", error);
 	error = NULL;
 
-	/* dir copy -> WOULD_RECURSE (file-operations recurses itself on this) */
+	/* dir copy -> WOULD_RECURSE, and file-operations recurses itself on this */
 	dir = child (base, "dir");
 	sub = child (dir, "sub");
 	check (g_file_make_directory (dir, NULL, NULL), "mkdir", NULL);
@@ -137,7 +141,7 @@ main (int argc, char *argv[])
 	dir = f;
 	f = NULL;
 
-	/* rename via set_display_name (the nemo-file rename path) */
+	/* rename via set_display_name, as nemo-file renames */
 	f = child (base, "moved.txt");
 	{
 		GFile *renamed = g_file_set_display_name (f, "renamed.txt", NULL, &error);
@@ -148,7 +152,7 @@ main (int argc, char *argv[])
 	g_object_unref (f);
 
 	/* rename to a windows-reserved name; INVALID_FILENAME has a handler
-	 * in the rename path, anything else would surface as a raw error */
+	 * in the rename path, anything else would come back as a raw error */
 	f = child (base, "renamed.txt");
 	{
 		GFile *renamed = g_file_set_display_name (f, "bad:name.txt", NULL, &error);
@@ -212,14 +216,14 @@ main (int argc, char *argv[])
 	probe (ok, "set unix::mode 0600", error);
 	error = NULL;
 
-	/* filesystem free space (status bar, copy-space preflight) */
+	/* filesystem free space, for the status bar and the copy-space preflight */
 	info = g_file_query_filesystem_info (base, G_FILE_ATTRIBUTE_FILESYSTEM_FREE, NULL, &error);
 	check (info != NULL && g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE),
 	       "filesystem::free", error);
 	error = NULL;
 	g_clear_object (&info);
 
-	/* filesystem id (nemo compares these to pick move-vs-copy on dnd) */
+	/* filesystem id, which nemo compares to pick move or copy on dnd */
 	info = g_file_query_info (base, G_FILE_ATTRIBUTE_ID_FILESYSTEM, G_FILE_QUERY_INFO_NONE, NULL, &error);
 	if (info != NULL && g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_ID_FILESYSTEM)) {
 		g_print ("ok       id::filesystem = %s\n",
@@ -231,24 +235,33 @@ main (int argc, char *argv[])
 	error = NULL;
 	g_clear_object (&info);
 
-	/* delete: non-empty dir must raise NOT_EMPTY (recursive-delete driver) */
+	/* delete: non-empty dir must raise NOT_EMPTY, for the recursive delete */
 	ok = g_file_delete (dir, NULL, &error);
 	check (!ok && g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_EMPTY),
 	       "delete non-empty dir raises NOT_EMPTY", NULL);
 	g_clear_error (&error);
 	error = NULL;
 
-	/* trash a file */
-	f = child (base, "trashme.txt");
-	check (write_file (f, "bye"), "create trash victim", NULL);
-	ok = g_file_trash (f, NULL, &error);
-	probe (ok, "g_file_trash", error);
-	error = NULL;
-	if (!ok)
-		g_file_delete (f, NULL, NULL);
-	g_object_unref (f);
+	/* trash a file. On real Windows the shell puts up a modal confirmation and
+	 * waits for a click, which no unattended run can give it - set
+	 * NEMO_PROBE_TRASH to take that path with someone at the screen. */
+#ifdef G_OS_WIN32
+	if (g_getenv ("NEMO_PROBE_TRASH") == NULL) {
+		g_print ("SKIP g_file_trash (prompts on Windows; set NEMO_PROBE_TRASH to run it)\n");
+	} else
+#endif
+	{
+		f = child (base, "trashme.txt");
+		check (write_file (f, "bye"), "create trash victim", NULL);
+		ok = g_file_trash (f, NULL, &error);
+		probe (ok, "g_file_trash", error);
+		error = NULL;
+		if (!ok)
+			g_file_delete (f, NULL, NULL);
+		g_object_unref (f);
+	}
 
-	/* directory monitoring (the directory-async change pipeline) */
+	/* directory monitoring, for directory-async's change handling */
 	{
 		GFileMonitor *monitor = g_file_monitor_directory (base, G_FILE_MONITOR_NONE, NULL, &error);
 		check (monitor != NULL, "monitor_directory create", error);
@@ -293,6 +306,7 @@ main (int argc, char *argv[])
 	g_object_unref (src);
 	g_object_unref (dst);
 	g_object_unref (dir);
+	g_object_unref (sub);
 	g_object_unref (base);
 	g_free (base_path);
 

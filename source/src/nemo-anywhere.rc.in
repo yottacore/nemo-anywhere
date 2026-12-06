@@ -5,6 +5,14 @@
 
 #include <windows.h>
 
+/* The application manifest. 1 is the id Windows looks for in an exe and 24 is
+   RT_MANIFEST - both written as numbers because the names windows.h gives them
+   do not survive being expanded here. */
+1 24 "nemo-anywhere.manifest"
+
+/* The program icon. Windows shows the lowest-numbered one, so this stays 1. */
+1 ICON "nemo-anywhere.ico"
+
 VS_VERSION_INFO VERSIONINFO
 	FILEVERSION     @VER_MAJOR@,@VER_MINOR@,@VER_PATCH@,0
 	PRODUCTVERSION  @VER_MAJOR@,@VER_MINOR@,@VER_PATCH@,0

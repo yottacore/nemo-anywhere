@@ -42,6 +42,7 @@ typedef struct ThumbnailState ThumbnailState;
 typedef struct MountState MountState;
 typedef struct FilesystemInfoState FilesystemInfoState;
 typedef struct FavoriteCheckState FavoriteCheckState;
+typedef struct OwnerState OwnerState;
 
 typedef enum {
 	REQUEST_LINK_INFO,
@@ -55,6 +56,7 @@ typedef enum {
 	REQUEST_MOUNT,
 	REQUEST_FILESYSTEM_INFO,
     REQUEST_FAVORITE_CHECK,
+	REQUEST_OWNER, /* only where the owner isn't part of the info */
 	REQUEST_TYPE_LAST
 } RequestType;
 
@@ -137,12 +139,19 @@ struct NemoDirectoryDetails
 
 	FilesystemInfoState *filesystem_info_state;
 
+	OwnerState *owner_state;
+
 	LinkInfoReadState *link_info_read_state;
 
 	GList *file_operations_in_progress; /* list of FileOperation * */
 
     gint max_deferred_file_count;
     gint early_load_file_count;
+
+	/* Whether the folder is on a share, and the share generation that
+	   answer was read against; 0 isn't read yet. */
+	guint share_gen;
+	gboolean on_share;
 };
 
 NemoDirectory *nemo_directory_get_existing                    (GFile                     *location);

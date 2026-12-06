@@ -34,7 +34,7 @@
 #include <eel/eel-string.h>
 #include <eel/eel-debug.h>
 #include <glib/gi18n.h>
-#ifdef G_OS_UNIX
+#if HAVE_DESKTOP_APP_INFO
 #include <gio/gdesktopappinfo.h>
 #endif
 
@@ -46,12 +46,13 @@ NemoConfigGroup *nemo_icon_view_preferences;
 NemoConfigGroup *nemo_list_view_preferences;
 NemoConfigGroup *nemo_compact_view_preferences;
 NemoConfigGroup *nemo_desktop_preferences;
-NemoConfigGroup *nemo_tree_sidebar_preferences;
 NemoConfigGroup *nemo_window_state;
 NemoConfigGroup *nemo_plugin_preferences;
 NemoConfigGroup *nemo_menu_config_preferences;
 NemoConfigGroup *nemo_search_preferences;
 NemoConfigGroup *nemo_media_handling_preferences;
+NemoConfigGroup *nemo_appearance_preferences;
+NemoConfigGroup *nemo_windows_preferences;
 
 GTimeZone      *prefs_current_timezone;
 gboolean        prefs_current_24h_time_format;
@@ -59,10 +60,13 @@ NemoDateFormat  prefs_current_date_format;
 
 GTimer    *nemo_startup_timer;
 
-static gboolean ignore_view_metadata = FALSE;
-static gboolean inherit_folder_view_preference = FALSE;
+static gboolean remember_folder_settings = FALSE;
+static gboolean remember_folder_sort = FALSE;
+static gboolean inherit_view_settings = TRUE;
 static gboolean inherit_show_thumbnails_preference = FALSE;
 static int      size_prefixes_preference = 0;
+static int      selection_model_preference = NEMO_SELECTION_MODEL_ANYWHERE_V1;
+static int      paste_target_preference = NEMO_PASTE_TARGET_ANYWHERE;
 
 static gchar **file_roller_mimetypes = NULL;
 
@@ -71,6 +75,7 @@ GFileMonitor *tz_mon;
 
 /*
  * Public functions
+ * Returns: (transfer full): free with g_free
  */
 char *
 nemo_global_preferences_get_default_folder_viewer_preference_as_iid (void)
@@ -85,6 +90,8 @@ nemo_global_preferences_get_default_folder_viewer_preference_as_iid (void)
 		viewer_iid = NEMO_LIST_VIEW_IID;
 	} else if (preference_value == NEMO_DEFAULT_FOLDER_VIEWER_COMPACT_VIEW) {
 		viewer_iid = NEMO_COMPACT_VIEW_IID;
+	} else if (preference_value == NEMO_DEFAULT_FOLDER_VIEWER_IMAGE_VIEW) {
+		viewer_iid = NEMO_IMAGE_VIEW_IID;
 	} else {
 		viewer_iid = NEMO_ICON_VIEW_IID;
 	}
@@ -93,21 +100,51 @@ nemo_global_preferences_get_default_folder_viewer_preference_as_iid (void)
 }
 
 gboolean
-nemo_global_preferences_get_inherit_folder_viewer_preference (void)
+nemo_global_preferences_get_inherit_view_settings (void)
 {
-    return inherit_folder_view_preference;
+    return inherit_view_settings;
 }
 
 gboolean
-nemo_global_preferences_get_ignore_view_metadata (void)
+nemo_global_preferences_get_remember_folder_settings (void)
 {
-    return ignore_view_metadata;
+    return remember_folder_settings;
 }
+
+gboolean
+nemo_global_preferences_get_remember_folder_sort (void)
+{
+    return remember_folder_sort;
+}
+
+#ifdef G_OS_WIN32
+/* The two can be set apart in preferences or with the dot-file item. Whatever
+   value the attribute switch takes, the dot-file one is brought to it. */
+void
+nemo_global_preferences_set_show_all_hidden (gboolean show)
+{
+    nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_HIDDEN_FILES, show);
+    nemo_config_set_boolean (nemo_windows_preferences, NEMO_PREFERENCES_SHOW_DOT_FILES, show);
+}
+#endif
 
 gboolean
 nemo_global_preferences_get_inherit_show_thumbnails_preference (void)
 {
     return inherit_show_thumbnails_preference;
+}
+
+/* Read on every press, key and motion, so it's cached. */
+NemoSelectionModel
+nemo_global_preferences_get_selection_model (void)
+{
+    return (NemoSelectionModel) selection_model_preference;
+}
+
+NemoPasteTarget
+nemo_global_preferences_get_paste_target (void)
+{
+    return (NemoPasteTarget) paste_target_preference;
 }
 
 int
@@ -127,6 +164,25 @@ nemo_global_preferences_get_size_prefix_preference (void)
     return 0;
 }
 
+/* Worker threads for a job: the cpu-percent share of the cores, rounded up so
+ * it's never 0. One place, so every job that spreads over cores agrees. */
+int
+nemo_global_preferences_get_cpu_thread_count (void)
+{
+    int cores = (int) g_get_num_processors ();
+    int percent = 50;
+
+    if (nemo_config_is_ready ()) {
+        percent = nemo_config_get_int (nemo_config_get_group (NEMO_PERFORMANCE_GROUP),
+                                       NEMO_PREFERENCES_CPU_PERCENT);
+    }
+
+    percent = CLAMP (percent, 1, 100);
+
+    return MAX (1, (cores * percent + 99) / 100);
+}
+
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_global_preferences_get_desktop_iid (void)
 {
@@ -199,16 +255,22 @@ static void
 setup_cached_pref_keys (void)
 {
     g_signal_connect (nemo_preferences,
-                      "changed::" NEMO_PREFERENCES_IGNORE_VIEW_METADATA,
-                      G_CALLBACK (boolean_changed_cb), &ignore_view_metadata);
+                      "changed::" NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS,
+                      G_CALLBACK (boolean_changed_cb), &remember_folder_settings);
 
-    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_IGNORE_VIEW_METADATA, &ignore_view_metadata);
+    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, &remember_folder_settings);
 
     g_signal_connect (nemo_preferences,
-                      "changed::" NEMO_PREFERENCES_INHERIT_FOLDER_VIEWER,
-                      G_CALLBACK (boolean_changed_cb), &inherit_folder_view_preference);
+                      "changed::" NEMO_PREFERENCES_REMEMBER_FOLDER_SORT,
+                      G_CALLBACK (boolean_changed_cb), &remember_folder_sort);
 
-    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_INHERIT_FOLDER_VIEWER, &inherit_folder_view_preference);
+    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SORT, &remember_folder_sort);
+
+    g_signal_connect (nemo_preferences,
+                      "changed::" NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS,
+                      G_CALLBACK (boolean_changed_cb), &inherit_view_settings);
+
+    boolean_changed_cb (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS, &inherit_view_settings);
 
     g_signal_connect (nemo_preferences,
                       "changed::" NEMO_PREFERENCES_INHERIT_SHOW_THUMBNAILS,
@@ -221,9 +283,22 @@ setup_cached_pref_keys (void)
                       G_CALLBACK (enum_changed_cb), &size_prefixes_preference);
 
     enum_changed_cb (nemo_preferences, NEMO_PREFERENCES_SIZE_PREFIXES, &size_prefixes_preference);
+
+    g_signal_connect (nemo_preferences,
+                      "changed::" NEMO_PREFERENCES_SELECTION_MODEL,
+                      G_CALLBACK (enum_changed_cb), &selection_model_preference);
+
+    enum_changed_cb (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL, &selection_model_preference);
+
+    g_signal_connect (nemo_preferences,
+                      "changed::" NEMO_PREFERENCES_PASTE_TARGET,
+                      G_CALLBACK (enum_changed_cb), &paste_target_preference);
+
+    enum_changed_cb (nemo_preferences, NEMO_PREFERENCES_PASTE_TARGET, &paste_target_preference);
 }
 
 
+/* Returns: (transfer none): kept for the life of the process */
 gchar **
 nemo_global_preferences_get_fileroller_mimetypes (void)
 {
@@ -231,7 +306,7 @@ nemo_global_preferences_get_fileroller_mimetypes (void)
 
     if (g_once_init_enter (&once_init)) {
         if (nemo_is_file_roller_installed ()) {
-#ifdef G_OS_UNIX
+#if HAVE_DESKTOP_APP_INFO
             GAppInfo *app_info;
             gchar ***results;
             gchar **result;
@@ -265,7 +340,7 @@ nemo_global_preferences_get_fileroller_mimetypes (void)
 
                 g_free (results);
             }
-#endif /* G_OS_UNIX */
+#endif /* HAVE_DESKTOP_APP_INFO */
         }
 
         g_once_init_leave (&once_init, 1);
@@ -276,7 +351,7 @@ nemo_global_preferences_get_fileroller_mimetypes (void)
 
 
 static void
-on_time_data_changed (gpointer user_data)
+on_time_data_changed (G_GNUC_UNUSED gpointer user_data)
 {
     prefs_current_date_format = nemo_config_get_enum (nemo_preferences, NEMO_PREFERENCES_DATE_FORMAT);
     prefs_current_24h_time_format = nemo_desktop_settings_get_clock_use_24h ();
@@ -336,14 +411,16 @@ nemo_global_preferences_init (void)
 	nemo_list_view_preferences      = nemo_config_get_group ("list-view");
 	nemo_compact_view_preferences   = nemo_config_get_group ("compact-view");
 	nemo_desktop_preferences        = nemo_config_get_group ("desktop");
-	nemo_tree_sidebar_preferences   = nemo_config_get_group ("sidebar-panels.tree");
 	nemo_plugin_preferences         = nemo_config_get_group ("plugins");
 	nemo_menu_config_preferences    = nemo_config_get_group ("preferences.menu-config");
 	nemo_search_preferences         = nemo_config_get_group ("search");
 	nemo_media_handling_preferences = nemo_config_get_group ("media-handling");
+	nemo_appearance_preferences     = nemo_config_get_group ("appearance");
+	nemo_windows_preferences        = nemo_config_get_group ("windows");
 
     setup_cached_pref_keys ();
     setup_cached_time_data ();
+    nemo_path_init_display_separator ();
 
     eel_debug_call_at_shutdown (nemo_global_preferences_finalize);
 }

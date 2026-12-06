@@ -44,6 +44,7 @@ typedef struct
     GtkWidget *file_case_toggle;
     GtkWidget *file_regex_toggle;
     GtkWidget *file_recurse_toggle;
+    GtkWidget *file_group_toggle;
     GtkWidget *content_entry;
     GtkWidget *content_entry_combo;
     GtkWidget *content_case_toggle;
@@ -173,10 +174,14 @@ static gboolean
 check_entry_text (NemoQueryEditor *editor)
 {
     GError *error = NULL;
-    NemoQuery *query = nemo_query_editor_get_query (editor);
+    NemoQuery *query;
     gboolean filename_ok = FALSE;
     gboolean content_ok = FALSE;
 
+    g_assert (editor != NULL);
+    query = nemo_query_editor_get_query (editor);
+
+    // codeql[cpp/missing-null-test] NULL only before the editor's entries are made
     if (!nemo_search_engine_check_filename_pattern (query, &error) && error != NULL) {
         gtk_widget_set_tooltip_text (editor->priv->file_entry, error->message);
         gtk_style_context_add_class (gtk_widget_get_style_context (editor->priv->file_entry), "error");
@@ -185,6 +190,11 @@ check_entry_text (NemoQueryEditor *editor)
         gtk_style_context_remove_class (gtk_widget_get_style_context (editor->priv->file_entry), "error");
         filename_ok = TRUE;
     }
+
+    /* The filename check may have set error; clear it before reusing &error
+     * for the content check, or GLib warns "GError set over a previous GError"
+     * (fatal under fatal-warnings) and the stale message shows. */
+    g_clear_error (&error);
 
     if (nemo_query_has_content_pattern (query) &&
         !nemo_search_engine_check_content_pattern (query, &error)) {
@@ -207,9 +217,15 @@ check_entry_text (NemoQueryEditor *editor)
 }
 
 static void
-entry_activate_cb (GtkWidget *entry, NemoQueryEditor *editor)
+entry_activate_cb (G_GNUC_UNUSED GtkWidget *entry, NemoQueryEditor *editor)
 {
-    g_clear_handle_id (&editor->priv->typing_timeout_id, g_source_remove);
+    /* Enter usually beats the pending check, which is what decides whether the search
+     * may run at all. Run it now rather than dropping it, or a query typed quickly is
+     * refused on the answer for the text before it. */
+    if (editor->priv->typing_timeout_id != 0) {
+        g_clear_handle_id (&editor->priv->typing_timeout_id, g_source_remove);
+        check_entry_text (editor);
+    }
 
     if (!gtk_entry_get_icon_activatable (GTK_ENTRY (editor->priv->file_entry), GTK_ENTRY_ICON_SECONDARY)) {
         return;
@@ -219,7 +235,7 @@ entry_activate_cb (GtkWidget *entry, NemoQueryEditor *editor)
 }
 
 static void
-content_case_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
+content_case_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
 {
     nemo_config_set_boolean (nemo_search_preferences,
                             NEMO_PREFERENCES_SEARCH_CONTENT_CASE,
@@ -227,7 +243,7 @@ content_case_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
 }
 
 static void
-file_case_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
+file_case_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
 {
     nemo_config_set_boolean (nemo_search_preferences,
                             NEMO_PREFERENCES_SEARCH_FILE_CASE,
@@ -235,7 +251,7 @@ file_case_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
 }
 
 static void
-file_regex_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
+file_regex_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
 {
     nemo_config_set_boolean (nemo_search_preferences,
                             NEMO_PREFERENCES_SEARCH_FILES_REGEX,
@@ -244,7 +260,7 @@ file_regex_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
 }
 
 static void
-content_regex_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
+content_regex_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
 {
     nemo_config_set_boolean (nemo_search_preferences,
                             NEMO_PREFERENCES_SEARCH_CONTENT_REGEX,
@@ -253,11 +269,21 @@ content_regex_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
 }
 
 static void
-file_recurse_button_toggled_cb (GtkWidget *toggle, NemoQueryEditor *editor)
+file_recurse_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
 {
     nemo_config_set_boolean (nemo_search_preferences,
                             NEMO_PREFERENCES_SEARCH_FILES_RECURSIVELY,
                             gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (editor->priv->file_recurse_toggle)));
+}
+
+/* Purely how results are shown, so it changes no query - the list view picks the
+   setting up and rebuilds from what it already has. */
+static void
+file_group_button_toggled_cb (G_GNUC_UNUSED GtkWidget *toggle, NemoQueryEditor *editor)
+{
+    nemo_config_set_boolean (nemo_search_preferences,
+                            NEMO_PREFERENCES_SEARCH_GROUP_BY_FOLDER,
+                            gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (editor->priv->file_group_toggle)));
 }
 
 static gboolean
@@ -291,7 +317,7 @@ on_key_press_event (GtkWidget    *widget,
 }
 
 static void
-search_icon_clicked_cb (GtkWidget             *widget,
+search_icon_clicked_cb (G_GNUC_UNUSED GtkWidget             *widget,
                         GtkEntryIconPosition   position,
                         GdkEvent              *event,
                         gpointer               user_data)
@@ -311,7 +337,7 @@ search_icon_clicked_cb (GtkWidget             *widget,
 
 static void
 entry_focus_changed (GtkWidget  *widget,
-                     GParamSpec *spec,
+                     G_GNUC_UNUSED GParamSpec *spec,
                      gpointer    data)
 {
     NemoQueryEditor *editor = NEMO_QUERY_EDITOR (data);
@@ -322,7 +348,7 @@ entry_focus_changed (GtkWidget  *widget,
 }
 
 static void
-entry_text_changed (GtkWidget *entry, gpointer user_data)
+entry_text_changed (G_GNUC_UNUSED GtkWidget *entry, gpointer user_data)
 {
     NemoQueryEditor *editor = NEMO_QUERY_EDITOR (user_data);
 
@@ -395,6 +421,16 @@ nemo_query_editor_init (NemoQueryEditor *editor)
     g_signal_connect (priv->file_recurse_toggle,
                       "toggled",
                       G_CALLBACK (file_recurse_button_toggled_cb),
+                      editor);
+
+    priv->file_group_toggle = GTK_WIDGET (gtk_builder_get_object (builder, "file_search_group_toggle"));
+    gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (priv->file_group_toggle),
+                                  nemo_config_get_boolean (nemo_search_preferences,
+                                                          NEMO_PREFERENCES_SEARCH_GROUP_BY_FOLDER));
+
+    g_signal_connect (priv->file_group_toggle,
+                      "toggled",
+                      G_CALLBACK (file_group_button_toggled_cb),
                       editor);
 
     priv->file_regex_toggle = GTK_WIDGET (gtk_builder_get_object (builder, "file_search_regex_toggle"));
@@ -488,6 +524,7 @@ nemo_query_editor_changed (NemoQueryEditor *editor)
 	nemo_query_editor_changed_force (editor, TRUE);
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoQuery *
 nemo_query_editor_get_query (NemoQueryEditor *editor)
 {
@@ -535,6 +572,7 @@ nemo_query_editor_get_query (NemoQueryEditor *editor)
     return query;
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_query_editor_new (void)
 {
@@ -573,6 +611,8 @@ nemo_query_editor_set_query (NemoQueryEditor	*editor,
     gtk_entry_set_text (GTK_ENTRY (editor->priv->file_entry), file_pattern);
 	gtk_entry_set_text (GTK_ENTRY (editor->priv->content_entry), content_pattern);
     gtk_widget_grab_focus (editor->priv->file_entry);
+    g_free (file_pattern);
+    g_free (content_pattern);
 
 	g_free (editor->priv->current_uri);
 	editor->priv->current_uri = NULL;
@@ -658,6 +698,7 @@ nemo_query_editor_get_active (NemoQueryEditor *editor)
     return gtk_widget_get_visible (editor->priv->infobar);
 }
 
+/* Returns: (transfer none): owned by @editor */
 const gchar *
 nemo_query_editor_get_base_uri (NemoQueryEditor *editor)
 {

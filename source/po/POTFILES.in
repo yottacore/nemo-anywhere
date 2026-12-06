@@ -17,6 +17,7 @@ libnemo-extension/nemo-column.c
 libnemo-extension/nemo-menu-item.c
 libnemo-extension/nemo-property-page.c
 libnemo-private/nemo-action.c
+libnemo-private/nemo-affirmative.c
 libnemo-private/nemo-bookmark.c
 libnemo-private/nemo-clipboard.c
 libnemo-private/nemo-column-chooser.c
@@ -52,7 +53,6 @@ src/nemo-bookmarks-window.c
 [type: gettext/glade]src/nemo-bookmarks-window.glade
 src/nemo-config-base-widget.c
 src/nemo-connect-server-dialog.c
-src/nemo-connect-server-dialog-main.c
 src/nemo-desktop-application.c
 src/nemo-desktop-icon-grid-view.c
 src/nemo-desktop-icon-view.c
@@ -79,7 +79,6 @@ src/nemo-main-application.c
 src/nemo-main.c
 src/nemo-mime-actions.c
 src/nemo-notebook.c
-src/nemo-open-with-main.c
 src/nemo-pathbar.c
 src/nemo-places-sidebar.c
 src/nemo-plugin-manager.c

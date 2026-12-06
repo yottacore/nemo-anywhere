@@ -28,14 +28,17 @@
 #include <config.h>
 
 #include "nemo-file-undo-operations.h"
+#include <eel/eel-glib-extensions.h>
 
 #include <stdlib.h>
+#include <string.h>
 #include <glib/gi18n.h>
 
 
 #include "nemo-file-operations.h"
 #include "nemo-file.h"
 #include "nemo-file-undo-manager.h"
+#include "nemo-metadata-store.h"
 
 /* Since we use g_get_current_time for setting "orig_trash_time" in the undo
  * info, there are situations where the difference between this value and the
@@ -122,22 +125,22 @@ nemo_file_undo_info_set_property (GObject *object,
 
 static void
 nemo_file_redo_info_warn_redo (NemoFileUndoInfo *self,
-				   GtkWindow *parent_window)
+				   G_GNUC_UNUSED GtkWindow *parent_window)
 {
-	g_critical ("Object %p of type %s does not implement redo_func!!", 
+	g_critical ("Object %p of type %s doesn't implement redo_func!!", 
 		    self, G_OBJECT_TYPE_NAME (self));
 }
 
 static void
 nemo_file_undo_info_warn_undo (NemoFileUndoInfo *self,
-				   GtkWindow *parent_window)
+				   G_GNUC_UNUSED GtkWindow *parent_window)
 {
-	g_critical ("Object %p of type %s does not implement undo_func!!", 
+	g_critical ("Object %p of type %s doesn't implement undo_func!!", 
 		    self, G_OBJECT_TYPE_NAME (self));
 }
 
 static void
-nemo_file_undo_info_strings_func (NemoFileUndoInfo *self,
+nemo_file_undo_info_strings_func (G_GNUC_UNUSED NemoFileUndoInfo *self,
 				      gchar **undo_label,
 				      gchar **undo_description,
 				      gchar **redo_label,
@@ -245,13 +248,14 @@ file_undo_info_op_res_free (gpointer data)
 }
 
 gboolean
-nemo_file_undo_info_apply_finish (NemoFileUndoInfo *self,
+nemo_file_undo_info_apply_finish (G_GNUC_UNUSED NemoFileUndoInfo *self,
 				      GAsyncResult *res,
 				      gboolean *user_cancel,
 				      GError **error)
 {
 	FileUndoInfoOpRes *op_res;
 
+	*user_cancel = FALSE;
 	if (g_simple_async_result_propagate_error (G_SIMPLE_ASYNC_RESULT (res), error)) {
 		return FALSE;
 	}
@@ -293,7 +297,7 @@ file_undo_info_complete_apply (NemoFileUndoInfo *self,
 }
 
 static void
-file_undo_info_transfer_callback (GHashTable * debuting_uris,
+file_undo_info_transfer_callback (G_GNUC_UNUSED GHashTable * debuting_uris,
 				  gboolean success,
                                   gpointer user_data)
 {
@@ -306,8 +310,8 @@ file_undo_info_transfer_callback (GHashTable * debuting_uris,
 }
 
 static void
-file_undo_info_operation_callback (NemoFile * file,
-				   GFile * result_location,
+file_undo_info_operation_callback (G_GNUC_UNUSED NemoFile * file,
+				   G_GNUC_UNUSED GFile * result_location,
 				   GError * error,
 				   gpointer user_data)
 {
@@ -318,7 +322,7 @@ file_undo_info_operation_callback (NemoFile * file,
 }
 
 static void
-file_undo_info_delete_callback (GHashTable *debuting_uris,
+file_undo_info_delete_callback (G_GNUC_UNUSED GHashTable *debuting_uris,
                                 gboolean user_cancel,
                                 gpointer user_data)
 {
@@ -337,6 +341,11 @@ struct _NemoFileUndoInfoExtDetails {
 	GFile *dest_dir;
 	GQueue *sources;	     /* Relative to src_dir */
 	GQueue *destinations;    /* Relative to dest_dir */
+
+	/* Make link's answers, for a redo. */
+	gboolean link_symlink;
+	gboolean link_options_set;
+	NemoLinkOptions link_options;
 };
 
 static char *
@@ -366,15 +375,17 @@ ext_strings_func (NemoFileUndoInfo *info,
 	gint count = nemo_file_undo_info_get_item_count (info);
 	gchar *name = NULL, *source, *destination;
 
-	source = g_file_get_path (self->priv->src_dir);
-	destination = g_file_get_path (self->priv->dest_dir);
+	/* A remote folder has no path. */
+	source = g_file_get_parse_name (self->priv->src_dir);
+	destination = g_file_get_parse_name (self->priv->dest_dir);
 
+	/* NULL when the one item was skipped or failed, which then takes the count form. */
 	if (count <= 1) {
 		name = ext_get_first_target_short_name (self);
 	}
 
 	if (op_type == NEMO_FILE_UNDO_OP_MOVE) {
-		if (count > 1) {
+		if (name == NULL) {
 			*undo_description = g_strdup_printf (ngettext ("Move %d item back to '%s'",
 								       "Move %d items back to '%s'", count),
 							     count, source);
@@ -382,24 +393,24 @@ ext_strings_func (NemoFileUndoInfo *info,
 								       "Move %d items to '%s'", count),
 							     count, destination);
 
-			*undo_label = g_strdup_printf (ngettext ("_Undo Move %d item",
-								 "_Undo Move %d items", count),
+			*undo_label = g_strdup_printf (ngettext ("_Undo move %d item",
+								 "_Undo move %d items", count),
 						       count);
-			*redo_label = g_strdup_printf (ngettext ("_Redo Move %d item",
-								 "_Redo Move %d items", count),
+			*redo_label = g_strdup_printf (ngettext ("_Redo move %d item",
+								 "_Redo move %d items", count),
 						       count);
 		} else {
 			*undo_description = g_strdup_printf (_("Move '%s' back to '%s'"), name, source);
 			*redo_description = g_strdup_printf (_("Move '%s' to '%s'"), name, destination);
 
-			*undo_label = g_strdup (_("_Undo Move"));
-			*redo_label = g_strdup (_("_Redo Move"));
+			*undo_label = g_strdup (_("_Undo move"));
+			*redo_label = g_strdup (_("_Redo move"));
 		}
 	} else if (op_type == NEMO_FILE_UNDO_OP_RESTORE_FROM_TRASH)  {
-		*undo_label = g_strdup (_("_Undo Restore from Trash"));
-		*redo_label = g_strdup (_("_Redo Restore from Trash"));
+		*undo_label = g_strdup (_("_Undo restore from Trash"));
+		*redo_label = g_strdup (_("_Redo restore from Trash"));
 
-		if (count > 1) {
+		if (name == NULL) {
 			*undo_description = g_strdup_printf (ngettext ("Move %d item back to trash",
 								       "Move %d items back to trash", count),
 							     count);
@@ -411,7 +422,7 @@ ext_strings_func (NemoFileUndoInfo *info,
 			*redo_description = g_strdup_printf (_("Restore '%s' from trash"), name);
 		}
 	} else if (op_type == NEMO_FILE_UNDO_OP_COPY) {
-		if (count > 1) {
+		if (name == NULL) {
 			*undo_description = g_strdup_printf (ngettext ("Delete %d copied item",
 								       "Delete %d copied items", count),
 							     count);
@@ -419,21 +430,21 @@ ext_strings_func (NemoFileUndoInfo *info,
 								       "Copy %d items to '%s'", count),
 							     count, destination);
 
-			*undo_label = g_strdup_printf (ngettext ("_Undo Copy %d item",
-								 "_Undo Copy %d items", count),
+			*undo_label = g_strdup_printf (ngettext ("_Undo copy %d item",
+								 "_Undo copy %d items", count),
 						       count);
-			*redo_label = g_strdup_printf (ngettext ("_Redo Copy %d item",
-								 "_Redo Copy %d items", count),
+			*redo_label = g_strdup_printf (ngettext ("_Redo copy %d item",
+								 "_Redo copy %d items", count),
 						       count);
 		} else {
 			*undo_description = g_strdup_printf (_("Delete '%s'"), name);
 			*redo_description = g_strdup_printf (_("Copy '%s' to '%s'"), name, destination);
 
-			*undo_label = g_strdup (_("_Undo Copy"));
-			*redo_label = g_strdup (_("_Redo Copy"));
+			*undo_label = g_strdup (_("_Undo copy"));
+			*redo_label = g_strdup (_("_Redo copy"));
 		}
 	} else if (op_type == NEMO_FILE_UNDO_OP_DUPLICATE) {
-		if (count > 1) {
+		if (name == NULL) {
 			*undo_description = g_strdup_printf (ngettext ("Delete %d duplicated item",
 								       "Delete %d duplicated items", count),
 							     count);
@@ -441,34 +452,37 @@ ext_strings_func (NemoFileUndoInfo *info,
 								       "Duplicate %d items in '%s'", count),
 							     count, destination);
 
-			*undo_label = g_strdup_printf (ngettext ("_Undo Duplicate %d item",
-								 "_Undo Duplicate %d items", count),
+			*undo_label = g_strdup_printf (ngettext ("_Undo duplicate %d item",
+								 "_Undo duplicate %d items", count),
 						       count);
-			*redo_label = g_strdup_printf (ngettext ("_Redo Duplicate %d item",
-								 "_Redo Duplicate %d items", count),
+			*redo_label = g_strdup_printf (ngettext ("_Redo duplicate %d item",
+								 "_Redo duplicate %d items", count),
 						       count);
 		} else {
 			*undo_description = g_strdup_printf (_("Delete '%s'"), name);
 			*redo_description = g_strdup_printf (_("Duplicate '%s' in '%s'"),
 							   name, destination);
 
-			*undo_label = g_strdup (_("_Undo Duplicate"));
-			*redo_label = g_strdup (_("_Redo Duplicate"));
+			*undo_label = g_strdup (_("_Undo duplicate"));
+			*redo_label = g_strdup (_("_Redo duplicate"));
 		}
 	} else if (op_type == NEMO_FILE_UNDO_OP_CREATE_LINK) {
-		if (count > 1) {
+		if (name == NULL) {
 			*undo_description = g_strdup_printf (ngettext ("Delete links to %d item",
 								       "Delete links to %d items", count),
 							     count);
 			*redo_description = g_strdup_printf (ngettext ("Create links to %d item",
 								       "Create links to %d items", count),
 							     count);
+
+			*undo_label = g_strdup (_("_Undo create link"));
+			*redo_label = g_strdup (_("_Redo create link"));
 		} else {
 			*undo_description = g_strdup_printf (_("Delete link to '%s'"), name);
 			*redo_description = g_strdup_printf (_("Create link to '%s'"), name);
 
-			*undo_label = g_strdup (_("_Undo Create Link"));
-			*redo_label = g_strdup (_("_Redo Create Link"));
+			*undo_label = g_strdup (_("_Undo create link"));
+			*redo_label = g_strdup (_("_Redo create link"));
 		}
 	} else {
 		g_assert_not_reached ();
@@ -485,6 +499,8 @@ ext_create_link_redo_func (NemoFileUndoInfoExt *self,
 {
 	nemo_file_operations_link (HEAD (self->priv->sources), NULL,
 				       self->priv->dest_dir, parent_window,
+				       self->priv->link_symlink,
+				       self->priv->link_options_set ? &self->priv->link_options : NULL,
 				       file_undo_info_transfer_callback, self);
 }
 
@@ -629,6 +645,7 @@ nemo_file_undo_info_ext_class_init (NemoFileUndoInfoExtClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoExtDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_ext_new (NemoFileUndoOp op_type,
 				 gint item_count,
@@ -659,6 +676,18 @@ nemo_file_undo_info_ext_add_origin_target_pair (NemoFileUndoInfoExt *self,
     g_queue_push_tail (self->priv->destinations, g_object_ref (target));
 }
 
+void
+nemo_file_undo_info_ext_set_link (NemoFileUndoInfoExt   *self,
+				  gboolean               symlink,
+				  const NemoLinkOptions *options)
+{
+	self->priv->link_symlink = symlink;
+	self->priv->link_options_set = options != NULL;
+	if (options != NULL) {
+		self->priv->link_options = *options;
+	}
+}
+
 /* create new file/folder */
 G_DEFINE_TYPE (NemoFileUndoInfoCreate, nemo_file_undo_info_create, NEMO_TYPE_FILE_UNDO_INFO)
 
@@ -666,6 +695,7 @@ struct _NemoFileUndoInfoCreateDetails {
 	char *template;
 	GFile *target_file;
 	gint length;
+	GList *made;		/* a folder named with a path, top first */
 };
 
 static void
@@ -686,18 +716,18 @@ create_strings_func (NemoFileUndoInfo *info,
 	if (op_type == NEMO_FILE_UNDO_OP_CREATE_EMPTY_FILE) {
 		*redo_description = g_strdup_printf (_("Create an empty file '%s'"), name);
 
-		*undo_label = g_strdup (_("_Undo Create Empty File"));
-		*redo_label = g_strdup (_("_Redo Create Empty File"));
+		*undo_label = g_strdup (_("_Undo create empty file"));
+		*redo_label = g_strdup (_("_Redo create empty file"));
 	} else if (op_type == NEMO_FILE_UNDO_OP_CREATE_FOLDER) {
 		*redo_description = g_strdup_printf (_("Create a new folder '%s'"), name);
 
-		*undo_label = g_strdup (_("_Undo Create Folder"));
-		*redo_label = g_strdup (_("_Redo Create Folder"));
+		*undo_label = g_strdup (_("_Undo create folder"));
+		*redo_label = g_strdup (_("_Redo create folder"));
 	} else if (op_type == NEMO_FILE_UNDO_OP_CREATE_FILE_FROM_TEMPLATE) {
 		*redo_description = g_strdup_printf (_("Create new file '%s' from template "), name);
 
-		*undo_label = g_strdup (_("_Undo Create from Template"));
-		*redo_label = g_strdup (_("_Redo Create from Template"));
+		*undo_label = g_strdup (_("_Undo create from template"));
+		*redo_label = g_strdup (_("_Redo create from template"));
 	} else {
 		g_assert_not_reached ();
 	}
@@ -706,7 +736,7 @@ create_strings_func (NemoFileUndoInfo *info,
 }
 
 static void
-create_callback (GFile * new_file,
+create_callback (G_GNUC_UNUSED GFile * new_file,
 		 gboolean success,
 		 gpointer callback_data)
 {
@@ -715,7 +745,7 @@ create_callback (GFile * new_file,
 
 static void
 create_from_template_redo_func (NemoFileUndoInfoCreate *self,
-				GtkWindow *parent_window)
+				G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	GFile *parent;
 	gchar *parent_uri, *new_name;
@@ -735,7 +765,7 @@ create_from_template_redo_func (NemoFileUndoInfoCreate *self,
 
 static void
 create_folder_redo_func (NemoFileUndoInfoCreate *self,
-			 GtkWindow *parent_window)
+			 G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	GFile *parent;
 	gchar *parent_uri;
@@ -751,7 +781,7 @@ create_folder_redo_func (NemoFileUndoInfoCreate *self,
 
 static void
 create_empty_redo_func (NemoFileUndoInfoCreate *self,
-			GtkWindow *parent_window)
+			G_GNUC_UNUSED GtkWindow *parent_window)
 
 {
 	GFile *parent;
@@ -773,13 +803,25 @@ create_empty_redo_func (NemoFileUndoInfoCreate *self,
 }
 
 static void
+nest_callback (G_GNUC_UNUSED GFile *top,
+	       GError *error,
+	       gpointer callback_data)
+{
+	file_undo_info_complete_apply (NEMO_FILE_UNDO_INFO (callback_data), error == NULL,
+				       g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED));
+}
+
+static void
 create_redo_func (NemoFileUndoInfo *info,
 		  GtkWindow *parent_window)
 {
 	NemoFileUndoInfoCreate *self = NEMO_FILE_UNDO_INFO_CREATE (info);
 	NemoFileUndoOp op_type = nemo_file_undo_info_get_op_type (info);
 
-	if (op_type == NEMO_FILE_UNDO_OP_CREATE_EMPTY_FILE) {
+	if (self->priv->made != NULL) {
+		nemo_file_operations_nest_make_again (self->priv->made, parent_window,
+						      nest_callback, self);
+	} else if (op_type == NEMO_FILE_UNDO_OP_CREATE_EMPTY_FILE) {
 		create_empty_redo_func (self, parent_window);
 	} else if (op_type == NEMO_FILE_UNDO_OP_CREATE_FOLDER) {
 		create_folder_redo_func (self, parent_window);
@@ -796,6 +838,12 @@ create_undo_func (NemoFileUndoInfo *info,
 {
 	NemoFileUndoInfoCreate *self = NEMO_FILE_UNDO_INFO_CREATE (info);
 	GList *files = NULL;
+
+	if (self->priv->made != NULL) {
+		nemo_file_operations_nest_unmake (self->priv->made, parent_window,
+						  nest_callback, self);
+		return;
+	}
 
 	files = g_list_append (files, g_object_ref (self->priv->target_file));
 	nemo_file_operations_delete (files, parent_window,
@@ -817,6 +865,7 @@ nemo_file_undo_info_create_finalize (GObject *obj)
 	NemoFileUndoInfoCreate *self = NEMO_FILE_UNDO_INFO_CREATE (obj);
 	g_clear_object (&self->priv->target_file);
 	g_free (self->priv->template);	
+	g_list_free_full (self->priv->made, g_object_unref);
 
 	G_OBJECT_CLASS (nemo_file_undo_info_create_parent_class)->finalize (obj);
 }
@@ -836,6 +885,7 @@ nemo_file_undo_info_create_class_init (NemoFileUndoInfoCreateClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoCreateDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_create_new (NemoFileUndoOp op_type)
 {
@@ -854,6 +904,18 @@ nemo_file_undo_info_create_set_data (NemoFileUndoInfoCreate *self,
 	self->priv->target_file = g_object_ref (file);
 	self->priv->template = g_strdup (template);
 	self->priv->length = length;
+}
+
+void
+nemo_file_undo_info_create_set_folders (NemoFileUndoInfoCreate *self,
+					GList                  *made)
+{
+	g_return_if_fail (made != NULL);
+
+	g_list_free_full (self->priv->made, g_object_unref);
+	self->priv->made = eel_g_object_list_copy (made);
+	g_clear_object (&self->priv->target_file);
+	self->priv->target_file = g_object_ref (g_list_last (made)->data);
 }
 
 /* rename */
@@ -882,8 +944,8 @@ rename_strings_func (NemoFileUndoInfo *info,
 	*undo_description = g_strdup_printf (_("Rename '%s' as '%s'"), new_name, old_name);
 	*redo_description = g_strdup_printf (_("Rename '%s' as '%s'"), old_name, new_name);
 
-	*undo_label = g_strdup (_("_Undo Rename"));
-	*redo_label = g_strdup (_("_Redo Rename"));
+	*undo_label = g_strdup (_("_Undo rename"));
+	*redo_label = g_strdup (_("_Redo rename"));
 
 	g_free (old_name);
 	g_free (new_name);
@@ -891,7 +953,7 @@ rename_strings_func (NemoFileUndoInfo *info,
 
 static void
 rename_redo_func (NemoFileUndoInfo *info,
-		  GtkWindow *parent_window)
+		  G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoRename *self = NEMO_FILE_UNDO_INFO_RENAME (info);
 	NemoFile *file;
@@ -905,7 +967,7 @@ rename_redo_func (NemoFileUndoInfo *info,
 
 static void
 rename_undo_func (NemoFileUndoInfo *info,
-		  GtkWindow *parent_window)
+		  G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoRename *self = NEMO_FILE_UNDO_INFO_RENAME (info);
 	NemoFile *file;
@@ -951,6 +1013,7 @@ nemo_file_undo_info_rename_class_init (NemoFileUndoInfoRenameClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoRenameDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_rename_new (void)
 {
@@ -1010,7 +1073,7 @@ trash_strings_func (NemoFileUndoInfo *info,
 		keys = g_hash_table_get_keys (self->priv->trashed);
 		file = keys->data;
 		name = g_file_get_basename (file);
-		orig_path = g_file_get_path (file);
+		orig_path = g_file_get_parse_name (file);
 		*undo_description = g_strdup_printf (_("Restore '%s' to '%s'"), name, orig_path);
 
 		g_free (name);
@@ -1082,7 +1145,7 @@ trash_redo_func (NemoFileUndoInfo *info,
 }
 
 static GHashTable *
-trash_retrieve_files_to_restore_finish (NemoFileUndoInfoTrash *self,
+trash_retrieve_files_to_restore_finish (G_GNUC_UNUSED NemoFileUndoInfoTrash *self,
 					GAsyncResult *res,
 					GError **error)
 {
@@ -1098,7 +1161,7 @@ trash_retrieve_files_to_restore_finish (NemoFileUndoInfoTrash *self,
 static void
 trash_retrieve_files_to_restore_thread (GSimpleAsyncResult *res,
 					GObject *object,
-					GCancellable *cancellable)
+					G_GNUC_UNUSED GCancellable *cancellable)
 {
 	NemoFileUndoInfoTrash *self = NEMO_FILE_UNDO_INFO_TRASH (object);
 	GFileEnumerator *enumerator;
@@ -1186,7 +1249,7 @@ trash_retrieve_files_to_restore_async (NemoFileUndoInfoTrash *self,
 static void
 trash_retrieve_files_ready (GObject *source,
 			    GAsyncResult *res,
-			    gpointer user_data)
+			    G_GNUC_UNUSED gpointer user_data)
 {
 	NemoFileUndoInfoTrash *self = NEMO_FILE_UNDO_INFO_TRASH (source);
 	GHashTable *files_to_restore;
@@ -1205,7 +1268,13 @@ trash_retrieve_files_ready (GObject *source,
 			item = l->data;
 			dest = g_hash_table_lookup (files_to_restore, item);
 
-			g_file_move (item, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, NULL);
+			/* A plain move, so the store's move hook doesn't see it; bring back what the trash set aside. */
+			if (g_file_move (item, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, NULL)) {
+				char *dest_uri = g_file_get_uri (dest);
+
+				nemo_metadata_store_untrash (dest_uri);
+				g_free (dest_uri);
+			}
 		}
 
 		g_list_free (gfiles_in_trash);
@@ -1225,7 +1294,7 @@ trash_retrieve_files_ready (GObject *source,
 
 static void
 trash_undo_func (NemoFileUndoInfo *info,
-		 GtkWindow *parent_window)
+		 G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoTrash *self = NEMO_FILE_UNDO_INFO_TRASH (info);
 
@@ -1269,6 +1338,7 @@ nemo_file_undo_info_trash_class_init (NemoFileUndoInfoTrashClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoTrashDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_trash_new (gint item_count)
 {
@@ -1313,13 +1383,13 @@ rec_permissions_strings_func (NemoFileUndoInfo *info,
 	NemoFileUndoInfoRecPermissions *self = NEMO_FILE_UNDO_INFO_REC_PERMISSIONS (info);
 	char *name;
 
-	name = g_file_get_path (self->priv->dest_dir);
+	name = g_file_get_parse_name (self->priv->dest_dir);
 
 	*undo_description = g_strdup_printf (_("Restore original permissions of items enclosed in '%s'"), name);
 	*redo_description = g_strdup_printf (_("Set permissions of items enclosed in '%s'"), name);
 
-	*undo_label = g_strdup (_("_Undo Change Permissions"));
-	*redo_label = g_strdup (_("_Redo Change Permissions"));
+	*undo_label = g_strdup (_("_Undo change permissions"));
+	*redo_label = g_strdup (_("_Redo change permissions"));
 
 	g_free (name);
 }
@@ -1333,7 +1403,7 @@ rec_permissions_callback (gboolean success,
 
 static void
 rec_permissions_redo_func (NemoFileUndoInfo *info,
-			   GtkWindow *parent_window)
+			   G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoRecPermissions *self = NEMO_FILE_UNDO_INFO_REC_PERMISSIONS (info);
 	gchar *parent_uri;
@@ -1350,7 +1420,7 @@ rec_permissions_redo_func (NemoFileUndoInfo *info,
 
 static void
 rec_permissions_undo_func (NemoFileUndoInfo *info,
-			   GtkWindow *parent_window)
+			   G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoRecPermissions *self = NEMO_FILE_UNDO_INFO_REC_PERMISSIONS (info);
 
@@ -1360,14 +1430,40 @@ rec_permissions_undo_func (NemoFileUndoInfo *info,
 
 	if (g_hash_table_size (self->priv->original_permissions) > 0) {
 		GList *gfiles_list;
-		guint32 perm;
+		guint32 perm, current;
 		GList *l;
 		GFile *dest;
+		GFileInfo *finfo;
 		char *item;
+		GHashTable *held;
 
-		gfiles_list = g_hash_table_get_keys (self->priv->original_permissions);
+		/* A folder going back to a mode without the owner's read and search would lock out what's inside it, so folders come first with those kept, then go back to their own mode after everything inside. A parent's URI sorts before its children's. */
+		held = g_hash_table_new (g_str_hash, g_str_equal);
+		gfiles_list = g_list_sort (g_hash_table_get_keys (self->priv->original_permissions), (GCompareFunc) strcmp);
 		for (l = gfiles_list; l != NULL; l = l->next) {
 			item = l->data;
+			perm = GPOINTER_TO_UINT (g_hash_table_lookup (self->priv->original_permissions, item));
+			dest = g_file_new_for_uri (item);
+			finfo = g_file_query_info (dest, G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_UNIX_MODE,
+						  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+			if (finfo != NULL && g_file_info_get_file_type (finfo) == G_FILE_TYPE_DIRECTORY) {
+				current = g_file_info_get_attribute_uint32 (finfo, G_FILE_ATTRIBUTE_UNIX_MODE);
+				if ((perm | (current & 0500)) != perm) {
+					perm |= current & 0500;
+					g_hash_table_add (held, item);
+				}
+			}
+			g_clear_object (&finfo);
+			g_file_set_attribute_uint32 (dest,
+						     G_FILE_ATTRIBUTE_UNIX_MODE,
+						     perm, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+			g_object_unref (dest);
+		}
+		for (l = g_list_last (gfiles_list); l != NULL; l = l->prev) {
+			item = l->data;
+			if (!g_hash_table_contains (held, item)) {
+				continue;
+			}
 			perm = GPOINTER_TO_UINT (g_hash_table_lookup (self->priv->original_permissions, item));
 			dest = g_file_new_for_uri (item);
 			g_file_set_attribute_uint32 (dest,
@@ -1376,6 +1472,7 @@ rec_permissions_undo_func (NemoFileUndoInfo *info,
 			g_object_unref (dest);
 		}
 
+		g_hash_table_destroy (held);
 		g_list_free (gfiles_list);
 		/* Here we must do what's necessary for the callback */
 		file_undo_info_transfer_callback (NULL, TRUE, self);
@@ -1418,6 +1515,7 @@ nemo_file_undo_info_rec_permissions_class_init (NemoFileUndoInfoRecPermissionsCl
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoRecPermissionsDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_rec_permissions_new (GFile   *dest,
 					     guint32 file_permissions,
@@ -1473,8 +1571,8 @@ permissions_strings_func (NemoFileUndoInfo *info,
 	*undo_description = g_strdup_printf (_("Restore original permissions of '%s'"), name);
 	*redo_description = g_strdup_printf (_("Set permissions of '%s'"), name);
 
-	*undo_label = g_strdup (_("_Undo Change Permissions"));
-	*redo_label = g_strdup (_("_Redo Change Permissions"));
+	*undo_label = g_strdup (_("_Undo change permissions"));
+	*redo_label = g_strdup (_("_Redo change permissions"));
 
 	g_free (name);
 }
@@ -1494,7 +1592,7 @@ permissions_real_func (NemoFileUndoInfoPermissions *self,
 
 static void
 permissions_redo_func (NemoFileUndoInfo *info, 
-		       GtkWindow *parent_window)
+		       G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoPermissions *self = NEMO_FILE_UNDO_INFO_PERMISSIONS (info);
 	permissions_real_func (self, self->priv->new_permissions);
@@ -1502,7 +1600,7 @@ permissions_redo_func (NemoFileUndoInfo *info,
 
 static void
 permissions_undo_func (NemoFileUndoInfo *info, 
-		       GtkWindow *parent_window)
+		       G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoPermissions *self = NEMO_FILE_UNDO_INFO_PERMISSIONS (info);
 	permissions_real_func (self, self->priv->current_permissions);
@@ -1539,6 +1637,7 @@ nemo_file_undo_info_permissions_class_init (NemoFileUndoInfoPermissionsClass *kl
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoPermissionsDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_permissions_new (GFile   *file,
 					 guint32  current_permissions,
@@ -1586,16 +1685,16 @@ ownership_strings_func (NemoFileUndoInfo *info,
 		*redo_description = g_strdup_printf (_("Set group of '%s' to '%s'"),
 						     name, self->priv->new_ownership);
 
-		*undo_label = g_strdup (_("_Undo Change Group"));
-		*redo_label = g_strdup (_("_Redo Change Group"));
+		*undo_label = g_strdup (_("_Undo change group"));
+		*redo_label = g_strdup (_("_Redo change group"));
 	} else if (op_type == NEMO_FILE_UNDO_OP_CHANGE_OWNER) {
 		*undo_description = g_strdup_printf (_("Restore owner of '%s' to '%s'"),
 						     name, self->priv->original_ownership);
 		*redo_description = g_strdup_printf (_("Set owner of '%s' to '%s'"),
 						     name, self->priv->new_ownership);
 
-		*undo_label = g_strdup (_("_Undo Change Owner"));
-		*redo_label = g_strdup (_("_Redo Change Owner"));
+		*undo_label = g_strdup (_("_Undo change owner"));
+		*redo_label = g_strdup (_("_Redo change owner"));
 	}
 
 	g_free (name);
@@ -1625,7 +1724,7 @@ ownership_real_func (NemoFileUndoInfoOwnership *self,
 
 static void
 ownership_redo_func (NemoFileUndoInfo *info,
-		     GtkWindow *parent_window)
+		     G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoOwnership *self = NEMO_FILE_UNDO_INFO_OWNERSHIP (info);
 	ownership_real_func (self, self->priv->new_ownership);
@@ -1633,7 +1732,7 @@ ownership_redo_func (NemoFileUndoInfo *info,
 
 static void
 ownership_undo_func (NemoFileUndoInfo *info,
-		     GtkWindow *parent_window)
+		     G_GNUC_UNUSED GtkWindow *parent_window)
 {
 	NemoFileUndoInfoOwnership *self = NEMO_FILE_UNDO_INFO_OWNERSHIP (info);
 	ownership_real_func (self, self->priv->original_ownership);
@@ -1673,6 +1772,7 @@ nemo_file_undo_info_ownership_class_init (NemoFileUndoInfoOwnershipClass *klass)
 	g_type_class_add_private (klass, sizeof (NemoFileUndoInfoOwnershipDetails));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoFileUndoInfo *
 nemo_file_undo_info_ownership_new (NemoFileUndoOp  op_type,
 				       GFile              *file,
@@ -1691,4 +1791,21 @@ nemo_file_undo_info_ownership_new (NemoFileUndoOp  op_type,
 	retval->priv->new_ownership = g_strdup (new_data);
 
 	return NEMO_FILE_UNDO_INFO (retval);
+}
+
+gboolean
+nemo_file_undo_info_is_empty (NemoFileUndoInfo *self)
+{
+	if (NEMO_IS_FILE_UNDO_INFO_EXT (self)) {
+		return g_queue_is_empty (NEMO_FILE_UNDO_INFO_EXT (self)->priv->destinations);
+	}
+	if (NEMO_IS_FILE_UNDO_INFO_CREATE (self)) {
+		NemoFileUndoInfoCreate *create = NEMO_FILE_UNDO_INFO_CREATE (self);
+
+		return create->priv->target_file == NULL && create->priv->made == NULL;
+	}
+	if (NEMO_IS_FILE_UNDO_INFO_TRASH (self)) {
+		return g_hash_table_size (NEMO_FILE_UNDO_INFO_TRASH (self)->priv->trashed) == 0;
+	}
+	return FALSE;
 }

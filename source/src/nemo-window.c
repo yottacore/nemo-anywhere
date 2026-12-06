@@ -37,6 +37,7 @@
 #include "nemo-location-bar.h"
 #include "nemo-mime-actions.h"
 #include "nemo-notebook.h"
+#include "nemo-proportional-paned.h"
 #include "nemo-places-sidebar.h"
 #include "nemo-tree-sidebar.h"
 #include "nemo-view-factory.h"
@@ -49,6 +50,7 @@
 #include "nemo-statusbar.h"
 
 #include <eel/eel-debug.h>
+#include <eel/eel-glib-extensions.h>
 #include <eel/eel-gtk-extensions.h>
 #include <eel/eel-string.h>
 #include <eel/eel-vfs-extensions.h>
@@ -60,11 +62,9 @@
 #include <gdk/gdkkeysyms.h>
 #include <gtk/gtk.h>
 #include <glib/gi18n.h>
-#ifdef HAVE_X11_XF86KEYSYM_H
-#include <X11/XF86keysym.h>
-#endif
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-attributes.h>
+#include <libnemo-private/nemo-delete-guard.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-metadata.h>
 #include <libnemo-private/nemo-clipboard.h>
@@ -78,8 +78,6 @@
 #include <math.h>
 #include <sys/time.h>
 
-#define MAX_TITLE_LENGTH 180
-
 /* Forward and back buttons on the mouse */
 static gboolean mouse_extra_buttons = TRUE;
 static guint mouse_forward_button = 9;
@@ -88,12 +86,12 @@ static guint mouse_back_button = 8;
 static void mouse_back_button_changed		     (gpointer                  callback_data);
 static void mouse_forward_button_changed	     (gpointer                  callback_data);
 static void use_extra_mouse_buttons_changed          (gpointer              callback_data);
-static void side_pane_id_changed                    (NemoWindow            *window);
 static void toggle_menubar                          (NemoWindow            *window,
                                                      gint                   action);
 static void nemo_window_reload                      (NemoWindow            *window);
 static void cancel_pending_geometry_save            (NemoWindow            *window);
 static void default_folder_viewer_changed           (NemoWindow            *window);
+static void title_spelling_changed                  (NemoWindow            *window);
 
 /* Sanity check: highest mouse button value I could find was 14. 5 is our
  * lower threshold (well-documented to be the one of the button events for the
@@ -106,8 +104,9 @@ static void default_folder_viewer_changed           (NemoWindow            *wind
 
 enum {
 	PROP_DISABLE_CHROME = 1,
-    PROP_SIDEBAR_VIEW_TYPE,
     PROP_SHOW_SIDEBAR,
+    PROP_SHOW_PLACES,
+    PROP_SHOW_TREE,
 	NUM_PROPERTIES,
 };
 
@@ -137,23 +136,21 @@ static const struct {
 	unsigned int keyval;
 	const char *action;
 } extra_window_keybindings [] = {
-#ifdef HAVE_X11_XF86KEYSYM_H
-	{ XF86XK_AddFavorite,	NEMO_ACTION_ADD_BOOKMARK },
-	{ XF86XK_Favorites,	NEMO_ACTION_EDIT_BOOKMARKS },
-	{ XF86XK_Go,		NEMO_ACTION_EDIT_LOCATION },
-	{ XF86XK_HomePage,      NEMO_ACTION_GO_HOME },
-	{ XF86XK_OpenURL,	NEMO_ACTION_EDIT_LOCATION },
-	{ XF86XK_Refresh,	NEMO_ACTION_RELOAD },
-	{ XF86XK_Reload,	NEMO_ACTION_RELOAD },
-	{ XF86XK_Search,	NEMO_ACTION_SEARCH },
-	{ XF86XK_Start,		NEMO_ACTION_GO_HOME },
-	{ XF86XK_Stop,		NEMO_ACTION_STOP },
-	{ XF86XK_ZoomIn,	NEMO_ACTION_ZOOM_IN },
-	{ XF86XK_ZoomOut,	NEMO_ACTION_ZOOM_OUT },
-	{ XF86XK_Back,		NEMO_ACTION_BACK },
-	{ XF86XK_Forward,	NEMO_ACTION_FORWARD }
-
-#endif
+	/* The XF86 media keys, under GDK's names so no X11 header is needed. */
+	{ GDK_KEY_AddFavorite,	NEMO_ACTION_ADD_BOOKMARK },
+	{ GDK_KEY_Favorites,	NEMO_ACTION_EDIT_BOOKMARKS },
+	{ GDK_KEY_Go,		NEMO_ACTION_EDIT_LOCATION },
+	{ GDK_KEY_HomePage,      NEMO_ACTION_GO_HOME },
+	{ GDK_KEY_OpenURL,	NEMO_ACTION_EDIT_LOCATION },
+	{ GDK_KEY_Refresh,	NEMO_ACTION_RELOAD },
+	{ GDK_KEY_Reload,	NEMO_ACTION_RELOAD },
+	{ GDK_KEY_Search,	NEMO_ACTION_SEARCH },
+	{ GDK_KEY_Start,		NEMO_ACTION_GO_HOME },
+	{ GDK_KEY_Stop,		NEMO_ACTION_STOP },
+	{ GDK_KEY_ZoomIn,	NEMO_ACTION_ZOOM_IN },
+	{ GDK_KEY_ZoomOut,	NEMO_ACTION_ZOOM_OUT },
+	{ GDK_KEY_Back,		NEMO_ACTION_BACK },
+	{ GDK_KEY_Forward,	NEMO_ACTION_FORWARD }
 };
 
 void
@@ -223,12 +220,13 @@ nemo_window_new_tab (NemoWindow *window)
 {
 	NemoWindowSlot *current_slot;
 	NemoWindowSlot *new_slot;
-	NemoWindowOpenFlags flags;
+	NemoWindowOpenSlotFlags flags;
 	GFile *location;
 	int new_slot_position;
 	char *scheme;
 
 	current_slot = nemo_window_get_active_slot (window);
+	g_assert (current_slot != NULL);
 	location = nemo_window_slot_get_location (current_slot);
 
 	if (location != NULL) {
@@ -253,18 +251,118 @@ nemo_window_new_tab (NemoWindow *window)
 	}
 }
 
+/* Once the share answers the view is replaced, so anything done in the
+   window meanwhile could be lost. Escape and the title bar still work. */
+static gboolean
+waiting_on_share (NemoWindow *window)
+{
+	NemoWindowSlot *slot = nemo_window_get_active_slot (window);
+
+	return slot != NULL && nemo_window_slot_is_connecting (slot);
+}
+
+/* The covered part fades between the theme's grayed look and normal, one
+   round trip every 2 s, so the window reads as busy and not hung. The level
+   is stepped so a slow fade doesn't repaint the window on every frame. */
+#define COVER_GRAY_ALPHA 0.5
+#define COVER_STEPS 20
+
+static gboolean
+cover_draw (GtkWidget  *cover,
+	    cairo_t    *cr,
+	    NemoWindow *window)
+{
+	GtkStyleContext *context = gtk_widget_get_style_context (GTK_WIDGET (window));
+	double alpha = COVER_GRAY_ALPHA * window->details->cover_level / COVER_STEPS;
+	GdkRGBA bg;
+
+	if (alpha <= 0) {
+		return FALSE;
+	}
+
+	if (gtk_style_context_lookup_color (context, "theme_bg_color", &bg)) {
+		cairo_set_source_rgba (cr, bg.red, bg.green, bg.blue, bg.alpha * alpha);
+		cairo_paint (cr);
+	} else {
+		cairo_push_group (cr);
+		gtk_render_background (context, cr, 0, 0,
+				       gtk_widget_get_allocated_width (cover),
+				       gtk_widget_get_allocated_height (cover));
+		cairo_pop_group_to_source (cr);
+		cairo_paint_with_alpha (cr, alpha);
+	}
+	return FALSE;
+}
+
+static gboolean
+cover_tick (GtkWidget     *cover,
+	    GdkFrameClock *clock,
+	    gpointer       data)
+{
+	NemoWindowDetails *details = NEMO_WINDOW (data)->details;
+	gint64 now = gdk_frame_clock_get_frame_time (clock);
+	guint level;
+
+	if (details->cover_start == 0) {
+		details->cover_start = now;
+	}
+	level = (guint) (COVER_STEPS * (1 - cos ((now - details->cover_start) * G_PI / G_USEC_PER_SEC)) / 2 + 0.5);
+	if (level != details->cover_level) {
+		details->cover_level = level;
+		gtk_widget_queue_draw (cover);
+	}
+	return G_SOURCE_CONTINUE;
+}
+
+/* The fade lives exactly as long as the cover is on screen. */
+static void
+cover_map (GtkWidget  *cover,
+	   NemoWindow *window)
+{
+	gboolean animate = TRUE;
+
+	g_object_get (gtk_widget_get_settings (cover), "gtk-enable-animations", &animate, NULL);
+	window->details->cover_start = 0;
+	if (!animate) {
+		window->details->cover_level = COVER_STEPS;
+	} else if (window->details->cover_tick == 0) {
+		window->details->cover_level = 0;
+		window->details->cover_tick = gtk_widget_add_tick_callback (cover, cover_tick, window, NULL);
+	}
+}
+
+static void
+cover_unmap (GtkWidget  *cover,
+	     NemoWindow *window)
+{
+	if (window->details->cover_tick != 0) {
+		gtk_widget_remove_tick_callback (cover, window->details->cover_tick);
+		window->details->cover_tick = 0;
+	}
+	window->details->cover_level = 0;
+}
+
+static void
+sync_input_cover (NemoWindow *window)
+{
+	if (window->details->input_cover != NULL) {
+		gtk_widget_set_visible (window->details->input_cover, waiting_on_share (window));
+	}
+}
+
 static void
 update_cursor (NemoWindow *window)
 {
-	NemoWindowSlot *slot;
 	GdkCursor *cursor;
 
-	slot = nemo_window_get_active_slot (window);
-
-	if (slot && slot->allow_stop) {
-		cursor = gdk_cursor_new (GDK_WATCH);
-                gdk_window_set_cursor (gtk_widget_get_window (GTK_WIDGET (window)), cursor);
-		g_object_unref (cursor);
+	if (waiting_on_share (window)) {
+		/* "progress", the arrow with a spinner. Never the watch, since
+		 * Escape and the title bar still work, and the fade already says
+		 * the rest is held. */
+		cursor = gdk_cursor_new_from_name (gtk_widget_get_display (GTK_WIDGET (window)),
+						   "progress");
+		gdk_window_set_cursor (gtk_widget_get_window (GTK_WIDGET (window)), cursor);
+		g_clear_object (&cursor);
 	} else {
 #ifdef G_OS_WIN32
 		/* Reset to the arrow explicitly rather than clearing to NULL, so
@@ -277,6 +375,16 @@ update_cursor (NemoWindow *window)
                 gdk_window_set_cursor (gtk_widget_get_window (GTK_WIDGET (window)), NULL);
 #endif
         }
+}
+
+void
+nemo_window_sync_pointer (NemoWindow *window)
+{
+	sync_input_cover (window);
+
+	if (gtk_widget_get_realized (GTK_WIDGET (window))) {
+		update_cursor (window);
+	}
 }
 
 void
@@ -376,106 +484,268 @@ nemo_window_set_initial_window_geometry (NemoWindow *window)
 }
 
 static gboolean
-save_sidebar_width_cb (gpointer user_data)
+save_places_width_cb (gpointer user_data)
 {
 	NemoWindow *window = user_data;
 
-	window->details->sidebar_width_handler_id = 0;
+	window->details->places_width_handler_id = 0;
 
-	DEBUG ("Saving sidebar width: %d", window->details->side_pane_width);
+	DEBUG ("Saving places width: %d", window->details->places_width);
 
 	nemo_config_set_int (nemo_window_state,
 			    NEMO_WINDOW_STATE_SIDEBAR_WIDTH,
-			    window->details->side_pane_width);
+			    window->details->places_width);
+
+	return FALSE;
+}
+
+static gboolean
+save_tree_width_cb (gpointer user_data)
+{
+	NemoWindow *window = user_data;
+
+	window->details->tree_width_handler_id = 0;
+
+	DEBUG ("Saving tree width: %d", window->details->tree_width);
+
+	nemo_config_set_int (nemo_window_state,
+			    NEMO_WINDOW_STATE_SIDEBAR_TREE_WIDTH,
+			    window->details->tree_width);
 
 	return FALSE;
 }
 
 /* side pane helpers */
 static void
-side_pane_size_allocate_callback (GtkWidget *widget,
-				  GtkAllocation *allocation,
-				  gpointer user_data)
+places_size_allocate_callback (G_GNUC_UNUSED GtkWidget *widget,
+			       GtkAllocation *allocation,
+			       gpointer user_data)
 {
-	NemoWindow *window;
+	NemoWindow *window = user_data;
 
-	window = user_data;
-
-	if (window->details->sidebar_width_handler_id != 0) {
-		g_source_remove (window->details->sidebar_width_handler_id);
-		window->details->sidebar_width_handler_id = 0;
+	if (allocation->width <= 1 ||
+	    allocation->width == window->details->places_width) {
+		return;
 	}
 
-	if (allocation->width != window->details->side_pane_width &&
-	    allocation->width > 1) {
-		window->details->side_pane_width = allocation->width;
+	window->details->places_width = allocation->width;
 
-		window->details->sidebar_width_handler_id =
-			g_timeout_add (100, save_sidebar_width_cb, window);
+	if (window->details->places_width_handler_id != 0) {
+		g_source_remove (window->details->places_width_handler_id);
 	}
+
+	window->details->places_width_handler_id =
+		g_timeout_add (100, save_places_width_cb, window);
+}
+
+/* From the divider, not from size-allocate. The tree scales with the window,
+   and saving every scaled width would lose the one that was dragged. */
+static void
+tree_placed_callback (G_GNUC_UNUSED GtkWidget *paned,
+		      int position,
+		      gpointer user_data)
+{
+	NemoWindow *window = user_data;
+
+	if (window->details->tree_sidebar == NULL ||
+	    position <= 1 ||
+	    position == window->details->tree_width) {
+		return;
+	}
+
+	window->details->tree_width = position;
+
+	if (window->details->tree_width_handler_id != 0) {
+		g_source_remove (window->details->tree_width_handler_id);
+	}
+
+	window->details->tree_width_handler_id =
+		g_timeout_add (100, save_tree_width_cb, window);
 }
 
 static void
-setup_side_pane_width (NemoWindow *window)
+set_up_places_sidebar (NemoWindow *window)
 {
-	g_return_if_fail (window->details->sidebar != NULL);
+	GtkWidget *sidebar;
 
-	window->details->side_pane_width =
+	if (window->details->places_sidebar != NULL) {
+		return;
+	}
+
+	DEBUG ("Setting up the places pane");
+
+	window->details->places_sidebar = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	gtk_style_context_add_class (gtk_widget_get_style_context (window->details->places_sidebar),
+				     GTK_STYLE_CLASS_SIDEBAR);
+
+	/* resize off, so a wider window leaves this pane exactly as it was. */
+	gtk_paned_pack1 (GTK_PANED (window->details->content_paned),
+			 window->details->places_sidebar,
+			 FALSE, FALSE);
+
+	window->details->places_width =
 		nemo_config_get_int (nemo_window_state,
 				    NEMO_WINDOW_STATE_SIDEBAR_WIDTH);
 
 	gtk_paned_set_position (GTK_PANED (window->details->content_paned),
-				window->details->side_pane_width);
+				window->details->places_width);
+
+	g_signal_connect (window->details->places_sidebar,
+			  "size_allocate",
+			  G_CALLBACK (places_size_allocate_callback),
+			  window);
+
+	sidebar = nemo_places_sidebar_new (window);
+
+	gtk_box_pack_start (GTK_BOX (window->details->places_sidebar), sidebar, TRUE, TRUE, 0);
+	gtk_widget_show (sidebar);
+	gtk_widget_show (window->details->places_sidebar);
 }
 
 static void
-nemo_window_set_up_sidebar (NemoWindow *window)
+set_up_tree_sidebar (NemoWindow *window)
 {
 	GtkWidget *sidebar;
 
-	DEBUG ("Setting up sidebar id %s", window->details->sidebar_id);
+	if (window->details->tree_sidebar != NULL) {
+		return;
+	}
 
-	window->details->sidebar = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-	gtk_style_context_add_class (gtk_widget_get_style_context (window->details->sidebar),
+	DEBUG ("Setting up the tree pane");
+
+	window->details->tree_sidebar = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	gtk_style_context_add_class (gtk_widget_get_style_context (window->details->tree_sidebar),
 				     GTK_STYLE_CLASS_SIDEBAR);
 
-	gtk_paned_pack1 (GTK_PANED (window->details->content_paned),
-			 GTK_WIDGET (window->details->sidebar),
+	gtk_paned_pack1 (GTK_PANED (window->details->tree_paned),
+			 window->details->tree_sidebar,
 			 FALSE, FALSE);
 
-	setup_side_pane_width (window);
-	g_signal_connect (window->details->sidebar,
-			  "size_allocate",
-			  G_CALLBACK (side_pane_size_allocate_callback),
-			  window);
+	window->details->tree_width =
+		nemo_config_get_int (nemo_window_state,
+				    NEMO_WINDOW_STATE_SIDEBAR_TREE_WIDTH);
 
-    g_signal_connect_object (NEMO_WINDOW (window), "notify::sidebar-view-id",
-                             G_CALLBACK (side_pane_id_changed), window, 0);
+	gtk_paned_set_position (GTK_PANED (window->details->tree_paned),
+				window->details->tree_width);
 
-    if (g_strcmp0 (window->details->sidebar_id, NEMO_WINDOW_SIDEBAR_PLACES) == 0) {
-        sidebar = nemo_places_sidebar_new (window);
-    } else if (g_strcmp0 (window->details->sidebar_id, NEMO_WINDOW_SIDEBAR_TREE) == 0) {
-        sidebar = nemo_tree_sidebar_new (window);
-    } else {
-        g_assert_not_reached ();
-    }
+	sidebar = nemo_tree_sidebar_new (window);
 
-	gtk_box_pack_start (GTK_BOX (window->details->sidebar), sidebar, TRUE, TRUE, 0);
+	gtk_box_pack_start (GTK_BOX (window->details->tree_sidebar), sidebar, TRUE, TRUE, 0);
 	gtk_widget_show (sidebar);
-	gtk_widget_show (GTK_WIDGET (window->details->sidebar));
+	gtk_widget_show (window->details->tree_sidebar);
+}
+
+static void
+tear_down_places_sidebar (NemoWindow *window)
+{
+	if (window->details->places_sidebar == NULL) {
+		return;
+	}
+
+	DEBUG ("Destroying the places pane");
+
+	gtk_widget_destroy (window->details->places_sidebar);
+	window->details->places_sidebar = NULL;
+}
+
+static void
+tear_down_tree_sidebar (NemoWindow *window)
+{
+	if (window->details->tree_sidebar == NULL) {
+		return;
+	}
+
+	DEBUG ("Destroying the tree pane");
+
+	gtk_widget_destroy (window->details->tree_sidebar);
+	window->details->tree_sidebar = NULL;
 }
 
 static void
 nemo_window_tear_down_sidebar (NemoWindow *window)
 {
-	DEBUG ("Destroying sidebar");
+	tear_down_places_sidebar (window);
+	tear_down_tree_sidebar (window);
+}
 
-    g_signal_handlers_disconnect_by_func (NEMO_WINDOW (window), side_pane_id_changed, window);
+void
+nemo_window_set_show_places (NemoWindow *window,
+			     gboolean show)
+{
+	g_return_if_fail (NEMO_IS_WINDOW (window));
 
-	if (window->details->sidebar != NULL) {
-		gtk_widget_destroy (GTK_WIDGET (window->details->sidebar));
-		window->details->sidebar = NULL;
+	if (window->details->disable_chrome) {
+		show = FALSE;
 	}
+
+	if (show == window->details->show_places) {
+		return;
+	}
+
+	window->details->show_places = show;
+
+	nemo_config_set_boolean (nemo_window_state,
+				NEMO_WINDOW_STATE_START_WITH_PLACES, show);
+
+	if (show) {
+		set_up_places_sidebar (window);
+	} else {
+		tear_down_places_sidebar (window);
+	}
+
+	g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SHOW_PLACES]);
+	g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SHOW_SIDEBAR]);
+
+	nemo_window_update_show_hide_ui_elements (window);
+}
+
+gboolean
+nemo_window_get_show_places (NemoWindow *window)
+{
+	return window->details->show_places;
+}
+
+void
+nemo_window_set_show_tree (NemoWindow *window,
+			   gboolean show)
+{
+	g_return_if_fail (NEMO_IS_WINDOW (window));
+
+	if (window->details->disable_chrome) {
+		show = FALSE;
+	}
+
+	if (show == window->details->show_tree) {
+		return;
+	}
+
+	window->details->show_tree = show;
+
+	nemo_config_set_boolean (nemo_window_state,
+				NEMO_WINDOW_STATE_START_WITH_TREE, show);
+
+	if (show) {
+		set_up_tree_sidebar (window);
+	} else {
+		tear_down_tree_sidebar (window);
+	}
+
+	g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SHOW_TREE]);
+	g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SHOW_SIDEBAR]);
+
+	nemo_window_update_show_hide_ui_elements (window);
+}
+
+gboolean
+nemo_window_get_show_tree (NemoWindow *window)
+{
+	return window->details->show_tree;
+}
+
+gboolean
+nemo_window_get_show_sidebar (NemoWindow *window)
+{
+	return window->details->show_places || window->details->show_tree;
 }
 
 void
@@ -483,14 +753,16 @@ nemo_window_hide_sidebar (NemoWindow *window)
 {
 	DEBUG ("Called hide_sidebar()");
 
-	if (window->details->sidebar == NULL) {
+	if (!nemo_window_get_show_sidebar (window)) {
 		return;
 	}
 
-	nemo_window_tear_down_sidebar (window);
-	nemo_window_update_show_hide_ui_elements (window);
+	/* Remember the pair, so "Full view" puts back what was up. */
+	window->details->restore_places = window->details->show_places;
+	window->details->restore_tree = window->details->show_tree;
 
-    nemo_window_set_show_sidebar (window, FALSE);
+	nemo_window_set_show_places (window, FALSE);
+	nemo_window_set_show_tree (window, FALSE);
 }
 
 void
@@ -498,38 +770,22 @@ nemo_window_show_sidebar (NemoWindow *window)
 {
 	DEBUG ("Called show_sidebar()");
 
-	if (window->details->sidebar != NULL) {
-		return;
-	}
-
 	if (window->details->disable_chrome) {
 		return;
 	}
 
-	nemo_window_set_up_sidebar (window);
-	nemo_window_update_show_hide_ui_elements (window);
+	if (nemo_window_get_show_sidebar (window)) {
+		return;
+	}
 
-    nemo_window_set_show_sidebar (window, TRUE);
-}
+	/* Nothing remembered means nothing was ever hidden - a window whose
+	   panes were both turned off by hand still has to open something. */
+	if (!window->details->restore_places && !window->details->restore_tree) {
+		window->details->restore_places = TRUE;
+	}
 
-static gboolean
-sidebar_id_is_valid (const gchar *sidebar_id)
-{
-    return (g_strcmp0 (sidebar_id, NEMO_WINDOW_SIDEBAR_PLACES) == 0 ||
-            g_strcmp0 (sidebar_id, NEMO_WINDOW_SIDEBAR_TREE) == 0);
-}
-
-static void
-side_pane_id_changed (NemoWindow *window)
-{
-
-    if (!sidebar_id_is_valid (window->details->sidebar_id)) {
-        return;
-    }
-
-    /* refresh the sidebar setting */
-    nemo_window_tear_down_sidebar (window);
-    nemo_window_set_up_sidebar (window);
+	nemo_window_set_show_places (window, window->details->restore_places);
+	nemo_window_set_show_tree (window, window->details->restore_tree);
 }
 
 gboolean
@@ -547,7 +803,7 @@ nemo_window_disable_chrome_mapping (GValue                *value,
 }
 
 static gboolean
-on_button_press_callback (GtkWidget *widget, GdkEventButton *event, gpointer user_data)
+on_button_press_callback (G_GNUC_UNUSED GtkWidget *widget, GdkEventButton *event, gpointer user_data)
 {
     NemoWindow *window = NEMO_WINDOW (user_data);
 
@@ -579,7 +835,7 @@ hide_menu_on_delay (NemoWindow *window)
 
 static gboolean
 on_menu_focus_out (GtkMenuShell *widget,
-                   GdkEvent  *event,
+                   G_GNUC_UNUSED GdkEvent  *event,
                    gpointer   user_data)
 {
     NemoWindow *window = NEMO_WINDOW (user_data);
@@ -601,8 +857,8 @@ on_menu_focus_out (GtkMenuShell *widget,
     return GDK_EVENT_PROPAGATE;
 }
 
-void
-on_menu_selection_done (GtkMenuShell *menushell,
+static void
+on_menu_selection_done (G_GNUC_UNUSED GtkMenuShell *menushell,
                         gpointer      user_data)
 {
 	NemoWindow *window = NEMO_WINDOW (user_data);
@@ -616,6 +872,7 @@ static void
 nemo_window_constructed (GObject *self)
 {
 	NemoWindow *window;
+	GtkWidget *overlay;
 	GtkWidget *grid;
 	GtkWidget *menu;
 	GtkWidget *hpaned;
@@ -637,10 +894,34 @@ nemo_window_constructed (GObject *self)
 	 */
 	gtk_application_window_set_show_menubar (GTK_APPLICATION_WINDOW (self), FALSE);
 
+	overlay = gtk_overlay_new ();
+	gtk_widget_show (overlay);
+	gtk_container_add (GTK_CONTAINER (window), overlay);
+
 	grid = gtk_grid_new ();
 	gtk_orientable_set_orientation (GTK_ORIENTABLE (grid), GTK_ORIENTATION_VERTICAL);
 	gtk_widget_show (grid);
-	gtk_container_add (GTK_CONTAINER (window), grid);
+	gtk_container_add (GTK_CONTAINER (overlay), grid);
+
+	/* Takes the clicks, scrolls and drops while a share connects, and fades
+	   what it covers. Nothing is made insensitive, which would also take the
+	   focus away. An overlay child is also what GTK finds first for a drop. */
+	window->details->input_cover = gtk_event_box_new ();
+	gtk_event_box_set_visible_window (GTK_EVENT_BOX (window->details->input_cover), FALSE);
+	gtk_widget_add_events (window->details->input_cover,
+			       GDK_BUTTON_PRESS_MASK | GDK_BUTTON_RELEASE_MASK |
+			       GDK_SCROLL_MASK | GDK_SMOOTH_SCROLL_MASK |
+			       GDK_POINTER_MOTION_MASK | GDK_TOUCH_MASK);
+	gtk_widget_set_no_show_all (window->details->input_cover, TRUE);
+	g_signal_connect (window->details->input_cover, "event",
+			  G_CALLBACK (gtk_true), NULL);
+	g_signal_connect_after (window->details->input_cover, "draw",
+				G_CALLBACK (cover_draw), window);
+	g_signal_connect (window->details->input_cover, "map",
+			  G_CALLBACK (cover_map), window);
+	g_signal_connect (window->details->input_cover, "unmap",
+			  G_CALLBACK (cover_unmap), window);
+	gtk_overlay_add_overlay (GTK_OVERLAY (overlay), window->details->input_cover);
 
 	/* Statusbar is packed in the subclasses */
 
@@ -702,12 +983,22 @@ nemo_window_constructed (GObject *self)
 	gtk_container_add (GTK_CONTAINER (grid), window->details->content_paned);
 	gtk_widget_show (window->details->content_paned);
 
+	/* Places goes in pack1 of content_paned with resize off, so a window
+	   resize leaves it where it is. Everything that does grow sits to its
+	   right, inside tree_paned. */
+	window->details->tree_paned = nemo_proportional_paned_new ();
+	g_signal_connect (window->details->tree_paned, "placed",
+			  G_CALLBACK (tree_placed_callback), window);
+	gtk_paned_pack2 (GTK_PANED (window->details->content_paned),
+			 window->details->tree_paned, TRUE, FALSE);
+	gtk_widget_show (window->details->tree_paned);
+
 	vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-	gtk_paned_pack2 (GTK_PANED (window->details->content_paned), vbox,
+	gtk_paned_pack2 (GTK_PANED (window->details->tree_paned), vbox,
 			 TRUE, FALSE);
 	gtk_widget_show (vbox);
 
-	hpaned = gtk_paned_new (GTK_ORIENTATION_HORIZONTAL);
+	hpaned = nemo_proportional_paned_new ();
 	gtk_box_pack_start (GTK_BOX (vbox), hpaned, TRUE, TRUE, 0);
 	gtk_widget_show (hpaned);
 	window->details->split_view_hpane = hpaned;
@@ -715,7 +1006,7 @@ nemo_window_constructed (GObject *self)
 	pane = nemo_window_pane_new (window);
 	window->details->panes = g_list_prepend (window->details->panes, pane);
 
-	gtk_paned_pack1 (GTK_PANED (hpaned), GTK_WIDGET (pane), TRUE, FALSE);
+	gtk_paned_pack1 (GTK_PANED (hpaned), GTK_WIDGET (pane), FALSE, FALSE);
 
 
     nemo_statusbar = nemo_status_bar_new (window);
@@ -757,8 +1048,6 @@ nemo_window_constructed (GObject *self)
 	 * but before menu stuff is being called */
 	nemo_window_set_active_pane (window, pane);
 
-	side_pane_id_changed (window);
-
 	nemo_window_initialize_bookmarks_menu (window);
 	nemo_window_set_initial_window_geometry (window);
 
@@ -789,11 +1078,18 @@ nemo_window_set_property (GObject *object,
 	case PROP_DISABLE_CHROME:
 		window->details->disable_chrome = g_value_get_boolean (value);
 		break;
-    case PROP_SIDEBAR_VIEW_TYPE:
-        window->details->sidebar_id = g_strdup (g_value_get_string (value));
-        break;
     case PROP_SHOW_SIDEBAR:
-        nemo_window_set_show_sidebar (window, g_value_get_boolean (value));
+        if (g_value_get_boolean (value)) {
+            nemo_window_show_sidebar (window);
+        } else {
+            nemo_window_hide_sidebar (window);
+        }
+        break;
+    case PROP_SHOW_PLACES:
+        nemo_window_set_show_places (window, g_value_get_boolean (value));
+        break;
+    case PROP_SHOW_TREE:
+        nemo_window_set_show_tree (window, g_value_get_boolean (value));
         break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID (object, arg_id, pspec);
@@ -805,7 +1101,7 @@ static void
 nemo_window_get_property (GObject *object,
 			      guint arg_id,
 			      GValue *value,
-			      GParamSpec *pspec)
+			      G_GNUC_UNUSED GParamSpec *pspec)
 {
 	NemoWindow *window;
 
@@ -815,11 +1111,14 @@ nemo_window_get_property (GObject *object,
         case PROP_DISABLE_CHROME:
             g_value_set_boolean (value, window->details->disable_chrome);
             break;
-        case PROP_SIDEBAR_VIEW_TYPE:
-            g_value_set_string (value, window->details->sidebar_id);
-            break;
         case PROP_SHOW_SIDEBAR:
-            g_value_set_boolean (value, window->details->show_sidebar);
+            g_value_set_boolean (value, nemo_window_get_show_sidebar (window));
+            break;
+        case PROP_SHOW_PLACES:
+            g_value_set_boolean (value, window->details->show_places);
+            break;
+        case PROP_SHOW_TREE:
+            g_value_set_boolean (value, window->details->show_tree);
             break;
         default:
         	g_assert_not_reached ();
@@ -869,19 +1168,17 @@ nemo_window_finalize (GObject *object)
 
 	window = NEMO_WINDOW (object);
 
-	if (window->details->sidebar_width_handler_id != 0) {
-		g_source_remove (window->details->sidebar_width_handler_id);
-		window->details->sidebar_width_handler_id = 0;
+	if (window->details->places_width_handler_id != 0) {
+		g_source_remove (window->details->places_width_handler_id);
+		window->details->places_width_handler_id = 0;
+	}
+
+	if (window->details->tree_width_handler_id != 0) {
+		g_source_remove (window->details->tree_width_handler_id);
+		window->details->tree_width_handler_id = 0;
 	}
 
 	cancel_pending_geometry_save (window);
-
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                                          nemo_window_sync_thumbnail_action,
-                                          window);
-    g_signal_handlers_disconnect_by_func (nemo_preferences,
-                                          default_folder_viewer_changed,
-                                          window);
 
     clear_menu_hide_delay (window);
 
@@ -892,7 +1189,10 @@ nemo_window_finalize (GObject *object)
 
 	g_clear_object (&window->details->ui_manager);
 
-	g_free (window->details->sidebar_id);
+	g_free (window->details->ignore_meta_view_id);
+	g_free (window->details->ignore_meta_sort_column);
+	g_list_free_full (window->details->ignore_meta_visible_columns, g_free);
+	g_list_free_full (window->details->ignore_meta_column_order, g_free);
 
 	/* nemo_window_close() should have run */
 	g_assert (window->details->panes == NULL);
@@ -911,6 +1211,7 @@ nemo_window_view_visible (NemoWindow *window,
 	g_return_if_fail (NEMO_IS_WINDOW (window));
 
 	slot = nemo_window_get_slot_for_view (window, view);
+	g_assert (slot != NULL);
 
 	if (slot->visible) {
 		return;
@@ -947,7 +1248,6 @@ nemo_window_view_visible (NemoWindow *window,
 			slot = l->data;
 
 			nemo_window_slot_update_title (slot);
-			nemo_window_slot_update_icon (slot);
 		}
 	}
 
@@ -1016,9 +1316,8 @@ cancel_pending_geometry_save (NemoWindow *window)
 	}
 }
 
-/* Geometry used to be written only on a clean close, so anything that killed the
- * process - a crash, or a launcher replacing the running copy - lost it. Save on
- * a settled move/resize instead, debounced so a drag writes once at the end.
+/* Not only on a clean close, so a crash or a launcher replacing the running
+ * copy doesn't lose it. Debounced so a drag writes once.
  */
 static gboolean
 nemo_window_configure_event (GtkWidget         *widget,
@@ -1074,6 +1373,7 @@ nemo_window_close_pane (NemoWindow *window,
 	gtk_widget_destroy (GTK_WIDGET (pane));
 }
 
+/* Returns: (transfer none) */
 NemoWindowPane*
 nemo_window_get_active_pane (NemoWindow *window)
 {
@@ -1183,7 +1483,7 @@ static void
 nemo_window_realize (GtkWidget *widget)
 {
 	GTK_WIDGET_CLASS (nemo_window_parent_class)->realize (widget);
-	update_cursor (NEMO_WINDOW (widget));
+	nemo_window_sync_pointer (NEMO_WINDOW (widget));
 }
 
 static void
@@ -1257,7 +1557,17 @@ nemo_window_key_press_event (GtkWidget *widget,
 	window = NEMO_WINDOW (widget);
 
 	active_slot = nemo_window_get_active_slot (window);
+	g_assert (active_slot != NULL);
 	view = active_slot->content_view;
+
+	/* Ahead of the focus widget, the accelerators and the menu bar. */
+	if (nemo_window_slot_is_connecting (active_slot)) {
+		if (event->keyval == GDK_KEY_Escape &&
+		    (event->state & gtk_accelerator_get_default_mod_mask ()) == 0) {
+			nemo_window_slot_stop_loading (active_slot);
+		}
+		return TRUE;
+	}
 
       /**
        * Disable the GTK Emoji Chooser
@@ -1291,6 +1601,11 @@ nemo_window_key_press_event (GtkWidget *widget,
 		if (gtk_window_propagate_key_event (GTK_WINDOW (window), event)) {
 			return TRUE;
 		}
+	}
+
+	if (focus_widget != NULL && fm_tree_view_takes_key (focus_widget, event) &&
+	    gtk_window_propagate_key_event (GTK_WINDOW (window), event)) {
+		return TRUE;
 	}
 
 	for (i = 0; i < G_N_ELEMENTS (extra_window_keybindings); i++) {
@@ -1346,6 +1661,10 @@ nemo_window_key_release_event (GtkWidget *widget,
 {
     NemoWindow *window = NEMO_WINDOW (widget);
 
+    if (waiting_on_share (window)) {
+        return TRUE;
+    }
+
     /* Conditions to show the menu via the alt key is that it must have been pressed and
      * released without any other key events in between, and we must not have hidden the
      * menu on the alt key press event.  Show we check both flags here, for opposing states.
@@ -1363,12 +1682,37 @@ nemo_window_key_release_event (GtkWidget *widget,
     return GTK_WIDGET_CLASS (nemo_window_parent_class)->key_release_event (widget, event);
 }
 
+/* Titles and the location widgets are only recomputed when the location or view
+   changes, so a preference that changes how a path is spelled has to ask. */
+static void
+title_spelling_changed (NemoWindow *window)
+{
+	GList *l, *walk;
+
+	for (walk = window->details->panes; walk; walk = walk->next) {
+		NemoWindowPane *pane = walk->data;
+
+		for (l = pane->slots; l != NULL; l = l->next) {
+			NemoWindowSlot *slot = l->data;
+
+			if (slot->location == NULL) {
+				continue;
+			}
+
+			nemo_window_slot_update_title (slot);
+		}
+
+		nemo_window_pane_resync_path_spelling (pane);
+	}
+}
+
+
 /*
  * Main API
  */
 
 static void
-sync_view_type_callback (NemoFile *file,
+sync_view_type_callback (G_GNUC_UNUSED NemoFile *file,
                          gpointer callback_data)
 {
     NemoWindow *window;
@@ -1410,6 +1754,7 @@ nemo_window_sync_view_type (NemoWindow *window)
     attributes = nemo_mime_actions_get_required_file_attributes ();
 
     slot = nemo_window_get_active_slot (window);
+    g_assert (slot != NULL);
 
     cancel_sync_view_type_callback (slot);
     nemo_file_call_when_ready (slot->viewed_file,
@@ -1431,14 +1776,94 @@ nemo_window_sync_menu_bar (NemoWindow *window)
     }
 }
 
+/* Room the title bar gives the text, guessed in line heights: a window icon at
+   one end, 3 buttons at the other, and padding around both. The bar belongs
+   to the window manager, so nothing can be read off it - this only has to tell a
+   path that obviously fits from one that obviously doesn't. */
+#define TITLE_BAR_CHROME_LINES 7
+
+/* The whole path when the title bar looks wide enough for it, else the longest
+   spelling of it that does look to fit. Anything that isn't a local path - a
+   name, a uri - is left to the old character cut. */
+static char *
+compute_title (NemoWindow *window, NemoWindowSlot *slot)
+{
+	GtkAllocation allocation;
+	PangoLayout *layout;
+	gchar **forms, *path, *title;
+	gint *widths, line;
+	guint count, chosen, i;
+
+	path = nemo_compute_title_path_for_location (slot->location);
+	if (path == NULL) {
+		return nemo_compute_window_title (slot->title);
+	}
+
+	forms = nemo_path_forms (path, nemo_path_get_display_separator (),
+				 nemo_path_display_home ());
+	count = g_strv_length (forms);
+	widths = g_new0 (gint, count);
+
+	layout = gtk_widget_create_pango_layout (GTK_WIDGET (window), NULL);
+	for (i = 0; i < count; i++) {
+		title = nemo_compute_window_title (forms[i]);
+		pango_layout_set_text (layout, title, -1);
+		pango_layout_get_pixel_size (layout, &widths[i], NULL);
+		g_free (title);
+	}
+	pango_layout_set_text (layout, "M", -1);
+	pango_layout_get_pixel_size (layout, NULL, &line);
+	g_object_unref (layout);
+
+	gtk_widget_get_allocation (GTK_WIDGET (window), &allocation);
+	chosen = nemo_path_form_for_width (widths, count,
+					   allocation.width - TITLE_BAR_CHROME_LINES * line);
+	title = nemo_compute_window_title (forms[chosen]);
+
+	g_free (widths);
+	g_strfreev (forms);
+	g_free (path);
+
+	return title;
+}
+
+static void
+set_title (NemoWindow *window, NemoWindowSlot *slot)
+{
+	char *title = compute_title (window, slot);
+
+	if (g_strcmp0 (gtk_window_get_title (GTK_WINDOW (window)), title) != 0) {
+		gtk_window_set_title (GTK_WINDOW (window), title);
+	}
+	g_free (title);
+}
+
+/* A wider window may have room to show more of the path, and a narrower one
+   may not. The tabs are left alone here: the notebook fits those against its own
+   allocation. */
+static void
+title_size_allocate_cb (GtkWidget *widget, GtkAllocation *allocation, G_GNUC_UNUSED gpointer user_data)
+{
+	NemoWindow *window = NEMO_WINDOW (widget);
+	NemoWindowSlot *slot;
+
+	if (allocation->width == window->details->title_width) {
+		return;
+	}
+	window->details->title_width = allocation->width;
+
+	slot = nemo_window_get_active_slot (window);
+	if (slot != NULL) {
+		set_title (window, slot);
+	}
+}
+
 void
 nemo_window_sync_title (NemoWindow *window,
 			    NemoWindowSlot *slot)
 {
 	NemoWindowPane *pane;
 	NemoNotebook *notebook;
-	char *full_title;
-	char *window_title;
 
 	if (NEMO_WINDOW_CLASS (G_OBJECT_GET_CLASS (window))->sync_title != NULL) {
 		NEMO_WINDOW_CLASS (G_OBJECT_GET_CLASS (window))->sync_title (window, slot);
@@ -1447,19 +1872,7 @@ nemo_window_sync_title (NemoWindow *window,
 	}
 
 	if (slot == nemo_window_get_active_slot (window)) {
-		/* if spatial mode is default, we keep "File Browser" in the window title
-		 * to recognize browser windows. Otherwise, we default to the directory name.
-		 */
-		if (!nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_ALWAYS_USE_BROWSER)) {
-			full_title = g_strdup_printf (_("%s - File Browser"), slot->title);
-			window_title = eel_str_middle_truncate (full_title, MAX_TITLE_LENGTH);
-			g_free (full_title);
-		} else {
-			window_title = eel_str_middle_truncate (slot->title, MAX_TITLE_LENGTH);
-		}
-
-		gtk_window_set_title (GTK_WINDOW (window), window_title);
-		g_free (window_title);
+		set_title (window, slot);
 	}
 
 	pane = slot->pane;
@@ -1476,17 +1889,18 @@ nemo_window_sync_zoom_widgets (NemoWindow *window)
 	GtkAction *action;
 	gboolean supports_zooming;
 	gboolean can_zoom, can_zoom_in, can_zoom_out;
-	NemoZoomLevel zoom_level;
+	gint icon_size;
 
 	slot = nemo_window_get_active_slot (window);
+	g_assert (slot != NULL);
 	view = slot->content_view;
 
 	if (view != NULL) {
 		supports_zooming = nemo_view_supports_zooming (view);
-		zoom_level = nemo_view_get_zoom_level (view);
+		icon_size = nemo_view_get_icon_size (view);
 		can_zoom = supports_zooming &&
-			   zoom_level >= NEMO_ZOOM_LEVEL_SMALLEST &&
-			   zoom_level <= NEMO_ZOOM_LEVEL_LARGEST;
+			   icon_size >= NEMO_ICON_SIZE_MIN &&
+			   icon_size <= NEMO_ICON_SIZE_MAX;
 		can_zoom_in = can_zoom && nemo_view_can_zoom_in (view);
 		can_zoom_out = can_zoom && nemo_view_can_zoom_out (view);
 	} else {
@@ -1516,6 +1930,89 @@ nemo_window_sync_zoom_widgets (NemoWindow *window)
     nemo_status_bar_sync_zoom_widgets (NEMO_STATUS_BAR (window->details->nemo_status_bar));
 }
 
+/* A keyboard zoom takes the window with it, so about the same files stay in
+   view. Only the contents area scales; the window is held to the monitor's
+   work area, and moved back onto it if it grows past an edge. A window the
+   window manager has placed, such as maximized or tiled, is left alone. */
+void
+nemo_window_resize_for_zoom (NemoWindow *window,
+			     NemoView   *view,
+			     gint        old_size,
+			     gint        new_size)
+{
+	GtkWidget *widget;
+	GdkWindow *gdk_window;
+	GdkMonitor *monitor;
+	GdkRectangle workarea, frame;
+	NemoZoomResizeKind kind;
+	double ratio_x, ratio_y;
+	int width, height, content_width, content_height;
+	int new_width, new_height, deco_width, deco_height, x, y, new_x, new_y;
+
+	if (view == NULL || old_size == new_size || nemo_window_is_desktop (window) ||
+	    !nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_ZOOM_RESIZES_WINDOW)) {
+		return;
+	}
+
+	widget = GTK_WIDGET (window);
+	gdk_window = gtk_widget_get_window (widget);
+	if (gdk_window == NULL || !gtk_widget_get_realized (GTK_WIDGET (view))) {
+		return;
+	}
+
+	if (gdk_window_get_state (gdk_window) & (GDK_WINDOW_STATE_MAXIMIZED |
+						 GDK_WINDOW_STATE_FULLSCREEN |
+						 GDK_WINDOW_STATE_TILED |
+						 GDK_WINDOW_STATE_ICONIFIED)) {
+		return;
+	}
+
+	if (NEMO_IS_LIST_VIEW (view)) {
+		kind = NEMO_ZOOM_RESIZE_LIST;
+	} else if (NEMO_IS_ICON_VIEW (view) && nemo_icon_view_is_compact (NEMO_ICON_VIEW (view))) {
+		kind = NEMO_ZOOM_RESIZE_COMPACT;
+	} else {
+		kind = NEMO_ZOOM_RESIZE_ICON;
+	}
+	nemo_zoom_resize_ratios (kind, old_size, new_size, &ratio_x, &ratio_y);
+
+	gtk_window_get_size (GTK_WINDOW (window), &width, &height);
+	/* Both panes of a split view grow, so the width is the pair's. */
+	content_width = gtk_widget_get_allocated_width (window->details->split_view_hpane);
+	content_height = gtk_widget_get_allocated_height (GTK_WIDGET (view));
+
+	/* The work area counts the title bar and borders, which the size doesn't. */
+	monitor = gdk_display_get_monitor_at_window (gdk_window_get_display (gdk_window), gdk_window);
+	gdk_monitor_get_workarea (monitor, &workarea);
+	gdk_window_get_frame_extents (gdk_window, &frame);
+	deco_width = MAX (0, frame.width - width);
+	deco_height = MAX (0, frame.height - height);
+
+	if (!nemo_zoom_resize_next (&window->details->zoom_resize, width, height,
+				    content_width, content_height, ratio_x, ratio_y,
+				    workarea.width - deco_width, workarea.height - deco_height,
+				    &new_width, &new_height)) {
+		return;
+	}
+
+	gtk_window_resize (GTK_WINDOW (window), new_width, new_height);
+
+	/* Only a window that grew past an edge is moved. Where the platform won't
+	   say, the position reads as 0, 0, and this does nothing. */
+	gtk_window_get_position (GTK_WINDOW (window), &x, &y);
+	new_x = x;
+	new_y = y;
+	if (new_width > width && x + new_width + deco_width > workarea.x + workarea.width) {
+		new_x = MAX (workarea.x, workarea.x + workarea.width - new_width - deco_width);
+	}
+	if (new_height > height && y + new_height + deco_height > workarea.y + workarea.height) {
+		new_y = MAX (workarea.y, workarea.y + workarea.height - new_height - deco_height);
+	}
+	if (new_x != x || new_y != y) {
+		gtk_window_move (GTK_WINDOW (window), new_x, new_y);
+	}
+}
+
 void
 nemo_window_sync_bookmark_action (NemoWindow *window)
 {
@@ -1524,6 +2021,7 @@ nemo_window_sync_bookmark_action (NemoWindow *window)
     GtkAction *action;
     gchar *uri;
     slot = nemo_window_get_active_slot (window);
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     location = nemo_window_slot_get_location (slot);
 
     if (!location) {
@@ -1541,7 +2039,7 @@ nemo_window_sync_bookmark_action (NemoWindow *window)
     g_object_unref (location);
 }
 
-void
+static void
 sync_thumbnail_action_callback (NemoFile *file,
                        gpointer callback_data)
 {
@@ -1582,6 +2080,7 @@ nemo_window_sync_thumbnail_action (NemoWindow *window)
     attributes = nemo_mime_actions_get_required_file_attributes ();
 
     slot = nemo_window_get_active_slot (window);
+    g_assert (slot != NULL);
 
     cancel_sync_show_thumbnail_callback (slot);
     nemo_file_call_when_ready (slot->viewed_file,
@@ -1597,6 +2096,7 @@ nemo_window_sync_create_folder_button (NemoWindow *window)
     gboolean allow;
 
     slot = nemo_window_get_active_slot (window);
+    g_assert (slot != NULL);
 
     allow = nemo_file_can_write (slot->viewed_file) &&
             !nemo_file_is_in_favorites (slot->viewed_file) &&
@@ -1606,7 +2106,7 @@ nemo_window_sync_create_folder_button (NemoWindow *window)
 }
 
 static void
-zoom_level_changed_callback (NemoView *view,
+zoom_level_changed_callback (G_GNUC_UNUSED NemoView *view,
                              NemoWindow *window)
 {
 	g_assert (NEMO_IS_WINDOW (window));
@@ -1635,7 +2135,7 @@ nemo_window_connect_content_view (NemoWindow *window,
 
 	slot = nemo_window_get_slot_for_view (window, view);
 
-	if (slot != nemo_window_get_active_slot (window)) {
+	if (slot == NULL || slot != nemo_window_get_active_slot (window)) {
 		return;
 	}
 
@@ -1648,7 +2148,16 @@ nemo_window_connect_content_view (NemoWindow *window,
         nemo_window_sync_view_type (window);
     }
 
-	nemo_view_grab_focus (view);
+	/* A click in the tree leaves the keyboard there, and a rename in "Places"
+	 * keeps it while it lasts; "Places" holds it at no other time. Only a
+	 * location that needs a different view type gets this far, so without the
+	 * check a folder with its own view type would take the focus from the tree
+	 * and one beside it wouldn't. A pane that isn't up reads as NULL, which
+	 * isn't within. */
+	if (!eel_gtk_focus_is_within (window->details->places_sidebar) &&
+	    !eel_gtk_focus_is_within (window->details->tree_sidebar)) {
+		nemo_view_grab_focus (view);
+	}
 }
 
 void
@@ -1683,13 +2192,17 @@ nemo_window_show (GtkWidget *widget)
 
 	window = NEMO_WINDOW (widget);
 
-    window->details->sidebar_id = nemo_config_get_string (nemo_window_state,
-                                                         NEMO_WINDOW_STATE_SIDE_PANE_VIEW);
+	if (window->details->disable_chrome) {
+		window->details->show_places = FALSE;
+		window->details->show_tree = FALSE;
+	}
 
-	if (nemo_config_get_boolean (nemo_window_state, NEMO_WINDOW_STATE_START_WITH_SIDEBAR)) {
-		nemo_window_show_sidebar (window);
-	} else {
-		nemo_window_hide_sidebar (window);
+	if (window->details->show_places) {
+		set_up_places_sidebar (window);
+	}
+
+	if (window->details->show_tree) {
+		set_up_tree_sidebar (window);
 	}
 
 	GTK_WIDGET_CLASS (nemo_window_parent_class)->show (widget);
@@ -1697,6 +2210,7 @@ nemo_window_show (GtkWidget *widget)
 	gtk_ui_manager_ensure_update (window->details->ui_manager);
 }
 
+/* Returns: (transfer none): owned by @window */
 GtkUIManager *
 nemo_window_get_ui_manager (NemoWindow *window)
 {
@@ -1705,6 +2219,7 @@ nemo_window_get_ui_manager (NemoWindow *window)
 	return window->details->ui_manager;
 }
 
+/* Returns: (transfer none): owned by @window */
 GtkActionGroup *
 nemo_window_get_main_action_group (NemoWindow *window)
 {
@@ -1713,6 +2228,7 @@ nemo_window_get_main_action_group (NemoWindow *window)
 	return window->details->main_action_group;
 }
 
+/* Returns: (transfer none): owned by @window */
 NemoNavigationState *
 nemo_window_get_navigation_state (NemoWindow *window)
 {
@@ -1721,6 +2237,7 @@ nemo_window_get_navigation_state (NemoWindow *window)
 	return window->details->nav_state;
 }
 
+/* Returns: (transfer none): owned by @window */
 NemoWindowPane *
 nemo_window_get_next_pane (NemoWindow *window)
 {
@@ -1776,6 +2293,7 @@ nemo_window_slot_set_viewed_file (NemoWindowSlot *slot,
 	slot->viewed_file = file;
 }
 
+/* Returns: (transfer none): owned by @window */
 NemoWindowSlot *
 nemo_window_get_slot_for_view (NemoWindow *window,
 				   NemoView *view)
@@ -1814,6 +2332,7 @@ nemo_window_set_hidden_files_mode (NemoWindow *window,
 	g_signal_emit_by_name (window, "hidden_files_mode_changed");
 }
 
+/* Returns: (transfer none): owned by @window */
 NemoWindowSlot *
 nemo_window_get_active_slot (NemoWindow *window)
 {
@@ -1826,6 +2345,7 @@ nemo_window_get_active_slot (NemoWindow *window)
 	return window->details->active_pane->active_slot;
 }
 
+/* Returns: (transfer none): owned by @window */
 NemoWindowSlot *
 nemo_window_get_extra_slot (NemoWindow *window)
 {
@@ -1856,6 +2376,7 @@ nemo_window_get_extra_slot (NemoWindow *window)
 	return extra_pane->active_slot;
 }
 
+/* Returns: (transfer none): owned by @window */
 GList *
 nemo_window_get_panes (NemoWindow *window)
 {
@@ -1883,8 +2404,8 @@ window_set_search_action_text (NemoWindow *window,
 
 static void
 center_pane_divider (GtkWidget  *paned,
-                     GParamSpec *pspec,
-                     gpointer    user_data)
+                     G_GNUC_UNUSED GParamSpec *pspec,
+                     G_GNUC_UNUSED gpointer    user_data)
 {
     /* Make the paned think it's been manually resized, otherwise
      * things like the trash bar will force unwanted resizes */
@@ -1915,7 +2436,7 @@ create_extra_pane (NemoWindow *window)
                             NULL);
 
 	if (gtk_paned_get_child1 (paned) == NULL) {
-		gtk_paned_pack1 (paned, GTK_WIDGET (pane), TRUE, FALSE);
+		gtk_paned_pack1 (paned, GTK_WIDGET (pane), FALSE, FALSE);
 	} else {
 		gtk_paned_pack2 (paned, GTK_WIDGET (pane), TRUE, FALSE);
 	}
@@ -1936,6 +2457,7 @@ nemo_window_reload (NemoWindow *window)
 {
 	NemoWindowSlot *active_slot;
 	active_slot = nemo_window_get_active_slot (window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_queue_reload (active_slot, TRUE);
 }
 
@@ -1957,7 +2479,7 @@ nemo_window_state_event (GtkWidget *widget,
 
 static gboolean
 nemo_window_delete_event (GtkWidget *widget,
-			      GdkEventAny *event)
+			      G_GNUC_UNUSED GdkEventAny *event)
 {
 	nemo_window_close (NEMO_WINDOW (widget));
 	return FALSE;
@@ -1987,7 +2509,7 @@ nemo_window_button_press_event (GtkWidget *widget,
 }
 
 static void
-mouse_back_button_changed (gpointer callback_data)
+mouse_back_button_changed (G_GNUC_UNUSED gpointer callback_data)
 {
 	int new_back_button;
 
@@ -2001,7 +2523,7 @@ mouse_back_button_changed (gpointer callback_data)
 }
 
 static void
-mouse_forward_button_changed (gpointer callback_data)
+mouse_forward_button_changed (G_GNUC_UNUSED gpointer callback_data)
 {
 	int new_forward_button;
 
@@ -2015,14 +2537,12 @@ mouse_forward_button_changed (gpointer callback_data)
 }
 
 static void
-use_extra_mouse_buttons_changed (gpointer callback_data)
+use_extra_mouse_buttons_changed (G_GNUC_UNUSED gpointer callback_data)
 {
 	mouse_extra_buttons = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_MOUSE_USE_EXTRA_BUTTONS);
 }
 
-/* Open folders used to keep the view they were built with, so a new default only
- * showed up somewhere else. Switch what is already on screen instead.
- */
+/* Folders already open take the new default too, not only the next ones. */
 static void
 default_folder_viewer_changed (NemoWindow *window)
 {
@@ -2045,7 +2565,7 @@ default_folder_viewer_changed (NemoWindow *window)
 				continue;
 			}
 
-			nemo_window_slot_set_content_view (slot, view_id);
+			nemo_window_slot_follow_default_view (slot, view_id);
 		}
 	}
 
@@ -2072,18 +2592,28 @@ nemo_window_init (NemoWindow *window)
     window->details->show_hidden_files_mode = show_hidden ? NEMO_WINDOW_SHOW_HIDDEN_FILES_ENABLE :
                                                             NEMO_WINDOW_SHOW_HIDDEN_FILES_DISABLE;
 
-    window->details->show_sidebar = nemo_config_get_boolean (nemo_window_state,
-                                                            NEMO_WINDOW_STATE_START_WITH_SIDEBAR);
+    window->details->show_places = nemo_config_get_boolean (nemo_window_state,
+                                                            NEMO_WINDOW_STATE_START_WITH_PLACES);
+    window->details->show_tree = nemo_config_get_boolean (nemo_window_state,
+                                                          NEMO_WINDOW_STATE_START_WITH_TREE);
+
+    window->details->restore_places = window->details->show_places;
+    window->details->restore_tree = window->details->show_tree;
 
     window->details->menu_skip_release = FALSE;
     window->details->menu_show_queued = FALSE;
 
     window->details->ignore_meta_view_id = NULL;
-    window->details->ignore_meta_zoom_level = -1;
+    window->details->ignore_meta_icon_size = 0;
+    window->details->ignore_meta_image_icon_size = 0;
+    window->details->ignore_meta_list_icon_size = 0;
     window->details->ignore_meta_visible_columns = NULL;
     window->details->ignore_meta_column_order = NULL;
     window->details->ignore_meta_sort_column = NULL;
     window->details->ignore_meta_sort_direction = SORT_NULL;
+
+	g_signal_connect (window, "size-allocate",
+			  G_CALLBACK (title_size_allocate_cb), NULL);
 
 	/* This makes it possible for GTK+ themes to apply styling that is specific to Nemo
 	 * without affecting other GTK+ applications.
@@ -2097,28 +2627,28 @@ nemo_window_init (NemoWindow *window)
 	/* Set initial window title */
 	gtk_window_set_title (GTK_WINDOW (window), _("Nemo Anywhere"));
 
-    g_signal_connect_swapped (nemo_preferences,
+	nemo_delete_guard_watch_window (GTK_WINDOW (window));
+
+    g_signal_connect_object (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_SHOW_IMAGE_FILE_THUMBNAILS,
 				  G_CALLBACK(nemo_window_sync_thumbnail_action),
-				  window);
-    g_signal_connect_swapped (nemo_preferences,
+				  window, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_INHERIT_SHOW_THUMBNAILS,
 				  G_CALLBACK(nemo_window_sync_thumbnail_action),
-				  window);
-    g_signal_connect_swapped (nemo_preferences,
+				  window, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
 				  "changed::" NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER,
 				  G_CALLBACK(default_folder_viewer_changed),
-				  window);
-}
-
-static NemoIconInfo *
-real_get_icon (NemoWindow *window,
-               NemoWindowSlot *slot)
-{
-        return nemo_file_get_icon (slot->viewed_file, 48, 0,
-                       gtk_widget_get_scale_factor (GTK_WIDGET (window)),
-				       NEMO_FILE_ICON_FLAGS_IGNORE_VISITING |
-				       NEMO_FILE_ICON_FLAGS_USE_MOUNT_ICON);
+				  window, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_preferences,
+				  "changed::" NEMO_PREFERENCES_SHOW_FULL_PATH_TITLES,
+				  G_CALLBACK(title_spelling_changed),
+				  window, G_CONNECT_SWAPPED);
+    g_signal_connect_object (nemo_windows_preferences,
+				  "changed::" NEMO_PREFERENCES_PATH_SEPARATOR,
+				  G_CALLBACK(title_spelling_changed),
+				  window, G_CONNECT_SWAPPED);
 }
 
 static void
@@ -2154,7 +2684,6 @@ nemo_window_class_init (NemoWindowClass *class)
 	wclass->button_press_event = nemo_window_button_press_event;
 	wclass->delete_event = nemo_window_delete_event;
 
-	class->get_icon = real_get_icon;
 	class->close = real_window_close;
 
 	properties[PROP_DISABLE_CHROME] =
@@ -2165,12 +2694,19 @@ nemo_window_class_init (NemoWindowClass *class)
 				      G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY |
 				      G_PARAM_STATIC_STRINGS);
 
-    properties[PROP_SIDEBAR_VIEW_TYPE] =
-        g_param_spec_string ("sidebar-view-id",
-                      "Sidebar view type",
-                      "Sidebar view type",
-                      NULL,
-                      G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+    properties[PROP_SHOW_PLACES] =
+        g_param_spec_boolean ("show-places",
+                              "Show the places pane",
+                              "Show the places pane",
+                              FALSE,
+                              G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
+
+    properties[PROP_SHOW_TREE] =
+        g_param_spec_boolean ("show-tree",
+                              "Show the tree view pane",
+                              "Show the tree view pane",
+                              FALSE,
+                              G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS);
 
     properties[PROP_SHOW_SIDEBAR] =
         g_param_spec_boolean ("show-sidebar",
@@ -2275,6 +2811,7 @@ nemo_window_class_init (NemoWindowClass *class)
 	g_type_class_add_private (oclass, sizeof (NemoWindowDetails));
 }
 
+/* Returns: (transfer none): a toplevel owned by @application */
 NemoWindow *
 nemo_window_new (GtkApplication *application,
                  GdkScreen *screen)
@@ -2361,47 +2898,7 @@ nemo_window_clear_secondary_pane_location (NemoWindow *window)
     g_clear_object (&window->details->secondary_pane_last_location);
 }
 
-void
-nemo_window_set_sidebar_id (NemoWindow *window,
-                            const gchar *id)
-{
-    if (g_strcmp0 (id, window->details->sidebar_id) != 0) {
-
-        nemo_config_set_string (nemo_window_state,
-                               NEMO_WINDOW_STATE_SIDE_PANE_VIEW,
-                               id);
-
-        g_free (window->details->sidebar_id);
-
-        window->details->sidebar_id = g_strdup (id);
-
-        g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SIDEBAR_VIEW_TYPE]);
-    }
-}
-
-const gchar *
-nemo_window_get_sidebar_id (NemoWindow *window)
-{
-    return window->details->sidebar_id;
-}
-
-void
-nemo_window_set_show_sidebar (NemoWindow *window,
-                              gboolean show)
-{
-    window->details->show_sidebar = show;
-
-    nemo_config_set_boolean (nemo_window_state, NEMO_WINDOW_STATE_START_WITH_SIDEBAR, show);
-
-    g_object_notify_by_pspec (G_OBJECT (window), properties[PROP_SHOW_SIDEBAR]);
-}
-
-gboolean
-nemo_window_get_show_sidebar (NemoWindow *window)
-{
-    return window->details->show_sidebar;
-}
-
+/* Returns: (transfer none): owned by @window */
 const gchar *
 nemo_window_get_ignore_meta_view_id (NemoWindow *window)
 {
@@ -2414,7 +2911,7 @@ nemo_window_set_ignore_meta_view_id (NemoWindow *window, const gchar *id)
     if (id != NULL) {
         gchar *old_id = window->details->ignore_meta_view_id;
         if (g_strcmp0 (old_id, id) != 0) {
-            nemo_window_set_ignore_meta_zoom_level (window, -1);
+            nemo_window_forget_ignore_meta_icon_sizes (window);
         }
         window->details->ignore_meta_view_id = g_strdup (id);
         g_free (old_id);
@@ -2422,49 +2919,89 @@ nemo_window_set_ignore_meta_view_id (NemoWindow *window, const gchar *id)
 }
 
 gint
-nemo_window_get_ignore_meta_zoom_level (NemoWindow *window)
+nemo_window_get_ignore_meta_icon_size (NemoWindow *window)
 {
-    return window->details->ignore_meta_zoom_level;
+    return window->details->ignore_meta_icon_size;
 }
 
 void
-nemo_window_set_ignore_meta_zoom_level (NemoWindow *window, gint level)
+nemo_window_set_ignore_meta_icon_size (NemoWindow *window, gint size)
 {
-    window->details->ignore_meta_zoom_level = level;
+    window->details->ignore_meta_icon_size = size;
 }
 
+/* Kept apart from the plain size. A zoom in a folder of pictures must not
+   follow the window into the next folder that isn't one. */
+gint
+nemo_window_get_ignore_meta_image_icon_size (NemoWindow *window)
+{
+    return window->details->ignore_meta_image_icon_size;
+}
+
+void
+nemo_window_set_ignore_meta_image_icon_size (NemoWindow *window, gint size)
+{
+    window->details->ignore_meta_image_icon_size = size;
+}
+
+/* List view has its own, since its sizes and default aren't the icon view's.
+   Sharing one let an icon view that opened a folder of pictures leave 64 behind
+   for the next list. */
+gint
+nemo_window_get_ignore_meta_list_icon_size (NemoWindow *window)
+{
+    return window->details->ignore_meta_list_icon_size;
+}
+
+void
+nemo_window_set_ignore_meta_list_icon_size (NemoWindow *window, gint size)
+{
+    window->details->ignore_meta_list_icon_size = size;
+}
+
+void
+nemo_window_forget_ignore_meta_icon_sizes (NemoWindow *window)
+{
+    window->details->ignore_meta_icon_size = 0;
+    window->details->ignore_meta_image_icon_size = 0;
+    window->details->ignore_meta_list_icon_size = 0;
+}
+
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_window_get_ignore_meta_visible_columns (NemoWindow *window)
 {
-    return g_list_copy_deep (window->details->ignore_meta_visible_columns, (GCopyFunc) g_strdup, NULL);
+    return eel_g_str_list_copy (window->details->ignore_meta_visible_columns);
 }
 
 void
 nemo_window_set_ignore_meta_visible_columns (NemoWindow *window, GList *list)
 {
     GList *old = window->details->ignore_meta_visible_columns;
-    window->details->ignore_meta_visible_columns = list != NULL ? g_list_copy_deep (list, (GCopyFunc) g_strdup, NULL) :
+    window->details->ignore_meta_visible_columns = list != NULL ? eel_g_str_list_copy (list) :
                                                                   NULL;
     if (old != NULL)
         g_list_free_full (old, g_free);
 }
 
+/* Returns: (transfer full): free with g_list_free_full (list, g_free) */
 GList *
 nemo_window_get_ignore_meta_column_order (NemoWindow *window)
 {
-    return g_list_copy_deep (window->details->ignore_meta_column_order, (GCopyFunc) g_strdup, NULL);
+    return eel_g_str_list_copy (window->details->ignore_meta_column_order);
 }
 
 void
 nemo_window_set_ignore_meta_column_order (NemoWindow *window, GList *list)
 {
     GList *old = window->details->ignore_meta_column_order;
-    window->details->ignore_meta_column_order = list != NULL ? g_list_copy_deep (list, (GCopyFunc) g_strdup, NULL) :
+    window->details->ignore_meta_column_order = list != NULL ? eel_g_str_list_copy (list) :
                                                                NULL;
     if (old != NULL)
         g_list_free_full (old, g_free);
 }
 
+/* Returns: (transfer none): owned by @window */
 const gchar *
 nemo_window_get_ignore_meta_sort_column (NemoWindow *window)
 {
@@ -2474,11 +3011,10 @@ nemo_window_get_ignore_meta_sort_column (NemoWindow *window)
 void
 nemo_window_set_ignore_meta_sort_column (NemoWindow *window, const gchar *column)
 {
-    if (column != NULL) {
-        gchar *old_column = window->details->ignore_meta_sort_column;
-        window->details->ignore_meta_sort_column = g_strdup (column);
-        g_free (old_column);
-    }
+    /* NULL is how a reset forgets it, back to the default sort. */
+    gchar *old_column = window->details->ignore_meta_sort_column;
+    window->details->ignore_meta_sort_column = g_strdup (column);
+    g_free (old_column);
 }
 
 gint

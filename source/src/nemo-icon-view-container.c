@@ -175,8 +175,15 @@ skip_emblem:
 	return icon_info;
 }
 
+/* Returns: (transfer full): free with nemo_file_list_free */
+static GList *
+nemo_icon_view_container_get_acted_on (NemoIconContainer *container)
+{
+	return nemo_view_get_acted_on (NEMO_VIEW (get_icon_view (container)));
+}
+
 static char *
-nemo_icon_view_container_get_icon_description (NemoIconContainer *container,
+nemo_icon_view_container_get_icon_description (G_GNUC_UNUSED NemoIconContainer *container,
 						   NemoIconData      *data)
 {
 	NemoFile *file;
@@ -283,17 +290,12 @@ nemo_icon_view_container_get_icon_text_attribute_names (NemoIconContainer *conta
 	GQuark *attributes;
 	int piece_count;
 
-	const int pieces_by_level[] = {
-		0,	/* NEMO_ZOOM_LEVEL_SMALLEST */
-		0,	/* NEMO_ZOOM_LEVEL_SMALLER */
-		0,	/* NEMO_ZOOM_LEVEL_SMALL */
-		1,	/* NEMO_ZOOM_LEVEL_STANDARD */
-		2,	/* NEMO_ZOOM_LEVEL_LARGE */
-		2,	/* NEMO_ZOOM_LEVEL_LARGER */
-		3	/* NEMO_ZOOM_LEVEL_LARGEST */
-	};
+	/* How many lines of detail a cell has room for, by step. A size between
+	   two steps takes the answer for the step at or above it. */
+	const int pieces_by_step[] = { 0, 0, 0, 1, 2, 2, 3 };
 
-	piece_count = pieces_by_level[nemo_icon_container_get_zoom_level (container)];
+	piece_count = pieces_by_step[nemo_icon_size_legacy_level
+				     (nemo_icon_container_get_icon_size (container))];
 
 	attributes = nemo_icon_view_container_get_icon_text_attributes_from_preferences ();
 
@@ -330,8 +332,8 @@ nemo_icon_view_container_get_icon_text (NemoIconContainer *container,
 
 	use_additional = (additional_text != NULL);
 
-	/* In the smallest zoom mode, no text is drawn. */
-	if (nemo_icon_container_get_zoom_level (container) == NEMO_ZOOM_LEVEL_SMALLEST &&
+	/* Too small for a name under it. */
+	if (nemo_icon_container_get_icon_size (container) < NEMO_ICON_SIZE_LABEL_MIN &&
             !include_invisible) {
 		*editable_text = NULL;
         if (pinned) {
@@ -414,7 +416,7 @@ typedef enum {
 } SortCategory;
 
 static SortCategory
-get_sort_category (NemoFile *file)
+get_sort_category (G_GNUC_UNUSED NemoFile *file)
 {
 	return SORT_OTHER;
 }
@@ -687,7 +689,7 @@ lay_down_icons_horizontal (NemoIconContainer *container,
     int icon_text_gap, column_gap, row_gap;
     int device_canvas_width;
     GtkAllocation allocation;
-    gint icon_size, text_size, use_size;
+    gint icon_size, use_size;
 
     g_assert (NEMO_IS_ICON_CONTAINER (container));
 
@@ -708,10 +710,10 @@ lay_down_icons_horizontal (NemoIconContainer *container,
     row_gap = floor (ROW_GAP / ppu);
 
     device_canvas_width = floor (canvas_width * ppu);
-    icon_size = nemo_get_icon_size_for_zoom_level (container->details->zoom_level);
-    text_size = nemo_get_icon_text_width_for_zoom_level (container->details->zoom_level);
-
-    use_size = MAX (icon_size, text_size) + 15;
+    /* A cell is as wide as whichever is wider, the icon or the name under it,
+       plus the gap either side. */
+    icon_size = container->details->icon_size;
+    use_size = MAX (icon_size, NEMO_ICON_LABEL_WIDTH_MIN) + 15;
     icon_size /= ppu;
     if (container->details->label_position == NEMO_ICON_LABEL_POSITION_BESIDE) {
         /* Would it be worth caching these bounds for the next loop? */
@@ -813,7 +815,7 @@ lay_down_icons_horizontal (NemoIconContainer *container,
 static void
 lay_down_icons_vertical (NemoIconContainer *container,
              GList *icons,
-             double start_y)
+             G_GNUC_UNUSED double start_y)
 {
     GList *p, *line_start;
     NemoIcon *icon;
@@ -1217,7 +1219,7 @@ snap_position (NemoIconContainer *container,
     total_height = nemo_icon_container_get_canvas_height (container, allocation);
 
     if (nemo_icon_container_is_layout_rtl (container))
-        *x = nemo_icon_container_get_mirror_x_position (container, icon, *x);
+        *x = (int) nemo_icon_container_get_mirror_x_position (container, icon, *x);
 
     if (*x + icon_width / 2 < GET_VIEW_CONSTANT (container, desktop_pad_horizontal) + GET_VIEW_CONSTANT (container, snap_size_x)) {
         *x = GET_VIEW_CONSTANT (container, desktop_pad_horizontal) + GET_VIEW_CONSTANT (container, snap_size_x) - icon_width / 2;
@@ -1238,7 +1240,7 @@ snap_position (NemoIconContainer *container,
     center_x = *x + icon_width / 2;
     *x = SNAP_NEAREST_HORIZONTAL (center_x) - (icon_width / 2);
     if (nemo_icon_container_is_layout_rtl (container)) {
-        *x = nemo_icon_container_get_mirror_x_position (container, icon, *x);
+        *x = (int) nemo_icon_container_get_mirror_x_position (container, icon, *x);
     }
 
 
@@ -1287,12 +1289,9 @@ nemo_icon_view_container_icon_set_position (NemoIconContainer *container,
     int height_above, width_left;
     int min_x, max_x, min_y, max_y;
 
+    // codeql[cpp/equality-on-floats] any move at all is what's tested
     if (icon->x == x && icon->y == y) {
         return;
-    }
-
-    if (icon == nemo_icon_container_get_icon_being_renamed (container)) {
-        nemo_icon_container_end_renaming_mode (container, TRUE);
     }
 
     if (nemo_icon_container_get_is_fixed_size (container)) {
@@ -1358,6 +1357,8 @@ nemo_icon_view_container_move_icon (NemoIconContainer *container,
     gboolean emit_signal;
     NemoIconPosition position;
 
+    g_assert (icon != NULL);
+
     details = container->details;
 
     emit_signal = FALSE;
@@ -1366,6 +1367,7 @@ nemo_icon_view_container_move_icon (NemoIconContainer *container,
         nemo_icon_container_end_renaming_mode (container, TRUE);
     }
 
+    // codeql[cpp/equality-on-floats] any change at all is what's tested
     if (scale != icon->scale) {
         icon->scale = scale;
         nemo_icon_container_update_icon (container, icon);
@@ -1380,6 +1382,7 @@ nemo_icon_view_container_move_icon (NemoIconContainer *container,
             snap_position (container, icon, &x, &y);
         }
 
+        // codeql[cpp/equality-on-floats] any move at all is what's tested
         if (x != icon->x || y != icon->y) {
             nemo_icon_container_icon_set_position (container, icon, x, y);
             emit_signal = update_position;
@@ -1415,8 +1418,8 @@ icon_get_size (NemoIconContainer *container,
            guint *size)
 {
     if (size != NULL) {
-        *size = MAX (nemo_get_icon_size_for_zoom_level (container->details->zoom_level)
-                   * icon->scale, NEMO_ICON_SIZE_SMALLEST);
+        *size = MAX (container->details->icon_size * icon->scale,
+                   NEMO_ICON_SIZE_MIN);
     }
 }
 
@@ -1469,7 +1472,7 @@ nemo_icon_view_container_update_icon (NemoIconContainer *container,
         gint scale_factor;
 
         scale_factor = gtk_widget_get_scale_factor (GTK_WIDGET (container));
-        pixbuf = nemo_icon_info_get_pixbuf_at_size (icon_info, icon_size * scale_factor);
+        pixbuf = nemo_icon_info_get_pixbuf_at_size (icon_info, (gsize) icon_size * scale_factor);
     } else {
         pixbuf = nemo_icon_info_get_pixbuf (icon_info);
     }
@@ -1705,7 +1708,6 @@ assign_icon_position (NemoIconContainer *container,
     NemoIconPosition position;
 
     /* Get the stored position. */
-    have_stored_position = FALSE;
     position.scale = 1.0;
 
     have_stored_position = get_stored_icon_position (container,
@@ -1767,45 +1769,48 @@ nemo_icon_view_container_finish_adding_new_icons (NemoIconContainer *container)
          * Thus, we pass FALSE for tight, like lay_down_icons_tblr */
         grid = nemo_placement_grid_new (container, FALSE);
 
-        for (p = container->details->icons; p != NULL; p = p->next) {
-            icon = p->data;
+        /* NULL while the container has no size yet */
+        if (grid != NULL) {
+            for (p = container->details->icons; p != NULL; p = p->next) {
+                icon = p->data;
 
-            if (nemo_icon_container_icon_is_positioned (icon) && !icon->has_lazy_position) {
-                nemo_placement_grid_mark_icon (grid, icon);
+                if (nemo_icon_container_icon_is_positioned (icon) && !icon->has_lazy_position) {
+                    nemo_placement_grid_mark_icon (grid, icon);
+                }
             }
+
+            now = time (NULL);
+
+            for (p = semi_position_icons; p != NULL; p = p->next) {
+                NemoIconPosition position;
+                int x, y;
+
+                icon = p->data;
+                x = icon->x;
+                y = icon->y;
+
+                find_empty_location (container, grid,
+                             icon, x, y, &x, &y);
+
+                nemo_icon_container_icon_set_position (container, icon, x, y);
+
+                position.x = icon->x;
+                position.y = icon->y;
+                position.scale = icon->scale;
+                position.monitor = current_monitor;
+                nemo_placement_grid_mark_icon (grid, icon);
+                g_signal_emit_by_name (container, "icon_position_changed",
+                                       icon->data, &position);
+                g_signal_emit_by_name (container, "store_layout_timestamp",
+                                       icon->data, &now, &dummy);
+
+                /* ensure that next time we run this code, the formerly semi-positioned
+                 * icons are treated as being positioned. */
+                icon->has_lazy_position = FALSE;
+            }
+
+            nemo_placement_grid_free (grid);
         }
-
-        now = time (NULL);
-
-        for (p = semi_position_icons; p != NULL; p = p->next) {
-            NemoIconPosition position;
-            int x, y;
-
-            icon = p->data;
-            x = icon->x;
-            y = icon->y;
-
-            find_empty_location (container, grid,
-                         icon, x, y, &x, &y);
-
-            nemo_icon_container_icon_set_position (container, icon, x, y);
-
-            position.x = icon->x;
-            position.y = icon->y;
-            position.scale = icon->scale;
-            position.monitor = current_monitor;
-            nemo_placement_grid_mark_icon (grid, icon);
-            g_signal_emit_by_name (container, "icon_position_changed",
-                                   icon->data, &position);
-            g_signal_emit_by_name (container, "store_layout_timestamp",
-                                   icon->data, &now, &dummy);
-
-            /* ensure that next time we run this code, the formerly semi-positioned
-             * icons are treated as being positioned. */
-            icon->has_lazy_position = FALSE;
-        }
-
-        nemo_placement_grid_free (grid);
 
         g_list_free (semi_position_icons);
     }
@@ -1831,39 +1836,35 @@ nemo_icon_view_container_finish_adding_new_icons (NemoIconContainer *container)
 }
 
 static void
-nemo_icon_view_container_set_zoom_level (NemoIconContainer *container, gint new_level)
+nemo_icon_view_container_set_icon_size (NemoIconContainer *container, gint size)
 {
     NemoIconContainerDetails *details;
-    int pinned_level;
     double pixels_per_unit;
 
     details = container->details;
 
     nemo_icon_container_end_renaming_mode (container, TRUE);
 
-    pinned_level = new_level;
-    if (pinned_level < NEMO_ZOOM_LEVEL_SMALLEST) {
-        pinned_level = NEMO_ZOOM_LEVEL_SMALLEST;
-    } else if (pinned_level > NEMO_ZOOM_LEVEL_LARGEST) {
-        pinned_level = NEMO_ZOOM_LEVEL_LARGEST;
-    }
+    size = nemo_icon_size_clamp (size);
 
-    if (pinned_level == details->zoom_level) {
+    if (size == details->icon_size) {
         return;
     }
 
-    details->zoom_level = pinned_level;
+    details->icon_size = size;
 
-    pixels_per_unit = (double) nemo_get_icon_size_for_zoom_level (pinned_level) / NEMO_ICON_SIZE_STANDARD;
+    pixels_per_unit = (double) size / NEMO_ICON_SIZE_STANDARD;
     eel_canvas_set_pixels_per_unit (EEL_CANVAS (container), pixels_per_unit);
 }
 
-static int text_ellipsis_limits[NEMO_ZOOM_LEVEL_N_ENTRIES];
+/* One per step, since that is how the preference names them. A size between
+   two steps reads the step at or above it. */
+static int text_ellipsis_limits[7];
 static int desktop_text_ellipsis_limit;
 
 static gboolean
 get_text_ellipsis_limit_for_zoom (char **strs,
-                  const char *zoom_level,
+                  const char *step_name,
                   int *limit)
 {
     char **p;
@@ -1875,15 +1876,15 @@ get_text_ellipsis_limit_for_zoom (char **strs,
     /* default */
     *limit = 3;
 
-    if (zoom_level != NULL) {
-        str = g_strdup_printf ("%s:%%d", zoom_level);
+    if (step_name != NULL) {
+        str = g_strdup_printf ("%s:%%d", step_name);
     } else {
         str = g_strdup ("%d");
     }
 
     if (strs != NULL) {
         for (p = strs; *p != NULL; p++) {
-            if (sscanf (*p, str, limit)) {
+            if (sscanf (*p, str, limit) == 1) {
                 success = TRUE;
             }
         }
@@ -1894,7 +1895,7 @@ get_text_ellipsis_limit_for_zoom (char **strs,
     return success;
 }
 
-static const char * zoom_level_names[] = {
+static const char * step_names[] = {
     "smallest",
     "smaller",
     "small",
@@ -1905,7 +1906,7 @@ static const char * zoom_level_names[] = {
 };
 
 static void
-text_ellipsis_limit_changed_callback (gpointer callback_data)
+text_ellipsis_limit_changed_callback (G_GNUC_UNUSED gpointer callback_data)
 {
     char **pref;
     unsigned int i;
@@ -1916,14 +1917,14 @@ text_ellipsis_limit_changed_callback (gpointer callback_data)
 
     /* set default */
     get_text_ellipsis_limit_for_zoom (pref, NULL, &one_limit);
-    for (i = 0; i < NEMO_ZOOM_LEVEL_N_ENTRIES; i++) {
+    for (i = 0; i < G_N_ELEMENTS (text_ellipsis_limits); i++) {
         text_ellipsis_limits[i] = one_limit;
     }
 
-    /* override for each zoom level */
-    for (i = 0; i < G_N_ELEMENTS(zoom_level_names); i++) {
+    /* override for each step */
+    for (i = 0; i < G_N_ELEMENTS(step_names); i++) {
         if (get_text_ellipsis_limit_for_zoom (pref,
-                              zoom_level_names[i],
+                              step_names[i],
                               &one_limit)) {
             text_ellipsis_limits[i] = one_limit;
         }
@@ -1933,7 +1934,7 @@ text_ellipsis_limit_changed_callback (gpointer callback_data)
 }
 
 static void
-desktop_text_ellipsis_limit_changed_callback (gpointer callback_data)
+desktop_text_ellipsis_limit_changed_callback (G_GNUC_UNUSED gpointer callback_data)
 {
     int pref;
 
@@ -1944,17 +1945,11 @@ desktop_text_ellipsis_limit_changed_callback (gpointer callback_data)
 static gchar *
 on_get_tooltip_text (NemoIconContainer *container,
                      NemoFile          *file,
-                     gpointer           user_data)
+                     G_GNUC_UNUSED gpointer           user_data)
 {
-    gboolean is_desktop, show_tooltip;
     gchar *tooltip_text = NULL;
 
-    is_desktop = container->details->is_desktop;
-
-    show_tooltip = (container->details->show_desktop_tooltips && is_desktop) ||
-                   (container->details->show_icon_view_tooltips && !is_desktop);
-
-    if (show_tooltip) {
+    if (container->details->show_icon_view_tooltips) {
         tooltip_text = nemo_file_construct_tooltip (file, container->details->tooltip_flags, NULL);
     }
 
@@ -1969,7 +1964,7 @@ nemo_icon_view_container_get_max_layout_lines_for_pango (NemoIconContainer  *con
     if (nemo_icon_container_get_is_desktop (container)) {
         limit = desktop_text_ellipsis_limit;
     } else {
-        limit = text_ellipsis_limits[container->details->zoom_level];
+        limit = text_ellipsis_limits[nemo_icon_size_legacy_level (container->details->icon_size)];
     }
 
     if (limit <= 0) {
@@ -1987,7 +1982,7 @@ nemo_icon_view_container_get_max_layout_lines (NemoIconContainer  *container)
     if (nemo_icon_container_get_is_desktop (container)) {
         limit = desktop_text_ellipsis_limit;
     } else {
-        limit = text_ellipsis_limits[container->details->zoom_level];
+        limit = text_ellipsis_limits[nemo_icon_size_legacy_level (container->details->icon_size)];
     }
 
     if (limit <= 0) {
@@ -2005,7 +2000,6 @@ nemo_icon_view_container_get_additional_text_line_count (NemoIconContainer *cont
 
     attributes = nemo_icon_view_container_get_icon_text_attribute_names (container, &len);
 
-    i = 0;
     real_count = 0;
 
     for (i = 0; i < len; ++i) {
@@ -2020,29 +2014,9 @@ nemo_icon_view_container_get_additional_text_line_count (NemoIconContainer *cont
 }
 
 static void
-finalize (GObject *object)
-{
-    g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-                                          text_ellipsis_limit_changed_callback,
-                                          NULL);
-
-    g_signal_handlers_disconnect_by_func (nemo_desktop_preferences,
-                                          desktop_text_ellipsis_limit_changed_callback,
-                                          NULL);
-
-    g_signal_handlers_disconnect_by_func (nemo_icon_view_preferences,
-                                          update_auto_strv_as_quarks,
-                                          &caption_attributes);
-
-    G_OBJECT_CLASS (nemo_icon_view_container_parent_class)->finalize (object);
-}
-
-static void
 nemo_icon_view_container_class_init (NemoIconViewContainerClass *klass)
 {
 	NemoIconContainerClass *ic_class;
-
-    G_OBJECT_CLASS (klass)->finalize = finalize;
 
 	ic_class = &klass->parent_class;
 
@@ -2052,6 +2026,7 @@ nemo_icon_view_container_class_init (NemoIconViewContainerClass *klass)
 	ic_class->get_icon_text = nemo_icon_view_container_get_icon_text;
 	ic_class->get_icon_images = nemo_icon_view_container_get_icon_images;
 	ic_class->get_icon_description = nemo_icon_view_container_get_icon_description;
+	ic_class->get_acted_on = nemo_icon_view_container_get_acted_on;
     ic_class->get_max_layout_lines_for_pango = nemo_icon_view_container_get_max_layout_lines_for_pango;
     ic_class->get_max_layout_lines = nemo_icon_view_container_get_max_layout_lines;
 
@@ -2066,7 +2041,7 @@ nemo_icon_view_container_class_init (NemoIconViewContainerClass *klass)
     ic_class->reload_icon_positions = nemo_icon_view_container_reload_icon_positions;
     ic_class->finish_adding_new_icons = nemo_icon_view_container_finish_adding_new_icons;
     ic_class->icon_get_bounding_box = nemo_icon_view_container_icon_get_bounding_box;
-    ic_class->set_zoom_level = nemo_icon_view_container_set_zoom_level;
+    ic_class->set_icon_size = nemo_icon_view_container_set_icon_size;
     ic_class->get_additional_text_line_count = nemo_icon_view_container_get_additional_text_line_count;
 }
 
@@ -2080,6 +2055,8 @@ nemo_icon_view_container_init (NemoIconViewContainer *icon_container)
 
     g_signal_connect (icon_container, "get-tooltip-text", G_CALLBACK (on_get_tooltip_text), NULL);
 
+    /* Once for the process and never disconnected: every container reads the
+       same statics, so one being freed must not take them from the rest. */
     if (!setup_prefs) {
         g_signal_connect_swapped (nemo_icon_view_preferences,
                       "changed::" NEMO_PREFERENCES_ICON_VIEW_TEXT_ELLIPSIS_LIMIT,
@@ -2102,13 +2079,14 @@ nemo_icon_view_container_init (NemoIconViewContainer *icon_container)
     }
 }
 
+/* Returns: (transfer none): @icon_container itself */
 NemoIconContainer *
 nemo_icon_view_container_construct (NemoIconViewContainer *icon_container,
                                     NemoIconView          *view,
                                     gboolean               is_desktop)
 {
 	AtkObject *atk_obj;
-    NemoViewLayoutConstants *constants = NEMO_ICON_CONTAINER (icon_container)->details->view_constants;
+    NemoViewLayoutConstants *constants;
 
 	g_return_val_if_fail (NEMO_IS_ICON_VIEW (view), NULL);
 
@@ -2116,7 +2094,7 @@ nemo_icon_view_container_construct (NemoIconViewContainer *icon_container,
     nemo_icon_container_set_is_desktop (NEMO_ICON_CONTAINER (icon_container), is_desktop);
 
 	atk_obj = gtk_widget_get_accessible (GTK_WIDGET (icon_container));
-	atk_object_set_name (atk_obj, _("Icon View"));
+	atk_object_set_name (atk_obj, _("Icon view"));
 
     constants = NEMO_ICON_CONTAINER (icon_container)->details->view_constants;
 
@@ -2141,6 +2119,7 @@ nemo_icon_view_container_construct (NemoIconViewContainer *icon_container,
 	return NEMO_ICON_CONTAINER (icon_container);
 }
 
+/* Returns: (transfer floating) */
 NemoIconContainer *
 nemo_icon_view_container_new (NemoIconView *view,
                               gboolean      is_desktop)

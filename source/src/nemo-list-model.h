@@ -106,12 +106,28 @@ GQuark   nemo_list_model_get_attribute_from_sort_column_id (NemoListModel *model
 void     nemo_list_model_sort_files                        (NemoListModel *model,
 								GList **files);
 
-NemoZoomLevel nemo_list_model_get_zoom_level_from_column_id (int               column);
-int               nemo_list_model_get_column_id_from_zoom_level (NemoZoomLevel zoom_level);
+/* A row's icon comes out of one of the size columns above, so which column it
+   reads decides how big it is. That caps the sizes the list view can take; the
+   backlog has what it would need to be one column and a size. */
+guint             nemo_list_model_get_icon_size_from_column_id (int   column);
+int               nemo_list_model_get_column_id_for_icon_size  (gint  size);
 
 NemoFile *    nemo_list_model_file_for_path (NemoListModel *model, GtkTreePath *path);
 gboolean          nemo_list_model_load_subdirectory (NemoListModel *model, GtkTreePath *path, NemoDirectory **directory);
 void              nemo_list_model_unload_subdirectory (NemoListModel *model, GtkTreeIter *iter);
+
+/* Grouped search results. A group row stands for a folder holding matches; it is
+   not a folder the view opened, so it is never monitored or unloaded. */
+NemoDirectory *   nemo_list_model_add_search_group      (NemoListModel *model,
+							 NemoFile      *dir_file,
+							 const char    *label,
+							 gboolean      *created);
+gboolean          nemo_list_model_search_group_is_empty (NemoListModel *model,
+							 NemoDirectory *directory);
+void              nemo_list_model_remove_search_group   (NemoListModel *model,
+							 NemoDirectory *directory);
+gboolean          nemo_list_model_iter_is_search_group  (NemoListModel *model,
+							 GtkTreeIter   *iter);
 
 void              nemo_list_model_set_drag_view (NemoListModel *model,
 						     GtkTreeView *view,
@@ -119,6 +135,10 @@ void              nemo_list_model_set_drag_view (NemoListModel *model,
 						     int begin_y);
 
 GtkTargetList *   nemo_list_model_get_drag_target_list (void);
+/* The bytes one of the drag types has for @path_list. Caller frees. */
+char *            nemo_list_model_drag_payload (NemoListModel *model,
+						GList *path_list,
+						guint info);
 
 int               nemo_list_model_compare_func (NemoListModel *model,
 						    NemoFile *file1,

@@ -31,22 +31,33 @@
 #include <config.h>
 
 #include "nemo-main-application.h"
+#include "nemo-splash.h"
+#ifndef G_OS_WIN32
+#include "nemo-extensions-list.h"
+#endif
 
+#include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-debug.h>
 #include <libnemo-private/nemo-metadata-store.h>
 #include <libnemo-private/nemo-config.h>
+#include <libnemo-private/nemo-crash.h>
+#include <libnemo-private/nemo-cache-db.h>
+#include <libnemo-private/nemo-cache-db-prune.h>
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-dnd-win32.h>
+#endif
 #include <eel/eel-debug.h>
 
 #include <glib/gi18n.h>
 #include <gtk/gtk.h>
-#ifdef G_OS_UNIX
+#if HAVE_DESKTOP_APP_INFO
 #include <gio/gdesktopappinfo.h>
 #endif
 
 #ifdef HAVE_LOCALE_H
 #include <locale.h>
 #endif
-#ifdef HAVE_MALLOC_H
+#if HAVE_MALLOC_H
 #include <malloc.h>
 #endif
 #include <stdlib.h>
@@ -57,13 +68,35 @@
 #include <exempi/xmp.h>
 #endif
 
+/* A flag that prints its output and exits rather than opening a window. Showing a splash
+ * for one would flash a panel on screen for no reason. */
+static gboolean
+prints_and_exits (int argc, char *argv[])
+{
+	static const char *quiet[] = {
+		"--version", "--about", "--help", "--help-all", "--help-gtk",
+		"--quit", "-q", "--check", "-c", "--fix-cache", "--reset", "-?", NULL
+	};
+	int i, q;
+
+	for (i = 1; i < argc; i++) {
+		for (q = 0; quiet[q] != NULL; q++) {
+			if (strcmp (argv[i], quiet[q]) == 0) {
+				return TRUE;
+			}
+		}
+	}
+
+	return FALSE;
+}
+
 int
 main (int argc, char *argv[])
 {
 	gint retval;
 	NemoApplication *application;
-	
-#if defined (HAVE_MALLOPT) && defined(M_MMAP_THRESHOLD)
+
+#if HAVE_MALLOPT && defined(M_MMAP_THRESHOLD)
 	/* Nemo uses lots and lots of small and medium size allocations,
 	 * and then a few large ones for the desktop background. By default
 	 * glibc uses a dynamic treshold for how large allocations should
@@ -77,8 +110,17 @@ main (int argc, char *argv[])
 	mallopt (M_MMAP_THRESHOLD, 128 *1024);
 #endif
 
+	nemo_note_process_start ();
+
+	/* Before anything reads a data dir, because GLib caches the list. */
+	nemo_setup_runtime_environment ();
+
+	/* Early enough to catch a crash in startup itself. Needs the runtime
+	   environment first: the report goes beside the settings file. */
+	nemo_crash_handler_install ();
+
 	/* This will be done by gtk+ later, but for now, force it to GNOME */
-#ifdef G_OS_UNIX
+#if HAVE_DESKTOP_APP_INFO
 	g_desktop_app_info_set_desktop_env ("GNOME");
 #endif
 
@@ -86,17 +128,39 @@ main (int argc, char *argv[])
 		eel_make_warnings_and_criticals_stop_in_debugger ();
 	}
 
+#ifndef G_OS_WIN32
+	/* Answered before anything else starts up: this run exists only to print the
+	 * list and go away, and loading the extensions to do it is one-way. Not in
+	 * the option table, because it must not reach a window that is already open. */
+	if (argc == 2 && strcmp (argv[1], "--extensions-list") == 0) {
+		nemo_extensions_list_print ();
+		return 0;
+	}
+#endif
+
 #ifdef G_OS_WIN32
 	/* Freetype's default v40 interpreter hints lighter/thinner than native
 	 * Windows text; v35 is the classic grid-fitted GDI/ClearType look.
-	 * Must land before pango/freetype spin up; a user-set env still wins. */
-	g_setenv ("FREETYPE_PROPERTIES", "truetype:interpreter-version=35", FALSE);
+	 * Must be set before pango and freetype start; a user-set env still wins. */
+	nemo_setenv_own ("FREETYPE_PROPERTIES", "truetype:interpreter-version=35", FALSE);
+
+	/* Our drags speak the protocol other programs understand, so the toolkit
+	 * has to be listening on the same one. Only read at startup. */
+	nemo_dnd_win32_prepare ();
 #endif
 	
 	/* Initialize gettext support */
-	bindtextdomain (GETTEXT_PACKAGE, LOCALEDIR);
+	bindtextdomain (GETTEXT_PACKAGE, nemo_get_locale_dir ());
 	bind_textdomain_codeset (GETTEXT_PACKAGE, "UTF-8");
 	textdomain (GETTEXT_PACKAGE);
+
+	/* Once translations are bound, and well before gtk_init: the packed
+	 * Windows exe takes a moment to get a window up, and an icon that does
+	 * nothing reads as a failed launch. No-op elsewhere. */
+	if (!prints_and_exits (argc, argv)) {
+		nemo_splash_show ();
+		nemo_splash_note (_("Starting"));
+	}
 
 	g_set_prgname (NEMO_APP_SLUG);
 
@@ -115,13 +179,27 @@ main (int argc, char *argv[])
 	retval = g_application_run (G_APPLICATION (application),
 				    argc, argv);
 
+	/* Normally the window's first draw takes it down. This catches the runs
+	 * that never get one: an option that does its work and exits, or one
+	 * that fails to parse. */
+	nemo_splash_hide ();
+
 	/* don't lose a save still sitting in its debounce window */
 	nemo_metadata_store_flush ();
 	nemo_config_flush ();
 
 	g_object_unref (application);
 
+	/* A prune pass has a connection of its own, and folding the journal in
+	 * has to wait for it to finish. */
+	nemo_cache_db_prune_stop ();
+
  	eel_debug_shut_down ();
+
+	/* After the shutdown list, which waits for the thumbnail threads, so the
+	 * last thumbnails they stored are folded in too. The application's
+	 * shutdown runs before that, while they may still be storing. */
+	nemo_cache_db_quit ();
 
 	return retval;
 }

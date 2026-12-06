@@ -23,12 +23,9 @@
  */
 
 #include <config.h>
+#include <libnemo-private/nemo-version.h>
 
 #include "nemo-main-application.h"
-
-#if ENABLE_EMPTY_VIEW
-#include "nemo-empty-view.h"
-#endif /* ENABLE_EMPTY_VIEW */
 
 #include "nemo-freedesktop-dbus.h"
 #include "nemo-icon-view.h"
@@ -37,6 +34,7 @@
 #include "nemo-previewer.h"
 #include "nemo-progress-ui-handler.h"
 #include "nemo-self-check-functions.h"
+#include "nemo-splash.h"
 #include "nemo-window.h"
 #include "nemo-window-bookmarks.h"
 #include "nemo-window-manage-views.h"
@@ -44,8 +42,8 @@
 #include "nemo-window-slot.h"
 #include "nemo-statusbar.h"
 #include "nemo-notebook.h"
+#include "nemo-tab-move.h"
 
-#include <libnemo-private/nemo-dbus-manager.h>
 #include <libnemo-private/nemo-directory-private.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-operations.h>
@@ -76,7 +74,9 @@
 #include <glib/gi18n.h>
 #include <gio/gio.h>
 #include <eel/eel-gtk-extensions.h>
+#include <eel/eel-vfs-extensions.h>
 #include <eel/eel-stock-dialogs.h>
+#include <eel/eel-analyzer.h>
 
 
 #include <libnemo-private/nemo-desktop-thumbnail.h>
@@ -108,11 +108,113 @@ G_DEFINE_TYPE (NemoMainApplication, nemo_main_application, NEMO_TYPE_APPLICATION
 struct _NemoMainApplicationPriv {
 	GVolumeMonitor *volume_monitor;
 
-	NemoDBusManager *dbus_manager;
 	NemoFreedesktopDBus *fdb_manager;
 
+	/* Command line, kept for the open handler. */
 	gchar *geometry;
+	gboolean open_in_tabs;
+	gboolean select;
+
+	gboolean instance_published;
+
+	/* A tab moved here from another copy, passed on the command line. */
+	gchar *tab_view;
+	gchar **tab_select;
 };
+
+static void
+publish_instance (NemoMainApplication *self)
+{
+	nemo_tab_move_serve ();
+	self->priv->instance_published = nemo_instances_start (G_APPLICATION (self));
+}
+
+/* The activation file has to name a path, and a portable copy has no path until
+ * it runs - the one that comes in a prefix names wherever it was built. So it is
+ * written here instead, into the user's own service directory, and only when it
+ * doesn't already describe this copy. */
+static void
+refresh_dbus_service_file (G_GNUC_UNUSED NemoMainApplication *self)
+{
+#ifndef G_OS_WIN32
+	char *exe;
+	char *dir;
+	char *path;
+	char *wanted;
+	char *current = NULL;
+	gboolean same;
+
+	/* No connection means no session bus, so nothing would read it. */
+	/* cppcheck-suppress leakReturnValNotUsed ; the connection is owned by the app, not returned to the caller */
+	if (g_application_get_dbus_connection (G_APPLICATION (self)) == NULL) {
+		return;
+	}
+
+	exe = nemo_get_exe_path ();
+	if (exe == NULL) {
+		return;
+	}
+
+	wanted = g_strdup_printf ("[D-BUS Service]\nName=%s\nExec=%s --no-default-window\n",
+	                          NEMO_INSTANCE_BUS_NAME, exe);
+	g_free (exe);
+
+	dir = g_build_filename (g_get_user_data_dir (), "dbus-1", "services", NULL);
+	path = g_build_filename (dir, NEMO_INSTANCE_BUS_NAME ".service", NULL);
+
+	same = g_file_get_contents (path, &current, NULL, NULL) &&
+	       g_strcmp0 (current, wanted) == 0;
+	g_free (current);
+
+	if (!same && g_mkdir_with_parents (dir, 0755) == 0) {
+		GError *error = NULL;
+
+		if (!g_file_set_contents (path, wanted, -1, &error)) {
+			g_warning ("Couldn't write the D-Bus activation file (%s): %s",
+			           path, error->message);
+			g_clear_error (&error);
+		}
+	}
+
+	g_free (path);
+	g_free (dir);
+	g_free (wanted);
+#endif
+}
+
+/* At finalize the application is no longer registered; the bus connection
+ * is the one kept from publishing. */
+static void
+unpublish_instance (NemoMainApplication *self)
+{
+	if (self->priv->instance_published) {
+		nemo_instances_stop ();
+		self->priv->instance_published = FALSE;
+	}
+}
+
+/* Every other running copy; NULL when they can't be reached. */
+static GStrv
+other_instances (G_GNUC_UNUSED GApplication *application)
+{
+	return nemo_instances_list_others ();
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+GStrv
+nemo_main_application_other_instances (void)
+{
+	return other_instances (g_application_get_default ());
+}
+
+/* Asks every other copy to quit. FALSE only when they can't be reached. */
+static gboolean
+quit_other_instances (G_GNUC_UNUSED GApplication *application)
+{
+	/* What GDBusActionGroup sends for the exported quit action. */
+	return nemo_instances_send_to_others ("org.gtk.Actions", "Activate",
+	                                      g_variant_new_parsed ("('quit', @av [], @a{sv} {})"));
+}
 
 static void
 nemo_main_application_send_notification (NemoApplication *application,
@@ -180,7 +282,9 @@ nemo_main_application_close_all_windows (NemoApplication *self)
 {
 	GList *list_copy;
 	GList *l;
-	
+
+	quit_other_instances (G_APPLICATION (self));
+
 	list_copy = g_list_copy (gtk_application_get_windows (GTK_APPLICATION (self)));
 	for (l = list_copy; l != NULL; l = l->next) {
 		if (NEMO_IS_WINDOW (l->data)) {
@@ -191,6 +295,104 @@ nemo_main_application_close_all_windows (NemoApplication *self)
 		}
 	}
 	g_list_free (list_copy);
+}
+
+/* The splash stands in until the window is finished - the
+ * view in place and the folder listed to the end. */
+
+/* Whichever comes first: the folder listed to the end, or a second after the
+ * view is on screen. A big folder takes far longer to list than it does to be
+ * worth looking at - C:\Windows\System32 measured 21 seconds, all of it spent
+ * covering a window that was already usable. */
+#define SPLASH_VIEW_GRACE_US	(1 * G_USEC_PER_SEC)
+#define SPLASH_POLL_MS		100
+
+/* And nothing may keep it up indefinitely, for the case where the view never
+ * arrives at all because the location never answers. */
+#define SPLASH_MAX_SECONDS	25
+
+/* Weak, so a window closed while still loading can't leave the watch holding
+ * a freed pointer. */
+static NemoWindow *splash_watch_window;
+
+/* Monotonic microseconds at the first poll that had the view on screen. */
+static gint64      splash_view_seen;
+
+static gboolean
+drop_splash_idle (G_GNUC_UNUSED gpointer data)
+{
+	nemo_splash_hide ();
+	return G_SOURCE_REMOVE;
+}
+
+static void
+splash_watch_stop (void)
+{
+	if (splash_watch_window != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (splash_watch_window),
+					      (gpointer *) &splash_watch_window);
+		splash_watch_window = NULL;
+	}
+	splash_view_seen = 0;
+}
+
+/* Polled rather than hung off the window's draw signal: nothing guarantees a
+ * frame arrives at the moment loading flips false, since the last rows may
+ * already have been painted, and a splash that outlives the load by a frame
+ * that never comes is worse than one checked 10 times a second. */
+static gboolean
+splash_watch_cb (G_GNUC_UNUSED gpointer data)
+{
+	NemoWindowSlot *slot;
+	NemoView       *view;
+
+	if (!nemo_splash_is_up () || splash_watch_window == NULL) {
+		splash_watch_stop ();
+		nemo_splash_hide ();
+		return G_SOURCE_REMOVE;
+	}
+
+	/* The frame goes up before the folder resolves, so an empty window is
+	 * not the thing to hand over to. The pane holds the view and stays
+	 * hidden until it is ready; the view keeps its own loading flag set
+	 * until every file in the folder has been seen. */
+	slot = nemo_window_get_active_slot (splash_watch_window);
+	if (slot == NULL || slot->pane == NULL ||
+	    !gtk_widget_get_visible (GTK_WIDGET (slot->pane))) {
+		return G_SOURCE_CONTINUE;
+	}
+
+	view = nemo_window_slot_get_current_view (slot);
+	if (view == NULL) {
+		return G_SOURCE_CONTINUE;
+	}
+
+	/* The first poll with the view on screen starts its last second. */
+	if (splash_view_seen == 0) {
+		splash_view_seen = g_get_monotonic_time ();
+	}
+
+	if (nemo_view_get_loading (view) &&
+	    g_get_monotonic_time () - splash_view_seen < SPLASH_VIEW_GRACE_US) {
+		return G_SOURCE_CONTINUE;
+	}
+
+	splash_watch_stop ();
+
+	/* One hop, so the frame holding the finished listing is painted before
+	 * the splash over it goes away. */
+	g_idle_add (drop_splash_idle, NULL);
+
+	return G_SOURCE_REMOVE;
+}
+
+static gboolean
+splash_deadline_cb (G_GNUC_UNUSED gpointer data)
+{
+	splash_watch_stop ();
+	nemo_splash_hide ();
+
+	return G_SOURCE_REMOVE;
 }
 
 static NemoWindow *
@@ -234,15 +436,25 @@ nemo_main_application_create_window (NemoApplication *application,
 
     nemo_undo_manager_attach (application->undo_manager, G_OBJECT (window));
 
+	/* First window only - the splash belongs to the launch, not to every
+	 * window the launch happens to open. */
+	if (nemo_splash_is_up () && splash_watch_window == NULL) {
+		splash_watch_window = window;
+		g_object_add_weak_pointer (G_OBJECT (window),
+					   (gpointer *) &splash_watch_window);
+		g_timeout_add (SPLASH_POLL_MS, splash_watch_cb, NULL);
+		g_timeout_add_seconds (SPLASH_MAX_SECONDS, splash_deadline_cb, NULL);
+	}
+
 	DEBUG ("Creating a new navigation window");
-	
+
 	return window;
 }
 
 static void
-mount_added_callback (GVolumeMonitor *monitor,
+mount_added_callback (G_GNUC_UNUSED GVolumeMonitor *monitor,
 		      GMount *mount,
-		      NemoMainApplication *application)
+		      G_GNUC_UNUSED NemoMainApplication *application)
 {
 	NemoDirectory *directory;
 	GFile *root;
@@ -268,7 +480,7 @@ mount_added_callback (GVolumeMonitor *monitor,
  * info.
  */
 static void
-mount_removed_callback (GVolumeMonitor *monitor,
+mount_removed_callback (G_GNUC_UNUSED GVolumeMonitor *monitor,
 			GMount *mount,
 			NemoMainApplication *application)
 {
@@ -278,11 +490,9 @@ mount_removed_callback (GVolumeMonitor *monitor,
 	NemoWindowSlot *force_no_close_slot;
 	GFile *root, *computer;
 	gchar *uri;
-	guint n_slots;
 
 	close_list = NULL;
 	force_no_close_slot = NULL;
-	n_slots = 0;
 
 	/* Check and see if any of the open windows are displaying contents from the unmounted mount */
 	window_list = gtk_application_get_windows (GTK_APPLICATION (application));
@@ -306,7 +516,6 @@ mount_removed_callback (GVolumeMonitor *monitor,
 				pane = (NemoWindowPane*) lp->data;
 				for (l = pane->slots; l != NULL; l = l->next) {
 					slot = l->data;
-					n_slots++;
 					if (nemo_window_slot_should_close_with_mount (slot, mount)) {
 						close_list = g_list_prepend (close_list, slot);
 					}
@@ -334,20 +543,48 @@ mount_removed_callback (GVolumeMonitor *monitor,
 	g_list_free (close_list);
 }
 
+/* The frame goes up before the first folder resolves, so a launch looks busy
+ * rather than stalled; the panes stay hidden until their views are ready
+ * (nemo_window_view_visible). Only once the slot has somewhere to be, since
+ * realizing the chrome asks it where it is, and only after any --geometry,
+ * which is honored only while the window is still hidden. */
+static void
+show_window_early (NemoWindow *window)
+{
+	NemoWindowSlot *slot = nemo_window_get_active_slot (window);
+
+	if (slot == NULL ||
+	    (slot->location == NULL && slot->pending_location == NULL)) {
+		return;
+	}
+
+	nemo_splash_note (_("Opening the window"));
+	gtk_widget_show (GTK_WIDGET (window));
+
+	/* Showing a window doesn't activate it, and a window left one place back, behind the splash, looks like nothing opened. */
+	gtk_window_present (GTK_WINDOW (window));
+}
+
 static void
 open_window (NemoMainApplication *application,
-	     GFile *location, GdkScreen *screen, const char *geometry)
+	     GFile *location, GFile *selection, GdkScreen *screen, const char *geometry)
 {
 	NemoWindow *window;
 	gchar *uri;
 	gboolean have_geometry;
+	GList *sel_list = NULL;
 
 	uri = g_file_get_uri (location);
 	DEBUG ("Opening new window at uri %s", uri);
 
 	window = nemo_main_application_create_window (NEMO_APPLICATION (application),
 						     screen);
-	nemo_window_go_to (window, location);
+	if (selection != NULL) {
+		sel_list = g_list_prepend (NULL, nemo_file_get (selection));
+	}
+	nemo_window_slot_open_location_full (nemo_window_get_active_slot (window),
+					     location, 0, sel_list, NULL, NULL);
+	nemo_file_list_free (sel_list);
 
 	have_geometry = geometry != NULL && strcmp(geometry, "") != 0;
 
@@ -362,6 +599,8 @@ open_window (NemoMainApplication *application,
 								 APPLICATION_WINDOW_MIN_HEIGHT,
 								 FALSE);
 	}
+
+	show_window_early (window);
 
 	g_free (uri);
 }
@@ -385,7 +624,7 @@ open_tabs (NemoMainApplication *application,
     g_debug ("Opening new tab at uri %s\n", uri);
     nemo_window_go_to (window, locations[0]);
     g_free (uri);
-    for (int i = 1; i < n_files; i++) {
+    for (guint i = 1; i < n_files; i++) {
         /* open tabs in reverse order because each
          * tab is opened before the previous one */
         guint tab = n_files-i;
@@ -408,65 +647,8 @@ open_tabs (NemoMainApplication *application,
                                  APPLICATION_WINDOW_MIN_HEIGHT,
                                  FALSE);
     }
-}
 
-static void
-open_tabs_in_existing_window (NemoMainApplication *application,
-                              GFile **locations,
-                              guint n_files,
-                              GdkScreen *screen,
-                              const char *geometry)
-{
-    gchar *uri;
-
-    GList *list_copy;
-    GList *l;
-
-    list_copy = g_list_copy (gtk_application_get_windows (GTK_APPLICATION (&application->parent)));
-    for (l = list_copy; l != NULL; l = l->next) {
-        if (NEMO_IS_WINDOW (l->data)) {
-            NemoWindow *window;
-
-            window = NEMO_WINDOW (l->data);
-
-            /* open all locations */
-            for (int i = 1; i <= n_files; i++) {
-                /* open tabs in reverse order because each
-                 * tab is opened before the previous one */
-                guint tab = n_files - i;
-                uri = g_file_get_uri (locations[tab]);
-                g_debug ("Opening new tab at uri %s\n", uri);
-                nemo_window_go_to_tab (window, locations[tab]);
-                g_free(uri);
-            }
-
-            /* go to the last tab we opened */
-            NemoWindowPane *pane;
-
-            pane = nemo_window_get_active_pane (window);
-            nemo_notebook_set_current_page_relative (NEMO_NOTEBOOK (pane->notebook), n_files);
-
-            /* Don't use `gtk_window_present()`, as the window manager will ignore this window's focus request and try
-             * to just mark it urgent instead (flashing in the window list for example). */
-            if (eel_check_is_wayland ()) {
-                gtk_window_present (GTK_WINDOW (window));
-            } else {
-#ifdef GDK_WINDOWING_X11
-                gtk_window_present_with_time (GTK_WINDOW (window),
-                                              gdk_x11_get_server_time (gtk_widget_get_window (GTK_WIDGET (window))));
-#else
-                gtk_window_present (GTK_WINDOW (window));
-#endif
-            }
-
-          break;
-        }
-    }
-    if (l == NULL) {
-        /* no existing window was found, so open a new window */
-        open_tabs (application, locations, n_files, screen, geometry);
-    }
-    g_list_free (list_copy);
+    show_window_early (window);
 }
 
 static void
@@ -476,56 +658,68 @@ open_windows (NemoMainApplication *application,
 	      GdkScreen *screen,
 	      const char *geometry,
 	      gboolean open_in_tabs,
-	      gboolean open_in_existing_window)
+	      gboolean select)
 {
 	gint i;
 
 	if (files == NULL || files[0] == NULL) {
 		/* Open a window pointing at the default location. */
-		open_window (application, NULL, screen, geometry);
-	} else {
-		if (open_in_existing_window) {
-			/* Open one tab at each requested location in an existing window */
-			open_tabs_in_existing_window (application, files, n_files, screen, geometry);
-		} else if (open_in_tabs) {
-			/* Open one window with one tab at each requested location */
-			open_tabs (application, files, n_files, screen, geometry);
-		} else {
-			/* Open windows at each requested location. */
-			for (i = 0; i < n_files; i++) {
-				open_window (application, files[i], screen, geometry);
+		open_window (application, NULL, NULL, screen, geometry);
+	} else if (select) {
+		/* One window per item, each showing the folder around it. */
+		for (i = 0; i < n_files; i++) {
+			GFile *parent = g_file_get_parent (files[i]);
+
+			if (parent != NULL) {
+				open_window (application, parent, files[i], screen, geometry);
+				g_object_unref (parent);
+			} else {
+				open_window (application, files[i], NULL, screen, geometry);
 			}
 		}
+	} else if (open_in_tabs) {
+		/* Open one window with one tab at each requested location */
+		open_tabs (application, files, n_files, screen, geometry);
+	} else {
+		/* Open windows at each requested location. */
+		for (i = 0; i < n_files; i++) {
+			open_window (application, files[i], NULL, screen, geometry);
+		}
 	}
+}
+
+static void
+open_moved_tab (NemoMainApplication *self,
+                GFile               *location,
+                GdkScreen           *screen)
+{
+	NemoTabState state = { 0 };
+	NemoWindow *window;
+
+	state.uri = g_file_get_uri (location);
+	state.view_id = self->priv->tab_view;
+	state.selected = self->priv->tab_select;
+
+	window = nemo_main_application_create_window (NEMO_APPLICATION (self), screen);
+	nemo_window_take_tab (window, &state, 0);
+	show_window_early (window);
+
+	g_free (state.uri);
 }
 
 static void
 nemo_main_application_open_location (NemoApplication     *application,
                                      GFile               *location,
                                      GFile               *selection,
-                                     const char          *startup_id,
-                                     const gboolean      open_in_tabs)
+                                     const char          *startup_id)
 {
 	NemoWindow *window;
-	GList *sel_list = NULL;
 
-	window = nemo_main_application_create_window (application, gdk_screen_get_default ());
-	gtk_window_set_startup_id (GTK_WINDOW (window), startup_id);
-
-	if (selection != NULL) {
-		sel_list = g_list_prepend (sel_list, nemo_file_get (selection));
-	}
-
-	if(open_in_tabs){
-		nemo_window_slot_open_location_full (nemo_window_get_active_slot (window), location,
-						 NEMO_WINDOW_OPEN_FLAG_NEW_TAB, sel_list, NULL, NULL);
-	} else {
-		nemo_window_slot_open_location_full (nemo_window_get_active_slot (window), location,
-						 0, sel_list, NULL, NULL);
-	}
-
-	if (sel_list != NULL) {
-		nemo_file_list_free (sel_list);
+	window = nemo_application_open_in_new_window (application, gdk_screen_get_default (),
+	                                              location, selection);
+	if (window != NULL) {
+		gtk_window_set_startup_id (GTK_WINDOW (window), startup_id);
+		show_window_early (window);
 	}
 }
 
@@ -533,39 +727,24 @@ static void
 nemo_main_application_open (GApplication *app,
                             GFile       **files,
                             gint          n_files,
-                            const gchar  *options)
+                            G_GNUC_UNUSED const gchar  *hint)
 {
 	NemoMainApplication *self = NEMO_MAIN_APPLICATION (app);
 
-	gboolean open_in_tabs = FALSE;
-	gchar *geometry = NULL;
-	gboolean open_in_existing_window = strcmp (options, "EXISTING_WINDOW") == 0;
-	const char splitter = '=';
+	DEBUG ("Open called on the GApplication instance; %d files, open in tabs: %s, select: %s, geometry: '%s'",
+	       n_files,
+	       self->priv->open_in_tabs ? "yes" : "no",
+	       self->priv->select ? "yes" : "no",
+	       self->priv->geometry ? self->priv->geometry : "none");
 
-	g_debug ("Open called on the GApplication instance; %d files", n_files);
-
-	if (!open_in_existing_window) {
-		/* Check if local command line passed --geometry or --tabs */
-		if (strlen (options) > 0) {
-			gchar** split_options = g_strsplit (options, &splitter, 2);
-			if (strcmp (split_options[0], "NULL") != 0) {
-				geometry = g_strdup (split_options[0]);
-			}
-			sscanf (split_options[1], "%d", &open_in_tabs);
-			g_strfreev (split_options);
-		}
+	if (n_files == 1 && !self->priv->select && !self->priv->open_in_tabs &&
+	    (self->priv->tab_view != NULL || self->priv->tab_select != NULL)) {
+		open_moved_tab (self, files[0], gdk_screen_get_default ());
+		return;
 	}
 
-	DEBUG ("Open called on the GApplication instance; %d files, open in tabs: %s, geometry: '%s',"
-           "open in existing window: %s",
-           n_files,
-           open_in_tabs ? "yes" : "no",
-           geometry ? geometry : "none",
-           open_in_existing_window ? "yes" : "no");
-
-	open_windows (self, files, n_files, gdk_screen_get_default (), geometry, open_in_tabs, open_in_existing_window);
-
-    g_clear_pointer (&geometry, g_free);
+	open_windows (self, files, n_files, gdk_screen_get_default (),
+	              self->priv->geometry, self->priv->open_in_tabs, self->priv->select);
 }
 
 static void
@@ -585,10 +764,13 @@ nemo_main_application_finalize (GObject *object)
 
     nemo_bookmarks_exiting ();
 
+    unpublish_instance (application);
+
     g_clear_object (&application->priv->volume_monitor);
     g_free (application->priv->geometry);
+    g_free (application->priv->tab_view);
+    g_strfreev (application->priv->tab_select);
 
-    g_clear_object (&application->priv->dbus_manager);
     g_clear_object (&application->priv->fdb_manager);
 
     free_search_helpers ();
@@ -599,7 +781,7 @@ nemo_main_application_finalize (GObject *object)
 static gboolean
 do_cmdline_sanity_checks (NemoMainApplication *self,
 			  gboolean perform_self_check,
-			  gboolean version,
+			  G_GNUC_UNUSED gboolean version,
 			  gboolean kill_shell,
 			  gboolean open_in_tabs,
 			  gchar **remaining)
@@ -608,13 +790,13 @@ do_cmdline_sanity_checks (NemoMainApplication *self,
 
 	if (perform_self_check && (remaining != NULL || kill_shell)) {
 		g_printerr ("%s\n",
-			    _("--check cannot be used with other options."));
+			    _("--check can't be used with other options."));
 		goto out;
 	}
 
 	if (kill_shell && remaining != NULL) {
 		g_printerr ("%s\n",
-			    _("--quit cannot be used with URIs."));
+			    _("--quit can't be used with URIs."));
 		goto out;
 	}
 
@@ -622,7 +804,7 @@ do_cmdline_sanity_checks (NemoMainApplication *self,
 	    !open_in_tabs &&
 	    remaining != NULL && remaining[0] != NULL && remaining[1] != NULL) {
 		g_printerr ("%s\n",
-			    _("--geometry cannot be used with more than one URI."));
+			    _("--geometry can't be used with more than one URI."));
 		goto out;
 	}
 
@@ -657,16 +839,16 @@ nemo_main_application_local_command_line (GApplication *application,
 {
 	gboolean perform_self_check = FALSE;
 	gboolean version = FALSE;
+	gboolean about = FALSE;
 	gboolean browser = FALSE;
-	gboolean open_in_tabs = FALSE;
 	gboolean open_in_existing_window = FALSE;
 	gboolean kill_shell = FALSE;
 	gboolean no_default_window = FALSE;
     gboolean no_desktop_ignored = FALSE;
 	gboolean fix_cache = FALSE;
+	gboolean reset_config = FALSE;
     gboolean debug = FALSE;
 	gchar **remaining = NULL;
-    GApplicationFlags init_flags;
 	NemoMainApplication *self = NEMO_MAIN_APPLICATION (application);
 
 	const GOptionEntry options[] = {
@@ -679,6 +861,8 @@ nemo_main_application_local_command_line (GApplication *application,
 		  NULL, NULL },
 		{ "version", '\0', 0, G_OPTION_ARG_NONE, &version,
 		  N_("Show the version of the program."), NULL },
+		{ "about", '\0', 0, G_OPTION_ARG_NONE, &about,
+		  N_("Show the version, copyright, and license."), NULL },
 		{ "geometry", 'g', 0, G_OPTION_ARG_STRING, &self->priv->geometry,
 		  N_("Create the initial window with the given geometry. "
              "Examples: nemo --geometry=+100+100, nemo --geometry=600x400, nemo --geometry=600x400+100+100."), N_("GEOMETRY") },
@@ -686,58 +870,102 @@ nemo_main_application_local_command_line (GApplication *application,
 		  N_("Only create windows for explicitly specified URIs."), NULL },
         { "no-desktop", '\0', 0, G_OPTION_ARG_NONE, &no_desktop_ignored,
           N_("Ignored argument - left for compatibility only."), NULL },
-		{ "tabs", 't', 0, G_OPTION_ARG_NONE, &open_in_tabs,
+		{ "tabs", 't', 0, G_OPTION_ARG_NONE, &self->priv->open_in_tabs,
 		  N_("Open URIs in tabs."), NULL },
-		{ "existing-window", 0, 0, G_OPTION_ARG_NONE, &open_in_existing_window,
-		  N_("Open URIs in an existing window."), NULL },
+		{ "select", 's', 0, G_OPTION_ARG_NONE, &self->priv->select,
+		  N_("Open the folder holding each URI, with the item selected."), NULL },
+		/* How a tab moved out to a window of its own keeps its view and
+		 * selection. Only for one URI. */
+		{ "tab-view", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &self->priv->tab_view,
+		  NULL, NULL },
+		{ "tab-select", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING_ARRAY, &self->priv->tab_select,
+		  NULL, NULL },
+		/* Every launch is its own process now, so there is no window of ours
+		 * to join; the nearest thing is one window with a tab per URI. */
+		{ "existing-window", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &open_in_existing_window,
+		  NULL, NULL },
 		{ "fix-cache", '\0', 0, G_OPTION_ARG_NONE, &fix_cache,
 		  N_("Repair the user thumbnail cache - this can be useful if you're having trouble with file thumbnails.  Must be run as root"), NULL },
+		{ "reset", '\0', 0, G_OPTION_ARG_NONE, &reset_config,
+		  N_("Clear the settings and bookmarks, putting everything back to defaults. Nemo Anywhere must not be running."), NULL },
         { "debug", 0, 0, G_OPTION_ARG_NONE, &debug,
           "Enable debugging code.  Example usage: 'NEMO_DEBUG=Actions,Window nemo --debug'.  Use NEMO_DEBUG=help for more topics.", NULL },
 		{ "quit", 'q', 0, G_OPTION_ARG_NONE, &kill_shell, 
 		  N_("Quit Nemo."), NULL },
 		{ G_OPTION_REMAINING, 0, 0, G_OPTION_ARG_STRING_ARRAY, &remaining, NULL,  N_("[URI...]") },
 
-		{ NULL }
+		{ 0 }
 	};
 	GOptionContext *context;
 	GError *error = NULL;
 	gint argc = 0;
 	gchar **argv = NULL;
+	gboolean open_display = TRUE;
+	gint i;
 
 	*exit_status = EXIT_SUCCESS;
-
-	context = g_option_context_new (_("\n\nBrowse the file system with the file manager"));
-	g_option_context_add_main_entries (context, options, NULL);
-	g_option_context_add_group (context, gtk_get_option_group (TRUE));
 
 	argv = *arguments;
 	argc = g_strv_length (argv);
 
-	if (!g_option_context_parse (context, &argc, &argv, &error)) {
-		g_printerr ("Could not parse arguments: %s\n", error->message);
+	/* The GTK group opens the display as part of the parse, so with no screen
+	   the parse itself failed and --version never got looked at. A --display
+	   given alongside is still read, and used when a window is opened. */
+	for (i = 1; i < argc; i++) {
+		if (g_strcmp0 (argv[i], "--version") == 0 || g_strcmp0 (argv[i], "--about") == 0) {
+			open_display = FALSE;
+		}
+	}
+
+	context = g_option_context_new (_("\n\nBrowse the file system with the file manager"));
+	g_option_context_add_main_entries (context, options, NULL);
+	g_option_context_add_group (context, gtk_get_option_group (open_display));
+
+	/* The strv form frees what it takes out. The plain one leaves every parsed
+	   option behind, since g_application_run frees only what is left. */
+	if (!g_option_context_parse_strv (context, arguments, &error)) {
+		g_printerr ("Couldn't parse arguments: %s\n", error->message);
 		g_error_free (error);
 
 		*exit_status = EXIT_FAILURE;
 		goto out;
 	}
 
+#define NEMO_COPYRIGHT_LINE "Copyright \xc2\xa9 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu). Upstream copyrights held by the Nemo authors.\n"
+
 	if (version) {
-		g_print ("nemo-anywhere " VERSION "\n");
+		g_print ("nemo-anywhere %s\n" NEMO_COPYRIGHT_LINE, nemo_version_string ());
+		goto out;
+	}
+
+	if (about) {
+		g_print ("\nnemo-anywhere %s\n"
+			 NEMO_COPYRIGHT_LINE
+			 "Project: https://github.com/yottacore/nemo-anywhere\n"
+			 "Licensed under the GNU General Public License, version 2 only. Full text at:\n"
+			 "  https://spdx.org/licenses/GPL-2.0-only.html\n"
+			 "No warranty.\n"
+			 "\n"
+			 "A file manager that runs on its own, with nothing behind it to install.\n\n",
+			 nemo_version_string ());
 		goto out;
 	}
 
     if (debug) {
 #if (GLIB_CHECK_VERSION(2,80,0))
-        const gchar* const domains[] = { "Nemo", NULL };
+        const gchar* const domains[] = { "Nemo Anywhere", NULL };
         g_log_writer_default_set_debug_domains (domains);
 #else
         g_setenv ("G_MESSAGES_DEBUG", "all", TRUE);
 #endif
     }
 
+	if (open_in_existing_window) {
+		self->priv->open_in_tabs = TRUE;
+	}
+
 	if (!do_cmdline_sanity_checks (self, perform_self_check,
-				       version, kill_shell, open_in_tabs, remaining)) {
+				       version, kill_shell, self->priv->open_in_tabs, remaining)) {
 		*exit_status = EXIT_FAILURE;
 		goto out;
 	}
@@ -767,39 +995,77 @@ nemo_main_application_local_command_line (GApplication *application,
 	       "self checks %d",
 	       no_default_window, kill_shell, perform_self_check);
 
-    /* Keep our original flags handy */
-    init_flags = g_application_get_flags (application);
+	/* Non-unique: this is always the primary instance, whatever else is
+	 * running. Registering still gets the bus connection the copies find
+	 * each other on, where they use one, and runs startup, which puts this
+	 * copy in the list. */
+	if (!g_application_register (application, NULL, &error)) {
+		g_printerr ("Couldn't register Nemo Anywhere: %s\n", error->message);
+		g_clear_error (&error);
 
-    /* First try to register as a service (this allows our dbus activation to succeed
-     * if we're not already running */
-    g_application_set_flags (application, init_flags | G_APPLICATION_IS_SERVICE);
-    g_application_register (application, NULL, &error);
+		*exit_status = EXIT_FAILURE;
+		goto out;
+	}
 
-	if (error != NULL) {
-        g_debug ("Could not register nemo as a service, trying as a remote: %s", error->message);
-        g_clear_error (&error);
-    } else {
-        goto post_registration;
-    }
+	/* After registration, so a running copy is caught: it holds the settings in
+	 * memory and would write them straight back over anything cleared here. */
+	if (reset_config) {
+		GStrv running = other_instances (application);
+		gboolean busy = running != NULL && running[0] != NULL;
 
-    /* If service registration failed, try to connect to the existing instance */
-    g_application_set_flags (application, init_flags | G_APPLICATION_IS_LAUNCHER);
-    g_application_register (application, NULL, &error);
+		g_strfreev (running);
+		if (busy) {
+			g_printerr ("Nemo Anywhere is already running - quit it first, then --reset.\n");
+			*exit_status = EXIT_FAILURE;
+		} else {
+			char *settings, *shortcuts;
+			GError *set_error = NULL;
+			gboolean cleared = TRUE;
 
-    if (error != NULL) {
-        g_printerr ("Could not register nemo as a remote: %s\n", error->message);
-        g_clear_error (&error);
+			/* Clear the live store first so the flush leaves nothing queued,
+			 * then take the file itself - anything hand-written that nemo does
+			 * not recognize is part of "back to defaults" too. */
+			nemo_config_reset_all ();
+			nemo_config_flush ();
 
-        *exit_status = EXIT_FAILURE;
-        goto out;
-    }
+			settings = nemo_config_get_path ();
+			if (g_unlink (settings) != 0 && errno != ENOENT) {
+				g_printerr ("Couldn't remove %s: %s\n", settings, g_strerror (errno));
+				cleared = FALSE;
+			}
+			g_free (settings);
 
-post_registration:
+			/* Emptied rather than removed, since a missing file is what
+			 * sends the next start to upstream Nemo's shortcuts. No folder
+			 * means nothing to clear. */
+			shortcuts = nemo_get_accel_map_file ();
+			if (!g_file_set_contents (shortcuts, "", 0, &set_error)
+			    && !g_error_matches (set_error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+				g_printerr ("Couldn't empty %s: %s\n", shortcuts, set_error->message);
+				cleared = FALSE;
+			}
+			g_clear_error (&set_error);
+			g_free (shortcuts);
+
+			if (!nemo_bookmark_list_reset_files ()) {
+				cleared = FALSE;
+			}
+
+			if (cleared) {
+				g_print ("Settings and bookmarks cleared.\n");
+			} else {
+				*exit_status = EXIT_FAILURE;
+			}
+		}
+		goto out;
+	}
 
 	if (kill_shell) {
-		DEBUG ("Killing application, as requested");
-		g_action_group_activate_action (G_ACTION_GROUP (application),
-						"quit", NULL);
+		DEBUG ("Asking every running copy to quit");
+		if (!quit_other_instances (application)) {
+			g_printerr ("No session bus, so running copies can't be reached.\n");
+			*exit_status = EXIT_FAILURE;
+		}
 		goto out;
 	}
 
@@ -817,7 +1083,18 @@ post_registration:
 		file_array = g_ptr_array_new ();
 
 		for (idx = 0; remaining[idx] != NULL; idx++) {
+			char *expanded = eel_expand_user_input (remaining[idx]);
+
 			file = g_file_new_for_commandline_arg (remaining[idx]);
+
+			/* Same rule as the location bar: the literal wins, and a shell
+			 * that already expanded the argument leaves nothing to do here. */
+			if (expanded != NULL && !g_file_query_exists (file, NULL)) {
+				g_object_unref (file);
+				file = g_file_new_for_commandline_arg (expanded);
+			}
+			g_free (expanded);
+
 			if (file != NULL) {
 				g_ptr_array_add (file_array, file);
 			}
@@ -835,35 +1112,26 @@ post_registration:
 		files[0] = g_file_new_for_path (g_get_home_dir ());
 		files[1] = NULL;
 	}
-	/* Invoke "Open" to open in existing window or create new windows */
 	if (len > 0) {
-		gchar* concatOptions = g_malloc0(64);
-		if (open_in_existing_window) {
-			g_stpcpy (concatOptions, "EXISTING_WINDOW");
-		} else {
-			if (self->priv->geometry == NULL) {
-				g_snprintf (concatOptions, 64, "NULL=%d", open_in_tabs);
-			} else {
-				g_snprintf (concatOptions, 64, "%s=%d", self->priv->geometry, open_in_tabs);
-			}
-		}
-		g_application_open (application, files, len, concatOptions);
-		g_free (concatOptions);
+		g_application_open (application, files, len, "");
 	}
 
 	for (idx = 0; idx < len; idx++) {
+		EEL_ANALYZER_SKIP ("null-dereference") // files has len of them, from the array or the default above
+		// codeql[cpp/missing-null-test] the same
 		g_object_unref (files[idx]);
+		EEL_ANALYZER_END
 	}
 	g_free (files);
 
  out:
 	g_option_context_free (context);
 
-	return TRUE;	
+	return TRUE;
 }
 
 static void
-menu_state_changed_callback (NemoMainApplication *self)
+menu_state_changed_callback (G_GNUC_UNUSED NemoMainApplication *self)
 {
     if (!nemo_config_get_boolean (nemo_window_state, NEMO_WINDOW_STATE_START_WITH_MENU_BAR) &&
         !nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_DISABLE_MENU_WARNING)) {
@@ -899,6 +1167,7 @@ menu_state_changed_callback (NemoMainApplication *self)
                          "active",
                          NEMO_CONFIG_BIND_DEFAULT);
 
+        eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
         gtk_widget_show_all (dialog);
 
         g_signal_connect (dialog, "response",
@@ -912,9 +1181,12 @@ nemo_main_application_continue_startup (NemoApplication *app)
 {
 	NemoMainApplication *self = NEMO_MAIN_APPLICATION (app);
 
-	/* create DBus manager */
-	self->priv->dbus_manager = nemo_dbus_manager_new ();
+#ifndef G_OS_WIN32
+	/* Would start a session bus on Windows, where nobody asks for it. */
 	self->priv->fdb_manager = nemo_freedesktop_dbus_new ();
+#endif
+	publish_instance (self);
+	refresh_dbus_service_file (self);
 
     /* Check the user's ~/.config/nemo directory and post warnings
      * if there are problems.
@@ -926,9 +1198,7 @@ nemo_main_application_continue_startup (NemoApplication *app)
 	nemo_icon_view_register ();
 	nemo_list_view_register ();
 	nemo_icon_view_compact_register ();
-#if defined(ENABLE_EMPTY_VIEW) && ENABLE_EMPTY_VIEW
-	nemo_empty_view_register ();
-#endif
+	nemo_icon_view_image_register ();
 
 	/* Watch for unmounts so we can close open windows */
 	/* TODO-gio: This should be using the UNMOUNTED feature of GFileMonitor instead */
@@ -938,21 +1208,23 @@ nemo_main_application_continue_startup (NemoApplication *app)
 	g_signal_connect_object (self->priv->volume_monitor, "mount_added",
 				 G_CALLBACK (mount_added_callback), self, 0);
 
-    g_signal_connect_swapped (nemo_window_state, "changed::" NEMO_WINDOW_STATE_START_WITH_MENU_BAR,
-                              G_CALLBACK (menu_state_changed_callback), self);
+    g_signal_connect_object (nemo_window_state, "changed::" NEMO_WINDOW_STATE_START_WITH_MENU_BAR,
+                             G_CALLBACK (menu_state_changed_callback), self, G_CONNECT_SWAPPED);
 }
 
 static void
-nemo_desktop_application_continue_quit (NemoApplication *app)
+nemo_desktop_application_continue_quit (G_GNUC_UNUSED NemoApplication *app)
 {
 }
 
+/* A notice outlives the program on the notification server, and an unmount
+ * still running at quit would never take it down. */
 static void
-nemo_main_application_quit_mainloop (GApplication *app)
+nemo_main_application_shutdown (GApplication *app)
 {
-    nemo_main_application_notify_unmount_done (NEMO_APPLICATION (app), NULL);
+    g_application_withdraw_notification (app, NEMO_NOTIFICATION_UNMOUNT_ID_PENDING);
 
-    G_APPLICATION_CLASS (nemo_main_application_parent_class)->quit_mainloop (app);
+    G_APPLICATION_CLASS (nemo_main_application_parent_class)->shutdown (app);
 }
 
 static void
@@ -968,7 +1240,7 @@ nemo_main_application_class_init (NemoMainApplicationClass *class)
     application_class = G_APPLICATION_CLASS (class);
     application_class->open = nemo_main_application_open;
     application_class->local_command_line = nemo_main_application_local_command_line;
-    application_class->quit_mainloop = nemo_main_application_quit_mainloop;
+    application_class->shutdown = nemo_main_application_shutdown;
 
     nemo_app_class = NEMO_APPLICATION_CLASS (class);
     nemo_app_class->open_location = nemo_main_application_open_location;
@@ -982,12 +1254,12 @@ nemo_main_application_class_init (NemoMainApplicationClass *class)
     g_type_class_add_private (class, sizeof (NemoMainApplicationPriv));
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 NemoApplication *
 nemo_main_application_get_singleton (void)
 {
     return nemo_application_initialize_singleton (NEMO_TYPE_MAIN_APPLICATION,
                                                   "application-id", "org.NemoAnywhere",
-                                                  "flags", G_APPLICATION_HANDLES_OPEN,
-                                                  "register-session", TRUE,
+                                                  "flags", G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE,
                                                   NULL);
 }

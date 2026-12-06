@@ -26,6 +26,7 @@
  *                           split into separate file just for convenience.
  */
 #include <config.h>
+#include <libnemo-private/nemo-version.h>
 
 #include <locale.h>
 
@@ -43,11 +44,13 @@
 #include "nemo-icon-view.h"
 #include "nemo-list-view.h"
 #include "nemo-toolbar.h"
+#include "nemo-shortcuts-window.h"
 
 #include <gtk/gtk.h>
 #include <gio/gio.h>
 #include <glib/gi18n.h>
 
+#include <eel/eel-gnome-extensions.h>
 #include <eel/eel-vfs-extensions.h>
 #include <eel/eel-gtk-extensions.h>
 #include <eel/eel-stock-dialogs.h>
@@ -55,6 +58,7 @@
 #include <libnemo-extension/nemo-menu-provider.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-global-preferences.h>
+#include <libnemo-private/nemo-paste-target.h>
 #include <libnemo-private/nemo-icon-names.h>
 #include <libnemo-private/nemo-ui-utilities.h>
 #include <libnemo-private/nemo-module.h>
@@ -64,6 +68,7 @@
 #include <libnemo-private/nemo-search-engine.h>
 #include <libnemo-private/nemo-signaller.h>
 #include <libnemo-private/nemo-trash-monitor.h>
+#include <libnemo-private/nemo-shortcuts.h>
 #include <string.h>
 
 #define MENU_PATH_EXTENSION_ACTIONS                     "/MenuBar/File/Extension Actions"
@@ -81,14 +86,13 @@ enum {
     ICON_VIEW,
     LIST_VIEW,
     COMPACT_VIEW,
-    SIDEBAR_PLACES,
-    SIDEBAR_TREE,
+    IMAGE_VIEW,
     TOOLBAR_PATHBAR,
     TOOLBAR_ENTRY
 };
 
 static void
-action_close_window_slot_callback (GtkAction *action,
+action_close_window_slot_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer user_data)
 {
 	NemoWindow *window;
@@ -97,11 +101,12 @@ action_close_window_slot_callback (GtkAction *action,
 	window = NEMO_WINDOW (user_data);
 	slot = nemo_window_get_active_slot (window);
 
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_pane_close_slot (slot->pane, slot);
 }
 
 static void
-action_connect_to_server_callback (GtkAction *action,
+action_connect_to_server_callback (G_GNUC_UNUSED GtkAction *action,
 				   gpointer user_data)
 {
 	NemoWindow *window = NEMO_WINDOW (user_data);
@@ -113,7 +118,7 @@ action_connect_to_server_callback (GtkAction *action,
 }
 
 static void
-action_stop_callback (GtkAction *action,
+action_stop_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer user_data)
 {
 	NemoWindow *window;
@@ -122,6 +127,7 @@ action_stop_callback (GtkAction *action,
 	window = NEMO_WINDOW (user_data);
 	slot = nemo_window_get_active_slot (window);
 
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_stop_loading (slot);
 }
 
@@ -138,7 +144,7 @@ action_undo_callback (GtkAction *action,
 #endif
 
 static void
-action_home_callback (GtkAction *action,
+action_home_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer user_data)
 {
     NemoWindow *window;
@@ -148,11 +154,12 @@ action_home_callback (GtkAction *action,
 
     slot = nemo_window_get_active_slot (window);
 
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     nemo_window_slot_go_home (slot, nemo_event_get_window_open_flags ());
 }
 
 static void
-action_go_to_computer_callback (GtkAction *action,
+action_go_to_computer_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
 	NemoWindow *window;
@@ -163,13 +170,14 @@ action_go_to_computer_callback (GtkAction *action,
 	slot = nemo_window_get_active_slot (window);
 
 	computer = g_file_new_for_uri (COMPUTER_URI);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_open_location (slot, computer,
 					    nemo_event_get_window_open_flags ());
 	g_object_unref (computer);
 }
 
 static void
-action_go_to_network_callback (GtkAction *action,
+action_go_to_network_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
 	NemoWindow *window;
@@ -180,13 +188,14 @@ action_go_to_network_callback (GtkAction *action,
 	slot = nemo_window_get_active_slot (window);
 
 	network = g_file_new_for_uri (NETWORK_URI);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_open_location (slot, network,
 					    nemo_event_get_window_open_flags ());
 	g_object_unref (network);
 }
 
 static void
-action_go_to_templates_callback (GtkAction *action,
+action_go_to_templates_callback (G_GNUC_UNUSED GtkAction *action,
 				 gpointer user_data)
 {
 	NemoWindow *window;
@@ -201,13 +210,14 @@ action_go_to_templates_callback (GtkAction *action,
 	path = nemo_get_templates_directory ();
 	location = g_file_new_for_path (path);
 	g_free (path);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_open_location (slot, location,
 					    nemo_event_get_window_open_flags ());
 	g_object_unref (location);
 }
 
 static void
-action_go_to_trash_callback (GtkAction *action,
+action_go_to_trash_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer user_data)
 {
 	NemoWindow *window;
@@ -218,18 +228,20 @@ action_go_to_trash_callback (GtkAction *action,
 	slot = nemo_window_get_active_slot (window);
 
 	trash = g_file_new_for_uri ("trash:///");
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_open_location (slot, trash,
 					    nemo_event_get_window_open_flags ());
 	g_object_unref (trash);
 }
 
 static void
-action_reload_callback (GtkAction *action,
+action_reload_callback (G_GNUC_UNUSED GtkAction *action,
 			gpointer user_data)
 {
 	NemoWindowSlot *slot;
 
 	slot = nemo_window_get_active_slot (NEMO_WINDOW (user_data));
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_queue_reload (slot, TRUE);
 }
 
@@ -240,30 +252,65 @@ get_current_view (NemoWindow *window)
 	NemoView *view;
 
 	slot = nemo_window_get_active_slot (window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	view = nemo_window_slot_get_current_view (slot);
 
 	return view;
 }
 
+/* direction 0 is the normal size. */
 static void
-action_zoom_in_callback (GtkAction *action,
+zoom_with_window (NemoWindow *window,
+		  int         direction)
+{
+	NemoView *view;
+	gint before;
+
+	view = get_current_view (window);
+	if (view == NULL) {
+		return;
+	}
+
+	before = nemo_view_get_icon_size (view);
+	if (direction == 0) {
+		nemo_view_restore_default_icon_size (view);
+	} else {
+		nemo_view_bump_icon_size (view, direction);
+	}
+
+	nemo_window_resize_for_zoom (window, view, before, nemo_view_get_icon_size (view));
+}
+
+static void
+action_zoom_in_callback (G_GNUC_UNUSED GtkAction *action,
 			 gpointer user_data)
 {
-    nemo_view_bump_zoom_level (get_current_view (user_data), 1);
+	zoom_with_window (NEMO_WINDOW (user_data), 1);
 }
 
 static void
-action_zoom_out_callback (GtkAction *action,
+action_zoom_out_callback (G_GNUC_UNUSED GtkAction *action,
 			  gpointer user_data)
 {
-    nemo_view_bump_zoom_level (get_current_view (user_data), -1);
+	zoom_with_window (NEMO_WINDOW (user_data), -1);
 }
 
 static void
-action_zoom_normal_callback (GtkAction *action,
+action_zoom_normal_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer user_data)
 {
-    nemo_view_restore_default_zoom_level (get_current_view (user_data));
+	zoom_with_window (NEMO_WINDOW (user_data), 0);
+}
+
+/* Windows marks hidden files with an attribute and treats a leading dot as an
+ * ordinary character, so the dot-file convention gets a switch of its own there.
+ * The item is hidden on every other platform, where one switch covers both. */
+static void
+action_show_dot_files_callback (GtkAction *action,
+				G_GNUC_UNUSED gpointer callback_data)
+{
+	nemo_config_set_boolean (nemo_windows_preferences, NEMO_PREFERENCES_SHOW_DOT_FILES,
+				 gtk_toggle_action_get_active (GTK_TOGGLE_ACTION (action)));
 }
 
 static void
@@ -282,10 +329,27 @@ action_show_hidden_files_callback (GtkAction *action,
 	}
 
 	nemo_window_set_hidden_files_mode (window, mode);
+
+#ifdef G_OS_WIN32
+	/* One keystroke shows both kinds of hidden, and puts them back in step if
+	 * they were set apart. The dot-file item is ticked here since neither
+	 * toggle watches the setting. */
+	{
+		gboolean       on = (mode == NEMO_WINDOW_SHOW_HIDDEN_FILES_ENABLE);
+		GtkActionGroup *group = nemo_window_get_main_action_group (window);
+		GtkAction      *dot = gtk_action_group_get_action (group, NEMO_ACTION_SHOW_DOT_FILES);
+
+		nemo_global_preferences_set_show_all_hidden (on);
+
+		g_signal_handlers_block_by_func (dot, action_show_dot_files_callback, window);
+		gtk_toggle_action_set_active (GTK_TOGGLE_ACTION (dot), on);
+		g_signal_handlers_unblock_by_func (dot, action_show_dot_files_callback, window);
+	}
+#endif
 }
 
 static void
-action_preferences_callback (GtkAction *action,
+action_preferences_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer user_data)
 {
 	GtkWindow *window;
@@ -295,15 +359,32 @@ action_preferences_callback (GtkAction *action,
 	nemo_file_management_properties_dialog_show (window, NULL);
 }
 
+static gboolean
+about_link_activated (GtkAboutDialog *about,
+		      const gchar    *uri,
+		      G_GNUC_UNUSED gpointer user_data)
+{
+	GError *error = NULL;
+
+	if (!nemo_show_uri (GTK_WINDOW (about), uri, &error)) {
+		eel_show_error_dialog (_("Couldn't open the link."), error->message, GTK_WINDOW (about));
+		g_error_free (error);
+	}
+
+	return TRUE;
+}
+
 static void
-action_about_nemo_callback (GtkAction *action,
+action_about_nemo_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
 	const gchar *license[] = {
+		/* The copyright label escapes markup, so the link goes here, where
+		 * GTK makes any URL clickable. */
+		N_("Licensed under GNU GPL v2: https://opensource.org/license/GPL-2.0"),
 		N_("Nemo is free software; you can redistribute it and/or modify "
 		   "it under the terms of the GNU General Public License as published by "
-		   "the Free Software Foundation; either version 2 of the License, or "
-		   "(at your option) any later version."),
+		   "the Free Software Foundation; version 2 of the License only."),
 		N_("Nemo is distributed in the hope that it will be useful, "
 		   "but WITHOUT ANY WARRANTY; without even the implied warranty of "
 		   "MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the "
@@ -312,37 +393,57 @@ action_about_nemo_callback (GtkAction *action,
 		   "along with Nemo; if not, write to the Free Software Foundation, Inc., "
 		   "51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA")
 	};
+	GtkWidget *about;
 	gchar *license_trans;
-	GDateTime *date;
+	gchar *uptime;
+	gchar *running;
+	gchar *comments;
 
 	license_trans = g_strjoin ("\n\n", _(license[0]), _(license[1]),
-					     _(license[2]), NULL);
+					     _(license[2]), _(license[3]), NULL);
 
-	date = g_date_time_new_now_local ();
+	uptime = nemo_format_uptime (nemo_get_uptime_seconds ());
+	running = g_strdup_printf (_("Running for %s."), uptime);
+	comments = g_strconcat (_("Nemo Anywhere lets you organize "
+				  "files and folders, both on "
+				  "your computer and online."),
+				"\n\n", running, NULL);
 
-	gtk_show_about_dialog (GTK_WINDOW (user_data),
+	about = g_object_new (GTK_TYPE_ABOUT_DIALOG,
 			       "program-name", _("Nemo Anywhere"),
-			       "version", VERSION,
-			       "comments", _("Nemo Anywhere lets you organize "
-					     "files and folders, both on "
-					     "your computer and online."),
+			       "version", nemo_version_string (),
+			       "copyright", "Copyright \xc2\xa9 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)\n"
+					    "Upstream code Copyrights \xc2\xa9 Nemo authors",
+			       "website", "https://github.com/yottacore/nemo-anywhere",
+			       "comments", comments,
 			       "license", license_trans,
 			       "wrap-license", TRUE,
 			      "logo-icon-name", "nemo-anywhere",
+			      "transient-for", user_data,
+			      "modal", TRUE,
+			      "destroy-with-parent", TRUE,
 			      NULL);
+	/* On Windows GTK's own handler opens them through GLib's spawn helper. */
+	g_signal_connect (about, "activate-link", G_CALLBACK (about_link_activated), NULL);
+	g_signal_connect (about, "response", G_CALLBACK (gtk_widget_destroy), NULL);
+	eel_gtk_tabs_keep_focus_off_within (about);
+	gtk_window_present (GTK_WINDOW (about));
 
 	g_free (license_trans);
-	g_date_time_unref (date);
+	g_free (comments);
+	g_free (running);
+	g_free (uptime);
 }
 
 static void
-action_up_callback (GtkAction *action,
+action_up_callback (G_GNUC_UNUSED GtkAction *action,
 		     gpointer user_data)
 {
 	NemoWindow *window = user_data;
 	NemoWindowSlot *slot;
 
 	slot = nemo_window_get_active_slot (window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	nemo_window_slot_go_up (slot, nemo_event_get_window_open_flags ());
 }
 
@@ -371,9 +472,7 @@ action_nemo_manual_callback (GtkAction *action,
 		helpuri = "help:gnome-help/files";
 	}
 
-	gtk_show_uri (gtk_window_get_screen (GTK_WINDOW (window)),
-		      helpuri,
-		      gtk_get_current_event_time (), &error);
+	nemo_show_uri (GTK_WINDOW (window), helpuri, &error);
 
 	if (error) {
 		dialog = gtk_message_dialog_new (GTK_WINDOW (window),
@@ -382,6 +481,7 @@ action_nemo_manual_callback (GtkAction *action,
 						 GTK_BUTTONS_OK,
 						 _("There was an error displaying help: \n%s"),
 						 error->message);
+		eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
 		g_signal_connect (G_OBJECT (dialog), "response",
 				  G_CALLBACK (gtk_widget_destroy),
 				  NULL);
@@ -393,11 +493,14 @@ action_nemo_manual_callback (GtkAction *action,
 }
 
 static void
-action_show_shortcuts_window (GtkAction *action,
+action_show_shortcuts_window (G_GNUC_UNUSED GtkAction *action,
                               gpointer user_data)
 {
     NemoWindow *window;
     static GtkWidget *shortcuts_window;
+    static GObject *paste_key_shortcut;
+    const NemoPasteKey *paste_key;
+    gboolean primary_i_inverts;
 
     window = NEMO_WINDOW (user_data);
 
@@ -406,9 +509,12 @@ action_show_shortcuts_window (GtkAction *action,
         GtkBuilder *builder;
 
         builder = gtk_builder_new_from_resource ("/org/nemo/nemo-shortcuts.ui");
-        shortcuts_window = GTK_WIDGET (gtk_builder_get_object (builder, "keyboard_shortcuts"));
+        shortcuts_window = nemo_shortcuts_window_take (builder);
+        paste_key_shortcut = gtk_builder_get_object (builder, "shortcut_paste_key");
 
         gtk_window_set_position (GTK_WINDOW (shortcuts_window), GTK_WIN_POS_CENTER);
+        /* A section too long for one page gets page buttons. */
+        eel_gtk_tabs_keep_focus_off_within (shortcuts_window);
 
         g_signal_connect (shortcuts_window, "destroy",
                           G_CALLBACK (gtk_widget_destroyed), &shortcuts_window);
@@ -421,7 +527,19 @@ action_show_shortcuts_window (GtkAction *action,
         gtk_window_set_transient_for (GTK_WINDOW (shortcuts_window), GTK_WINDOW (window));
     }
 
+    /* Ctrl+I follows the selection model, which can change while this is kept. */
+    primary_i_inverts = nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE;
+
+    /* So does Ctrl+Shift+V, by the target setting. */
+    paste_key = nemo_paste_target_key (nemo_global_preferences_get_paste_target ());
+    if (paste_key != NULL) {
+        g_object_set (paste_key_shortcut, "title", _(paste_key->title), NULL);
+    }
+    nemo_shortcuts_window_set_unused (shortcuts_window, "shortcut_paste_key", paste_key == NULL);
+
     gtk_widget_show_all (shortcuts_window);
+    /* After show_all, which would show a row with no keys. */
+    nemo_shortcuts_window_show_keys (shortcuts_window, primary_i_inverts);
     gtk_window_present (GTK_WINDOW (shortcuts_window));
 }
 
@@ -444,7 +562,7 @@ menu_item_select_cb (GtkMenuItem *proxy,
 }
 
 static void
-menu_item_deselect_cb (GtkMenuItem *proxy,
+menu_item_deselect_cb (G_GNUC_UNUSED GtkMenuItem *proxy,
 		       NemoWindow *window)
 {
 	gtk_statusbar_pop (GTK_STATUSBAR (window->details->statusbar),
@@ -452,8 +570,8 @@ menu_item_deselect_cb (GtkMenuItem *proxy,
 }
 
 static void
-disconnect_proxy_cb (GtkUIManager *manager,
-		     GtkAction *action,
+disconnect_proxy_cb (G_GNUC_UNUSED GtkUIManager *manager,
+		     G_GNUC_UNUSED GtkAction *action,
 		     GtkWidget *proxy,
 		     NemoWindow *window)
 {
@@ -466,8 +584,8 @@ disconnect_proxy_cb (GtkUIManager *manager,
 }
 
 static void
-trash_state_changed_cb (NemoTrashMonitor *monitor,
-			gboolean state,
+trash_state_changed_cb (G_GNUC_UNUSED NemoTrashMonitor *monitor,
+			G_GNUC_UNUSED gboolean state,
 			NemoWindow *window)
 {
 	GtkActionGroup *action_group;
@@ -501,14 +619,14 @@ nemo_window_initialize_trash_icon_monitor (NemoWindow *window)
 #define MENU_ITEM_MAX_WIDTH_CHARS 32
 
 static void
-action_close_all_windows_callback (GtkAction *action,
-				   gpointer user_data)
+action_close_all_windows_callback (G_GNUC_UNUSED GtkAction *action,
+				   G_GNUC_UNUSED gpointer user_data)
 {
 	nemo_application_close_all_windows (nemo_application_get_singleton ());
 }
 
 static void
-action_back_callback (GtkAction *action,
+action_back_callback (G_GNUC_UNUSED GtkAction *action,
 		      gpointer user_data)
 {
 	nemo_window_back_or_forward (NEMO_WINDOW (user_data),
@@ -516,7 +634,7 @@ action_back_callback (GtkAction *action,
 }
 
 static void
-action_forward_callback (GtkAction *action,
+action_forward_callback (G_GNUC_UNUSED GtkAction *action,
 			 gpointer user_data)
 {
 	nemo_window_back_or_forward (NEMO_WINDOW (user_data),
@@ -524,14 +642,14 @@ action_forward_callback (GtkAction *action,
 }
 
 static void
-action_split_view_switch_next_pane_callback(GtkAction *action,
+action_split_view_switch_next_pane_callback(G_GNUC_UNUSED GtkAction *action,
 					    gpointer user_data)
 {
 	nemo_window_pane_grab_focus (nemo_window_get_next_pane (NEMO_WINDOW (user_data)));
 }
 
 static void
-action_split_view_same_location_callback (GtkAction *action,
+action_split_view_same_location_callback (G_GNUC_UNUSED GtkAction *action,
 					  gpointer user_data)
 {
 	NemoWindow *window;
@@ -642,30 +760,7 @@ action_split_view_callback (GtkAction *action,
 }
 
 static void
-sidebar_radio_entry_changed_cb (GtkAction *action,
-                GtkRadioAction *current,
-                gpointer user_data)
-{
-    gint current_value;
-    NemoWindow *window = NEMO_WINDOW (user_data);
-
-    current_value = gtk_radio_action_get_current_value (current);
-
-    switch (current_value) {
-        case SIDEBAR_PLACES:
-            nemo_window_set_sidebar_id (window, NEMO_WINDOW_SIDEBAR_PLACES);
-            break;
-        case SIDEBAR_TREE:
-            nemo_window_set_sidebar_id (window, NEMO_WINDOW_SIDEBAR_TREE);
-            break;
-        default:
-            ;
-            break;
-    }
-}
-
-static void
-view_radio_entry_changed_cb (GtkAction *action,
+view_radio_entry_changed_cb (G_GNUC_UNUSED GtkAction *action,
                              GtkRadioAction *current,
                              gpointer user_data)
 {
@@ -684,6 +779,9 @@ view_radio_entry_changed_cb (GtkAction *action,
         case COMPACT_VIEW:
             set_content_view_type (window, FM_COMPACT_VIEW_ID);
             break;
+        case IMAGE_VIEW:
+            set_content_view_type (window, NEMO_IMAGE_VIEW_ID);
+            break;
         default:
             ;
             break;
@@ -691,7 +789,7 @@ view_radio_entry_changed_cb (GtkAction *action,
 }
 
 static void
-toolbar_radio_entry_changed_cb (GtkAction *action,
+toolbar_radio_entry_changed_cb (G_GNUC_UNUSED GtkAction *action,
                                 GtkRadioAction *current,
                                 gpointer user_data)
 {
@@ -719,36 +817,6 @@ toolbar_radio_entry_changed_cb (GtkAction *action,
     }
 }
 
-/* TODO: bind all of this with nemo_config_bind and GBinding */
-static guint
-sidebar_id_to_value (const gchar *sidebar_id)
-{
-	guint retval = SIDEBAR_PLACES;
-
-	if (g_strcmp0 (sidebar_id, NEMO_WINDOW_SIDEBAR_TREE) == 0)
-		retval = SIDEBAR_TREE;
-
-	return retval;
-}
-
-static void
-update_side_bar_radio_buttons (NemoWindow *window)
-{
-    GtkActionGroup *action_group;
-    GtkAction *action;
-    guint current_value;
-
-    action_group = nemo_window_get_main_action_group (window);
-
-    action = gtk_action_group_get_action (action_group,
-                          "Sidebar Places");
-    current_value = sidebar_id_to_value (nemo_window_get_sidebar_id (window));
-
-    g_signal_handlers_block_by_func (action, sidebar_radio_entry_changed_cb, window);
-    gtk_radio_action_set_current_value (GTK_RADIO_ACTION (action), current_value);
-    g_signal_handlers_unblock_by_func (action, sidebar_radio_entry_changed_cb, window);
-}
-
 void
 nemo_window_update_show_hide_ui_elements (NemoWindow *window)
 {
@@ -767,8 +835,6 @@ nemo_window_update_show_hide_ui_elements (NemoWindow *window)
 
 	nemo_window_update_split_view_actions_sensitivity (window);
 
-    update_side_bar_radio_buttons (window);
-
     pane = nemo_window_get_active_pane (window);
     if (pane != NULL) {
         action_group = nemo_window_pane_get_toolbar_action_group (pane);
@@ -783,22 +849,22 @@ nemo_window_update_show_hide_ui_elements (NemoWindow *window)
 }
 
 static void
-action_add_bookmark_callback (GtkAction *action,
+action_add_bookmark_callback (G_GNUC_UNUSED GtkAction *action,
 			      gpointer user_data)
 {
     nemo_window_add_bookmark_for_current_location (NEMO_WINDOW (user_data));
 }
 
 static void
-action_edit_bookmarks_callback (GtkAction *action,
+action_edit_bookmarks_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
     nemo_window_edit_bookmarks (NEMO_WINDOW (user_data));
 }
 
 static void
-connect_proxy_cb (GtkActionGroup *action_group,
-                  GtkAction *action,
+connect_proxy_cb (G_GNUC_UNUSED GtkActionGroup *action_group,
+                  G_GNUC_UNUSED GtkAction *action,
                   GtkWidget *proxy,
                   NemoWindow *window)
 {
@@ -821,7 +887,7 @@ connect_proxy_cb (GtkActionGroup *action_group,
 }
 
 static void
-action_new_window_callback (GtkAction *action,
+action_new_window_callback (G_GNUC_UNUSED GtkAction *action,
                             gpointer user_data)
 {
     NemoWindow *current_window;
@@ -830,37 +896,19 @@ action_new_window_callback (GtkAction *action,
 
     {
         NemoApplication *application;
-        NemoWindow *new_window;
         gchar *uri;
         GFile *loc;
 
+        /* From a search, the new window gets the folder searched. */
         uri = nemo_window_slot_get_current_uri (nemo_window_get_active_slot (current_window));
-
-        if (eel_uri_is_search (uri)) {
-            NemoDirectory *dir;
-            NemoQuery *query;
-
-            dir = nemo_directory_get_by_uri (uri);
-            query = nemo_search_directory_get_query (NEMO_SEARCH_DIRECTORY (dir));
-
-            if (query != NULL) {
-                g_free (uri);
-
-                uri = nemo_query_get_location (query);
-                g_object_unref (query);
-            }
-
-            nemo_directory_unref (dir);
-        }
-
         loc = g_file_new_for_uri (uri);
 
         application = nemo_application_get_singleton ();
 
-        new_window = nemo_application_create_window (application,
-                                                     gtk_window_get_screen (GTK_WINDOW (current_window)));
-
-        nemo_window_slot_open_location (nemo_window_get_active_slot (new_window), loc, 0);
+        // codeql[cpp/missing-null-test] set when the application starts, before any window
+        nemo_application_open_in_new_window (application,
+                                             gtk_window_get_screen (GTK_WINDOW (current_window)),
+                                             loc, NULL);
 
         g_object_unref (loc);
         g_free (uri);
@@ -868,13 +916,49 @@ action_new_window_callback (GtkAction *action,
 }
 
 static void
-action_new_tab_callback (GtkAction *action,
+action_new_tab_callback (G_GNUC_UNUSED GtkAction *action,
 			 gpointer user_data)
 {
 	NemoWindow *window;
 
 	window = NEMO_WINDOW (user_data);
 	nemo_window_new_tab (window);
+}
+
+/* Ctrl+Shift+T opens the selected folders in new tabs, as it always did, and
+   a new tab for the folder in view when none are selected. A selected file
+   would open in its program, which isn't what a tab key should do. The view's
+   "Open in new tab" gives the key up to this, so only one of them has it. */
+static void
+action_new_tab_accel_callback (G_GNUC_UNUSED GtkAction *action,
+			       gpointer   user_data)
+{
+	NemoWindow *window = NEMO_WINDOW (user_data);
+	NemoWindowSlot *slot = nemo_window_get_active_slot (window);
+	GList *selection = NULL, *l;
+	gboolean folders = FALSE;
+
+	if (slot != NULL && slot->content_view != NULL) {
+		selection = nemo_view_get_selection (slot->content_view);
+	}
+
+	folders = selection != NULL;
+	for (l = selection; l != NULL; l = l->next) {
+		if (!nemo_file_is_directory (NEMO_FILE (l->data))) {
+			folders = FALSE;
+			break;
+		}
+	}
+
+	if (folders) {
+		// codeql[cpp/missing-null-test] a window has its first pane before this runs
+		nemo_view_activate_files (slot->content_view, selection,
+					  NEMO_WINDOW_OPEN_FLAG_NEW_TAB, FALSE);
+	} else {
+		nemo_window_new_tab (window);
+	}
+
+	nemo_file_list_free (selection);
 }
 
 void action_toggle_location_entry_callback (GtkToggleAction *action, gpointer user_data);
@@ -911,7 +995,7 @@ toggle_location_entry (NemoWindow     *window,
 }
 
 void
-action_toggle_location_entry_callback (GtkToggleAction *action,
+action_toggle_location_entry_callback (G_GNUC_UNUSED GtkToggleAction *action,
                                         gpointer user_data)
 {
     NemoWindow *window = user_data;
@@ -929,7 +1013,7 @@ void nemo_window_show_location_entry (NemoWindow *window) {
 }
 
 static void
-action_menu_edit_location_callback (GtkAction *action,
+action_menu_edit_location_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
 	NemoWindow *window = user_data;
@@ -954,6 +1038,7 @@ action_show_thumbnails_callback (GtkAction * action,
     pane = nemo_window_get_active_pane(window);
 
     value = gtk_toggle_action_get_active (GTK_TOGGLE_ACTION (action));
+    // codeql[cpp/missing-null-test] a window has its first pane before this runs
     nemo_window_slot_set_show_thumbnails(slot, value);
 
     toolbar_set_show_thumbnails_button (value, pane);
@@ -971,7 +1056,7 @@ set_content_view_type(NemoWindow *window,
 }
 
 static void
-action_icon_view_callback (GtkAction *action,
+action_icon_view_callback (G_GNUC_UNUSED GtkAction *action,
                            gpointer user_data)
 {
     NemoWindow *window;
@@ -983,7 +1068,7 @@ action_icon_view_callback (GtkAction *action,
 
 
 static void
-action_list_view_callback (GtkAction *action,
+action_list_view_callback (G_GNUC_UNUSED GtkAction *action,
                            gpointer user_data)
 {
     NemoWindow *window;
@@ -995,7 +1080,7 @@ action_list_view_callback (GtkAction *action,
 
 
 static void
-action_compact_view_callback (GtkAction *action,
+action_compact_view_callback (G_GNUC_UNUSED GtkAction *action,
                            gpointer user_data)
 {
     NemoWindow *window;
@@ -1003,6 +1088,13 @@ action_compact_view_callback (GtkAction *action,
     window = NEMO_WINDOW (user_data);
 
     set_content_view_type (window, FM_COMPACT_VIEW_ID);
+}
+
+static void
+action_image_view_callback (G_GNUC_UNUSED GtkAction *action,
+                            gpointer user_data)
+{
+    set_content_view_type (NEMO_WINDOW (user_data), NEMO_IMAGE_VIEW_ID);
 }
 
 guint
@@ -1014,6 +1106,8 @@ action_for_view_id (const char *view_id)
         return LIST_VIEW;
     } else if (g_strcmp0(view_id, FM_COMPACT_VIEW_ID) == 0) {
         return COMPACT_VIEW;
+    } else if (g_strcmp0(view_id, NEMO_IMAGE_VIEW_ID) == 0) {
+        return IMAGE_VIEW;
     } else {
         return NULL_VIEW;
     }
@@ -1022,7 +1116,7 @@ action_for_view_id (const char *view_id)
 void
 toolbar_set_view_button (guint action_id, NemoWindow *window)
 {
-    GtkAction *action, *action1, *action2;
+    GtkAction *action, *action1, *action2, *action3;
     GtkActionGroup *action_group;
     if (action_id == NULL_VIEW) {
         return;
@@ -1035,6 +1129,8 @@ toolbar_set_view_button (guint action_id, NemoWindow *window)
                                          NEMO_ACTION_LIST_VIEW);
     action2 = gtk_action_group_get_action(action_group,
                                          NEMO_ACTION_COMPACT_VIEW);
+    action3 = gtk_action_group_get_action(action_group,
+                                         NEMO_ACTION_IMAGE_VIEW);
 
     g_signal_handlers_block_matched (action,
                          G_SIGNAL_MATCH_FUNC,
@@ -1055,6 +1151,12 @@ toolbar_set_view_button (guint action_id, NemoWindow *window)
                          NULL,
                          action_compact_view_callback,
                          window);
+    g_signal_handlers_block_matched (action3,
+                         G_SIGNAL_MATCH_FUNC,
+                         0, 0,
+                         NULL,
+                         action_image_view_callback,
+                         window);
 
     if (action_id != ICON_VIEW) {
         gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(action), FALSE);
@@ -1073,6 +1175,8 @@ toolbar_set_view_button (guint action_id, NemoWindow *window)
     } else {
         gtk_toggle_action_set_active(GTK_TOGGLE_ACTION(action2), TRUE);
     }
+
+    gtk_toggle_action_set_active (GTK_TOGGLE_ACTION (action3), action_id == IMAGE_VIEW);
 
     g_signal_handlers_unblock_matched (action,
                            G_SIGNAL_MATCH_FUNC,
@@ -1097,6 +1201,12 @@ toolbar_set_view_button (guint action_id, NemoWindow *window)
                            action_compact_view_callback,
                            window);
 
+    g_signal_handlers_unblock_matched (action3,
+                           G_SIGNAL_MATCH_FUNC,
+                           0, 0,
+                           NULL,
+                           action_image_view_callback,
+                           window);
 }
 
 void
@@ -1192,7 +1302,7 @@ menu_set_view_selection (guint action_id,
 }
 
 static void
-action_tabs_previous_callback (GtkAction *action,
+action_tabs_previous_callback (G_GNUC_UNUSED GtkAction *action,
 			       gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -1203,7 +1313,7 @@ action_tabs_previous_callback (GtkAction *action,
 }
 
 static void
-action_tabs_next_callback (GtkAction *action,
+action_tabs_next_callback (G_GNUC_UNUSED GtkAction *action,
 			   gpointer user_data)
 {
 	NemoWindowPane *pane;
@@ -1228,7 +1338,7 @@ reorder_tab (NemoWindowPane *pane, int offset)
 }
 
 static void
-action_tabs_move_left_callback (GtkAction *action,
+action_tabs_move_left_callback (G_GNUC_UNUSED GtkAction *action,
 				gpointer user_data)
 {
 	NemoWindow *window = user_data;
@@ -1236,7 +1346,7 @@ action_tabs_move_left_callback (GtkAction *action,
 }
 
 static void
-action_tabs_move_right_callback (GtkAction *action,
+action_tabs_move_right_callback (G_GNUC_UNUSED GtkAction *action,
 				 gpointer user_data)
 {
 	NemoWindow *window = user_data;
@@ -1262,43 +1372,21 @@ action_tab_change_action_activate_callback (GtkAction *action,
 }
 
 static void
-action_new_folder_callback (GtkAction *action,
+action_new_folder_callback (G_GNUC_UNUSED GtkAction *action,
                             gpointer user_data)
 {
     g_assert (NEMO_IS_WINDOW (user_data));
     NemoWindow *window = user_data;
     NemoView *view = get_current_view (window);
 
+    if (view == NULL) {
+        return;
+    }
     nemo_view_new_folder (view);
 }
 
 static void
-open_in_terminal_other (const gchar *path)
-{
-    gchar *gsetting_terminal;
-    gchar **token;
-    gchar **argv;
-    gint i;
-
-    gsetting_terminal = nemo_desktop_settings_get_terminal_exec ();
-
-    token = g_strsplit (gsetting_terminal, " ", 0);
-    argv = g_new (gchar *, g_strv_length (token) + 1);
-    for (i = 0; token[i] != NULL; i++) {
-        argv[i] = token[i];
-    }
-    argv[i] = NULL;
-
-    g_spawn_async (path, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-
-    g_free (gsetting_terminal);
-    g_strfreev (token);
-    g_free (argv);
-}
-
-
-static void
-action_open_terminal_callback(GtkAction *action, gpointer callback_data)
+action_open_terminal_callback(G_GNUC_UNUSED GtkAction *action, gpointer callback_data)
 {
     NemoWindow *window;
     NemoView *view;
@@ -1306,12 +1394,15 @@ action_open_terminal_callback(GtkAction *action, gpointer callback_data)
     window = NEMO_WINDOW(callback_data);
 
     view = get_current_view (window);
+    if (view == NULL) {
+        return;
+    }
 
     gchar *path;
     gchar *uri = nemo_view_get_backing_uri (view);
     GFile *gfile = g_file_new_for_uri (uri);
     path = g_file_get_path (gfile);
-    open_in_terminal_other (path);
+    nemo_view_open_in_terminal (path);
     g_free (uri);
     g_free (path);
     g_object_unref (gfile);
@@ -1320,55 +1411,56 @@ action_open_terminal_callback(GtkAction *action, gpointer callback_data)
 #define NEMO_VIEW_MENUBAR_FILE_PATH                  "/MenuBar/File"
 
 static void
-on_file_menu_show (GtkWidget *widget, gpointer user_data)
+on_file_menu_show (G_GNUC_UNUSED GtkWidget *widget, gpointer user_data)
 {
     NemoWindow *window;
     NemoView *view;
 
     window = NEMO_WINDOW (user_data);
     view = get_current_view (window);
+    if (view == NULL) {
+        return;
+    }
 
     nemo_view_update_actions_and_extensions (view);
 }
 
 static const GtkActionEntry main_entries[] = {
-  /* name, stock id, label */  { "File", NULL, N_("_File") },
-  /* name, stock id, label */  { "Edit", NULL, N_("_Edit") },
-  /* name, stock id, label */  { "View", NULL, N_("_View") },
-  /* name, stock id, label */  { "Help", NULL, N_("_Help") },
+  /* name, stock id, label */  { "File", NULL, N_("_File"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "Edit", NULL, N_("_Edit"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "View", NULL, N_("_View"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "Help", NULL, N_("_Help"), NULL, NULL, NULL },
   /* name, stock id */         { "Close", "window-close-symbolic",
-  /* label, accelerator */       N_("_Close"), "<control>W",
+  /* label, accelerator */       N_("_Close"), "<Primary>W",
   /* tooltip */                  N_("Close this folder"),
                                  G_CALLBACK (action_close_window_slot_callback) },
                                { "Preferences", "preferences-system-symbolic",
-                                 N_("Prefere_nces"),
-                                 NULL, N_("Edit Nemo preferences"),
+                                 N_("_Settings"),
+                                 "<Primary>comma", N_("Edit Nemo Anywhere settings"),
                                  G_CALLBACK (action_preferences_callback) },
 #ifdef TEXT_CHANGE_UNDO
   /* name, stock id, label */  { "Undo", NULL, N_("_Undo"),
-                                 "<control>Z", N_("Undo the last text change"),
+                                 "<Primary>Z", N_("Undo the last text change"),
                                  G_CALLBACK (action_undo_callback) },
 #endif
-  /* name, stock id, label */  { "Up", "go-up-symbolic", N_("Open _Parent"),
+  /* name, stock id, label */  { "Up", "go-up-symbolic", N_("Open _parent"),
                                  "<alt>Up", N_("Open the parent folder"),
-                                 G_CALLBACK (action_up_callback) },
-  /* name, stock id, label */  { "UpAccel", NULL, "UpAccel",
-                                 "", NULL,
                                  G_CALLBACK (action_up_callback) },
   /* name, stock id */         { "Stop", "process-stop-symbolic",
   /* label, accelerator */       N_("_Stop"), NULL,
   /* tooltip */                  N_("Stop loading the current location"),
                                  G_CALLBACK (action_stop_callback) },
   /* name, stock id */         { "Reload", "view-refresh-symbolic",
-  /* label, accelerator */       N_("_Reload"), "<control>R",
+  /* label, accelerator */       N_("_Reload"), "<Primary>R",
   /* tooltip */                  N_("Reload the current location"),
                                  G_CALLBACK (action_reload_callback) },
   /* name, stock id */         { "NemoHelp", "help-contents-symbolic",
-  /* label, accelerator */       N_("_All Topics"), "F1",
+  /* label, accelerator */       N_("_All topics"), "F1",
   /* tooltip */                  N_("Display Nemo help"),
                                  G_CALLBACK (action_nemo_manual_callback) },
+                               /* Control on macOS too, which keeps Cmd+F1 for itself */
                                { "NemoShortcuts", "preferences-desktop-keyboard-shortcuts-symbolic",
-                                 N_("_Keyboard Shortcuts"), "<control>F1",
+                                 N_("_Keyboard shortcuts"), "<control>F1",
                                  N_("Display keyboard shortcuts"),
                                  G_CALLBACK (action_show_shortcuts_window) },
   /** name, stock id          { "NemoHelpSearch", NULL,
@@ -1392,31 +1484,35 @@ static const GtkActionEntry main_entries[] = {
   /* tooltip */                  N_("Display credits for the creators of Nemo Anywhere"),
                                  G_CALLBACK (action_about_nemo_callback) },
   /* name, stock id */         { "Zoom In", "zoom-in-symbolic",
-  /* label, accelerator */       N_("Zoom _In"), "<control>plus",
+  /* label, accelerator */       N_("Zoom _in"), "<Primary>plus",
   /* tooltip */                  N_("Increase the view size"),
                                  G_CALLBACK (action_zoom_in_callback) },
   /* name, stock id */         { "ZoomInAccel", NULL,
-  /* label, accelerator */       "ZoomInAccel", "<control>equal",
+  /* label, accelerator */       N_("Zoom in, second key"), "<Primary>equal",
   /* tooltip */                  NULL,
                                  G_CALLBACK (action_zoom_in_callback) },
+  /* name, stock id */         { "NewTabAccel", NULL,
+  /* label, accelerator */       N_("Open folders in new tabs, or a new tab"), "<Primary><Shift>T",
+  /* tooltip */                  NULL,
+                                 G_CALLBACK (action_new_tab_accel_callback) },
   /* name, stock id */         { "ZoomInAccel2", NULL,
-  /* label, accelerator */       "ZoomInAccel2", "<control>KP_Add",
+  /* label, accelerator */       N_("Zoom in, keypad"), "<Primary>KP_Add",
   /* tooltip */                  NULL,
                                  G_CALLBACK (action_zoom_in_callback) },
   /* name, stock id */         { "Zoom Out", "zoom-out-symbolic",
-  /* label, accelerator */       N_("Zoom _Out"), "<control>minus",
+  /* label, accelerator */       N_("Zoom _out"), "<Primary>minus",
   /* tooltip */                  N_("Decrease the view size"),
                                  G_CALLBACK (action_zoom_out_callback) },
   /* name, stock id */         { "ZoomOutAccel", NULL,
-  /* label, accelerator */       "ZoomOutAccel", "<control>KP_Subtract",
+  /* label, accelerator */       N_("Zoom out, keypad"), "<Primary>KP_Subtract",
   /* tooltip */                  NULL,
                                  G_CALLBACK (action_zoom_out_callback) },
   /* name, stock id */         { "Zoom Normal", "zoom-original-symbolic",
-  /* label, accelerator */       N_("Normal Si_ze"), "<control>0",
+  /* label, accelerator */       N_("Normal si_ze"), "<Primary>0",
   /* tooltip */                  N_("Use the normal view size"),
                                  G_CALLBACK (action_zoom_normal_callback) },
   /* name, stock id */         { "Connect to Server", NULL,
-  /* label, accelerator */       N_("Connect to _Server..."), NULL,
+  /* label, accelerator */       N_("Connect to _server..."), NULL,
   /* tooltip */                  N_("Connect to a remote computer or shared disk"),
                                  G_CALLBACK (action_connect_to_server_callback) },
   /* name, stock id */         { "Home", NEMO_ICON_SYMBOLIC_HOME,
@@ -1439,17 +1535,17 @@ static const GtkActionEntry main_entries[] = {
   /* label, accelerator */       N_("_Trash"), NULL,
   /* tooltip */                  N_("Open your personal trash folder"),
                                  G_CALLBACK (action_go_to_trash_callback) },
-  /* name, stock id, label */  { "Go", NULL, N_("_Go") },
-  /* name, stock id, label */  { "Bookmarks", NULL, N_("_Bookmarks") },
-  /* name, stock id, label */  { "Tabs", NULL, N_("_Tabs") },
-  /* name, stock id, label */  { "New Window", NULL, N_("New _Window"),
-                                 "<control>N", N_("Open another Nemo window for the displayed location"),
+  /* name, stock id, label */  { "Go", NULL, N_("_Go"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "Bookmarks", NULL, N_("_Bookmarks"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "Tabs", NULL, N_("_Tabs"), NULL, NULL, NULL },
+  /* name, stock id, label */  { "New Window", NULL, N_("New _window"),
+                                 "<Primary>N", N_("Open another Nemo window for the displayed location"),
                                  G_CALLBACK (action_new_window_callback) },
-  /* name, stock id, label */  { "New Tab", "tab-new-symbolic", N_("New _Tab"),
-                                 "<control>T", N_("Open another tab for the displayed location"),
+  /* name, stock id, label */  { "New Tab", "tab-new-symbolic", N_("New _tab"),
+                                 "<Primary>T", N_("Open another tab for the displayed location"),
                                  G_CALLBACK (action_new_tab_callback) },
-  /* name, stock id, label */  { "Close All Windows", NULL, N_("Close _All Windows"),
-                                 "<control>Q", N_("Close all Navigation windows"),
+  /* name, stock id, label */  { "Close All Windows", NULL, N_("Close _all windows"),
+                                 "<Primary>Q", N_("Close all navigation windows"),
                                  G_CALLBACK (action_close_all_windows_callback) },
   /* name, stock id, label */  { NEMO_ACTION_BACK, "go-previous-symbolic", N_("_Back"),
 				 "<alt>Left", N_("Go to the previous visited location"),
@@ -1457,53 +1553,70 @@ static const GtkActionEntry main_entries[] = {
   /* name, stock id, label */  { NEMO_ACTION_FORWARD, "go-next-symbolic", N_("_Forward"),
 				 "<alt>Right", N_("Go to the next visited location"),
 				 G_CALLBACK (action_forward_callback) },
-  /* name, stock id, label */  { NEMO_ACTION_EDIT_LOCATION, NULL, N_("Toggle _Location Entry"),
-                                 "<control>L", N_("Switch between location entry and breadcrumbs"),
+  /* name, stock id, label */  { NEMO_ACTION_EDIT_LOCATION, NULL, N_("Toggle _location entry"),
+                                 "<Primary>L", N_("Switch between location entry and breadcrumbs"),
                                  G_CALLBACK (action_menu_edit_location_callback) },
-  /* name, stock id, label */  { "SplitViewNextPane", NULL, N_("S_witch to Other Pane"),
+  /* name, stock id, label */  { "SplitViewNextPane", NULL, N_("S_witch to other pane"),
 				 "F6", N_("Move focus to the other pane in a split view window"),
 				 G_CALLBACK (action_split_view_switch_next_pane_callback) },
-  /* name, stock id, label */  { "SplitViewSameLocation", NULL, N_("Sa_me Location as Other Pane"),
+  /* name, stock id, label */  { "SplitViewSameLocation", NULL, N_("Sa_me location as other pane"),
 				 "<alt>S", N_("Go to the same location as in the extra pane"),
 				 G_CALLBACK (action_split_view_same_location_callback) },
-  /* name, stock id, label */  { "Add Bookmark", "bookmark-new-symbolic", N_("_Add Bookmark"),
-                                 "<control>d", N_("Add a bookmark for the current location to this menu"),
+  /* name, stock id, label */  { "Add Bookmark", "bookmark-new-symbolic", N_("_Add bookmark"),
+                                 "<Primary>d", N_("Add a bookmark for the current location to this menu"),
                                  G_CALLBACK (action_add_bookmark_callback) },
-  /* name, stock id, label */  { "Edit Bookmarks", NULL, N_("_Edit Bookmarks..."),
-                                 "<control>b", N_("Display a window that allows editing the bookmarks in this menu"),
+  /* name, stock id, label */  { "Edit Bookmarks", NULL, N_("_Edit bookmarks..."),
+                                 "<Primary>b", N_("Display a window that allows editing the bookmarks in this menu"),
                                  G_CALLBACK (action_edit_bookmarks_callback) },
-  { "TabsPrevious", NULL, N_("_Previous Tab"), "<control>Page_Up",
+  /* Tab switching stays on Control on macOS, where it is Control there too */
+  { "TabsPrevious", NULL, N_("_Previous tab"), "<control>Page_Up",
     N_("Activate previous tab"),
     G_CALLBACK (action_tabs_previous_callback) },
-  { "TabsNext", NULL, N_("_Next Tab"), "<control>Page_Down",
+  { "TabsNext", NULL, N_("_Next tab"), "<control>Page_Down",
     N_("Activate next tab"),
     G_CALLBACK (action_tabs_next_callback) },
-  { "TabsMoveLeft", NULL, N_("Move Tab _Left"), "<shift><control>Page_Up",
+  { "TabsMoveLeft", NULL, N_("Move tab _left"), "<shift><control>Page_Up",
     N_("Move current tab to left"),
     G_CALLBACK (action_tabs_move_left_callback) },
-  { "TabsMoveRight", NULL, N_("Move Tab _Right"), "<shift><control>Page_Down",
+  { "TabsMoveRight", NULL, N_("Move tab _right"), "<shift><control>Page_Down",
     N_("Move current tab to right"),
     G_CALLBACK (action_tabs_move_right_callback) },
-  { "Sidebar List", NULL, N_("Sidebar") },
-  { "Toolbar List", NULL, N_("Toolbar") }
+  { "Sidebar List", NULL, N_("Sidebar"), NULL, NULL, NULL },
+  { "Toolbar List", NULL, N_("Toolbar"), NULL, NULL, NULL }
 };
 
 static const GtkToggleActionEntry main_toggle_entries[] = {
+  /* Control on macOS too, where Cmd+H hides the app */
   /* name, stock id */         { "Show Hidden Files", NULL,
-  /* label, accelerator */       N_("Show _Hidden Files"), "<control>H",
+  /* label, accelerator */       N_("Show _hidden files"), "<control>H",
   /* tooltip */                  N_("Toggle the display of hidden files in the current window"),
                                  G_CALLBACK (action_show_hidden_files_callback),
                                  TRUE },
+  /* name, stock id */         { "Show Dot Files", NULL,
+  /* label, accelerator */       N_("Show _dot-files"), "<shift><control>H",
+  /* tooltip */                  N_("Toggle the display of files whose name starts with a dot"),
+                                 G_CALLBACK (action_show_dot_files_callback),
+                                 TRUE },
   /* name, stock id */     { "Show Hide Toolbar", NULL,
-  /* label, accelerator */   N_("_Main Toolbar"), NULL,
+  /* label, accelerator */   N_("_Main toolbar"), NULL,
   /* tooltip */              N_("Change the visibility of this window's main toolbar"),
 			     NULL,
   /* is_active */            TRUE },
   /* name, stock id */     { "Show Hide Sidebar", NULL,
-  /* label, accelerator */   N_("_Show Sidebar"), "F9",
-  /* tooltip */              N_("Change the visibility of this window's side pane"),
+  /* label, accelerator */   N_("_Full view"), "F9",
+  /* tooltip */              N_("Show the side panes, or the folder contents on their own"),
                              G_CALLBACK (action_show_hide_sidebar_callback),
   /* is_active */            TRUE },
+  /* name, stock id */     { "Show Hide Places", NULL,
+  /* label, accelerator */   N_("_Places"), NULL,
+  /* tooltip */              N_("Change the visibility of this window's places pane"),
+                             NULL,
+  /* is_active */            TRUE },
+  /* name, stock id */     { "Show Hide Tree", NULL,
+  /* label, accelerator */   N_("_Tree view"), NULL,
+  /* tooltip */              N_("Change the visibility of this window's tree view pane"),
+                             NULL,
+  /* is_active */            FALSE },
   /* name, stock id */     { "Show Hide Statusbar", NULL,
   /* label, accelerator */   N_("St_atusbar"), NULL,
   /* tooltip */              N_("Change the visibility of this window's statusbar"),
@@ -1515,52 +1628,47 @@ static const GtkToggleActionEntry main_toggle_entries[] = {
                              NULL,
   /* is_active */            TRUE },
   /* name, stock id */     { "Search", "edit-find-symbolic",
-  /* label, accelerator */   N_("_Search for Files..."), "<control>f",
+  /* label, accelerator */   N_("_Search for files..."), "<Primary>f",
   /* tooltip */              N_("Search documents and folders"),
 			     NULL,
   /* is_active */            FALSE },
   /* name, stock id */     { NEMO_ACTION_SHOW_HIDE_EXTRA_PANE, NULL,
-  /* label, accelerator */   N_("E_xtra Pane"), "F3",
+  /* label, accelerator */   N_("E_xtra pane"), "F3",
   /* tooltip */              N_("Open an extra folder view side-by-side"),
                              G_CALLBACK (action_split_view_callback),
   /* is_active */            FALSE },
     /* name, stock id */         { NEMO_ACTION_SHOW_THUMBNAILS, NULL,
-  /* label, accelerator */       N_("Show _Thumbnails"), NULL,
+  /* label, accelerator */       N_("Show _thumbnails"), NULL,
   /* tooltip */                  N_("Toggle the display of thumbnails in the current directory"),
   /* callback */                 G_CALLBACK (action_show_thumbnails_callback),
   /* default */                  FALSE },
 };
 
-static const GtkRadioActionEntry sidebar_radio_entries[] = {
-	{ "Sidebar Places", NULL,
-	  N_("Places"), NULL, N_("Select Places as the default sidebar"),
-	  SIDEBAR_PLACES },
-	{ "Sidebar Tree", NULL,
-	  N_("Tree"), NULL, N_("Select Tree as the default sidebar"),
-	  SIDEBAR_TREE }
-};
-
 static const GtkRadioActionEntry view_radio_entries[] = {
-    { "IconView", NULL,
-      N_("Icon View"), "<ctrl>1", N_("Icon View"),
-      ICON_VIEW },
     { "ListView", NULL,
-      N_("List View"), "<ctrl>2", N_("List View"),
+      N_("Detailed view"), "<Primary>1", N_("Detailed view"),
       LIST_VIEW },
     { "CompactView", NULL,
-      N_("Compact View"), "<ctrl>3", N_("Compact View"),
-      COMPACT_VIEW }
+      N_("Compact view"), "<Primary>2", N_("Compact view"),
+      COMPACT_VIEW },
+    { "IconView", NULL,
+      N_("Icon view"), "<Primary>3", N_("Icon view"),
+      ICON_VIEW },
+    { "ImageView", NULL,
+      N_("Image thumbnail view"), "<Primary>4", N_("Image thumbnail view"),
+      IMAGE_VIEW }
 };
 
 static const GtkRadioActionEntry toolbar_radio_entries[] = {
     { NEMO_ACTION_TOOLBAR_ALWAYS_SHOW_PATHBAR, NULL,
-      N_("Path Bar"), NULL, N_("Always prefer the path bar"),
+      N_("Path bar"), NULL, N_("Always prefer the path bar"),
       TOOLBAR_PATHBAR },
     { NEMO_ACTION_TOOLBAR_ALWAYS_SHOW_ENTRY, NULL,
-      N_("Location Entry"), NULL, N_("Always prefer the location entry"),
+      N_("Location entry"), NULL, N_("Always prefer the location entry"),
       TOOLBAR_ENTRY }
 };
 
+/* Returns: (transfer full): unref with g_object_unref */
 GtkActionGroup *
 nemo_window_create_toolbar_action_group (NemoWindow *window)
 {
@@ -1667,7 +1775,7 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
 
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_TOGGLE_LOCATION,
                                                 _("Location"),
-                                                _("Toggle Location Entry"),
+                                                _("Toggle location entry"),
                                                 NULL));
     gtk_action_group_add_action (action_group, GTK_ACTION (action));
     show_location_entry_initially = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_LOCATION_ENTRY);
@@ -1689,7 +1797,7 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
     g_object_unref (action);
 
     action = GTK_ACTION (gtk_action_new (NEMO_ACTION_OPEN_IN_TERMINAL,
-                                                _("Open in Terminal"),
+                                                _("Open in terminal"),
                                                 _("Open a terminal in the active folder"),
                                                 NULL));
     gtk_action_group_add_action (action_group, GTK_ACTION (action));
@@ -1701,7 +1809,7 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
 
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_ICON_VIEW,
                          _("Icons"),
-                         _("Icon View"),
+                         _("Icon view"),
                          NULL));
     g_signal_connect (action, "activate",
                       G_CALLBACK (action_icon_view_callback),
@@ -1711,8 +1819,8 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
    	g_object_unref (action);
 
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_LIST_VIEW,
-                         _("List"),
-                         _("List View"),
+                         _("Detailed"),
+                         _("Detailed view"),
                          NULL));
     g_signal_connect (action, "activate",
                       G_CALLBACK (action_list_view_callback),
@@ -1724,7 +1832,7 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
 
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_COMPACT_VIEW,
                          _("Compact"),
-                         _("Compact View"),
+                         _("Compact view"),
                          NULL));
    	g_signal_connect (action, "activate",
                       G_CALLBACK (action_compact_view_callback),
@@ -1733,6 +1841,18 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
     gtk_action_set_icon_name (GTK_ACTION (action), "view-continuous-symbolic");
 
    	g_object_unref (action);
+
+    /* In the bundled icon set, unlike the photo icons. */
+    action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_IMAGE_VIEW,
+                         _("Image thumbnails"),
+                         _("Image thumbnail view"),
+                         NULL));
+    g_signal_connect (action, "activate",
+                      G_CALLBACK (action_image_view_callback),
+                      window);
+    gtk_action_group_add_action (action_group, action);
+    gtk_action_set_icon_name (GTK_ACTION (action), "folder-pictures-symbolic");
+    g_object_unref (action);
 
  	action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_SEARCH,
  				_("Search"),_("Search documents and folders"),
@@ -1744,8 +1864,8 @@ nemo_window_create_toolbar_action_group (NemoWindow *window)
   	g_object_unref (action);
     
     action = GTK_ACTION (gtk_toggle_action_new (NEMO_ACTION_SHOW_THUMBNAILS,
-                         _("Show Thumbnails"),
-                         _("Show Thumbnails"),
+                         _("Show thumbnails"),
+                         _("Show thumbnails"),
                          NULL));
    	g_signal_connect (action, "activate",
                       G_CALLBACK (action_show_thumbnails_callback),
@@ -1817,6 +1937,22 @@ window_menus_set_bindings (NemoWindow *window)
                             action,
                             "active",
                             G_BINDING_BIDIRECTIONAL | G_BINDING_SYNC_CREATE);
+
+    action = gtk_action_group_get_action (action_group, "Show Hide Places");
+
+    g_object_bind_property (window,
+                            "show-places",
+                            action,
+                            "active",
+                            G_BINDING_BIDIRECTIONAL | G_BINDING_SYNC_CREATE);
+
+    action = gtk_action_group_get_action (action_group, "Show Hide Tree");
+
+    g_object_bind_property (window,
+                            "show-tree",
+                            action,
+                            "active",
+                            G_BINDING_BIDIRECTIONAL | G_BINDING_SYNC_CREATE);
 }
 
 void
@@ -1867,6 +2003,7 @@ nemo_window_initialize_menus (NemoWindow *window)
 	gtk_action_group_add_actions (action_group,
 				      main_entries, G_N_ELEMENTS (main_entries),
 				      window);
+	nemo_shortcuts_note_actions (action_group, main_entries, G_N_ELEMENTS (main_entries));
 
       /* if root then hide menu items that do not work */
     if (nemo_user_is_root () && !nemo_treating_root_as_normal ()) {
@@ -1885,14 +2022,12 @@ nemo_window_initialize_menus (NemoWindow *window)
 	gtk_action_group_add_toggle_actions (action_group,
 					     main_toggle_entries, G_N_ELEMENTS (main_toggle_entries),
 					     window);
-	gtk_action_group_add_radio_actions (action_group,
-					    sidebar_radio_entries, G_N_ELEMENTS (sidebar_radio_entries),
-					    0, G_CALLBACK (sidebar_radio_entry_changed_cb),
-					    window);
+	nemo_shortcuts_note_toggle_actions (action_group, main_toggle_entries, G_N_ELEMENTS (main_toggle_entries));
     gtk_action_group_add_radio_actions (action_group,
                         view_radio_entries, G_N_ELEMENTS (view_radio_entries),
                         0, G_CALLBACK (view_radio_entry_changed_cb),
                         window);
+	nemo_shortcuts_note_radio_actions (action_group, view_radio_entries, G_N_ELEMENTS (view_radio_entries));
 
     gboolean use_entry = nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_LOCATION_ENTRY);
     gtk_action_group_add_radio_actions (action_group,
@@ -1900,6 +2035,7 @@ nemo_window_initialize_menus (NemoWindow *window)
                                         use_entry ? TOOLBAR_ENTRY : TOOLBAR_PATHBAR,
                                         G_CALLBACK (toolbar_radio_entry_changed_cb),
                                         window);
+	nemo_shortcuts_note_radio_actions (action_group, toolbar_radio_entries, G_N_ELEMENTS (toolbar_radio_entries));
 
 	action = gtk_action_group_get_action (action_group, NEMO_ACTION_UP);
 	g_object_set (action, "short_label", _("_Up"), NULL);
@@ -1918,8 +2054,16 @@ nemo_window_initialize_menus (NemoWindow *window)
                                   NEMO_PREFERENCES_SHOW_HIDDEN_FILES));
     g_signal_handlers_unblock_by_func (action, action_show_hidden_files_callback, window);
 
-    g_signal_connect_object ( NEMO_WINDOW (window), "notify::sidebar-view-id",
-                             G_CALLBACK (update_side_bar_radio_buttons), window, 0);
+    action = gtk_action_group_get_action (action_group, NEMO_ACTION_SHOW_DOT_FILES);
+#ifdef G_OS_WIN32
+    g_signal_handlers_block_by_func (action, action_show_dot_files_callback, window);
+    gtk_toggle_action_set_active (GTK_TOGGLE_ACTION (action),
+                                  nemo_config_get_boolean (nemo_windows_preferences,
+                                  NEMO_PREFERENCES_SHOW_DOT_FILES));
+    g_signal_handlers_unblock_by_func (action, action_show_dot_files_callback, window);
+#else
+    gtk_action_set_visible (action, FALSE);
+#endif
 
 	/* Alt+N for the first 10 tabs */
 	for (i = 0; i < 10; ++i) {
@@ -1993,6 +2137,7 @@ get_extension_menus (NemoWindow *window)
 		provider = NEMO_MENU_PROVIDER (l->data);
 		file_items = nemo_menu_provider_get_background_items (provider,
 									  GTK_WIDGET (window),
+									  // codeql[cpp/missing-null-test] a window has its first pane before this runs
 									  slot->viewed_file);
 		items = g_list_concat (items, file_items);
 	}
@@ -2099,7 +2244,6 @@ nemo_window_load_extension_menus (NemoWindow *window)
 	if (items != NULL) {
 		add_extension_menu_items (window, merge_id, action_group, items, "");
 
-		g_list_foreach (items, (GFunc) g_object_unref, NULL);
-		g_list_free (items);
+		g_list_free_full (items, g_object_unref);
 	}
 }

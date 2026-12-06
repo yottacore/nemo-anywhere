@@ -8,6 +8,7 @@
 
 #include "nemo-config.h"
 #include <glib/gi18n.h>
+#include <eel/eel-analyzer.h>
 
 #include "nemo-favorite-vfs-file.h"
 #include "nemo-favorite-vfs-file-enumerator.h"
@@ -21,6 +22,12 @@
 static NemoConfigGroup *settings = NULL;
 G_LOCK_DEFINE_STATIC (settings);
 
+/* Keeps 2 writers of the root's metadata from losing one's change. Held across
+ * the set, which the settings lock can't be: the change goes out right away,
+ * and a handler reading the rows back would hang on it. Recursive, since that
+ * handler may write too. Readers don't take it. */
+static GRecMutex root_metadata_write_lock;
+
 typedef struct
 {
     gchar *uri; // favorites://foo
@@ -31,12 +38,11 @@ typedef struct
 struct _NemoFavoriteVfsFile
 {
     GObject parent_instance;
-    NemoFavoriteVfsFilePrivate *priv;
 };
 
-GList       *_nemo_favorites_get_display_names      (NemoFavorites *favorites);
 static void  nemo_favorite_vfs_file_gfile_iface_init (GFileIface *iface);
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_path_to_fav_uri (const gchar *path)
 {
@@ -45,6 +51,7 @@ nemo_path_to_fav_uri (const gchar *path)
     return g_strconcat (ROOT_URI, path, NULL);
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *
 nemo_fav_uri_to_display_name (const gchar *uri)
 {
@@ -60,7 +67,9 @@ nemo_fav_uri_to_display_name (const gchar *uri)
         ptr++;
     }
 
+    EEL_ANALYZER_SKIP ("out-of-bounds") // ptr is inside uri, which starts with ROOT_URI; gcc reads it as the bare ROOT_URI
     return g_strdup (ptr);
+    EEL_ANALYZER_END
 }
 
 G_DEFINE_TYPE_EXTENDED (NemoFavoriteVfsFile,
@@ -125,14 +134,14 @@ file_is_native (GFile *file)
 }
 
 static gboolean
-file_has_uri_scheme (GFile      *file,
+file_has_uri_scheme (G_GNUC_UNUSED GFile      *file,
                      const gchar *uri_scheme)
 {
     return g_strcmp0 (uri_scheme, URI_SCHEME) == 0;
 }
 
 static gchar *
-file_get_uri_scheme (GFile *file)
+file_get_uri_scheme (G_GNUC_UNUSED GFile *file)
 {
     return g_strdup (URI_SCHEME);
 }
@@ -209,25 +218,64 @@ file_get_parent (GFile *file)
     return NULL;
 }
 
+/* TRUE when duri names something strictly below puri, with the offset the
+ * remainder starts at. Both callers below used to search for the descendant
+ * inside the parent, which is backwards, and then index one past the NUL when
+ * the two were equal. */
+static gboolean
+uri_has_prefix (const gchar *puri,
+                const gchar *duri,
+                gsize       *rel_offset)
+{
+    gsize plen;
+
+    if (puri == NULL || duri == NULL)
+    {
+        return FALSE;
+    }
+
+    plen = strlen (puri);
+
+    if (plen == 0 || strncmp (duri, puri, plen) != 0)
+    {
+        return FALSE;
+    }
+
+    /* favorites:/// already ends in its separator; anything else needs one. */
+    if (puri[plen - 1] != '/')
+    {
+        if (duri[plen] != '/')
+        {
+            return FALSE;
+        }
+
+        plen++;
+    }
+
+    if (duri[plen] == '\0')
+    {
+        return FALSE;
+    }
+
+    if (rel_offset != NULL)
+    {
+        *rel_offset = plen;
+    }
+
+    return TRUE;
+}
+
 static gboolean
 file_prefix_matches (GFile *parent,
                      GFile *descendant)
 {
     g_autofree gchar *puri = NULL;
     g_autofree gchar *duri = NULL;
-    gchar *ptr = NULL;
 
     puri = g_file_get_uri (parent);
     duri = g_file_get_uri (descendant);
 
-    ptr = g_strstr_len (puri, -1, duri);
-
-    if ((ptr == puri) && ptr[strlen (duri) + 1] == '/')
-    {
-        return TRUE;
-    }
-
-    return FALSE;
+    return uri_has_prefix (puri, duri, NULL);
 }
 
 static gchar *
@@ -236,22 +284,17 @@ file_get_relative_path (GFile *parent,
 {
     g_autofree gchar *puri = NULL;
     g_autofree gchar *duri = NULL;
-    g_autofree gchar *rpath = NULL;
-    gchar *ptr = NULL;
+    gsize offset;
 
     puri = g_file_get_uri (parent);
     duri = g_file_get_uri (descendant);
 
-    ptr = g_strstr_len (puri, -1, duri);
-
-    if ((ptr == puri) && ptr[strlen (duri) + 1] == '/')
+    if (!uri_has_prefix (puri, duri, &offset))
     {
-        rpath = g_strdup (puri + strlen (duri) + 1);
-
-        return rpath;
+        return NULL;
     }
 
-    return NULL;
+    return g_strdup (duri + offset);
 }
 
 static GFile *
@@ -297,7 +340,7 @@ file_resolve_relative_path (GFile       *file,
 static GFile *
 file_get_child_for_display_name (GFile       *file,
                                  const char  *display_name,
-                                 GError     **error)
+                                 G_GNUC_UNUSED GError     **error)
 {
     return g_file_get_child (file, display_name);
 }
@@ -365,9 +408,20 @@ file_enumerate_children(GFile               *file,
                                                    flags,
                                                    uris);
 
-    g_list_free (uris);
+    g_list_free_full (uris, g_free);
 
     return enumerator;
+}
+
+static const gchar *
+mimetype_or_default (const gchar *mimetype)
+{
+    if (mimetype == NULL || *mimetype == '\0')
+    {
+        return "application/octet-stream";
+    }
+
+    return mimetype;
 }
 
 static GFileInfo *
@@ -423,7 +477,7 @@ file_query_info (GFile               *file,
         }
         else
         {
-            // This file is still in our favorites list but doesn't exist (currently).
+            // Still in our favorites list, but gone for now.
             g_clear_error (error);
             gchar *content_type;
 
@@ -443,17 +497,30 @@ file_query_info (GFile               *file,
             g_file_info_set_attribute_string (info, FAVORITE_METADATA_KEY, META_TRUE);
             g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_FALSE);
 
-            content_type = g_content_type_from_mime_type (priv->info->cached_mimetype);
+            /* An entry stored without its mimetype half still has to draw
+             * something - a NULL here used to cascade into 4 criticals. */
+            content_type = g_content_type_from_mime_type (mimetype_or_default (priv->info->cached_mimetype));
 
-            icon = g_content_type_get_icon (content_type);
-            g_file_info_set_icon (info, icon);
-            g_object_unref (icon);
+            if (content_type != NULL)
+            {
+                icon = g_content_type_get_icon (content_type);
 
-            icon = g_content_type_get_symbolic_icon (content_type);
-            g_file_info_set_symbolic_icon (info, icon);
-            g_object_unref (icon);
+                if (icon != NULL)
+                {
+                    g_file_info_set_icon (info, icon);
+                    g_object_unref (icon);
+                }
 
-            g_free (content_type);
+                icon = g_content_type_get_symbolic_icon (content_type);
+
+                if (icon != NULL)
+                {
+                    g_file_info_set_symbolic_icon (info, icon);
+                    g_object_unref (icon);
+                }
+
+                g_free (content_type);
+            }
         }
 
         g_object_unref (real_file);
@@ -549,7 +616,7 @@ file_query_info (GFile               *file,
     return info;
 }
 
-GFileInfo *
+static GFileInfo *
 file_query_filesystem_info (GFile         *file,
                             const char    *attributes,
                             GCancellable  *cancellable,
@@ -563,7 +630,6 @@ file_query_filesystem_info (GFile         *file,
 
     if (priv->info != NULL && priv->info->uri != NULL)
     {
-        GFileInfo *info;
         GFile *real_file;
         real_file = g_file_new_for_uri (priv->info->uri);
 
@@ -572,7 +638,10 @@ file_query_filesystem_info (GFile         *file,
                                              cancellable,
                                              error);
 
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY))
+        /* An unmounted or deleted target returns NULL, with the reason already
+         * in *error - there is nothing here to decorate. */
+        if (info != NULL &&
+            g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY))
         {
             g_file_info_set_attribute_boolean (info,
                                                G_FILE_ATTRIBUTE_FILESYSTEM_READONLY, TRUE);
@@ -609,7 +678,7 @@ file_query_filesystem_info (GFile         *file,
     return info;
 }
 
-GMount *
+static GMount *
 file_find_enclosing_mount (GFile         *file,
                            GCancellable  *cancellable,
                            GError       **error)
@@ -637,7 +706,7 @@ file_find_enclosing_mount (GFile         *file,
     return NULL;
 }
 
-GFileAttributeInfoList *
+static GFileAttributeInfoList *
 file_query_settable_attributes (GFile         *file,
                                 GCancellable  *cancellable,
                                 GError       **error)
@@ -661,7 +730,7 @@ file_query_settable_attributes (GFile         *file,
     return g_file_attribute_info_list_new ();
 }
 
-GFileAttributeInfoList *
+static GFileAttributeInfoList *
 file_query_writable_namespaces (GFile         *file,
                                 GCancellable  *cancellable,
                                 GError       **error)
@@ -697,14 +766,19 @@ remove_root_metadata (const gchar *attr_name)
 {
     GPtrArray *new_array;
     gchar **old_metadata, **new_metadata;
+    NemoConfigGroup *group;
     gint i;
 
-    G_LOCK (settings);
+    g_rec_mutex_lock (&root_metadata_write_lock);
 
-    old_metadata = nemo_config_get_strv (settings, FAVORITE_DCONF_METADATA_KEY);
+    G_LOCK (settings);
+    group = settings;
+    old_metadata = nemo_config_get_strv (group, FAVORITE_DCONF_METADATA_KEY);
+    G_UNLOCK (settings);
 
     if (old_metadata == NULL)
     {
+        g_rec_mutex_unlock (&root_metadata_write_lock);
         return;
     }
 
@@ -716,7 +790,11 @@ remove_root_metadata (const gchar *attr_name)
 
         t_n_v = g_strsplit (old_metadata[i], "==", 3);
 
-        if (g_strcmp0 (t_n_v[1], attr_name) != 0)
+        /* An entry with no "==" splits to one element, so t_n_v[1] is the
+           terminator and t_n_v[2] would be past the end - keep the row rather
+           than read off it. */
+        if (t_n_v[0] == NULL || t_n_v[1] == NULL ||
+            g_strcmp0 (t_n_v[1], attr_name) != 0)
         {
             g_ptr_array_add (new_array, g_strdup (old_metadata[i]));
         }
@@ -729,10 +807,10 @@ remove_root_metadata (const gchar *attr_name)
 
     new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
 
-    nemo_config_set_strv (settings, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
+    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
     g_strfreev (new_metadata);
 
-    G_UNLOCK (settings);
+    g_rec_mutex_unlock (&root_metadata_write_lock);
 }
 
 static void
@@ -745,13 +823,18 @@ set_or_update_root_metadata (const gchar        *attr_name,
     gint i;
     gchar *entry;
     gboolean exists;
+    NemoConfigGroup *group;
+
+    g_rec_mutex_lock (&root_metadata_write_lock);
 
     G_LOCK (settings);
-
-    old_metadata = nemo_config_get_strv (settings, FAVORITE_DCONF_METADATA_KEY);
+    group = settings;
+    old_metadata = nemo_config_get_strv (group, FAVORITE_DCONF_METADATA_KEY);
+    G_UNLOCK (settings);
 
     if (old_metadata == NULL)
     {
+        g_rec_mutex_unlock (&root_metadata_write_lock);
         return;
     }
 
@@ -772,6 +855,7 @@ set_or_update_root_metadata (const gchar        *attr_name,
         default:
             g_warn_if_reached ();
             g_strfreev (old_metadata);
+            g_rec_mutex_unlock (&root_metadata_write_lock);
             return;
     }
 
@@ -784,9 +868,16 @@ set_or_update_root_metadata (const gchar        *attr_name,
 
         t_n_v = g_strsplit (old_metadata[i], "==", 3);
 
-        if (g_strcmp0 (t_n_v[1], attr_name) == 0)
+        /* Same guard as the remove path: a row with no "==" has no t_n_v[1].
+         * A second row for the same name, written by hand, is dropped, since
+         * entry can only be in the list once or it's freed twice. */
+        if (t_n_v[0] != NULL && t_n_v[1] != NULL &&
+            g_strcmp0 (t_n_v[1], attr_name) == 0)
         {
-            g_ptr_array_add (new_array, entry);
+            if (!exists)
+            {
+                g_ptr_array_add (new_array, entry);
+            }
             exists = TRUE;
         }
         else
@@ -807,13 +898,13 @@ set_or_update_root_metadata (const gchar        *attr_name,
 
     new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
 
-    nemo_config_set_strv (settings, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
+    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
     g_strfreev (new_metadata);
 
-    G_UNLOCK (settings);
+    g_rec_mutex_unlock (&root_metadata_write_lock);
 }
 
-gboolean
+static gboolean
 file_set_attribute (GFile                *file,
                     const gchar          *attribute,
                     GFileAttributeType    type,
@@ -828,7 +919,6 @@ file_set_attribute (GFile                *file,
     if (priv->info != NULL && priv->info->uri != NULL)
     {
         GFile *real_file;
-        gboolean ret;
         real_file = g_file_new_for_uri (priv->info->uri);
 
         ret = g_file_set_attribute (real_file,
@@ -855,7 +945,12 @@ file_set_attribute (GFile                *file,
     {
         if (g_str_has_prefix (attribute, "metadata"))
         {
-            if (type == G_FILE_ATTRIBUTE_TYPE_INVALID || value_p == NULL || ((char *) value_p)[0] == '\0')
+            /* A strv's first byte is a byte of its first pointer, not of a string. */
+            gboolean unset = type == G_FILE_ATTRIBUTE_TYPE_INVALID || value_p == NULL ||
+                             (type == G_FILE_ATTRIBUTE_TYPE_STRINGV ? ((gchar **) value_p)[0] == NULL
+                                                                    : ((char *) value_p)[0] == '\0');
+
+            if (unset)
             {
                 // unset metadata
                 remove_root_metadata (attribute);
@@ -977,7 +1072,7 @@ file_read_fn (GFile         *file,
     return NULL;
 }
 
-GFileOutputStream *
+static GFileOutputStream *
 file_append_to (GFile             *file,
                 GFileCreateFlags   flags,
                 GCancellable      *cancellable,
@@ -1102,7 +1197,7 @@ file_replace_readwrite (GFile                      *file,
 
 static gboolean
 file_delete (GFile         *file,
-             GCancellable  *cancellable,
+             G_GNUC_UNUSED GCancellable  *cancellable,
              GError       **error)
 {
     NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
@@ -1136,7 +1231,7 @@ file_trash (GFile         *file,
     return file_delete (file, cancellable, error);
 }
 
-gboolean
+static gboolean
 file_copy (GFile                  *source,
            GFile                  *destination,
            GFileCopyFlags          flags,
@@ -1236,7 +1331,7 @@ file_monitor_file (GFile              *file,
     return NULL;
 }
 
-gboolean
+static gboolean
 file_measure_disk_usage (GFile                         *file,
                          GFileMeasureFlags              flags,
                          GCancellable                  *cancellable,
@@ -1341,21 +1436,27 @@ static void nemo_favorite_vfs_file_finalize (GObject *object)
     G_OBJECT_CLASS (nemo_favorite_vfs_file_parent_class)->finalize (object);
 }
 
+/* The group belongs to the config store, which outlives every file we hand out,
+ * so this only caches the pointer - the weak pointer clears it if the store is
+ * ever torn down. It used to take a ref for each root file and never give one
+ * back. */
 static void
 ensure_metadata_store (NemoFavoriteVfsFile *file)
 {
-    if (is_root_file (file))
+    if (!is_root_file (file))
     {
-        if (settings == NULL)
-        {
-            settings = g_object_ref (nemo_config_get_group (FAVORITES_SCHEMA));
-            g_object_add_weak_pointer (G_OBJECT (settings), (gpointer) &settings);
-        }
-        else
-        {
-            g_object_ref (settings);
-        }
+        return;
     }
+
+    G_LOCK (settings);
+
+    if (settings == NULL)
+    {
+        settings = nemo_config_get_group (FAVORITES_SCHEMA);
+        g_object_add_weak_pointer (G_OBJECT (settings), (gpointer) &settings);
+    }
+
+    G_UNLOCK (settings);
 }
 
 static void nemo_favorite_vfs_file_class_init (NemoFavoriteVfsFileClass *klass)
@@ -1366,10 +1467,11 @@ static void nemo_favorite_vfs_file_class_init (NemoFavoriteVfsFileClass *klass)
     gobject_class->finalize = nemo_favorite_vfs_file_finalize;
 }
 
-static void nemo_favorite_vfs_file_init (NemoFavoriteVfsFile *self)
+static void nemo_favorite_vfs_file_init (G_GNUC_UNUSED NemoFavoriteVfsFile *self)
 {
 }
 
+/* Returns: (transfer full): free with g_object_unref */
 GFile *_nemo_favorite_vfs_file_new_for_info (NemoFavoriteInfo *info)
 {
     NemoFavoriteVfsFile *new_file;
@@ -1385,6 +1487,7 @@ GFile *_nemo_favorite_vfs_file_new_for_info (NemoFavoriteInfo *info)
     return G_FILE (new_file);
 }
 
+/* Returns: (transfer full): free with g_free */
 gchar *nemo_favorite_vfs_file_get_real_uri (GFile *file)
 {
     NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
@@ -1397,10 +1500,10 @@ gchar *nemo_favorite_vfs_file_get_real_uri (GFile *file)
     return NULL;
 }
 
+/* Returns: (transfer full): unref with g_object_unref */
 GFile *nemo_favorite_vfs_file_new_for_uri (const char *uri)
 {
     NemoFavoriteVfsFile *new_file;
-    g_autofree gchar *basename = NULL;
 
     new_file = g_object_new (NEMO_TYPE_NEMO_FAVORITE_VFS_FILE, NULL);
 
@@ -1420,12 +1523,14 @@ GFile *nemo_favorite_vfs_file_new_for_uri (const char *uri)
         gchar *display_name;
 
         display_name = nemo_fav_uri_to_display_name (uri);
-        NemoFavoriteInfo *info = nemo_favorites_find_by_display_name (nemo_favorites_get_default (),
+
+        /* Copied under the list's own lock - this runs on GIO worker threads. */
+        NemoFavoriteInfo *info = _nemo_favorites_dup_by_display_name (nemo_favorites_get_default (),
                                                                       display_name);
 
         if (info != NULL)
         {
-            priv->info = nemo_favorite_info_copy (info);
+            priv->info = info;
         }
         else
         {
@@ -1443,15 +1548,10 @@ GFile *nemo_favorite_vfs_file_new_for_uri (const char *uri)
     return G_FILE (new_file);
 }
 
-GFile *nemo_favorite_vfs_file_new (void)
-{
-    return nemo_favorite_vfs_file_new_for_uri (ROOT_URI);
-}
-
 static GFile *
-favorite_vfs_lookup (GVfs       *vfs,
+favorite_vfs_lookup (G_GNUC_UNUSED GVfs       *vfs,
                      const char *identifier,
-                     gpointer    user_data)
+                     G_GNUC_UNUSED gpointer    user_data)
 {
     if (g_str_has_prefix (identifier, ROOT_URI))
     {

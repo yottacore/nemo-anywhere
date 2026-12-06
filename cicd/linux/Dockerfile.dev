@@ -1,0 +1,100 @@
+# nemo-build: the day-to-day Linux DEV build box (Debian 13 / trixie).
+#
+# Matches the host distro, so a build here behaves like a build on the box, but
+# in a clean pinned image rather than against whatever the host has drifted to.
+# Release artifacts do NOT come from here - see Dockerfile (Ubuntu 22.04) for
+# why, and never cut a release from this image.
+#
+# Source tree is mounted at /src; builds go to /build.
+#
+# Run it with --shm-size=2g or parallel gcc ICEs on the default 64M /dev/shm.
+# Each test runs in a bubblewrap jail (jail.bash), which needs
+# --security-opt seccomp=unconfined --security-opt apparmor=unconfined too.
+#
+# Pinned: the base by digest (trixie, 2026-07-13), and apt reads the archive,
+# security and debug archives included, from snapshot.debian.org as they stood
+# at 2026-10-19 22:00 UTC, the last time the old hand-made image was updated.
+# Move the snapshot on purpose, and the digest with it when the base moves.
+# Snapshot Release files are past their Valid-Until, which apt would refuse;
+# every index and package is still checked against the signed InRelease.
+# docker-run.bash tags the image by a hash of this file and builds it the first
+# time that hash is seen.
+
+# CodeQL 2.27.5, its C and C++ bundle and its Python one, by hash. Each has the
+# same CLI and that release's query packs. Read through a mount below, so the
+# archives don't stay in the image.
+FROM scratch AS codeql-bundles
+ADD --checksum=sha256:066b43ad04ac8154fe83740ec6d24b35478d9f687f51c9dc887dff396145477d \
+	https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.5/codeql-bundle-cpp-linux64.tar.zst /cpp.tar.zst
+ADD --checksum=sha256:ae506772fcc6abeb810dc862c9346eaba55e6e6d65c9df56f74d6966690ee507 \
+	https://github.com/github/codeql-action/releases/download/codeql-bundle-v2.27.5/codeql-bundle-python-linux64.tar.zst /python.tar.zst
+
+FROM debian:trixie@sha256:fac46bff2e02f51425b6e33b0e1169f55dfb053d83511ca28aa50c09fd5ed7a4
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN sed -i -E 's#http://deb\.debian\.org/(debian(-security)?)$#http://snapshot.debian.org/archive/\1/20261019T220000Z#' /etc/apt/sources.list.d/debian.sources \
+	&& echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/80snapshot \
+	&& apt-get update && apt-get install -y --no-install-recommends \
+		meson ninja-build gcc pkg-config gettext intltool itstool \
+		clang llvm libclang-rt-dev gdb \
+		gobject-introspection libgirepository1.0-dev python3-gi \
+		libgtk-3-dev libglib2.0-dev libglib2.0-bin libglib2.0-dev-bin \
+		libpango1.0-dev libatk1.0-dev libgail-3-dev librsvg2-common \
+		libjson-glib-dev libexempi-dev libexif-dev libarchive-dev \
+		libsqlite3-dev \
+		libx11-dev libxext-dev libxrender-dev \
+		xvfb xauth x11-utils xdotool openbox imagemagick dbus \
+		p7zip-full sqlite3 bubblewrap \
+	&& rm -rf /var/lib/apt/lists/*
+
+# The sanitizer lane's suppressions name functions inside fontconfig and GTK,
+# and a leak report only has those names with the debug symbols. Each dbgsym
+# package wants the exact version installed above.
+RUN printf '%s\n' 'Types: deb' 'URIs: http://snapshot.debian.org/archive/debian-debug/20261019T220000Z' \
+		'Suites: trixie-debug trixie-proposed-updates-debug' 'Components: main' \
+		'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+		> /etc/apt/sources.list.d/debian-debug.sources \
+	&& apt-get update && apt-get install -y --no-install-recommends \
+		libfontconfig1-dbgsym libgtk-3-0t64-dbgsym \
+	&& rm -rf /var/lib/apt/lists/*
+
+# rar 7.20 from non-free, by hash, so ddx67 can write the rar archives it
+# extracts. Its pinned case is tuned to the bytes 7.20 writes, and trixie has
+# 7.11. Without rar the test skips.
+ADD --checksum=sha256:856da311e8f0b98b2507bc413efc9d807789eb570e185be3590072d8a1a7abc6 \
+	http://snapshot.debian.org/archive/debian/20260218T083118Z/pool/non-free/r/rar/rar_7.20-1_amd64.deb /tmp/rar.deb
+RUN dpkg -i /tmp/rar.deb && rm /tmp/rar.deb
+# heaptrack for the heap growth soak (heap-soak.bash, --leakcheck), from the
+# same snapshot. A layer of its own, so the ones above stay cached.
+RUN apt-get update && apt-get install -y --no-install-recommends heaptrack \
+	&& rm -rf /var/lib/apt/lists/*
+# clang-extdef-mapping, for the cross-file clang analyzer (analyze.bash --ctu,
+# --leakcheck). Same snapshot, its own layer.
+RUN apt-get update && apt-get install -y --no-install-recommends clang-tools-19 \
+	&& rm -rf /var/lib/apt/lists/*
+# CodeQL (codeql.bash, --leakcheck), from the bundles at the top. Both unpack
+# into one /opt/codeql, since the CLI in each is the same. zstd from the same
+# snapshot.
+RUN --mount=type=bind,from=codeql-bundles,target=/mnt/codeql \
+	apt-get update && apt-get install -y --no-install-recommends zstd \
+	&& tar -C /opt --zstd -xf /mnt/codeql/cpp.tar.zst \
+	&& tar -C /opt --zstd -xf /mnt/codeql/python.tar.zst \
+	&& ln -s /opt/codeql/codeql /usr/local/bin/codeql \
+	&& rm -rf /var/lib/apt/lists/*
+
+# fontconfig's cache holds each font folder's mtime to the nanosecond, and the
+# saved image keeps whole seconds, so a cache made during the build reads as
+# stale in every container. Each GTK program then rescans the fonts and writes a
+# cache of its own under XDG_CACHE_HOME, which puts a folder in a test's home
+# that the selection rules tests count. Round the folders down first, then
+# rebuild the cache. Last, so no later package trigger redoes it.
+RUN find -L /usr/share/fonts /usr/local/share/fonts -type d \
+		-exec sh -c 'for d; do touch -m -d "@$(stat -L -c %Y "$d")" "$d"; done' sh {} + \
+	&& fc-cache -f
+
+# p7zip is here so the 7-Zip backend can be exercised rather than only the
+# libarchive one - without it the Compress dialog offers 7z with none of the
+# options that backend brings. rar comes from non-free, above.
+
+WORKDIR /src

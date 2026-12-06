@@ -38,6 +38,7 @@
 #include <math.h>
 #include <string.h>
 #include <glib.h>
+#include <gio/gio.h>
 #include <stdio.h>
 #include <errno.h>
 
@@ -47,8 +48,21 @@
 #include "nemo-desktop-thumbnail.h"
 #include <glib/gstdio.h>
 #include <libnemo-private/nemo-posix-compat.h>
+#include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-office.h>
+#include <libnemo-private/nemo-psd.h>
+#include <libnemo-private/nemo-raw.h>
+#include <libnemo-private/nemo-magick.h>
+#include <libnemo-private/nemo-user-text.h>
+
+#ifdef G_OS_WIN32
+#include <libnemo-private/nemo-launch-win32.h>
+#endif
 
 #define SECONDS_BETWEEN_STATS 10
+
+/* Generous for a slow but working helper, bounded for one that has hung. */
+#define THUMBNAILER_TIMEOUT_SECONDS 30
 
 struct _NemoDesktopThumbnailFactoryPrivate {
   NemoDesktopThumbnailSize size;
@@ -59,8 +73,11 @@ struct _NemoDesktopThumbnailFactoryPrivate {
   GHashTable *mime_types_map;
   GList *monitors;
 
+  /* Borrowed from the config store, which outlives us - don't unref. */
   NemoConfigGroup *settings;
-  gboolean loaded : 1;
+  gulong disable_all_handler;
+  gulong disable_handler;
+  guint loaded : 1;
   gboolean disabled : 1;
   gchar **disabled_types;
 
@@ -70,7 +87,7 @@ struct _NemoDesktopThumbnailFactoryPrivate {
   gid_t real_gid;
 };
 
-static const char *appname = "nemo-anywhere-thumbnail-factory";
+static const char *appname = NEMO_DESKTOP_THUMBNAIL_FAIL_APPNAME;
 
 /* When running elevated (pkexec/sudo), find the pwent of the invoking user so
  * files we touch stay owned by them rather than root. */
@@ -177,7 +194,7 @@ thumbnailer_load (Thumbnailer *thumb)
       return NULL;
     }
 
-  thumb->command = g_key_file_get_string (key_file, THUMBNAILER_ENTRY_GROUP, "Exec", NULL);
+  thumb->command = nemo_user_text_get_string (key_file, THUMBNAILER_ENTRY_GROUP, "Exec", NULL);
   if (!thumb->command)
     {
       g_warning ("Invalid thumbnailer: missing Exec key\n");
@@ -187,7 +204,7 @@ thumbnailer_load (Thumbnailer *thumb)
       return NULL;
     }
 
-  thumb->mime_types = g_key_file_get_string_list (key_file, THUMBNAILER_ENTRY_GROUP, "MimeType", NULL, NULL);
+  thumb->mime_types = nemo_user_text_get_string_list (key_file, THUMBNAILER_ENTRY_GROUP, "MimeType", NULL, NULL);
   if (!thumb->mime_types)
     {
       g_warning ("Invalid thumbnailer: missing MimeType key\n");
@@ -197,10 +214,19 @@ thumbnailer_load (Thumbnailer *thumb)
       return NULL;
     }
 
-  thumb->try_exec = g_key_file_get_string (key_file, THUMBNAILER_ENTRY_GROUP, "TryExec", NULL);
+  thumb->try_exec = nemo_user_text_get_string (key_file, THUMBNAILER_ENTRY_GROUP, "TryExec", NULL);
+  /* Off Windows a bad escape, such as a bare backslash, reads as NULL. */
+  if (thumb->try_exec == NULL && g_key_file_has_key (key_file, THUMBNAILER_ENTRY_GROUP, "TryExec", NULL))
+    {
+      g_warning ("Invalid thumbnailer: TryExec couldn't be read\n");
+      thumbnailer_unref (thumb);
+      g_key_file_free (key_file);
+
+      return NULL;
+    }
   if (thumb->try_exec != NULL)
     {
-      gchar *path_to_exec = g_find_program_in_path (thumb->try_exec);
+      gchar *path_to_exec = nemo_find_program (thumb->try_exec);
 
       if (path_to_exec == NULL)
         {
@@ -246,15 +272,16 @@ thumbnailer_new (const gchar *path)
 }
 
 static gpointer
-init_thumbnailers_dirs (gpointer data)
+init_thumbnailers_dirs (G_GNUC_UNUSED gpointer data)
 {
   const gchar * const *data_dirs;
   gchar **thumbs_dirs;
   guint i, length;
 
-  data_dirs = g_get_system_data_dirs ();
+  data_dirs = nemo_get_system_data_dirs ();
   length = g_strv_length ((char **) data_dirs);
 
+  // codeql[cpp/memory-never-freed] kept for the life of the process, through g_once
   thumbs_dirs = g_new (gchar *, length + 2);
   thumbs_dirs[0] = g_build_filename (g_get_user_data_dir (), "thumbnailers", NULL);
   for (i = 0; i < length; i++)
@@ -306,6 +333,11 @@ size_prepared_cb (GdkPixbufLoader *loader,
       height = 0.5 + (double)height * (double)info->width / (double)width;
       width = info->width;
     }
+
+    /* A long thin image rounds its short side down to nothing - a 5000x1 png
+     * asks the loader for 128x0, which it can't make. Keep the pixel. */
+    width = MAX (width, 1);
+    height = MAX (height, 1);
   } else {
     if (info->width > 0)
       width = info->width;
@@ -358,21 +390,26 @@ create_loader (GFile        *file,
   return loader;
 }
 
+/* Fed to the loader a chunk at a time, so a cancel is seen between chunks
+ * even though no loader takes one. A loader that keeps everything for its
+ * close, such as TIFF, still decodes there to the end. */
 static GdkPixbuf *
-_gdk_pixbuf_new_from_uri_at_scale (const char *uri,
-				   gint        width,
-				   gint        height,
-				   gboolean    preserve_aspect_ratio)
+_gdk_pixbuf_new_from_uri_at_scale (const char   *uri,
+				   gint          width,
+				   gint          height,
+				   gboolean      preserve_aspect_ratio,
+				   GCancellable *cancellable)
 {
     gboolean result;
     guchar buffer[LOAD_BUFFER_SIZE];
-    gsize bytes_read;
+    gssize bytes_read;
     GdkPixbufLoader *loader = NULL;
     GdkPixbuf *pixbuf;	
     GdkPixbufAnimation *animation;
     GdkPixbufAnimationIter *iter;
     gboolean has_frame;
-    SizePrepareContext info;
+    /* Read at the end even when no size was asked for and the loader never set it. */
+    SizePrepareContext info = { 0 };
     GFile *file;
     GFileInfo *file_info;
     GInputStream *input_stream;
@@ -388,7 +425,7 @@ _gdk_pixbuf_new_from_uri_at_scale (const char *uri,
     file_info = g_file_query_info (file,
                                    G_FILE_ATTRIBUTE_PREVIEW_ICON,
                                    G_FILE_QUERY_INFO_NONE,
-                                   NULL,  /* GCancellable */
+                                   cancellable,
                                    NULL); /* return location for GError */
     if (file_info != NULL) {
         GObject *object;
@@ -399,14 +436,14 @@ _gdk_pixbuf_new_from_uri_at_scale (const char *uri,
             input_stream = g_loadable_icon_load (G_LOADABLE_ICON (object),
                                                  0,     /* size */
                                                  NULL,  /* return location for type */
-                                                 NULL,  /* GCancellable */
+                                                 cancellable,
                                                  NULL); /* return location for GError */
         }
         g_object_unref (file_info);
     }
 
     if (input_stream == NULL) {
-        input_stream = G_INPUT_STREAM (g_file_read (file, NULL, &error));
+        input_stream = G_INPUT_STREAM (g_file_read (file, cancellable, &error));
         if (input_stream == NULL) {
             if (error != NULL) {
                 g_debug ("Unable to create an input stream for %s: %s", uri, error->message);
@@ -425,7 +462,7 @@ _gdk_pixbuf_new_from_uri_at_scale (const char *uri,
 	bytes_read = g_input_stream_read (input_stream,
 					  buffer,
 					  sizeof (buffer),
-					  NULL,
+					  cancellable,
 					  &error);
         if (error != NULL) {
             g_debug ("Error reading from %s: %s", uri, error->message);
@@ -480,6 +517,11 @@ _gdk_pixbuf_new_from_uri_at_scale (const char *uri,
 
     gdk_pixbuf_loader_close (loader, NULL);
 
+    /* Stopped partway, so what the loader has is only the top of it. */
+    if (g_cancellable_is_cancelled (cancellable)) {
+        result = FALSE;
+    }
+
     if (!result) {
 	g_object_unref (G_OBJECT (loader));
 	g_input_stream_close (input_stream, NULL, NULL);
@@ -532,7 +574,16 @@ nemo_desktop_thumbnail_factory_finalize (GObject *object)
   g_mutex_clear (&priv->lock);
 
   g_clear_pointer (&priv->disabled_types, g_strfreev);
-  g_clear_object (&priv->settings);
+
+  /* The group belongs to the config store, so only the handlers are ours to
+   * clean up - dropping a ref here took one we never held, and leaving them
+   * connected let a later settings change call back into a dead factory. */
+  if (priv->settings != NULL)
+    {
+      g_clear_signal_handler (&priv->disable_all_handler, priv->settings);
+      g_clear_signal_handler (&priv->disable_handler, priv->settings);
+      priv->settings = NULL;
+    }
 
   if (G_OBJECT_CLASS (parent_class)->finalize)
     (* G_OBJECT_CLASS (parent_class)->finalize) (object);
@@ -565,6 +616,9 @@ nemo_desktop_thumbnail_factory_add_thumbnailer (NemoDesktopThumbnailFactory *fac
   priv->thumbnailers = g_list_prepend (priv->thumbnailers, thumb);
 }
 
+/* Reads priv->disabled / priv->disabled_types, both mutated under priv->lock.
+ * Caller MUST hold priv->lock (both call sites do). Not locked here because
+ * the lock is non-recursive and one caller already holds it. */
 static gboolean
 nemo_desktop_thumbnail_factory_is_disabled (NemoDesktopThumbnailFactory *factory,
                                              const gchar                  *mime_type)
@@ -584,11 +638,44 @@ nemo_desktop_thumbnail_factory_is_disabled (NemoDesktopThumbnailFactory *factory
         return TRUE;
     }
 
+#ifdef NEMO_CONTENT_TYPE_NOT_MIME
+  {
+    g_autofree gchar *real_mime = nemo_content_type_get_mime_type (mime_type);
+
+    for (i = 0; priv->disabled_types[i]; i++)
+      {
+        if (g_strcmp0 (priv->disabled_types[i], real_mime) == 0)
+          return TRUE;
+      }
+  }
+#endif
+
   return FALSE;
 }
 
+/* On Windows a file's type is its extension and on macOS a UTI, while a
+ * thumbnailer lists MIME types. Caller holds priv->lock.
+ * Returns: (transfer none) */
+static Thumbnailer *
+lookup_thumbnailer (NemoDesktopThumbnailFactory *factory,
+                    const gchar                  *mime_type)
+{
+  Thumbnailer *thumb = g_hash_table_lookup (factory->priv->mime_types_map, mime_type);
+
+#ifdef NEMO_CONTENT_TYPE_NOT_MIME
+  if (thumb == NULL)
+    {
+      g_autofree gchar *real_mime = nemo_content_type_get_mime_type (mime_type);
+
+      thumb = g_hash_table_lookup (factory->priv->mime_types_map, real_mime);
+    }
+#endif
+
+  return thumb;
+}
+
 static gboolean
-remove_thumbnailer_from_mime_type_map (gchar       *key,
+remove_thumbnailer_from_mime_type_map (G_GNUC_UNUSED gchar       *key,
                                        Thumbnailer *value,
                                        gchar       *path)
 {
@@ -607,23 +694,27 @@ update_or_create_thumbnailer (NemoDesktopThumbnailFactory *factory,
 
   g_mutex_lock (&priv->lock);
 
-  for (l = priv->thumbnailers; l && !found; l = g_list_next (l))
+  for (l = priv->thumbnailers; l != NULL; l = g_list_next (l))
     {
       thumb = (Thumbnailer *)l->data;
 
-      if (strcmp (thumb->path, path) == 0)
-        {
-          found = TRUE;
+      if (strcmp (thumb->path, path) != 0)
+        continue;
 
-          /* First remove the mime_types associated to this thumbnailer */
-          g_hash_table_foreach_remove (priv->mime_types_map,
-                                       (GHRFunc)remove_thumbnailer_from_mime_type_map,
-                                       (gpointer)path);
-          if (!thumbnailer_reload (thumb))
-              priv->thumbnailers = g_list_delete_link (priv->thumbnailers, l);
-          else
-              nemo_desktop_thumbnail_factory_register_mime_types (factory, thumb);
-        }
+      found = TRUE;
+
+      /* First remove the mime_types associated to this thumbnailer */
+      g_hash_table_foreach_remove (priv->mime_types_map,
+                                   (GHRFunc)remove_thumbnailer_from_mime_type_map,
+                                   (gpointer)path);
+      if (!thumbnailer_reload (thumb))
+          priv->thumbnailers = g_list_delete_link (priv->thumbnailers, l);
+      else
+          nemo_desktop_thumbnail_factory_register_mime_types (factory, thumb);
+
+      /* Nothing may touch l past the delete above - the loop increment
+       * included, which is what the old !found condition let it do. */
+      break;
     }
 
   if (!found)
@@ -666,9 +757,9 @@ remove_thumbnailer (NemoDesktopThumbnailFactory *factory,
 }
 
 static void
-thumbnailers_directory_changed (GFileMonitor                 *monitor,
+thumbnailers_directory_changed (G_GNUC_UNUSED GFileMonitor                 *monitor,
                                 GFile                        *file,
-                                GFile                        *other_file,
+                                G_GNUC_UNUSED GFile                        *other_file,
                                 GFileMonitorEvent             event_type,
                                 NemoDesktopThumbnailFactory *factory)
 {
@@ -758,8 +849,8 @@ nemo_desktop_thumbnail_factory_load_thumbnailers (NemoDesktopThumbnailFactory *f
 }
 
 static void
-external_thumbnailers_disabled_all_changed_cb (NemoConfigGroup              *settings,
-                                               const gchar                  *key,
+external_thumbnailers_disabled_all_changed_cb (G_GNUC_UNUSED NemoConfigGroup              *settings,
+                                               G_GNUC_UNUSED const gchar                  *key,
                                                NemoDesktopThumbnailFactory *factory)
 {
   NemoDesktopThumbnailFactoryPrivate *priv = factory->priv;
@@ -774,6 +865,7 @@ external_thumbnailers_disabled_all_changed_cb (NemoConfigGroup              *set
     }
   else
     {
+      g_strfreev (priv->disabled_types);
       priv->disabled_types = nemo_config_get_strv (priv->settings, "disable");
       nemo_desktop_thumbnail_factory_load_thumbnailers (factory);
     }
@@ -782,8 +874,8 @@ external_thumbnailers_disabled_all_changed_cb (NemoConfigGroup              *set
 }
 
 static void
-external_thumbnailers_disabled_changed_cb (NemoConfigGroup              *settings,
-                                           const gchar                  *key,
+external_thumbnailers_disabled_changed_cb (G_GNUC_UNUSED NemoConfigGroup              *settings,
+                                           G_GNUC_UNUSED const gchar                  *key,
                                            NemoDesktopThumbnailFactory *factory)
 {
   NemoDesktopThumbnailFactoryPrivate *priv = factory->priv;
@@ -822,7 +914,7 @@ external_thumbnailers_disabled_changed_cb (NemoConfigGroup              *setting
 */
 
 static void
-get_user_info (NemoDesktopThumbnailFactory *factory,
+get_user_info (G_GNUC_UNUSED NemoDesktopThumbnailFactory *factory,
                                    gboolean *adjust,
                                       uid_t *uid,
                                       gid_t *gid)
@@ -875,12 +967,12 @@ nemo_desktop_thumbnail_factory_init (NemoDesktopThumbnailFactory *factory)
   priv->disabled = nemo_config_get_boolean (priv->settings, "disable-all");
   if (!priv->disabled)
     priv->disabled_types = nemo_config_get_strv (priv->settings, "disable");
-  g_signal_connect (priv->settings, "changed::disable-all",
-                    G_CALLBACK (external_thumbnailers_disabled_all_changed_cb),
-                    factory);
-  g_signal_connect (priv->settings, "changed::disable",
-                    G_CALLBACK (external_thumbnailers_disabled_changed_cb),
-                    factory);
+  priv->disable_all_handler = g_signal_connect (priv->settings, "changed::disable-all",
+                                                G_CALLBACK (external_thumbnailers_disabled_all_changed_cb),
+                                                factory);
+  priv->disable_handler = g_signal_connect (priv->settings, "changed::disable",
+                                            G_CALLBACK (external_thumbnailers_disabled_changed_cb),
+                                            factory);
 
   if (!priv->disabled)
     nemo_desktop_thumbnail_factory_load_thumbnailers (factory);
@@ -904,7 +996,7 @@ nemo_desktop_thumbnail_factory_class_init (NemoDesktopThumbnailFactoryClass *cla
  *
  * This function must be called on the main thread.
  * 
- * Return value: a new #NemoDesktopThumbnailFactory
+ * Return value: (transfer full): a new #NemoDesktopThumbnailFactory. Unref with g_object_unref.
  *
  * Since: 2.2
  **/
@@ -930,7 +1022,7 @@ nemo_desktop_thumbnail_factory_new (NemoDesktopThumbnailSize size)
  *
  * Usage of this function is threadsafe.
  *
- * Return value: The absolute path of the thumbnail, or %NULL if none exist.
+ * Return value: (transfer full): The absolute path of the thumbnail, or %NULL if none exist. Free with g_free.
  *
  * Since: 2.2
  **/
@@ -979,7 +1071,7 @@ nemo_desktop_thumbnail_factory_lookup (NemoDesktopThumbnailFactory *factory,
     return path;
 
   g_free (path);
-  return FALSE;
+  return NULL;
 }
 
 /**
@@ -999,7 +1091,7 @@ nemo_desktop_thumbnail_factory_lookup (NemoDesktopThumbnailFactory *factory,
  * Since: 2.2
  **/
 gboolean
-nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail (NemoDesktopThumbnailFactory *factory,
+nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail (G_GNUC_UNUSED NemoDesktopThumbnailFactory *factory,
 							    const char            *uri,
 							    time_t                 mtime)
 {
@@ -1068,19 +1160,15 @@ mimetype_supported_by_gdk_pixbuf (const char *mime_type)
 
             for (i = 0; mime_types[i] != NULL; i++)
               {
-                    /* the raw mime, plus its content type where one exists. On
-                       win32 an unmapped mime comes back as the wildcard "*" -
-                       keeping that would make EVERY unknown file type look
-                       thumbnailable, so drop it. */
                     g_hash_table_insert (hash,
                                          g_strdup (mime_types[i]),
                                          GUINT_TO_POINTER (1));
 
+#ifndef G_OS_WIN32
                     key = g_content_type_from_mime_type (mime_types[i]);
-                    if (g_strcmp0 (key, "*") != 0)
+                    if (key != NULL)
                         g_hash_table_insert (hash, key, GUINT_TO_POINTER (1));
-                    else
-                        g_free (key);
+#endif
               }
 
             g_strfreev (mime_types);
@@ -1094,13 +1182,58 @@ mimetype_supported_by_gdk_pixbuf (const char *mime_type)
 
     result = g_hash_table_lookup ((void*)formats_hash, mime_type) != NULL;
     if (!result) {
+#ifdef G_OS_WIN32
+        /* The type there is the extension as written, ".JPG" as much as
+           ".jpg", while image/jpeg maps back to ".jpg" alone. Only the mime
+           behind them is the same string. */
+        key = nemo_content_type_get_mime_type (mime_type);
+#else
         key = g_content_type_from_mime_type (mime_type);
-        if (g_strcmp0 (key, "*") != 0)
+#endif
+        if (key != NULL)
             result = g_hash_table_lookup ((void*)formats_hash, key) != NULL;
         g_free (key);
     }
 
     return result;
+}
+
+/* Whether anything here knows how to draw this type at all. Unlike
+ * can_thumbnail it asks nothing of the shared cache - neither whether it can be
+ * written to nor what it says failed - since thumbnails are no longer written
+ * there. */
+gboolean
+nemo_desktop_thumbnail_factory_can_make (NemoDesktopThumbnailFactory *factory,
+					  const char            *uri,
+					  const char            *mime_type)
+{
+  Thumbnailer *thumb;
+
+  if (mime_type == NULL)
+    return FALSE;
+
+  /* Don't thumbnail thumbnails */
+  if (uri &&
+      strncmp (uri, "file:/", 6) == 0 &&
+      strstr (uri, "/thumbnails/") != NULL)
+    return FALSE;
+
+  g_mutex_lock (&factory->priv->lock);
+
+  if (nemo_desktop_thumbnail_factory_is_disabled (factory, mime_type))
+    {
+      g_mutex_unlock (&factory->priv->lock);
+      return FALSE;
+    }
+
+  thumb = lookup_thumbnailer (factory, mime_type);
+
+  g_mutex_unlock (&factory->priv->lock);
+
+  return thumb != NULL || mimetype_supported_by_gdk_pixbuf (mime_type) ||
+         nemo_office_type_ok (mime_type) ||
+         nemo_psd_type_ok (mime_type) || nemo_raw_type_ok (mime_type) ||
+         nemo_magick_type_ok (uri);
 }
 
 /**
@@ -1125,27 +1258,33 @@ nemo_desktop_thumbnail_factory_can_thumbnail (NemoDesktopThumbnailFactory *facto
 					       const char            *mime_type,
 					       time_t                 mtime)
 {
+  g_return_val_if_fail (uri != NULL, FALSE);
+
   if (factory->priv->permissions_problem)
     return FALSE;
 
   /* Don't thumbnail thumbnails */
-  if (uri &&
-      strncmp (uri, "file:/", 6) == 0 &&
+  if (strncmp (uri, "file:/", 6) == 0 &&
       strstr (uri, "/thumbnails/") != NULL)
     return FALSE;
   
   if (!mime_type)
     return FALSE;
 
+  /* is_disabled reads priv->disabled and walks priv->disabled_types, both
+   * replaced under priv->lock by the settings callbacks - so hold the lock
+   * here too (generate_thumbnail already does). is_disabled stays lock-free
+   * because that other caller invokes it with the lock already held. */
+  g_mutex_lock (&factory->priv->lock);
+
   if (nemo_desktop_thumbnail_factory_is_disabled (factory, mime_type))
     {
+      g_mutex_unlock (&factory->priv->lock);
       return FALSE;
     }
 
-  g_mutex_lock (&factory->priv->lock);
-
   Thumbnailer *thumb;
-  thumb = g_hash_table_lookup (factory->priv->mime_types_map, mime_type);
+  thumb = lookup_thumbnailer (factory, mime_type);
 
   g_mutex_unlock (&factory->priv->lock);
 
@@ -1181,7 +1320,7 @@ expand_thumbnailing_script (const char *script,
 
       switch (*p) {
       case 'u':
-	quoted = g_shell_quote (inuri);
+	quoted = nemo_user_text_quote (inuri);
 	g_string_append (str, quoted);
 	g_free (quoted);
 	got_in = TRUE;
@@ -1191,7 +1330,7 @@ expand_thumbnailing_script (const char *script,
 	localfile = g_filename_from_uri (inuri, NULL, NULL);
 	if (localfile)
 	  {
-	    quoted = g_shell_quote (localfile);
+	    quoted = nemo_user_text_quote (localfile);
 	    g_string_append (str, quoted);
 	    got_in = TRUE;
 	    g_free (quoted);
@@ -1200,7 +1339,7 @@ expand_thumbnailing_script (const char *script,
 	p++;
 	break;
       case 'o':
-	quoted = g_shell_quote (outfile);
+	quoted = nemo_user_text_quote (outfile);
 	g_string_append (str, quoted);
 	g_free (quoted);
 	p++;
@@ -1228,6 +1367,141 @@ expand_thumbnailing_script (const char *script,
   return NULL;
 }
 
+#ifdef G_OS_WIN32
+/* GLib starts a program through a helper of its own, which gave a console
+ * thumbnailer a console window each time, and which never started it at all
+ * from inside the single exe. */
+static gboolean
+run_thumbnailer_script (const char *command_line, GCancellable *cancellable)
+{
+  gchar **argv = NULL;
+  gboolean late = FALSE;
+  gboolean ok;
+
+  if (!nemo_user_text_split_command (command_line, NULL, &argv, NULL))
+    return FALSE;
+
+  ok = nemo_launch_win32_pipe ((const gchar * const *) argv, NULL, THUMBNAILER_TIMEOUT_SECONDS,
+                               cancellable, NULL, &late);
+  g_strfreev (argv);
+
+  if (late)
+    g_warning ("Thumbnailer took longer than %d seconds, gave up on it: %s",
+               THUMBNAILER_TIMEOUT_SECONDS, command_line);
+
+  return ok;
+}
+#else
+typedef struct {
+  GSubprocess *proc;
+  GMainLoop   *loop;
+  gboolean     timed_out;
+  gboolean     stopped;
+  gboolean     ok;
+} ScriptRun;
+
+static gboolean
+script_timed_out (gpointer data)
+{
+  ScriptRun *run = data;
+
+  run->timed_out = TRUE;
+  g_subprocess_force_exit (run->proc);
+
+  return G_SOURCE_REMOVE;
+}
+
+/* Nothing wants the picture any more, so the helper is ended like a timeout.
+ * Runs on the thread that canceled. g_subprocess_force_exit is safe from any
+ * thread, and the disconnect after the loop waits for this to finish. A
+ * cancellable source on the private context instead let a cancel from another
+ * thread write into the context after it was freed, and quitting hung. */
+static void
+script_cancelled (G_GNUC_UNUSED GCancellable *cancellable, gpointer data)
+{
+  ScriptRun *run = data;
+
+  run->stopped = TRUE;
+  g_subprocess_force_exit (run->proc);
+}
+
+static void
+script_finished (GObject *source, GAsyncResult *result, gpointer data)
+{
+  ScriptRun *run = data;
+
+  run->ok = g_subprocess_wait_check_finish (G_SUBPROCESS (source), result, NULL);
+  g_main_loop_quit (run->loop);
+}
+
+/* Runs a thumbnailer command line, giving up on it after THUMBNAILER_TIMEOUT_SECONDS.
+ * There is no timeout on a plain spawn, and these are worker threads out of a pool
+ * of 1 to 4 - a single helper that never exits used to cost that slot for the
+ * rest of the session, and 4 of them stopped thumbnailing altogether. */
+static gboolean
+run_thumbnailer_script (const char *command_line, GCancellable *cancellable)
+{
+  GMainContext *context;
+  GSource *timeout;
+  gulong stop = 0;
+  GSubprocess *proc;
+  ScriptRun run = { 0 };
+  gchar **argv = NULL;
+  gboolean ok;
+
+  if (!nemo_user_text_split_command (command_line, NULL, &argv, NULL))
+    return FALSE;
+
+  /* Private context so the wait and the timeout run here rather than on
+   * whatever context this worker thread happens to be running under. */
+  context = g_main_context_new ();
+  g_main_context_push_thread_default (context);
+
+  proc = g_subprocess_newv ((const gchar * const *) argv,
+                            G_SUBPROCESS_FLAGS_NONE, NULL);
+  g_strfreev (argv);
+
+  if (proc == NULL)
+    {
+      g_main_context_pop_thread_default (context);
+      g_main_context_unref (context);
+      return FALSE;
+    }
+
+  run.proc = proc;
+  run.loop = g_main_loop_new (context, FALSE);
+
+  g_subprocess_wait_check_async (proc, NULL, script_finished, &run);
+
+  timeout = g_timeout_source_new_seconds (THUMBNAILER_TIMEOUT_SECONDS);
+  g_source_set_callback (timeout, script_timed_out, &run, NULL);
+  g_source_attach (timeout, context);
+
+  if (cancellable != NULL)
+    stop = g_cancellable_connect (cancellable, G_CALLBACK (script_cancelled), &run, NULL);
+
+  /* Killing the child completes the wait, so the loop still ends by itself
+   * and the process is reaped rather than left behind. */
+  g_main_loop_run (run.loop);
+  g_cancellable_disconnect (cancellable, stop);
+
+  if (run.timed_out)
+    g_warning ("Thumbnailer took longer than %d seconds, gave up on it: %s",
+               THUMBNAILER_TIMEOUT_SECONDS, command_line);
+
+  ok = run.ok && !run.stopped;
+
+  g_source_destroy (timeout);
+  g_source_unref (timeout);
+  g_main_loop_unref (run.loop);
+  g_object_unref (proc);
+  g_main_context_pop_thread_default (context);
+  g_main_context_unref (context);
+
+  return ok;
+}
+#endif
+
 /**
  * nemo_desktop_thumbnail_factory_generate_thumbnail:
  * @factory: a #NemoDesktopThumbnailFactory
@@ -1248,25 +1522,36 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
 						    const char            *uri,
 						    const char            *mime_type)
 {
+  return nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, mime_type,
+                                                                   factory->priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE
+                                                                   ? 256 : 128, NULL);
+}
+
+/* The same, at any size rather than the 2 the shared cache has folders for.
+ * An external thumbnailer is free to hand back something smaller than asked.
+ * Once @cancellable is canceled every reader stops and the answer is NULL,
+ * which the caller tells apart from a failure by the cancellable.
+ * Returns: (transfer full): unref with g_object_unref */
+GdkPixbuf *
+nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailFactory *factory,
+							    const char            *uri,
+							    const char            *mime_type,
+							    int                    size,
+							    GCancellable          *cancellable)
+{
   GdkPixbuf *pixbuf, *scaled, *tmp_pixbuf;
   char *script, *expanded_script;
-  int width, height, size;
+  int width, height;
   int original_width = 0;
   int original_height = 0;
   char dimension[12];
   double scale;
-  int exit_status;
   char *tmpname;
   gboolean disabled = FALSE;
 
   g_return_val_if_fail (uri != NULL, NULL);
   g_return_val_if_fail (mime_type != NULL, NULL);
-
-  /* Doesn't access any volatile fields in factory, so it's threadsafe */
-  
-  size = 128;
-  if (factory->priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE)
-    size = 256;
+  g_return_val_if_fail (size > 0, NULL);
 
   pixbuf = NULL;
 
@@ -1279,13 +1564,17 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
     {
       Thumbnailer *thumb;
 
-      thumb = g_hash_table_lookup (factory->priv->mime_types_map, mime_type);
+      thumb = lookup_thumbnailer (factory, mime_type);
       if (thumb)
         script = g_strdup (thumb->command);
     }
   g_mutex_unlock (&factory->priv->lock);
-  
-  if (script)
+
+  /* Ahead of any installed thumbnailer, so no program is started for these. */
+  if (!disabled && nemo_office_type_ok (mime_type))
+    pixbuf = nemo_office_thumbnail_uri (uri, size, cancellable);
+
+  if (script && pixbuf == NULL && !g_cancellable_is_cancelled (cancellable))
     {
       int fd;
 
@@ -1297,10 +1586,7 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
 	  close (fd);
 
 	  expanded_script = expand_thumbnailing_script (script, size, uri, tmpname);
-	  if (expanded_script != NULL &&
-	      g_spawn_command_line_sync (expanded_script,
-					 NULL, NULL, &exit_status, NULL) &&
-	      exit_status == 0)
+	  if (expanded_script != NULL && run_thumbnailer_script (expanded_script, cancellable))
 	    {
 	      pixbuf = gdk_pixbuf_new_from_file (tmpname, NULL);
 	    }
@@ -1309,14 +1595,13 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
 	  g_unlink (tmpname);
 	  g_free (tmpname);
 	}
-
-      g_free (script);
     }
+  g_free (script);
 
   /* Fall back to gdk-pixbuf */
   if (!disabled && pixbuf == NULL && mimetype_supported_by_gdk_pixbuf (mime_type))
     {
-      pixbuf = _gdk_pixbuf_new_from_uri_at_scale (uri, size, size, TRUE);
+      pixbuf = _gdk_pixbuf_new_from_uri_at_scale (uri, size, size, TRUE, cancellable);
 
       if (pixbuf != NULL)
         {
@@ -1327,6 +1612,18 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
         }
     }
       
+  if (!disabled && pixbuf == NULL && nemo_psd_type_ok (mime_type))
+    pixbuf = nemo_psd_load_uri (uri, size, cancellable);
+
+  if (!disabled && pixbuf == NULL && nemo_raw_type_ok (mime_type))
+    pixbuf = nemo_raw_load_uri (uri, size, cancellable);
+
+  if (!disabled && pixbuf == NULL && nemo_magick_type_ok (uri))
+    pixbuf = nemo_magick_load_uri (uri, size, cancellable);
+
+  if (g_cancellable_is_cancelled (cancellable))
+    g_clear_object (&pixbuf);
+
   if (pixbuf == NULL)
     return NULL;
 
@@ -1345,9 +1642,17 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
       const gchar *orig_width, *orig_height;
       scale = (double)size / MAX (width, height);
 
+      /* Same rounding trap as the loader above, and scale_down_pixbuf returns
+       * a zero side with NULL, which used to go straight on being used. */
       scaled = nemo_desktop_thumbnail_scale_down_pixbuf (pixbuf,
-						  floor (width * scale + 0.5),
-						  floor (height * scale + 0.5));
+						  MAX ((int) floor (width * scale + 0.5), 1),
+						  MAX ((int) floor (height * scale + 0.5), 1));
+
+      if (scaled == NULL)
+        {
+          g_object_unref (pixbuf);
+          return NULL;
+        }
 
       orig_width = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::Image::Width");
       orig_height = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::Image::Height");
@@ -1540,7 +1845,7 @@ nemo_desktop_thumbnail_factory_save_thumbnail (NemoDesktopThumbnailFactory *fact
     }
   close (tmp_fd);
   
-  g_snprintf (mtime_str, 21, "%ld",  original_mtime);
+  g_snprintf (mtime_str, 21, "%" G_GINT64_FORMAT, (gint64) original_mtime);
   width = gdk_pixbuf_get_option (thumbnail, "tEXt::Thumb::Image::Width");
   height = gdk_pixbuf_get_option (thumbnail, "tEXt::Thumb::Image::Height");
 
@@ -1568,8 +1873,10 @@ nemo_desktop_thumbnail_factory_save_thumbnail (NemoDesktopThumbnailFactory *fact
   if (saved_ok)
     {
       g_chmod (tmp_path, 0600);
-      g_rename (tmp_path, path);
-      maybe_fix_ownership (factory, path);
+      if (g_rename (tmp_path, path) == 0)
+        maybe_fix_ownership (factory, path);
+      else
+        g_unlink (tmp_path);
     }
   else
     {
@@ -1647,7 +1954,7 @@ nemo_desktop_thumbnail_factory_create_failed_thumbnail (NemoDesktopThumbnailFact
     }
   close (tmp_fd);
   
-  g_snprintf (mtime_str, 21, "%ld",  mtime);
+  g_snprintf (mtime_str, 21, "%" G_GINT64_FORMAT, (gint64) mtime);
   pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 1, 1);
   saved_ok  = gdk_pixbuf_save (pixbuf,
 			       tmp_path,
@@ -1660,8 +1967,14 @@ nemo_desktop_thumbnail_factory_create_failed_thumbnail (NemoDesktopThumbnailFact
   if (saved_ok)
     {
       g_chmod (tmp_path, 0600);
-      g_rename(tmp_path, path);
-      maybe_fix_ownership (factory, path);
+      if (g_rename (tmp_path, path) == 0)
+        maybe_fix_ownership (factory, path);
+      else
+        g_unlink (tmp_path);
+    }
+  else
+    {
+      g_unlink (tmp_path);
     }
 
   g_free (path);
@@ -1675,7 +1988,7 @@ nemo_desktop_thumbnail_factory_create_failed_thumbnail (NemoDesktopThumbnailFact
  * Calculates the MD5 checksum of the uri. This can be useful
  * if you want to manually handle thumbnail files.
  *
- * Return value: A string with the MD5 digest of the uri string.
+ * Return value: (transfer full): A string with the MD5 digest of the uri string. Free with g_free.
  *
  * Since: 2.2
  * Deprecated: 2.22: Use #GChecksum instead
@@ -1695,7 +2008,7 @@ nemo_desktop_thumbnail_md5 (const char *uri)
  *
  * Returns the filename that a thumbnail of size @size for @uri would have.
  *
- * Return value: an absolute filename
+ * Return value: (transfer full): an absolute filename. Free with g_free.
  *
  * Since: 2.2
  **/
@@ -1777,7 +2090,9 @@ nemo_desktop_thumbnail_is_valid (GdkPixbuf          *pixbuf,
   thumb_mtime_str = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::MTime");
   if (!thumb_mtime_str)
     return FALSE;
-  thumb_mtime = atol (thumb_mtime_str);
+  /* time_t is 64-bit on win64 where long is 32, so %ld/atol truncated both
+     halves of the round-trip and every thumbnail read as stale. */
+  thumb_mtime = (time_t) g_ascii_strtoll (thumb_mtime_str, NULL, 10);
   if (mtime != thumb_mtime)
     return FALSE;
   
@@ -1789,7 +2104,10 @@ fix_owner (const gchar *path, uid_t uid, gid_t gid)
 {
     G_GNUC_UNUSED int res;
 
-    res = chown (path, uid, gid);
+    /* lchown, not chown - this runs as root over a cache dir the real user
+     * owns, so a symlink planted there would otherwise hand away any file
+     * it points at. */
+    res = lchown (path, uid, gid);
 }
 
 static gboolean
@@ -1820,6 +2138,13 @@ access_ok (const gchar *path, uid_t uid, gid_t gid)
 static void
 recursively_fix_file (const gchar *path, uid_t uid, gid_t gid)
 {
+    /* Never follow a link out of the cache: take the link itself and stop.
+     * g_file_test/g_access/g_stat all resolve the target. */
+    if (g_file_test (path, G_FILE_TEST_IS_SYMLINK)) {
+        fix_owner (path, uid, gid);
+        return;
+    }
+
     if (!access_ok (path, uid, gid))
         fix_owner (path, uid, gid);
 
@@ -1845,6 +2170,11 @@ recursively_fix_file (const gchar *path, uid_t uid, gid_t gid)
 static gboolean
 recursively_check_file (const gchar *path, uid_t uid, gid_t gid)
 {
+    /* Matches recursively_fix_file: don't walk out of the cache, and don't
+     * spin on a symlink cycle. */
+    if (g_file_test (path, G_FILE_TEST_IS_SYMLINK))
+        return TRUE;
+
     if (!access_ok (path, uid, gid))
         return FALSE;
 
@@ -1948,7 +2278,7 @@ nemo_desktop_thumbnail_cache_fix_permissions (void)
  * Note - this may not be the same as the uid of the user running this
  * check.
  *
- * if factory is not NULL, factory->priv->permissions_problem will be
+ * if factory isn't NULL, factory->priv->permissions_problem will be
  * set to the result of the check.
  * 
  * Return value: TRUE if everything checks out in these folders for the

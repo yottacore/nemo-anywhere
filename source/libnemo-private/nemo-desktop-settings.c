@@ -2,7 +2,7 @@
 
 /* nemo-desktop-settings.c - read-only interop with the desktop's own settings.
 
-   Copyright (C) 2026 t00mietum.
+   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
    This program is free software; you can redistribute it and/or
    modify it under the terms of the GNU General Public License as
@@ -39,7 +39,7 @@ static NemoConfigGroup *own_interface;
 
 static gboolean ready;
 
-/* g_settings_new aborts on a schema that is not installed, so look first. */
+/* g_settings_new aborts on a schema that isn't installed, so look first. */
 static GSettings *
 open_if_installed (const char *schema_id)
 {
@@ -104,18 +104,30 @@ nemo_desktop_settings_set_filechooser_bool (const char *key, gboolean value)
 	g_object_unref (fc);
 }
 
+/* A terminal named in our own preferences beats whatever the desktop publishes:
+   the desktop's is a fallback, not an override. */
+static gboolean
+own_terminal_chosen (void)
+{
+	g_autofree char *chosen = nemo_config_get_string (own_terminal, "exec");
+
+	return chosen != NULL && *chosen != '\0';
+}
+
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_desktop_settings_get_terminal_exec (void)
 {
-	if (de_terminal != NULL)
+	if (de_terminal != NULL && !own_terminal_chosen ())
 		return g_settings_get_string (de_terminal, "exec");
 	return nemo_config_get_string (own_terminal, "exec");
 }
 
+/* Returns: (transfer full): free with g_free */
 char *
 nemo_desktop_settings_get_terminal_exec_arg (void)
 {
-	if (de_terminal != NULL)
+	if (de_terminal != NULL && !own_terminal_chosen ())
 		return g_settings_get_string (de_terminal, "exec-arg");
 	return nemo_config_get_string (own_terminal, "exec-arg");
 }
@@ -150,7 +162,7 @@ nemo_desktop_settings_watch (const char *key, GCallback callback, gpointer user_
 		de = de_interface;
 		own = own_interface;
 	} else {
-		g_critical ("nemo-desktop-settings: '%s' is not watchable", key);
+		g_critical ("nemo-desktop-settings: '%s' isn't watchable", key);
 		return;
 	}
 

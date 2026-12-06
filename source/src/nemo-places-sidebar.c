@@ -32,6 +32,7 @@
 
 #ifdef G_OS_WIN32
 #include <windows.h>
+#include <libnemo-private/nemo-drives-win32.h>
 #endif
 #include <cairo-gobject.h>
 #include <libnemo-private/nemo-favorites.h>
@@ -42,6 +43,7 @@
 #include <libnemo-private/nemo-module.h>
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-file-utilities.h>
+#include <libnemo-private/nemo-share.h>
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-trash-monitor.h>
 #include <libnemo-private/nemo-icon-names.h>
@@ -50,6 +52,7 @@
 #include <libnemo-private/nemo-action-manager.h>
 #include <libnemo-private/nemo-action.h>
 #include <libnemo-private/nemo-ui-utilities.h>
+#include <libnemo-private/nemo-row-hover.h>
 
 #include <eel/eel-debug.h>
 #include <eel/eel-gtk-extensions.h>
@@ -64,11 +67,13 @@
 #include "nemo-bookmark-list.h"
 #include "nemo-places-sidebar.h"
 #include "nemo-properties-window.h"
+#include "nemo-view.h"
 #include "nemo-window.h"
 #include "nemo-window-slot.h"
 
 #define DEBUG_FLAG NEMO_DEBUG_PLACES
 #include <libnemo-private/nemo-debug.h>
+#include <libnemo-private/nemo-ui-scale.h>
 
 #define EXPANDER_PAD_COLUMN_WIDTH 4
 #define EJECT_COLUMN_MIN_WIDTH 22
@@ -125,6 +130,7 @@ typedef struct {
     gboolean  desktop_dnd_can_delete_source;
 
 	GtkWidget *popup_menu;
+	EelMenuPress menu_press;
 
 	/* volume mounting - delayed open process */
 	gboolean mounting;
@@ -150,8 +156,16 @@ typedef struct {
 
     gint bookmark_breakpoint;
     guint expand_timeout_source;
+    guint hide_bookmarks_timeout_id;
     guint popup_menu_action_index;
     guint update_places_on_idle_id;
+
+    /* Free-space is fetched off the UI thread so a slow or hung mount can't
+     * freeze the window during a rebuild. get_disk_full only ever reads this
+     * cache; misses/stale entries kick an async query that fills it and
+     * coalesces a rebuild. */
+    GHashTable *df_cache;        /* uri -> DfCacheEntry */
+    GCancellable *df_cancellable;
 
 } NemoPlacesSidebar;
 
@@ -274,7 +288,7 @@ G_DEFINE_TYPE (NemoPlacesSidebar, nemo_places_sidebar, GTK_TYPE_SCROLLED_WINDOW)
 static void
 breakpoint_changed_cb (NemoPlacesSidebar *sidebar)
 {
-    sidebar->bookmark_breakpoint = nemo_config_get_int (nemo_window_state, NEMO_PREFERENCES_SIDEBAR_BOOKMARK_BREAKPOINT);
+    sidebar->bookmark_breakpoint = nemo_bookmark_list_get_breakpoint (sidebar->bookmarks);
     update_places (sidebar);
 }
 
@@ -612,80 +626,172 @@ sidebar_update_restore_selection (NemoPlacesSidebar *sidebar,
 	}
 }
 
-static gint
-get_disk_full (GFile *file, gchar **tooltip_info)
+/* How long an entry is good for before a rebuild asks again. A few seconds
+   stale beats a frozen window. */
+#define DF_CACHE_TTL_USEC (8 * G_USEC_PER_SEC)
+
+typedef struct {
+    gint percent;       /* -1 = unknown */
+    gchar *freestr;     /* "Free space: X" or NULL */
+    gint64 stamp;       /* g_get_monotonic_time of last successful fill */
+    gboolean pending;   /* a query is in flight - don't issue another */
+} DfCacheEntry;
+
+typedef struct {
+    NemoPlacesSidebar *sidebar;
+    gchar *uri;
+} DfQueryCtx;
+
+static void
+df_cache_entry_free (gpointer data)
 {
-    GFileInfo *info;
-    GError *error;
+    DfCacheEntry *entry = data;
+    g_free (entry->freestr);
+    g_free (entry);
+}
+
+static void
+df_info_to_result (GFileInfo *info, gint *out_percent, gchar **out_str)
+{
     guint64 k_used, k_total, k_free;
-    gint df_percent;
-    float fraction;
-    int prefix;
-    gchar *size_string;
-    gchar *out_string;
 
-    error = NULL;
-    df_percent = -1;
-    out_string = NULL;
+    *out_percent = -1;
+    *out_str = NULL;
 
-    info = g_file_query_filesystem_info (file,
-                                         "filesystem::*",
-                                         NULL,
-                                         &error);
+    k_used = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_USED);
+    k_total = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
+    k_free = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
 
-    if (info != NULL) {
-        k_used = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_USED);
-        k_total = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_SIZE);
-        k_free = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_FILESYSTEM_FREE);
+    if (k_total > 0) {
+        float fraction = ((float) k_used / (float) k_total) * 100.0;
+        int prefix = nemo_global_preferences_get_size_prefix_preference ();
+        gchar *size_string = g_format_size_full (k_free, prefix);
 
-        if (k_total > 0) {
-            fraction = ((float) k_used / (float) k_total) * 100.0;
+        *out_percent = (gint) rintf (fraction);
+        *out_str = g_strdup_printf (_("Free space: %s"), size_string);
+        g_free (size_string);
+    }
+}
 
-            df_percent = (gint) rintf(fraction);
+static void
+df_query_ready (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+    DfQueryCtx *ctx = user_data;
+    NemoPlacesSidebar *sidebar = ctx->sidebar;
+    GFileInfo *info;
+    GError *error = NULL;
 
-            prefix = nemo_global_preferences_get_size_prefix_preference ();
-            size_string = g_format_size_full (k_free, prefix);
+    info = g_file_query_filesystem_info_finish (G_FILE (source), result, &error);
 
-            out_string = g_strdup_printf (_("Free space: %s"), size_string);
+    /* The cache is torn down in dispose (main thread, same as this callback),
+     * so a NULL cache means the sidebar is gone - just drop the result. */
+    if (sidebar->df_cache != NULL) {
+        DfCacheEntry *entry = g_hash_table_lookup (sidebar->df_cache, ctx->uri);
 
-            g_free (size_string);
+        if (entry != NULL) {
+            entry->pending = FALSE;
+            entry->stamp = g_get_monotonic_time ();
+
+            if (info != NULL) {
+                gint percent;
+                gchar *freestr;
+
+                df_info_to_result (info, &percent, &freestr);
+                g_free (entry->freestr);
+                entry->percent = percent;
+                entry->freestr = freestr;
+
+                update_places_on_idle (sidebar);
+            }
         }
-
-        g_object_unref (info);
     }
 
     if (error != NULL) {
-        g_warning ("Couldn't get disk full info for: %s", error->message);
+        if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+            g_warning ("Couldn't get disk full info for %s: %s", ctx->uri, error->message);
+        }
         g_clear_error (&error);
     }
 
-    if (out_string == NULL) {
-        out_string = g_strdup (" ");
+    g_clear_object (&info);
+    g_object_unref (sidebar);
+    g_free (ctx->uri);
+    g_free (ctx);
+}
+
+static void
+df_issue_query (NemoPlacesSidebar *sidebar, GFile *file, const gchar *uri, DfCacheEntry *entry)
+{
+    DfQueryCtx *ctx;
+
+    entry->pending = TRUE;
+
+    ctx = g_new0 (DfQueryCtx, 1);
+    ctx->sidebar = g_object_ref (sidebar);
+    ctx->uri = g_strdup (uri);
+
+    g_file_query_filesystem_info_async (file,
+                                        "filesystem::*",
+                                        G_PRIORITY_DEFAULT,
+                                        sidebar->df_cancellable,
+                                        df_query_ready,
+                                        ctx);
+}
+
+/* Non-blocking: returns whatever free-space value is cached (possibly none yet),
+   refreshing it in the background. The window never waits on the query. */
+static gint
+get_disk_full (NemoPlacesSidebar *sidebar, GFile *file, gchar **tooltip_info)
+{
+    gchar *uri;
+    DfCacheEntry *entry;
+    gint64 now;
+    gint percent;
+
+    /* Asked again every few seconds with nobody looking at it, so a share
+       shows no bar. */
+    if (g_file_is_native (file) && nemo_path_is_on_a_share (g_file_peek_path (file))) {
+        *tooltip_info = g_strdup (" ");
+        return -1;
     }
 
-    *tooltip_info = out_string;
+    uri = g_file_get_uri (file);
+    now = g_get_monotonic_time ();
 
-    return df_percent;
+    entry = g_hash_table_lookup (sidebar->df_cache, uri);
+    if (entry == NULL) {
+        entry = g_new0 (DfCacheEntry, 1);
+        entry->percent = -1;
+        g_hash_table_insert (sidebar->df_cache, g_strdup (uri), entry);
+    }
+
+    if (!entry->pending && (entry->stamp == 0 || now - entry->stamp >= DF_CACHE_TTL_USEC)) {
+        df_issue_query (sidebar, file, uri, entry);
+    }
+
+    percent = entry->percent;
+    *tooltip_info = g_strdup (entry->freestr != NULL ? entry->freestr : " ");
+
+    g_free (uri);
+    return percent;
 }
 
 #ifdef G_OS_WIN32
 /* A bare fixed-disk root like "C:\" - shown as a first-class Computer root, so
    the Devices section skips it to avoid a duplicate. Removable/optical/network
-   drives are not fixed, so they still flow through the normal Devices path. */
+   drives aren't fixed, so they still flow through the normal Devices path. */
 static gboolean
 file_is_win_fixed_drive_root (GFile *file)
 {
-    gchar *path = g_file_get_path (file);
-    gboolean is_root = path != NULL
-                       && g_ascii_isalpha (path[0])
-                       && path[1] == ':'
-                       && (path[2] == '\\' || path[2] == '/')
-                       && path[3] == '\0';
+    gchar *path;
+    gboolean is_root;
 
-    if (is_root) {
-        gchar drive_path[4] = { path[0], ':', '\\', '\0' };
-        is_root = (GetDriveTypeA (drive_path) == DRIVE_FIXED);
+    if (!nemo_location_is_drive_root (file)) {
+        return FALSE;
     }
+
+    path = g_file_get_path (file);
+    is_root = nemo_drive_win32_kind (path[0]) == NEMO_DRIVE_WIN32_FIXED;
 
     g_free (path);
     return is_root;
@@ -787,13 +893,14 @@ update_places (NemoPlacesSidebar *sidebar)
 	sidebar->bookmarks_header_added = FALSE;
 
 	slot = nemo_window_get_active_slot (sidebar->window);
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	location = nemo_window_slot_get_current_uri (slot);
 
 	network_mounts = network_volumes = NULL;
 	volume_monitor = sidebar->volume_monitor;
 
     cat_iter = add_heading (sidebar, SECTION_COMPUTER,
-                                    _("My Computer"));
+                                    _("My computer"));
     /* add built in bookmarks */
 
     /* home folder */
@@ -801,7 +908,7 @@ update_places (NemoPlacesSidebar *sidebar)
     icon = get_icon_name (mount_uri);
 
     df_file = g_file_new_for_uri (mount_uri);
-    full = get_disk_full (df_file, &tooltip_info);
+    full = get_disk_full (sidebar, df_file, &tooltip_info);
     g_clear_object (&df_file);
 
     tooltip = g_strdup_printf (_("Open your personal folder\n%s"), tooltip_info);
@@ -818,9 +925,9 @@ update_places (NemoPlacesSidebar *sidebar)
     g_free (mount_uri);
     g_free (tooltip);
 
-    if (should_show_desktop ()) {
-        /* desktop */
-        desktop_path = nemo_get_desktop_directory ();
+    desktop_path = should_show_desktop () ? nemo_get_desktop_directory () : NULL;
+    /* Looking up the desktop folder no longer creates it, so a home without one gets no row, the same as in the default bookmarks. This is the stat the lookup used to make. */
+    if (desktop_path != NULL && g_file_test (desktop_path, G_FILE_TEST_IS_DIR)) {
         mount_uri = g_filename_to_uri (desktop_path, NULL, NULL);
         icon = get_icon_name (mount_uri);
         cat_iter = add_place (sidebar, PLACES_BUILT_IN,
@@ -833,8 +940,8 @@ update_places (NemoPlacesSidebar *sidebar)
         g_free (sidebar->top_bookend_uri);
         sidebar->top_bookend_uri = g_strdup (mount_uri);
         g_free (mount_uri);
-        g_free (desktop_path);
     }
+    g_free (desktop_path);
 
     /* add bookmarks */
     bookmark_count = nemo_bookmark_list_length (sidebar->bookmarks);
@@ -858,7 +965,7 @@ update_places (NemoPlacesSidebar *sidebar)
         bookmark_name = nemo_bookmark_get_name (bookmark);
         icon = nemo_bookmark_get_icon_name (bookmark);
         mount_uri = nemo_bookmark_get_uri (bookmark);
-        tooltip = g_file_get_parse_name (root);
+        tooltip = nemo_location_get_display_name (root);
 
         cat_iter = add_place (sidebar, PLACES_BOOKMARK,
                                SECTION_XDG_BOOKMARKS,
@@ -917,22 +1024,46 @@ update_places (NemoPlacesSidebar *sidebar)
             }
 
             gchar letter = (gchar) ('A' + bit);
-            gchar drive_path[4] = { letter, ':', '\\', '\0' };
 
             /* Fixed disks are the "roots" here; removable/optical/network keep
-               their normal Devices/Network entry (which carries eject/unmount). */
-            if (GetDriveTypeA (drive_path) != DRIVE_FIXED) {
+               their normal Devices/Network entry (which has eject/unmount).
+               A mapped drive is known without asking it. */
+            if (nemo_drive_win32_kind (letter) != NEMO_DRIVE_WIN32_FIXED) {
                 continue;
             }
 
             gchar *drive_uri = g_strdup_printf ("file:///%c:/", letter);
-            gchar *drive_name = g_strdup_printf ("(%c:)", letter);
+            gchar *drive_name;
 
             df_file = g_file_new_for_uri (drive_uri);
-            full = get_disk_full (df_file, &tooltip_info);
+
+            /* Named as in the breadcrumb and the title bar. The volume label
+               goes in the tooltip, where it can't be taken for the path. */
+            drive_name = nemo_get_drive_root_name (df_file);
+
+            full = get_disk_full (sidebar, df_file, &tooltip_info);
             g_clear_object (&df_file);
 
-            tooltip = g_strdup_printf (_("Open drive %c:\n%s"), letter, tooltip_info);
+            {
+                wchar_t wlabel[MAX_PATH + 1] = { 0 };
+                wchar_t wroot[4] = { (wchar_t) letter, L':', L'\\', L'\0' };
+                gchar *label = NULL;
+
+                if (GetVolumeInformationW (wroot, wlabel, G_N_ELEMENTS (wlabel),
+                                           NULL, NULL, NULL, NULL, 0)) {
+                    label = g_utf16_to_utf8 ((const gunichar2 *) wlabel, -1, NULL, NULL, NULL);
+                }
+
+                if (label != NULL && *label != '\0') {
+                    tooltip = g_strdup_printf (_("Open %c:\\ (%s)\n%s"),
+                                               letter, label, tooltip_info);
+                } else {
+                    tooltip = g_strdup_printf (_("Open %c:\\\n%s"), letter, tooltip_info);
+                }
+
+                g_free (label);
+            }
+
             g_free (tooltip_info);
 
             cat_iter = add_place (sidebar, PLACES_BUILT_IN,
@@ -958,14 +1089,14 @@ update_places (NemoPlacesSidebar *sidebar)
     icon = NEMO_ICON_SYMBOLIC_FILESYSTEM;
 
     df_file = g_file_new_for_uri (mount_uri);
-    full = get_disk_full (df_file, &tooltip_info);
+    full = get_disk_full (sidebar, df_file, &tooltip_info);
     g_clear_object (&df_file);
 
-    tooltip = g_strdup_printf (_("Open the contents of the File System\n%s"), tooltip_info);
+    tooltip = g_strdup_printf (_("Open the contents of the file system\n%s"), tooltip_info);
     g_free (tooltip_info);
     cat_iter = add_place (sidebar, PLACES_BUILT_IN,
                            SECTION_COMPUTER,
-                           _("File System"), icon,
+                           _("File system"), icon,
                            mount_uri, NULL, NULL, NULL, 0,
                            tooltip,
                            full, full > -1,
@@ -980,12 +1111,12 @@ update_places (NemoPlacesSidebar *sidebar)
     if (eel_vfs_supports_uri_scheme("trash")) {
         mount_uri = (char *)"trash:///"; /* No need to strdup */
         icon = nemo_trash_monitor_get_symbolic_icon_name ();
-        cat_iter = add_place (sidebar, PLACES_BUILT_IN,
-                               SECTION_COMPUTER,
-                               _("Trash"), icon, mount_uri,
-                               NULL, NULL, NULL, 0,
-                               _("Open the trash"), 0, FALSE,
-                               cat_iter);
+        add_place (sidebar, PLACES_BUILT_IN,
+                    SECTION_COMPUTER,
+                    _("Trash"), icon, mount_uri,
+                    NULL, NULL, NULL, 0,
+                    _("Open the trash"), 0, FALSE,
+                    cat_iter);
         g_free (icon);
     }
 
@@ -1000,7 +1131,7 @@ update_places (NemoPlacesSidebar *sidebar)
         bookmark_name = nemo_bookmark_get_name (bookmark);
         icon = nemo_bookmark_get_icon_name (bookmark);
         mount_uri = nemo_bookmark_get_uri (bookmark);
-        tooltip = g_file_get_parse_name (root);
+        tooltip = nemo_location_get_display_name (root);
 
         cat_iter = add_place (sidebar, PLACES_BOOKMARK,
                               SECTION_BOOKMARKS,
@@ -1019,7 +1150,7 @@ update_places (NemoPlacesSidebar *sidebar)
     PlaceInfo *place_info;
 
     /* add mounts that has no volume (/etc/mtab mounts, ftp, sftp,...) */
-    mounts = g_volume_monitor_get_mounts (volume_monitor);
+    mounts = nemo_get_mounts (volume_monitor);
 
     for (l = mounts; l != NULL; l = l->next) {
         mount = l->data;
@@ -1075,7 +1206,7 @@ update_places (NemoPlacesSidebar *sidebar)
         icon = nemo_get_mount_icon_name (mount);
         mount_uri = g_file_get_uri (root);
         name = g_mount_get_name (mount);
-        tooltip = g_file_get_parse_name (root);
+        tooltip = nemo_location_get_display_name (root);
         place_info = new_place_info (PLACES_MOUNTED_VOLUME,
                                      SECTION_DEVICES,
                                      name, icon, mount_uri,
@@ -1139,10 +1270,10 @@ update_places (NemoPlacesSidebar *sidebar)
                     name = g_mount_get_name (mount);
 
                     volume_id = g_volume_get_identifier (volume, G_VOLUME_IDENTIFIER_KIND_UNIX_DEVICE);
-                    full_display_name = g_file_get_parse_name (root);
+                    full_display_name = nemo_location_get_display_name (root);
 
                     df_file = g_file_new_for_uri (mount_uri);
-                    full = get_disk_full (df_file, &tooltip_info);
+                    full = get_disk_full (sidebar, df_file, &tooltip_info);
                     g_clear_object (&df_file);
 
                     tooltip = g_strdup_printf (_("%s (%s)\n%s"),
@@ -1269,10 +1400,10 @@ update_places (NemoPlacesSidebar *sidebar)
             mount_uri = g_file_get_uri (root);
 
             df_file = g_file_new_for_uri (mount_uri);
-            full = get_disk_full (df_file, &tooltip_info);
+            full = get_disk_full (sidebar, df_file, &tooltip_info);
             g_clear_object (&df_file);
 
-            parse_name = g_file_get_parse_name (root);
+            parse_name = nemo_location_get_display_name (root);
             tooltip = g_strdup_printf (_("%s\n%s"), parse_name, tooltip_info);
 
             g_free (tooltip_info);
@@ -1373,7 +1504,7 @@ update_places (NemoPlacesSidebar *sidebar)
 		icon = nemo_get_mount_icon_name (mount);
 		mount_uri = g_file_get_uri (root);
 		name = g_mount_get_name (mount);
-		tooltip = g_file_get_parse_name (root);
+		tooltip = nemo_location_get_display_name (root);
 		cat_iter = add_place (sidebar, PLACES_MOUNTED_VOLUME,
                 			   SECTION_NETWORK,
                 			   name, icon, mount_uri,
@@ -1388,16 +1519,16 @@ update_places (NemoPlacesSidebar *sidebar)
 
 	g_list_free_full (network_mounts, g_object_unref);
 
-	/* network:// - only when a backend actually provides it */
+	/* network:// - only when a backend offers it */
 	if (eel_vfs_supports_uri_scheme ("network")) {
 		mount_uri = (char *)"network:///"; /* No need to strdup */
 		icon = NEMO_ICON_SYMBOLIC_NETWORK;
-		cat_iter = add_place (sidebar, PLACES_BUILT_IN,
-				      SECTION_NETWORK,
-				      _("Network"), icon,
-				      mount_uri, NULL, NULL, NULL, 0,
-				      _("Browse the contents of the network"), 0, FALSE,
-				      cat_iter);
+		add_place (sidebar, PLACES_BUILT_IN,
+			   SECTION_NETWORK,
+			   _("Network"), icon,
+			   mount_uri, NULL, NULL, NULL, 0,
+			   _("Browse the contents of the network"), 0, FALSE,
+			   cat_iter);
 	}
 
 	/* restore selection */
@@ -1413,72 +1544,72 @@ update_places (NemoPlacesSidebar *sidebar)
 }
 
 static void
-mount_added_callback (GVolumeMonitor *volume_monitor,
-		      GMount *mount,
+mount_added_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+		      G_GNUC_UNUSED GMount *mount,
 		      NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-mount_removed_callback (GVolumeMonitor *volume_monitor,
-			GMount *mount,
+mount_removed_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			G_GNUC_UNUSED GMount *mount,
 			NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-mount_changed_callback (GVolumeMonitor *volume_monitor,
-			GMount *mount,
+mount_changed_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			G_GNUC_UNUSED GMount *mount,
 			NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-volume_added_callback (GVolumeMonitor *volume_monitor,
-		       GVolume *volume,
+volume_added_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+		       G_GNUC_UNUSED GVolume *volume,
 		       NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-volume_removed_callback (GVolumeMonitor *volume_monitor,
-			 GVolume *volume,
+volume_removed_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			 G_GNUC_UNUSED GVolume *volume,
 			 NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-volume_changed_callback (GVolumeMonitor *volume_monitor,
-			 GVolume *volume,
+volume_changed_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			 G_GNUC_UNUSED GVolume *volume,
 			 NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-drive_disconnected_callback (GVolumeMonitor *volume_monitor,
-			     GDrive         *drive,
+drive_disconnected_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			     G_GNUC_UNUSED GDrive         *drive,
 			     NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-drive_connected_callback (GVolumeMonitor *volume_monitor,
-			  GDrive         *drive,
+drive_connected_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			  G_GNUC_UNUSED GDrive         *drive,
 			  NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
 }
 
 static void
-drive_changed_callback (GVolumeMonitor *volume_monitor,
-			GDrive         *drive,
+drive_changed_callback (G_GNUC_UNUSED GVolumeMonitor *volume_monitor,
+			G_GNUC_UNUSED GDrive         *drive,
 			NemoPlacesSidebar *sidebar)
 {
 	update_places_on_idle (sidebar);
@@ -1538,18 +1669,18 @@ clicked_eject_button (NemoPlacesSidebar *sidebar,
 		      GtkTreePath **path)
 {
 	GdkEvent *event;
+	gboolean hit = FALSE;
 
 	event = gtk_get_current_event ();
 
 	if (event) {
 		GdkEventButton *button_event = (GdkEventButton *) event;
-		if ((event->type == GDK_BUTTON_PRESS || event->type == GDK_BUTTON_RELEASE) &&
-		    over_eject_button (sidebar, button_event->x, button_event->y, path)) {
-			return TRUE;
-		}
+		hit = (event->type == GDK_BUTTON_PRESS || event->type == GDK_BUTTON_RELEASE) &&
+		      over_eject_button (sidebar, button_event->x, button_event->y, path);
+		gdk_event_free (event);
 	}
 
-	return FALSE;
+	return hit;
 }
 
 static void
@@ -1563,7 +1694,7 @@ desktop_setting_changed_callback (gpointer user_data)
 }
 
 static void
-loading_uri_callback (NemoWindow *window,
+loading_uri_callback (G_GNUC_UNUSED NemoWindow *window,
                             char *location,
                NemoPlacesSidebar *sidebar)
 {
@@ -1652,7 +1783,8 @@ maybe_expand_category (gpointer data)
         expand_or_collapse_category (payload->sidebar, payload->section_type, TRUE);
     }
 
-    g_source_remove (payload->sidebar->expand_timeout_source);
+    /* Returning FALSE already drops the source; removing it here as well is a
+       double-remove. */
     payload->sidebar->expand_timeout_source = 0;
     return FALSE;
 }
@@ -1960,9 +2092,9 @@ drag_motion_callback (GtkTreeView *tree_view,
 	g_signal_stop_emission_by_name (tree_view, "drag-motion");
 
 	if (action != 0) {
-		gdk_drag_status (context, action, time);
+		nemo_drag_status (context, action, time);
 	} else {
-		gdk_drag_status (context, 0, time);
+		nemo_drag_status (context, 0, time);
 	}
 
 	return TRUE;
@@ -1970,8 +2102,8 @@ drag_motion_callback (GtkTreeView *tree_view,
 
 static void
 drag_leave_callback (GtkTreeView *tree_view,
-		     GdkDragContext *context,
-		     unsigned int time,
+		     G_GNUC_UNUSED GdkDragContext *context,
+		     G_GNUC_UNUSED unsigned int time,
 		     NemoPlacesSidebar *sidebar)
 {
 	free_drag_data (sidebar);
@@ -2136,6 +2268,8 @@ idle_hide_bookmarks (gpointer user_data)
 {
     NemoPlacesSidebar *sidebar = NEMO_PLACES_SIDEBAR (user_data);
 
+    sidebar->hide_bookmarks_timeout_id = 0;
+
     if (sidebar->in_drag) {
         sidebar->in_drag = FALSE;
         gtk_tree_model_filter_refilter (GTK_TREE_MODEL_FILTER (sidebar->store_filter));
@@ -2235,12 +2369,12 @@ drag_data_received_callback (GtkWidget *widget,
 		GdkDragAction real_action;
 
 		/* file transfer requested */
-		real_action = gdk_drag_context_get_selected_action (context);
+		real_action = nemo_drag_selected_action (context);
 
 		if (real_action == GDK_ACTION_ASK) {
 			real_action =
 				nemo_drag_drop_action_ask (GTK_WIDGET (tree_view),
-							       gdk_drag_context_get_actions (context));
+							       nemo_drag_offered_actions (context));
 		}
 
 		if (real_action > 0) {
@@ -2265,7 +2399,8 @@ drag_data_received_callback (GtkWidget *widget,
                         nemo_file_set_is_favorite (source_file, TRUE);
                         nemo_file_unref (source_file);
                     }
-                } else {
+                } else if (nemo_drag_confirm_drop (GTK_WIDGET (tree_view), real_action,
+                                                   uris, drop_uri)) {
                     nemo_file_operations_copy_move (uris, NULL, drop_uri,
                                         real_action, GTK_WIDGET (tree_view),
                                         NULL, NULL);
@@ -2293,14 +2428,18 @@ out:
 	gtk_drag_finish (context, success, FALSE, time);
 	gtk_tree_path_free (tree_path);
 
-    g_timeout_add (250, (GSourceFunc) idle_hide_bookmarks, sidebar);
+    /* Kept so dispose can cancel it: unstored, it fired 250ms later on a sidebar
+       that a closed window had already destroyed. */
+    g_clear_handle_id (&sidebar->hide_bookmarks_timeout_id, g_source_remove);
+    sidebar->hide_bookmarks_timeout_id =
+        g_timeout_add (250, (GSourceFunc) idle_hide_bookmarks, sidebar);
 }
 
 static gboolean
 drag_drop_callback (GtkTreeView *tree_view,
 		    GdkDragContext *context,
-		    int x,
-		    int y,
+		    G_GNUC_UNUSED int x,
+		    G_GNUC_UNUSED int y,
 		    unsigned int time,
 		    NemoPlacesSidebar *sidebar)
 {
@@ -2484,21 +2623,21 @@ update_menu_states (NemoPlacesSidebar *sidebar)
 		switch (g_drive_get_start_stop_type (drive)) {
 		case G_DRIVE_START_STOP_TYPE_SHUTDOWN:
 			/* start() for type G_DRIVE_START_STOP_TYPE_SHUTDOWN is normally not used */
-			gtk_action_set_label (start_action, _("_Power On"));
-			gtk_action_set_label (stop_action, _("_Safely Remove Drive"));
+			gtk_action_set_label (start_action, _("_Power on"));
+			gtk_action_set_label (stop_action, _("_Safely remove drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_NETWORK:
-			gtk_action_set_label (start_action, _("_Connect Drive"));
-			gtk_action_set_label (stop_action, _("_Disconnect Drive"));
+			gtk_action_set_label (start_action, _("_Connect drive"));
+			gtk_action_set_label (stop_action, _("_Disconnect drive"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_MULTIDISK:
-			gtk_action_set_label (start_action, _("_Start Multi-disk Device"));
-			gtk_action_set_label (stop_action, _("_Stop Multi-disk Device"));
+			gtk_action_set_label (start_action, _("_Start multi-disk device"));
+			gtk_action_set_label (stop_action, _("_Stop multi-disk device"));
 			break;
 		case G_DRIVE_START_STOP_TYPE_PASSWORD:
 			/* stop() for type G_DRIVE_START_STOP_TYPE_PASSWORD is normally not used */
-			gtk_action_set_label (start_action, _("_Unlock Drive"));
-			gtk_action_set_label (stop_action, _("_Lock Drive"));
+			gtk_action_set_label (start_action, _("_Unlock drive"));
+			gtk_action_set_label (stop_action, _("_Lock drive"));
 			break;
 
 		default:
@@ -2515,7 +2654,7 @@ update_menu_states (NemoPlacesSidebar *sidebar)
 
 /* Callback used when the selection in the shortcuts tree changes */
 static void
-bookmarks_selection_changed_cb (GtkTreeSelection      *selection,
+bookmarks_selection_changed_cb (G_GNUC_UNUSED GtkTreeSelection      *selection,
 				NemoPlacesSidebar *sidebar)
 {
     update_menu_states (sidebar);
@@ -2523,7 +2662,7 @@ bookmarks_selection_changed_cb (GtkTreeSelection      *selection,
 
 static void
 volume_mounted_cb (GVolume *volume,
-		   gboolean success,
+		   G_GNUC_UNUSED gboolean success,
 		   GObject *user_data)
 {
 	GMount *mount;
@@ -2543,12 +2682,9 @@ volume_mounted_cb (GVolume *volume,
 				nemo_window_slot_open_location (sidebar->go_to_after_mount_slot, location,
 								    sidebar->go_to_after_mount_flags);
 			} else {
-				NemoWindow *new, *cur;
-
-				cur = NEMO_WINDOW (sidebar->window);
-				new = nemo_application_create_window (nemo_application_get_singleton (),
-									  gtk_window_get_screen (GTK_WINDOW (cur)));
-				nemo_window_go_to (new, location);
+				nemo_application_open_in_new_window (nemo_application_get_singleton (),
+								     gtk_window_get_screen (GTK_WINDOW (sidebar->window)),
+								     location, NULL);
 			}
 		}
 
@@ -2566,7 +2702,7 @@ volume_mounted_cb (GVolume *volume,
 static void
 drive_start_from_bookmark_cb (GObject      *source_object,
 			      GAsyncResult *res,
-			      gpointer      user_data)
+			      G_GNUC_UNUSED gpointer      user_data)
 {
 	GError *error;
 	char *primary;
@@ -2587,6 +2723,26 @@ drive_start_from_bookmark_cb (GObject      *source_object,
 	}
 }
 
+/* "Places" never keeps the keyboard, so opening a place hands it to the folder,
+ * with nothing selected there. A folder that wants another view type gets a new
+ * view, which takes the focus again when it is connected. */
+static void
+focus_folder_view (NemoPlacesSidebar *sidebar,
+		   gboolean           same_folder)
+{
+	NemoWindowSlot *slot = nemo_window_get_active_slot (sidebar->window);
+
+	if (slot == NULL || slot->content_view == NULL) {
+		return;
+	}
+
+	/* Going to another folder starts with no selection. Staying put doesn't. */
+	if (same_folder) {
+		nemo_view_set_selection (slot->content_view, NULL);
+	}
+	nemo_view_grab_focus (slot->content_view);
+}
+
 static void
 open_selected_bookmark (NemoPlacesSidebar *sidebar,
 			GtkTreeModel	      *model,
@@ -2594,7 +2750,8 @@ open_selected_bookmark (NemoPlacesSidebar *sidebar,
 			NemoWindowOpenFlags	      flags)
 {
 	NemoWindowSlot *slot;
-	GFile *location;
+	GFile *location, *current;
+	gboolean same_folder = FALSE;
 	char *uri;
 
 	if (!iter) {
@@ -2610,14 +2767,15 @@ open_selected_bookmark (NemoPlacesSidebar *sidebar,
 		/* Navigate to the clicked location */
 		if ((flags & NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW) == 0) {
 			slot = nemo_window_get_active_slot (sidebar->window);
+			// codeql[cpp/missing-null-test] a window has its first pane before this runs
+			current = nemo_window_slot_get_location (slot);
+			same_folder = current != NULL && g_file_equal (current, location);
+			g_clear_object (&current);
 			nemo_window_slot_open_location (slot, location, flags);
 		} else {
-			NemoWindow *cur, *new;
-
-			cur = NEMO_WINDOW (sidebar->window);
-			new = nemo_application_create_window (nemo_application_get_singleton (),
-								  gtk_window_get_screen (GTK_WINDOW (cur)));
-			nemo_window_go_to (new, location);
+			nemo_application_open_in_new_window (nemo_application_get_singleton (),
+							     gtk_window_get_screen (GTK_WINDOW (sidebar->window)),
+							     location, NULL);
 		}
 		g_object_unref (location);
 		g_free (uri);
@@ -2661,6 +2819,12 @@ open_selected_bookmark (NemoPlacesSidebar *sidebar,
 		if (volume != NULL)
 			g_object_unref (volume);
 	}
+
+	/* A new window takes the keyboard itself, and close-behind may have taken
+	 * this one, and the sidebar, with it. */
+	if ((flags & (NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW | NEMO_WINDOW_OPEN_FLAG_CLOSE_BEHIND)) == 0) {
+		focus_folder_view (sidebar, same_folder);
+	}
 }
 
 static void
@@ -2682,21 +2846,21 @@ open_shortcut_from_menu (NemoPlacesSidebar *sidebar,
 }
 
 static void
-open_shortcut_cb (GtkAction		*item,
+open_shortcut_cb (G_GNUC_UNUSED GtkAction		*item,
 		  NemoPlacesSidebar	*sidebar)
 {
 	open_shortcut_from_menu (sidebar, 0);
 }
 
 static void
-open_shortcut_in_new_window_cb (GtkAction	      *item,
+open_shortcut_in_new_window_cb (G_GNUC_UNUSED GtkAction	      *item,
 				NemoPlacesSidebar *sidebar)
 {
 	open_shortcut_from_menu (sidebar, NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
 }
 
 static void
-open_shortcut_in_new_tab_cb (GtkAction	      *item,
+open_shortcut_in_new_tab_cb (G_GNUC_UNUSED GtkAction	      *item,
 				NemoPlacesSidebar *sidebar)
 {
 	open_shortcut_from_menu (sidebar, NEMO_WINDOW_OPEN_FLAG_NEW_TAB);
@@ -2735,7 +2899,7 @@ add_bookmark (NemoPlacesSidebar *sidebar)
 }
 
 static void
-add_shortcut_cb (GtkAction           *item,
+add_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		 NemoPlacesSidebar *sidebar)
 {
 	add_bookmark (sidebar);
@@ -2769,7 +2933,7 @@ rename_selected_bookmark (NemoPlacesSidebar *sidebar)
 }
 
 static void
-rename_shortcut_cb (GtkAction           *item,
+rename_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		    NemoPlacesSidebar *sidebar)
 {
 	rename_selected_bookmark (sidebar);
@@ -2806,14 +2970,14 @@ remove_selected_bookmarks (NemoPlacesSidebar *sidebar)
 }
 
 static void
-remove_shortcut_cb (GtkAction           *item,
+remove_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		    NemoPlacesSidebar *sidebar)
 {
 	remove_selected_bookmarks (sidebar);
 }
 
 static void
-mount_shortcut_cb (GtkAction           *item,
+mount_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		   NemoPlacesSidebar *sidebar)
 {
 	GtkTreeIter iter;
@@ -2843,11 +3007,11 @@ unmount_done (gpointer data)
 }
 
 static void
-show_unmount_progress_cb (GMountOperation *op,
+show_unmount_progress_cb (G_GNUC_UNUSED GMountOperation *op,
                               const gchar *message,
-                                    gint64 time_left,
+                                    G_GNUC_UNUSED gint64 time_left,
                                     gint64 bytes_left,
-                                  gpointer user_data)
+                                  G_GNUC_UNUSED gpointer user_data)
 {
     NemoApplication *app = NEMO_APPLICATION (g_application_get_default ());
 
@@ -2859,8 +3023,8 @@ show_unmount_progress_cb (GMountOperation *op,
 }
 
 static void
-show_unmount_progress_aborted_cb (GMountOperation *op,
-                                  gpointer user_data)
+show_unmount_progress_aborted_cb (G_GNUC_UNUSED GMountOperation *op,
+                                  G_GNUC_UNUSED gpointer user_data)
 {
     NemoApplication *app = NEMO_APPLICATION (g_application_get_default ());
     nemo_application_notify_unmount_done (app, NULL);
@@ -2916,7 +3080,7 @@ do_unmount_selection (NemoPlacesSidebar *sidebar)
 }
 
 static void
-unmount_shortcut_cb (GtkAction           *item,
+unmount_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		     NemoPlacesSidebar *sidebar)
 {
 	do_unmount_selection (sidebar);
@@ -3041,7 +3205,7 @@ do_eject (GMount *mount,
 }
 
 static void
-eject_shortcut_cb (GtkAction           *item,
+eject_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		   NemoPlacesSidebar *sidebar)
 {
 	GtkTreeIter iter;
@@ -3138,7 +3302,7 @@ eject_or_unmount_selection (NemoPlacesSidebar *sidebar)
 static void
 drive_poll_for_media_cb (GObject *source_object,
 			 GAsyncResult *res,
-			 gpointer user_data)
+			 G_GNUC_UNUSED gpointer user_data)
 {
 	GError *error;
 
@@ -3158,7 +3322,7 @@ drive_poll_for_media_cb (GObject *source_object,
 }
 
 static void
-rescan_shortcut_cb (GtkAction           *item,
+rescan_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		    NemoPlacesSidebar *sidebar)
 {
 	GtkTreeIter iter;
@@ -3181,7 +3345,7 @@ rescan_shortcut_cb (GtkAction           *item,
 static void
 drive_start_cb (GObject      *source_object,
 		GAsyncResult *res,
-		gpointer      user_data)
+		G_GNUC_UNUSED gpointer      user_data)
 {
 	GError *error;
 
@@ -3202,7 +3366,7 @@ drive_start_cb (GObject      *source_object,
 }
 
 static void
-start_shortcut_cb (GtkAction           *item,
+start_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		   NemoPlacesSidebar *sidebar)
 {
 	GtkTreeIter iter;
@@ -3256,7 +3420,7 @@ drive_stop_cb (GObject *source_object,
 }
 
 static void
-stop_shortcut_cb (GtkAction           *item,
+stop_shortcut_cb (G_GNUC_UNUSED GtkAction           *item,
 		  NemoPlacesSidebar *sidebar)
 {
 	GtkTreeIter iter;
@@ -3280,10 +3444,10 @@ stop_shortcut_cb (GtkAction           *item,
 }
 
 static void
-empty_trash_cb (GtkAction           *item,
+empty_trash_cb (G_GNUC_UNUSED GtkAction           *item,
 		NemoPlacesSidebar *sidebar)
 {
-	nemo_file_operations_empty_trash (GTK_WIDGET (sidebar->window));
+	nemo_file_operations_empty_trash_by_user (GTK_WIDGET (sidebar->window));
 }
 
 static gboolean
@@ -3330,7 +3494,7 @@ find_next_row (NemoPlacesSidebar *sidebar, GtkTreeIter *iter)
 }
 
 static void
-properties_cb (GtkAction           *item,
+properties_cb (G_GNUC_UNUSED GtkAction           *item,
 	       NemoPlacesSidebar *sidebar)
 {
 	GtkTreeModel *model;
@@ -3355,7 +3519,7 @@ properties_cb (GtkAction           *item,
 		file = nemo_file_get_by_uri (uri);
 		list = g_list_prepend (NULL, nemo_file_ref (file));
 
-		nemo_properties_window_present (list, GTK_WIDGET (sidebar), NULL);
+		nemo_properties_present (list, GTK_WIDGET (sidebar), NULL);
 
 		nemo_file_list_free (list);
 		g_free (uri);
@@ -3364,33 +3528,9 @@ properties_cb (GtkAction           *item,
 	gtk_tree_path_free (path);
 }
 
-static gboolean
-nemo_places_sidebar_focus (GtkWidget *widget,
-			       GtkDirectionType direction)
-{
-	NemoPlacesSidebar *sidebar = NEMO_PLACES_SIDEBAR (widget);
-	GtkTreePath *path;
-	GtkTreeIter iter, child_iter;
-	gboolean res;
-
-	res = get_selected_iter (sidebar, &iter);
-	if (!res) {
-		gtk_tree_model_get_iter_first (GTK_TREE_MODEL (sidebar->store_filter), &iter);
-        gtk_tree_model_iter_children (GTK_TREE_MODEL (sidebar->store_filter), &child_iter, &iter);
-		res = find_next_row (sidebar, &child_iter);
-		if (res) {
-			path = gtk_tree_model_get_path (GTK_TREE_MODEL (sidebar->store_filter), &iter);
-			gtk_tree_view_set_cursor (sidebar->tree_view, path, NULL, FALSE);
-			gtk_tree_path_free (path);
-		}
-	}
-
-	return GTK_WIDGET_CLASS (nemo_places_sidebar_parent_class)->focus (widget, direction);
-}
-
 /* Handler for GtkWidget::key-press-event on the shortcuts list */
 static gboolean
-bookmarks_key_press_event_cb (GtkWidget             *widget,
+bookmarks_key_press_event_cb (G_GNUC_UNUSED GtkWidget             *widget,
 			      GdkEventKey           *event,
 			      NemoPlacesSidebar *sidebar)
 {
@@ -3420,7 +3560,7 @@ bookmarks_key_press_event_cb (GtkWidget             *widget,
 
       if ((event->state & modifiers) == GDK_SHIFT_MASK) {
           flags = NEMO_WINDOW_OPEN_FLAG_NEW_TAB;
-      } else if ((event->state & modifiers) == GDK_CONTROL_MASK) {
+      } else if ((event->state & modifiers) == eel_gtk_primary_mask (event->window)) {
           flags = NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW;
       }
 
@@ -3513,7 +3653,7 @@ moved_to_rect_cb (GdkWindow          *window,
 
 static void
 popup_menu_realized (GtkWidget    *menu,
-                     gpointer      user_data)
+                     G_GNUC_UNUSED gpointer      user_data)
 {
     GdkWindow *toplevel;
 
@@ -3538,7 +3678,7 @@ bookmarks_popup_menu (NemoPlacesSidebar *sidebar,
 
 /* Callback used for the GtkWidget::popup-menu signal of the shortcuts list */
 static gboolean
-bookmarks_popup_menu_cb (GtkWidget *widget,
+bookmarks_popup_menu_cb (G_GNUC_UNUSED GtkWidget *widget,
 			 NemoPlacesSidebar *sidebar)
 {
 	bookmarks_popup_menu (sidebar, NULL);
@@ -3616,15 +3756,15 @@ clear_ui (NemoPlacesSidebar *sidebar)
 
 static const GtkActionEntry bookmark_action_entries[] = {
     { NEMO_ACTION_OPEN,                    "folder-open-symbolic", N_("_Open"),                NULL, NULL, G_CALLBACK (open_shortcut_cb)               },
-    { NEMO_ACTION_OPEN_IN_NEW_TAB,         NULL,                   N_("Open in New _Tab"),     NULL, NULL, G_CALLBACK (open_shortcut_in_new_tab_cb)    },
-    { NEMO_ACTION_OPEN_ALTERNATE,          NULL,                   N_("Open in New _Window"),  NULL, NULL, G_CALLBACK (open_shortcut_in_new_window_cb) },
-    { NEMO_ACTION_ADD_BOOKMARK,            NULL,                   N_("_Add Bookmark"),        NULL, NULL, G_CALLBACK (add_shortcut_cb)                },
+    { NEMO_ACTION_OPEN_IN_NEW_TAB,         NULL,                   N_("Open in new _tab"),     NULL, NULL, G_CALLBACK (open_shortcut_in_new_tab_cb)    },
+    { NEMO_ACTION_OPEN_ALTERNATE,          NULL,                   N_("Open in new _window"),  NULL, NULL, G_CALLBACK (open_shortcut_in_new_window_cb) },
+    { NEMO_ACTION_ADD_BOOKMARK,            NULL,                   N_("_Add bookmark"),        NULL, NULL, G_CALLBACK (add_shortcut_cb)                },
     { NEMO_ACTION_SIDEBAR_REMOVE,          "list-remove-symbolic", N_("Remove"),               NULL, NULL, G_CALLBACK (remove_shortcut_cb)             },
     { NEMO_ACTION_RENAME,                  NULL,                   N_("_Rename..."),           NULL, NULL, G_CALLBACK (rename_shortcut_cb)             },
     { NEMO_ACTION_MOUNT_VOLUME,            NULL,                   N_("_Mount"),               NULL, NULL, G_CALLBACK (mount_shortcut_cb)              },
     { NEMO_ACTION_UNMOUNT_VOLUME,          NULL,                   N_("_Unmount"),             NULL, NULL, G_CALLBACK (unmount_shortcut_cb)            },
     { NEMO_ACTION_EJECT_VOLUME,            NULL,                   N_("_Eject"),               NULL, NULL, G_CALLBACK (eject_shortcut_cb)              },
-    { NEMO_ACTION_SIDEBAR_DETECT_MEDIA,    NULL,                   N_("_Detect Media"),        NULL, NULL, G_CALLBACK (rescan_shortcut_cb)             },
+    { NEMO_ACTION_SIDEBAR_DETECT_MEDIA,    NULL,                   N_("_Detect media"),        NULL, NULL, G_CALLBACK (rescan_shortcut_cb)             },
     { NEMO_ACTION_START_VOLUME,            NULL,                   N_("_Start"),               NULL, NULL, G_CALLBACK (start_shortcut_cb)              },
     { NEMO_ACTION_STOP_VOLUME,             NULL,                   N_("_Stop"),                NULL, NULL, G_CALLBACK (stop_shortcut_cb)               },
     { NEMO_ACTION_EMPTY_TRASH_CONDITIONAL, NULL,                   N_("_Empty _Trash"),        NULL, NULL, G_CALLBACK (empty_trash_cb)                 },
@@ -3701,6 +3841,15 @@ bookmarks_button_release_event_cb (GtkWidget *widget,
 		return TRUE;
 	}
 
+	if (eel_menu_press_held (&sidebar->menu_press, event->button)) {
+		return TRUE;
+	}
+
+	if (eel_menu_press_end (&sidebar->menu_press, widget, event->button, event->x, event->y)) {
+		bookmarks_popup_menu (sidebar, event);
+		return TRUE;
+	}
+
 	if (clicked_eject_button (sidebar, &path)) {
 		eject_or_unmount_bookmark (sidebar, path);
 		gtk_tree_path_free (path);
@@ -3734,6 +3883,14 @@ bookmarks_button_release_event_cb (GtkWidget *widget,
 	return FALSE;
 }
 
+static void
+bookmarks_long_press_cb (G_GNUC_UNUSED GtkWidget *widget,
+			 GdkEventButton *event,
+			 gpointer data)
+{
+	bookmarks_popup_menu (NEMO_PLACES_SIDEBAR (data), event);
+}
+
 static gboolean
 bookmarks_button_press_event_cb (GtkWidget             *widget,
 				 GdkEventButton        *event,
@@ -3749,6 +3906,7 @@ bookmarks_button_press_event_cb (GtkWidget             *widget,
 
 	if (event->type != GDK_BUTTON_PRESS) {
 		/* ignore multiple clicks */
+		eel_menu_press_cancel (&sidebar->menu_press);
 		return TRUE;
 	}
 
@@ -3761,20 +3919,25 @@ bookmarks_button_press_event_cb (GtkWidget             *widget,
 		return FALSE;
 	}
 
-	if (event->button == 3) {
-		gtk_tree_model_get (model, &iter,
-				    PLACES_SIDEBAR_COLUMN_ROW_TYPE, &row_type,
-				    -1);
+	gtk_tree_model_get (model, &iter,
+			    PLACES_SIDEBAR_COLUMN_ROW_TYPE, &row_type,
+			    -1);
 
+	if (event->button == 1 && row_type != PLACES_HEADING) {
+		eel_menu_press_hold (&sidebar->menu_press, widget, event, event->x, event->y,
+				     bookmarks_long_press_cb, sidebar);
+	} else if (event->button == 3) {
+		/* The menu opens on the release, as in the folder views. */
 		if (row_type != PLACES_HEADING) {
-			bookmarks_popup_menu (sidebar, event);
+			eel_menu_press_begin (&sidebar->menu_press, event->button,
+					      event->x, event->y);
 		}
 	} else if (event->button == 2) {
 		NemoWindowOpenFlags flags = 0;
 
 		if (nemo_config_get_boolean (nemo_preferences,
 					    NEMO_PREFERENCES_ALWAYS_USE_BROWSER)) {
-			flags = (event->state & GDK_CONTROL_MASK) ?
+			flags = (event->state & eel_gtk_primary_mask (event->window)) ?
 				NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW :
 				NEMO_WINDOW_OPEN_FLAG_NEW_TAB;
 		} else {
@@ -3802,11 +3965,12 @@ clear_eject_hover (GtkTreeModel *model,
                     gpointer      data)
 {
     ClearHoverData *hdata = data;
-    gint size;
+    gint size, current = 0;
     gboolean can_eject = FALSE;
 
     gtk_tree_model_get (model, iter,
                         PLACES_SIDEBAR_COLUMN_EJECT, &can_eject,
+                        PLACES_SIDEBAR_COLUMN_EJECT_ICON_SIZE, &current,
                         -1);
 
     if (can_eject && hdata->hovered_path != NULL && gtk_tree_path_compare (path, hdata->hovered_path) == 0) {
@@ -3816,15 +3980,19 @@ clear_eject_hover (GtkTreeModel *model,
         size = EJECT_ICON_SIZE_NOT_HOVERED;
     }
 
-    gtk_tree_store_set (hdata->sidebar->store, iter,
-                        PLACES_SIDEBAR_COLUMN_EJECT_ICON_SIZE, size,
-                        -1);
+    /* Only touch rows that move: this runs for every row on every
+       mouse-motion event, and each set emits row-changed. */
+    if (size != current) {
+        gtk_tree_store_set (hdata->sidebar->store, iter,
+                            PLACES_SIDEBAR_COLUMN_EJECT_ICON_SIZE, size,
+                            -1);
+    }
 
     return FALSE;
 }
 
 static gboolean
-motion_notify_cb (GtkWidget         *widget,
+motion_notify_cb (G_GNUC_UNUSED GtkWidget         *widget,
                   GdkEventMotion    *event,
                   NemoPlacesSidebar *sidebar)
 {
@@ -3861,7 +4029,7 @@ motion_notify_cb (GtkWidget         *widget,
 }
 
 static gboolean
-leave_notify_cb (GtkWidget         *widget,
+leave_notify_cb (G_GNUC_UNUSED GtkWidget         *widget,
                  GdkEventCrossing  *event,
                  NemoPlacesSidebar *sidebar)
 {
@@ -3889,7 +4057,7 @@ query_tooltip_callback (GtkWidget *widget,
                         gint y,
                         gboolean kb_mode,
                         GtkTooltip *tooltip,
-                        gpointer user_data)
+                        G_GNUC_UNUSED gpointer user_data)
 {
     GtkTreeIter iter;
     GtkTreePath *path = NULL;
@@ -4022,7 +4190,7 @@ row_expanded_cb (GtkTreeView *tree_view,
 static void
 row_activated_cb (GtkTreeView       *tree_view,
                   GtkTreePath       *path,
-                  GtkTreeViewColumn *column,
+                  G_GNUC_UNUSED GtkTreeViewColumn *column,
                   gpointer           user_data)
 {
     GtkTreeIter iter;
@@ -4074,6 +4242,8 @@ bookmarks_edited (GtkCellRenderer       *cell,
 	if (bookmark != NULL) {
 		nemo_bookmark_set_custom_name (bookmark, new_text);
 	}
+
+	focus_folder_view (sidebar, FALSE);
 }
 
 static void
@@ -4081,11 +4251,12 @@ bookmarks_editing_canceled (GtkCellRenderer       *cell,
 			    NemoPlacesSidebar *sidebar)
 {
 	g_object_set (cell, "editable", FALSE, NULL);
+	focus_folder_view (sidebar, FALSE);
 }
 
 static void
-trash_state_changed_cb (NemoTrashMonitor *trash_monitor,
-			gboolean             state,
+trash_state_changed_cb (G_GNUC_UNUSED NemoTrashMonitor *trash_monitor,
+			G_GNUC_UNUSED gboolean             state,
 			gpointer             data)
 {
 	NemoPlacesSidebar *sidebar;
@@ -4107,11 +4278,11 @@ favorites_changed_cb (gpointer data)
 }
 
 static gboolean
-tree_selection_func (GtkTreeSelection *selection,
+tree_selection_func (G_GNUC_UNUSED GtkTreeSelection *selection,
 		     GtkTreeModel *model,
 		     GtkTreePath *path,
-		     gboolean path_currently_selected,
-		     gpointer user_data)
+		     G_GNUC_UNUSED gboolean path_currently_selected,
+		     G_GNUC_UNUSED gpointer user_data)
 {
 	GtkTreeIter iter;
 	PlaceType row_type;
@@ -4129,11 +4300,11 @@ tree_selection_func (GtkTreeSelection *selection,
 }
 
 static void
-icon_cell_renderer_func (GtkTreeViewColumn *column,
+icon_cell_renderer_func (G_GNUC_UNUSED GtkTreeViewColumn *column,
 			 GtkCellRenderer *cell,
 			 GtkTreeModel *model,
 			 GtkTreeIter *iter,
-			 gpointer user_data)
+			 G_GNUC_UNUSED gpointer user_data)
 {
 	PlaceType type;
 
@@ -4146,20 +4317,24 @@ icon_cell_renderer_func (GtkTreeViewColumn *column,
 			      "visible", FALSE,
 			      NULL);
 	} else {
+		/* Asked per row, so a display scale change is followed on the
+		   next layout with nothing to listen for. */
 		g_object_set (cell,
 			      "visible", TRUE,
                   "xpad", 3,
                   "ypad", 2,
+			      "stock-size", nemo_ui_scale_icon_size (GTK_ICON_SIZE_MENU,
+								     nemo_ui_scale_leftover ()),
 			      NULL);
 	}
 }
 
 static void
-padding_cell_renderer_func (GtkTreeViewColumn *column,
+padding_cell_renderer_func (G_GNUC_UNUSED GtkTreeViewColumn *column,
 			    GtkCellRenderer *cell,
 			    GtkTreeModel *model,
 			    GtkTreeIter *iter,
-			    gpointer user_data)
+			    G_GNUC_UNUSED gpointer user_data)
 {
 	PlaceType type;
 
@@ -4182,11 +4357,11 @@ padding_cell_renderer_func (GtkTreeViewColumn *column,
 }
 
 static void
-heading_cell_renderer_func (GtkTreeViewColumn *column,
+heading_cell_renderer_func (G_GNUC_UNUSED GtkTreeViewColumn *column,
 			    GtkCellRenderer *cell,
 			    GtkTreeModel *model,
 			    GtkTreeIter *iter,
-			    gpointer user_data)
+			    G_GNUC_UNUSED gpointer user_data)
 {
 	PlaceType type;
 
@@ -4257,6 +4432,10 @@ nemo_places_sidebar_init (NemoPlacesSidebar *sidebar)
 
     sidebar->update_places_on_idle_id = 0;
 
+    sidebar->df_cache = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                               g_free, df_cache_entry_free);
+    sidebar->df_cancellable = g_cancellable_new ();
+
     sidebar->my_computer_expanded = nemo_config_get_boolean (nemo_window_state,
                                                             NEMO_WINDOW_STATE_MY_COMPUTER_EXPANDED);
     sidebar->bookmarks_expanded = nemo_config_get_boolean (nemo_window_state,
@@ -4283,6 +4462,7 @@ nemo_places_sidebar_init (NemoPlacesSidebar *sidebar)
 
   	/* tree view */
 	tree_view = GTK_TREE_VIEW (nemo_places_tree_view_new ());
+	nemo_row_hover_attach (GTK_WIDGET (tree_view));
 
 	gtk_tree_view_set_headers_visible (tree_view, FALSE);
 
@@ -4430,6 +4610,12 @@ nemo_places_sidebar_init (NemoPlacesSidebar *sidebar)
 
     gtk_tree_view_set_model (tree_view, GTK_TREE_MODEL (sidebar->store_filter));
 
+    /* "Places" never keeps the keyboard; a click opens the place and the folder
+       takes the keys. Only the entry of a rename in progress can have it. The
+       scrolled window around the tree would take it in the tree's place, from
+       Tab or F6, so it refuses too. */
+    gtk_widget_set_can_focus (GTK_WIDGET (tree_view), FALSE);
+    gtk_widget_set_can_focus (GTK_WIDGET (sidebar), FALSE);
     gtk_container_add (GTK_CONTAINER (sidebar), GTK_WIDGET (tree_view));
     gtk_widget_show (GTK_WIDGET (tree_view));
 
@@ -4490,13 +4676,19 @@ nemo_places_sidebar_init (NemoPlacesSidebar *sidebar)
                              G_CALLBACK (query_tooltip_callback), sidebar, 0);
     gtk_widget_set_has_tooltip (GTK_WIDGET (tree_view), TRUE);
 
-	g_signal_connect_swapped (nemo_preferences, "changed::" NEMO_PREFERENCES_DESKTOP_IS_HOME_DIR,
-				  G_CALLBACK(desktop_setting_changed_callback),
-				  sidebar);
+	g_signal_connect_object (nemo_preferences, "changed::" NEMO_PREFERENCES_DESKTOP_IS_HOME_DIR,
+				 G_CALLBACK(desktop_setting_changed_callback),
+				 sidebar, G_CONNECT_SWAPPED);
 
-	g_signal_connect_swapped (nemo_desktop_preferences, "changed::" NEMO_PREFERENCES_SHOW_DESKTOP,
-				  G_CALLBACK(desktop_setting_changed_callback),
-				  sidebar);
+	g_signal_connect_object (nemo_desktop_preferences, "changed::" NEMO_PREFERENCES_SHOW_DESKTOP,
+				 G_CALLBACK(desktop_setting_changed_callback),
+				 sidebar, G_CONNECT_SWAPPED);
+
+	/* A drive root is listed as "C:\", so how a path is spelled changes what
+	   the sidebar says. */
+	g_signal_connect_object (nemo_windows_preferences, "changed::" NEMO_PREFERENCES_PATH_SEPARATOR,
+				 G_CALLBACK(update_places_on_idle),
+				 sidebar, G_CONNECT_SWAPPED);
 
     nemo_desktop_settings_watch (NEMO_PREFERENCES_RECENT_ENABLED,
                                  G_CALLBACK (desktop_setting_changed_callback),
@@ -4543,11 +4735,23 @@ nemo_places_sidebar_dispose (GObject *object)
     }
 
     g_clear_object (&sidebar->action_manager);
+    g_clear_object (&sidebar->ui_manager);
 
     if (sidebar->update_places_on_idle_id != 0) {
         g_source_remove (sidebar->update_places_on_idle_id);
         sidebar->update_places_on_idle_id = 0;
     }
+
+    /* Cancel in-flight df queries; a pending callback sees a NULL cache and
+     * drops its result. Held sidebar refs keep the memory valid until then. */
+    if (sidebar->df_cancellable != NULL) {
+        g_cancellable_cancel (sidebar->df_cancellable);
+        g_clear_object (&sidebar->df_cancellable);
+    }
+    g_clear_pointer (&sidebar->df_cache, g_hash_table_destroy);
+
+    g_clear_handle_id (&sidebar->hide_bookmarks_timeout_id, g_source_remove);
+    g_clear_handle_id (&sidebar->expand_timeout_source, g_source_remove);
 
 	g_clear_object (&sidebar->store);
 
@@ -4559,14 +4763,6 @@ nemo_places_sidebar_dispose (GObject *object)
 					      (gpointer *) &sidebar->go_to_after_mount_slot);
 		sidebar->go_to_after_mount_slot = NULL;
 	}
-
-    g_signal_handlers_disconnect_by_func (nemo_window_state,
-                                          breakpoint_changed_cb,
-                                          sidebar);
-
-	g_signal_handlers_disconnect_by_func (nemo_preferences,
-					      desktop_setting_changed_callback,
-					      sidebar);
 
     nemo_desktop_settings_unwatch (sidebar);
 
@@ -4609,7 +4805,6 @@ nemo_places_sidebar_class_init (NemoPlacesSidebarClass *class)
     oclass->dispose = nemo_places_sidebar_dispose;
 
 	widget_class->style_set = nemo_places_sidebar_style_set;
-	widget_class->focus = nemo_places_sidebar_focus;
 
     gtk_icon_size_lookup (GTK_ICON_SIZE_MENU, &menu_icon_pixels, NULL);
     EJECT_ICON_SIZE_NOT_HOVERED = gtk_icon_size_register ("menu-icon-size-small",
@@ -4652,6 +4847,7 @@ nemo_places_sidebar_set_parent_window (NemoPlacesSidebar *sidebar,
 	slot = nemo_window_get_active_slot (window);
 
 	sidebar->bookmarks = nemo_bookmark_list_get_default ();
+	// codeql[cpp/missing-null-test] a window has its first pane before this runs
 	sidebar->uri = nemo_window_slot_get_current_uri (slot);
 
     breakpoint = nemo_config_get_int (nemo_window_state, NEMO_PREFERENCES_SIDEBAR_BOOKMARK_BREAKPOINT);
@@ -4662,8 +4858,8 @@ nemo_places_sidebar_set_parent_window (NemoPlacesSidebar *sidebar,
     }
 
     sidebar->bookmark_breakpoint = breakpoint;
-    g_signal_connect_swapped (nemo_window_state, "changed::" NEMO_PREFERENCES_SIDEBAR_BOOKMARK_BREAKPOINT,
-                              G_CALLBACK (breakpoint_changed_cb), sidebar);
+    g_signal_connect_object (nemo_window_state, "changed::" NEMO_PREFERENCES_SIDEBAR_BOOKMARK_BREAKPOINT,
+                             G_CALLBACK (breakpoint_changed_cb), sidebar, G_CONNECT_SWAPPED);
 
 	sidebar->bookmarks_changed_id =
 		g_signal_connect_swapped (sidebar->bookmarks, "changed",
@@ -4693,14 +4889,14 @@ nemo_places_sidebar_set_parent_window (NemoPlacesSidebar *sidebar,
 	g_signal_connect_object (sidebar->volume_monitor, "drive_changed",
 				 G_CALLBACK (drive_changed_callback), sidebar, 0);
 
-	g_signal_connect_swapped (nemo_preferences, "changed::" NEMO_PREFERENCES_ALWAYS_USE_BROWSER,
-				 G_CALLBACK (reset_menu), sidebar);
+	g_signal_connect_object (nemo_preferences, "changed::" NEMO_PREFERENCES_ALWAYS_USE_BROWSER,
+				 G_CALLBACK (reset_menu), sidebar, G_CONNECT_SWAPPED);
 	update_places (sidebar);
 }
 
 static void
 nemo_places_sidebar_style_set (GtkWidget *widget,
-				   GtkStyle  *previous_style)
+				   G_GNUC_UNUSED GtkStyle  *previous_style)
 {
 	NemoPlacesSidebar *sidebar;
 
@@ -4708,6 +4904,7 @@ nemo_places_sidebar_style_set (GtkWidget *widget,
 	update_places (sidebar);
 }
 
+/* Returns: (transfer floating) */
 GtkWidget *
 nemo_places_sidebar_new (NemoWindow *window)
 {
@@ -4749,7 +4946,7 @@ nemo_shortcuts_model_row_draggable (GtkTreeDragSource *drag_source,
 }
 
 static void
-_nemo_shortcuts_model_class_init (NemoShortcutsModelClass *klass)
+_nemo_shortcuts_model_class_init (G_GNUC_UNUSED NemoShortcutsModelClass *klass)
 {
 
 }
