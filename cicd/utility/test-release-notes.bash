@@ -293,6 +293,8 @@ fi
 repo="${scratch}/repo"
 mkdir -p "${repo}/cicd/utility/include" "${repo}/source"
 cp "${root}/cicd/config.bash" "${repo}/cicd/"
+## Only the files stood in for below, with arm64 among them.
+printf 'RELEASE_REQUIRED_FILES=(linux-x86_64.tar.gz linux-arm64.tar.gz windows-x86_64.zip)\n' >> "${repo}/cicd/config.bash"
 cp "${root}/cicd/utility/release.bash" "${root}/cicd/utility/release-stamps.py" "${root}/cicd/utility/changelog-notes.bash" \
 	"${root}/cicd/utility/release-notes.bash" "${root}/cicd/utility/release-table.py" "${repo}/cicd/utility/"
 cp "${root}/cicd/utility/include/source-date.bash" "${root}/cicd/utility/include/run-temp.bash" "${repo}/cicd/utility/include/"
@@ -310,10 +312,14 @@ GIT_AUTHOR_DATE="@${SOURCE_DATE_EPOCH}" GIT_COMMITTER_DATE="@${SOURCE_DATE_EPOCH
 
 ## Stand-in artifacts with HEAD's stamp, which is all release.bash checks.
 art="${repo}/cicd/artifacts/release"
-mkdir -p "${art}" "${scratch}/pfx/${app}-linux-x86_64/bin"
-printf 'x\n' > "${scratch}/pfx/${app}-linux-x86_64/bin/nemo-anywhere"
-tar -czf "${art}/${app}-linux-x86_64.tar.gz" -C "${scratch}/pfx" \
-	--owner=0 --group=0 --numeric-owner --sort=name --mtime="@${SOURCE_DATE_EPOCH}" "${app}-linux-x86_64"
+## $1 arch. A Linux tarball stamped like HEAD.
+fTarball(){
+	mkdir -p "${art}" "${scratch}/pfx/${app}-linux-${1}/bin"
+	printf 'x\n' > "${scratch}/pfx/${app}-linux-${1}/bin/nemo-anywhere"
+	tar -czf "${art}/${app}-linux-${1}.tar.gz" -C "${scratch}/pfx" \
+		--owner=0 --group=0 --numeric-owner --sort=name --mtime="@${SOURCE_DATE_EPOCH}" "${app}-linux-${1}"
+}
+fTarball x86_64
 python3 - "${art}/${winZip}" "${SOURCE_DATE_EPOCH}" <<'EOF'
 import struct, sys, zipfile
 pe = bytearray(0x80)
@@ -382,6 +388,18 @@ else
 	if grep -q -E '^(release|run) ' "${fakeDir}/log"; then fFail "other gh account: gh went on past the check"; else fEcho "OK: other gh account: nothing else asked"; fi
 fi
 export FAKE_LOGIN="${login}"
+
+## A file the config requires is missing, as arm64 is after a plain --merge-gate: refused before the tag.
+fHosted "completed success"
+if fCut; then fFail "no arm64: release.bash said OK"
+else
+	fWant "${out}" "no arm64: refused" "no linux-arm64.tar.gz for ${ver}"
+	if fGit rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then fFail "no arm64: the tag was made"; else fEcho "OK: no arm64: no tag"; fi
+	if grep -q -E '^(release|run) ' "${fakeDir}/log"; then fFail "no arm64: gh went on past the check"; else fEcho "OK: no arm64: nothing else asked"; fi
+fi
+fTarball arm64
+( cd "${art}" && sha256sum "${app}"-* | grep -v -F -- "-sha256sums.txt" > "${sums}.new" && mv "${sums}.new" "${sums}" )
+allNames="${app}-linux-arm64.tar.gz ${allNames}"
 
 ## The hosted build is still running when the cut looks, then passes.
 fHosted "in_progress " "in_progress " "completed success"
