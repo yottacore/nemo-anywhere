@@ -832,6 +832,8 @@ The one deliberate exception is a release-only workflow, `.github/workflows/rele
 
 - The merge gate is `cicd.bash --merge-gate` running as the `pre-push` hook, for pushes to main only. A push to dev isn't gated, since each chunk is built and tested before it's merged there. It's the local stand-in for a hosted CI workflow. It runs every check of a plain run, other boxes included, and changes nothing. Install it per clone with `cicd/hooks/install.bash`. Override a run with `git push --no-verify` or `SKIP_GATE=1`.
 
+- Every release has the arm64 files. `cicd/utility/release.bash` refuses a cut when a file named in `RELEASE_REQUIRED_FILES` in `cicd/config.bash` is missing. A plain `--merge-gate` leaves arm64 out, so the gate before a cut runs with `--include-arm` or `--long`.
+
 - A push to main whose commits change only paths listed in `cicd/hooks/gate-skip-paths.txt`, docs and the like, skips the gate and both guards below, since it can't change what's released.
 
 - The Windows gate, `cicd-win.ps1 -MergeGate`, runs the lints, build, test suite, and smoke test, then the runtime bundle and the pack.
