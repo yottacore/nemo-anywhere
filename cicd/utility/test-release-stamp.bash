@@ -45,6 +45,8 @@ unset GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE
 repo="${scratch}/repo"
 mkdir -p "${repo}/cicd/utility/include" "${repo}/source"
 cp "${root}/cicd/config.bash" "${repo}/cicd/"
+## Stamps only here. test-release-notes.bash checks the required files.
+printf 'RELEASE_REQUIRED_FILES=()\n' >> "${repo}/cicd/config.bash"
 cp "${root}/cicd/utility/release.bash" "${root}/cicd/utility/release-stamps.py" "${root}/cicd/utility/changelog-notes.bash" "${repo}/cicd/utility/"
 cp "${root}/cicd/utility/include/source-date.bash" "${root}/cicd/utility/include/run-temp.bash" "${repo}/cicd/utility/include/"
 printf "project('nemo-anywhere', 'c', version : '9.9.9')\n" > "${repo}/source/meson.build"
