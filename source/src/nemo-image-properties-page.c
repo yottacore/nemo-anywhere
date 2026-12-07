@@ -52,6 +52,8 @@ struct NemoImagePropertiesPageDetails {
 	char *mime_type;
 	GtkWidget *grid;
 	GdkPixbufLoader *loader;
+	gboolean loader_by_content;
+	gboolean loader_fed;
 	gboolean got_size;
 	gboolean pixbuf_still_loading;
 	char buffer[LOAD_BUFFER_SIZE];
@@ -490,6 +492,31 @@ load_finished (NemoImagePropertiesPage *page)
 	release_loaders (page);
 }
 
+static void size_prepared_callback (GdkPixbufLoader *loader, int width, int height, gpointer callback_data);
+
+/* A loader for the file's type, or one that picks the type from the bytes when asked to or when there is no loader for that type. */
+static void
+new_pixbuf_loader (NemoImagePropertiesPage *page, gboolean by_content)
+{
+	if (page->details->loader != NULL) {
+		g_signal_handlers_disconnect_by_data (page->details->loader, page);
+		gdk_pixbuf_loader_close (page->details->loader, NULL);
+		g_clear_object (&page->details->loader);
+	}
+
+	if (!by_content)
+		page->details->loader = gdk_pixbuf_loader_new_with_mime_type (page->details->mime_type, NULL);
+	if (page->details->loader == NULL) {
+		page->details->loader = gdk_pixbuf_loader_new ();
+		by_content = TRUE;
+	}
+
+	page->details->loader_by_content = by_content;
+	page->details->loader_fed = FALSE;
+	page->details->got_size = FALSE;
+	g_signal_connect (page->details->loader, "size_prepared", G_CALLBACK (size_prepared_callback), page);
+}
+
 static void
 file_read_callback (GObject      *object,
 		    GAsyncResult *res,
@@ -530,12 +557,18 @@ file_read_callback (GObject      *object,
 #endif
 
 		if (page->details->pixbuf_still_loading) {
-			if (!gdk_pixbuf_loader_write (page->details->loader,
-					      	      (const guchar *) page->details->buffer,
-					      	      count_read,
-					      	      NULL)) {
-				page->details->pixbuf_still_loading = FALSE;
+			gboolean wrote = gdk_pixbuf_loader_write (page->details->loader, (const guchar *) page->details->buffer, count_read, NULL);
+
+			/* The name can lie about the type, such as a WebP saved as .jpg. While the first chunk is still in hand it goes again to a loader that reads the bytes. */
+			if (!wrote && !page->details->loader_fed && !page->details->loader_by_content) {
+				new_pixbuf_loader (page, TRUE);
+				wrote = gdk_pixbuf_loader_write (page->details->loader, (const guchar *) page->details->buffer, count_read, NULL);
 			}
+
+			if (wrote)
+				page->details->loader_fed = TRUE;
+			else
+				page->details->pixbuf_still_loading = FALSE;
 		}
 
 		if (page->details->pixbuf_still_loading ||
@@ -616,22 +649,13 @@ file_open_callback (GObject      *object,
 	}
 
 	if (stream) {
-		page->details->loader = gdk_pixbuf_loader_new_with_mime_type (page->details->mime_type, &error);
-		if (error != NULL) {
-			g_warning ("Error creating loader for %s: %s", uri, error->message);
-			g_clear_error (&error);
-		}
+		new_pixbuf_loader (page, FALSE);
 		page->details->pixbuf_still_loading = TRUE;
 		page->details->width = 0;
 		page->details->height = 0;
 #ifdef HAVE_EXIF
 		page->details->exifldr = exif_loader_new ();
 #endif /*HAVE_EXIF*/
-
-		g_signal_connect (page->details->loader,
-				  "size_prepared",
-				  G_CALLBACK (size_prepared_callback),
-				  page);
 
 		g_input_stream_read_async (G_INPUT_STREAM (stream),
 					   page->details->buffer,

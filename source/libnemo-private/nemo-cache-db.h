@@ -81,8 +81,10 @@ typedef enum {
 	NEMO_THUMBNAIL_FORMAT_PNG  = 1
 } NemoThumbnailFormat;
 
-/* A stored thumbnail, minus the image bytes. A width of 0 is a render that
- * failed, with no image behind it. */
+/* Raised when the readers learn to read files they used to fail on, so an older failure is tried once more. */
+#define NEMO_THUMBNAIL_FAIL_GEN 1
+
+/* A stored thumbnail, minus the image bytes. A width of 0 is a render that failed, with no image behind it, and its height is the NEMO_THUMBNAIL_FAIL_GEN it failed under. */
 typedef struct {
 	int                 size;	/* icon size it was rendered for, in pixels */
 	int                 width;	/* what the stored image is */

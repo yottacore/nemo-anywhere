@@ -2932,6 +2932,15 @@ test('dczra ImageMagick thumbnail test',
   args: []
 )
 
+test('dgaa2 Thumbnail of a file named for another type test',
+  executable('test-nemo-real-type',
+    [ 'test-nemo-real-type.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 # Runs on a copy of the loader list the system's gdk-pixbuf reads.
 if not is_windows
   test('ddmb4 ImageMagick for missing pixbuf loaders test',

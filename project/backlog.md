@@ -275,6 +275,33 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Commit: 7b27a3d3
 	- Note: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording picked here has to fit both.
 
+- Some jpeg files aren't being decoded. But seem fine in image viewer programs.
+	- ID: 2026120709310200
+	- Type: Bug
+	- Status: Waiting on a full CICD run
+		- For the sanitizer lane and the native Windows run of dgaa2 and dg29m.
+	- Priority|Severity: High
+	- Opened: 20261207-093102
+	- Opened by: t00mietum
+	- Related IDs: 2026120709310201
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- If the file is >0 and can't be decoded, then look inside the file for true filetype.
+	- Steps to reproduce: open a folder with the example file.
+		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/jeep/i.shgcdn.jpg'
+	- Incorrect behavior: the file isn't decoded.
+	- Expected behavior: it's decoded, as image viewer programs do.
+	- Reproduced: 20261207 on b23. The example is WebP data (VP8, 2046x1364) with a `.jpg` name. The JPEG reader fails on it with "Not a JPEG file: starts with 0x52 0x49".
+	- Actual cause: the type comes from the name, and with no installed gdk-pixbuf thumbnailer the thumbnail is read by a pixbuf loader fixed to that type. GLib's guess takes a lone name match over the bytes. The Image tab in Properties made its loader the same way.
+	- Actual fix: a file that no reader could read under its named type is looked at again. Its first 4 KB give the real type, through gdk-pixbuf's own check and then GLib's guess from the bytes alone off Windows and macOS. If that differs from the named type, every reader for the real type is tried, with the pixbuf loader going by the bytes. An empty file, or one whose bytes say nothing, stays failed. The Image tab swaps to a loader that goes by the bytes when its first chunk fails, and feeds that chunk again.
+	- Decisions:
+		- Only after every reader failed, so a file named right costs nothing more.
+		- ImageMagick isn't asked again in the second pass, since it goes by the name and was already asked.
+		- A failed thumbnail stored in the file cache now carries a reader generation, `NEMO_THUMBNAIL_FAIL_GEN`. A failure from an older generation reads as nothing stored, so files that failed before this fix get one more try. Raise it when the readers learn to read more.
+	- Branch: realtype
+	- Test case: dgaa2 (a PNG named .jpg gets its thumbnail; an empty and a text .jpg stay failed), dg29m (the Image tab reads a PNG whose type says JPEG), dcxzr (an older failure misses and a new one sticks).
+
 - Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
 	- ID: 2026112815520030
 	- Type: Bug
@@ -593,24 +620,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
-- Some jpeg files aren't being decoded. But seem fine in image viewer programs.
-	- ID: 2026120709310200
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261207-093102
-	- Opened by: t00mietum
-	- Related IDs: 2026120709310201
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-	- Steps to reproduce: open a folder with the example file.
-		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/jeep/i.shgcdn.jpg'
-	- Incorrect behavior: the file isn't decoded.
-	- Expected behavior: it's decoded, as image viewer programs do.
-	- Possible cause: the example is WebP data (VP8, 2046x1364) with a `.jpg` name. If the type comes from the extension, the JPEG decoder gets WebP data. Viewers go by the content.
-	- Test case: none yet.
-
 - .webp format doesn't seem to be working, at least for some files.
 	- ID: 2026120709310201
 	- Type: Bug
@@ -627,6 +636,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Incorrect behavior: the file isn't decoded.
 	- Expected behavior: it's decoded.
 	- Note: the example file is 0 bytes, so nothing can decode it. A real WebP file is still needed to show the bug, such as the one in 2026120709310200, renamed to `.webp`.
+	- Possible cause: on Windows the bundle has no WebP pixbuf loader, so a `.webp` is read only through ImageMagick, when it's installed. On Linux it needs the system's WebP pixbuf loader.
 	- Test case: none yet.
 
 - On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
