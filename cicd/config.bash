@@ -250,6 +250,13 @@ WIN_GATE_CMD=(bash cicd/win/lane.bash vm925w)
 ## would throw away the tarball release.bash wrote.
 RELEASE_ARTIFACT_DIR="cicd/artifacts/release"
 RELEASE_COLLECT=0
+## Every cut has these, as <name>-<ver>-<suffix>. A plain --merge-gate leaves arm64 out, so run it with --include-arm or --long before a cut.
+RELEASE_REQUIRED_FILES=(
+	linux-x86_64.tar.gz linux-x86_64.deb linux-x86_64.rpm
+	linux-arm64.tar.gz linux-arm64.deb linux-arm64.rpm
+	bsd-x86_64.tar.gz bsd-x86_64.pkg
+	windows-x86_64-setup.exe windows-x86_64.zip
+)
 ## Hosted builds started by the release tag. utility/release.bash --publish waits
 ## for each, downloads its release-files artifact and makes the release with those
 ## files and its own in one go. A hosted build never makes or edits a release.

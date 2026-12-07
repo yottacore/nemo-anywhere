@@ -103,6 +103,10 @@ if [[ -n "${art_dir}" ]]; then
 	shopt -s nullglob
 	arts=("${art_dir}/${EXE_NAME}-${ver}-"*)
 	shopt -u nullglob
+	declare -p RELEASE_REQUIRED_FILES &>/dev/null || RELEASE_REQUIRED_FILES=()
+	missing=()
+	for f in "${RELEASE_REQUIRED_FILES[@]}"; do [[ -s "${art_dir}/${EXE_NAME}-${ver}-${f}" ]] || missing+=("${f}"); done
+	((! ${#missing[@]})) || die "no ${missing[*]} for ${ver} in ${art_dir} - a plain --merge-gate leaves arm64 out, so run cicd/cicd.bash --merge-gate --include-arm (or --long) first"
 	head_ct="$(git log -1 --format=%ct)"
 	if ! stamps="$(python3 "${here}/release-stamps.py" --expect "${head_ct}" --exe "${EXE_NAME}.exe" "${arts[@]}")"; then
 		printf '%s\n' "${stamps}" >&2
