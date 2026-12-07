@@ -42,6 +42,7 @@
 
 static int logged;
 static int logged_naming_uri;
+static const char *fake_mime = "image/png";
 
 static GLogWriterOutput
 counting_writer (GLogLevelFlags   level,
@@ -296,7 +297,7 @@ fake_info_get_uri (G_GNUC_UNUSED NemoFileInfo *file)
 static char *
 fake_info_get_mime_type (G_GNUC_UNUSED NemoFileInfo *file)
 {
-	return g_strdup ("image/png");
+	return g_strdup (fake_mime);
 }
 
 static void
@@ -499,9 +500,9 @@ test_close_during_read (void)
 	check (logged == 0);
 }
 
-/* The stand-in drives the real load: a picture fed through it fills the tab. */
+/* The stand-in drives the real load: a picture fed through it fills the tab. A PNG whose type says it is a JPEG is read by its bytes. */
 static void
-test_load_fills_tab (void)
+test_load_fills_tab (const char *mime)
 {
 	Shown shown;
 	GdkPixbuf *pixbuf;
@@ -515,6 +516,7 @@ test_load_fills_tab (void)
 	check (gdk_pixbuf_save_to_buffer (pixbuf, &png, &png_len, "png", NULL, NULL));
 	g_object_unref (pixbuf);
 
+	fake_mime = mime;
 	show_page (&shown);
 	check (grid_has_label (&shown, "Loading..."));
 	release_open (TRUE);
@@ -527,6 +529,8 @@ test_load_fills_tab (void)
 		spin (3);
 	}
 	check (pending_read == NULL);
+	if (!grid_has_label (&shown, "Width"))
+		g_printerr ("no size read under %s\n", mime);
 	check (grid_has_label (&shown, "Width"));
 	check (grid_has_label (&shown, "64 pixels"));
 	check (grid_has_label (&shown, "48 pixels"));
@@ -539,6 +543,7 @@ test_load_fills_tab (void)
 	check (stream_freed);
 	g_object_unref (shown.grid);
 	g_free (png);
+	fake_mime = "image/png";
 }
 
 /* A read that fails with the page still open says so, naming the file. */
@@ -594,7 +599,8 @@ main (int argc, char **argv)
 	test_close_during_open (TRUE);
 	test_close_during_open (FALSE);
 	test_close_during_read ();
-	test_load_fills_tab ();
+	test_load_fills_tab ("image/png");
+	test_load_fills_tab ("image/jpeg");
 	test_read_error ();
 
 	g_free (tmp);

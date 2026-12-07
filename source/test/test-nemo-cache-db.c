@@ -2,7 +2,7 @@
  * sqlite: a file that changed stops
  * matching, a file that moved keeps what was known about it, storing twice
  * leaves one image behind, a checksum folds 2 records into one, and a file
- * nothing can draw is still a record. Also that the window's thread never
+ * nothing can draw is still a record, until the readers get better. Also that the window's thread never
  * waits on another copy holding the file. */
 
 #include <config.h>
@@ -836,7 +836,7 @@ check_failure_record (NemoCacheDb *db)
 	check (nemo_cache_db_thumbnail_store (db, "file:///broken.png", &id, &in, NULL));
 
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///broken.png", &id, &out, &back));
-	check (out.width == 0 && out.height == 0);
+	check (out.width == 0 && out.height == NEMO_THUMBNAIL_FAIL_GEN);
 	check (back == NULL);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///broken.png", &id, &in, image));
@@ -845,6 +845,34 @@ check_failure_record (NemoCacheDb *db)
 	check (back != NULL && g_bytes_equal (back, image));
 
 	g_clear_pointer (&back, g_bytes_unref);
+}
+
+/* A failure stored before the readers last got better misses, so the file is tried once more, and the new failure sticks. */
+static void
+check_old_failure_retried (NemoCacheDb *db)
+{
+	NemoFileId id = id_for (778, SOURCE_MTIME, NULL);
+	NemoThumbnailRecord in = record_for (256);
+	NemoThumbnailRecord out = { 0 };
+	g_autofree char *sql = g_strdup_printf ("UPDATE thumbnails SET height = %d WHERE file_id = (SELECT file_id FROM paths WHERE uri = 'file:///webp-named-jpg.jpg')", NEMO_THUMBNAIL_FAIL_GEN - 1);
+	struct sqlite3 *other;
+
+	check (nemo_cache_db_thumbnail_store (db, "file:///webp-named-jpg.jpg", &id, &in, NULL));
+	nemo_cache_db_flush (db);
+
+	other = nemo_cache_db_open_another ();
+	check (other != NULL);
+	if (other == NULL)
+		return;
+	check (sqlite3_exec (other, sql, NULL, NULL, NULL) == SQLITE_OK);
+	check (sqlite3_changes (other) == 1);
+	sqlite3_close (other);
+
+	check (!nemo_cache_db_thumbnail_lookup (db, "file:///webp-named-jpg.jpg", &id, &out, NULL));
+
+	check (nemo_cache_db_thumbnail_store (db, "file:///webp-named-jpg.jpg", &id, &in, NULL));
+	check (nemo_cache_db_thumbnail_lookup (db, "file:///webp-named-jpg.jpg", &id, &out, NULL));
+	check (out.width == 0 && out.height == NEMO_THUMBNAIL_FAIL_GEN);
 }
 
 /* A refresh drops the picture and keeps the record of the file. */
@@ -1034,6 +1062,7 @@ main (int argc, char *argv[])
 	check_empty (db);
 	check_note_render (db);
 	check_failure_record (db);
+	check_old_failure_retried (db);
 	check_forget (db);
 	check_guess_stays_a_guess (db);
 	check_digest_lookup_reads (db);

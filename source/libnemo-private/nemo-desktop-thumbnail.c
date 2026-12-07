@@ -351,7 +351,8 @@ size_prepared_cb (GdkPixbufLoader *loader,
 static GdkPixbufLoader *
 create_loader (GFile        *file,
                const guchar *data,
-               gsize         size)
+               gsize         size,
+               gboolean      by_content)
 {
   GdkPixbufLoader *loader;
   GError *error = NULL;
@@ -359,6 +360,10 @@ create_loader (GFile        *file,
   char *filename;
 
   char *content_type;
+
+  /* With no type, the loader picks one from the first bytes. */
+  if (by_content)
+    return gdk_pixbuf_loader_new ();
 
   loader = NULL;
 
@@ -398,6 +403,7 @@ _gdk_pixbuf_new_from_uri_at_scale (const char   *uri,
 				   gint          width,
 				   gint          height,
 				   gboolean      preserve_aspect_ratio,
+				   gboolean      by_content,
 				   GCancellable *cancellable)
 {
     gboolean result;
@@ -477,7 +483,7 @@ _gdk_pixbuf_new_from_uri_at_scale (const char   *uri,
 	}
 
         if (loader == NULL) {
-            loader = create_loader (file, buffer, bytes_read);
+            loader = create_loader (file, buffer, bytes_read, by_content);
             if (1 <= width || 1 <= height) {
               info.width = width;
               info.height = height;
@@ -1527,33 +1533,67 @@ nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *
                                                                    ? 256 : 128, NULL);
 }
 
-/* The same, at any size rather than the 2 the shared cache has folders for.
- * An external thumbnailer is free to hand back something smaller than asked.
- * Once @cancellable is canceled every reader stops and the answer is NULL,
- * which the caller tells apart from a failure by the cancellable.
- * Returns: (transfer full): unref with g_object_unref */
-GdkPixbuf *
-nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailFactory *factory,
-							    const char            *uri,
-							    const char            *mime_type,
-							    int                    size,
-							    GCancellable          *cancellable)
+/* The type from the file's first bytes alone, or NULL for an empty file or one nothing here knows. gdk-pixbuf's own check goes first, since GLib looks only at the name on Windows and macOS. */
+static char *
+sniff_mime_type (const char *uri, GCancellable *cancellable)
 {
-  GdkPixbuf *pixbuf, *scaled, *tmp_pixbuf;
+  g_autoptr (GFile) file = g_file_new_for_uri (uri);
+  g_autoptr (GFileInputStream) stream = NULL;
+  g_autoptr (GdkPixbufLoader) loader = NULL;
+  GdkPixbufFormat *format;
+  guchar head[LOAD_BUFFER_SIZE];
+  gsize got = 0;
+  char *mime = NULL;
+
+  stream = g_file_read (file, cancellable, NULL);
+  if (stream == NULL ||
+      !g_input_stream_read_all (G_INPUT_STREAM (stream), head, sizeof (head), &got, cancellable, NULL) ||
+      got == 0)
+    return NULL;
+
+  /* The loader picks its module once it has a full header or is closed, so the format is read after the close. A failed write closes it already. */
+  loader = gdk_pixbuf_loader_new ();
+  if (gdk_pixbuf_loader_write (loader, head, got, NULL))
+    gdk_pixbuf_loader_close (loader, NULL);
+
+  format = gdk_pixbuf_loader_get_format (loader);
+  if (format != NULL)
+    {
+      g_auto (GStrv) types = gdk_pixbuf_format_get_mime_types (format);
+
+      if (types != NULL && types[0] != NULL)
+        mime = g_strdup (types[0]);
+    }
+
+#if !defined (G_OS_WIN32) && !defined (__APPLE__)
+  if (mime == NULL)
+    {
+      gboolean uncertain = FALSE;
+      g_autofree char *type = g_content_type_guess (NULL, head, got, &uncertain);
+
+      if (!uncertain && type != NULL && !g_content_type_is_unknown (type))
+        mime = g_content_type_get_mime_type (type);
+    }
+#endif
+
+  return mime;
+}
+
+/* Every reader that takes `mime_type`, best first. by_content is the second pass on a file its name lied about: the pixbuf loader goes by the bytes, and ImageMagick, which goes by the name, was already asked. */
+static GdkPixbuf *
+render_as_type (NemoDesktopThumbnailFactory *factory,
+                const char                  *uri,
+                const char                  *mime_type,
+                int                          size,
+                gboolean                     by_content,
+                GCancellable                *cancellable,
+                int                         *original_width,
+                int                         *original_height)
+{
+  GdkPixbuf *pixbuf = NULL;
   char *script, *expanded_script;
-  int width, height;
-  int original_width = 0;
-  int original_height = 0;
-  char dimension[12];
-  double scale;
   char *tmpname;
   gboolean disabled = FALSE;
-
-  g_return_val_if_fail (uri != NULL, NULL);
-  g_return_val_if_fail (mime_type != NULL, NULL);
-  g_return_val_if_fail (size > 0, NULL);
-
-  pixbuf = NULL;
 
   script = NULL;
   g_mutex_lock (&factory->priv->lock);
@@ -1601,14 +1641,14 @@ nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailF
   /* Fall back to gdk-pixbuf */
   if (!disabled && pixbuf == NULL && mimetype_supported_by_gdk_pixbuf (mime_type))
     {
-      pixbuf = _gdk_pixbuf_new_from_uri_at_scale (uri, size, size, TRUE, cancellable);
+      pixbuf = _gdk_pixbuf_new_from_uri_at_scale (uri, size, size, TRUE, by_content, cancellable);
 
       if (pixbuf != NULL)
         {
-          original_width = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pixbuf),
-                                                               "gnome-original-width"));
-          original_height = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pixbuf),
-                                                                "gnome-original-height"));
+          *original_width = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pixbuf),
+                                                                "gnome-original-width"));
+          *original_height = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (pixbuf),
+                                                                 "gnome-original-height"));
         }
     }
       
@@ -1618,8 +1658,45 @@ nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailF
   if (!disabled && pixbuf == NULL && nemo_raw_type_ok (mime_type))
     pixbuf = nemo_raw_load_uri (uri, size, cancellable);
 
-  if (!disabled && pixbuf == NULL && nemo_magick_type_ok (uri))
+  if (!disabled && !by_content && pixbuf == NULL && nemo_magick_type_ok (uri))
     pixbuf = nemo_magick_load_uri (uri, size, cancellable);
+
+  return pixbuf;
+}
+
+/* The same, at any size rather than the 2 the shared cache has folders for.
+ * An external thumbnailer is free to hand back something smaller than asked.
+ * Once @cancellable is canceled every reader stops and the answer is NULL,
+ * which the caller tells apart from a failure by the cancellable.
+ * Returns: (transfer full): unref with g_object_unref */
+GdkPixbuf *
+nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailFactory *factory,
+							    const char            *uri,
+							    const char            *mime_type,
+							    int                    size,
+							    GCancellable          *cancellable)
+{
+  GdkPixbuf *pixbuf, *scaled, *tmp_pixbuf;
+  int width, height;
+  int original_width = 0;
+  int original_height = 0;
+  char dimension[12];
+  double scale;
+
+  g_return_val_if_fail (uri != NULL, NULL);
+  g_return_val_if_fail (mime_type != NULL, NULL);
+  g_return_val_if_fail (size > 0, NULL);
+
+  pixbuf = render_as_type (factory, uri, mime_type, size, FALSE, cancellable, &original_width, &original_height);
+
+  /* A name can lie about what is inside, such as a WebP saved as .jpg, so a file nothing could read goes again under the type its bytes say. */
+  if (pixbuf == NULL && !g_cancellable_is_cancelled (cancellable))
+    {
+      g_autofree char *real_type = sniff_mime_type (uri, cancellable);
+
+      if (real_type != NULL && !nemo_content_type_equals (mime_type, real_type))
+        pixbuf = render_as_type (factory, uri, real_type, size, TRUE, cancellable, &original_width, &original_height);
+    }
 
   if (g_cancellable_is_cancelled (cancellable))
     g_clear_object (&pixbuf);

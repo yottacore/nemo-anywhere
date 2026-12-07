@@ -1491,6 +1491,10 @@ nemo_cache_db_thumbnail_lookup (NemoCacheDb         *db,
 	if (fid != 0) {
 		found = read_thumbnail (db, fid, record, image);
 
+		/* A failure from before the readers last got better is as good as not there. */
+		if (found && record->width == 0 && record->height < NEMO_THUMBNAIL_FAIL_GEN)
+			found = FALSE;
+
 		/* A hit under another name, so point this one at it too and the next lookup is direct. A guess is marked as one, so draw counts keep the picture it borrowed and nothing else trusts it. */
 		if (found && !known_path)
 			link_path (db, uri, fid, id->mtime, guessed);
@@ -1567,7 +1571,7 @@ nemo_cache_db_thumbnail_store (NemoCacheDb               *db,
 	sqlite3_bind_int64 (stmt, 1, fid);
 	sqlite3_bind_int (stmt, 2, record->size);
 	sqlite3_bind_int (stmt, 3, image != NULL ? record->width : 0);
-	sqlite3_bind_int (stmt, 4, image != NULL ? record->height : 0);
+	sqlite3_bind_int (stmt, 4, image != NULL ? record->height : NEMO_THUMBNAIL_FAIL_GEN);
 	sqlite3_bind_int (stmt, 5, (int) record->format);
 	sqlite3_bind_int64 (stmt, 6, record->stored > 0 ? record->stored : now);
 	sqlite3_bind_blob64 (stmt, 7, data, len, SQLITE_STATIC);
