@@ -593,6 +593,42 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
+- Some jpeg files aren't being decoded. But seem fine in image viewer programs.
+	- ID: 2026120709310200
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261207-093102
+	- Opened by: t00mietum
+	- Related IDs: 2026120709310201
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Steps to reproduce: open a folder with the example file.
+		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/jeep/i.shgcdn.jpg'
+	- Incorrect behavior: the file isn't decoded.
+	- Expected behavior: it's decoded, as image viewer programs do.
+	- Possible cause: the example is WebP data (VP8, 2046x1364) with a `.jpg` name. If the type comes from the extension, the JPEG decoder gets WebP data. Viewers go by the content.
+	- Test case: none yet.
+
+- .webp format doesn't seem to be working, at least for some files.
+	- ID: 2026120709310201
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261207-093102
+	- Opened by: t00mietum
+	- Related IDs: 2026120709310200
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Steps to reproduce: open a folder with the example file.
+		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/warthog/high-quality-halo-warthog-sci-fi-vehicle-3d-print-model-stl-files-for-dlpslasls-0000104298-800.webp'
+	- Incorrect behavior: the file isn't decoded.
+	- Expected behavior: it's decoded.
+	- Note: the example file is 0 bytes, so nothing can decode it. A real WebP file is still needed to show the bug, such as the one in 2026120709310200, renamed to `.webp`.
+	- Test case: none yet.
+
 - On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
 	- ID: 2026120321281108
 	- Type: Bug
