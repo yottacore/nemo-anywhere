@@ -205,7 +205,7 @@ print(json.dumps({"assets": [{"name": n, "state": "uploaded", "url": base + "/" 
 	pre_arg=()
 	if [[ "${ver}" == *-* ]]; then pre_arg=(--prerelease); fi
 	## With files given, gh makes a draft, uploads, then publishes.
-	gh release create "${tag}" --verify-tag --title "${APP_NAME} ${ver}" --notes-file "${notes_file}" "${pre_arg[@]}" "${files[@]}" \
+	gh release create "${tag}" --verify-tag --title "${tag}" --notes-file "${notes_file}" "${pre_arg[@]}" "${files[@]}" \
 		|| die "gh release create ${tag} failed"
 	echo "GitHub Release ${tag} made with ${#files[@]} file(s)"
 	## Read back what GitHub has, in case it named a file some other way.

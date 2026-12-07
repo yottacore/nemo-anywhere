@@ -356,7 +356,7 @@ fWantRelease(){
 		|| fFail "${1}: the release was touched before it was made"
 	if grep -q -E '^release (upload|delete)' "${fakeDir}/log"; then fFail "${1}: files went up after the release was made"; else fEcho "OK: ${1}: one create"; fi
 	got="$(cat "${fakeDir}/title" 2>/dev/null || true)"
-	if [[ "${got}" == "Nemo Anywhere ${ver}" ]]; then fEcho "OK: ${1}: title"; else fFail "${1}: title is '${got}'"; fi
+	if [[ "${got}" == "v${ver}" ]]; then fEcho "OK: ${1}: title"; else fFail "${1}: title is '${got}'"; fi
 	got="$(cat "${fakeDir}/prerelease" 2>/dev/null || true)"
 	if [[ "${got}" == true ]]; then fEcho "OK: ${1}: prerelease"; else fFail "${1}: prerelease is '${got}'"; fi
 	body="$(cat "${fakeDir}/body-at-create.md" 2>/dev/null || true)"
