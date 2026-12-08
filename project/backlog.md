@@ -215,6 +215,36 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: dec4-2026120313444271
 	- Commit: 9b6e555b
 
+- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
+	- ID: 2026112815520030
+	- Type: Bug
+	- Status: Waiting on UAT
+		- For the warning's wording.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
+	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
+	- Expected behavior: the contents change, or the dialog says what wasn't changed.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Note: the direct permission boxes followed links, so before the fix the 2 paths disagreed.
+	- Actual fix: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
+	- Decisions:
+		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
+		- Links inside the tree are left alone, since their targets can be anywhere.
+		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
+	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
+	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
+	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
+	- Needs external testing: none. dg3n7 passed in the macOS suite on 20261205, at `3d738671`, and in the FreeBSD lane on 20261202.
+	- Branch: rc1d-2026112815520030
+	- Commit: 9871f01f
+
 - Remember sorting rules per-folder.
 	- ID: 2026112811341220
 	- Type: Enhancement
@@ -296,41 +326,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Actual cause: the type comes from the name, and with no installed gdk-pixbuf thumbnailer the thumbnail is read by a pixbuf loader fixed to that type. GLib's guess takes a lone name match over the bytes. The Image tab in Properties made its loader the same way.
 	- Actual fix: a file that no reader could read under its named type is looked at again. Its first 4 KB give the real type, through gdk-pixbuf's own check and then GLib's guess from the bytes alone off Windows and macOS. If that differs from the named type, every reader for the real type is tried, with the pixbuf loader going by the bytes. An empty file, or one whose bytes say nothing, stays failed. The Image tab swaps to a loader that goes by the bytes when its first chunk fails, and feeds that chunk again.
 	- Decisions:
-		- Only after every reader failed, so a file named right costs nothing more.
+		- The second look comes only after every reader failed, so a file with the right name costs nothing more.
 		- ImageMagick isn't asked again in the second pass, since it goes by the name and was already asked.
-		- A failed thumbnail stored in the file cache now carries a reader generation, `NEMO_THUMBNAIL_FAIL_GEN`. A failure from an older generation reads as nothing stored, so files that failed before this fix get one more try. Raise it when the readers learn to read more.
+		- A failed thumbnail stored in the file cache gets a reader generation, `NEMO_THUMBNAIL_FAIL_GEN`. A failure from an older generation counts as nothing stored, so files that failed before this fix get one more try. Raise it when the readers learn to read more.
 	- Branch: realtype
+	- Commit: b63970ed
 	- Test case: dgaa2 (a PNG named .jpg gets its thumbnail; an empty and a text .jpg stay failed), dg29m (the Image tab reads a PNG whose type says JPEG), dcxzr (an older failure misses and a new one sticks).
-
-- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
-	- ID: 2026112815520030
-	- Type: Bug
-	- Status: Waiting on a partial CICD run
-		- Waits on dg3n7 in the macOS suite and the FreeBSD lane. Then the warning's wording is left at signoff.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
-	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
-	- Expected behavior: the contents change, or the dialog says what wasn't changed.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Note: the direct permission boxes followed links, so before the fix the 2 paths disagreed.
-	- Actual fix: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
-	- Decisions:
-		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
-		- Links inside the tree are left alone, since their targets can be anywhere.
-		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
-	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
-	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
-	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
-	- Needs external testing: dg3n7 in the macOS suite. The FreeBSD lane passed it on 20261202.
-	- Branch: rc1d-2026112815520030
-	- Commit: 454519e9
 
 - Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
 	- ID: 2026112815520012
@@ -2253,7 +2254,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: macmalloc
 	- Test case: dg28b, dg5b4, ddhtb, dd3y3 and dg2aq.
 	- Verified: 20261205, the mac suite passed 217 with none failed, and the 5 tests pass on Linux.
-	- Closed: 20261205
+	- Commit: 721dac7d
+	- Acceptance signoff: Self-closed: the 5 tests that failed on macOS pass there, and the build no longer needs `malloc.h`.
+	- Closed: 20261205-183948
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260
@@ -12125,9 +12128,9 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Branch: round1111a
 	- Commit: db39bd1d
 	- Test case: ddqjk (`test-bundle-left-out.bash`), the Windows bundle check in the packages stage, and its self-test in lint.
-	- Verified: 20261111, ddqjk passes on a zip packed from 181fb8ff, which has db39bd1d, with only hicolor under share/icons. It fails on the published beta2 zip.
+	- Verified: 20261110, ddqjk passes on a zip packed from 181fb8ff, which has db39bd1d, with only hicolor under share/icons. It fails on the published beta2 zip.
 	- Note: 20261111, under wine the published beta2 zip and the 181fb8ff zip draw the same light tan folders, Places bookmarks included, and the same lined text icon, in the list and icon views. So wine doesn't show this bug, and the wine reading above doesn't hold. Only vm925w can judge the look.
-	- Verified: 20261111 on vm925w, the zip packed from 181fb8ff and a single exe packed from the same cross build open the same folder with the same tan folder and lined text icon, in the list and icon views, and the same tan bookmark folders. The published beta2 zip draws a blue folder and a plain text icon there, and the same beta2 tree without its Adwaita and AdwaitaLegacy folders draws tan and lined.
+	- Verified: 20261110 on vm925w, the zip packed from 181fb8ff and a single exe packed from the same cross build open the same folder with the same tan folder and lined text icon, in the list and icon views, and the same tan bookmark folders. The published beta2 zip draws a blue folder and a plain text icon there, and the same beta2 tree without its Adwaita and AdwaitaLegacy folders draws tan and lined.
 	- Acceptance signoff: Self-closed: the vm925w check above.
 	- Closed: 20261110-232922
 
@@ -12412,7 +12415,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Swept: lint-report.py is the only reader of the lint logs for warnings.
 	- Branch: round1107a
 	- Test case: dehzr, lint-report.py --self-test, now with OK, PASS, and SKIP lines that name a warning, an error, or a deprecation, and a real WARNING line.
-	- Verified: 20261107, dehzr passes, and fails with the new check taken out.
+	- Verified: 20261106, dehzr passes, and fails with the new check taken out.
 	- Closed: 20261106-190500
 
 - Middle-clicking a bookmark to open it in a new tab leaves the Name column too narrow.
@@ -18897,10 +18900,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ### Bugs
 
-- ✋ Changing from list view to any other view (e.g. icon) doesn't work. Seems stuck on list view.
-	- Trouble reproducing.
-	- Opened: 20260903-111036
-
 ### Features and enhancements
 
 - 🛠️ Real-Windows validation: the paths still not exercised there.
@@ -23456,6 +23455,10 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 ### Deferred
 
+- ✋ Changing from list view to any other view (e.g. icon) doesn't work. Seems stuck on list view.
+	- Trouble reproducing.
+	- Opened: 20260903-111036
+
 - ✋ Code review 20260815.
 	- Opened: 20260815-154746
 	- ✋ Item 101. Carriage returns in settings values aren't escaped and are stripped on reload.
@@ -23575,7 +23578,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 
 	- The ID is the local time to the hundredth of a second. Opened is when it was written down, which may differ. (Use a keyboard macro and possibly something like project 'zuid' to generate.)
 
-	- Status values meaning: Testing means the fix is in and checks are running or still to run. Waiting on signoff means automated testing passed. Moot means something else changed that made it irrelevant. Canceled means it still applies but was decided against. Waiting for testing is split four ways, and items still carrying it get one of the four when next touched. Waiting on automated testing means a test is written or running and no person is needed. Waiting on a full CICD run means the fix is in and waits on the whole pipeline, started by a person or by a round. Waiting on a partial CICD run means it waits on one stage or box, such as native Windows or the FreeBSD lane, started by a person or by a round. Waiting on UAT means only a person can check it. Closed means it ended for the reason in its Closed reason row. Can't reproduce, as a reason, means a real attempt to reproduce it failed.
+	- Status values meaning: Testing means the fix is in and checks are running or still to run. Waiting on signoff means automated testing passed. Moot means something else changed that made it irrelevant. Canceled means it still applies but was decided against. Waiting for testing is split 4 ways, and items that still have it get one of the 4 when next touched. Waiting on automated testing means a test is written or running and no person is needed. Waiting on a full CICD run means the fix is in and waits on the whole pipeline, started by a person or by a round. Waiting on a partial CICD run means it waits on one stage or box, such as native Windows or the FreeBSD lane, started by a person or by a round. Waiting on UAT means only a person can check it. Closed means it ended for the reason in its Closed reason row. Can't reproduce, as a reason, means a real attempt to reproduce it failed.
 
 	- As issues are worked, and statuses change, place them in correct sorting order within the list:
 		- First by status: Waiting for answers, Waiting on signoff, Testing, Waiting on UAT, Waiting on a full CICD run, Waiting on a partial CICD run, Waiting on automated testing, Waiting for testing (old), Stalled, Started, Queued, Done, Closed, Deferred, Canceled, Moot
