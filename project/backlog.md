@@ -637,6 +637,18 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
+- Remove the delete guard default.
+	- ID: 2026120719440337
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261207-194403
+	- Opened by: t00mietum
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Test case: none yet.
+
 - .webp format doesn't seem to be working, at least for some files.
 	- ID: 2026120709310201
 	- Type: Bug
