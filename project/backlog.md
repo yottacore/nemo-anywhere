@@ -584,6 +584,22 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: dfh5x and dd5df, which already hold the alias table and the search to the schema's rows.
 	- Estimated effort: Low
 
+- Help|About: Remove the entire blurb "Nemo Anywhere lets you organize files and folders, both on your computer and online."
+	- ID: 2026120716043800
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Critical
+	- Opened: 20261207-160438
+	- Opened by: t00mietum
+	- Related IDs: 2026120716043801
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- Also make sure it doesn't say "and online" anywhere else, especially public-facing docs. It doesn't organize files "online".
+	- Progress log:
+		- 20261207: the blurb is only in the About dialog's comment text, in `nemo-window-menus.c`, plus an older "Nemo lets you..." copy in `nemo.pot`. No doc says "and online".
+	- Test case: none yet.
+
 - Code review 20261128.
 	- ID: 2026112815520000
 	- Type: Task
@@ -913,6 +929,19 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Progress log:
 		- 20261205: wintest on b29w's console idle-locks after the display turns off, so every lane run skipped its 26 desktop tests. The same steps by hand unlocked it with no password, and the desktop tests then passed.
 	- Test case: a test-lane.bash case with `FAKE_LOCKED=1` where the fake unlock succeeds: the lane runs the unlock, then the desktop tests, then the lock. Another where it fails: a SKIP as now.
+
+- Help|About: More space between last line of text, and the buttons.
+	- ID: 2026120716043801
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261207-160438
+	- Opened by: t00mietum
+	- Related IDs: 2026120716043800
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Test case: none yet.
 
 - Tests: ddqm2, the Windows launch environment test, can time out waiting for the file type's program on b29w.
 	- ID: 2026120518390501
