@@ -26,7 +26,8 @@ from typing import TypedDict
 # Rows in the order the targets are worked on. The installers ask for "bsd" on
 # every BSD, and the one built is FreeBSD.
 OS_NAMES = {"linux": "Linux", "windows": "Windows", "bsd": "FreeBSD", "macos": "macOS"}
-ARCH_ORDER = ["x86_64", "arm64"]
+# universal is one app with both, which only macOS has.
+ARCH_ORDER = ["x86_64", "arm64", "universal"]
 # Within a cell: the plain archive, then the packages, then the rest by name.
 EXT_ORDER = ["tar.gz", "deb", "rpm", "pkg", "zip", "exe", "dmg"]
 
