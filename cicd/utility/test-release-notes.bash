@@ -2,9 +2,11 @@
 
 ##	- Purpose: Check the Downloads table in release notes: OS in rows, CPU in
 ##	  columns, an empty cell where nothing was built, links as GitHub has the
-##	  files named, and checksums kept out of the table. Also that the local cut
-##	  waits for the hosted Windows build and makes the release whole, in one
-##	  step, and makes none when that build fails.
+##	  files named, and checksums kept out of the table. The public notes leave
+##	  out macOS files and macOS build bullets, and --private keeps them, in one
+##	  table with another release's files. Also that the local cut waits for the
+##	  hosted Windows build and makes the release whole, in one step, and makes
+##	  none when that build fails, then hands the private runner the tag.
 ##	- Runs release-notes.bash over made-up asset lists, then a copy of
 ##	  release.bash --publish in a scratch repo against a stand-in gh. Nothing
 ##	  goes to GitHub.
@@ -42,13 +44,15 @@ fFail(){ fEcho "FAILED: $*"; failures=$((failures + 1)); }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset GIT_CONFIG_COUNT GIT_DIR GIT_WORK_TREE GH_TOKEN GH_REPO GITHUB_TOKEN
 export SOURCE_DATE_EPOCH=1790086400
+## The real private runner is checked out beside this repo on the dev box.
+export NEMO_PRIVATE_RUNNER=""
 
 ver="9.9.9-beta1"
 tag="v${ver}"
 base="https://github.com/example/nemo-anywhere/releases/download/${tag}"
 app="nemo-anywhere-${ver}"
 changelog="${scratch}/changelog.md"
-printf '# Changelog\n\n## v%s - 2026-10-04\n\n### Added\n\n- Something new.\n\n## v9.9.8 - 2026-01-01\n\n- Old.\n' "${ver}" > "${changelog}"
+printf '# Changelog\n\n## v%s - 2026-10-04\n\n### Added\n\n- Something new.\n\n- The macOS build is signed.\n\t- It needs no right-click.\n\n### Fixed\n\n- A .dmg for macOS opens.\n\n## v9.9.8 - 2026-01-01\n\n- Old.\n' "${ver}" > "${changelog}"
 
 ## $1 output, then names as GitHub has them. name@state for one not uploaded yet.
 fAssets(){
@@ -93,7 +97,8 @@ fWant(){
 	fi
 }
 
-fNotes(){ bash "${here}/release-notes.bash" --changelog "${changelog}" "$@"; }
+## The bullets the public notes leave out are named on stderr.
+fNotes(){ bash "${here}/release-notes.bash" --changelog "${changelog}" "$@" 2>/dev/null; }
 fLink(){ printf '[%s](%s/%s)' "$1" "${base}" "$2"; }
 
 ## Every name a release has.
@@ -112,13 +117,38 @@ fWantCell "${notes}" "full set" FreeBSD x86_64 "$(fLink tar.gz "${app}-bsd-x86_6
 fWant "${notes}" "checksums under the table" "Checksums: $(fLink "${sums}" "${sums}")"
 fWant "${notes}" "no BSD file left out of the table" '!Other files'
 [[ "${notes}" == *"| Linux"*"| Windows"*"| FreeBSD"* ]] || fFail "full set: rows not in the order Linux, Windows, FreeBSD"
-## Changelog, then the table, then the build number, last.
-order="$(grep -n -E '^(- Something new\.|### Downloads|---|Build [0-9a-z]+)$' <<< "${notes}" | cut -d: -f2 | tr '\n' '|' || true)"
+## The table first, then the changelog, then the build number, last.
+order="$(grep -n -E '^(- Something new\.|## Downloads|---|Build [0-9a-z]+)$' <<< "${notes}" | cut -d: -f2 | tr '\n' '|' || true)"
 expectBuild="$(python3 "${root}/source/build-number.py")"
-if [[ "${order}" == "- Something new.|### Downloads|---|Build ${expectBuild}|" ]]; then fEcho "OK: notes in order, build ${expectBuild} last"
+if [[ "${order}" == "## Downloads|- Something new.|---|Build ${expectBuild}|" ]]; then fEcho "OK: notes in order, build ${expectBuild} last"
 else fFail "notes order: ${order}"
 fi
 fWant "${notes}" "older section left out" '!- Old.'
+fWant "${notes}" "public: macOS build bullet left out" '!macOS build is signed'
+fWant "${notes}" "public: its sub-bullet too" '!right-click'
+fWant "${notes}" "public: heading left empty goes too" '!### Fixed'
+fWant "${notes}" "public: the rest kept" '### Added'
+
+## The private release: its macOS files beside the public ones, each linked where it is.
+privBase="https://github.com/example/private/releases/download/${tag}"
+macZip="${app}-macos-x86_64.zip"
+macDmg="${app}-macos-x86_64.dmg"
+macSums="${app}-macos-sha256sums.txt"
+macArm="${app}-macos-arm64.zip"
+fAssets "${scratch}/mac.json" "${macZip}" "${macDmg}" "${macSums}" "${macArm}"
+sed -i "s|${base}|${privBase}|g" "${scratch}/mac.json"
+pnotes="$(fNotes "${ver}" "${scratch}/full.json" "${scratch}/mac.json" 2>/dev/null)"
+fWant "${pnotes}" "public: no macOS row" '!| macOS'
+fWant "${pnotes}" "public: no macOS sums" "!${macSums}"
+fWantCell "${pnotes}" "public: other rows as before" Linux x86_64 "$(fLink tar.gz "${app}-linux-x86_64.tar.gz"), $(fLink deb "${app}-linux-x86_64.deb"), $(fLink rpm "${app}-linux-x86_64.rpm")"
+pnotes="$(fNotes --private "${ver}" "${scratch}/full.json" "${scratch}/mac.json")"
+fWantCell "${pnotes}" "private: macOS Intel" macOS x86_64 "[zip](${privBase}/${macZip}), [dmg](${privBase}/${macDmg})"
+fWantCell "${pnotes}" "private: macOS arm" macOS arm64 "[zip](${privBase}/${macArm})"
+fWantCell "${pnotes}" "private: public files link the public release" Windows x86_64 "$(fLink zip "${winZip}"), $(fLink "portable exe" "${winExe}")"
+fWant "${pnotes}" "private: both sums files" "Checksums: [${macSums}](${privBase}/${macSums}), $(fLink "${sums}" "${sums}")"
+fWant "${pnotes}" "private: macOS build bullet kept" '- The macOS build is signed.'
+fWant "${pnotes}" "private: its heading kept" '### Fixed'
+[[ "${pnotes}" == *"| FreeBSD"*"| macOS"* ]] || fFail "private: macOS row isn't last"
 
 if command -v pandoc >/dev/null 2>&1; then
 	html="$(pandoc -f gfm -t html <<< "${notes}")"
@@ -169,10 +199,10 @@ fWant "${notes}" "file still uploading left out" "!${winZip}"
 ## No files yet: no table, the rest as before.
 fAssets "${scratch}/none.json"
 notes="$(fNotes "${ver}" "${scratch}/none.json")"
-fWant "${notes}" "no files, no table" '!### Downloads'
+fWant "${notes}" "no files, no table" '!## Downloads'
 fWant "${notes}" "no files, notes still there" "- Something new."
 notes="$(fNotes "${ver}")"
-fWant "${notes}" "no assets file, no table" '!### Downloads'
+fWant "${notes}" "no assets file, no table" '!## Downloads'
 notes="$(fNotes 9.9.7 2>/dev/null)"
 fWant "${notes}" "no changelog section, placeholder" "See the changelog for details."
 
@@ -277,6 +307,26 @@ fUpdate || fFail "upload during the edit: update failed: $(cat "${scratch}/updat
 fWantCell "$(cat "${fakeDir}/body.md")" "upload during the edit" Windows x86_64 "$(fLink zip "${winZip}"), $(fLink "portable exe" "${winExe}")"
 edits="$(grep -c '^release edit' "${fakeDir}/log" || true)"
 if [[ "${edits}" == 2 ]]; then fEcho "OK: upload during the edit: written again"; else fFail "upload during the edit: ${edits} edit(s), wanted 2"; fi
+
+## A private runner that's there redoes its notes after ours.
+privStub="${scratch}/private-run.bash"
+cat > "${privStub}" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${FAKE_GH}/private.log"
+exit "${FAKE_PRIVATE_RC:-0}"
+EOF
+chmod +x "${privStub}"
+fReset
+fAssets "${fakeDir}/assets.json" "${linuxFiles[@]}" "${sums}"
+NEMO_PRIVATE_RUNNER="${privStub}" fUpdate || fFail "private notes: update failed: $(cat "${scratch}/update.out")"
+got="$(cat "${fakeDir}/private.log" 2>/dev/null || true)"
+if [[ "${got}" == "--public ${root} --publish ${tag} --notes-only" ]]; then fEcho "OK: private notes redone after ours"
+else fFail "private notes: runner got '${got}'"
+fi
+rm -f "${fakeDir}/private.log"
+bash "${here}/release-notes.bash" --changelog "${changelog}" --no-private --update "${tag}" > "${scratch}/update.out" 2>&1 \
+	|| fFail "--no-private: update failed: $(cat "${scratch}/update.out")"
+[[ ! -e "${fakeDir}/private.log" ]] || fFail "--no-private: the private runner ran"
 
 ## Files that never settle give up rather than loop.
 fReset
@@ -433,6 +483,23 @@ if fCutAgain; then fFail "tag on another commit: release.bash said OK"
 else fWant "${out}" "tag on another commit: refused" "already exists"
 fi
 fGit reset -q --hard HEAD~1
+
+## The private runner gets the tag once the release is up, and only then.
+fHosted "completed success"
+if NEMO_PRIVATE_RUNNER="${privStub}" fCut; then
+	got="$(cat "${fakeDir}/private.log" 2>/dev/null || true)"
+	if [[ "${got}" == "--public $(cd "${repo}" && pwd) --publish ${tag}" ]]; then fEcho "OK: private runner handed the tag once"
+	else fFail "private runner got '${got}'"
+	fi
+else
+	fFail "with a private runner: ${out}"
+fi
+fHosted "completed success"
+if FAKE_PRIVATE_RC=1 NEMO_PRIVATE_RUNNER="${privStub}" fCut; then fFail "private release failed: release.bash said OK"
+else
+	fWant "${out}" "private release failed: says how to go on" "--publish ${tag}"
+	if [[ -f "${fakeDir}/assets.json" ]]; then fEcho "OK: private release failed: public one still made"; else fFail "private release failed: no public release"; fi
+fi
 
 ## A release that is there already is never added to.
 fHosted "completed success"

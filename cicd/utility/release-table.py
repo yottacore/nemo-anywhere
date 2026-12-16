@@ -8,9 +8,12 @@ assets, rather than what was built here. GitHub renames any character outside
 shows up when something was built for it; a combination not built is an empty
 cell. Checksums and files that name no OS and CPU go in a line under the table.
 
+More than one assets file makes one table, so a release can link files kept in
+another repo's release. macOS files are left out unless --private is given.
+
 Prints nothing when the release has no files yet.
 
-Syntax: release-table.py <assets.json>
+Syntax: release-table.py [--private] <assets.json>...
         release-table.py --names <assets.json>   (one name per line, sorted)
 """
 
@@ -32,6 +35,8 @@ EXT_ORDER = ["tar.gz", "deb", "rpm", "pkg", "zip", "exe", "dmg"]
 BUILD = re.compile(r"^.+-(?P<os>" + "|".join(OS_NAMES) + r")-(?P<arch>[a-z0-9]+(?:_[a-z0-9]+)?)"
                    r"(?P<variant>(?:-[a-z0-9]+)*)\.(?P<ext>[a-z0-9]+(?:\.[a-z0-9]+)?)$")
 CHECKSUM = re.compile(r"sha256|sha512|\.(?:sig|asc)$")
+# Only the private release lists these, sums file included.
+MACOS = re.compile(r"(?:^|[-.])macos(?:[-.]|$)")
 
 
 # The fields used here; gh lists more.
@@ -49,7 +54,7 @@ def order(items: Iterable[str], preferred: list[str]) -> list[str]:
     return sorted(items, key=lambda x: (preferred.index(x) if x in preferred else len(preferred), x))
 
 
-def section(assets: list[Asset]) -> str:
+def section(assets: list[Asset], private: bool = False) -> str:
     cells: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
     sums: list[str] = []
     other: list[str] = []
@@ -58,6 +63,8 @@ def section(assets: list[Asset]) -> str:
         if asset.get("state", "uploaded") != "uploaded":
             continue
         name, url = asset["name"], asset["url"]
+        if not private and MACOS.search(name):
+            continue
         m = None if CHECKSUM.search(name) else BUILD.match(name)
         if m:
             label = (m.group("variant").replace("-", " ").strip() + " " + m.group("ext")).strip()
@@ -70,7 +77,7 @@ def section(assets: list[Asset]) -> str:
     if not (cells or sums or other):
         return ""
 
-    out = ["### Downloads", ""]
+    out = ["## Downloads", ""]
     if cells:
         oses = order({o for o, _ in cells}, list(OS_NAMES))
         arches = order({a for _, a in cells}, ARCH_ORDER)
@@ -103,18 +110,21 @@ def section(assets: list[Asset]) -> str:
 
 def main(argv: list[str]) -> int:
     names_only = argv[1:2] == ["--names"]
-    args = argv[2:] if names_only else argv[1:]
-    if len(args) != 1:
-        sys.exit("Syntax: release-table.py [--names] <assets.json>")
-    with open(args[0], encoding="utf-8") as f:
-        assets = json.load(f).get("assets") or []
+    private = argv[1:2] == ["--private"]
+    args = argv[2:] if names_only or private else argv[1:]
+    if not args or (names_only and len(args) != 1):
+        sys.exit("Syntax: release-table.py [--names | --private] <assets.json>...")
+    assets: list[Asset] = []
+    for path in args:
+        with open(path, encoding="utf-8") as f:
+            assets += json.load(f).get("assets") or []
     # A Windows runner would otherwise write CRLF.
     sys.stdout.reconfigure(newline="\n")
     if names_only:
         for name in sorted(a["name"] for a in assets if a.get("state", "uploaded") == "uploaded"):
             print(name)
     else:
-        sys.stdout.write(section(assets))
+        sys.stdout.write(section(assets, private))
     return 0
 
 

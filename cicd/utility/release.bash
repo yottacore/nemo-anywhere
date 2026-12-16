@@ -14,6 +14,8 @@
 ##	      with those and cicd/artifacts/release/* in one step, one sums file
 ##	      and the Downloads table included. Only this lane makes a release.
 ##	      Run again after a failed hosted build, it picks up from the pushed tag.
+##	   6. --publish, when the private runner is checked out: it makes its own
+##	      release with its own files and the same notes.
 ##	- Status: tag + push work today. Artifact verification/attach is gated off until
 ##	  the release-build stage produces host-side artifacts (RELEASE_ARTIFACT_DIR in
 ##	  config.bash). First release also needs a "Release-<ver>" README badge to exist.
@@ -213,8 +215,13 @@ print(json.dumps({"assets": [{"name": n, "state": "uploaded", "url": base + "/" 
 		|| die "gh release create ${tag} failed"
 	echo "GitHub Release ${tag} made with ${#files[@]} file(s)"
 	## Read back what GitHub has, in case it named a file some other way.
-	bash "${here}/release-notes.bash" --update "${tag}" \
+	bash "${here}/release-notes.bash" --no-private --update "${tag}" \
 		|| echo "WARNING: Downloads table not checked; rerun: cicd/utility/release-notes.bash --update ${tag}" >&2
+	## 6. Its table links ours, so it goes after.
+	if [[ -n "${PRIVATE_RUNNER:-}" && -x "${PRIVATE_RUNNER}" ]]; then
+		"${PRIVATE_RUNNER}" --public "${root}" --publish "${tag}" \
+			|| die "${tag} is up, but the private release failed; rerun: ${PRIVATE_RUNNER} --public . --publish ${tag}"
+	fi
 elif ((do_push)); then
 	echo "next: cicd/utility/release.bash --publish (waits for the hosted builds, then makes the release)"
 fi

@@ -1775,6 +1775,27 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 		- Lint fails on a positional one. PSScriptAnalyzer's own positional rule only flags 3 or more.
 	- Test case: the lint step, with a positional `Join-Path` added to a script.
 
+- Release notes: Downloads table first.
+	- ID: 2026121610412332
+	- Type: Enhancement
+	- Status: Done
+	- Priority: Avg
+	- Opened: 20261216-104123
+	- Opened by: t00mietum
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- The Downloads table goes at the top of the release notes, under `## Downloads`.
+		- The notes have no macOS download links, and no changelog bullet about a macOS build.
+	- Progress log:
+		- 20261216: `release-notes.bash` writes the table first. `release-table.py` takes more than one assets file, and leaves macOS files out unless `--private` is given. A changelog bullet about a macOS build or download is left out of the notes, with its sub-bullets, and each one left out is named.
+	- Decisions:
+		- arm64 is already built only with `--long`, `--slow` or `--include-arm`. A plain run, `--merge-gate` and the pre-push hook leave it out, so nothing changed there.
+	- Branch: relnotes
+	- Test case: ddgjr, `test-release-notes.bash`.
+	- Acceptance signoff: Self-closed: ddgjr checks the order, the heading, both filters and `--private`.
+	- Closed: 20261216
+
 - Some jpeg files aren't being decoded. But seem fine in image viewer programs.
 	- ID: 2026120709310200
 	- Type: Bug
