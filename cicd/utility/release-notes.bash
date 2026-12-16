@@ -96,8 +96,11 @@ fNotes(){
 	fi
 	if ((private)); then tableArgs=(--private); else body="$(fNoMacBuilds <<< "${body}")"; fi
 	(($# == 0)) || table="$("${py}" "${here}/release-table.py" "${tableArgs[@]}" "$@")"
-	## Same number the binaries have: both read it off HEAD's commit date.
-	build="$( source "${here}/include/source-date.bash"; fSetSourceDate "${here}/../.."
+	## Same number the binaries have: both read it off the release's commit date.
+	## That's the tag once there is one, since notes redone later run from wherever HEAD is.
+	build="$( tagCt="$(git -C "${here}/../.." log -1 --format=%ct "refs/tags/v${ver}" 2>/dev/null || true)"
+		[[ -z "${tagCt}" ]] || export SOURCE_DATE_EPOCH="${tagCt}"
+		source "${here}/include/source-date.bash"; fSetSourceDate "${here}/../.."
 		"${py}" "${here}/../../source/build-number.py" )"
 	[[ -z "${table}" ]] || printf '%s\n\n' "${table}"
 	printf '%s\n' "${body}"

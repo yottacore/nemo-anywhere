@@ -482,6 +482,16 @@ else
 	fi
 fi
 
+## Notes redone after HEAD has moved on still give the tag's build number.
+tagBuild="$(cd "${repo}" && SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "refs/tags/${tag}")" python3 source/build-number.py)"
+GIT_AUTHOR_DATE="@$((SOURCE_DATE_EPOCH + 86400))" GIT_COMMITTER_DATE="@$((SOURCE_DATE_EPOCH + 86400))" fGit commit -q --allow-empty -m moved
+got="$(cd "${repo}" && env -u SOURCE_DATE_EPOCH bash cicd/utility/release-notes.bash "${ver}" | sed -n 's/^Build //p')"
+headBuild="$(cd "${repo}" && env -u SOURCE_DATE_EPOCH bash -c 'source cicd/utility/include/source-date.bash; fSetSourceDate .; python3 source/build-number.py')"
+if [[ "${got}" == "${tagBuild}" && "${got}" != "${headBuild}" ]]; then fEcho "OK: notes redone later: the tag's build"
+else fFail "notes redone later: build ${got}, wanted the tag's ${tagBuild} (HEAD's is ${headBuild})"
+fi
+fGit reset -q --hard HEAD~1
+
 ## A rerun on a different commit is still refused.
 fGit commit -q --allow-empty -m later
 if fCutAgain; then fFail "tag on another commit: release.bash said OK"
