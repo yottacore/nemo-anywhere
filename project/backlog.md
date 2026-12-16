@@ -432,24 +432,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Note: today a collapse freezes for 0.8 s at 10,000 files and 7.5 s at 100,000. Leaving a 30,000 file folder with one subfolder open took 4.9 s, against 2.6 s with it closed. design.md "List view column widths" says measuring is a handful of cells at a time, and doesn't forbid a walk on collapse.
 	- Test case: none yet.
 
-- Auto-update feature.
-	- ID: 2026120313243918
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261203-132439
-	- Opened by: t00mietum
-	- Target version: rc.2
-	- Requirements:
-		- After the next cut.
-		- Borrow code from other projects if possible.
-		- Settings:
-			- Check for updates on launch? Off by default. Works for all OS versions.
-				- Next major versions. Off by default.
-				- Pre-release versions. Off by default.
-				- Auto-install and restart? Not a setting. Code tunable. Necessarily on without a service. Works for all OS versions.
-	- Test case: none yet.
-
 - Windows lane: unlock the test user's locked session itself, rather than skip the desktop tests.
 	- ID: 2026120511171100
 	- Type: Enhancement
@@ -481,6 +463,38 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.1
 	- Requirements:
 		- Before the next cut.
+	- Test case: none yet.
+
+- Decode .ico files, and other common formats.
+	- ID: 2026121615494400
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261216-154944
+	- Opened by: t00mietum
+	- Related IDs: 2026120709310201
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- Decode .ico files, and other common formats.
+	- Test case: none yet.
+
+- Copy links: if the link is relative, offer a choice of how it's copied.
+	- ID: 2026121615494401
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261216-154944
+	- Opened by: t00mietum
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- If the link is relative, offer:
+			- Copy as-is.
+			- Update the relative path.
+			- Convert to absolute path. Default.
+			- Copy content.
+	- Note: the link copy dialog already asks how links are copied, per kind of link.
 	- Test case: none yet.
 
 - Tests: ddqm2, the Windows launch environment test, can time out waiting for the file type's program on b29w.
