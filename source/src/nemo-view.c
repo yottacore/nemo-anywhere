@@ -9841,7 +9841,7 @@ static const GtkActionEntry directory_view_entries[] = {
   /* tooltip */                  N_("Rename selected item"),
 				 G_CALLBACK (action_rename_callback) },
   /* name, stock id */         { "RenameSelectAll", NULL,
-  /* label, accelerator */       N_("Rename with the whole name selected"), "<shift>F2",
+  /* label, accelerator */       N_("Rename, other selection"), "<shift>F2",
   /* tooltip */                  NULL,
 				 G_CALLBACK (action_rename_select_all_callback) },
   /* name, stock id */         { "Trash", NULL,
