@@ -215,7 +215,8 @@ else
   gio_unix = dependency('gio-unix-2.0',              version: glib_version)
   # GTK on macOS draws through Quartz, with no X server.
   x11      = is_macos ? declare_dependency() : dependency('x11')
-  go_intr  = dependency('gobject-introspection-1.0', version: '>=1.0')
+  # Only the shared extension library's typelib uses it.
+  go_intr  = dependency('gobject-introspection-1.0', version: '>=1.0', required: get_option('extension_library') == 'shared')
   win_shell = declare_dependency()
 endif
 
