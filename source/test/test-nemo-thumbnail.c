@@ -98,7 +98,11 @@ test_hung_thumbnailer (const char *self)
 	g_free (command);
 
 	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
-	uri = write_image ("hang-source.png", 64, 64);
+	/* Not an image, or the second look by the bytes reads it after the give-up. */
+	entry = g_build_filename (work_dir, "hang-source.bin", NULL);
+	g_file_set_contents (entry, "nothing to see here\n", -1, NULL);
+	uri = g_filename_to_uri (entry, NULL, NULL);
+	g_free (entry);
 
 	/* Without a timeout this never comes back, and the worker thread it is
 	 * running on is gone for the rest of the session. */
