@@ -1453,6 +1453,17 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Reproduced: no. Read only.
 	- Test case: none yet. dd3s7 would take a case like its symlink one.
 
+- The demo recording's shortcut caption says "on Linux or macOS".
+	- ID: 2026122114534954
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261221-145349
+	- Opened by: t00mietum
+	- Incorrect behavior: The caption reads "Make a Windows shortcut, on Linux or macOS", but there's no macOS build. macOS stays out of what the project shows until there's an app store to sell it through.
+	- Expected behavior: The caption names Linux only, and `assets/demo.gif` is made again.
+	- Note: The caption is in both `cicd/utility/demo-video/script.txt` and `demo-video.py`. yottacore.com serves a copy of the recording, and its weekly drift check reports the new one once it's pushed.
+
 - Archive password: asking again doesn't say the last password was wrong.
 	- ID: 2026113013150001
 	- Type: Enhancement
