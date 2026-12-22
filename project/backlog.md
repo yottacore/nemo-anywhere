@@ -31,6 +31,8 @@ Going forward, new issues in the new template at the bottom of this file, will g
 
 This is a product backlog just for pre-v1.0.0 release. After that, bugs, features, and enhancements will be managed in Github Issues.
 
+Round target: rc.1
+
 ## Issues
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
@@ -1458,6 +1460,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Bug
 	- Status: Queued
 	- Priority|Severity: Low
+	- Target version: rc.1
 	- Opened: 20261221-145349
 	- Opened by: t00mietum
 	- Incorrect behavior: The caption reads "Make a Windows shortcut, on Linux or macOS", but there's no macOS build. macOS stays out of what the project shows until there's an app store to sell it through.
@@ -18850,6 +18853,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Enhancement
 	- Status: Canceled
 	- Priority|Severity: Avg
+	- Target version: TBD
 	- Opened: 20261014-173522
 	- Opened by: t00mietum
 	- Related IDs: 2026101009150769
@@ -18920,8 +18924,6 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: rjprdfjb, Session bus cleanup win32 test, Windows only. It starts the given bus exe the way GLib does, with TEMP pointed at a scratch folder. Then 2 clients queue on the app's name, the first leaves and the second gets the name. Once the bus ends nothing may be left in TEMP. Then a bus is killed, and the next one has to clear what it left. It's commented out since 20261009, with the stand-in gone. ddqdq checks no bus starts at all.
 	- Closed: 20261009-122647
 
-- **Stop here (in new format) for a next release**.
-
 - Add keyboard shortcut names and key names to Find.
 	- ID: 2026112610132104
 	- Type: Enhancement
@@ -18966,6 +18968,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Type: Enhancement
 	- Status: Deferred
 	- Priority|Severity: Avg
+	- Target version: TBD
 	- Opened: 20261020-191745
 	- Opened by: t00mietum
 	- Parent ID: 2026101816495208
@@ -19024,9 +19027,8 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Target version: rc.2
 	- Test case: none yet, not started.
 
-- **Stop here (in old format) for a next release**.
-
 - 🔘 Cut 1.0.0-rc.1.
+	- Status: Stalled
 	- Opened: 20260925-122815
 	- Target version: rc.1
 	- Design: [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md), for the test guard.
@@ -23543,10 +23545,12 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 ### Deferred
 
 - ✋ Changing from list view to any other view (e.g. icon) doesn't work. Seems stuck on list view.
+	- Target version: TBD
 	- Trouble reproducing.
 	- Opened: 20260903-111036
 
 - ✋ Code review 20260815.
+	- Target version: TBD
 	- Opened: 20260815-154746
 	- ✋ Item 101. Carriage returns in settings values aren't escaped and are stripped on reload.
 		- Deferred: fixing it means changing both halves of the vendored settings parser and with them the on-disk escaping, for a character no setting ever contains.
@@ -23559,6 +23563,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 ### Canceled
 
 - 🚫 Menu: "Snapshot ..."
+	- Target version: TBD
 	- Only works if folders selected
 	- Warn if the total file count would be excessive, or in danger of running into filesystem limits.
 	- Dialog:
@@ -23601,6 +23606,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, canceled.
 
 - 🚫 In list view, a folder of pictures shows a horizontal scrollbar even when every column fits. A folder of text files the same size doesn't.
+	- Target version: TBD
 	- Opened: 20260921-134427
 	- Closed: 20260921-140118
 	- Why canceled: it isn't a bug. The columns didn't fit. The pictures were 327 bytes against 4 KiB, and "327 bytes" is wider than "4.0 KiB". "Image" is wider than "Text", and the names were a character longer.
@@ -23609,12 +23615,14 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, not a bug.
 
 - 🚫 Persist icon view size changes, for both regular and image.
+	- Target version: TBD
 	- Why canceled: Per-folder and global settings do this. Not perfectly, but the overlap might cause confusion.
 	- Opened: 20260920-162550
 	- Closed: 20260920-162550
 	- Test case: none, canceled.
 
 - 🚫 Nothing in the suite can build a window, so a widget's teardown can't be tested.
+	- Target version: TBD
 	- Opened: 20260919-210000
 	- Closed: 20260920-090000
 	- The sidebar and the view are compiled into the program, and the tests link the 2 libraries beside it. A fix in either is pinned by reading the source, never by running it.
@@ -23623,6 +23631,7 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, canceled. `cicd/utility/lint-pref-handlers.py` covers the teardown handlers instead.
 
 - 🚫 Keyboard shortcuts do nothing in the Windows build when run under wine.
+	- Target version: TBD
 	- Opened: 20260725-172648
 	- Closed: 20260802-001535
 	- Cause: wine has no keyboard layout DLL, so GTK can't turn a keypress into a key value and no shortcut ever matches. Plain keys, such as arrows and typing, still work, and so do the menus and mouse.
@@ -23630,11 +23639,13 @@ This is a product backlog just for pre-v1.0.0 release. After that, bugs, feature
 	- Test case: none, wine limitation.
 
 - 🚫 Launching `app\nemo-anywhere.exe` straight from the dogfood folder throws missing-dll dialogs (libcairo-goobject-2 and friends) - the exe has to go through the root `nemo-anywhere.vbs`, which sets the dll path. Punted: the single-exe work removes the whole launcher/dll-folder arrangement.
+	- Target version: TBD
 	- Opened: 20260730-185140
 	- Closed: 20260802-101032
 	- Test case: none, canceled.
 
 - 🚫 In find mode, shrink the Name column to fit and let Location grow with the window, then put it back on leaving find mode.
+	- Target version: TBD
 	- Opened: 20260730-112038
 	- Closed: 20260822-075741
 	- It's superseded by the column-width work. In find mode Name and Location split the row one-third/two-thirds, and an adjusted split is remembered.
