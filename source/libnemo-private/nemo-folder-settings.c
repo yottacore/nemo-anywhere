@@ -127,21 +127,22 @@ nemo_folder_settings_source_uri (NemoFile *folder)
 	return source;
 }
 
+static gboolean
+has_any (NemoFile *folder, const char * const *keys)
+{
+	char *uri = nemo_file_get_metadata_store_uri (folder);
+	gboolean any = nemo_metadata_store_has_any (uri, keys);
+
+	g_free (uri);
+
+	return any;
+}
+
 gboolean
 nemo_folder_settings_has_own (NemoFile *folder)
 {
-	char *uri;
-	gboolean own;
-
-	if (folder == NULL || !nemo_global_preferences_get_remember_folder_settings ()) {
-		return FALSE;
-	}
-
-	uri = nemo_file_get_metadata_store_uri (folder);
-	own = nemo_metadata_store_has_any (uri, nemo_folder_settings_keys);
-	g_free (uri);
-
-	return own;
+	return folder != NULL && nemo_global_preferences_get_remember_folder_settings () &&
+	       has_any (folder, nemo_folder_settings_keys);
 }
 
 /* Returns: (transfer full): free with g_free */
@@ -203,15 +204,12 @@ nemo_folder_settings_get_int (NemoFile   *folder,
 	return result;
 }
 
-gboolean
-nemo_folder_settings_get_boolean (NemoFile   *folder,
-				  const char *key,
-				  gboolean    default_value)
+/* Takes value. Anything but "true" or "false" is the default. */
+static gboolean
+boolean_or (char *value, gboolean default_value)
 {
-	char *value;
 	gboolean result = default_value;
 
-	value = nemo_folder_settings_get (folder, key, NULL);
 	if (g_strcmp0 (value, "true") == 0) {
 		result = TRUE;
 	} else if (g_strcmp0 (value, "false") == 0) {
@@ -220,6 +218,14 @@ nemo_folder_settings_get_boolean (NemoFile   *folder,
 	g_free (value);
 
 	return result;
+}
+
+gboolean
+nemo_folder_settings_get_boolean (NemoFile   *folder,
+				  const char *key,
+				  gboolean    default_value)
+{
+	return boolean_or (nemo_folder_settings_get (folder, key, NULL), default_value);
 }
 
 static void
@@ -497,21 +503,11 @@ sort_get (NemoFile *folder, const char *key)
 static gboolean
 sort_has_own (NemoFile *folder)
 {
-	char *uri;
-	gboolean own;
-
 	if (!sort_only ()) {
 		return nemo_folder_settings_has_own (folder);
 	}
-	if (folder == NULL) {
-		return FALSE;
-	}
 
-	uri = nemo_file_get_metadata_store_uri (folder);
-	own = nemo_metadata_store_has_any (uri, sort_keys);
-	g_free (uri);
-
-	return own;
+	return folder != NULL && has_any (folder, sort_keys);
 }
 
 /* Whether the sort in use is the shared one, rather than an icon view sort
@@ -552,20 +548,10 @@ nemo_folder_settings_get_sort_column (NemoFile *folder)
 gboolean
 nemo_folder_settings_get_sort_reversed (NemoFile *folder, gboolean default_value)
 {
-	char *value;
-	gboolean result = default_value;
-
-	value = sort_get (folder, sort_saved_as_column (folder) ?
-			  NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED :
-			  NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED);
-	if (g_strcmp0 (value, "true") == 0) {
-		result = TRUE;
-	} else if (g_strcmp0 (value, "false") == 0) {
-		result = FALSE;
-	}
-	g_free (value);
-
-	return result;
+	return boolean_or (sort_get (folder, sort_saved_as_column (folder) ?
+				     NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED :
+				     NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED),
+			   default_value);
 }
 
 /* With only the sort remembered, a folder's own sort is both keys, written even when they match the defaults, so the parent's sort doesn't apply to it. */
@@ -681,12 +667,13 @@ nemo_folder_settings_set_sort_reversed (NemoFile *folder, gboolean reversed)
 void
 nemo_folder_settings_forget_sort (NemoFile *folder)
 {
+	int i;
+
 	if (folder == NULL || !sort_has_own (folder)) {
 		return;
 	}
 
-	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, NULL, NULL);
-	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_REVERSED, NULL, NULL);
-	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_BY, NULL, NULL);
-	nemo_file_set_metadata (folder, NEMO_METADATA_KEY_ICON_VIEW_SORT_REVERSED, NULL, NULL);
+	for (i = 0; sort_keys[i] != NULL; i++) {
+		nemo_file_set_metadata (folder, sort_keys[i], NULL, NULL);
+	}
 }
