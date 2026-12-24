@@ -181,6 +181,17 @@ nemo_settings_revert_label_of (GtkWidget *control)
 	return text;
 }
 
+/* Returns: (transfer full) */
+char *
+nemo_settings_revert_why_turn_on (GtkWidget *gate)
+{
+	char *label = nemo_settings_revert_label_of (gate);
+	char *why = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
+
+	g_free (label);
+	return why;
+}
+
 /* The bold heading over a widget, for a radio group, whose buttons each name
    only one choice. */
 static char *

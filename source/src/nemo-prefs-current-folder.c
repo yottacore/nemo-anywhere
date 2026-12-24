@@ -559,7 +559,6 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 				 GtkWindow  *parent)
 {
 	CurrentTab *tab;
-	char *label;
 	int field;
 
 	tab = g_new0 (CurrentTab, 1);
@@ -572,9 +571,7 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 	tab->copy_to_current_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_current_button"));
 	tab->copy_to_default_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_default_button"));
 	tab->forget_button = GTK_WIDGET (gtk_builder_get_object (builder, "forget_folder_settings_button"));
-	label = nemo_settings_revert_label_of (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton")));
-	tab->why_off = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
-	g_free (label);
+	tab->why_off = nemo_settings_revert_why_turn_on (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton")));
 
 	for (field = 0; field < N_FIELDS; field++) {
 		char *name = g_strconcat (fields[field].widget, "_current", NULL);

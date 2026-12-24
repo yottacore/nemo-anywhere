@@ -61,6 +61,9 @@ char       *nemo_settings_revert_tooltip   (GtkWidget *control);
 void        nemo_settings_revert_set_why   (GtkWidget  *widget,
 					    const char *why);
 
+/* The reason for a row that only counts while gate is on, for set_why. Returns: (transfer full) */
+char       *nemo_settings_revert_why_turn_on (GtkWidget *gate);
+
 /* The control's label as shown, with no mnemonic, colon or ending period.
    Returns: (transfer full) or NULL */
 char       *nemo_settings_revert_label_of  (GtkWidget *control);

@@ -1451,7 +1451,7 @@ set_up_grayed_rows (GtkBuilder *builder)
 				G_BINDING_SYNC_CREATE | G_BINDING_INVERT_BOOLEAN);
 	remember = gate_label (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_REMEMBER_FOLDER_SETTINGS_WIDGET);
 	set_why (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_INHERIT_VIEW_WIDGET,
-		 g_strdup_printf (_("Turn on %s to use this."), remember));
+		 nemo_settings_revert_why_turn_on (GTK_WIDGET (W (NEMO_FILE_MANAGEMENT_PROPERTIES_REMEMBER_FOLDER_SETTINGS_WIDGET))));
 	set_why (builder, NEMO_FILE_MANAGEMENT_PROPERTIES_REMEMBER_FOLDER_SORT_WIDGET,
 		 g_strdup_printf (_("Turn off %s to use this. That setting already keeps each folder's sort."), remember));
 	g_free (remember);
