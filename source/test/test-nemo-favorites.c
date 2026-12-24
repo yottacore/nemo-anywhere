@@ -119,6 +119,29 @@ test_dedup_display_names (NemoFavorites *favorites)
 	}
 }
 
+/* A favorite of a favorite made the list again from inside its own making, without end. The row is in the settings before the list is first made. */
+static void
+test_points_at_favorite (NemoFavorites *favorites, const char *dir)
+{
+	g_autofree char *path = g_build_filename (dir, "pointed.txt", NULL);
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	const char *const entries[] = { uri, NULL };
+	int i;
+
+	check (nemo_favorites_get_n_favorites (favorites) == 0);
+
+	check (g_file_set_contents (path, "x", -1, NULL));
+	seed (entries);
+	nemo_favorites_add (favorites, "favorites:///pointed.txt");
+	for (i = 0; i < 50 && nemo_favorites_get_n_favorites (favorites) == 1; i++) {
+		while (g_main_context_iteration (NULL, FALSE))
+			;
+		g_usleep (10 * 1000);
+	}
+	check (nemo_favorites_get_n_favorites (favorites) == 1);
+	g_remove (path);
+}
+
 /* vfs */
 
 static void
@@ -576,6 +599,7 @@ want (const char *name, int argc, char *argv[])
 int
 main (int argc, char *argv[])
 {
+	const char *const nested[] = { "text/plain::favorites:///x.txt", NULL };
 	char *tmp;
 	NemoFavorites *favorites;
 
@@ -593,8 +617,11 @@ main (int argc, char *argv[])
 	nemo_config_init ();
 
 	root_group = nemo_config_get_group ("");
+	seed (nested);
 	favorites = nemo_favorites_get_default ();
 
+	if (want ("points-at-favorite", argc, argv))
+		test_points_at_favorite (favorites, tmp);
 	if (want ("entry-parsing", argc, argv))
 		test_entry_parsing (favorites);
 	if (want ("stored-order", argc, argv))

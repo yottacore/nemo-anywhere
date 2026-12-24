@@ -175,6 +175,13 @@ parse_favorite_entry (const gchar  *entry,
     return TRUE;
 }
 
+/* A favorite of a favorite. Its file asks for this list, which is still being made at the first load, and that made another without end. */
+static gboolean
+points_at_favorite (const gchar *uri)
+{
+    return g_str_has_prefix (uri, ROOT_URI) && uri[strlen (ROOT_URI)] != '\0';
+}
+
 static gchar *
 format_favorite_entry (const NemoFavoriteInfo *info)
 {
@@ -372,7 +379,14 @@ load_favorites (NemoFavorites *favorites,
             continue;
         }
 
-        finish_add_favorite (favorites, uri, mimetype, TRUE);
+        if (points_at_favorite (uri))
+        {
+            g_debug ("NemoFavorites: dropping favorites entry '%s', which is a favorite itself", raw_list[i]);
+        }
+        else
+        {
+            finish_add_favorite (favorites, uri, mimetype, TRUE);
+        }
 
         g_free (uri);
         g_free (mimetype);
@@ -868,6 +882,12 @@ add_favorite (NemoFavorites *favorites,
     NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
     GFile *file;
     gboolean known;
+
+    if (points_at_favorite (uri))
+    {
+        g_debug ("NemoFavorites: '%s' is a favorite itself, ignoring", uri);
+        return;
+    }
 
     g_rec_mutex_lock (&infos_lock);
     known = g_hash_table_contains (priv->infos, uri);
