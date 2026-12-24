@@ -672,6 +672,19 @@ test_resolve_share (void)
 	g_free (uri);
 	g_free (want);
 
+	/* It escapes what's in the folder's name. */
+	g_free (gvfs_share);
+	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
+	g_mkdir (gvfs_share, 0700);
+	touch (gvfs_share, "a b.txt");
+	spec.net_share = "\\\\nas\\My Docs";
+	spec.suffix = "a b.txt";
+	uri = resolve (&spec, lnk_path);
+	want = uri_of (gvfs_share, "a b.txt");
+	check (g_strcmp0 (uri, want) == 0);
+	g_free (uri);
+	g_free (want);
+
 	/* Mounted nowhere: an smb:// address when gvfs can open one, and
 	   nothing when it can't. Not checked for, since that would mean going
 	   to the network. */
@@ -984,6 +997,21 @@ test_write (void)
 	check (before_length == after_length && memcmp (before, after, after_length) == 0);
 	g_free (before);
 	g_free (after);
+	g_free (lnk_path);
+	g_free (target);
+
+	/* A share with a space, which gvfs escapes in the folder's name. */
+	g_free (gvfs_share);
+	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
+	g_mkdir (gvfs_share, 0700);
+	touch (gvfs_share, "a b.txt");
+	lnk_path = g_build_filename (root, "space.lnk", NULL);
+	target = g_build_filename (gvfs_share, "a b.txt", NULL);
+	check (nemo_lnk_write (lnk_path, target, FALSE, NULL));
+	check (nemo_lnk_read (lnk_path, &lnk));
+	check (g_strcmp0 (lnk.net_share, "\\\\nas\\my docs") == 0);
+	check (g_strcmp0 (lnk.net_path, "a b.txt") == 0);
+	nemo_lnk_clear (&lnk);
 	g_free (lnk_path);
 	g_free (target);
 

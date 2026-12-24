@@ -550,10 +550,17 @@ nemo_lnk_points_at_share (const NemoLnk *lnk)
 static gboolean
 same_name (const char *a, const char *b)
 {
-	char *fa = g_utf8_casefold (a, -1);
-	char *fb = g_utf8_casefold (b, -1);
-	gboolean same = strcmp (fa, fb) == 0;
+	char *fa, *fb;
+	gboolean same;
 
+	/* Folding reads past the end of text that isn't UTF-8. */
+	if (!g_utf8_validate (a, -1, NULL) || !g_utf8_validate (b, -1, NULL)) {
+		return strcmp (a, b) == 0;
+	}
+
+	fa = g_utf8_casefold (a, -1);
+	fb = g_utf8_casefold (b, -1);
+	same = strcmp (fa, fb) == 0;
 	g_free (fa);
 	g_free (fb);
 
@@ -1076,11 +1083,56 @@ path_on_volume (const char *windows_path, guint32 serial, GPtrArray *mounts)
 	return found;
 }
 
-/* A share this machine already has mounted: by the kernel's SMB client, or by
-   gvfs under its FUSE folder. */
+static gboolean
+is_smb_mount (const MountEntry *entry)
+{
+	return strcmp (entry->fstype, "cifs") == 0 || strcmp (entry->fstype, "smb3") == 0 || strcmp (entry->fstype, "smbfs") == 0;
+}
+
+/* Where gvfs has a folder for each of its mounts. */
 static char *
-path_on_share (const char *server, const char *share, const char *rest,
-	       GPtrArray *mounts)
+gvfs_root (void)
+{
+	return gvfs_path != NULL ? g_strdup (gvfs_path) : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+}
+
+/* The server and share in the name gvfs gives a mount's folder, whose values it escapes. FALSE, with both NULL, when it isn't an SMB one or lacks either. */
+static gboolean
+gvfs_share (const char *name, char **server, char **share)
+{
+	char **pairs;
+	int p;
+
+	*server = NULL;
+	*share = NULL;
+	if (!g_str_has_prefix (name, "smb-share:")) {
+		return FALSE;
+	}
+
+	pairs = g_strsplit (name + strlen ("smb-share:"), ",", -1);
+	for (p = 0; pairs[p] != NULL; p++) {
+		if (g_str_has_prefix (pairs[p], "server=")) {
+			g_free (*server);
+			*server = g_uri_unescape_string (pairs[p] + strlen ("server="), NULL);
+		} else if (g_str_has_prefix (pairs[p], "share=")) {
+			g_free (*share);
+			*share = g_uri_unescape_string (pairs[p] + strlen ("share="), NULL);
+		}
+	}
+	g_strfreev (pairs);
+
+	if (*server == NULL || *share == NULL) {
+		g_clear_pointer (server, g_free);
+		g_clear_pointer (share, g_free);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* A share this machine already has mounted: by the kernel's SMB client, or by gvfs under its FUSE folder. */
+static char *
+path_on_share (const char *server, const char *share, const char *rest, GPtrArray *mounts)
 {
 	GFileEnumerator *children;
 	GFileInfo *info;
@@ -1092,9 +1144,7 @@ path_on_share (const char *server, const char *share, const char *rest,
 		MountEntry *entry = g_ptr_array_index (mounts, i);
 		char *mount_server, *mount_share, *mount_rest, *under;
 
-		if (strcmp (entry->fstype, "cifs") != 0 &&
-		    strcmp (entry->fstype, "smb3") != 0 &&
-		    strcmp (entry->fstype, "smbfs") != 0) {
+		if (!is_smb_mount (entry)) {
 			continue;
 		}
 		if (!split_share (entry->source, &mount_server, &mount_share, &mount_rest)) {
@@ -1119,35 +1169,22 @@ path_on_share (const char *server, const char *share, const char *rest,
 		return found;
 	}
 
-	gvfs_dir = gvfs_path != NULL ? g_strdup (gvfs_path)
-				     : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+	gvfs_dir = gvfs_root ();
 	children = open_dir (gvfs_dir);
 
-	while (children != NULL && found == NULL &&
-	       (info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
+	while (children != NULL && found == NULL && (info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
 		const char *name = g_file_info_get_name (info);
+		char *mount_server, *mount_share;
 
-		if (g_str_has_prefix (name, "smb-share:")) {
-			char **pairs = g_strsplit (name + strlen ("smb-share:"), ",", -1);
-			const char *mount_server = NULL, *mount_share = NULL;
-			int p;
-
-			for (p = 0; pairs[p] != NULL; p++) {
-				if (g_str_has_prefix (pairs[p], "server=")) {
-					mount_server = pairs[p] + strlen ("server=");
-				} else if (g_str_has_prefix (pairs[p], "share=")) {
-					mount_share = pairs[p] + strlen ("share=");
-				}
-			}
-
-			if (mount_server != NULL && mount_share != NULL &&
-			    same_name (mount_server, server) && same_name (mount_share, share)) {
+		if (gvfs_share (name, &mount_server, &mount_share)) {
+			if (same_name (mount_server, server) && same_name (mount_share, share)) {
 				char *mount_point = g_build_filename (gvfs_dir, name, NULL);
 
 				found = walk_path (mount_point, rest);
 				g_free (mount_point);
 			}
-			g_strfreev (pairs);
+			g_free (mount_server);
+			g_free (mount_share);
 		}
 		g_object_unref (info);
 	}
@@ -1329,8 +1366,7 @@ nemo_lnk_resolve_dir (const NemoLnk *lnk, const char *windows_path)
 	return found;
 }
 
-/* The \\server\share a local path is on, and the rest of it under that, when
-   it is on a share mounted by the kernel or by gvfs. The deepest mount wins. */
+/* The \\server\share a local path is on, and the rest of it under that, when it is on a share mounted by the kernel or by gvfs. The deepest mount wins. */
 static gboolean
 share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 {
@@ -1342,9 +1378,7 @@ share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 	for (i = 0; i < mounts->len; i++) {
 		MountEntry *entry = g_ptr_array_index (mounts, i);
 
-		if (strcmp (entry->fstype, "cifs") != 0 &&
-		    strcmp (entry->fstype, "smb3") != 0 &&
-		    strcmp (entry->fstype, "smbfs") != 0) {
+		if (!is_smb_mount (entry)) {
 			continue;
 		}
 		under = path_under (path, entry->mount_point);
@@ -1362,32 +1396,15 @@ share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 		rest = joined;
 	}
 
-	gvfs_dir = gvfs_path != NULL ? g_strdup (gvfs_path)
-				     : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+	gvfs_dir = gvfs_root ();
 	under = server == NULL ? path_under (path, gvfs_dir) : NULL;
-	if (under != NULL && g_str_has_prefix (under, "smb-share:")) {
-		const char *fields = under + strlen ("smb-share:");
-		const char *slash = strchr (fields, '/');
-		char *name = slash != NULL ? g_strndup (fields, slash - fields) : g_strdup (fields);
-		char **pairs = g_strsplit (name, ",", -1);
-		int p;
+	if (under != NULL) {
+		const char *slash = strchr (under, '/');
+		char *name = slash != NULL ? g_strndup (under, slash - under) : g_strdup (under);
 
-		for (p = 0; pairs[p] != NULL; p++) {
-			if (g_str_has_prefix (pairs[p], "server=")) {
-				g_free (server);
-				server = g_uri_unescape_string (pairs[p] + strlen ("server="), NULL);
-			} else if (g_str_has_prefix (pairs[p], "share=")) {
-				g_free (share);
-				share = g_uri_unescape_string (pairs[p] + strlen ("share="), NULL);
-			}
-		}
-		if (server != NULL && share != NULL) {
+		if (gvfs_share (name, &server, &share)) {
 			rest = g_strdup (slash != NULL ? slash + 1 : "");
-		} else {
-			g_clear_pointer (&server, g_free);
-			g_clear_pointer (&share, g_free);
 		}
-		g_strfreev (pairs);
 		g_free (name);
 	}
 	g_free (gvfs_dir);
