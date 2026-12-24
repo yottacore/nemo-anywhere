@@ -1122,8 +1122,17 @@ collect_options (ArchiveDialog      *self,
 	nemo_archive_choices_clear (&shown);
 }
 
-/* Typed a second time before the originals are deleted. See
-   nemo_archive_should_confirm_password for why only that combination asks. */
+static void
+set_margins (GtkWidget *widget,
+	     int        margin)
+{
+	gtk_widget_set_margin_start (widget, margin);
+	gtk_widget_set_margin_end (widget, margin);
+	gtk_widget_set_margin_top (widget, margin);
+	gtk_widget_set_margin_bottom (widget, margin);
+}
+
+/* Typed a second time before the originals are deleted. See nemo_archive_should_confirm_password for why only that combination asks. */
 static gboolean
 confirm_password (ArchiveDialog *self,
 		  const char    *password)
@@ -1144,12 +1153,8 @@ confirm_password (ArchiveDialog *self,
 	gtk_dialog_set_default_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
 
 	box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-	gtk_widget_set_margin_start (box, 12);
-	gtk_widget_set_margin_end (box, 12);
-	gtk_widget_set_margin_top (box, 12);
-	gtk_widget_set_margin_bottom (box, 12);
-	gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))),
-			    box, TRUE, TRUE, 0);
+	set_margins (box, 12);
+	gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), box, TRUE, TRUE, 0);
 
 	label = gtk_label_new (_("The originals go to the trash once the archive checks out, and a "
 				 "password with a typo in it still writes an archive that checks "
@@ -1443,49 +1448,12 @@ dialog_free (ArchiveDialog *self)
 	g_free (self);
 }
 
-void
-nemo_archive_dialog_show (GtkWindow *parent_window,
-			  GList     *files,
-			  GFile     *default_dir,
-			  gboolean   whole_folder,
-			  gboolean   links_or_folders)
+/* On the left of the buttons. A set width, so the dialog doesn't change width as the numbers do; a note wraps below. */
+static void
+make_total_label (ArchiveDialog *self)
 {
-	ArchiveDialog *self;
-	GtkWidget *content;
-	GtkWidget *box;
-	GtkWidget *grid;
-	GtkWidget *compress_button;
-	GtkWidget *action_area;
-	GList *l;
-	int i;
-	int row = 0;
-	gboolean any_format = FALSE;
+	GtkWidget *action_area = gtk_dialog_get_action_area (GTK_DIALOG (self->dialog));
 
-	g_return_if_fail (files != NULL);
-
-	self = g_new0 (ArchiveDialog, 1);
-	nemo_archive_choices_init (&self->chosen);
-
-	for (l = files; l != NULL; l = l->next) {
-		self->files = g_list_prepend (self->files, g_object_ref (G_FILE (l->data)));
-	}
-	self->files = g_list_reverse (self->files);
-	self->whole_folder = whole_folder;
-	self->links_or_folders = links_or_folders;
-
-	self->dialog = gtk_dialog_new_with_buttons (_("Compress"), parent_window,
-						    GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
-						    GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL,
-						    _("C_ompress"), GTK_RESPONSE_OK,
-						    NULL);
-	gtk_dialog_set_default_response (GTK_DIALOG (self->dialog), GTK_RESPONSE_OK);
-	compress_button = gtk_dialog_get_widget_for_response (GTK_DIALOG (self->dialog), GTK_RESPONSE_OK);
-	gtk_widget_set_can_default (compress_button, TRUE);
-	g_signal_connect (self->dialog, "destroy", G_CALLBACK (dialog_destroyed), self);
-
-	/* On the left of the buttons. A set width, so the dialog doesn't change
-	   width as the numbers do; a note wraps below. */
-	action_area = gtk_dialog_get_action_area (GTK_DIALOG (self->dialog));
 	self->total_label = gtk_label_new (NULL);
 	gtk_widget_set_name (self->total_label, "total-size");
 	gtk_label_set_xalign (GTK_LABEL (self->total_label), 0.0);
@@ -1496,16 +1464,18 @@ nemo_archive_dialog_show (GtkWindow *parent_window,
 	gtk_box_pack_start (GTK_BOX (action_area), self->total_label, TRUE, TRUE, 0);
 	gtk_button_box_set_child_secondary (GTK_BUTTON_BOX (action_area), self->total_label, TRUE);
 	gtk_button_box_set_child_non_homogeneous (GTK_BUTTON_BOX (action_area), self->total_label, TRUE);
+}
 
-	content = gtk_dialog_get_content_area (GTK_DIALOG (self->dialog));
-	box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
-	gtk_widget_set_margin_start (box, 12);
-	gtk_widget_set_margin_end (box, 12);
-	gtk_widget_set_margin_top (box, 12);
-	gtk_widget_set_margin_bottom (box, 12);
-	gtk_box_pack_start (GTK_BOX (content), box, TRUE, TRUE, 0);
+/* The rows above Options. Returns whether any format can be written here. */
+static gboolean
+add_main_rows (ArchiveDialog *self,
+	       GtkWidget     *box,
+	       GFile         *default_dir)
+{
+	GtkWidget *grid = gtk_grid_new ();
+	gboolean any_format = FALSE;
+	int row = 0;
 
-	grid = gtk_grid_new ();
 	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
 	gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
 	gtk_box_pack_start (GTK_BOX (box), grid, FALSE, FALSE, 0);
@@ -1518,166 +1488,191 @@ nemo_archive_dialog_show (GtkWindow *parent_window,
 
 	self->format_combo = gtk_combo_box_text_new ();
 	gtk_widget_set_name (self->format_combo, "format");
-	for (i = 0; i < NEMO_ARCHIVE_N_FORMATS; i++) {
-		/* A format nothing here can write is left out entirely - it
-		   would only be a dead entry. */
-		if (!nemo_archive_format_available ((NemoArchiveFormat) i)) {
+	for (int i = 0; i < NEMO_ARCHIVE_N_FORMATS; i++) {
+		NemoArchiveFormat format = (NemoArchiveFormat) i;
+
+		/* A format nothing here can write is left out entirely - it would only be a dead entry. */
+		if (!nemo_archive_format_available (format)) {
 			continue;
 		}
-		gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (self->format_combo),
-					   nemo_archive_format_id ((NemoArchiveFormat) i),
-					   nemo_archive_format_name ((NemoArchiveFormat) i));
+		gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (self->format_combo), nemo_archive_format_id (format), nemo_archive_format_name (format));
 		any_format = TRUE;
 	}
 	add_row (grid, row++, _("_Format"), self->format_combo);
 
-	self->folder_button = gtk_file_chooser_button_new (_("Where to put it"),
-							   GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
+	self->folder_button = gtk_file_chooser_button_new (_("Where to put it"), GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER);
 	if (default_dir != NULL) {
-		gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (self->folder_button),
-							  default_dir, NULL);
+		gtk_file_chooser_set_current_folder_file (GTK_FILE_CHOOSER (self->folder_button), default_dir, NULL);
 	}
 	add_row (grid, row++, _("_Where"), self->folder_button);
 
-	/* Grayed rather than hidden with one item selected: it is the same
-	   dialog either way, and there is nothing to explain about why it is
-	   not offered. */
+	/* Grayed rather than hidden with one item selected: it is the same dialog either way, and there is nothing to explain about why it is not offered. */
 	self->each_check = add_check (grid, row++, _("Compress each item se_parately"), FALSE);
-	gtk_widget_set_sensitive (self->each_check, files->next != NULL);
-	gtk_widget_set_tooltip_text (self->each_check,
-				     _("Each item becomes its own archive, named after it."));
+	gtk_widget_set_sensitive (self->each_check, self->files->next != NULL);
+	gtk_widget_set_tooltip_text (self->each_check, _("Each item becomes its own archive, named after it."));
 	g_signal_connect (self->each_check, "toggled", G_CALLBACK (each_toggled), self);
 
-	build_options (self, box);
+	return any_format;
+}
 
+/* Everything but the format first, then the format, because setting it is what works out which of them apply. A format that is no longer available falls back to the first one. */
+static void
+start_from_remembered (ArchiveDialog *self)
+{
+	restore_remembered (self);
+
+	/* By what's remembered, so one the format turns off counts. */
+	if (!nemo_archive_choices_at_default (&self->chosen)) {
+		g_signal_connect_after (self->dialog, "map-event", G_CALLBACK (open_remembered), self);
+	}
+
+	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
+	char *format_id = group != NULL ? nemo_config_get_string (group, NEMO_ARCHIVE_STATE_KEY_FORMAT) : NULL;
+
+	if (format_id == NULL || !gtk_combo_box_set_active_id (GTK_COMBO_BOX (self->format_combo), format_id)) {
+		gtk_combo_box_set_active (GTK_COMBO_BOX (self->format_combo), 0);
+	}
+	g_free (format_id);
+
+	start_scan (self);
+}
+
+/* One OK. TRUE once the job has started, and FALSE puts the dialog back. */
+static gboolean
+try_compress (ArchiveDialog *self,
+	      GtkWindow     *parent_window)
+{
+	gboolean each = compressing_each (self);
+
+	/* A response sent some other way than the button can still get past it grayed. */
+	if (size_unreadable (self)) {
+		gtk_widget_grab_focus (split_entry (self));
+		return FALSE;
+	}
+
+	const char *name = gtk_entry_get_text (GTK_ENTRY (self->name_entry));
+
+	if (!each && (name == NULL || name[0] == '\0')) {
+		gtk_widget_grab_focus (self->name_entry);
+		return FALSE;
+	}
+	if (!each) {
+		g_autofree char *bad = nemo_file_name_typed_message (name);
+
+		if (bad != NULL) {
+			eel_show_error_dialog (_("The archive couldn't be made."), bad, GTK_WINDOW (self->dialog));
+			gtk_widget_grab_focus (self->name_entry);
+			return FALSE;
+		}
+	}
+
+	GFile *folder = gtk_file_chooser_get_file (GTK_FILE_CHOOSER (self->folder_button));
+
+	if (folder == NULL) {
+		return FALSE;
+	}
+
+	NemoArchiveOptions options = { 0 };
+	GList *destinations = NULL;
+	gboolean started = FALSE;
+
+	if (each) {
+		destinations = each_destinations (self, folder, current_format (self));
+	} else {
+		GFile *destination = g_file_get_child_for_display_name (folder, name, NULL);
+
+		if (destination == NULL) {
+			destination = g_file_get_child (folder, name);
+		}
+		destinations = g_list_append (NULL, destination);
+	}
+
+	if (destinations == NULL || !confirm_overwrite (self, destinations)) {
+		goto out;
+	}
+
+	collect_options (self, &options);
+	if (nemo_archive_should_confirm_password (&options) && !confirm_password (self, options.password)) {
+		goto out;
+	}
+
+	remember_settings (self);
+
+	/* The job counts again for itself. */
+	stop_scan (self);
+	gtk_widget_hide (self->dialog);
+
+	if (each) {
+		nemo_archive_create_each (self->files, folder, &options, parent_window, NULL, NULL);
+	} else {
+		nemo_archive_create (self->files, G_FILE (destinations->data), &options, parent_window, NULL, NULL);
+	}
+	started = TRUE;
+
+out:
+	nemo_archive_options_clear (&options);
+	g_list_free_full (destinations, g_object_unref);
+	g_object_unref (folder);
+
+	return started;
+}
+
+void
+nemo_archive_dialog_show (GtkWindow *parent_window,
+			  GList     *files,
+			  GFile     *default_dir,
+			  gboolean   whole_folder,
+			  gboolean   links_or_folders)
+{
+	g_return_if_fail (files != NULL);
+
+	ArchiveDialog *self = g_new0 (ArchiveDialog, 1);
+
+	nemo_archive_choices_init (&self->chosen);
+	for (GList *l = files; l != NULL; l = l->next) {
+		self->files = g_list_prepend (self->files, g_object_ref (G_FILE (l->data)));
+	}
+	self->files = g_list_reverse (self->files);
+	self->whole_folder = whole_folder;
+	self->links_or_folders = links_or_folders;
+
+	self->dialog = gtk_dialog_new_with_buttons (_("Compress"), parent_window,
+						    GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+						    GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL,
+						    _("C_ompress"), GTK_RESPONSE_OK,
+						    NULL);
+	gtk_dialog_set_default_response (GTK_DIALOG (self->dialog), GTK_RESPONSE_OK);
+
+	GtkWidget *compress_button = gtk_dialog_get_widget_for_response (GTK_DIALOG (self->dialog), GTK_RESPONSE_OK);
+
+	gtk_widget_set_can_default (compress_button, TRUE);
+	g_signal_connect (self->dialog, "destroy", G_CALLBACK (dialog_destroyed), self);
+	make_total_label (self);
+
+	GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+
+	set_margins (box, 12);
+	gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (self->dialog))), box, TRUE, TRUE, 0);
+
+	gboolean any_format = add_main_rows (self, box, default_dir);
+
+	build_options (self, box);
 	g_signal_connect (self->format_combo, "changed", G_CALLBACK (format_changed), self);
 	g_signal_connect (self->name_entry, "changed", G_CALLBACK (name_changed), self);
 
-	if (!any_format) {
-		/* Can't happen with libarchive linked in, but a combo with no
-		   rows would silently make the button do nothing. */
-		gtk_widget_set_sensitive (compress_button, FALSE);
-	} else {
-		NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
-		char *format_id = NULL;
-
+	if (any_format) {
 		self->compress_button = compress_button;
-
-		/* Everything but the format first, then the format, because
-		   setting it is what works out which of them apply. A format
-		   that is no longer available falls back to the first one. */
-		restore_remembered (self);
-
-		/* By what's remembered, so one the format turns off counts. */
-		if (!nemo_archive_choices_at_default (&self->chosen)) {
-			g_signal_connect_after (self->dialog, "map-event",
-						G_CALLBACK (open_remembered), self);
-		}
-
-		if (group != NULL) {
-			format_id = nemo_config_get_string (group, NEMO_ARCHIVE_STATE_KEY_FORMAT);
-		}
-		if (format_id == NULL ||
-		    !gtk_combo_box_set_active_id (GTK_COMBO_BOX (self->format_combo), format_id)) {
-			gtk_combo_box_set_active (GTK_COMBO_BOX (self->format_combo), 0);
-		}
-		g_free (format_id);
-
-		start_scan (self);
+		start_from_remembered (self);
+	} else {
+		/* Can't happen with libarchive linked in, but a combo with no rows would silently make the button do nothing. */
+		gtk_widget_set_sensitive (compress_button, FALSE);
 	}
 
 	gtk_widget_show_all (self->dialog);
 	gtk_widget_grab_focus (self->name_entry);
 
-	/* Looping rather than a one-shot run: an empty name or a refused
-	   overwrite should put the dialog back, not throw the settings away. */
-	while (TRUE) {
-		NemoArchiveOptions options;
-		GFile *folder;
-		GList *destinations;
-		gboolean each;
-		const char *name;
-
-		/* Gone with its parent during a question asked from here. */
-		if (self->destroyed || gtk_dialog_run (GTK_DIALOG (self->dialog)) != GTK_RESPONSE_OK) {
-			break;
-		}
-
-		each = compressing_each (self);
-
-		/* A response sent some other way than the button can still
-		   get past it grayed. */
-		if (size_unreadable (self)) {
-			gtk_widget_grab_focus (split_entry (self));
-			continue;
-		}
-
-		name = gtk_entry_get_text (GTK_ENTRY (self->name_entry));
-		if (!each && (name == NULL || name[0] == '\0')) {
-			gtk_widget_grab_focus (self->name_entry);
-			continue;
-		}
-		if (!each) {
-			g_autofree char *bad = nemo_file_name_typed_message (name);
-
-			if (bad != NULL) {
-				eel_show_error_dialog (_("The archive couldn't be made."), bad,
-						       GTK_WINDOW (self->dialog));
-				gtk_widget_grab_focus (self->name_entry);
-				continue;
-			}
-		}
-
-		folder = gtk_file_chooser_get_file (GTK_FILE_CHOOSER (self->folder_button));
-		if (folder == NULL) {
-			continue;
-		}
-
-		if (each) {
-			destinations = each_destinations (self, folder, current_format (self));
-		} else {
-			GFile *destination = g_file_get_child_for_display_name (folder, name, NULL);
-
-			if (destination == NULL) {
-				destination = g_file_get_child (folder, name);
-			}
-			destinations = g_list_append (NULL, destination);
-		}
-
-		if (destinations == NULL || !confirm_overwrite (self, destinations)) {
-			g_list_free_full (destinations, g_object_unref);
-			g_object_unref (folder);
-			continue;
-		}
-
-		collect_options (self, &options);
-
-		if (nemo_archive_should_confirm_password (&options) &&
-		    !confirm_password (self, options.password)) {
-			nemo_archive_options_clear (&options);
-			g_list_free_full (destinations, g_object_unref);
-			g_object_unref (folder);
-			continue;
-		}
-
-		remember_settings (self);
-
-		/* The job counts again for itself. */
-		stop_scan (self);
-		gtk_widget_hide (self->dialog);
-
-		if (each) {
-			nemo_archive_create_each (self->files, folder, &options,
-						  parent_window, NULL, NULL);
-		} else {
-			nemo_archive_create (self->files, G_FILE (destinations->data), &options,
-					     parent_window, NULL, NULL);
-		}
-
-		nemo_archive_options_clear (&options);
-		g_list_free_full (destinations, g_object_unref);
-		g_object_unref (folder);
-		break;
+	/* Looping rather than a one-shot run: an empty name or a refused overwrite should put the dialog back, not throw the settings away. It can be gone with its parent by then. */
+	while (!self->destroyed && gtk_dialog_run (GTK_DIALOG (self->dialog)) == GTK_RESPONSE_OK && !try_compress (self, parent_window)) {
 	}
 
 	stop_scan (self);
