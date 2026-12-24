@@ -177,7 +177,7 @@ fit_of_sorted (const int *sorted,
 {
 	percent = CLAMP (percent, 1, 100);
 
-	return sorted[MAX (1, (n_values * percent) / 100) - 1];
+	return sorted[MAX (1, (int) ((gint64) n_values * percent / 100)) - 1];
 }
 
 int
