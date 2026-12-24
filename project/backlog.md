@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- On Windows, an index search shows files inside hidden folders
+	- ID: 2026122414271374
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-142713
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An index search skips a hidden file but not a file inside a hidden folder. Found by reading, and it needs a Windows box with an index to confirm.
+
 - Ctrl+C in the tree copies nothing
 	- ID: 2026122414151374
 	- Type: Bug
