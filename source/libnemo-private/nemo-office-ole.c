@@ -23,6 +23,7 @@
 #include <config.h>
 
 #include "nemo-office-ole.h"
+#include "nemo-bytes.h"
 
 #include <string.h>
 
@@ -30,27 +31,6 @@
 #define MAX_SUMMARY_BYTES (16 * 1024 * 1024)
 #define MAX_PROPERTIES    4096
 #define MAX_PPT_DEPTH     64
-
-static guint16
-rd16 (const guint8 *p)
-{
-	return (guint16) (p[0] | (p[1] << 8));
-}
-
-static guint32
-rd32 (const guint8 *p)
-{
-	return (guint32) p[0] | ((guint32) p[1] << 8) | ((guint32) p[2] << 16) | ((guint32) p[3] << 24);
-}
-
-static double
-rd_double (const guint8 *p)
-{
-	double v;
-
-	memcpy (&v, p, sizeof v);
-	return v;
-}
 
 /* The text so far, and where it stops. A piece is cut to the room left before it is converted, since one byte in never makes less than one out. */
 typedef struct {
@@ -78,10 +58,10 @@ append_utf16 (Out *out, const guint8 *data, gsize n_units)
 	gsize i;
 
 	for (i = 0; i < room; i++) {
-		gunichar c = rd16 (data + i * 2);
+		gunichar c = nemo_le16 (data + i * 2);
 
 		if (c >= 0xD800 && c <= 0xDFFF) {
-			gunichar low = c < 0xDC00 && i + 1 < n_units ? rd16 (data + (i + 1) * 2) : 0;
+			gunichar low = c < 0xDC00 && i + 1 < n_units ? nemo_le16 (data + (i + 1) * 2) : 0;
 
 			if (low < 0xDC00 || low > 0xDFFF) {
 				c = 0xFFFD;
@@ -200,7 +180,7 @@ read_pieces (Out *out, const guint8 *doc, gsize doc_len, const guint8 *clx, gsiz
 			if (pos + 3 > clx_len) {
 				return FALSE;
 			}
-			pos += 3 + rd16 (clx + pos + 1);
+			pos += 3 + nemo_le16 (clx + pos + 1);
 		} else if (kind == 0x02) {
 			gsize lcb, n, i;
 			const guint8 *plc;
@@ -209,7 +189,7 @@ read_pieces (Out *out, const guint8 *doc, gsize doc_len, const guint8 *clx, gsiz
 				return FALSE;
 			}
 
-			lcb = rd32 (clx + pos + 1);
+			lcb = nemo_le32 (clx + pos + 1);
 			plc = clx + pos + 5;
 			lcb = MIN (lcb, clx_len - (pos + 5));
 
@@ -222,12 +202,12 @@ read_pieces (Out *out, const guint8 *doc, gsize doc_len, const guint8 *clx, gsiz
 			/* Pieces may all point at the same text, so the room
 			   left is what bounds this. */
 			for (i = 0; i < n && !out_full (out); i++) {
-				guint32 cp_start = rd32 (plc + i * 4);
-				guint32 cp_end = rd32 (plc + (i + 1) * 4);
+				guint32 cp_start = nemo_le32 (plc + i * 4);
+				guint32 cp_end = nemo_le32 (plc + (i + 1) * 4);
 				const guint8 *pcd = plc + (n + 1) * 4 + i * 8;
 
 				if (cp_end > cp_start) {
-					append_piece (out, doc, doc_len, rd32 (pcd + 2), cp_end - cp_start);
+					append_piece (out, doc, doc_len, nemo_le32 (pcd + 2), cp_end - cp_start);
 				}
 			}
 
@@ -246,18 +226,18 @@ word_text (Out *out, const guint8 *doc, gsize doc_len, const guint8 *table, gsiz
 	guint16 flags;
 	gboolean have_text = FALSE;
 
-	if (doc == NULL || doc_len < 0x20 || rd16 (doc) != FIB_IDENT) {
+	if (doc == NULL || doc_len < 0x20 || nemo_le16 (doc) != FIB_IDENT) {
 		return;
 	}
 
-	flags = rd16 (doc + FIB_FLAGS);
+	flags = nemo_le16 (doc + FIB_FLAGS);
 	if (flags & FIB_F_ENCRYPTED) {
 		return;
 	}
 
-	if (rd16 (doc + 2) >= FIB_NFIB_97 && doc_len >= FIB_MIN_LEN && table != NULL) {
-		gsize fc = rd32 (doc + FIB_FC_CLX);
-		gsize lcb = rd32 (doc + FIB_LCB_CLX);
+	if (nemo_le16 (doc + 2) >= FIB_NFIB_97 && doc_len >= FIB_MIN_LEN && table != NULL) {
+		gsize fc = nemo_le32 (doc + FIB_FC_CLX);
+		gsize lcb = nemo_le32 (doc + FIB_LCB_CLX);
 
 		if (fc < table_len) {
 			have_text = read_pieces (out, doc, doc_len, table + fc, MIN (lcb, table_len - fc));
@@ -267,8 +247,8 @@ word_text (Out *out, const guint8 *doc, gsize doc_len, const guint8 *table, gsiz
 	if (!have_text) {
 		/* Word 6/95, or a piece table that couldn't be read: the text is in
 		 * one run between fcMin and fcMac. */
-		gsize fc_min = rd32 (doc + FIB_FC_MIN);
-		gsize fc_mac = rd32 (doc + FIB_FC_MAC);
+		gsize fc_min = nemo_le32 (doc + FIB_FC_MIN);
+		gsize fc_mac = nemo_le32 (doc + FIB_FC_MAC);
 
 		if (fc_min < fc_mac && fc_mac <= doc_len) {
 			append_cp1252 (out, doc + fc_min, fc_mac - fc_min);
@@ -321,11 +301,11 @@ biff_continue (Biff *b)
 {
 	gsize len;
 
-	if (b->rec_end + 4 > b->len || rd16 (b->data + b->rec_end) != REC_CONTINUE) {
+	if (b->rec_end + 4 > b->len || nemo_le16 (b->data + b->rec_end) != REC_CONTINUE) {
 		return FALSE;
 	}
 
-	len = rd16 (b->data + b->rec_end + 2);
+	len = nemo_le16 (b->data + b->rec_end + 2);
 	b->pos = b->rec_end + 4;
 	b->rec_end = MIN (b->pos + len, b->len);
 	return TRUE;
@@ -354,7 +334,7 @@ biff_u8 (Biff *b)
 static guint16
 biff_u16 (Biff *b)
 {
-	guint16 v = rd16 (b->data + b->pos);
+	guint16 v = nemo_le16 (b->data + b->pos);
 
 	b->pos += 2;
 	return v;
@@ -363,7 +343,7 @@ biff_u16 (Biff *b)
 static guint32
 biff_u32 (Biff *b)
 {
-	guint32 v = rd32 (b->data + b->pos);
+	guint32 v = nemo_le32 (b->data + b->pos);
 
 	b->pos += 4;
 	return v;
@@ -503,8 +483,8 @@ parse_biff (const guint8 *data, gsize len, Out *out)
 	gsize pos = 0;
 
 	while (pos + 4 <= len && !out_full (out)) {
-		guint16 type = rd16 (data + pos);
-		guint16 rlen = rd16 (data + pos + 2);
+		guint16 type = nemo_le16 (data + pos);
+		guint16 rlen = nemo_le16 (data + pos + 2);
 
 		b.pos = pos + 4;
 		b.rec_end = MIN (b.pos + rlen, len);
@@ -574,13 +554,13 @@ parse_biff (const guint8 *data, gsize len, Out *out)
 
 		case REC_NUMBER:
 			if (biff_need (&b, 14)) {
-				append_number (out, rd_double (data + b.pos + 6));
+				append_number (out, nemo_le_double (data + b.pos + 6));
 			}
 			break;
 
 		case REC_RK:
 			if (biff_need (&b, 10)) {
-				append_number (out, rk_value (rd32 (data + b.pos + 6)));
+				append_number (out, rk_value (nemo_le32 (data + b.pos + 6)));
 			}
 			break;
 
@@ -588,15 +568,15 @@ parse_biff (const guint8 *data, gsize len, Out *out)
 			/* row, first column, then (ixfe, rk) pairs up to a trailing last column */
 			b.pos += 4;
 			while (b.pos + 8 <= b.rec_end) {
-				append_number (out, rk_value (rd32 (data + b.pos + 2)));
+				append_number (out, rk_value (nemo_le32 (data + b.pos + 2)));
 				b.pos += 6;
 			}
 			break;
 
 		case REC_FORMULA:
 			/* A string result is in the STRING record that follows. */
-			if (biff_need (&b, 14) && rd16 (data + b.pos + 12) != 0xFFFF) {
-				append_number (out, rd_double (data + b.pos + 6));
+			if (biff_need (&b, 14) && nemo_le16 (data + b.pos + 12) != 0xFFFF) {
+				append_number (out, nemo_le_double (data + b.pos + 6));
 			}
 			break;
 
@@ -617,7 +597,7 @@ nemo_office_biff_magic (const guint8 *p, gsize len)
 		return FALSE;
 	}
 
-	type = rd16 (p);
+	type = nemo_le16 (p);
 	return type == REC_BOF8 || type == REC_BOF2 || type == REC_BOF3 || type == REC_BOF4;
 }
 
@@ -647,9 +627,9 @@ walk_records (const guint8 *data, gsize len, Out *out, int depth)
 	gsize pos = 0;
 
 	while (pos + 8 <= len && !out_full (out)) {
-		guint16 ver_inst = rd16 (data + pos);
-		guint16 type = rd16 (data + pos + 2);
-		gsize rlen = rd32 (data + pos + 4);
+		guint16 ver_inst = nemo_le16 (data + pos);
+		guint16 type = nemo_le16 (data + pos + 2);
+		gsize rlen = nemo_le32 (data + pos + 4);
 
 		pos += 8;
 		rlen = MIN (rlen, len - pos);
@@ -696,7 +676,7 @@ nemo_office_ole_text (NemoOle2 *ole, gsize max_len)
 
 		p = g_bytes_get_data (stream, &len);
 		if (len >= FIB_FLAGS + 2) {
-			table = nemo_ole2_read (ole, (rd16 (p + FIB_FLAGS) & FIB_F_TABLE_1) ? "1Table" : "0Table",
+			table = nemo_ole2_read (ole, (nemo_le16 (p + FIB_FLAGS) & FIB_F_TABLE_1) ? "1Table" : "0Table",
 						MAX_STREAM_BYTES);
 		}
 		if (table != NULL) {
@@ -750,17 +730,17 @@ dib_to_bmp (const guint8 *dib, gsize len)
 		return NULL;
 	}
 
-	header = rd32 (dib);
+	header = nemo_le32 (dib);
 	if (header == 12) {
-		bits = rd16 (dib + 10);
+		bits = nemo_le16 (dib + 10);
 		if (bits <= 8) {
 			extra = ((gsize) 1 << bits) * 3;
 		}
 	} else if (header >= 40 && header <= 124 && len >= 40) {
-		guint32 compression = rd32 (dib + 16);
+		guint32 compression = nemo_le32 (dib + 16);
 
-		bits = rd16 (dib + 14);
-		colors = rd32 (dib + 32);
+		bits = nemo_le16 (dib + 14);
+		colors = nemo_le32 (dib + 32);
 		if (colors > 256) {
 			return NULL;
 		}
@@ -786,15 +766,9 @@ dib_to_bmp (const guint8 *dib, gsize len)
 	bmp = g_malloc (len + 14);
 	bmp[0] = 'B';
 	bmp[1] = 'M';
-	bmp[2] = (guint8) ((len + 14) & 0xff);
-	bmp[3] = (guint8) (((len + 14) >> 8) & 0xff);
-	bmp[4] = (guint8) (((len + 14) >> 16) & 0xff);
-	bmp[5] = (guint8) (((len + 14) >> 24) & 0xff);
+	nemo_put_le32 (bmp + 2, (guint32) (len + 14));
 	memset (bmp + 6, 0, 4);
-	bmp[10] = (guint8) ((14 + header + extra) & 0xff);
-	bmp[11] = (guint8) (((14 + header + extra) >> 8) & 0xff);
-	bmp[12] = 0;
-	bmp[13] = 0;
+	nemo_put_le32 (bmp + 10, (guint32) (14 + header + extra));
 	memcpy (bmp + 14, dib, len);
 
 	return g_bytes_new_take (bmp, len + 14);
@@ -806,27 +780,27 @@ nemo_office_summary_preview (const guint8 *p, gsize len)
 {
 	gsize set, set_len, n, i;
 
-	if (len < 0x30 || rd16 (p) != 0xfffe || rd32 (p + 0x18) < 1 || memcmp (p + 0x1c, summary_fmtid, 16) != 0) {
+	if (len < 0x30 || nemo_le16 (p) != 0xfffe || nemo_le32 (p + 0x18) < 1 || memcmp (p + 0x1c, summary_fmtid, 16) != 0) {
 		return NULL;
 	}
 
-	set = rd32 (p + 0x2c);
+	set = nemo_le32 (p + 0x2c);
 	if (set > len - 8) {
 		return NULL;
 	}
-	set_len = MIN ((gsize) rd32 (p + set), len - set);
+	set_len = MIN ((gsize) nemo_le32 (p + set), len - set);
 	if (set_len < 8) {
 		return NULL;
 	}
-	n = MIN ((gsize) rd32 (p + set + 4), (set_len - 8) / 8);
+	n = MIN ((gsize) nemo_le32 (p + set + 4), (set_len - 8) / 8);
 	n = MIN (n, (gsize) MAX_PROPERTIES);
 
 	for (i = 0; i < n; i++) {
 		const guint8 *entry = p + set + 8 + i * 8;
-		gsize at = rd32 (entry + 4), avail, cb;
+		gsize at = nemo_le32 (entry + 4), avail, cb;
 		const guint8 *value;
 
-		if (rd32 (entry) != PID_THUMBNAIL) {
+		if (nemo_le32 (entry) != PID_THUMBNAIL) {
 			continue;
 		}
 		if (at < 8 || set_len < 16 || at > set_len - 16) {
@@ -835,9 +809,9 @@ nemo_office_summary_preview (const guint8 *p, gsize len)
 
 		value = p + set + at;
 		avail = set_len - at - 16;
-		cb = rd32 (value + 4);
-		if (rd16 (value) != VT_CF || rd32 (value + 8) != G_MAXUINT32 ||
-		    (rd32 (value + 12) != CF_DIB && rd32 (value + 12) != CF_BITMAP)) {
+		cb = nemo_le32 (value + 4);
+		if (nemo_le16 (value) != VT_CF || nemo_le32 (value + 8) != G_MAXUINT32 ||
+		    (nemo_le32 (value + 12) != CF_DIB && nemo_le32 (value + 12) != CF_BITMAP)) {
 			return NULL;
 		}
 

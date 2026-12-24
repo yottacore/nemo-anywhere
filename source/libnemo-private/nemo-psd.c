@@ -23,6 +23,7 @@
 #include <config.h>
 
 #include "nemo-psd.h"
+#include "nemo-bytes.h"
 #include "nemo-file-utilities.h"
 #include <eel/eel-analyzer.h>
 
@@ -90,7 +91,7 @@ get_u16 (Reader *r, guint *value)
 	if (!get (r, b, 2)) {
 		return FALSE;
 	}
-	*value = (b[0] << 8) | b[1];
+	*value = nemo_be16 (b);
 
 	return TRUE;
 }
@@ -103,7 +104,7 @@ get_u32 (Reader *r, guint32 *value)
 	if (!get (r, b, 4)) {
 		return FALSE;
 	}
-	*value = ((guint32) b[0] << 24) | ((guint32) b[1] << 16) | ((guint32) b[2] << 8) | b[3];
+	*value = nemo_be32 (b);
 
 	return TRUE;
 }

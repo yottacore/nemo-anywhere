@@ -24,6 +24,7 @@
 
 #include "nemo-office.h"
 #include "nemo-office-ole.h"
+#include "nemo-bytes.h"
 #include "nemo-file-utilities.h"
 
 #include <errno.h>
@@ -519,8 +520,8 @@ png_size (const guint8 *p, gsize len, guint32 *w, guint32 *h)
 		return FALSE;
 	}
 
-	*w = ((guint32) p[16] << 24) | ((guint32) p[17] << 16) | ((guint32) p[18] << 8) | p[19];
-	*h = ((guint32) p[20] << 24) | ((guint32) p[21] << 16) | ((guint32) p[22] << 8) | p[23];
+	*w = nemo_be32 (p + 16);
+	*h = nemo_be32 (p + 20);
 	return TRUE;
 }
 
@@ -587,10 +588,10 @@ bmp_size (const guint8 *p, gsize len, guint32 *w, guint32 *h)
 		return FALSE;
 	}
 
-	header = (guint32) p[14] | ((guint32) p[15] << 8) | ((guint32) p[16] << 16) | ((guint32) p[17] << 24);
+	header = nemo_le32 (p + 14);
 	if (header == 12) {
-		*w = (guint32) p[18] | ((guint32) p[19] << 8);
-		*h = (guint32) p[20] | ((guint32) p[21] << 8);
+		*w = nemo_le16 (p + 18);
+		*h = nemo_le16 (p + 20);
 		return TRUE;
 	}
 	if (len < 30) {
@@ -599,8 +600,8 @@ bmp_size (const guint8 *p, gsize len, guint32 *w, guint32 *h)
 
 	/* Width is signed and must be over 0. A height under 0 is a picture
 	   stored top row first. */
-	*w = (guint32) p[18] | ((guint32) p[19] << 8) | ((guint32) p[20] << 16) | ((guint32) p[21] << 24);
-	height = (gint32) ((guint32) p[22] | ((guint32) p[23] << 8) | ((guint32) p[24] << 16) | ((guint32) p[25] << 24));
+	*w = nemo_le32 (p + 18);
+	height = (gint32) nemo_le32 (p + 22);
 	if (*w > G_MAXINT32) {
 		return FALSE;
 	}

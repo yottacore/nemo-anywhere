@@ -23,6 +23,7 @@
 #include <config.h>
 
 #include "nemo-raw.h"
+#include "nemo-bytes.h"
 #include "nemo-file-utilities.h"
 #include <eel/eel-analyzer.h>
 
@@ -66,12 +67,6 @@ read_at (Reader *r, goffset at, void *buf, gsize len)
 	       got == len;
 }
 
-static guint32
-be32 (const guint8 *p)
-{
-	return ((guint32) p[0] << 24) | ((guint32) p[1] << 16) | ((guint32) p[2] << 8) | p[3];
-}
-
 typedef struct {
 	gboolean rgb;		/* uncompressed 8 bit RGB, else a JPEG */
 	goffset  offset;
@@ -92,17 +87,13 @@ typedef struct {
 static guint
 u16 (const Scan *s, const guint8 *p)
 {
-	return s->big_endian ? (p[0] << 8) | p[1] : (p[1] << 8) | p[0];
+	return s->big_endian ? nemo_be16 (p) : nemo_le16 (p);
 }
 
 static guint32
 u32 (const Scan *s, const guint8 *p)
 {
-	if (s->big_endian) {
-		return be32 (p);
-	}
-
-	return ((guint32) p[3] << 24) | ((guint32) p[2] << 16) | ((guint32) p[1] << 8) | p[0];
+	return s->big_endian ? nemo_be32 (p) : nemo_le32 (p);
 }
 
 static void
@@ -478,7 +469,7 @@ scan_raf (Scan *s)
 	guint8 b[8];
 
 	if (read_at (s->r, 84, b, 8)) {
-		add_jpeg (s, be32 (b), be32 (b + 4));
+		add_jpeg (s, nemo_be32 (b), nemo_be32 (b + 4));
 	}
 }
 
@@ -498,12 +489,12 @@ find_box (Reader *r, goffset from, goffset to, const char *type, const guint8 *u
 		if (!read_at (r, from, b, 8)) {
 			return FALSE;
 		}
-		size = be32 (b);
+		size = nemo_be32 (b);
 		if (size == 1) {
 			if (!read_at (r, from + 8, b + 8, 8)) {
 				return FALSE;
 			}
-			size = ((guint64) be32 (b + 8) << 32) | be32 (b + 12);
+			size = ((guint64) nemo_be32 (b + 8) << 32) | nemo_be32 (b + 12);
 			head = 16;
 		} else if (size == 0) {
 			size = to - from;
@@ -550,7 +541,7 @@ scan_cr3 (Scan *s)
 	if (find_box (s->r, 0, s->r->size, "uuid", preview_id, &body, &end) &&
 	    find_box (s->r, body + 8, end, "PRVW", NULL, &inner, &inner_end) &&
 	    read_at (s->r, inner, b, 16) && inner_end - inner > 16) {
-		add_jpeg (s, inner + 16, MIN ((goffset) be32 (b + 12), inner_end - inner - 16));
+		add_jpeg (s, inner + 16, MIN ((goffset) nemo_be32 (b + 12), inner_end - inner - 16));
 	}
 
 	/* The orientation is in a TIFF directory inside the movie box. */

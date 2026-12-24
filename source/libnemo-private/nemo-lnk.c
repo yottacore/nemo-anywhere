@@ -29,6 +29,7 @@
 #include <config.h>
 
 #include "nemo-lnk.h"
+#include "nemo-bytes.h"
 #include "nemo-dir-enum.h"
 #include "nemo-link-copy.h"
 
@@ -98,19 +99,6 @@ static char *by_uuid_path;
 static char *gvfs_path;
 #endif
 
-static guint16
-get_u16 (const guint8 *p)
-{
-	return (guint16) (p[0] | (p[1] << 8));
-}
-
-static guint32
-get_u32 (const guint8 *p)
-{
-	return (guint32) p[0] | ((guint32) p[1] << 8) |
-	       ((guint32) p[2] << 16) | ((guint32) p[3] << 24);
-}
-
 /* Code page text. The file doesn't say which code page wrote it. 1252 is
    right for most, and Latin-1 can't fail, so there is always an answer. */
 static char *
@@ -139,7 +127,7 @@ utf16_to_utf8 (const guint8 *text, gsize units)
 
 	wide = g_new (gunichar2, units + 1);
 	for (i = 0; i < units; i++) {
-		wide[i] = get_u16 (text + 2 * i);
+		wide[i] = nemo_le16 (text + 2 * i);
 	}
 	utf8 = g_utf16_to_utf8 (wide, units, NULL, NULL, NULL);
 	g_free (wide);
@@ -176,7 +164,7 @@ utf16_in_block (const guint8 *block, gsize size, guint32 offset)
 	}
 
 	while (offset + 2 * units + 1 < size) {
-		if (get_u16 (block + offset + 2 * units) == 0) {
+		if (nemo_le16 (block + offset + 2 * units) == 0) {
 			return utf16_to_utf8 (block + offset, units);
 		}
 		units++;
@@ -208,31 +196,31 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 		return;
 	}
 
-	flags = get_u32 (info + 8);
-	if (get_u32 (info + 4) >= 0x24 && size >= 0x24) {
-		base_unicode = get_u32 (info + 28);
-		suffix_unicode = get_u32 (info + 32);
+	flags = nemo_le32 (info + 8);
+	if (nemo_le32 (info + 4) >= 0x24 && size >= 0x24) {
+		base_unicode = nemo_le32 (info + 28);
+		suffix_unicode = nemo_le32 (info + 32);
 	}
 
 	/* The UTF-16 copies are there only when the ANSI ones lost something,
 	   so they win when present. */
 	suffix = utf16_in_block (info, size, suffix_unicode);
 	if (suffix == NULL) {
-		suffix = ansi_in_block (info, size, get_u32 (info + 24));
+		suffix = ansi_in_block (info, size, nemo_le32 (info + 24));
 	}
 
 	if (flags & INFO_VOLUME_AND_PATH) {
-		guint32 volume = get_u32 (info + 12);
+		guint32 volume = nemo_le32 (info + 12);
 		char *base;
 
 		if (volume != 0 && volume <= size - 16) {
-			lnk->drive_serial = get_u32 (info + volume + 8);
+			lnk->drive_serial = nemo_le32 (info + volume + 8);
 			lnk->has_serial = TRUE;
 		}
 
 		base = utf16_in_block (info, size, base_unicode);
 		if (base == NULL) {
-			base = ansi_in_block (info, size, get_u32 (info + 16));
+			base = ansi_in_block (info, size, nemo_le32 (info + 16));
 		}
 		if (base != NULL && base[0] != '\0') {
 			lnk->local_path = join_windows (base, suffix);
@@ -241,16 +229,16 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 	}
 
 	if (flags & INFO_NETWORK) {
-		guint32 net = get_u32 (info + 20);
+		guint32 net = nemo_le32 (info + 20);
 
 		if (net != 0 && net <= size - 20) {
 			const guint8 *block = info + net;
-			gsize block_size = MIN ((gsize) get_u32 (block), size - net);
-			guint32 name_offset = get_u32 (block + 8);
+			gsize block_size = MIN ((gsize) nemo_le32 (block), size - net);
+			guint32 name_offset = nemo_le32 (block + 8);
 			char *share = NULL;
 
 			if (name_offset > 0x14 && block_size >= 0x1c) {
-				share = utf16_in_block (block, block_size, get_u32 (block + 20));
+				share = utf16_in_block (block, block_size, nemo_le32 (block + 20));
 			}
 			if (share == NULL) {
 				share = ansi_in_block (block, block_size, name_offset);
@@ -295,7 +283,7 @@ read_string (const guint8 *bytes, gsize length, gsize *pos,
 		return FALSE;
 	}
 
-	count = get_u16 (bytes + *pos);
+	count = nemo_le16 (bytes + *pos);
 	*pos += 2;
 	need = unicode ? 2 * count : count;
 	if (need > length - *pos) {
@@ -319,20 +307,20 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 	memset (lnk, 0, sizeof *lnk);
 
 	if (length < LNK_HEADER_SIZE ||
-	    get_u32 (bytes) != LNK_HEADER_SIZE ||
+	    nemo_le32 (bytes) != LNK_HEADER_SIZE ||
 	    memcmp (bytes + 4, lnk_clsid, sizeof lnk_clsid) != 0) {
 		return FALSE;
 	}
 
-	flags = get_u32 (bytes + 20);
-	lnk->attributes = get_u32 (bytes + 24);
+	flags = nemo_le32 (bytes + 20);
+	lnk->attributes = nemo_le32 (bytes + 24);
 	pos = LNK_HEADER_SIZE;
 
 	if (flags & FLAG_HAS_ID_LIST) {
 		if (pos + 2 > length) {
 			return FALSE;
 		}
-		pos += 2 + get_u16 (bytes + pos);
+		pos += 2 + nemo_le16 (bytes + pos);
 		if (pos > length) {
 			return FALSE;
 		}
@@ -344,7 +332,7 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 		if (pos + 4 > length) {
 			return FALSE;
 		}
-		size = get_u32 (bytes + pos);
+		size = nemo_le32 (bytes + pos);
 		if (size < 4 || size > length - pos) {
 			return FALSE;
 		}
@@ -379,13 +367,13 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 
 	/* Windows reads each block only when its flag says to, and so does this. */
 	while ((flags & (FLAG_HAS_EXP_STRING | FLAG_HAS_EXP_ICON)) && pos + 8 <= length) {
-		guint32 size = get_u32 (bytes + pos);
+		guint32 size = nemo_le32 (bytes + pos);
 		guint32 signature;
 
 		if (size < 8 || size > length - pos) {
 			break;
 		}
-		signature = get_u32 (bytes + pos + 4);
+		signature = nemo_le32 (bytes + pos + 4);
 		if (size >= ENV_BLOCK_SIZE && signature == ENV_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_STRING) && lnk->env_path == NULL) {
 			lnk->env_path = env_block_path (bytes + pos);
 		} else if (size >= ENV_BLOCK_SIZE && signature == ICON_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_ICON) && lnk->icon_env_path == NULL) {
@@ -1607,18 +1595,16 @@ put_u16 (GByteArray *out, guint16 value)
 static void
 put_u32 (GByteArray *out, guint32 value)
 {
-	guint8 bytes[4] = { value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, value >> 24 };
+	guint8 bytes[4];
 
+	nemo_put_le32 (bytes, value);
 	g_byte_array_append (out, bytes, 4);
 }
 
 static void
 set_u32 (GByteArray *out, gsize at, guint32 value)
 {
-	out->data[at] = value & 0xff;
-	out->data[at + 1] = (value >> 8) & 0xff;
-	out->data[at + 2] = (value >> 16) & 0xff;
-	out->data[at + 3] = value >> 24;
+	nemo_put_le32 (out->data + at, value);
 }
 
 static void
@@ -1952,20 +1938,20 @@ nemo_lnk_write (const char  *lnk_path,
 static gboolean
 strings_start (const guint8 *bytes, gsize length, gsize *pos)
 {
-	guint32 flags = get_u32 (bytes + 20);
+	guint32 flags = nemo_le32 (bytes + 20);
 
 	*pos = LNK_HEADER_SIZE;
 	if (flags & FLAG_HAS_ID_LIST) {
 		if (*pos + 2 > length) {
 			return FALSE;
 		}
-		*pos += 2 + get_u16 (bytes + *pos);
+		*pos += 2 + nemo_le16 (bytes + *pos);
 	}
 	if (flags & FLAG_HAS_LINK_INFO) {
 		if (*pos + 4 > length) {
 			return FALSE;
 		}
-		*pos += get_u32 (bytes + *pos);
+		*pos += nemo_le32 (bytes + *pos);
 	}
 
 	return *pos <= length;
@@ -2040,7 +2026,7 @@ skip_string (const guint8 *bytes, gsize length, gsize *pos, gboolean unicode, gs
 	if (*pos + 2 > length) {
 		return FALSE;
 	}
-	need = get_u16 (bytes + *pos);
+	need = nemo_le16 (bytes + *pos);
 	if (unicode) {
 		need *= 2;
 	}
@@ -2059,7 +2045,7 @@ skip_string (const guint8 *bytes, gsize length, gsize *pos, gboolean unicode, gs
 static gboolean
 put_kept (GByteArray *out, const guint8 *bytes, gsize at, gboolean unicode)
 {
-	guint16 count = get_u16 (bytes + at);
+	guint16 count = nemo_le16 (bytes + at);
 	char *text;
 	gboolean ok;
 
@@ -2137,7 +2123,7 @@ nemo_lnk_set_paths (const char  *lnk_path,
 		goto out;
 	}
 
-	flags = get_u32 (bytes + 20);
+	flags = nemo_le32 (bytes + 20);
 	unicode = (flags & FLAG_IS_UNICODE) != 0;
 	if (!strings_start (bytes, length, &pos) ||
 	    ((flags & FLAG_HAS_NAME) && !skip_string (bytes, length, &pos, unicode, &name_at)) ||
@@ -2220,12 +2206,12 @@ nemo_lnk_set_paths (const char  *lnk_path,
 	/* The blocks that have nothing to do with the target, such as console
 	   settings and the icon's own path, are kept as they were. */
 	while (pos + 4 <= length) {
-		guint32 size = get_u32 (bytes + pos);
+		guint32 size = nemo_le32 (bytes + pos);
 
 		if (size < 8 || size > length - pos) {
 			break;
 		}
-		if (!block_names_target (get_u32 (bytes + pos + 4))) {
+		if (!block_names_target (nemo_le32 (bytes + pos + 4))) {
 			g_byte_array_append (out, bytes + pos, size);
 		}
 		pos += size;
