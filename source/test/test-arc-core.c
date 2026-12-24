@@ -20,15 +20,11 @@
 static guint core_warnings = 0;
 
 static void
-count_warning (const char     *domain,
-	       GLogLevelFlags  level,
-	       const char     *message,
-	       gpointer        user_data)
+count_warning (G_GNUC_UNUSED const char     *domain,
+	       G_GNUC_UNUSED GLogLevelFlags  level,
+	       G_GNUC_UNUSED const char     *message,
+	       G_GNUC_UNUSED gpointer        user_data)
 {
-	(void) domain;
-	(void) level;
-	(void) message;
-	(void) user_data;
 	core_warnings++;
 }
 
@@ -102,12 +98,10 @@ static GFileEnumerator *
 fake_children (gpointer             d,
 	       GFile               *dir,
 	       const char          *attributes,
-	       GFileQueryInfoFlags  flags,
-	       GCancellable        *cancellable,
+	       G_GNUC_UNUSED GFileQueryInfoFlags  flags,
+	       G_GNUC_UNUSED GCancellable        *cancellable,
 	       GError             **error)
 {
-	(void) flags;
-	(void) cancellable;
 	saw (d, "children", attributes);
 	saw_file (dir);
 	g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "fake");
@@ -137,20 +131,18 @@ static ArcRun *
 fake_start (gpointer            d,
 	    const char * const *argv,
 	    const char         *cwd,
-	    GSubprocessFlags    flags,
-	    GError            **error)
+	    G_GNUC_UNUSED GSubprocessFlags    flags,
+	    G_GNUC_UNUSED GError            **error)
 {
-	(void) flags;
-	(void) error;
 	saw (d, "start", argv[0]);
 	check (g_strcmp0 (cwd, "/nowhere") == 0);
 	return &fake_run_object;
 }
 
-static GInputStream *fake_stdout (ArcRun *run) { (void) run; saw (NULL, "stdout", NULL); return fake_out; }
-static GInputStream *fake_stderr (ArcRun *run) { (void) run; saw (NULL, "stderr", NULL); return fake_err; }
-static void fake_force_exit (ArcRun *run) { (void) run; saw (NULL, "force_exit", NULL); }
-static gboolean fake_if_exited (ArcRun *run) { (void) run; saw (NULL, "if_exited", NULL); return TRUE; }
+static GInputStream *fake_stdout (G_GNUC_UNUSED ArcRun *run) { saw (NULL, "stdout", NULL); return fake_out; }
+static GInputStream *fake_stderr (G_GNUC_UNUSED ArcRun *run) { saw (NULL, "stderr", NULL); return fake_err; }
+static void fake_force_exit (G_GNUC_UNUSED ArcRun *run) { saw (NULL, "force_exit", NULL); }
+static gboolean fake_if_exited (G_GNUC_UNUSED ArcRun *run) { saw (NULL, "if_exited", NULL); return TRUE; }
 static int fake_exit_status (ArcRun *run) { saw (NULL, "exit_status", NULL); return run->exit_status; }
 static void fake_run_free (ArcRun *run) { saw (NULL, "free", NULL); run->freed++; }
 
@@ -167,9 +159,8 @@ static char **
 fake_expand (gpointer               d,
 	     const char            *text,
 	     const ArcCommandToken *tokens,
-	     GError               **error)
+	     G_GNUC_UNUSED GError               **error)
 {
-	(void) error;
 	saw (d, "expand", text);
 	return g_strdupv ((char **) tokens[0].values);
 }
@@ -178,9 +169,8 @@ static void
 fake_warn_unused (gpointer               d,
 		  ArcLine                line,
 		  const char            *text,
-		  const ArcCommandToken *tokens)
+		  G_GNUC_UNUSED const ArcCommandToken *tokens)
 {
-	(void) tokens;
 	saw (d, "warn_unused", text);
 	seen.last_line = line;
 }
@@ -197,9 +187,8 @@ fake_remove_own (gpointer d,
 static gboolean
 fake_remove_tree (gpointer      d,
 		  GFile        *dir,
-		  GCancellable *cancellable)
+		  G_GNUC_UNUSED GCancellable *cancellable)
 {
-	(void) cancellable;
 	saw (d, "remove_tree", NULL);
 	saw_file (dir);
 	return TRUE;
@@ -216,18 +205,16 @@ fake_trash_by_user (gpointer d,
 static void
 fake_error (gpointer    d,
 	    const char *primary,
-	    const char *details)
+	    G_GNUC_UNUSED const char *details)
 {
-	(void) details;
 	saw (d, "error", primary);
 }
 
 static void
 fake_warning (gpointer    d,
 	      const char *primary,
-	      const char *details)
+	      G_GNUC_UNUSED const char *details)
 {
-	(void) details;
 	saw (d, "warning", primary);
 }
 

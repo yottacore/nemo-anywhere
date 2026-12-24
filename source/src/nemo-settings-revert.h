@@ -23,6 +23,7 @@
 #ifndef NEMO_SETTINGS_REVERT_H
 #define NEMO_SETTINGS_REVERT_H
 
+#include <string.h>
 #include <gtk/gtk.h>
 
 /* Object data on every arrow, so a walk of the window can pass over it. */
@@ -60,8 +61,32 @@ char       *nemo_settings_revert_tooltip   (GtkWidget *control);
 void        nemo_settings_revert_set_why   (GtkWidget  *widget,
 					    const char *why);
 
+/* The reason for a row that only counts while gate is on, for set_why. Returns: (transfer full) */
+char       *nemo_settings_revert_why_turn_on (GtkWidget *gate);
+
 /* The control's label as shown, with no mnemonic, colon or ending period.
    Returns: (transfer full) or NULL */
 char       *nemo_settings_revert_label_of  (GtkWidget *control);
+
+/* A section's bold heading. Inline, as is the next one, so the search builds without nemo-settings-revert.c. */
+static inline gboolean
+nemo_settings_label_is_heading (GtkLabel *label)
+{
+	return gtk_label_get_use_markup (label) && g_str_has_prefix (gtk_label_get_label (label), "<b>");
+}
+
+/* The label's text trimmed, without its colon. Returns: (transfer full) */
+static inline char *
+nemo_settings_label_plain (GtkLabel *label)
+{
+	char *text = g_strstrip (g_strdup (gtk_label_get_text (label)));
+
+	if (g_str_has_suffix (text, ":")) {
+		text[strlen (text) - 1] = '\0';
+		g_strchomp (text);
+	}
+
+	return text;
+}
 
 #endif /* NEMO_SETTINGS_REVERT_H */

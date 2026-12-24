@@ -1301,6 +1301,27 @@ close_parent (gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+/* The window closes while the password is asked for again. */
+static gboolean
+probe_close_at_question (gpointer data)
+{
+	GtkWidget *dialog = find_dialog ();
+
+	check (dialog != NULL);
+	if (dialog == NULL) {
+		return G_SOURCE_REMOVE;
+	}
+
+	set_format (dialog, format_that (NEMO_ARCHIVE_CAP_PASSWORD, TRUE));
+	gtk_entry_set_text (GTK_ENTRY (named (dialog, "password")), "secret");
+	click (dialog, "delete-originals");
+	check (is_on (dialog, "delete-originals"));
+	g_timeout_add (300, close_parent, data);
+	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+
+	return G_SOURCE_REMOVE;
+}
+
 /* Compress with the filesystem options changed from their defaults: what
    the job wrote follows them, not the defaults or Symlinks alone. */
 static gboolean
@@ -1438,6 +1459,14 @@ check_scan_sizes (const char *scratch)
 	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	gtk_widget_show (parent);
 	g_timeout_add (240, close_parent, parent);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK);
+	check (nemo_archive_dialog_scans_for_test () == 0);
+
+	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	gtk_widget_show (parent);
+	g_timeout_add (300, probe_close_at_question, parent);
 	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
 	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
 	g_log_set_always_fatal (G_LOG_FATAL_MASK);

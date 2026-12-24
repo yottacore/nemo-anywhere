@@ -132,7 +132,7 @@ static void
 invoke_properties (IContextMenu *menu,
 		   HWND          owner)
 {
-	CMINVOKECOMMANDINFOEX invoke;
+	CMINVOKECOMMANDINFOEX invoke = { 0 };
 	HMENU popup;
 
 	/* Handlers are entitled to assume the menu was built before a verb is
@@ -140,7 +140,6 @@ invoke_properties (IContextMenu *menu,
 	popup = CreatePopupMenu ();
 	IContextMenu_QueryContextMenu (menu, popup, 0, 1, 0x7FFF, CMF_NORMAL);
 
-	memset (&invoke, 0, sizeof (invoke));
 	invoke.cbSize = sizeof (invoke);
 	invoke.fMask = CMIC_MASK_UNICODE;
 	invoke.hwnd = owner;

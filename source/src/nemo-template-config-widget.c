@@ -409,6 +409,8 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
     g_signal_connect (GTK_EDITABLE (entry), "changed", G_CALLBACK (on_rename_entry_changed), rename_dialog);
 
     gtk_widget_show_all (rename_dialog);
+    /* The parent going drops the last reference, mid-run. */
+    g_object_ref (rename_dialog);
     response = gtk_dialog_run (GTK_DIALOG (rename_dialog));
     if (response == GTK_RESPONSE_ACCEPT) {
         gchar **basename_tuple = get_filename_tuple (info->path);
@@ -427,6 +429,7 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
     }
 
     gtk_widget_destroy (rename_dialog);
+    g_object_unref (rename_dialog);
 }
 
 static void

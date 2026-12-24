@@ -40,7 +40,7 @@
 
 /* One arrow. A radio group shares one, after its last button. */
 typedef struct {
-	GtkWidget       *arrow;
+	/* GtkWidget    *arrow;		nothing reads it; the item hangs off the arrow */
 	GtkWidget       *anchor;
 	GPtrArray       *buttons;
 	NemoConfigGroup *group;
@@ -155,35 +155,18 @@ trailing_part (GtkWidget *control)
 static char *
 label_text (GtkWidget *widget)
 {
-	GList *labels;
-	char *text = NULL;
+	GList *labels = gtk_widget_list_mnemonic_labels (widget);
+	GtkWidget *label = labels != NULL ? labels->data : NULL;
 
-	labels = gtk_widget_list_mnemonic_labels (widget);
-	if (labels != NULL && GTK_IS_LABEL (labels->data)) {
-		text = g_strdup (gtk_label_get_text (labels->data));
-	}
 	g_list_free (labels);
-
-	if (text == NULL && GTK_IS_BUTTON (widget) && GTK_IS_LABEL (gtk_bin_get_child (GTK_BIN (widget)))) {
-		text = g_strdup (gtk_label_get_text (GTK_LABEL (gtk_bin_get_child (GTK_BIN (widget)))));
+	if (!GTK_IS_LABEL (label) && GTK_IS_BUTTON (widget)) {
+		label = gtk_bin_get_child (GTK_BIN (widget));
 	}
-	if (text == NULL) {
-		GtkWidget *part = trailing_part (widget);
-
-		if (part != NULL && GTK_IS_LABEL (part)) {
-			text = g_strdup (gtk_label_get_text (GTK_LABEL (part)));
-		}
-	}
-	if (text == NULL) {
-		return NULL;
+	if (!GTK_IS_LABEL (label)) {
+		label = trailing_part (widget);
 	}
 
-	g_strstrip (text);
-	if (g_str_has_suffix (text, ":")) {
-		text[strlen (text) - 1] = '\0';
-		g_strchomp (text);
-	}
-	return text;
+	return GTK_IS_LABEL (label) ? nemo_settings_label_plain (GTK_LABEL (label)) : NULL;
 }
 
 /* Returns: (transfer full) */
@@ -196,6 +179,17 @@ nemo_settings_revert_label_of (GtkWidget *control)
 		text[strlen (text) - 1] = '\0';
 	}
 	return text;
+}
+
+/* Returns: (transfer full) */
+char *
+nemo_settings_revert_why_turn_on (GtkWidget *gate)
+{
+	char *label = nemo_settings_revert_label_of (gate);
+	char *why = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
+
+	g_free (label);
+	return why;
 }
 
 /* The bold heading over a widget, for a radio group, whose buttons each name
@@ -214,8 +208,7 @@ heading_over (GtkWidget *widget)
 		}
 		children = gtk_container_get_children (GTK_CONTAINER (parent));
 		for (l = children; l != NULL && l->data != w; l = l->next) {
-			if (GTK_IS_LABEL (l->data) && gtk_label_get_use_markup (l->data) &&
-			    g_str_has_prefix (gtk_label_get_label (l->data), "<b>")) {
+			if (GTK_IS_LABEL (l->data) && nemo_settings_label_is_heading (l->data)) {
 				found = gtk_label_get_text (l->data);
 			}
 		}
@@ -562,7 +555,7 @@ make_arrow (Item *item)
 		g_free (label);
 	}
 
-	item->arrow = arrow;
+	/* item->arrow = arrow; */
 	g_object_set_data_full (G_OBJECT (arrow), NEMO_SETTINGS_REVERT_ITEM, item, (GDestroyNotify) item_free);
 
 	return arrow;

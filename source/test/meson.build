@@ -1338,6 +1338,28 @@ test('ddmhv Icon display scale test',
 )
 
 if is_windows
+  test('dh29v Splash show and hide test',
+    executable('test-nemo-splash-win32',
+      [ 'test-nemo-splash-win32.c', '../src/nemo-splash-win32.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_fence ],
+      c_args: nemo_definitions,
+    ),
+    args: []
+  )
+
+  test('dh29w Shortcut properties test',
+    executable('test-nemo-shortcut-properties-win32',
+      [ 'test-nemo-shortcut-properties-win32.c', '../src/nemo-shortcut-properties.c' ],
+      include_directories: [ rootInclude, include_directories('../src') ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+      c_args: nemo_definitions,
+    ),
+    args: []
+  )
+endif
+
+if is_windows
   test('dbjpa DPI win32 test',
     executable('test-nemo-dpi-win32',
       [ 'test-nemo-dpi-win32.c', '../src/nemo-dpi-win32.c' ],
