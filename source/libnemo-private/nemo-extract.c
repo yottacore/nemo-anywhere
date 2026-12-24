@@ -92,12 +92,10 @@ extract_job_done (gpointer user_data)
 
 static gboolean
 extract_job (GIOSchedulerJob *io_job,
-	     GCancellable    *cancellable,
+	     G_GNUC_UNUSED GCancellable *cancellable,
 	     gpointer         user_data)
 {
 	ExtractJob *job = user_data;
-
-	(void) cancellable;
 
 	/* The core's questions wait on the main loop through it. */
 	job->on.io_job = io_job;

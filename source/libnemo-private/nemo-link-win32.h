@@ -18,6 +18,11 @@
 
 G_BEGIN_DECLS
 
+/* Whether 2 names or paths are the same with case ignored, one UTF-16 unit at a
+   time, as NTFS does. g_utf8_casefold would make "ss" of sharp s (U+00DF), which
+   NTFS keeps apart. */
+gboolean nemo_win32_same_name (const char *a, const char *b);
+
 /* What kind of link this path is, or NONE. Only symlinks and junctions count -
    the file system uses reparse points for other things too (cloud placeholders,
    deduplication, store app aliases) and none of those are links to copy. */

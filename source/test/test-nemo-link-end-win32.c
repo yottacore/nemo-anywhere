@@ -268,6 +268,27 @@ check_junctions (void)
 
 	expect_broken ("junction-good", FALSE);
 	expect_broken ("junction-gone", TRUE);
+
+	/* Nothing takes the .. out of a mount point's path, so one made from a relative target has to have none. */
+	{
+		char *base = at ("sub");
+		char *up = at ("sub\\junction-up");
+		char *mark = at ("other\\mark.txt");
+		char *contents, *target = NULL;
+
+		check (g_file_set_contents (mark, "mark", -1, NULL));
+		check (nemo_link_create ("..\\other", up, base, NEMO_LINK_JUNCTION, NULL));
+		check (nemo_win32_link_leads_somewhere (up));
+		contents = read_through ("sub\\junction-up\\mark.txt");
+		check (g_strcmp0 (contents, "mark") == 0);
+		g_free (contents);
+		check (nemo_win32_link_read_target (up, &target, NULL));
+		check (target != NULL && strstr (target, "..") == NULL && g_str_has_suffix (target, "\\other"));
+		g_free (target);
+		g_free (mark);
+		g_free (up);
+		g_free (base);
+	}
 	expect_broken ("sub", FALSE);
 
 	g_free (gone);

@@ -92,6 +92,20 @@ to_utf16 (const char *s)
 	return g_utf8_to_utf16 (s, -1, NULL, NULL, NULL);
 }
 
+gboolean
+nemo_win32_same_name (const char *a, const char *b)
+{
+	gunichar2 *wa = to_utf16 (a);
+	gunichar2 *wb = to_utf16 (b);
+	gboolean same = wa != NULL && wb != NULL &&
+			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
+
+	g_free (wa);
+	g_free (wb);
+
+	return same;
+}
+
 static char *
 to_native_separators (const char *path)
 {
@@ -111,45 +125,52 @@ to_native_separators (const char *path)
 	return native;
 }
 
-NemoLinkKind
-nemo_win32_link_kind (const char *path)
+/* A name's attributes and its reparse tag, or 0, read from the listing of the
+   folder above it, so a link isn't followed, nothing behind it is opened, and
+   one whose target isn't answering costs nothing. FALSE when nothing has that
+   name. */
+static gboolean
+read_entry (const char *path,
+            DWORD      *attributes,
+            DWORD      *tag)
 {
-	gunichar2 *w_path;
+	gunichar2 *w_path = to_utf16 (path);
 	WIN32_FIND_DATAW found;
 	HANDLE handle;
-	NemoLinkKind kind = NEMO_LINK_NONE;
 
-	if (path == NULL) {
-		return NEMO_LINK_NONE;
-	}
-
-	w_path = to_utf16 (path);
 	if (w_path == NULL) {
-		return NEMO_LINK_NONE;
+		return FALSE;
 	}
-
-	/* Reads the directory entry rather than opening the file, so a link whose
-	   target isn't answering costs nothing. */
 	handle = FindFirstFileW ((LPCWSTR) w_path, &found);
 	g_free (w_path);
 	if (handle == INVALID_HANDLE_VALUE) {
-		return NEMO_LINK_NONE;
+		return FALSE;
 	}
 	FindClose (handle);
 
-	if (!(found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+	*attributes = found.dwFileAttributes;
+	*tag = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? found.dwReserved0 : 0;
+
+	return TRUE;
+}
+
+NemoLinkKind
+nemo_win32_link_kind (const char *path)
+{
+	DWORD attributes, tag;
+
+	if (!read_entry (path, &attributes, &tag)) {
 		return NEMO_LINK_NONE;
 	}
-
-	if (found.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT) {
-		kind = NEMO_LINK_JUNCTION;
-	} else if (found.dwReserved0 == IO_REPARSE_TAG_SYMLINK) {
-		kind = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-			? NEMO_LINK_DIR_SYMLINK
-			: NEMO_LINK_FILE_SYMLINK;
+	if (tag == IO_REPARSE_TAG_MOUNT_POINT) {
+		return NEMO_LINK_JUNCTION;
+	}
+	if (tag == IO_REPARSE_TAG_SYMLINK) {
+		return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? NEMO_LINK_DIR_SYMLINK
+							       : NEMO_LINK_FILE_SYMLINK;
 	}
 
-	return kind;
+	return NEMO_LINK_NONE;
 }
 
 gboolean
@@ -159,8 +180,12 @@ nemo_win32_link_read_target (const char  *link_path,
 {
 	gunichar2 *w_path;
 	HANDLE handle;
-	char buffer[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
-	ReparseBuffer *reparse = (ReparseBuffer *) buffer;
+	/* A union, so the bytes are aligned for the struct. */
+	union {
+		char          bytes[MAXIMUM_REPARSE_DATA_BUFFER_SIZE];
+		ReparseBuffer reparse;
+	} buffer;
+	const ReparseBuffer *reparse = &buffer.reparse;
 	DWORD returned = 0;
 	const WCHAR *names;
 	WORD print_offset, print_length, subst_offset, subst_length;
@@ -190,7 +215,7 @@ nemo_win32_link_read_target (const char  *link_path,
 	}
 
 	if (!DeviceIoControl (handle, FSCTL_GET_REPARSE_POINT, NULL, 0,
-			      buffer, sizeof (buffer), &returned, NULL)) {
+			      buffer.bytes, sizeof (buffer.bytes), &returned, NULL)) {
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 			     _("Couldn't read the link (error %lu)."),
 			     (unsigned long) GetLastError ());
@@ -229,8 +254,10 @@ nemo_win32_link_read_target (const char  *link_path,
 	}
 
 	/* The offsets come from the file, so they aren't trusted, and nothing
-	   past what came back is ours to read. */
-	if ((gsize) ((const char *) names - buffer) + offset + length > returned) {
+	   past what came back is ours to read. The text is read 2 bytes at a
+	   time, so an odd one is refused too. */
+	if ((gsize) ((const char *) names - buffer.bytes) + offset + length > returned ||
+	    offset % sizeof (WCHAR) != 0 || length % sizeof (WCHAR) != 0) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't read the link."));
 		return FALSE;
@@ -302,6 +329,38 @@ junction_target (const char *target_path)
 	return native;
 }
 
+/* What a junction's reparse point is set to. Both names are in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them.
+   Returns: (transfer full) (nullable): free with g_free. NULL when the names are too long */
+static ReparseBuffer *
+mount_point_data (const gunichar2 *substitute,
+                  const gunichar2 *print_name,
+                  DWORD           *size)
+{
+	gsize substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
+	gsize print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
+	gsize total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);
+	ReparseBuffer *buffer;
+
+	if (total > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+		return NULL;
+	}
+
+	buffer = g_malloc0 (total);
+	buffer->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
+	buffer->ReparseDataLength = (WORD) (total - 8);
+	buffer->u.MountPoint.SubstituteNameOffset = 0;
+	buffer->u.MountPoint.SubstituteNameLength = (WORD) substitute_bytes;
+	buffer->u.MountPoint.PrintNameOffset = (WORD) (substitute_bytes + sizeof (WCHAR));
+	buffer->u.MountPoint.PrintNameLength = (WORD) print_bytes;
+	/* The zeroed buffer already has both terminators. */
+	memcpy (buffer->u.MountPoint.PathBuffer, substitute, substitute_bytes);
+	memcpy ((char *) buffer->u.MountPoint.PathBuffer + substitute_bytes + sizeof (WCHAR),
+	        print_name, print_bytes);
+	*size = (DWORD) total;
+
+	return buffer;
+}
+
 /* Make link_path a junction pointing at target_path. Junctions have no
    privilege requirement, which is the whole reason to prefer one: a folder link
    works with Developer Mode off and without running elevated. */
@@ -313,11 +372,10 @@ try_junction (const char *target_path,
 	char *native = junction_target (target_path);
 	char *prefixed;
 	gunichar2 *substitute, *print_name, *w_link;
-	ReparseBuffer *buffer;
-	gsize substitute_bytes, print_bytes, total;
+	ReparseBuffer *buffer = NULL;
 	HANDLE handle;
-	DWORD returned = 0;
-	gboolean ok;
+	DWORD size = 0, returned = 0;
+	gboolean ok = FALSE;
 
 	*win_error = ERROR_NOT_SUPPORTED;
 	if (native == NULL) {
@@ -333,30 +391,18 @@ try_junction (const char *target_path,
 	g_free (native);
 
 	if (substitute == NULL || print_name == NULL || w_link == NULL) {
-		g_free (substitute);
-		g_free (print_name);
-		g_free (w_link);
-		return FALSE;
+		goto out;
 	}
 
-	/* Both names are in one buffer, each with a terminator of its own. The lengths are WORDs, so a longer path would wrap them. */
-	substitute_bytes = wcslen ((const wchar_t *) substitute) * sizeof (WCHAR);
-	print_bytes = wcslen ((const wchar_t *) print_name) * sizeof (WCHAR);
-	total = MOUNT_POINT_HEADER_BYTES + substitute_bytes + print_bytes + 2 * sizeof (WCHAR);
-	if (total > MAXIMUM_REPARSE_DATA_BUFFER_SIZE) {
+	buffer = mount_point_data (substitute, print_name, &size);
+	if (buffer == NULL) {
 		*win_error = ERROR_FILENAME_EXCED_RANGE;
-		g_free (substitute);
-		g_free (print_name);
-		g_free (w_link);
-		return FALSE;
+		goto out;
 	}
 
 	if (!CreateDirectoryW ((LPCWSTR) w_link, NULL)) {
 		*win_error = GetLastError ();
-		g_free (substitute);
-		g_free (print_name);
-		g_free (w_link);
-		return FALSE;
+		goto out;
 	}
 
 	handle = CreateFileW ((LPCWSTR) w_link, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
@@ -364,26 +410,11 @@ try_junction (const char *target_path,
 	if (handle == INVALID_HANDLE_VALUE) {
 		*win_error = GetLastError ();
 		RemoveDirectoryW ((LPCWSTR) w_link);
-		g_free (substitute);
-		g_free (print_name);
-		g_free (w_link);
-		return FALSE;
+		goto out;
 	}
 
-	buffer = g_malloc0 (total);
-	buffer->ReparseTag = IO_REPARSE_TAG_MOUNT_POINT;
-	buffer->ReparseDataLength = (WORD) (total - 8);
-	buffer->u.MountPoint.SubstituteNameOffset = 0;
-	buffer->u.MountPoint.SubstituteNameLength = (WORD) substitute_bytes;
-	buffer->u.MountPoint.PrintNameOffset = (WORD) (substitute_bytes + sizeof (WCHAR));
-	buffer->u.MountPoint.PrintNameLength = (WORD) print_bytes;
-	/* The zeroed buffer already has both terminators. */
-	memcpy (buffer->u.MountPoint.PathBuffer, substitute, substitute_bytes);
-	memcpy ((char *) buffer->u.MountPoint.PathBuffer + substitute_bytes + sizeof (WCHAR),
-	        print_name, print_bytes);
-
 	SetLastError (0);
-	ok = DeviceIoControl (handle, FSCTL_SET_REPARSE_POINT, buffer, (DWORD) total,
+	ok = DeviceIoControl (handle, FSCTL_SET_REPARSE_POINT, buffer, size,
 	                      NULL, 0, &returned, NULL) != 0;
 	*win_error = ok ? 0 : GetLastError ();
 
@@ -392,6 +423,7 @@ try_junction (const char *target_path,
 		RemoveDirectoryW ((LPCWSTR) w_link);
 	}
 
+ out:
 	g_free (buffer);
 	g_free (substitute);
 	g_free (print_name);
@@ -585,32 +617,6 @@ target_is_remote (const char *target)
 	return drive_is_remote (rest, 0);
 }
 
-/* A name's reparse tag, or 0, read from the listing of the folder above it,
-   so a link isn't followed and nothing behind it is opened. FALSE when
-   nothing has that name. */
-static gboolean
-read_entry (const char *path,
-            DWORD      *tag)
-{
-	gunichar2 *w_path = to_utf16 (path);
-	WIN32_FIND_DATAW found;
-	HANDLE handle;
-
-	if (w_path == NULL) {
-		return FALSE;
-	}
-	handle = FindFirstFileW ((LPCWSTR) w_path, &found);
-	g_free (w_path);
-	if (handle == INVALID_HANDLE_VALUE) {
-		return FALSE;
-	}
-	FindClose (handle);
-
-	*tag = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? found.dwReserved0 : 0;
-
-	return TRUE;
-}
-
 /* Puts a target's parts in front of what is left to walk. */
 static void
 push_parts (GQueue     *parts,
@@ -640,6 +646,51 @@ drive_root (const char *path)
 	return g_strdup_printf ("%c:\\", path[0]);
 }
 
+/* Where the walk goes on from after a link in walked that points at target. What
+   the target names goes in front of what is left to walk.
+   Returns: (transfer full) (nullable): free with g_free. NULL when nothing here can say */
+static char *
+follow (const char *walked,
+        const char *target,
+        GQueue     *parts)
+{
+	gsize name_length = volume_name_length (target);
+	const char *rest = target;
+	char *root;
+
+	if (name_length > 0) {
+		/* A folder a volume is mounted at. Its root isn't in any listing, so it's taken as there, and the names after it are read as usual. */
+		push_parts (parts, target + name_length, "\\/");
+		return g_strdup_printf ("\\\\?\\%.*s\\", (int) (name_length - 4), target + 4);
+	}
+
+	if (g_str_has_prefix (rest, "\\??\\") || g_str_has_prefix (rest, "\\\\?\\")) {
+		rest += 4;
+	}
+	root = drive_root (rest);
+	if (root != NULL) {
+		push_parts (parts, rest + 2, "\\/");
+		return root;
+	}
+	if (rest[0] == '\\' || rest[0] == '/') {
+		root = drive_root (walked);
+		if (root != NULL) {
+			push_parts (parts, rest + 1, "\\/");
+		}
+		return root;
+	}
+	if (rest[0] != '\0' && rest[1] == ':') {
+		/* "C:name", relative to a drive's own folder. Nothing makes
+		   one, and nothing here can say where it goes. */
+		return NULL;
+	}
+
+	/* Relative: from the link's own folder, which is what walked is. Only \
+	   splits it, as only \ does for Windows. */
+	push_parts (parts, rest, "\\");
+	return g_strdup (walked);
+}
+
 #define MAX_LINK_HOPS 63	/* what Windows itself follows */
 
 gboolean
@@ -662,102 +713,41 @@ nemo_win32_link_leads_nowhere_here (const char *link_path)
 	g_queue_push_head (&parts, g_path_get_basename (link_path));
 
 	while ((part = g_queue_pop_head (&parts)) != NULL) {
-		char *candidate, *target = NULL, *root;
-		const char *rest;
-		DWORD tag;
+		char *candidate = NULL, *target = NULL, *next = NULL;
+		DWORD attributes, tag;
 
 		if (strcmp (part, ".") == 0) {
-			g_free (part);
-			continue;
-		}
-		if (strcmp (part, "..") == 0) {
-			char *up = g_path_get_dirname (walked);
-
-			g_free (walked);
-			walked = up;
-			g_free (part);
-			continue;
-		}
-
-		/* No name contains these. The lookup below would read / as a
-		   separator and the rest as a pattern. */
-		if (strpbrk (part, "/*?<>\"|") != NULL) {
+			next = g_strdup (walked);
+		} else if (strcmp (part, "..") == 0) {
+			next = g_path_get_dirname (walked);
+		} else if (strpbrk (part, "/*?<>\"|") != NULL) {
+			/* No name contains these. The lookup below would read / as a
+			   separator and the rest as a pattern. */
 			nowhere = TRUE;
-			g_free (part);
-			break;
-		}
-
-		candidate = g_build_filename (walked, part, NULL);
-		g_free (part);
-
-		if (!read_entry (candidate, &tag)) {
-			nowhere = TRUE;
-			g_free (candidate);
-			break;
-		}
-		if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) {
-			g_free (walked);
-			walked = candidate;
-			continue;
-		}
-
-		if (++hops > MAX_LINK_HOPS) {
-			nowhere = TRUE;
-			g_free (candidate);
-			break;
-		}
-		/* Not knowing isn't broken. */
-		if (!nemo_win32_link_read_target (candidate, &target, NULL) ||
-		    target_is_remote (target)) {
-			g_free (target);
-			g_free (candidate);
-			break;
-		}
-
-		rest = target;
-		if (volume_name_length (rest) > 0) {
-			/* A folder a volume is mounted at. Its root isn't in any listing, so it's taken as there, and the names after it are read as usual. */
-			gsize name_length = volume_name_length (rest);
-
-			g_free (walked);
-			walked = g_strdup_printf ("\\\\?\\%.*s\\", (int) (name_length - 4), rest + 4);
-			push_parts (&parts, rest + name_length, "\\/");
-			g_free (target);
-			g_free (candidate);
-			continue;
-		}
-		if (g_str_has_prefix (rest, "\\??\\") || g_str_has_prefix (rest, "\\\\?\\")) {
-			rest += 4;
-		}
-		root = drive_root (rest);
-		if (root != NULL) {
-			g_free (walked);
-			walked = root;
-			push_parts (&parts, rest + 2, "\\/");
-		} else if (rest[0] == '\\' || rest[0] == '/') {
-			root = drive_root (walked);
-			if (root == NULL) {
-				g_free (target);
-				g_free (candidate);
-				break;
-			}
-			g_free (walked);
-			walked = root;
-			push_parts (&parts, rest + 1, "\\/");
-		} else if (rest[0] != '\0' && rest[1] == ':') {
-			/* "C:name", relative to a drive's own folder. Nothing makes
-			   one, and nothing here can say where it goes. */
-			g_free (target);
-			g_free (candidate);
-			break;
 		} else {
-			/* Relative: from the link's own folder, which is what walked
-			   still is. Only \ splits it, as only \ does for Windows. */
-			push_parts (&parts, rest, "\\");
+			candidate = g_build_filename (walked, part, NULL);
+
+			if (!read_entry (candidate, &attributes, &tag)) {
+				nowhere = TRUE;
+			} else if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) {
+				next = g_steal_pointer (&candidate);
+			} else if (++hops > MAX_LINK_HOPS) {
+				nowhere = TRUE;
+			} else if (nemo_win32_link_read_target (candidate, &target, NULL) &&
+				   !target_is_remote (target)) {
+				next = follow (walked, target, &parts);
+			}
+			/* Not knowing isn't broken, so a target that can't be read or placed only ends it. */
 		}
 
 		g_free (target);
 		g_free (candidate);
+		g_free (part);
+		if (next == NULL) {
+			break;
+		}
+		g_free (walked);
+		walked = next;
 	}
 
 	g_queue_clear_full (&parts, g_free);
@@ -768,19 +758,19 @@ nemo_win32_link_leads_nowhere_here (const char *link_path)
 
 /* Symlinks keep whatever spelling they were given; a junction has to be
    absolute, so a relative one is resolved against the directory the original
-   link sat in. */
+   link sat in. Any .. is taken out here, as mklink /J does, since nothing
+   does it for the path stored in a mount point. */
 static char *
 resolve_for_kind (const char        *target,
                   const char        *base_dir,
                   NemoLinkKind  kind)
 {
-	if (kind != NEMO_LINK_JUNCTION || base_dir == NULL) {
+	if (kind != NEMO_LINK_JUNCTION || volume_name_length (target) > 0 ||
+	    (base_dir == NULL && !g_path_is_absolute (target))) {
 		return g_strdup (target);
 	}
-	if (g_path_is_absolute (target)) {
-		return g_strdup (target);
-	}
-	return g_build_filename (base_dir, target, NULL);
+
+	return g_canonicalize_filename (target, base_dir);
 }
 
 gboolean

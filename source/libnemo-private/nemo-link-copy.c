@@ -20,8 +20,6 @@
 
 #ifdef G_OS_WIN32
 #include "nemo-link-win32.h"
-
-#include <windows.h>
 #else
 #include <fcntl.h>
 #include <unistd.h>
@@ -373,6 +371,74 @@ read_row (const Row *row)
 	return NEMO_LINK_NONE;
 }
 
+/* A row for each kind that was found. Returns how many. */
+static int
+rows_for (const NemoLinkCounts *counts, Row rows[3])
+{
+	guint present = nemo_link_counts_kinds (counts);
+	int used = 0;
+
+	if (present & NEMO_LINK_FILE_SYMLINK) {
+		Row row = { NEMO_LINK_FILE_SYMLINK, counts->file_symlinks,
+			    { NEMO_LINK_FILE_SYMLINK, NEMO_LINK_NONE, NEMO_LINK_NONE },
+			    { NULL, NULL, NULL } };
+		rows[used++] = row;
+	}
+	if (present & NEMO_LINK_DIR_SYMLINK) {
+		Row row = { NEMO_LINK_DIR_SYMLINK, counts->dir_symlinks,
+			    { NEMO_LINK_DIR_SYMLINK, NEMO_LINK_JUNCTION, NEMO_LINK_NONE },
+			    { NULL, NULL, NULL } };
+		rows[used++] = row;
+	}
+	if (present & NEMO_LINK_JUNCTION) {
+		Row row = { NEMO_LINK_JUNCTION, counts->junctions,
+			    { NEMO_LINK_DIR_SYMLINK, NEMO_LINK_JUNCTION, NEMO_LINK_NONE },
+			    { NULL, NULL, NULL } };
+		rows[used++] = row;
+	}
+
+	return used;
+}
+
+/* Say why an option is grayed out, for the 2 reasons a whole column can
+   be. Junctions without symlinks is only ever Windows without the
+   privilege; nothing at all is a file system that keeps no links.
+   Returns: (transfer none) (nullable): a static string */
+static const char *
+choice_note (guint supported, gboolean is_move)
+{
+	if (is_move && supported == 0) {
+		return _("This folder can't hold links, so the links can't be moved here.");
+	}
+	if (supported == 0) {
+		return _("This folder can't hold links, so only a copy is possible.");
+	}
+	if ((supported & NEMO_LINK_JUNCTION) && !(supported & NEMO_LINK_DIR_SYMLINK)) {
+		return _("Symlinks need Developer Mode turned on, or Nemo Anywhere running as administrator.");
+	}
+	if (is_move) {
+		return _("A link is moved as a link. Only a copy can take what it points at.");
+	}
+
+	return NULL;
+}
+
+static void
+set_choice (NemoLinkChoice *choice, NemoLinkKind found, NemoLinkKind picked)
+{
+	switch (found) {
+	case NEMO_LINK_FILE_SYMLINK:
+		choice->file_symlink_as = picked;
+		break;
+	case NEMO_LINK_DIR_SYMLINK:
+		choice->dir_symlink_as = picked;
+		break;
+	default:
+		choice->junction_as = picked;
+		break;
+	}
+}
+
 gboolean
 nemo_link_choice_ask (GtkWindow            *parent,
                       GFile                *destination,
@@ -385,8 +451,8 @@ nemo_link_choice_ask (GtkWindow            *parent,
 	GtkWidget *dialog, *area, *box, *grid, *note;
 	Row rows[3];
 	gboolean with_junctions;
-	int used = 0;
-	int i;
+	int used, i;
+	const char *text;
 	char *dest_name;
 	char *secondary;
 	int response;
@@ -415,42 +481,13 @@ nemo_link_choice_ask (GtkWindow            *parent,
 			       GTK_RESPONSE_OK);
 	eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
 
-	if (present & NEMO_LINK_FILE_SYMLINK) {
-		Row row = { NEMO_LINK_FILE_SYMLINK, counts->file_symlinks,
-			    { NEMO_LINK_FILE_SYMLINK, NEMO_LINK_NONE, NEMO_LINK_NONE },
-			    { NULL, NULL, NULL } };
-		rows[used++] = row;
-	}
-	if (present & NEMO_LINK_DIR_SYMLINK) {
-		Row row = { NEMO_LINK_DIR_SYMLINK, counts->dir_symlinks,
-			    { NEMO_LINK_DIR_SYMLINK, NEMO_LINK_JUNCTION, NEMO_LINK_NONE },
-			    { NULL, NULL, NULL } };
-		rows[used++] = row;
-	}
-	if (present & NEMO_LINK_JUNCTION) {
-		Row row = { NEMO_LINK_JUNCTION, counts->junctions,
-			    { NEMO_LINK_DIR_SYMLINK, NEMO_LINK_JUNCTION, NEMO_LINK_NONE },
-			    { NULL, NULL, NULL } };
-		rows[used++] = row;
-	}
+	used = rows_for (counts, rows);
 
 	box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
 
-	/* Say why an option is grayed out, for the 2 reasons a whole column can
-	   be. Junctions without symlinks is only ever Windows without the
-	   privilege; nothing at all is a file system that keeps no links. */
-	if (is_move && supported == 0) {
-		note = gtk_label_new (_("This folder can't hold links, so the links can't be moved here."));
-	} else if (supported == 0) {
-		note = gtk_label_new (_("This folder can't hold links, so only a copy is possible."));
-	} else if ((supported & NEMO_LINK_JUNCTION) && !(supported & NEMO_LINK_DIR_SYMLINK)) {
-		note = gtk_label_new (_("Symlinks need Developer Mode turned on, or Nemo Anywhere running as administrator."));
-	} else if (is_move) {
-		note = gtk_label_new (_("A link is moved as a link. Only a copy can take what it points at."));
-	} else {
-		note = NULL;
-	}
-	if (note != NULL) {
+	text = choice_note (supported, is_move);
+	if (text != NULL) {
+		note = gtk_label_new (text);
 		gtk_widget_set_halign (note, GTK_ALIGN_START);
 		gtk_box_pack_start (GTK_BOX (box), note, FALSE, FALSE, 0);
 	}
@@ -473,19 +510,7 @@ nemo_link_choice_ask (GtkWindow            *parent,
 
 	if (response == GTK_RESPONSE_OK) {
 		for (i = 0; i < used; i++) {
-			NemoLinkKind picked = read_row (&rows[i]);
-
-			switch (rows[i].found) {
-			case NEMO_LINK_FILE_SYMLINK:
-				choice->file_symlink_as = picked;
-				break;
-			case NEMO_LINK_DIR_SYMLINK:
-				choice->dir_symlink_as = picked;
-				break;
-			default:
-				choice->junction_as = picked;
-				break;
-			}
+			set_choice (choice, rows[i].found, read_row (&rows[i]));
 		}
 	}
 
@@ -559,19 +584,11 @@ split_path (const char *path)
 	return (char **) g_ptr_array_free (kept, FALSE);
 }
 
-/* On Windows case is ignored one UTF-16 unit at a time, as NTFS does. g_utf8_casefold would make "ss" of sharp s (U+00DF), which NTFS keeps apart, and the relative path would then skip a folder. */
 static gboolean
 same_part (const char *a, const char *b)
 {
 #ifdef G_OS_WIN32
-	gunichar2 *wa = g_utf8_to_utf16 (a, -1, NULL, NULL, NULL);
-	gunichar2 *wb = g_utf8_to_utf16 (b, -1, NULL, NULL, NULL);
-	gboolean same = wa != NULL && wb != NULL &&
-			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
-
-	g_free (wa);
-	g_free (wb);
-	return same;
+	return nemo_win32_same_name (a, b);
 #else
 	return strcmp (a, b) == 0;
 #endif
@@ -1008,6 +1025,110 @@ set_symlink_tooltip (GtkWidget *button)
 #endif
 }
 
+static void
+add_folder_choices (GtkGrid *grid, int row, MakeLinkDialog *d, const NemoLinkOptions *options, gboolean both)
+{
+	int n = d->n_folders;
+	GtkWidget *group = NULL;
+	int column = 1;
+
+	if (both) {
+		char *text = g_strdup_printf (ngettext ("%d folder:", "%d folders:", n), n);
+
+		add_row_label (grid, row, text);
+		g_free (text);
+	} else {
+		add_row_label (grid, row, _("Link type:"));
+	}
+#ifdef G_OS_WIN32
+	d->folder_junction = add_choice (grid, row, column++, NULL,
+					 ngettext ("_Junction", "_Junctions", n),
+					 (d->supported & NEMO_LINK_JUNCTION) != 0,
+					 options->folder_kind == NEMO_MAKE_JUNCTION);
+	gtk_widget_set_tooltip_text (d->folder_junction,
+		_("Points to a folder by its full path. It is followed by the computer that "
+		  "holds it, so it works the same for everyone on a network share, and needs "
+		  "no special rights. Folders only, on a drive of this computer, and only on "
+		  "NTFS or ReFS."));
+	group = d->folder_junction;
+#endif
+	group = add_choice (grid, row, column++, group,
+			    ngettext ("_Symlink", "_Symlinks", n),
+			    (d->supported & NEMO_LINK_DIR_SYMLINK) != 0,
+			    options->folder_kind == NEMO_MAKE_SYMLINK);
+	set_symlink_tooltip (group);
+	/* Under the file row's Shortcut when both rows show, so the two line up
+	   rather than sitting under Hardlink. */
+	d->folder_shortcut = add_choice (grid, row, both ? 3 : column, group,
+					 ngettext ("Sh_ortcut", "Sh_ortcuts", n),
+					 TRUE, options->folder_kind == NEMO_MAKE_SHORTCUT);
+	set_shortcut_tooltip (d->folder_shortcut);
+}
+
+static void
+add_file_choices (GtkGrid *grid, int row, MakeLinkDialog *d, const NemoLinkOptions *options, gboolean both)
+{
+	int n = d->n_files;
+	GtkWidget *symlink_choice;
+
+	if (both) {
+		char *text = g_strdup_printf (ngettext ("%d file:", "%d files:", n), n);
+
+		add_row_label (grid, row, text);
+		g_free (text);
+	} else {
+		add_row_label (grid, row, _("Link type:"));
+	}
+	symlink_choice = add_choice (grid, row, 1, NULL,
+				     ngettext ("S_ymlink", "S_ymlinks", n),
+				     (d->supported & NEMO_LINK_FILE_SYMLINK) != 0,
+				     options->file_kind == NEMO_MAKE_SYMLINK);
+	set_symlink_tooltip (symlink_choice);
+	d->file_hardlink = add_choice (grid, row, 2, symlink_choice,
+				       ngettext ("_Hardlink", "_Hardlinks", n),
+				       TRUE, options->file_kind == NEMO_MAKE_HARDLINK);
+	add_warning_icon (d->file_hardlink);
+	gtk_widget_set_tooltip_text (d->file_hardlink,
+		_("Careful: a hardlink is a second name for the same file, not a pointer to it. "
+		  "Editing through either name changes both, but many programs save by replacing "
+		  "the file, which quietly splits the two apart. Space is freed only when every "
+		  "name is deleted. Both names have to be on the same drive."));
+	d->file_shortcut = add_choice (grid, row, 3, symlink_choice,
+				       ngettext ("Shortc_ut", "Shortc_uts", n),
+				       TRUE, options->file_kind == NEMO_MAKE_SHORTCUT);
+	set_shortcut_tooltip (d->file_shortcut);
+}
+
+static void
+add_path_choices (GtkGrid *grid, int row, MakeLinkDialog *d, const NemoLinkOptions *options)
+{
+	d->path_label = add_row_label (grid, row, _("Symlink path:"));
+	d->absolute = add_choice (grid, row, 1, NULL, _("_Absolute"), TRUE, !options->relative);
+	d->relative = add_choice (grid, row, 2, d->absolute, _("_Relative"), TRUE, options->relative);
+	gtk_widget_set_tooltip_text (d->relative,
+		_("Keeps working when the link and the original move together. Stops working "
+		  "when either one moves alone."));
+	gtk_widget_set_tooltip_text (d->absolute,
+		_("Keeps working when the link is moved. Stops working when the original is "
+		  "moved, or its drive letter or mount point changes."));
+	/* The path is a separate question from the link type, so it sits a group
+	   apart. The GNOME HIG puts 12 px between groups and 6 within one. A grid
+	   has one row spacing, so the rest goes on the row's widgets. */
+	gtk_widget_set_margin_top (d->path_label, 6);
+	gtk_widget_set_margin_top (d->absolute, 6);
+	gtk_widget_set_margin_top (d->relative, 6);
+}
+
+static void
+add_note (GtkBox *box, const char *text)
+{
+	GtkWidget *note = gtk_label_new (text);
+
+	gtk_widget_set_halign (note, GTK_ALIGN_START);
+	gtk_label_set_line_wrap (GTK_LABEL (note), TRUE);
+	gtk_box_pack_start (box, note, FALSE, FALSE, 0);
+}
+
 gboolean
 nemo_link_options_ask (GtkWindow       *parent,
                        GFile           *destination,
@@ -1017,7 +1138,7 @@ nemo_link_options_ask (GtkWindow       *parent,
                        NemoLinkOptions *options)
 {
 	MakeLinkDialog d = { 0 };
-	GtkWidget *area, *box, *grid, *note;
+	GtkWidget *area, *box, *grid;
 	GList *children, *l;
 	char *dest_path, *title, *text;
 	const char *why = NULL;
@@ -1061,89 +1182,12 @@ nemo_link_options_ask (GtkWindow       *parent,
 	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
 
 	if (n_folders > 0) {
-		GtkWidget *group = NULL;
-		int column = 1;
-
-		if (both) {
-			text = g_strdup_printf (ngettext ("%d folder:", "%d folders:", n_folders), n_folders);
-			add_row_label (GTK_GRID (grid), row, text);
-			g_free (text);
-		} else {
-			add_row_label (GTK_GRID (grid), row, _("Link type:"));
-		}
-#ifdef G_OS_WIN32
-		d.folder_junction = add_choice (GTK_GRID (grid), row, column++, NULL,
-						ngettext ("_Junction", "_Junctions", n_folders),
-						(d.supported & NEMO_LINK_JUNCTION) != 0,
-						options->folder_kind == NEMO_MAKE_JUNCTION);
-		gtk_widget_set_tooltip_text (d.folder_junction,
-			_("Points to a folder by its full path. It is followed by the computer that "
-			  "holds it, so it works the same for everyone on a network share, and needs "
-			  "no special rights. Folders only, on a drive of this computer, and only on "
-			  "NTFS or ReFS."));
-		group = d.folder_junction;
-#endif
-		group = add_choice (GTK_GRID (grid), row, column++, group,
-				    ngettext ("_Symlink", "_Symlinks", n_folders),
-				    (d.supported & NEMO_LINK_DIR_SYMLINK) != 0,
-				    options->folder_kind == NEMO_MAKE_SYMLINK);
-		set_symlink_tooltip (group);
-		/* Under the file row's Shortcut when both rows show, so the two line up
-		   rather than sitting under Hardlink. */
-		d.folder_shortcut = add_choice (GTK_GRID (grid), row, both ? 3 : column, group,
-						ngettext ("Sh_ortcut", "Sh_ortcuts", n_folders),
-						TRUE, options->folder_kind == NEMO_MAKE_SHORTCUT);
-		set_shortcut_tooltip (d.folder_shortcut);
-		row++;
+		add_folder_choices (GTK_GRID (grid), row++, &d, options, both);
 	}
-
 	if (n_files > 0) {
-		GtkWidget *symlink;
-
-		if (both) {
-			text = g_strdup_printf (ngettext ("%d file:", "%d files:", n_files), n_files);
-			add_row_label (GTK_GRID (grid), row, text);
-			g_free (text);
-		} else {
-			add_row_label (GTK_GRID (grid), row, _("Link type:"));
-		}
-		symlink = add_choice (GTK_GRID (grid), row, 1, NULL,
-				      ngettext ("S_ymlink", "S_ymlinks", n_files),
-				      (d.supported & NEMO_LINK_FILE_SYMLINK) != 0,
-				      options->file_kind == NEMO_MAKE_SYMLINK);
-		set_symlink_tooltip (symlink);
-		d.file_hardlink = add_choice (GTK_GRID (grid), row, 2, symlink,
-					      ngettext ("_Hardlink", "_Hardlinks", n_files),
-					      TRUE, options->file_kind == NEMO_MAKE_HARDLINK);
-		add_warning_icon (d.file_hardlink);
-		gtk_widget_set_tooltip_text (d.file_hardlink,
-			_("Careful: a hardlink is a second name for the same file, not a pointer to it. "
-			  "Editing through either name changes both, but many programs save by replacing "
-			  "the file, which quietly splits the two apart. Space is freed only when every "
-			  "name is deleted. Both names have to be on the same drive."));
-		d.file_shortcut = add_choice (GTK_GRID (grid), row, 3, symlink,
-					      ngettext ("Shortc_ut", "Shortc_uts", n_files),
-					      TRUE, options->file_kind == NEMO_MAKE_SHORTCUT);
-		set_shortcut_tooltip (d.file_shortcut);
-		row++;
+		add_file_choices (GTK_GRID (grid), row++, &d, options, both);
 	}
-
-	d.path_label = add_row_label (GTK_GRID (grid), row, _("Symlink path:"));
-	d.absolute = add_choice (GTK_GRID (grid), row, 1, NULL, _("_Absolute"), TRUE, !options->relative);
-	d.relative = add_choice (GTK_GRID (grid), row, 2, d.absolute, _("_Relative"), TRUE, options->relative);
-	gtk_widget_set_tooltip_text (d.relative,
-		_("Keeps working when the link and the original move together. Stops working "
-		  "when either one moves alone."));
-	gtk_widget_set_tooltip_text (d.absolute,
-		_("Keeps working when the link is moved. Stops working when the original is "
-		  "moved, or its drive letter or mount point changes."));
-	/* The path is a separate question from the link type, so it sits a group
-	   apart. The GNOME HIG puts 12 px between groups and 6 within one. A grid
-	   has one row spacing, so the rest goes on the row's widgets. */
-	gtk_widget_set_margin_top (d.path_label, 6);
-	gtk_widget_set_margin_top (d.absolute, 6);
-	gtk_widget_set_margin_top (d.relative, 6);
-	row++;
+	add_path_choices (GTK_GRID (grid), row, &d, options);
 
 	/* Say why something is grayed out. */
 	if (d.supported == 0) {
@@ -1163,20 +1207,14 @@ nemo_link_options_ask (GtkWindow       *parent,
 		text = g_strdup_printf (ngettext ("The new link goes in \"%s\".",
 						  "The new links go in \"%s\".", total),
 					dest_name != NULL ? dest_name : "");
-		note = gtk_label_new (text);
-		gtk_widget_set_halign (note, GTK_ALIGN_START);
-		gtk_label_set_line_wrap (GTK_LABEL (note), TRUE);
-		gtk_box_pack_start (GTK_BOX (box), note, FALSE, FALSE, 0);
+		add_note (GTK_BOX (box), text);
 		g_free (text);
 		g_free (dest_name);
 	}
 
 	gtk_box_pack_start (GTK_BOX (box), grid, FALSE, FALSE, 0);
 	if (why != NULL) {
-		note = gtk_label_new (why);
-		gtk_widget_set_halign (note, GTK_ALIGN_START);
-		gtk_label_set_line_wrap (GTK_LABEL (note), TRUE);
-		gtk_box_pack_start (GTK_BOX (box), note, FALSE, FALSE, 0);
+		add_note (GTK_BOX (box), why);
 	}
 
 	area = gtk_dialog_get_content_area (GTK_DIALOG (d.dialog));

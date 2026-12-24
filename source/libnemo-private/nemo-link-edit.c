@@ -23,6 +23,8 @@
 #include <eel/eel-stock-dialogs.h>
 
 #ifdef G_OS_WIN32
+#include "nemo-link-win32.h"
+
 #include <windows.h>
 
 /* FILE_ID_INFO and FileIdInfo, which MSYS2's headers hide below their default _WIN32_WINNT of 0x601 (Windows 7). Same layout and value. */
@@ -89,20 +91,6 @@ file_id (const char *path, IdInfo *id)
 
 	return found;
 }
-
-/* The names alone, case ignored one UTF-16 unit at a time as NTFS does, for files that have no id to compare. */
-static gboolean
-same_name_ignoring_case (const char *a, const char *b)
-{
-	gunichar2 *wa = g_utf8_to_utf16 (a, -1, NULL, NULL, NULL);
-	gunichar2 *wb = g_utf8_to_utf16 (b, -1, NULL, NULL, NULL);
-	gboolean same = wa != NULL && wb != NULL &&
-			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
-
-	g_free (wa);
-	g_free (wb);
-	return same;
-}
 #endif
 
 /* Whether a and b are one file, links not followed. The files themselves are compared, since no fold of the names matches the file system's: g_utf8_casefold makes "ss" of sharp s (U+00DF), which NTFS keeps apart, and a folder can be case-sensitive. */
@@ -115,7 +103,8 @@ same_file (const char *a, const char *b)
 	if (file_id (a, &ia) && file_id (b, &ib)) {
 		return memcmp (&ia, &ib, sizeof ia) == 0;
 	}
-	return same_name_ignoring_case (a, b);
+	/* No id to compare, so the names alone. */
+	return nemo_win32_same_name (a, b);
 #else
 	GStatBuf sa, sb;
 
@@ -131,10 +120,9 @@ same_file (const char *a, const char *b)
 static gboolean
 one_entry (const char *a, const char *b)
 {
-	GStatBuf sa, sb;
+	GStatBuf info;
 
-	return g_lstat (a, &sa) == 0 && g_lstat (b, &sb) == 0 &&
-	       sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino && sa.st_nlink == 1;
+	return same_file (a, b) && g_lstat (a, &info) == 0 && info.st_nlink == 1;
 }
 #endif
 
@@ -186,13 +174,15 @@ rename_to (const char *path, const char *new_path, GError **error)
 	return FALSE;
 }
 
-/* A name beside path that nothing has, for the new link to be made under
-   before it takes the old one's place. */
+/* A name in dir that nothing has, for the new link to be made under
+   before it takes the old one's place. A long name is left out of it, since
+   a name can't pass 255 bytes. */
 static char *
 spare_path (const char *dir, const char *name)
 {
 	for (;;) {
-		char *spare_name = g_strdup_printf (".%s.edit-%06x", name, g_random_int_range (0, 0xffffff));
+		char *spare_name = g_strdup_printf (".%s.edit-%06x", strlen (name) > 200 ? "link" : name,
+						    g_random_int_range (0, 0xffffff));
 		char *spare = g_build_filename (dir, spare_name, NULL);
 
 		g_free (spare_name);
@@ -431,54 +421,68 @@ add_field (GtkGrid *grid, int row, const char *label_text, const char *value, co
 static const char *
 entry_text (GtkWidget *entry)
 {
-	return entry != NULL ? gtk_entry_get_text (GTK_ENTRY (entry)) : NULL;
+	return gtk_entry_get_text (GTK_ENTRY (entry));
 }
 
-void
-nemo_link_edit_ask (GtkWindow *parent,
-                    GFile     *link)
+/* What the dialog shows for a link or a shortcut, as it was, and the entries it's changed in. */
+typedef struct {
+	char      *path;
+	gboolean   is_lnk;
+	char      *shown_name;
+	char      *target;	/* a link's */
+	NemoLnk    lnk;		/* the rest are a shortcut's */
+	char      *absolute;
+	GtkWidget *name_entry;
+	GtkWidget *target_entry;
+	GtkWidget *absolute_entry;
+	GtkWidget *relative_entry;
+	GtkWidget *portable_entry;
+} LinkFields;
+
+static void
+clear_link_fields (LinkFields *fields)
 {
-	GtkWidget *dialog, *grid, *name_entry;
-	GtkWidget *target_entry = NULL, *absolute_entry = NULL, *relative_entry = NULL, *portable_entry = NULL;
-	char *path, *name, *shown_name = NULL, *target = NULL, *absolute = NULL;
-	gboolean is_lnk;
-	NemoLnk lnk = { 0 };
-	int row = 0;
+	g_free (fields->shown_name);
+	nemo_lnk_clear (&fields->lnk);
+	g_free (fields->absolute);
+	g_free (fields->target);
+	g_free (fields->path);
+}
 
-	path = g_file_get_path (link);
-	if (path == NULL) {
-		eel_show_error_dialog (_("This link can't be edited"),
-				       _("Only a link in a local folder can be edited."), parent);
-		return;
-	}
-	name = g_path_get_basename (path);
-	is_lnk = nemo_link_edit_is_shortcut (link);
+/* fields has the path and is zero otherwise, and is cleared by the caller either way.
+   Returns: (transfer full) (nullable): what to say when it can't be read, free with g_free. NULL when it was */
+static char *
+read_link_fields (GFile *link, LinkFields *fields)
+{
+	char *name = g_path_get_basename (fields->path);
+	char *text = NULL;
 
-	if (is_lnk) {
-		if (!nemo_lnk_read (path, &lnk)) {
-			char *text = g_strdup_printf (_("\"%s\" isn't a shortcut that can be read."), name);
+	fields->is_lnk = nemo_link_edit_is_shortcut (link);
 
-			eel_show_error_dialog (_("This link can't be edited"), text, parent);
-			g_free (text);
-			goto out;
+	if (fields->is_lnk) {
+		if (nemo_lnk_read (fields->path, &fields->lnk)) {
+			/* Shown the way the shell shows it, without the extension. */
+			fields->shown_name = g_strndup (name, strlen (name) - 4);
+			fields->absolute = lnk_absolute (&fields->lnk);
+		} else {
+			text = g_strdup_printf (_("\"%s\" isn't a shortcut that can be read."), name);
 		}
-		/* Shown the way the shell shows it, without the extension. */
-		shown_name = g_strndup (name, strlen (name) - 4);
-		absolute = lnk_absolute (&lnk);
+	} else if (nemo_link_kind (link, NULL) != NEMO_LINK_NONE &&
+		   nemo_link_read_target (link, &fields->target, NULL)) {
+		fields->shown_name = g_strdup (name);
 	} else {
-		GError *error = NULL;
-
-		if (nemo_link_kind (link, NULL) == NEMO_LINK_NONE ||
-		    !nemo_link_read_target (link, &target, &error)) {
-			char *text = g_strdup_printf (_("\"%s\" isn't a symlink or junction."), name);
-
-			eel_show_error_dialog (_("This link can't be edited"), text, parent);
-			g_free (text);
-			g_clear_error (&error);
-			goto out;
-		}
-		shown_name = g_strdup (name);
+		text = g_strdup_printf (_("\"%s\" isn't a symlink or junction."), name);
 	}
+	g_free (name);
+
+	return text;
+}
+
+static GtkWidget *
+build_edit_dialog (GtkWindow *parent, LinkFields *fields)
+{
+	GtkWidget *dialog, *grid;
+	int row = 0;
 
 	dialog = gtk_dialog_new_with_buttons (_("Edit link"), parent,
 					      GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -494,77 +498,105 @@ nemo_link_edit_ask (GtkWindow *parent,
 	gtk_container_set_border_width (GTK_CONTAINER (grid), 12);
 	gtk_box_pack_start (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), grid, TRUE, TRUE, 0);
 
-	name_entry = add_field (GTK_GRID (grid), row++, _("_Name:"), shown_name, NULL);
-	if (is_lnk) {
-		absolute_entry = add_field (GTK_GRID (grid), row++, _("_Absolute path:"), absolute,
-					    _("The full path, such as C:\\Users\\me\\file.txt, or a share path, "
-					      "such as \\\\server\\share\\file.txt."));
-		relative_entry = add_field (GTK_GRID (grid), row++, _("_Relative path:"), lnk.relative_path,
-					    _("The way from the folder the shortcut is in, such as ..\\docs\\file.txt."));
-		portable_entry = add_field (GTK_GRID (grid), row++, _("_Portable path:"), lnk.env_path,
-					    _("A path with environment variables in it, such as "
-					      "%USERPROFILE%\\Documents\\file.txt. Windows follows this one "
-					      "from a shortcut made anywhere."));
-		{
-			GtkWidget *note = gtk_label_new (_("An empty path is left out. At least one is needed."));
+	fields->name_entry = add_field (GTK_GRID (grid), row++, _("_Name:"), fields->shown_name, NULL);
+	if (fields->is_lnk) {
+		GtkWidget *note = gtk_label_new (_("An empty path is left out. At least one is needed."));
 
-			gtk_widget_set_halign (note, GTK_ALIGN_START);
-			gtk_style_context_add_class (gtk_widget_get_style_context (note), "dim-label");
-			gtk_grid_attach (GTK_GRID (grid), note, 1, row++, 1, 1);
-		}
+		fields->absolute_entry = add_field (GTK_GRID (grid), row++, _("_Absolute path:"), fields->absolute,
+						    _("The full path, such as C:\\Users\\me\\file.txt, or a share path, "
+						      "such as \\\\server\\share\\file.txt."));
+		fields->relative_entry = add_field (GTK_GRID (grid), row++, _("_Relative path:"), fields->lnk.relative_path,
+						    _("The way from the folder the shortcut is in, such as ..\\docs\\file.txt."));
+		fields->portable_entry = add_field (GTK_GRID (grid), row++, _("_Portable path:"), fields->lnk.env_path,
+						    _("A path with environment variables in it, such as "
+						      "%USERPROFILE%\\Documents\\file.txt. Windows follows this one "
+						      "from a shortcut made anywhere."));
+
+		gtk_widget_set_halign (note, GTK_ALIGN_START);
+		gtk_style_context_add_class (gtk_widget_get_style_context (note), "dim-label");
+		gtk_grid_attach (GTK_GRID (grid), note, 1, row, 1, 1);
 	} else {
-		target_entry = add_field (GTK_GRID (grid), row++, _("_Points to:"), target,
-					  _("A relative path is followed from the folder the link is in."));
+		fields->target_entry = add_field (GTK_GRID (grid), row, _("_Points to:"), fields->target,
+						  _("A relative path is followed from the folder the link is in."));
 	}
 	gtk_widget_show_all (grid);
 
-	for (;;) {
+	return dialog;
+}
+
+static gboolean
+is_changed (GtkWidget *entry, const char *was)
+{
+	return strcmp (entry_text (entry), was != NULL ? was : "") != 0;
+}
+
+static gboolean
+save_edit (const LinkFields *fields, GError **error)
+{
+	if (fields->is_lnk) {
+		gboolean changed = is_changed (fields->absolute_entry, fields->absolute) ||
+				   is_changed (fields->relative_entry, fields->lnk.relative_path) ||
+				   is_changed (fields->portable_entry, fields->lnk.env_path);
+
+		return nemo_link_edit_shortcut (fields->path, entry_text (fields->name_entry), changed,
+						entry_text (fields->absolute_entry),
+						entry_text (fields->relative_entry),
+						entry_text (fields->portable_entry), error);
+	}
+
+	return nemo_link_edit_symlink (fields->path, entry_text (fields->name_entry),
+				       entry_text (fields->target_entry), error);
+}
+
+static void
+show_save_error (GtkWidget *dialog, const GError *error)
+{
+	GtkWidget *message = gtk_message_dialog_new (GTK_WINDOW (dialog), GTK_DIALOG_MODAL,
+						     GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "%s",
+						     _("The link couldn't be changed"));
+
+	gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (message), "%s", error->message);
+	eel_dialog_set_default (GTK_DIALOG (message), GTK_RESPONSE_OK);
+	gtk_dialog_run (GTK_DIALOG (message));
+	gtk_widget_destroy (message);
+}
+
+void
+nemo_link_edit_ask (GtkWindow *parent,
+                    GFile     *link)
+{
+	LinkFields fields = { 0 };
+	char *problem;
+	GtkWidget *dialog;
+
+	fields.path = g_file_get_path (link);
+	if (fields.path == NULL) {
+		eel_show_error_dialog (_("This link can't be edited"),
+				       _("Only a link in a local folder can be edited."), parent);
+		return;
+	}
+
+	problem = read_link_fields (link, &fields);
+	if (problem != NULL) {
+		eel_show_error_dialog (_("This link can't be edited"), problem, parent);
+		g_free (problem);
+		clear_link_fields (&fields);
+		return;
+	}
+
+	dialog = build_edit_dialog (parent, &fields);
+
+	/* It stays up after a save that failed, so a typo can be fixed rather than typed again. */
+	while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
 		GError *error = NULL;
-		gboolean ok;
 
-		if (gtk_dialog_run (GTK_DIALOG (dialog)) != GTK_RESPONSE_OK) {
+		if (save_edit (&fields, &error)) {
 			break;
 		}
-
-		if (is_lnk) {
-			gboolean changed =
-				g_strcmp0 (entry_text (absolute_entry), absolute) != 0 ||
-				g_strcmp0 (entry_text (relative_entry), lnk.relative_path ? lnk.relative_path : "") != 0 ||
-				g_strcmp0 (entry_text (portable_entry), lnk.env_path ? lnk.env_path : "") != 0;
-
-			ok = nemo_link_edit_shortcut (path, entry_text (name_entry), changed,
-						      entry_text (absolute_entry),
-						      entry_text (relative_entry),
-						      entry_text (portable_entry), &error);
-		} else {
-			ok = nemo_link_edit_symlink (path, entry_text (name_entry),
-						     entry_text (target_entry), &error);
-		}
-		if (ok) {
-			break;
-		}
-
-		/* The dialog stays, so a typo can be fixed rather than typed again. */
-		{
-			GtkWidget *message = gtk_message_dialog_new (GTK_WINDOW (dialog), GTK_DIALOG_MODAL,
-								     GTK_MESSAGE_ERROR, GTK_BUTTONS_OK, "%s",
-								     _("The link couldn't be changed"));
-
-			gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (message), "%s", error->message);
-			eel_dialog_set_default (GTK_DIALOG (message), GTK_RESPONSE_OK);
-			gtk_dialog_run (GTK_DIALOG (message));
-			gtk_widget_destroy (message);
-		}
+		show_save_error (dialog, error);
 		g_error_free (error);
 	}
 
 	gtk_widget_destroy (dialog);
-
- out:
-	g_free (shown_name);
-	nemo_lnk_clear (&lnk);
-	g_free (absolute);
-	g_free (target);
-	g_free (name);
-	g_free (path);
+	clear_link_fields (&fields);
 }

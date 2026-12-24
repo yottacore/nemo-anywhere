@@ -128,6 +128,32 @@ check_file_links (const char *dir)
 	g_free (taken);
 }
 
+#ifndef G_OS_WIN32
+/* The new link is made beside the old one first, under a longer name, which a long name left no room for. Not on Windows, where the whole path would be too long. */
+static void
+check_long_name (const char *dir)
+{
+	char *name = g_strnfill (250, 'n');
+	char *link = g_build_filename (dir, name, NULL);
+	char *target;
+	GError *error = NULL;
+
+	check (nemo_link_create ("one.txt", link, dir, NEMO_LINK_FILE_SYMLINK, NULL));
+	check (nemo_link_edit_symlink (link, name, "two.txt", &error));
+	if (error != NULL) {
+		g_printerr ("%s\n", error->message);
+	}
+	g_clear_error (&error);
+	target = target_of (link);
+	check (g_strcmp0 (target, "two.txt") == 0);
+	g_free (target);
+
+	g_remove (link);
+	g_free (link);
+	g_free (name);
+}
+#endif
+
 /* A folder link, of each kind this machine can make. Whatever was in the
    folder it used to point at is still there. */
 static void
@@ -465,6 +491,9 @@ main (int argc, char **argv)
 	supported = nemo_link_kinds_supported (dir);
 	if (supported & NEMO_LINK_FILE_SYMLINK) {
 		check_file_links (dir);
+#ifndef G_OS_WIN32
+		check_long_name (dir);
+#endif
 		check_symlink_named_lnk (dir);
 		check_other_spelling (dir);
 	} else {

@@ -50,7 +50,7 @@ next_file (GFileEnumerator *enumerator,
     while (priv->current_pos != NULL && info == NULL)
     {
         const gchar *display_name = (const gchar *) priv->current_pos->data;
-        gchar *uri;
+        NemoFavoriteInfo *favorite;
         GFile *file;
 
         /* Advance before doing anything else: every way out of an iteration has
@@ -58,7 +58,10 @@ next_file (GFileEnumerator *enumerator,
          * piling a fresh GError onto *error each pass. */
         priv->current_pos = priv->current_pos->next;
 
-        if (!_nemo_favorites_has_display_name (nemo_favorites_get_default (), display_name))
+        /* Looked up once. A second look by the file could miss one that was here for the first, and end the listing. */
+        favorite = _nemo_favorites_dup_by_display_name (nemo_favorites_get_default (), display_name);
+
+        if (favorite == NULL)
         {
             /* Went away between the listing being taken and us reaching it.
              * Skip it - failing here would throw away the whole folder over one
@@ -67,8 +70,8 @@ next_file (GFileEnumerator *enumerator,
             continue;
         }
 
-        uri = nemo_path_to_fav_uri (display_name);
-        file = g_file_new_for_uri (uri);
+        file = _nemo_favorite_vfs_file_new_for_info (favorite);
+        nemo_favorite_info_free (favorite);
 
         info = g_file_query_info (file,
                                   priv->attributes,
@@ -77,7 +80,6 @@ next_file (GFileEnumerator *enumerator,
                                   error);
 
         g_object_unref (file);
-        g_free (uri);
 
         if (info == NULL)
         {
@@ -191,12 +193,6 @@ nemo_favorite_vfs_file_enumerator_init (G_GNUC_UNUSED NemoFavoriteVfsFileEnumera
 }
 
 static void
-nemo_favorite_vfs_file_enumerator_dispose (GObject *object)
-{
-    G_OBJECT_CLASS (nemo_favorite_vfs_file_enumerator_parent_class)->dispose (object);
-}
-
-static void
 nemo_favorite_vfs_file_enumerator_finalize (GObject *object)
 {
     NemoFavoriteVfsFileEnumerator *self = NEMO_FAVORITE_VFS_FILE_ENUMERATOR(object);
@@ -215,7 +211,6 @@ nemo_favorite_vfs_file_enumerator_class_init (NemoFavoriteVfsFileEnumeratorClass
     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
     GFileEnumeratorClass *enumerator_class = G_FILE_ENUMERATOR_CLASS (klass);
 
-    gobject_class->dispose = nemo_favorite_vfs_file_enumerator_dispose;
     gobject_class->finalize = nemo_favorite_vfs_file_enumerator_finalize;
 
     enumerator_class->next_file = next_file;

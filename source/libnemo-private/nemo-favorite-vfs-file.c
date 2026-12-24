@@ -87,6 +87,22 @@ is_root_file (NemoFavoriteVfsFile *file)
     return g_strcmp0 (priv->uri, ROOT_URI) == 0;
 }
 
+/* The file a favorite stands for, or NULL for the root and for a name that isn't in the list.
+ * Returns: (transfer full) (nullable): unref with g_object_unref */
+static GFile *
+real_file_of (GFile *file)
+{
+    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+
+    return priv->info != NULL && priv->info->uri != NULL ? g_file_new_for_uri (priv->info->uri) : NULL;
+}
+
+static void
+not_supported (GError **error)
+{
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, _("Operation not supported"));
+}
+
 static GFile *
 file_dup (GFile *file)
 {
@@ -116,21 +132,9 @@ file_equal (GFile *file1,
 static gboolean
 file_is_native (GFile *file)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
-    {
-        GFile *real_file;
-        gboolean is_really_native;
-
-        real_file = g_file_new_for_uri (priv->info->uri);
-        is_really_native = g_file_is_native (real_file);
-
-        g_object_unref (real_file);
-        return is_really_native;
-    }
-
-    return FALSE;
+    return real != NULL && g_file_is_native (real);
 }
 
 static gboolean
@@ -162,20 +166,11 @@ file_get_basename (GFile *file)
 static gchar *
 file_get_path (GFile *file)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (file_is_native (file))
+    if (real != NULL && g_file_is_native (real))
     {
-        GFile *real_file;
-        gchar *ret;
-
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        // file can't be native without an info, so we don't need to check for null here
-        ret = g_file_get_path (real_file);
-        g_object_unref (real_file);
-
-        return ret;
+        return g_file_get_path (real);
     }
 
     // GtkFileChooser checks for a path (and not null) before allowing a shortcut to
@@ -301,7 +296,7 @@ static GFile *
 file_resolve_relative_path (GFile       *file,
                             const gchar *relative_path)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     GFile *relative_file;
     gchar *uri;
 
@@ -310,16 +305,9 @@ file_resolve_relative_path (GFile       *file,
         return g_file_new_for_path (relative_path);
     }
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        relative_file = g_file_resolve_relative_path (real_file,
-                                                      relative_path);
-
-        g_object_unref (real_file);
-        return relative_file;
+        return g_file_resolve_relative_path (real, relative_path);
     }
 
     if (g_strcmp0 (relative_path, ".") == 0)
@@ -351,21 +339,11 @@ file_set_display_name (GFile         *file,
                        GCancellable  *cancellable,
                        GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        GFile *ret;
-
-        real_file = g_file_new_for_uri (priv->info->uri);
-        ret = g_file_set_display_name (real_file,
-                                       display_name,
-                                       cancellable,
-                                       error);
-        g_object_unref (real_file);
-
-        return ret;
+        return g_file_set_display_name (real, display_name, cancellable, error);
     }
 
     g_set_error_literal (error, G_IO_ERROR,
@@ -382,25 +360,14 @@ file_enumerate_children(GFile               *file,
                         GCancellable        *cancellable,
                         GError             **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     GFileEnumerator *enumerator;
-
-    if (priv->info != NULL && priv->info->uri != NULL)
-    {
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        enumerator = g_file_enumerate_children (real_file,
-                                                attributes,
-                                                flags,
-                                                cancellable,
-                                                error);
-
-        g_object_unref (real_file);
-        return enumerator;
-    }
-
     GList *uris;
+
+    if (real != NULL)
+    {
+        return g_file_enumerate_children (real, attributes, flags, cancellable, error);
+    }
 
     uris = _nemo_favorites_get_display_names (nemo_favorites_get_default ());
     enumerator = nemo_favorite_vfs_file_enumerator_new (file,
@@ -424,6 +391,176 @@ mimetype_or_default (const gchar *mimetype)
     return mimetype;
 }
 
+/* What the real file says, under the favorite's name and as a link to it. NULL with the error set when it can't be asked.
+ * Returns: (transfer full) (nullable): unref with g_object_unref */
+static GFileInfo *
+info_from_real (GFile                  *real,
+                const NemoFavoriteInfo *favorite,
+                const char             *attributes,
+                GFileQueryInfoFlags     flags,
+                GCancellable           *cancellable,
+                GError                **error)
+{
+    GFileInfo *info = g_file_query_info (real, attributes, flags, cancellable, error);
+    g_autofree gchar *local_path = NULL;
+
+    if (info == NULL)
+    {
+        return NULL;
+    }
+
+    local_path = g_file_get_path (real);
+
+    g_file_info_set_display_name (info, favorite->display_name);
+    g_file_info_set_name (info, favorite->display_name);
+    g_file_info_set_is_symlink (info, TRUE);
+    g_file_info_set_symlink_target (info, local_path != NULL ? local_path : favorite->uri);
+
+    // Recent sets this also. If it's set, this uri is used to display the "location"
+    // for the file (the directory in which real file resides).
+    g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI, favorite->uri);
+
+    g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_TRUE);
+
+    return info;
+}
+
+/* Still in our favorites list, but gone for now.
+ * Returns: (transfer full): unref with g_object_unref */
+static GFileInfo *
+info_for_missing (const NemoFavoriteInfo *favorite)
+{
+    GFileInfo *info = g_file_info_new ();
+    GIcon *icon;
+    gchar *content_type;
+
+    g_file_info_set_display_name (info, favorite->display_name);
+    g_file_info_set_name (info, favorite->display_name);
+    g_file_info_set_file_type (info, G_FILE_TYPE_SYMBOLIC_LINK);
+    g_file_info_set_is_symlink (info, TRUE);
+    g_file_info_set_symlink_target (info, favorite->uri);
+    g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI, favorite->uri);
+
+    /* Prevent showing a 'thumbnailing' icon */
+    g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_THUMBNAILING_FAILED, TRUE);
+
+    /* This will keep the sort position the same for missing or unmounted files */
+    g_file_info_set_attribute_string (info, FAVORITE_METADATA_KEY, META_TRUE);
+    g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_FALSE);
+
+    /* An entry stored without its mimetype half still has to draw
+     * something - a NULL here used to cascade into 4 criticals. */
+    content_type = g_content_type_from_mime_type (mimetype_or_default (favorite->cached_mimetype));
+
+    if (content_type != NULL)
+    {
+        icon = g_content_type_get_icon (content_type);
+
+        if (icon != NULL)
+        {
+            g_file_info_set_icon (info, icon);
+            g_object_unref (icon);
+        }
+
+        icon = g_content_type_get_symbolic_icon (content_type);
+
+        if (icon != NULL)
+        {
+            g_file_info_set_symbolic_icon (info, icon);
+            g_object_unref (icon);
+        }
+
+        g_free (content_type);
+    }
+
+    return info;
+}
+
+static void
+add_root_metadata (GFileInfo *info)
+{
+    gchar **entries;
+    gint i;
+
+    G_LOCK (settings);
+
+    entries = nemo_config_get_strv (settings, FAVORITE_DCONF_METADATA_KEY);
+
+    for (i = 0; entries != NULL && entries[i] != NULL; i++)
+    {
+        gchar **t_n_v = g_strsplit (entries[i], "==", 3);
+
+        if (g_strv_length (t_n_v) == 3)
+        {
+            if (g_strcmp0 (t_n_v[0], "string") == 0)
+            {
+                g_file_info_set_attribute_string (info, t_n_v[1], t_n_v[2]);
+            }
+            else
+            if (g_strcmp0 (t_n_v[0], "strv") == 0)
+            {
+                gchar **members = g_strsplit (t_n_v[2], "|", -1);
+
+                g_file_info_set_attribute_stringv (info, t_n_v[1], members);
+
+                g_strfreev (members);
+            }
+        }
+
+        g_strfreev (t_n_v);
+    }
+
+    g_strfreev (entries);
+
+    G_UNLOCK (settings);
+}
+
+/* Returns: (transfer full): unref with g_object_unref */
+static GFileInfo *
+info_for_root (const char *attributes)
+{
+    GFileAttributeMatcher *matcher = g_file_attribute_matcher_new (attributes);
+    GFileInfo *info = g_file_info_new ();
+    GIcon *icon;
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_NAME))
+        g_file_info_set_name (info, "/");
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME))
+        g_file_info_set_display_name (info, _("Favorites"));
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_TYPE))
+        g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_ICON))
+    {
+        icon = g_themed_icon_new ("user-bookmarks");
+        g_file_info_set_icon (info, icon);
+
+        g_object_unref (icon);
+    }
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_SYMBOLIC_ICON))
+    {
+        icon = g_themed_icon_new ("user-bookmarks-symbolic");
+        g_file_info_set_symbolic_icon (info, icon);
+        g_object_unref (icon);
+    }
+
+    if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_GVFS_BACKEND))
+        g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_GVFS_BACKEND, "favorites");
+
+    if (g_file_attribute_matcher_matches (matcher, FAVORITE_AVAILABLE_METADATA_KEY))
+        g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_TRUE);
+
+    if (g_file_attribute_matcher_enumerate_namespace (matcher, "metadata"))
+        add_root_metadata (info);
+
+    g_file_attribute_matcher_unref (matcher);
+
+    return info;
+}
+
 static GFileInfo *
 file_query_info (GFile               *file,
                  const char          *attributes,
@@ -432,188 +569,36 @@ file_query_info (GFile               *file,
                  GError             **error)
 {
     NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     GFileInfo *info;
-    GIcon *icon;
 
-    info = NULL;
-
-    if (priv->info != NULL)
+    if (real != NULL)
     {
-        if (!priv->info->uri)
+        info = info_from_real (real, priv->info, attributes, flags, cancellable, error);
+
+        if (info == NULL)
         {
-            g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "File not found");
-            return NULL;
-        }
-
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        info = g_file_query_info (real_file, attributes, flags, cancellable, error);
-
-        if (info != NULL)
-        {
-            gchar *local_path;
-
-            g_file_info_set_display_name (info, priv->info->display_name);
-            g_file_info_set_name (info, priv->info->display_name);
-            g_file_info_set_is_symlink (info, TRUE);
-
-            local_path = g_file_get_path (real_file);
-
-            if (local_path != NULL)
-            {
-                g_file_info_set_symlink_target (info, local_path);
-                g_free (local_path);
-            }
-            else
-            {
-                g_file_info_set_symlink_target (info, priv->info->uri);
-            }
-
-            // Recent sets this also. If it's set, this uri is used to display the "location"
-            // for the file (the directory in which real file resides).
-            g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI, priv->info->uri);
-
-            g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_TRUE);
-        }
-        else
-        {
-            // Still in our favorites list, but gone for now.
             g_clear_error (error);
-            gchar *content_type;
-
-            info = g_file_info_new ();
-
-            g_file_info_set_display_name (info, priv->info->display_name);
-            g_file_info_set_name (info, priv->info->display_name);
-            g_file_info_set_file_type (info, G_FILE_TYPE_SYMBOLIC_LINK);
-            g_file_info_set_is_symlink (info, TRUE);
-            g_file_info_set_symlink_target (info, priv->info->uri);
-            g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI, priv->info->uri);
-
-            /* Prevent showing a 'thumbnailing' icon */
-            g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_THUMBNAILING_FAILED, TRUE);
-
-            /* This will keep the sort position the same for missing or unmounted files */
-            g_file_info_set_attribute_string (info, FAVORITE_METADATA_KEY, META_TRUE);
-            g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_FALSE);
-
-            /* An entry stored without its mimetype half still has to draw
-             * something - a NULL here used to cascade into 4 criticals. */
-            content_type = g_content_type_from_mime_type (mimetype_or_default (priv->info->cached_mimetype));
-
-            if (content_type != NULL)
-            {
-                icon = g_content_type_get_icon (content_type);
-
-                if (icon != NULL)
-                {
-                    g_file_info_set_icon (info, icon);
-                    g_object_unref (icon);
-                }
-
-                icon = g_content_type_get_symbolic_icon (content_type);
-
-                if (icon != NULL)
-                {
-                    g_file_info_set_symbolic_icon (info, icon);
-                    g_object_unref (icon);
-                }
-
-                g_free (content_type);
-            }
+            info = info_for_missing (priv->info);
         }
-
-        g_object_unref (real_file);
 
         return info;
     }
 
+    if (priv->info != NULL)
+    {
+        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "File not found");
+        return NULL;
+    }
+
     if (is_root_file (NEMO_FAVORITE_VFS_FILE (file)))
     {
-        GFileAttributeMatcher *matcher = g_file_attribute_matcher_new (attributes);
-
-        info = g_file_info_new ();
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_NAME))
-            g_file_info_set_name (info, "/");
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME))
-            g_file_info_set_display_name (info, _("Favorites"));
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_TYPE))
-            g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_ICON))
-        {
-            icon = g_themed_icon_new ("user-bookmarks");
-            g_file_info_set_icon (info, icon);
-
-            g_object_unref (icon);
-        }
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_STANDARD_SYMBOLIC_ICON))
-        {
-            icon = g_themed_icon_new ("user-bookmarks-symbolic");
-            g_file_info_set_symbolic_icon (info, icon);
-            g_object_unref (icon);
-        }
-
-        if (g_file_attribute_matcher_matches (matcher, G_FILE_ATTRIBUTE_GVFS_BACKEND))
-            g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_GVFS_BACKEND, "favorites");
-
-        if (g_file_attribute_matcher_matches (matcher, FAVORITE_AVAILABLE_METADATA_KEY))
-            g_file_info_set_attribute_string (info, FAVORITE_AVAILABLE_METADATA_KEY, META_TRUE);
-
-        if (g_file_attribute_matcher_enumerate_namespace (matcher, "metadata"))
-        {
-            G_LOCK (settings);
-
-            gchar **entries = nemo_config_get_strv (settings, FAVORITE_DCONF_METADATA_KEY);
-
-            if (entries != NULL)
-            {
-                gint i;
-
-                for (i = 0; entries[i] != NULL; i++)
-                {
-                    gchar **t_n_v;
-
-                    t_n_v = g_strsplit (entries[i], "==", 3);
-
-                    if (g_strv_length (t_n_v) == 3)
-                    {
-                        if (g_strcmp0 (t_n_v[0], "string") == 0)
-                        {
-                            g_file_info_set_attribute_string (info, t_n_v[1], t_n_v[2]);
-                        }
-                        else
-                        if (g_strcmp0 (t_n_v[0], "strv") == 0)
-                        {
-                            gchar **members = g_strsplit (t_n_v[2], "|", -1);
-
-                            g_file_info_set_attribute_stringv (info, t_n_v[1], members);
-
-                            g_strfreev (members);
-                        }
-                    }
-
-                    g_strfreev (t_n_v);
-                }
-            }
-
-            g_strfreev (entries);
-
-            G_UNLOCK (settings);
-        }
-
-        g_file_attribute_matcher_unref (matcher);
-    }
-    else
-    {
-        g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Can't retrieve info for favorite file");
+        return info_for_root (attributes);
     }
 
-    return info;
+    g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Can't retrieve info for favorite file");
+
+    return NULL;
 }
 
 static GFileInfo *
@@ -622,21 +607,15 @@ file_query_filesystem_info (GFile         *file,
                             GCancellable  *cancellable,
                             GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     GFileInfo *info;
     GFileAttributeMatcher *matcher;
 
     matcher = g_file_attribute_matcher_new (attributes);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        info = g_file_query_filesystem_info (real_file,
-                                             attributes,
-                                             cancellable,
-                                             error);
+        info = g_file_query_filesystem_info (real, attributes, cancellable, error);
 
         /* An unmounted or deleted target returns NULL, with the reason already
          * in *error - there is nothing here to decorate. */
@@ -647,7 +626,6 @@ file_query_filesystem_info (GFile         *file,
                                                G_FILE_ATTRIBUTE_FILESYSTEM_READONLY, TRUE);
         }
 
-        g_object_unref (real_file);
         g_file_attribute_matcher_unref (matcher);
         return info;
     }
@@ -683,20 +661,11 @@ file_find_enclosing_mount (GFile         *file,
                            GCancellable  *cancellable,
                            GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GMount *mount;
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        mount = g_file_find_enclosing_mount (real_file,
-                                             cancellable,
-                                             error);
-
-        g_object_unref (real_file);
-        return mount;
+        return g_file_find_enclosing_mount (real, cancellable, error);
     }
 
     g_set_error_literal (error, G_IO_ERROR,
@@ -711,20 +680,11 @@ file_query_settable_attributes (GFile         *file,
                                 GCancellable  *cancellable,
                                 GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFileAttributeInfoList *list;
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        list = g_file_query_settable_attributes (real_file,
-                                                 cancellable,
-                                                 error);
-
-        g_object_unref (real_file);
-        return list;
+        return g_file_query_settable_attributes (real, cancellable, error);
     }
 
     return g_file_attribute_info_list_new ();
@@ -735,20 +695,12 @@ file_query_writable_namespaces (GFile         *file,
                                 GCancellable  *cancellable,
                                 GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     GFileAttributeInfoList *list;
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        list = g_file_query_writable_namespaces (real_file,
-                                                 cancellable,
-                                                 error);
-
-        g_object_unref (real_file);
-        return list;
+        return g_file_query_writable_namespaces (real, cancellable, error);
     }
 
     list = g_file_attribute_info_list_new ();
@@ -761,11 +713,26 @@ file_query_writable_namespaces (GFile         *file,
     return list;
 }
 
+/* A row is "type==name==value". One written by hand with no "==" has no name, and is nobody's. */
+static gboolean
+row_is_for (const gchar *row,
+            const gchar *attr_name)
+{
+    gchar **t_n_v = g_strsplit (row, "==", 3);
+    gboolean ours = t_n_v[0] != NULL && t_n_v[1] != NULL && strcmp (t_n_v[1], attr_name) == 0;
+
+    g_strfreev (t_n_v);
+
+    return ours;
+}
+
+/* Puts entry where the name's first row was, or at the end, and drops the name's other rows. With no entry it only drops them. */
 static void
-remove_root_metadata (const gchar *attr_name)
+rewrite_root_metadata (const gchar *attr_name,
+                       const gchar *entry)
 {
     GPtrArray *new_array;
-    gchar **old_metadata, **new_metadata;
+    gchar **old_metadata;
     NemoConfigGroup *group;
     gint i;
 
@@ -782,35 +749,39 @@ remove_root_metadata (const gchar *attr_name)
         return;
     }
 
-    new_array = g_ptr_array_new ();
+    new_array = g_ptr_array_new_with_free_func (g_free);
 
     for (i = 0; old_metadata[i] != NULL; i++)
     {
-        gchar **t_n_v;
-
-        t_n_v = g_strsplit (old_metadata[i], "==", 3);
-
-        /* An entry with no "==" splits to one element, so t_n_v[1] is the
-           terminator and t_n_v[2] would be past the end - keep the row rather
-           than read off it. */
-        if (t_n_v[0] == NULL || t_n_v[1] == NULL ||
-            g_strcmp0 (t_n_v[1], attr_name) != 0)
+        if (!row_is_for (old_metadata[i], attr_name))
         {
             g_ptr_array_add (new_array, g_strdup (old_metadata[i]));
         }
+        else if (entry != NULL)
+        {
+            g_ptr_array_add (new_array, g_strdup (entry));
+            entry = NULL;
+        }
+    }
 
-        g_strfreev (t_n_v);
+    if (entry != NULL)
+    {
+        g_ptr_array_add (new_array, g_strdup (entry));
     }
 
     g_ptr_array_add (new_array, NULL);
     g_strfreev (old_metadata);
 
-    new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
-
-    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
-    g_strfreev (new_metadata);
+    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_array->pdata);
+    g_ptr_array_unref (new_array);
 
     g_rec_mutex_unlock (&root_metadata_write_lock);
+}
+
+static void
+remove_root_metadata (const gchar *attr_name)
+{
+    rewrite_root_metadata (attr_name, NULL);
 }
 
 static void
@@ -818,25 +789,7 @@ set_or_update_root_metadata (const gchar        *attr_name,
                              const gpointer      value,
                              GFileAttributeType  type)
 {
-    GPtrArray *new_array;
-    gchar **old_metadata, **new_metadata;
-    gint i;
-    gchar *entry;
-    gboolean exists;
-    NemoConfigGroup *group;
-
-    g_rec_mutex_lock (&root_metadata_write_lock);
-
-    G_LOCK (settings);
-    group = settings;
-    old_metadata = nemo_config_get_strv (group, FAVORITE_DCONF_METADATA_KEY);
-    G_UNLOCK (settings);
-
-    if (old_metadata == NULL)
-    {
-        g_rec_mutex_unlock (&root_metadata_write_lock);
-        return;
-    }
+    g_autofree gchar *entry = NULL;
 
     switch (type)
     {
@@ -854,54 +807,10 @@ set_or_update_root_metadata (const gchar        *attr_name,
         }
         default:
             g_warn_if_reached ();
-            g_strfreev (old_metadata);
-            g_rec_mutex_unlock (&root_metadata_write_lock);
             return;
     }
 
-    exists = FALSE;
-    new_array = g_ptr_array_new ();
-
-    for (i = 0; old_metadata[i] != NULL; i++)
-    {
-        gchar **t_n_v;
-
-        t_n_v = g_strsplit (old_metadata[i], "==", 3);
-
-        /* Same guard as the remove path: a row with no "==" has no t_n_v[1].
-         * A second row for the same name, written by hand, is dropped, since
-         * entry can only be in the list once or it's freed twice. */
-        if (t_n_v[0] != NULL && t_n_v[1] != NULL &&
-            g_strcmp0 (t_n_v[1], attr_name) == 0)
-        {
-            if (!exists)
-            {
-                g_ptr_array_add (new_array, entry);
-            }
-            exists = TRUE;
-        }
-        else
-        {
-            g_ptr_array_add (new_array, g_strdup (old_metadata[i]));
-        }
-
-        g_strfreev (t_n_v);
-    }
-
-    if (!exists)
-    {
-        g_ptr_array_add (new_array, entry);
-    }
-
-    g_ptr_array_add (new_array, NULL);
-    g_strfreev (old_metadata);
-
-    new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
-
-    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
-    g_strfreev (new_metadata);
-
-    g_rec_mutex_unlock (&root_metadata_write_lock);
+    rewrite_root_metadata (attr_name, entry);
 }
 
 static gboolean
@@ -914,23 +823,12 @@ file_set_attribute (GFile                *file,
                     GError              **error)
 {
     NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     gboolean ret;
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        ret = g_file_set_attribute (real_file,
-                                    attribute,
-                                    type,
-                                    value_p,
-                                    flags,
-                                    cancellable,
-                                    error);
-
-        g_object_unref (real_file);
-        return ret;
+        return g_file_set_attribute (real, attribute, type, value_p, flags, cancellable, error);
     }
 
     ret = FALSE;
@@ -991,19 +889,12 @@ file_set_attributes_from_info (GFile                *file,
                                GCancellable         *cancellable,
                                GError              **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
     gboolean res;
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        gboolean ret = FALSE;
-        real_file = g_file_new_for_uri (priv->info->uri);
-
-        ret = g_file_set_attributes_from_info (real_file, info, flags, cancellable, error);
-
-        g_object_unref (real_file);
-        return ret;
+        return g_file_set_attributes_from_info (real, info, flags, cancellable, error);
     }
 
     res = TRUE;
@@ -1051,23 +942,14 @@ file_read_fn (GFile         *file,
               GCancellable  *cancellable,
               GError       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        GFileInputStream *stream;
-
-        stream = g_file_read (real_file, cancellable, error);
-
-        g_object_unref (real_file);
-        return stream;
+        return g_file_read (real, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1078,26 +960,15 @@ file_append_to (GFile             *file,
                 GCancellable      *cancellable,
                 GError           **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        GFileOutputStream *stream;
-
-        stream = g_file_append_to (real_file,
-                                   flags,
-                                   cancellable,
-                                   error);
-
-        g_object_unref (real_file);
-        return stream;
+        return g_file_append_to (real, flags, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
+
     return NULL;
 }
 
@@ -1109,28 +980,14 @@ file_replace (GFile             *file,
               GCancellable      *cancellable,
               GError           **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        GFileOutputStream *stream;
-
-        stream = g_file_replace (real_file,
-                                 etag,
-                                 make_backup,
-                                 flags,
-                                 cancellable,
-                                 error);
-
-        g_object_unref (real_file);
-        return stream;
+        return g_file_replace (real, etag, make_backup, flags, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1140,24 +997,14 @@ file_open_readwrite (GFile                      *file,
                      GCancellable               *cancellable,
                      GError                    **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFileIOStream *res;
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        res = g_file_open_readwrite (real_file,
-                                     cancellable,
-                                     error);
-
-        g_object_unref (real_file);
-        return res;
+        return g_file_open_readwrite (real, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1170,27 +1017,14 @@ file_replace_readwrite (GFile                      *file,
                         GCancellable               *cancellable,
                         GError                    **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFileIOStream *res;
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        res = g_file_replace_readwrite (real_file,
-                                        etag,
-                                        make_backup,
-                                        flags,
-                                        cancellable,
-                                        error);
-
-        g_object_unref (real_file);
-        return res;
+        return g_file_replace_readwrite (real, etag, make_backup, flags, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1216,9 +1050,7 @@ file_delete (GFile         *file,
         return TRUE;
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return FALSE;
 }
@@ -1240,28 +1072,14 @@ file_copy (GFile                  *source,
            gpointer                progress_callback_data,
            GError                **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (source));
+    g_autoptr (GFile) real = real_file_of (source);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        gboolean res;
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        res = g_file_copy (real_file,
-                           destination,
-                           flags,
-                           cancellable,
-                           progress_callback,
-                           progress_callback_data,
-                           error);
-
-        g_object_unref (real_file);
-        return res;
+        return g_file_copy (real, destination, flags, cancellable, progress_callback, progress_callback_data, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return FALSE;
 }
@@ -1272,31 +1090,19 @@ file_monitor_dir (GFile              *file,
                   GCancellable       *cancellable,
                   GError            **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        GFileMonitor *monitor;
-
-        real_file = g_file_new_for_uri (priv->info->uri);
-        monitor = g_file_monitor_directory (real_file,
-                                            flags,
-                                            cancellable,
-                                            error);
-        g_object_unref (real_file);
-
-        return monitor;
+        return g_file_monitor_directory (real, flags, cancellable, error);
     }
-    else
+
     if (is_root_file (NEMO_FAVORITE_VFS_FILE (file)))
     {
         return nemo_favorite_vfs_file_monitor_new ();
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1307,26 +1113,14 @@ file_monitor_file (GFile              *file,
                    GCancellable       *cancellable,
                    GError            **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        GFile *real_file;
-        GFileMonitor *monitor;
-
-        real_file = g_file_new_for_uri (priv->info->uri);
-        monitor = g_file_monitor_file (real_file,
-                                       flags,
-                                       cancellable,
-                                       error);
-        g_object_unref (real_file);
-
-        return monitor;
+        return g_file_monitor_file (real, flags, cancellable, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return NULL;
 }
@@ -1342,30 +1136,15 @@ file_measure_disk_usage (GFile                         *file,
                          guint64                       *num_files,
                          GError                       **error)
 {
-    NemoFavoriteVfsFilePrivate *priv = nemo_favorite_vfs_file_get_instance_private (NEMO_FAVORITE_VFS_FILE (file));
+    g_autoptr (GFile) real = real_file_of (file);
 
-    if (priv->info != NULL && priv->info->uri != NULL)
+    if (real != NULL)
     {
-        gboolean res;
-        GFile *real_file = g_file_new_for_uri (priv->info->uri);
-
-        res = g_file_measure_disk_usage (real_file,
-                                         flags,
-                                         cancellable,
-                                         progress_callback,
-                                         progress_data,
-                                         disk_usage,
-                                         num_dirs,
-                                         num_files,
-                                         error);
-
-        g_object_unref (real_file);
-        return res;
+        return g_file_measure_disk_usage (real, flags, cancellable, progress_callback, progress_data,
+                                          disk_usage, num_dirs, num_files, error);
     }
 
-    g_set_error_literal (error, G_IO_ERROR,
-                         G_IO_ERROR_NOT_SUPPORTED,
-                        _("Operation not supported"));
+    not_supported (error);
 
     return FALSE;
 }
@@ -1482,7 +1261,6 @@ GFile *_nemo_favorite_vfs_file_new_for_info (NemoFavoriteInfo *info)
 
     priv->uri = nemo_path_to_fav_uri (info->display_name);
     priv->info = nemo_favorite_info_copy (info);
-    ensure_metadata_store (new_file);
 
     return G_FILE (new_file);
 }
