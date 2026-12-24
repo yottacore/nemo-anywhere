@@ -632,6 +632,51 @@ drive_root (const char *path)
 	return g_strdup_printf ("%c:\\", path[0]);
 }
 
+/* Where the walk goes on from after a link in walked that points at target. What
+   the target names goes in front of what is left to walk.
+   Returns: (transfer full) (nullable): free with g_free. NULL when nothing here can say */
+static char *
+follow (const char *walked,
+        const char *target,
+        GQueue     *parts)
+{
+	gsize name_length = volume_name_length (target);
+	const char *rest = target;
+	char *root;
+
+	if (name_length > 0) {
+		/* A folder a volume is mounted at. Its root isn't in any listing, so it's taken as there, and the names after it are read as usual. */
+		push_parts (parts, target + name_length, "\\/");
+		return g_strdup_printf ("\\\\?\\%.*s\\", (int) (name_length - 4), target + 4);
+	}
+
+	if (g_str_has_prefix (rest, "\\??\\") || g_str_has_prefix (rest, "\\\\?\\")) {
+		rest += 4;
+	}
+	root = drive_root (rest);
+	if (root != NULL) {
+		push_parts (parts, rest + 2, "\\/");
+		return root;
+	}
+	if (rest[0] == '\\' || rest[0] == '/') {
+		root = drive_root (walked);
+		if (root != NULL) {
+			push_parts (parts, rest + 1, "\\/");
+		}
+		return root;
+	}
+	if (rest[0] != '\0' && rest[1] == ':') {
+		/* "C:name", relative to a drive's own folder. Nothing makes
+		   one, and nothing here can say where it goes. */
+		return NULL;
+	}
+
+	/* Relative: from the link's own folder, which is what walked is. Only \
+	   splits it, as only \ does for Windows. */
+	push_parts (parts, rest, "\\");
+	return g_strdup (walked);
+}
+
 #define MAX_LINK_HOPS 63	/* what Windows itself follows */
 
 gboolean
@@ -654,102 +699,41 @@ nemo_win32_link_leads_nowhere_here (const char *link_path)
 	g_queue_push_head (&parts, g_path_get_basename (link_path));
 
 	while ((part = g_queue_pop_head (&parts)) != NULL) {
-		char *candidate, *target = NULL, *root;
-		const char *rest;
+		char *candidate = NULL, *target = NULL, *next = NULL;
 		DWORD attributes, tag;
 
 		if (strcmp (part, ".") == 0) {
-			g_free (part);
-			continue;
-		}
-		if (strcmp (part, "..") == 0) {
-			char *up = g_path_get_dirname (walked);
-
-			g_free (walked);
-			walked = up;
-			g_free (part);
-			continue;
-		}
-
-		/* No name contains these. The lookup below would read / as a
-		   separator and the rest as a pattern. */
-		if (strpbrk (part, "/*?<>\"|") != NULL) {
+			next = g_strdup (walked);
+		} else if (strcmp (part, "..") == 0) {
+			next = g_path_get_dirname (walked);
+		} else if (strpbrk (part, "/*?<>\"|") != NULL) {
+			/* No name contains these. The lookup below would read / as a
+			   separator and the rest as a pattern. */
 			nowhere = TRUE;
-			g_free (part);
-			break;
-		}
-
-		candidate = g_build_filename (walked, part, NULL);
-		g_free (part);
-
-		if (!read_entry (candidate, &attributes, &tag)) {
-			nowhere = TRUE;
-			g_free (candidate);
-			break;
-		}
-		if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) {
-			g_free (walked);
-			walked = candidate;
-			continue;
-		}
-
-		if (++hops > MAX_LINK_HOPS) {
-			nowhere = TRUE;
-			g_free (candidate);
-			break;
-		}
-		/* Not knowing isn't broken. */
-		if (!nemo_win32_link_read_target (candidate, &target, NULL) ||
-		    target_is_remote (target)) {
-			g_free (target);
-			g_free (candidate);
-			break;
-		}
-
-		rest = target;
-		if (volume_name_length (rest) > 0) {
-			/* A folder a volume is mounted at. Its root isn't in any listing, so it's taken as there, and the names after it are read as usual. */
-			gsize name_length = volume_name_length (rest);
-
-			g_free (walked);
-			walked = g_strdup_printf ("\\\\?\\%.*s\\", (int) (name_length - 4), rest + 4);
-			push_parts (&parts, rest + name_length, "\\/");
-			g_free (target);
-			g_free (candidate);
-			continue;
-		}
-		if (g_str_has_prefix (rest, "\\??\\") || g_str_has_prefix (rest, "\\\\?\\")) {
-			rest += 4;
-		}
-		root = drive_root (rest);
-		if (root != NULL) {
-			g_free (walked);
-			walked = root;
-			push_parts (&parts, rest + 2, "\\/");
-		} else if (rest[0] == '\\' || rest[0] == '/') {
-			root = drive_root (walked);
-			if (root == NULL) {
-				g_free (target);
-				g_free (candidate);
-				break;
-			}
-			g_free (walked);
-			walked = root;
-			push_parts (&parts, rest + 1, "\\/");
-		} else if (rest[0] != '\0' && rest[1] == ':') {
-			/* "C:name", relative to a drive's own folder. Nothing makes
-			   one, and nothing here can say where it goes. */
-			g_free (target);
-			g_free (candidate);
-			break;
 		} else {
-			/* Relative: from the link's own folder, which is what walked
-			   still is. Only \ splits it, as only \ does for Windows. */
-			push_parts (&parts, rest, "\\");
+			candidate = g_build_filename (walked, part, NULL);
+
+			if (!read_entry (candidate, &attributes, &tag)) {
+				nowhere = TRUE;
+			} else if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) {
+				next = g_steal_pointer (&candidate);
+			} else if (++hops > MAX_LINK_HOPS) {
+				nowhere = TRUE;
+			} else if (nemo_win32_link_read_target (candidate, &target, NULL) &&
+				   !target_is_remote (target)) {
+				next = follow (walked, target, &parts);
+			}
+			/* Not knowing isn't broken, so a target that can't be read or placed only ends it. */
 		}
 
 		g_free (target);
 		g_free (candidate);
+		g_free (part);
+		if (next == NULL) {
+			break;
+		}
+		g_free (walked);
+		walked = next;
 	}
 
 	g_queue_clear_full (&parts, g_free);
