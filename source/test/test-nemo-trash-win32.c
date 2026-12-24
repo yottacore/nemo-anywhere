@@ -281,9 +281,12 @@ test_trashed_folder (void)
 	if (uri != NULL) {
 		GCancellable *off = g_cancellable_new ();
 		GFileEnumerator *listing;
+		guint scans = nemo_trash_win32_scans ();
 
 		item = g_file_new_for_uri (uri);
 		check (walk_trash_tree (item) == 3);
+		/* The bin was listed just above, and a scan of a full one is slow. */
+		check (nemo_trash_win32_scans () == scans);
 
 		/* A listing that was stopped is an error, never a short list. */
 		g_cancellable_cancel (off);

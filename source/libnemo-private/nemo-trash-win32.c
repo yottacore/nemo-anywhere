@@ -61,6 +61,7 @@ typedef struct {
 
 static GHashTable *trash_items = NULL;  /* real_path -> TrashItem */
 static GMutex items_mutex;
+static guint scans = 0;
 
 /* active monitors get poked when we mutate the bin, plus polled */
 static GList *active_monitors = NULL;
@@ -258,6 +259,16 @@ name_with_extension (const char *display_name, const char *real_path)
 	return out;
 }
 
+/* Lexical only - resolves . and .. and settles on one separator, without touching the filesystem. Both the stored keys and anything compared against them go through this, so 2 spellings of the same path compare equal and a "\.." can't walk out of a bin entry unnoticed. */
+static char *
+canonical_path (const char *path)
+{
+	if (path == NULL) {
+		return NULL;
+	}
+	return g_canonicalize_filename (path, NULL);
+}
+
 /* full re-scan of the bin into trash_items; caller holds items_mutex */
 static void
 refresh_items_locked (void)
@@ -272,6 +283,7 @@ refresh_items_locked (void)
 						     NULL, trash_item_free);
 	}
 	g_hash_table_remove_all (trash_items);
+	scans++;
 
 	uninit = com_init ();
 
@@ -288,7 +300,7 @@ refresh_items_locked (void)
 						  &enum_list)) && enum_list != NULL) {
 		while (IEnumIDList_Next (enum_list, 1, &pidl, NULL) == S_OK) {
 			TrashItem *item;
-			char *real_path, *name, *orig_dir, *date;
+			char *real_path, *key, *name, *orig_dir, *date;
 
 			real_path = get_display_name (folder, pidl, SHGDN_FORPARSING);
 			if (real_path != NULL && !g_path_is_absolute (real_path) &&
@@ -322,6 +334,9 @@ refresh_items_locked (void)
 				CoTaskMemFree (pidl);
 				continue;
 			}
+			key = canonical_path (real_path);
+			g_free (real_path);
+			real_path = key;
 
 			name = get_display_name (folder, pidl, SHGDN_INFOLDER);
 			if (name != NULL) {
@@ -466,19 +481,6 @@ uri_is_root (const char *uri)
 	       strcmp (uri, "trash:") == 0;
 }
 
-/* Lexical only - resolves . and .. and settles on one separator, without
- * touching the filesystem. Both the stored keys and anything compared against
- * them go through this, so 2 spellings of the same path compare equal and a
- * "\.." can't walk out of a bin entry unnoticed. */
-static char *
-canonical_path (const char *path)
-{
-	if (path == NULL) {
-		return NULL;
-	}
-	return g_canonicalize_filename (path, NULL);
-}
-
 /* item uri -> backing real path, NULL for the root */
 static char *
 uri_to_real_path (const char *uri)
@@ -509,40 +511,41 @@ path_has_prefix (const char *parent, const char *child)
 	       (child[len] == '\\' || child[len] == '/');
 }
 
-/* TRUE when real_path lives inside one of the bin's entries. The shell only
- * tracks top-level items, so anything deeper has to be recognized this way.
- * Caller holds items_mutex. */
+/* TRUE when real_path is somewhere below one of the bin's entries. The shell only tracks top-level items, so anything deeper has to be recognized this way. Caller holds items_mutex. */
 static gboolean
 is_inside_item_locked (const char *real_path)
 {
-	GHashTableIter iter;
-	gpointer key;
+	g_autofree char *above = g_strdup (real_path);
+	char *cut;
 
-	g_hash_table_iter_init (&iter, trash_items);
-	while (g_hash_table_iter_next (&iter, &key, NULL)) {
-		if (path_has_prefix ((const char *) key, real_path)) {
+	while ((cut = strrchr (above, G_DIR_SEPARATOR)) != NULL) {
+		*cut = '\0';
+		if (g_hash_table_contains (trash_items, above)) {
 			return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-/* Caller holds items_mutex. */
-static gboolean
-is_bin_path_locked (const char *real_path)
+/* The bin's entry for a path, or NULL with @inside saying whether the path is in a trashed folder. The bin is flat, so only a path that is neither may be missing from a stale snapshot, and only that one is worth a fresh walk of the whole bin. Caller holds items_mutex. */
+static TrashItem *
+find_item_locked (const char *real_path, gboolean *inside)
 {
-	if (trash_items == NULL) {
+	gboolean fresh = trash_items == NULL;
+	TrashItem *item;
+
+	if (fresh) {
 		refresh_items_locked ();
 	}
-	if (g_hash_table_lookup (trash_items, real_path) != NULL ||
-	    is_inside_item_locked (real_path)) {
-		return TRUE;
+	for (;;) {
+		item = g_hash_table_lookup (trash_items, real_path);
+		*inside = item == NULL && is_inside_item_locked (real_path);
+		if (item != NULL || *inside || fresh) {
+			return item;
+		}
+		refresh_items_locked ();
+		fresh = TRUE;
 	}
-
-	/* A miss may only be a stale snapshot. */
-	refresh_items_locked ();
-	return g_hash_table_lookup (trash_items, real_path) != NULL ||
-	       is_inside_item_locked (real_path);
 }
 
 /* Every operation that touches a real file goes through here. The path comes
@@ -553,7 +556,7 @@ static char *
 uri_to_verified_real_path (const char *uri, GError **error)
 {
 	char *real_path;
-	gboolean ok;
+	gboolean inside, ok;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -563,7 +566,7 @@ uri_to_verified_real_path (const char *uri, GError **error)
 	}
 
 	g_mutex_lock (&items_mutex);
-	ok = is_bin_path_locked (real_path);
+	ok = find_item_locked (real_path, &inside) != NULL || inside;
 	g_mutex_unlock (&items_mutex);
 
 	if (!ok) {
@@ -583,6 +586,7 @@ lookup_item_copy (const char *uri)
 {
 	TrashItem *item, *copy = NULL;
 	char *real_path;
+	gboolean inside;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -590,22 +594,15 @@ lookup_item_copy (const char *uri)
 	}
 
 	g_mutex_lock (&items_mutex);
-	if (trash_items == NULL ||
-	    (item = g_hash_table_lookup (trash_items, real_path)) == NULL) {
-		refresh_items_locked ();
-		item = g_hash_table_lookup (trash_items, real_path);
-	}
+	item = find_item_locked (real_path, &inside);
 	if (item != NULL) {
 		copy = g_new0 (TrashItem, 1);
 		copy->real_path = g_strdup (item->real_path);
 		copy->display_name = g_strdup (item->display_name);
 		copy->orig_path = g_strdup (item->orig_path);
 		copy->deletion_date = g_strdup (item->deletion_date);
-	} else if (is_inside_item_locked (real_path) &&
-		   g_file_test (real_path, G_FILE_TEST_EXISTS)) {
-		/* Something inside a trashed folder. It has no bin entry of its own,
-		 * so it gets no original location or deletion date - just enough to
-		 * be listed and read. */
+	} else if (inside && g_file_test (real_path, G_FILE_TEST_EXISTS)) {
+		/* It has no bin entry of its own, so it gets no original location or deletion date - just enough to be listed and read. */
 		copy = g_new0 (TrashItem, 1);
 		copy->real_path = g_strdup (real_path);
 		copy->display_name = g_path_get_basename (real_path);
@@ -621,7 +618,7 @@ static gboolean
 uri_is_top_level_item (const char *uri)
 {
 	char *real_path;
-	gboolean result;
+	gboolean inside, result;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -629,20 +626,8 @@ uri_is_top_level_item (const char *uri)
 	}
 
 	g_mutex_lock (&items_mutex);
-	if (trash_items == NULL) {
-		refresh_items_locked ();
-	}
-	result = g_hash_table_lookup (trash_items, real_path) != NULL;
-	/* The bin is flat, so a path under a known entry is never one itself,
-	 * and needs no fresh walk of the whole bin on every get_parent. */
-	if (!result && !is_inside_item_locked (real_path)) {
-		/* Refresh on a miss, the way the sibling lookup does. Without it a
-		 * just-trashed item isn't yet in the snapshot, so it is taken for
-		 * something inside a folder and filed under a parent that isn't
-		 * there - until the next poll happens to catch up. */
-		refresh_items_locked ();
-		result = g_hash_table_lookup (trash_items, real_path) != NULL;
-	}
+	/* Refreshed on a miss, or a just-trashed item is taken for something inside a folder and filed under a parent that isn't there, until the next scan. */
+	result = find_item_locked (real_path, &inside) != NULL;
 	g_mutex_unlock (&items_mutex);
 
 	g_free (real_path);
@@ -1579,6 +1564,17 @@ nemo_trash_win32_recycle (GFile *file, GError **error)
 	trash_monitor_emit_changed ();
 
 	return TRUE;
+}
+
+guint
+nemo_trash_win32_scans (void)
+{
+	guint count;
+
+	g_mutex_lock (&items_mutex);
+	count = scans;
+	g_mutex_unlock (&items_mutex);
+	return count;
 }
 
 void

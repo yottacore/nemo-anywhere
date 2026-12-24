@@ -37,6 +37,9 @@ void nemo_trash_win32_register (void);
 #ifdef G_OS_WIN32
 /* Move one file to the Recycle Bin with the shell's own prompts off. A No to the warning for a drive with no bin is G_IO_ERROR_CANCELLED. */
 gboolean nemo_trash_win32_recycle (GFile *file, GError **error);
+
+/* For the tests. How many times this process has read the whole bin. */
+guint nemo_trash_win32_scans (void);
 #endif
 
 #endif /* NEMO_TRASH_WIN32_H */
