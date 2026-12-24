@@ -52,8 +52,7 @@ rd_double (const guint8 *p)
 	return v;
 }
 
-/* The text so far, and where it stops. A piece is cut to the room left
-   before it is converted, since one byte in never makes less than one out. */
+/* The text so far, and where it stops. A piece is cut to the room left before it is converted, since one byte in never makes less than one out. */
 typedef struct {
 	GString *s;
 	gsize    max;
@@ -71,21 +70,28 @@ out_room (const Out *out)
 	return out_full (out) ? 0 : out->max - out->s->len;
 }
 
+/* Half a surrogate pair on its own becomes the stand-in character. A pair with only its first half in the room left is dropped. */
 static void
 append_utf16 (Out *out, const guint8 *data, gsize n_units)
 {
-	gsize written = 0;
-	gchar *utf8;
+	gsize room = MIN (n_units, out_room (out));
+	gsize i;
 
-	n_units = MIN (n_units, out_room (out));
-	if (n_units == 0) {
-		return;
-	}
+	for (i = 0; i < room; i++) {
+		gunichar c = rd16 (data + i * 2);
 
-	utf8 = g_convert ((const gchar *) data, n_units * 2, "UTF-8", "UTF-16LE", NULL, &written, NULL);
-	if (utf8 != NULL) {
-		g_string_append_len (out->s, utf8, written);
-		g_free (utf8);
+		if (c >= 0xD800 && c <= 0xDFFF) {
+			gunichar low = c < 0xDC00 && i + 1 < n_units ? rd16 (data + (i + 1) * 2) : 0;
+
+			if (low < 0xDC00 || low > 0xDFFF) {
+				c = 0xFFFD;
+			} else if (++i < room) {
+				c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+			} else {
+				return;
+			}
+		}
+		g_string_append_unichar (out->s, c);
 	}
 }
 

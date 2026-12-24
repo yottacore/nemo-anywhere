@@ -829,6 +829,43 @@ test_piece_flood (void)
 	check (g_get_monotonic_time () - began < 2 * G_USEC_PER_SEC * test_slowness ());
 }
 
+static void
+check_units (const guint16 *units, gsize n, gsize max_len, const char *want)
+{
+	g_autoptr (GByteArray) chars = g_byte_array_new ();
+	g_autoptr (GByteArray) record = g_byte_array_new ();
+	g_autofree char *text = NULL;
+	gsize i;
+
+	for (i = 0; i < n; i++) {
+		put16 (chars, units[i]);
+	}
+	ppt_record (record, 0, 0x0fa0, chars->data, chars->len);
+
+	text = nemo_office_ppt_text (record->data, record->len, max_len);
+	if (g_strcmp0 (text, want) != 0) {
+		g_printerr ("got \"%s\", not \"%s\"\n", text, want);
+		failures++;
+	}
+}
+
+/* Half a surrogate pair costs only itself, not the text around it. */
+static void
+test_surrogates (void)
+{
+	static const guint16 pair[] = { 'a', 'b', 0xd83d, 0xde00, 'c' };
+	static const guint16 high[] = { 'a', 'b', 0xd83d, 'c', 'd' };
+	static const guint16 low[] = { 'a', 'b', 0xde00, 'c', 'd' };
+	static const guint16 last[] = { 'a', 'b', 0xd83d };
+
+	check_units (pair, G_N_ELEMENTS (pair), 64, "ab\xf0\x9f\x98\x80" "c\n");
+	check_units (high, G_N_ELEMENTS (high), 64, "ab\xef\xbf\xbd" "cd\n");
+	check_units (low, G_N_ELEMENTS (low), 64, "ab\xef\xbf\xbd" "cd\n");
+	check_units (last, G_N_ELEMENTS (last), 64, "ab\xef\xbf\xbd\n");
+	/* The limit comes between the halves. */
+	check_units (pair, G_N_ELEMENTS (pair), 3, "ab\n");
+}
+
 /* A thumbnailer and a search helper for every type here, ahead of anything
    else, that only leave a mark. */
 static void
@@ -961,6 +998,7 @@ main (int argc, char *argv[])
 	test_damaged ("bare.xls");
 	test_lies ();
 	test_piece_flood ();
+	test_surrogates ();
 	test_unreadable (factory, "junk.doc");
 	test_unreadable (factory, "junk.xls");
 	test_unreadable (factory, "junk.ppt");
