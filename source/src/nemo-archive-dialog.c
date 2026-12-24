@@ -644,12 +644,16 @@ static gboolean
 recenter_dialog (gpointer data)
 {
 	ArchiveDialog *self = data;
-	GdkWindow *gdk_window = gtk_widget_get_window (self->dialog);
+	GdkWindow *gdk_window;
 	int deco_width, deco_height;
 	int width, height;
 	int x, y;
 
 	self->recenter_id = 0;
+	if (self->destroyed) {
+		return G_SOURCE_REMOVE;
+	}
+	gdk_window = gtk_widget_get_window (self->dialog);
 
 	/* Everything here is the outer rectangle, which is what the window
 	   manager places and what has to fit on the screen. */
