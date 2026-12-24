@@ -694,7 +694,7 @@ Round target: rc.1
 - On Windows, `nemo_splash_note` can enter the lock right after `nemo_splash_hide` deleted it.
 	- ID: 2026113013150011
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Low
 	- Opened: 20261130-131500
 	- Opened by: code fixup 20261130
@@ -703,7 +703,8 @@ Round target: rc.1
 	- Target version: rc.2
 	- Possible cause: the check that the splash is up and the enter aren't one step.
 	- Reproduced: no. Read only.
-	- Test case: none yet.
+	- Test case: dh29v
+	- The lock is made once and never deleted, and the window handle goes through one place. dh29v shows and hides the splash while a second thread sends notes. Needs a native Windows run.
 
 - On Windows, a favorite of a drive root is named from its path, such as "C:", not with the shell's name for the drive.
 	- ID: 2026113013150012
