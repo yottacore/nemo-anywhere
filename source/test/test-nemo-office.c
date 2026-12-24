@@ -28,6 +28,7 @@
 
 #include <config.h>
 
+#include <locale.h>
 #include <string.h>
 
 #include <archive.h>
@@ -187,7 +188,7 @@ add_member (struct archive *a, const char *name, const void *data, gsize len)
 {
 	struct archive_entry *entry = archive_entry_new ();
 
-	archive_entry_set_pathname (entry, name);
+	archive_entry_set_pathname_utf8 (entry, name);
 	archive_entry_set_filetype (entry, AE_IFREG);
 	archive_entry_set_perm (entry, 0644);
 	archive_entry_set_size (entry, (la_int64_t) len);
@@ -208,6 +209,7 @@ write_zip (const char *file, const Member *members, GBytes *pic)
 	guint i;
 
 	archive_write_set_format_zip (a);
+	check (archive_write_set_options (a, "hdrcharset=UTF-8") == ARCHIVE_OK);
 	check (archive_write_open_memory (a, buf, cap, &used) == ARCHIVE_OK);
 
 	for (i = 0; members[i].name != NULL; i++) {
@@ -433,6 +435,37 @@ test_no_picture (NemoDesktopThumbnailFactory *factory)
 	check (g_unlink (bare) == 0 && g_unlink (wmf) == 0 && g_unlink (junk) == 0);
 }
 
+/* A member whose name the locale can't hold, ahead of the picture. */
+static const Member odt_named[] = {
+	{ "mimetype", "application/vnd.oasis.opendocument.text" },
+	{ "Pictures/\xe5\x86\x99\xe7\x9c\x9f.txt", "x" },
+	{ "content.xml", "<office:document-content><text:p>Delta echo</text:p></office:document-content>" },
+	{ "Thumbnails/thumbnail.png", NULL },
+	{ NULL, NULL }
+};
+
+static void
+test_odd_name (void)
+{
+	g_autoptr (GBytes) pic = picture ("png", 0xd02020, 20, 20);
+	g_autofree char *path = write_zip ("named.odt", odt_named, pic);
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	g_autofree char *locale = g_strdup (setlocale (LC_ALL, NULL));
+	g_autofree char *text = NULL;
+	g_autoptr (GFile) file = g_file_new_for_path (path);
+	GdkPixbuf *pixbuf;
+
+	check (setlocale (LC_ALL, "C") != NULL);
+	pixbuf = nemo_office_thumbnail_uri (uri, 128, NULL);
+	text = nemo_office_text_file (file, 1024, NULL, NULL);
+	check (setlocale (LC_ALL, locale) != NULL);
+
+	check (pixbuf != NULL);
+	g_clear_object (&pixbuf);
+	check (text != NULL && strstr (text, "Delta echo") != NULL);
+	check (g_unlink (path) == 0);
+}
+
 /* Cut short, bit-flipped and not a zip. Cut short gives nothing, since the
    zip's directory is at its end, and nothing may crash. */
 static void
@@ -600,6 +633,7 @@ main (int argc, char *argv[])
 	}
 
 	test_no_picture (factory);
+	test_odd_name ();
 	test_damaged ();
 
 	g_object_unref (factory);

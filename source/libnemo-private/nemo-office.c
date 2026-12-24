@@ -180,6 +180,31 @@ entry_name (struct archive_entry *entry)
 	return name;
 }
 
+/* The name of the next regular file, or NULL at the end. A name the locale can't hold comes with a warning, and is read like any other. */
+static const char *
+next_member (struct archive *a, guint *seen)
+{
+	struct archive_entry *entry;
+
+	while (*seen < MAX_ENTRIES) {
+		int status = archive_read_next_header (a, &entry);
+
+		(*seen)++;
+		if (status == ARCHIVE_EOF || status == ARCHIVE_FATAL) {
+			return NULL;
+		}
+		if ((status == ARCHIVE_OK || status == ARCHIVE_WARN) && archive_entry_filetype (entry) == AE_IFREG) {
+			const char *name = entry_name (entry);
+
+			if (name != NULL) {
+				return name;
+			}
+		}
+	}
+
+	return NULL;
+}
+
 /* The rest of the current member, or NULL when it doesn't read or is over cap.
    Its stated size is never looked at. */
 static GBytes *
@@ -210,13 +235,12 @@ typedef struct {
 	GBytes     *got;
 } Want;
 
-/* One pass, filling in each member asked for that is there. Names compare
-   as OOXML part names do, ignoring ASCII case. FALSE when it isn't a zip. */
+/* One pass, filling in each member asked for that is there. Names compare as OOXML part names do, ignoring ASCII case. FALSE when it isn't a zip. */
 static gboolean
 zip_get (Source *src, Want *wants, guint n_wants)
 {
 	struct archive *a = zip_open (src);
-	struct archive_entry *entry;
+	const char *name;
 	guint seen = 0, left = 0, i;
 
 	if (a == NULL) {
@@ -229,13 +253,7 @@ zip_get (Source *src, Want *wants, guint n_wants)
 		}
 	}
 
-	while (left > 0 && seen++ < MAX_ENTRIES && archive_read_next_header (a, &entry) == ARCHIVE_OK) {
-		const char *name = entry_name (entry);
-
-		if (name == NULL || archive_entry_filetype (entry) != AE_IFREG) {
-			continue;
-		}
-
+	while (left > 0 && (name = next_member (a, &seen)) != NULL) {
 		for (i = 0; i < n_wants; i++) {
 			if (wants[i].name != NULL && wants[i].got == NULL &&
 			    g_ascii_strcasecmp (name, wants[i].name) == 0) {
@@ -1099,13 +1117,12 @@ nemo_office_text (GInputStream *stream, gsize max_len, GCancellable *cancellable
 {
 	Source src = { NULL, NULL, NULL };
 	struct archive *a;
-	struct archive_entry *entry;
+	const char *name;
 	Strip strip = { NULL, max_len, FALSE, FALSE, FALSE };
 	guint8 chunk[16 * 1024];
 	guint8 head[8] = { 0 };
 	gsize read_total = 0, head_len;
 	guint seen = 0;
-	int status;
 
 	if (!source_init (&src, stream, cancellable)) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Can't seek in this file");
@@ -1133,20 +1150,8 @@ nemo_office_text (GInputStream *stream, gsize max_len, GCancellable *cancellable
 
 	strip.out = g_string_new (NULL);
 
-	while (strip.out->len < max_len && read_total < MAX_TEXT_READ && seen++ < MAX_ENTRIES &&
-	       !g_cancellable_is_cancelled (cancellable)) {
-		const char *name;
-
-		status = archive_read_next_header (a, &entry);
-		if (status == ARCHIVE_EOF || status == ARCHIVE_FATAL) {
-			break;
-		}
-		if (status != ARCHIVE_OK && status != ARCHIVE_WARN) {
-			continue;
-		}
-
-		name = entry_name (entry);
-		if (name == NULL || archive_entry_filetype (entry) != AE_IFREG || !member_has_text (name)) {
+	while (strip.out->len < max_len && read_total < MAX_TEXT_READ && !g_cancellable_is_cancelled (cancellable) && (name = next_member (a, &seen)) != NULL) {
+		if (!member_has_text (name)) {
 			continue;
 		}
 
