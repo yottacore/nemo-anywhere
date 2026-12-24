@@ -103,7 +103,7 @@ static const struct {
 };
 
 typedef struct {
-	GtkWidget      *dialog;
+	/* GtkWidget   *dialog;		nothing reads it */
 	GtkWidget      *views_stack;
 	GtkWidget      *current_page;
 	GtkWidget      *current_tab_label;
@@ -562,7 +562,7 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 	int field;
 
 	tab = g_new0 (CurrentTab, 1);
-	tab->dialog = dialog;
+	/* tab->dialog = dialog; */
 	tab->views_stack = GTK_WIDGET (gtk_builder_get_object (builder, "views_stack"));
 	tab->current_page = GTK_WIDGET (gtk_builder_get_object (builder, "views_current_page"));
 	tab->current_tab_label = nemo_tab_list_get_label (NEMO_TAB_LIST (gtk_builder_get_object (builder, "page_sidebar")),

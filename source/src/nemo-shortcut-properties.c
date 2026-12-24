@@ -42,7 +42,7 @@ static const struct {
 typedef struct {
 	char *lnk_path;
 	NemoShortcutInfo info;
-	GtkWidget *entries[N_FIELDS];
+	/* GtkWidget *entries[N_FIELDS];	nothing reads it */
 } Editor;
 
 enum {
@@ -224,7 +224,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 			g_signal_connect (entry, "drag_data_received", G_CALLBACK (drag_data_received_cb), NULL);
 		}
 
-		editor->entries[field] = entry;
+		/* editor->entries[field] = entry; */
 	}
 
 	gtk_box_pack_start (GTK_BOX (box), grid, FALSE, FALSE, 0);

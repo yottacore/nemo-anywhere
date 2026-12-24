@@ -40,7 +40,7 @@
 
 /* One arrow. A radio group shares one, after its last button. */
 typedef struct {
-	GtkWidget       *arrow;
+	/* GtkWidget    *arrow;		nothing reads it; the item hangs off the arrow */
 	GtkWidget       *anchor;
 	GPtrArray       *buttons;
 	NemoConfigGroup *group;
@@ -555,7 +555,7 @@ make_arrow (Item *item)
 		g_free (label);
 	}
 
-	item->arrow = arrow;
+	/* item->arrow = arrow; */
 	g_object_set_data_full (G_OBJECT (arrow), NEMO_SETTINGS_REVERT_ITEM, item, (GDestroyNotify) item_free);
 
 	return arrow;
