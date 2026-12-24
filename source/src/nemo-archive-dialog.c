@@ -285,36 +285,32 @@ all_at_default (ArchiveDialog *self)
 	       !self->delete_sources;
 }
 
-/* Everything that depends on the chosen format: which options that format can
-   honor on this box, and the extension on the suggested name. */
+/* Which options the format can honor on this box, and what each shows. Called with self->showing set. */
 static void
-update_for_format (ArchiveDialog *self)
+show_options (ArchiveDialog     *self,
+	      NemoArchiveFormat  format,
+	      NemoArchiveCaps    caps)
 {
-	NemoArchiveFormat format = current_format (self);
-	NemoArchiveCaps caps = nemo_archive_format_caps (format);
+	gboolean has_level = (caps & NEMO_ARCHIVE_CAP_LEVEL) != 0;
+	gboolean takes_password = (caps & NEMO_ARCHIVE_CAP_PASSWORD) != 0;
 	NemoArchiveChoices shown = { 0 };
-	NemoArchiveOptions checkable;
-	const char *password_shown;
-	gboolean can_delete;
-	char *name;
 
 	nemo_archive_choices_shown (&self->chosen, caps, has_password (self, caps), &shown);
-	self->showing = TRUE;
 
-	set_row_sensitive (self->level_scale, (caps & NEMO_ARCHIVE_CAP_LEVEL) != 0);
-	set_row_sensitive (self->level_label, (caps & NEMO_ARCHIVE_CAP_LEVEL) != 0);
+	set_row_sensitive (self->level_scale, has_level);
+	set_row_sensitive (self->level_label, has_level);
 
 	/* A password the format can't take shows as none, like a box. */
-	set_row_sensitive (self->password_entry, (caps & NEMO_ARCHIVE_CAP_PASSWORD) != 0);
-	set_row_sensitive (self->password_label, (caps & NEMO_ARCHIVE_CAP_PASSWORD) != 0);
-	password_shown = (caps & NEMO_ARCHIVE_CAP_PASSWORD) != 0 && self->password != NULL
-		? self->password : "";
+	set_row_sensitive (self->password_entry, takes_password);
+	set_row_sensitive (self->password_label, takes_password);
+
+	const char *password_shown = takes_password && self->password != NULL ? self->password : "";
+
 	if (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (self->password_entry)), password_shown) != 0) {
 		gtk_entry_set_text (GTK_ENTRY (self->password_entry), password_shown);
 	}
 
-	/* Encrypting the names is only meaningful once there is a password, and
-	   the volume size only once splitting is asked for. */
+	/* Encrypting the names is only meaningful once there is a password, and the volume size only once splitting is asked for. */
 	show_check (self->encrypt_names_check, shown.encrypt_names,
 		    has_password (self, caps) && (caps & NEMO_ARCHIVE_CAP_ENCRYPT_NAMES) != 0);
 	show_check (self->split_check, shown.split, (caps & NEMO_ARCHIVE_CAP_SPLIT) != 0);
@@ -324,9 +320,9 @@ update_for_format (ArchiveDialog *self)
 	show_check (self->recovery_check, shown.recovery, (caps & NEMO_ARCHIVE_CAP_RECOVERY) != 0);
 	show_check (self->lock_check, shown.lock, (caps & NEMO_ARCHIVE_CAP_LOCK) != 0);
 
-	/* The box is only offered for an archive that can be checked afterwards,
-	   and nemo_archive_can_verify is the one place that decides. Plain files
-	   have no links to keep, whatever the choice. */
+	/* The box is only offered for an archive that can be checked afterwards, and nemo_archive_can_verify is the one place that decides. Plain files have no links to keep, whatever the choice. */
+	NemoArchiveOptions checkable;
+
 	nemo_archive_options_init (&checkable);
 	checkable.format = format;
 	checkable.split_size = shown.split ? 1 : 0;
@@ -335,11 +331,9 @@ update_for_format (ArchiveDialog *self)
 	if (self->links_or_folders) {
 		checkable.links = self->chosen.links;
 	}
-	can_delete = nemo_archive_can_verify (&checkable);
-	show_check (self->delete_check, self->delete_sources, can_delete);
+	show_check (self->delete_check, self->delete_sources, nemo_archive_can_verify (&checkable));
 
-	/* The store choices go by the writers that can also do the password and
-	   volumes asked for. */
+	/* The store choices go by the writers that can also do the password and volumes asked for. */
 	show_link_choices (self, format, &checkable);
 	nemo_archive_options_clear (&checkable);
 	nemo_archive_choices_clear (&shown);
@@ -347,34 +341,48 @@ update_for_format (ArchiveDialog *self)
 	if (self->reset_button != NULL) {
 		gtk_widget_set_sensitive (self->reset_button, !all_at_default (self));
 	}
+}
 
-	self->showing = FALSE;
-
-	/* Every change comes through here, a format change included, so the
-	   scan goes by what shows. */
-	if (self->scan != NULL && self->follow != self->scan_follow) {
-		self->scan_follow = self->follow;
-		arc_scan_set_follow (self->scan, self->follow);
-	}
+/* The suggested name, or the typed one with this format's extension. */
+static void
+show_name (ArchiveDialog     *self,
+	   NemoArchiveFormat  format)
+{
+	char *name;
 
 	if (!self->name_edited) {
 		name = nemo_archive_suggest_name (self->files, self->whole_folder, format);
 	} else {
 		const char *typed = gtk_entry_get_text (GTK_ENTRY (self->name_entry));
 
-		/* An emptied field stays empty rather than becoming a bare
-		   extension the user would have to delete again. */
+		/* An emptied field stays empty rather than becoming a bare extension the user would have to delete again. */
 		name = typed[0] != '\0' ? nemo_archive_apply_extension (typed, format) : NULL;
 	}
 
 	/* Setting the text counts as a change, so the guard has to be up first. */
-	g_object_set_data (G_OBJECT (self->name_entry), "nemo-archive-programmatic",
-			   GINT_TO_POINTER (1));
+	g_object_set_data (G_OBJECT (self->name_entry), "nemo-archive-programmatic", GINT_TO_POINTER (1));
 	gtk_entry_set_text (GTK_ENTRY (self->name_entry), name != NULL ? name : "");
 	g_object_set_data (G_OBJECT (self->name_entry), "nemo-archive-programmatic", NULL);
-
 	g_free (name);
+}
 
+/* Everything that depends on the chosen format. */
+static void
+update_for_format (ArchiveDialog *self)
+{
+	NemoArchiveFormat format = current_format (self);
+
+	self->showing = TRUE;
+	show_options (self, format, nemo_archive_format_caps (format));
+	self->showing = FALSE;
+
+	/* Every change comes through here, a format change included, so the scan goes by what shows. */
+	if (self->scan != NULL && self->follow != self->scan_follow) {
+		self->scan_follow = self->follow;
+		arc_scan_set_follow (self->scan, self->follow);
+	}
+
+	show_name (self, format);
 	update_validity (self);
 }
 
@@ -887,9 +895,85 @@ options_header_allocated (G_GNUC_UNUSED GtkWidget    *widget,
 	}
 }
 
+/* Reset sits beside Options rather than in its title, where a click would only open and close it. */
 static void
-build_options (ArchiveDialog *self,
-	       GtkWidget     *box)
+add_options_header (ArchiveDialog *self,
+		    GtkWidget     *box)
+{
+	self->options_header = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+	gtk_box_pack_start (GTK_BOX (box), self->options_header, FALSE, FALSE, 0);
+	g_signal_connect_after (self->options_header, "size-allocate", G_CALLBACK (options_header_allocated), self);
+
+	self->expander = gtk_expander_new_with_mnemonic (_("_Advanced"));
+	gtk_box_pack_start (GTK_BOX (self->options_header), self->expander, TRUE, TRUE, 0);
+	g_signal_connect (self->expander, "notify::expanded", G_CALLBACK (expander_toggled), self);
+
+	self->reset_button = gtk_button_new_with_mnemonic (_("R_eset"));
+	gtk_widget_set_name (self->reset_button, "reset-options");
+	gtk_button_set_relief (GTK_BUTTON (self->reset_button), GTK_RELIEF_NONE);
+	gtk_widget_set_valign (self->reset_button, GTK_ALIGN_START);
+	gtk_widget_set_tooltip_text (self->reset_button,
+				     _("Puts every option back to its default, and forgets the ones "
+				       "remembered from last time."));
+	gtk_box_pack_end (GTK_BOX (self->options_header), self->reset_button, FALSE, FALSE, 0);
+	g_signal_connect (self->reset_button, "clicked", G_CALLBACK (reset_clicked), self);
+}
+
+static void
+add_level_row (ArchiveDialog *self,
+	       GtkWidget     *grid,
+	       int           *row)
+{
+	self->level_scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, NEMO_ARCHIVE_LEVEL_STORE, NEMO_ARCHIVE_LEVEL_MAX, 1);
+	gtk_scale_set_draw_value (GTK_SCALE (self->level_scale), FALSE);
+	gtk_range_set_value (GTK_RANGE (self->level_scale), NEMO_ARCHIVE_LEVEL_DEFAULT);
+	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_STORE, GTK_POS_BOTTOM, _("Store"));
+	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_DEFAULT, GTK_POS_BOTTOM, _("Normal"));
+	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_MAX, GTK_POS_BOTTOM, _("Smallest"));
+	self->level_label = add_row (grid, (*row)++, _("Co_mpression"), self->level_scale);
+	g_signal_connect (self->level_scale, "value-changed", G_CALLBACK (level_changed), self);
+}
+
+static void
+add_password_rows (ArchiveDialog *self,
+		   GtkWidget     *grid,
+		   int           *row)
+{
+	self->password_entry = gtk_entry_new ();
+	gtk_entry_set_visibility (GTK_ENTRY (self->password_entry), FALSE);
+	gtk_entry_set_input_purpose (GTK_ENTRY (self->password_entry), GTK_INPUT_PURPOSE_PASSWORD);
+	gtk_entry_set_placeholder_text (GTK_ENTRY (self->password_entry), _("None"));
+	gtk_widget_set_name (self->password_entry, "password");
+	self->password_label = add_row (grid, (*row)++, _("Pass_word"), self->password_entry);
+	g_signal_connect (self->password_entry, "changed", G_CALLBACK (password_changed), self);
+
+	self->encrypt_names_check = add_choice (self, grid, (*row)++, _("Encrypt the _file names too"), &self->chosen.encrypt_names);
+}
+
+static void
+add_split_rows (ArchiveDialog *self,
+		GtkWidget     *grid,
+		int           *row)
+{
+	const char *preset;
+
+	self->split_check = add_choice (self, grid, (*row)++, _("Split into _volumes"), &self->chosen.split);
+	gtk_widget_set_name (self->split_check, "split");
+
+	self->split_combo = gtk_combo_box_text_new_with_entry ();
+	gtk_widget_set_name (self->split_combo, "volume-size");
+	for (guint i = 0; (preset = nemo_archive_volume_preset (i, NULL)) != NULL; i++) {
+		gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (self->split_combo), preset);
+	}
+	gtk_combo_box_set_active (GTK_COMBO_BOX (self->split_combo), nemo_archive_volume_preset_find (NEMO_ARCHIVE_STATE_DEFAULT_SPLIT_SIZE));
+	add_row (grid, (*row)++, _("Volume si_ze"), self->split_combo);
+	g_signal_connect (self->split_combo, "changed", G_CALLBACK (split_size_changed), self);
+}
+
+static void
+add_link_rows (ArchiveDialog *self,
+	       GtkWidget     *grid,
+	       int           *row)
 {
 	static const LinkButton symlink_buttons[] = {
 		{ ARC_LINK_IGNORE,        N_("Ignore"),            "symlinks-ignore" },
@@ -904,127 +988,66 @@ build_options (ArchiveDialog *self,
 		{ ARC_LINK_STORE_SYMLINK,  N_("Store as symlinks"),  "junctions-store-symlink" },
 	};
 #endif
-	GtkWidget *expander;
-	GtkWidget *header;
-	GtkWidget *grid;
-	const char *preset;
-	int row = 0;
-	guint i;
 
-	/* Reset sits beside Options rather than in its title, where a click
-	   would only open and close it. */
-	header = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-	self->options_header = header;
-	gtk_box_pack_start (GTK_BOX (box), header, FALSE, FALSE, 0);
-	g_signal_connect_after (header, "size-allocate", G_CALLBACK (options_header_allocated), self);
-
-	expander = gtk_expander_new_with_mnemonic (_("_Advanced"));
-	self->expander = expander;
-	gtk_box_pack_start (GTK_BOX (header), expander, TRUE, TRUE, 0);
-	g_signal_connect (expander, "notify::expanded", G_CALLBACK (expander_toggled), self);
-
-	self->reset_button = gtk_button_new_with_mnemonic (_("R_eset"));
-	gtk_widget_set_name (self->reset_button, "reset-options");
-	gtk_button_set_relief (GTK_BUTTON (self->reset_button), GTK_RELIEF_NONE);
-	gtk_widget_set_valign (self->reset_button, GTK_ALIGN_START);
-	gtk_widget_set_tooltip_text (self->reset_button,
-				     _("Puts every option back to its default, and forgets the ones "
-				       "remembered from last time."));
-	gtk_box_pack_end (GTK_BOX (header), self->reset_button, FALSE, FALSE, 0);
-	g_signal_connect (self->reset_button, "clicked", G_CALLBACK (reset_clicked), self);
-	g_signal_connect (self->dialog, "size-allocate", G_CALLBACK (dialog_size_allocated), self);
-
-	grid = gtk_grid_new ();
-	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
-	gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
-	gtk_widget_set_margin_top (grid, 6);
-	gtk_widget_set_margin_start (grid, 12);
-
-	self->options_scroll = gtk_scrolled_window_new (NULL, NULL);
-	gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (self->options_scroll),
-					GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-	gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (self->options_scroll), TRUE);
-	gtk_scrolled_window_set_propagate_natural_width (GTK_SCROLLED_WINDOW (self->options_scroll), TRUE);
-	gtk_container_add (GTK_CONTAINER (self->options_scroll), grid);
-	gtk_container_add (GTK_CONTAINER (expander), self->options_scroll);
-
-	self->level_scale = gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL,
-						      NEMO_ARCHIVE_LEVEL_STORE,
-						      NEMO_ARCHIVE_LEVEL_MAX, 1);
-	gtk_scale_set_draw_value (GTK_SCALE (self->level_scale), FALSE);
-	gtk_range_set_value (GTK_RANGE (self->level_scale), NEMO_ARCHIVE_LEVEL_DEFAULT);
-	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_STORE,
-			    GTK_POS_BOTTOM, _("Store"));
-	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_DEFAULT,
-			    GTK_POS_BOTTOM, _("Normal"));
-	gtk_scale_add_mark (GTK_SCALE (self->level_scale), NEMO_ARCHIVE_LEVEL_MAX,
-			    GTK_POS_BOTTOM, _("Smallest"));
-	self->level_label = add_row (grid, row++, _("Co_mpression"), self->level_scale);
-	g_signal_connect (self->level_scale, "value-changed", G_CALLBACK (level_changed), self);
-
-	self->password_entry = gtk_entry_new ();
-	gtk_entry_set_visibility (GTK_ENTRY (self->password_entry), FALSE);
-	gtk_entry_set_input_purpose (GTK_ENTRY (self->password_entry), GTK_INPUT_PURPOSE_PASSWORD);
-	gtk_entry_set_placeholder_text (GTK_ENTRY (self->password_entry), _("None"));
-	gtk_widget_set_name (self->password_entry, "password");
-	self->password_label = add_row (grid, row++, _("Pass_word"), self->password_entry);
-	g_signal_connect (self->password_entry, "changed", G_CALLBACK (password_changed), self);
-
-	self->encrypt_names_check = add_choice (self, grid, row++, _("Encrypt the _file names too"),
-						&self->chosen.encrypt_names);
-
-	self->split_check = add_choice (self, grid, row++, _("Split into _volumes"), &self->chosen.split);
-	gtk_widget_set_name (self->split_check, "split");
-
-	self->split_combo = gtk_combo_box_text_new_with_entry ();
-	gtk_widget_set_name (self->split_combo, "volume-size");
-	for (i = 0; (preset = nemo_archive_volume_preset (i, NULL)) != NULL; i++) {
-		gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (self->split_combo), preset);
-	}
-	gtk_combo_box_set_active (GTK_COMBO_BOX (self->split_combo),
-				  nemo_archive_volume_preset_find (NEMO_ARCHIVE_STATE_DEFAULT_SPLIT_SIZE));
-	add_row (grid, row++, _("Volume si_ze"), self->split_combo);
-	g_signal_connect (self->split_combo, "changed", G_CALLBACK (split_size_changed), self);
-
-	self->solid_check = add_choice (self, grid, row++, _("_Solid archive"), &self->chosen.solid);
-	gtk_widget_set_name (self->solid_check, "solid");
-	self->dedupe_check = add_choice (self, grid, row++, _("Store _duplicate files once"),
-					 &self->chosen.dedupe);
-
-	add_link_group (self, grid, row++, "symlinks", _("S_ymlinks"),
-			symlink_buttons, G_N_ELEMENTS (symlink_buttons), self->symlinks);
+	add_link_group (self, grid, (*row)++, "symlinks", _("S_ymlinks"), symlink_buttons, G_N_ELEMENTS (symlink_buttons), self->symlinks);
 #ifdef G_OS_WIN32
-	add_link_group (self, grid, row++, "junctions", _("_Junctions"),
-			junction_buttons, G_N_ELEMENTS (junction_buttons), self->junctions);
+	add_link_group (self, grid, (*row)++, "junctions", _("_Junctions"), junction_buttons, G_N_ELEMENTS (junction_buttons), self->junctions);
 #else
-	/* Windows has no nested kind: a volume mounted in a folder is another
-	   filesystem there. */
-	self->nested_check = add_choice (self, grid, row++, _("Follow nes_ted filesystems"),
-					 &self->chosen.links.follow_nested);
+	/* Windows has no nested kind: a volume mounted in a folder is another filesystem there. */
+	self->nested_check = add_choice (self, grid, (*row)++, _("Follow nes_ted filesystems"), &self->chosen.links.follow_nested);
 	gtk_widget_set_name (self->nested_check, "follow-nested");
 	keep_follow_text (self->nested_check);
 	gtk_widget_set_tooltip_text (self->nested_check,
 				     _("Goes into a filesystem mounted from the same pool or disk, "
 				       "such as a ZFS dataset or a Btrfs subvolume."));
 #endif
-	self->other_check = add_choice (self, grid, row++, _("Follow ot_her filesystems"),
-					&self->chosen.links.follow_other);
+	self->other_check = add_choice (self, grid, (*row)++, _("Follow ot_her filesystems"), &self->chosen.links.follow_other);
 	gtk_widget_set_name (self->other_check, "follow-other");
 	keep_follow_text (self->other_check);
 	gtk_widget_set_tooltip_text (self->other_check,
 				     _("Goes into another drive or a share mounted below, or one a "
 				       "link leads to. Off each time this opens."));
+}
 
-	self->recovery_check = add_choice (self, grid, row++, _("Add a _recovery record"),
-					   &self->chosen.recovery);
+static void
+build_options (ArchiveDialog *self,
+	       GtkWidget     *box)
+{
+	add_options_header (self, box);
+	g_signal_connect (self->dialog, "size-allocate", G_CALLBACK (dialog_size_allocated), self);
+
+	GtkWidget *grid = gtk_grid_new ();
+
+	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+	gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+	gtk_widget_set_margin_top (grid, 6);
+	gtk_widget_set_margin_start (grid, 12);
+
+	self->options_scroll = gtk_scrolled_window_new (NULL, NULL);
+	gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (self->options_scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+	gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (self->options_scroll), TRUE);
+	gtk_scrolled_window_set_propagate_natural_width (GTK_SCROLLED_WINDOW (self->options_scroll), TRUE);
+	gtk_container_add (GTK_CONTAINER (self->options_scroll), grid);
+	gtk_container_add (GTK_CONTAINER (self->expander), self->options_scroll);
+
+	int row = 0;
+
+	add_level_row (self, grid, &row);
+	add_password_rows (self, grid, &row);
+	add_split_rows (self, grid, &row);
+
+	self->solid_check = add_choice (self, grid, row++, _("_Solid archive"), &self->chosen.solid);
+	gtk_widget_set_name (self->solid_check, "solid");
+	self->dedupe_check = add_choice (self, grid, row++, _("Store _duplicate files once"), &self->chosen.dedupe);
+
+	add_link_rows (self, grid, &row);
+
+	self->recovery_check = add_choice (self, grid, row++, _("Add a _recovery record"), &self->chosen.recovery);
 	gtk_widget_set_name (self->recovery_check, "recovery");
-	self->lock_check = add_choice (self, grid, row++, _("Loc_k the archive against changes"),
-				       &self->chosen.lock);
+	self->lock_check = add_choice (self, grid, row++, _("Loc_k the archive against changes"), &self->chosen.lock);
 	gtk_widget_set_name (self->lock_check, "lock");
 
-	self->delete_check = add_choice (self, grid, row++,
-					 _("De_lete originals after verification"),
-					 &self->delete_sources);
+	self->delete_check = add_choice (self, grid, row++, _("De_lete originals after verification"), &self->delete_sources);
 	gtk_widget_set_name (self->delete_check, "delete-originals");
 	gtk_widget_set_tooltip_text (self->delete_check,
 				     _("The archive is read back first. Unless every file is in "
