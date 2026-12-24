@@ -550,7 +550,7 @@ nemo_splash_hide (void)
 #else /* !G_OS_WIN32 */
 
 void     nemo_splash_show  (void)                   { }
-void     nemo_splash_note  (const char *text)       { (void) text; }
+void     nemo_splash_note  (G_GNUC_UNUSED const char *text) { }
 void     nemo_splash_hide  (void)                   { }
 gboolean nemo_splash_is_up (void)                   { return FALSE; }
 

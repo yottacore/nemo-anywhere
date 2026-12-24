@@ -61,9 +61,8 @@ update_external_row (GtkWidget *row)
 }
 
 static void
-on_checksum_box_toggled (GtkToggleButton *button, GtkWidget *row)
+on_checksum_box_toggled (G_GNUC_UNUSED GtkToggleButton *button, GtkWidget *row)
 {
-	(void) button;
 	update_external_row (row);
 }
 

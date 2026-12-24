@@ -96,15 +96,12 @@ usage_free (gpointer data)
 }
 
 static void
-usage_in_thread (GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable)
+usage_in_thread (GTask *task, G_GNUC_UNUSED gpointer source, gpointer task_data, G_GNUC_UNUSED GCancellable *cancellable)
 {
 	Usage *usage = task_data;
 	NemoCacheDb *db = nemo_cache_db_get ();
 	g_autofree char *path = nemo_cache_db_path ();
 	GStatBuf info;
-
-	(void) source;
-	(void) cancellable;
 
 	usage->opened = db != NULL;
 	nemo_cache_db_usage (db, &usage->thumbnails, NULL);
@@ -124,15 +121,12 @@ usage_in_thread (GTask *task, gpointer source, gpointer task_data, GCancellable 
 }
 
 static void
-usage_done (GObject *source, GAsyncResult *res, gpointer user_data)
+usage_done (G_GNUC_UNUSED GObject *source, GAsyncResult *res, G_GNUC_UNUSED gpointer user_data)
 {
 	Usage *usage = g_task_get_task_data (G_TASK (res));
 	Page *page = page_from_ref (usage->ref);
 	g_autofree char *size = NULL;
 	g_autofree char *line = NULL;
-
-	(void) source;
-	(void) user_data;
 
 	if (page == NULL)
 		return;
@@ -212,11 +206,9 @@ cleanup_done (NemoCachePruneResult result, gint64 removed, gpointer user_data)
 }
 
 static void
-cleanup_clicked (GtkButton *button, Page *page)
+cleanup_clicked (G_GNUC_UNUSED GtkButton *button, Page *page)
 {
 	GWeakRef *ref;
-
-	(void) button;
 
 	ref = ref_to (page);
 	if (!nemo_cache_db_prune_now (cleanup_done, ref)) {
@@ -230,22 +222,16 @@ cleanup_clicked (GtkButton *button, Page *page)
 }
 
 static void
-empty_in_thread (GTask *task, gpointer source, gpointer task_data, GCancellable *cancellable)
+empty_in_thread (GTask *task, G_GNUC_UNUSED gpointer source, G_GNUC_UNUSED gpointer task_data, G_GNUC_UNUSED GCancellable *cancellable)
 {
-	(void) source;
-	(void) task_data;
-	(void) cancellable;
-
 	g_task_return_boolean (task, nemo_cache_db_empty (nemo_cache_db_get ()));
 }
 
 static void
-empty_done (GObject *source, GAsyncResult *res, gpointer user_data)
+empty_done (G_GNUC_UNUSED GObject *source, GAsyncResult *res, gpointer user_data)
 {
 	Page *page = page_from_ref (user_data);
 	gboolean emptied = g_task_propagate_boolean (G_TASK (res), NULL);
-
-	(void) source;
 
 	if (page != NULL)
 		refresh_usage (page, emptied ? _("Emptied.") : _("Emptying didn't work."));
@@ -292,19 +278,15 @@ empty_clicked (GtkButton *button, Page *page)
 
 /* The day count is a whole number and a spin box stores a double. */
 static gboolean
-days_get_mapping (GValue *value, const NemoConfigValue *config_value, gpointer user_data)
+days_get_mapping (GValue *value, const NemoConfigValue *config_value, G_GNUC_UNUSED gpointer user_data)
 {
-	(void) user_data;
-
 	g_value_set_double (value, (gdouble) config_value->i);
 	return TRUE;
 }
 
 static gboolean
-days_set_mapping (const GValue *value, NemoConfigValue *config_value, gpointer user_data)
+days_set_mapping (const GValue *value, NemoConfigValue *config_value, G_GNUC_UNUSED gpointer user_data)
 {
-	(void) user_data;
-
 	config_value->i = (gint64) (g_value_get_double (value) + 0.5);
 	return TRUE;
 }

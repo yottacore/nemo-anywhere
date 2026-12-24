@@ -387,11 +387,9 @@ update_for_format (ArchiveDialog *self)
 }
 
 static void
-format_changed (GtkComboBox *combo,
+format_changed (G_GNUC_UNUSED GtkComboBox *combo,
 		gpointer     user_data)
 {
-	(void) combo;
-
 	update_for_format (user_data);
 }
 
@@ -458,13 +456,10 @@ split_size_changed (GtkComboBox   *combo,
    Arrows change the choice from there, as in any radio group. */
 static gboolean
 link_group_mnemonic (GtkWidget *button,
-		     gboolean   group_cycling,
-		     gpointer   user_data)
+		     G_GNUC_UNUSED gboolean   group_cycling,
+		     G_GNUC_UNUSED gpointer   user_data)
 {
 	GSList *l;
-
-	(void) group_cycling;
-	(void) user_data;
 
 	for (l = gtk_radio_button_get_group (GTK_RADIO_BUTTON (button)); l != NULL; l = l->next) {
 		if (gtk_toggle_button_get_active (l->data)) {
@@ -488,11 +483,9 @@ password_changed (GtkEditable   *editable,
 }
 
 static void
-each_toggled (GtkToggleButton *button,
+each_toggled (G_GNUC_UNUSED GtkToggleButton *button,
 	      gpointer         user_data)
 {
-	(void) button;
-
 	update_validity (user_data);
 }
 
@@ -793,11 +786,9 @@ show_level_and_size (ArchiveDialog *self)
 /* Every choice under Options back to its default, the remembered ones
    dropped from the settings file, and Options closed. */
 static void
-reset_clicked (GtkButton     *button,
+reset_clicked (G_GNUC_UNUSED GtkButton     *button,
 	       ArchiveDialog *self)
 {
-	(void) button;
-
 	nemo_archive_choices_clear (&self->chosen);
 	nemo_archive_choices_init (&self->chosen);
 	g_clear_pointer (&self->password, g_free);
@@ -817,11 +808,9 @@ reset_clicked (GtkButton     *button,
    place. */
 static gboolean
 open_remembered (GtkWidget     *widget,
-		 GdkEvent      *event,
+		 G_GNUC_UNUSED GdkEvent      *event,
 		 ArchiveDialog *self)
 {
-	(void) event;
-
 	g_signal_handlers_disconnect_by_func (widget, open_remembered, self);
 	gtk_expander_set_expanded (GTK_EXPANDER (self->expander), TRUE);
 
@@ -1446,11 +1435,9 @@ stop_scan (ArchiveDialog *self)
 
 /* The parent going takes the dialog with it, mid-run. */
 static void
-dialog_destroyed (GtkWidget     *widget,
+dialog_destroyed (G_GNUC_UNUSED GtkWidget     *widget,
 		  ArchiveDialog *self)
 {
-	(void) widget;
-
 	stop_scan (self);
 	self->destroyed = TRUE;
 }
