@@ -79,7 +79,7 @@ typedef struct {
 	goffset  base;		/* TIFF offsets count from its header */
 	gboolean big_endian;
 	guint    ifds;		/* read so far, across every chain */
-	guint    orientation;	/* 0 until the first directory gives one */
+	guint32  orientation;	/* 0 until the first directory gives one */
 	Preview  found[MAX_PREVIEWS];
 	guint    n_found;
 } Scan;
@@ -301,14 +301,109 @@ scan_olympus (Scan *s, goffset at, goffset length)
 	s->big_endian = big_endian;
 }
 
+/* What one directory says. The pointers are to entries of its own. */
+typedef struct {
+	guint32 width, height, bits, compression, photometric, samples, planar;
+	guint32 jpeg_at, jpeg_len;
+	guint32 exif;
+	const guint8 *strips, *strip_counts, *subifds;
+} Ifd;
+
+/* whole_file is TRUE for the first directory, the only one that speaks for the file. */
+static void
+note_entry (Scan *s, const guint8 *e, gboolean whole_file, Ifd *ifd)
+{
+	switch (u16 (s, e)) {
+	case 0x100:
+		entry_value (s, e, 0, &ifd->width);
+		break;
+	case 0x101:
+		entry_value (s, e, 0, &ifd->height);
+		break;
+	case 0x102:
+		entry_value (s, e, 0, &ifd->bits);
+		break;
+	case 0x103:
+		entry_value (s, e, 0, &ifd->compression);
+		break;
+	case 0x106:
+		entry_value (s, e, 0, &ifd->photometric);
+		break;
+	case 0x111:
+		ifd->strips = e;
+		break;
+	case 0x112:
+		if (whole_file) {
+			entry_value (s, e, 0, &s->orientation);
+		}
+		break;
+	case 0x115:
+		entry_value (s, e, 0, &ifd->samples);
+		break;
+	case 0x117:
+		ifd->strip_counts = e;
+		break;
+	case 0x11C:
+		entry_value (s, e, 0, &ifd->planar);
+		break;
+	case 0x14A:
+		ifd->subifds = e;
+		break;
+	case 0x201:
+		entry_value (s, e, 0, &ifd->jpeg_at);
+		break;
+	case 0x202:
+		entry_value (s, e, 0, &ifd->jpeg_len);
+		break;
+	case 0x8769:
+		entry_value (s, e, 0, &ifd->exif);
+		break;
+	case 0x927C:
+		if (u16 (s, e + 2) == 7) {
+			scan_olympus (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
+		}
+		break;
+	case 0x2E:
+		/* Panasonic keeps its preview as one opaque tag. */
+		if (u16 (s, e + 2) == 7) {
+			add_jpeg (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void
+add_pictures (Scan *s, const Ifd *ifd)
+{
+	goffset at = 0, length = 0;
+
+	if (ifd->jpeg_at != 0 && ifd->jpeg_len != 0) {
+		add_jpeg (s, s->base + ifd->jpeg_at, ifd->jpeg_len);
+	}
+
+	if (ifd->strips == NULL || ifd->strip_counts == NULL ||
+	    !strip_run (s, ifd->strips, ifd->strip_counts, &at, &length)) {
+		return;
+	}
+	if (ifd->compression == 6 || ifd->compression == 7) {
+		add_jpeg (s, at, length);
+	} else if (ifd->compression == 1 && ifd->photometric == 2 && ifd->samples == 3 &&
+		   ifd->bits == 8 && ifd->planar == 1 &&
+		   ifd->width > 0 && ifd->height > 0 &&
+		   ifd->width <= MAX_RGB_SIDE && ifd->height <= MAX_RGB_SIDE &&
+		   length >= (goffset) ifd->width * ifd->height * 3 && at <= s->r->size - length) {
+		add (s, TRUE, at, length, ifd->width, ifd->height);
+	}
+}
+
 /* Returns the next directory in the chain, or 0. */
 static guint32
 walk_ifd (Scan *s, guint32 offset, guint depth, gboolean first)
 {
 	g_autofree guint8 *entries = NULL;
-	const guint8 *strips = NULL, *strip_counts = NULL, *subifds = NULL;
-	guint32 width = 0, height = 0, bits = 0, compression = 0, photometric = 0;
-	guint32 samples = 0, planar = 1, jpeg_at = 0, jpeg_len = 0, exif = 0;
+	Ifd ifd = { .planar = 1 };
 	guint8 head[2];
 	guint n, i;
 
@@ -327,102 +422,19 @@ walk_ifd (Scan *s, guint32 offset, guint depth, gboolean first)
 	}
 
 	for (i = 0; i < n; i++) {
-		const guint8 *e = entries + (gsize) i * 12;
-		guint32 v = 0;
+		note_entry (s, entries + (gsize) i * 12, depth == 0 && first, &ifd);
+	}
+	add_pictures (s, &ifd);
 
-		switch (u16 (s, e)) {
-		case 0x100:
-			entry_value (s, e, 0, &width);
-			break;
-		case 0x101:
-			entry_value (s, e, 0, &height);
-			break;
-		case 0x102:
-			entry_value (s, e, 0, &bits);
-			break;
-		case 0x103:
-			entry_value (s, e, 0, &compression);
-			break;
-		case 0x106:
-			entry_value (s, e, 0, &photometric);
-			break;
-		case 0x111:
-			strips = e;
-			break;
-		case 0x112:
-			/* Only the first directory speaks for the whole file. */
-			if (depth == 0 && first && entry_value (s, e, 0, &v)) {
-				s->orientation = v;
-			}
-			break;
-		case 0x115:
-			entry_value (s, e, 0, &samples);
-			break;
-		case 0x117:
-			strip_counts = e;
-			break;
-		case 0x11C:
-			entry_value (s, e, 0, &planar);
-			break;
-		case 0x14A:
-			subifds = e;
-			break;
-		case 0x201:
-			entry_value (s, e, 0, &jpeg_at);
-			break;
-		case 0x202:
-			entry_value (s, e, 0, &jpeg_len);
-			break;
-		case 0x8769:
-			if (depth == 0) {
-				entry_value (s, e, 0, &exif);
-			}
-			break;
-		case 0x927C:
-			if (u16 (s, e + 2) == 7) {
-				scan_olympus (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
-			}
-			break;
-		case 0x2E:
-			/* Panasonic keeps its preview as one opaque tag. */
-			if (u16 (s, e + 2) == 7) {
-				add_jpeg (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
-			}
-			break;
-		default:
-			break;
-		}
+	if (ifd.exif != 0 && depth == 0) {
+		walk_ifd (s, ifd.exif, depth + 1, FALSE);
 	}
 
-	if (jpeg_at != 0 && jpeg_len != 0) {
-		add_jpeg (s, s->base + jpeg_at, jpeg_len);
-	}
-
-	if (strips != NULL && strip_counts != NULL) {
-		goffset at = 0, length = 0;
-
-		if (strip_run (s, strips, strip_counts, &at, &length)) {
-			if (compression == 6 || compression == 7) {
-				add_jpeg (s, at, length);
-			} else if (compression == 1 && photometric == 2 && samples == 3 &&
-				   bits == 8 && planar == 1 &&
-				   width > 0 && height > 0 &&
-				   width <= MAX_RGB_SIDE && height <= MAX_RGB_SIDE &&
-				   length >= (goffset) width * height * 3 && at <= s->r->size - length) {
-				add (s, TRUE, at, length, width, height);
-			}
-		}
-	}
-
-	if (exif != 0) {
-		walk_ifd (s, exif, depth + 1, FALSE);
-	}
-
-	if (subifds != NULL && depth < 2) {
-		guint32 count = MIN (u32 (s, subifds + 4), 8), sub;
+	if (ifd.subifds != NULL && depth < 2) {
+		guint32 count = MIN (u32 (s, ifd.subifds + 4), 8), sub;
 
 		for (i = 0; i < count; i++) {
-			if (entry_value (s, subifds, i, &sub) && sub != 0) {
+			if (entry_value (s, ifd.subifds, i, &sub) && sub != 0) {
 				walk_ifd (s, sub, depth + 1, FALSE);
 			}
 		}
