@@ -1,6 +1,6 @@
 /* -*- Mode: C; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 
-/* nemo-desktop-settings.h - read-only interop with the desktop's own settings.
+/* nemo-desktop-settings.h - interop with the desktop's own settings.
 
    Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
@@ -24,11 +24,10 @@
  * open, whether the session records recent files, and 12h or 24h clocks. Where
  * a desktop publishes them we read its answer; everywhere else - Windows,
  * a bare WM, any non-Cinnamon session - our own value in settings.shcl
- * stands in. Read-only by design: this reports what the desktop wants, it
- * never writes back into somebody else's schema.
+ * stands in. The one thing it writes is a couple of the GTK file chooser's keys.
  *
- * This is the only remaining GSettings user, and it never touches a schema
- * of ours.
+ * GSettings is also read by nemo-action.c, for the conditions an action file can
+ * put on a key, and by eel for Cinnamon's terminal. No schema of ours is touched.
  */
 
 #ifndef NEMO_DESKTOP_SETTINGS_H

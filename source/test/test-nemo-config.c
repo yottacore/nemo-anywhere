@@ -652,6 +652,59 @@ test_oversized_file_refused (NemoConfigGroup *prefs)
 	g_free (path);
 }
 
+static void
+count_up (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer count)
+{
+	(*(int *) count)++;
+}
+
+/* A whole number and a list go back out at their default too, no list at all means an empty one, and a reset drops both copies of a key written twice. */
+static void
+test_default_not_stored_others (NemoConfigGroup *prefs, NemoConfigGroup *list_view, NemoConfigGroup *window_state)
+{
+	char **cols, **def;
+	char  *text;
+	int    count = 0;
+	gulong id;
+
+	nemo_config_set_int64 (window_state, "sidebar-width", 333);
+	nemo_config_set_strv (list_view, "default-visible-columns", NULL);
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "sidebar-width: 333") != NULL);
+	check (strstr (text, "default-visible-columns") != NULL);
+	g_free (text);
+	cols = nemo_config_get_strv (list_view, "default-visible-columns");
+	check (g_strv_length (cols) == 0);
+	g_strfreev (cols);
+
+	/* The default still says it changed, the second time too. */
+	id = g_signal_connect (window_state, "changed::sidebar-width", G_CALLBACK (count_up), &count);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 1);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 2);
+	g_signal_handler_disconnect (window_state, id);
+
+	def = nemo_config_get_default_strv (list_view, "default-visible-columns");
+	nemo_config_set_strv (list_view, "default-visible-columns", (const char *const *) def);
+	g_strfreev (def);
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "sidebar-width") == NULL);
+	check (strstr (text, "default-visible-columns") == NULL);
+	g_free (text);
+
+	rewrite_and_wait (window_state, "sidebar-width", "preferences:\n\tshow-hidden-files: true\n\tshow-hidden-files: on\nwindow-state:\n\tsidebar-width: 444\n");
+	nemo_config_reset (prefs, "show-hidden-files");
+	check (!nemo_config_is_set (prefs, "show-hidden-files"));
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "show-hidden-files") == NULL);
+	g_free (text);
+}
+
 /* A key written twice by hand used to read as an empty list, which opened the
  * list view with no columns at all. It falls back to the default instead, and
  * so does a scalar. The warning it logs is expected. */
@@ -758,6 +811,37 @@ test_not_utf8_file_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
 	g_free (path);
 }
 
+static void
+look_for_e026 (const char *domain, GLogLevelFlags level, const char *message, gpointer found)
+{
+	if (strstr (message, "E026") != NULL)
+		*(gboolean *) found = TRUE;
+	else
+		g_log_default_handler (domain, level, message, NULL);
+}
+
+/* Hints don't use up the 10 lines the log gives to errors. */
+static void
+test_error_after_hints_logged (NemoConfigGroup *prefs)
+{
+	GString *text = g_string_new ("preferences:\n\tshow-hidden-files: true\n");
+	gboolean found = FALSE;
+	int      i;
+
+	nemo_config_flush ();
+	for (i = 0; i < 12; i++)
+		g_string_append_printf (text, "k%d: a#b\n", i);
+	g_string_append (text, "list-view:\n\tdefault-visible-columns: name, size\n");
+
+	g_log_set_default_handler (look_for_e026, &found);
+	rewrite_and_wait (prefs, "show-hidden-files", text->str);
+	g_log_set_default_handler (g_log_default_handler, NULL);
+	check (found);
+
+	rewrite_and_wait (prefs, "show-hidden-files", "");
+	g_string_free (text, TRUE);
+}
+
 /* A change is saved a couple of seconds after it is made. An external edit
  * arriving inside that window used to reload the file over it, so the change
  * was lost. It's kept across the reload and saved with the rest. */
@@ -835,6 +919,42 @@ test_hand_edit_survives_save (NemoConfigGroup *prefs, NemoConfigGroup *window_st
 
 	nemo_config_reset (window_state, "sidebar-width");
 	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_flush ();
+	g_free (path);
+}
+
+/* The save drops the lock between making its text and writing it, and says what the hand edit changed in that gap. A key set there isn't in the file yet, so the next hand edit mustn't lose it. */
+static void
+set_width_in_gap (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer window_state)
+{
+	nemo_config_set_int (window_state, "sidebar-width", 561);
+}
+
+static void
+test_set_while_saving_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
+{
+	char  *path = nemo_config_get_path ();
+	char  *text;
+	gulong id;
+
+	nemo_config_flush ();
+	nemo_config_set_boolean (prefs, "always-use-browser", FALSE);
+	id = g_signal_connect (prefs, "changed::show-hidden-files", G_CALLBACK (set_width_in_gap), window_state);
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n", -1, NULL));
+	nemo_config_flush ();
+	g_signal_handler_disconnect (prefs, id);
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n\talways-use-browser: false\n", -1, NULL));
+	nemo_config_flush ();
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+	text = read_settings ();
+	check (strstr (text, "sidebar-width: 561") != NULL);
+	g_free (text);
+
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_reset (prefs, "always-use-browser");
 	nemo_config_flush ();
 	g_free (path);
 }
@@ -1249,10 +1369,13 @@ main (int argc, char *argv[])
 	test_nul_survives_save (window_state);
 	test_oversized_file_refused (prefs);
 	test_duplicate_key_falls_back (prefs, list_view);
+	test_default_not_stored_others (prefs, list_view, window_state);
 	test_bad_utf8_refused (prefs);
 	test_not_utf8_file_kept (prefs, window_state);
+	test_error_after_hints_logged (prefs);
 	test_pending_change_survives_reload (prefs, window_state);
 	test_hand_edit_survives_save (prefs, window_state);
+	test_set_while_saving_kept (prefs, window_state);
 	test_hand_delete_and_newer_before_save (prefs, window_state);
 	test_changed_on_main_thread (prefs);
 	test_backslash_paths_round_trip (prefs, window_state);

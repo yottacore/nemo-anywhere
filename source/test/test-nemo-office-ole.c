@@ -946,7 +946,7 @@ main (int argc, char *argv[])
 	nemo_global_preferences_init ();
 
 	install_fake_helpers (home, argv[0]);
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
 	for (i = 0; i < G_N_ELEMENTS (samples); i++) {
 		test_sample (factory, &samples[i]);

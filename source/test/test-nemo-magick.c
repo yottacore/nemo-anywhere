@@ -196,7 +196,7 @@ test_factory (const char *dir)
 	NemoDesktopThumbnailFactory *factory;
 	g_autoptr (GdkPixbuf) pixbuf = NULL;
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, "image/jp2"));
 
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, "image/jp2", 128, NULL);

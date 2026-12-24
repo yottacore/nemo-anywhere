@@ -203,7 +203,7 @@ main (int argc, char *argv[])
 	pdf_type = nemo_file_get_mime_type (pdf_file);
 	check (g_strcmp0 (pdf_type, ".pdf") == 0);
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
 	g_print ("thumbnailer\n");
 	check (nemo_desktop_thumbnail_factory_can_make (factory, pdf_uri, ".pdf"));

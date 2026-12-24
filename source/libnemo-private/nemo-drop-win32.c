@@ -38,6 +38,7 @@
 #include <config.h>
 
 #include "nemo-drop-win32.h"
+#include "nemo-ole-win32.h"
 
 #include <string.h>
 
@@ -47,11 +48,6 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <gdk/gdkwin32.h>
-
-#define URI_LIST_FORMAT L"text/uri-list"
-#define ICON_LIST_FORMAT L"x-special/gnome-icon-list"
-#define SHELL_ID_LIST_FORMAT L"Shell IDList Array"
-#define PERFORMED_EFFECT_FORMAT L"Performed DropEffect"
 
 #define ALL_EFFECTS (DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)
 
@@ -97,30 +93,6 @@ offers (IDataObject *data, UINT cf)
 	FORMATETC fmt = hglobal_format (cf);
 
 	return IDataObject_QueryGetData (data, &fmt) == S_OK;
-}
-
-/* Zeroed, so whatever the block is rounded up to reads as the end of the
- * list - the toolkit takes the block's whole size as the data's length. */
-static HGLOBAL
-block_from (gconstpointer data, gsize len)
-{
-	HGLOBAL block;
-	gpointer copy;
-
-	block = GlobalAlloc (GMEM_MOVEABLE | GMEM_ZEROINIT, len);
-	if (block == NULL) {
-		return NULL;
-	}
-
-	copy = GlobalLock (block);
-	if (copy == NULL) {
-		GlobalFree (block);
-		return NULL;
-	}
-	memcpy (copy, data, len);
-	GlobalUnlock (block);
-
-	return block;
 }
 
 /* The paths in the drag's CF_HDROP as a uri list, nul included, or NULL if
@@ -171,7 +143,7 @@ uri_list_from_hdrop (IDataObject *data)
 	ReleaseStgMedium (&medium);
 
 	if (list->len > 0) {
-		block = block_from (list->str, list->len + 1);
+		block = nemo_ole_win32_block_from (list->str, list->len + 1);
 	}
 	g_string_free (list, TRUE);
 
@@ -230,8 +202,6 @@ static HRESULT STDMETHODCALLTYPE
 file_drop_get_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *out)
 {
 	FileDrop *self = (FileDrop *) iface;
-	gconstpointer from;
-	SIZE_T len;
 
 	if (want == NULL || out == NULL) {
 		return E_INVALIDARG;
@@ -242,11 +212,7 @@ file_drop_get_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *out)
 
 	memset (out, 0, sizeof (*out));
 	out->tymed = TYMED_HGLOBAL;
-
-	len = GlobalSize (self->uri_list);
-	from = GlobalLock (self->uri_list);
-	out->hGlobal = from != NULL ? block_from (from, len) : NULL;
-	GlobalUnlock (self->uri_list);
+	out->hGlobal = nemo_ole_win32_block_copy (self->uri_list);
 
 	return out->hGlobal != NULL ? S_OK : E_OUTOFMEMORY;
 }
@@ -359,12 +325,12 @@ readable (IDataObject *data)
 {
 	FileDrop *self;
 	HGLOBAL uri_list;
-	UINT uri_cf = RegisterClipboardFormatW (URI_LIST_FORMAT);
+	UINT uri_cf = RegisterClipboardFormatW (NEMO_OLE_URI_LIST_FORMAT);
 
 	if (!offers (data, CF_HDROP) ||
 	    offers (data, uri_cf) ||
-	    offers (data, RegisterClipboardFormatW (SHELL_ID_LIST_FORMAT)) ||
-	    offers (data, RegisterClipboardFormatW (ICON_LIST_FORMAT)) ||
+	    offers (data, RegisterClipboardFormatW (NEMO_OLE_SHELL_ID_LIST_FORMAT)) ||
+	    offers (data, RegisterClipboardFormatW (NEMO_OLE_ICON_LIST_FORMAT)) ||
 	    (uri_list = uri_list_from_hdrop (data)) == NULL) {
 		IDataObject_AddRef (data);
 		return data;
@@ -386,16 +352,16 @@ static gboolean
 carries_files (IDataObject *data)
 {
 	return offers (data, CF_HDROP) ||
-		offers (data, RegisterClipboardFormatW (SHELL_ID_LIST_FORMAT)) ||
-		offers (data, RegisterClipboardFormatW (URI_LIST_FORMAT)) ||
-		offers (data, RegisterClipboardFormatW (ICON_LIST_FORMAT));
+		offers (data, RegisterClipboardFormatW (NEMO_OLE_SHELL_ID_LIST_FORMAT)) ||
+		offers (data, RegisterClipboardFormatW (NEMO_OLE_URI_LIST_FORMAT)) ||
+		offers (data, RegisterClipboardFormatW (NEMO_OLE_ICON_LIST_FORMAT));
 }
 
 /* Microsoft's "Handling Optimized Move Operations": an effect other than Move, plus Performed DropEffect set to None, tells the program the target moved the files itself and it mustn't delete them. */
 static void
 say_moved_here (IDataObject *data, DWORD *effect)
 {
-	FORMATETC fmt = hglobal_format (RegisterClipboardFormatW (PERFORMED_EFFECT_FORMAT));
+	FORMATETC fmt = hglobal_format (RegisterClipboardFormatW (NEMO_OLE_PERFORMED_EFFECT_FORMAT));
 	STGMEDIUM medium;
 	DWORD none = DROPEFFECT_NONE;
 
@@ -403,7 +369,7 @@ say_moved_here (IDataObject *data, DWORD *effect)
 
 	memset (&medium, 0, sizeof (medium));
 	medium.tymed = TYMED_HGLOBAL;
-	medium.hGlobal = block_from (&none, sizeof (none));
+	medium.hGlobal = nemo_ole_win32_block_from (&none, sizeof (none));
 	if (medium.hGlobal == NULL) {
 		return;
 	}
