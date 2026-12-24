@@ -23,6 +23,8 @@
 #include <eel/eel-stock-dialogs.h>
 
 #ifdef G_OS_WIN32
+#include "nemo-link-win32.h"
+
 #include <windows.h>
 
 /* FILE_ID_INFO and FileIdInfo, which MSYS2's headers hide below their default _WIN32_WINNT of 0x601 (Windows 7). Same layout and value. */
@@ -89,20 +91,6 @@ file_id (const char *path, IdInfo *id)
 
 	return found;
 }
-
-/* The names alone, case ignored one UTF-16 unit at a time as NTFS does, for files that have no id to compare. */
-static gboolean
-same_name_ignoring_case (const char *a, const char *b)
-{
-	gunichar2 *wa = g_utf8_to_utf16 (a, -1, NULL, NULL, NULL);
-	gunichar2 *wb = g_utf8_to_utf16 (b, -1, NULL, NULL, NULL);
-	gboolean same = wa != NULL && wb != NULL &&
-			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
-
-	g_free (wa);
-	g_free (wb);
-	return same;
-}
 #endif
 
 /* Whether a and b are one file, links not followed. The files themselves are compared, since no fold of the names matches the file system's: g_utf8_casefold makes "ss" of sharp s (U+00DF), which NTFS keeps apart, and a folder can be case-sensitive. */
@@ -115,7 +103,8 @@ same_file (const char *a, const char *b)
 	if (file_id (a, &ia) && file_id (b, &ib)) {
 		return memcmp (&ia, &ib, sizeof ia) == 0;
 	}
-	return same_name_ignoring_case (a, b);
+	/* No id to compare, so the names alone. */
+	return nemo_win32_same_name (a, b);
 #else
 	GStatBuf sa, sb;
 
@@ -131,10 +120,9 @@ same_file (const char *a, const char *b)
 static gboolean
 one_entry (const char *a, const char *b)
 {
-	GStatBuf sa, sb;
+	GStatBuf info;
 
-	return g_lstat (a, &sa) == 0 && g_lstat (b, &sb) == 0 &&
-	       sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino && sa.st_nlink == 1;
+	return same_file (a, b) && g_lstat (a, &info) == 0 && info.st_nlink == 1;
 }
 #endif
 

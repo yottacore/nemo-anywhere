@@ -92,6 +92,20 @@ to_utf16 (const char *s)
 	return g_utf8_to_utf16 (s, -1, NULL, NULL, NULL);
 }
 
+gboolean
+nemo_win32_same_name (const char *a, const char *b)
+{
+	gunichar2 *wa = to_utf16 (a);
+	gunichar2 *wb = to_utf16 (b);
+	gboolean same = wa != NULL && wb != NULL &&
+			CompareStringOrdinal ((LPCWCH) wa, -1, (LPCWCH) wb, -1, TRUE) == CSTR_EQUAL;
+
+	g_free (wa);
+	g_free (wb);
+
+	return same;
+}
+
 static char *
 to_native_separators (const char *path)
 {
