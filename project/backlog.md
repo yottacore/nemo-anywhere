@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- The Windows delete guard test skips over its own failures
+	- ID: 2026122412494774
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-124947
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- dcnwt exits as skipped when the drive has no junctions, even when an earlier check in the same run failed. It should fail then.
+
 - Split nemo-config.c into a file per subject
 	- ID: 2026122411531540
 	- Type: Task
