@@ -359,8 +359,7 @@ refresh_items_locked (void)
 	gboolean uninit;
 
 	if (trash_items == NULL) {
-		trash_items = g_hash_table_new_full (g_str_hash, g_str_equal,
-						     NULL, trash_item_free);
+		trash_items = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, trash_item_free);
 	}
 	g_hash_table_remove_all (trash_items);
 	scans++;
@@ -368,10 +367,7 @@ refresh_items_locked (void)
 	uninit = com_init ();
 
 	folder = get_recycle_folder ();
-	if (folder != NULL &&
-	    SUCCEEDED (IShellFolder2_EnumObjects (folder, NULL,
-						  SHCONTF_FOLDERS | SHCONTF_NONFOLDERS,
-						  &enum_list)) && enum_list != NULL) {
+	if (folder != NULL && SUCCEEDED (IShellFolder2_EnumObjects (folder, NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &enum_list)) && enum_list != NULL) {
 		while (IEnumIDList_Next (enum_list, 1, &pidl, NULL) == S_OK) {
 			TrashItem *item = read_item (folder, pidl);
 
@@ -1128,15 +1124,12 @@ delete_real_tree (GFile *real, GCancellable *cancellable, GError **error)
 
 	/* Asked once for the whole tree: the recursion below sees the mark and stays quiet. */
 	if (!nemo_delete_testguard_ask_one ("Delete from recycle bin", real)) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
-				     "called off at the delete test guard");
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED, "called off at the delete test guard");
 		return FALSE;
 	}
 	nemo_delete_testguard_begin ();
 
-	info = g_file_query_info (real, G_FILE_ATTRIBUTE_STANDARD_TYPE,
-				  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-				  cancellable, error);
+	info = g_file_query_info (real, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
 	if (info == NULL) {
 		goto out;
 	}
