@@ -35,6 +35,29 @@ Round target: rc.1
 
 ## Issues
 
+- The Move tab to menu waits for each copy that doesn't answer, one after another
+	- ID: 2026122410465212
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-104652
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- list_targets in nemo-tab-move.c gives each other copy 500 ms in turn, so 3 hung copies hold the menu for 1.5 seconds. Asking all at once would cap it at 500 ms. Not measured.
+
+- Edit link and Make link can use their dialog after its window closed
+	- ID: 2026122410464596
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-104645
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-link-edit.c and nemo-link-copy.c run a dialog in a loop, with a second question inside it. If the window closes during either, the loop goes on with a freed dialog.
+		- A reference isn't enough, since the loop has to stop as well. Found by reading.
+
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
 	- Type: Task
