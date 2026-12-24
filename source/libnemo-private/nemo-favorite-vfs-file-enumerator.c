@@ -193,12 +193,6 @@ nemo_favorite_vfs_file_enumerator_init (G_GNUC_UNUSED NemoFavoriteVfsFileEnumera
 }
 
 static void
-nemo_favorite_vfs_file_enumerator_dispose (GObject *object)
-{
-    G_OBJECT_CLASS (nemo_favorite_vfs_file_enumerator_parent_class)->dispose (object);
-}
-
-static void
 nemo_favorite_vfs_file_enumerator_finalize (GObject *object)
 {
     NemoFavoriteVfsFileEnumerator *self = NEMO_FAVORITE_VFS_FILE_ENUMERATOR(object);
@@ -217,7 +211,6 @@ nemo_favorite_vfs_file_enumerator_class_init (NemoFavoriteVfsFileEnumeratorClass
     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
     GFileEnumeratorClass *enumerator_class = G_FILE_ENUMERATOR_CLASS (klass);
 
-    gobject_class->dispose = nemo_favorite_vfs_file_enumerator_dispose;
     gobject_class->finalize = nemo_favorite_vfs_file_enumerator_finalize;
 
     enumerator_class->next_file = next_file;

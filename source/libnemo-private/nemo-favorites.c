@@ -697,7 +697,6 @@ on_display_name_received (GObject      *source,
     GFile *file;
     GFileInfo *file_info;
     GError *error;
-    gchar *display_name;
     g_autofree gchar *uri = NULL;
 
     file = G_FILE (source);
@@ -718,8 +717,6 @@ on_display_name_received (GObject      *source,
 
     NemoFavorites *favorites = NEMO_FAVORITES (user_data);
     NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
-
-    display_name = NULL;
 
     if (file_info)
     {
@@ -747,7 +744,6 @@ on_display_name_received (GObject      *source,
         }
     }
 
-    g_free (display_name);
     g_clear_object (&file_info);
 }
 
@@ -969,20 +965,11 @@ nemo_favorites_dispose (GObject *object)
 }
 
 static void
-nemo_favorites_finalize (GObject *object)
-{
-    g_debug ("NemoFavorites finalize (%p)", object);
-
-    G_OBJECT_CLASS (nemo_favorites_parent_class)->finalize (object);
-}
-
-static void
 nemo_favorites_class_init (NemoFavoritesClass *klass)
 {
     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
 
     gobject_class->dispose = nemo_favorites_dispose;
-    gobject_class->finalize = nemo_favorites_finalize;
 
     /**
      * NemoFavorites::changed:
@@ -1019,44 +1006,11 @@ nemo_favorites_get_default (void)
     return global_favorites;
 }
 
-typedef struct {
-    GList *items;
-    const gchar **mimetypes;
-} MatchData;
-
-static void
-match_mimetypes (G_GNUC_UNUSED gpointer key,
-                 gpointer value,
-                 gpointer user_data)
-{
-    MatchData *data = (MatchData *) user_data;
-    const NemoFavoriteInfo *info = (NemoFavoriteInfo *) value;
-
-    if (data->mimetypes == NULL)
-    {
-        data->items = g_list_prepend (data->items, nemo_favorite_info_copy (info));
-        return;
-    }
-
-    guint i;
-
-    for (i = 0; data->mimetypes[i] != NULL; i++)
-    {
-        if (g_content_type_is_mime_type (info->cached_mimetype, data->mimetypes[i]))
-        {
-            data->items = g_list_prepend (data->items, nemo_favorite_info_copy (info));
-            return;
-        }
-    }
-}
-
 /**
  * nemo_favorites_get_favorites:
  * @favorites: The #NemoFavorites
- * @mimetypes: (nullable) (array zero-terminated=1): The mimetypes to filter by for results
  *
- * Gets a list of all favorites.  If mimetype isn't %NULL, the list will
- * contain only favorites with that mimetype.
+ * Gets a list of all favorites.
  *
  * Returns: (element-type NemoFavoriteInfo) (transfer full): a list of #NemoFavoriteInfos.
             Free the list with #g_list_free, free elements with #nemo_favorite_info_free.
@@ -1064,29 +1018,28 @@ match_mimetypes (G_GNUC_UNUSED gpointer key,
  * Since: 2.0
  */
 GList *
-nemo_favorites_get_favorites (NemoFavorites       *favorites,
-                              const gchar * const *mimetypes)
+nemo_favorites_get_favorites (NemoFavorites *favorites)
 {
     g_return_val_if_fail (NEMO_IS_FAVORITES (favorites), NULL);
     NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
+    GHashTableIter iter;
+    gpointer info;
     GList *ret = NULL;
-    MatchData data;
-
-    data.items = NULL;
-    data.mimetypes = (const gchar **) mimetypes;
 
     g_rec_mutex_lock (&infos_lock);
-    g_hash_table_foreach (priv->infos,
-                          (GHFunc) match_mimetypes,
-                          &data);
+
+    g_hash_table_iter_init (&iter, priv->infos);
+
+    while (g_hash_table_iter_next (&iter, NULL, &info))
+    {
+        ret = g_list_prepend (ret, nemo_favorite_info_copy (info));
+    }
+
     g_rec_mutex_unlock (&infos_lock);
 
-    ret = g_list_reverse (data.items);
+    ret = g_list_reverse (ret);
 
-    gchar *typestring = mimetypes ? g_strjoinv (", ", (gchar **) mimetypes) : NULL;
-    g_debug ("NemoFavorites: get_favorites returning list for mimetype '%s' (%d items)",
-             typestring != NULL ? typestring : "any", g_list_length (ret));
-    g_free (typestring);
+    g_debug ("NemoFavorites: get_favorites returning %d items", g_list_length (ret));
 
     return ret;
 }

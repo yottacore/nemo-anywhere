@@ -21,8 +21,7 @@ typedef struct _NemoFavoriteInfo NemoFavoriteInfo;
 G_DECLARE_FINAL_TYPE (NemoFavorites, nemo_favorites, NEMO, FAVORITES, GObject)
 
 NemoFavorites        *nemo_favorites_get_default            (void);
-GList                *nemo_favorites_get_favorites          (NemoFavorites       *favorites,
-                                                             const gchar * const *mimetypes);
+GList                *nemo_favorites_get_favorites          (NemoFavorites *favorites);
 gint                  nemo_favorites_get_n_favorites        (NemoFavorites *favorites);
 NemoFavoriteInfo     *nemo_favorites_find_by_display_name   (NemoFavorites *favorites,
                                                              const gchar   *display_name);

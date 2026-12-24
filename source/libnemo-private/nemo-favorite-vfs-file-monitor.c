@@ -229,7 +229,7 @@ favorites_changed (NemoFavorites *favorites,
 
     added = removed = NULL;
 
-    new_infos = nemo_favorites_get_favorites (favorites, NULL);
+    new_infos = nemo_favorites_get_favorites (favorites);
 
     /* Sets of borrowed uris, so each side is one pass rather than a walk of
      * the other list per entry. */
@@ -412,7 +412,7 @@ nemo_favorite_vfs_file_monitor_init (NemoFavoriteVfsFileMonitor *monitor)
                       G_CALLBACK (mounts_changed),
                       monitor);
 
-    priv->infos = nemo_favorites_get_favorites (nemo_favorites_get_default (), NULL);
+    priv->infos = nemo_favorites_get_favorites (nemo_favorites_get_default ());
     priv->changed_handler_id = g_signal_connect (nemo_favorites_get_default (),
                                                  "changed",
                                                  G_CALLBACK (favorites_changed),
@@ -442,22 +442,12 @@ nemo_favorite_vfs_file_monitor_dispose (GObject *object)
 }
 
 static void
-nemo_favorite_vfs_file_monitor_finalize (GObject *object)
-{
-    // NemoFavoriteVfsFileMonitor *self = NEMO_FAVORITE_VFS_FILE_MONITOR(object);
-    // NemoFavoriteVfsFileMonitorPrivate *priv = nemo_favorite_vfs_file_monitor_get_instance_private(self);
-
-    G_OBJECT_CLASS (nemo_favorite_vfs_file_monitor_parent_class)->finalize (object);
-}
-
-static void
 nemo_favorite_vfs_file_monitor_class_init (NemoFavoriteVfsFileMonitorClass *klass)
 {
     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
     GFileMonitorClass *monitor_class = G_FILE_MONITOR_CLASS (klass);
 
     gobject_class->dispose = nemo_favorite_vfs_file_monitor_dispose;
-    gobject_class->finalize = nemo_favorite_vfs_file_monitor_finalize;
 
     monitor_class->cancel = nemo_favorite_vfs_file_monitor_cancel;
 }
