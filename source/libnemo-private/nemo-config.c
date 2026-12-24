@@ -770,18 +770,46 @@ dev_value_on_line (GPtrArray *values, gsize line)
 	return FALSE;
 }
 
-/* Startup couldn't read a file that's there, so the doc doesn't have its
- * settings and a save would write defaults over them. Saves wait until a
- * load reads the file. */
+/* Nothing on disk is ours then, so the next save or event reads it again. */
+static void
+forget_written_locked (void)
+{
+	g_clear_pointer (&last_written, g_free);
+	last_written_len = 0;
+}
+
+static void
+remember_written_locked (const char *text, gsize len)
+{
+	g_free (last_written);
+	last_written = g_memdup2 (text, len);
+	last_written_len = len;
+}
+
+static gboolean
+wrote_this_locked (const char *text, gsize len)
+{
+	return last_written != NULL && last_written_len == len && memcmp (last_written, text, len) == 0;
+}
+
+/* Startup couldn't read a file that's there, so the doc doesn't have its settings and a save would write defaults over them. Saves wait until a load reads the file. */
 static void
 hold_unread_locked (void)
 {
 	hands_off = TRUE;
 	start_unread = TRUE;
 	rewrite_due = FALSE;
-	/* Nothing on disk is ours, so the next save or event reads it again. */
-	g_clear_pointer (&last_written, g_free);
-	last_written_len = 0;
+	forget_written_locked ();
+}
+
+/* For a file that can't be used. What's in memory stays, so a pending save can't write defaults over the file. */
+static void
+keep_doc_locked (gboolean at_start)
+{
+	if (at_start)
+		hold_unread_locked ();
+	if (config_doc == NULL)
+		config_doc = new_empty_doc ();
 }
 
 /* First line of @text that isn't UTF-8, from 1, or 0 when it all is. SHCL's own check, so it refuses what SHCL's file reader refuses, NUL included as text. A newline can't be part of a multibyte sequence, so checking a line at a time comes out the same. */
@@ -802,222 +830,202 @@ first_line_not_utf8 (const char *text, gsize len)
 	return 0;
 }
 
-/* @at_start: a file with no format line is read as 2.x only at startup. One
- * that turns up while running is a hand edit in progress, by today's rules,
- * unless it is still the 2.x file startup read and couldn't save over, or the
- * one startup couldn't read. */
+/* Works out which format @text is in, and converts and backs up an older one. The result's text is NULL when the file is read as it is, else malloc'd. */
+static shcl_migration
+convert_locked (const char *text, gsize len, gint64 format, gboolean at_start, GPtrArray **dev_values)
+{
+	shcl_migration  conv = { NULL, 0, 0, 0, 0 };
+	gboolean        was_hands_off = hands_off;
+	gboolean        bare_lists = FALSE;
+	gint64          was = format >= 0 ? format : 2;
+	char           *backup;
+
+	hands_off = FALSE;
+	rewrite_due = FALSE;
+
+	/* An older release would write over a newer format and lose what it can't read, and the newer one would then convert it back with a fresh backup every time. Read it, never save over it. */
+	if (format > SHCL_FORMAT_MAJOR) {
+		hands_off = TRUE;
+		if (!was_hands_off)
+			g_warning ("nemo-config: %s is SHCL format %" G_GINT64_FORMAT
+			           ", newer than this release reads (%d); "
+			           "settings changed here won't be saved",
+			           config_path, format, SHCL_FORMAT_MAJOR);
+	} else if (format == SHCL_FORMAT_MAJOR) {
+		/* Only at startup, as for a file with no format line: a bare list typed while running is a hand edit by today's rules. */
+		if (at_start || still_old)
+			conv.text = bracket_bare_lists (text, len, &conv.len, dev_values);
+		bare_lists = conv.text != NULL;
+	} else if (format >= 0 ? format < SHCL_FORMAT_MAJOR : at_start || still_old) {
+		/* No format line: every file a 2.x release wrote, or a hand edit that dropped the line. Taken as 2.x, since the app's own files are the common case. If both rules read it the same, the next save adds the line and that is all. */
+		conv = shcl_migrate_unstamped (text, len, TRUE);
+		if (format < 0 && conv.lost == 0 && conv.len == len &&
+		    memcmp (conv.text, text, len) == 0)
+			g_clear_pointer (&conv.text, free);
+	}
+	still_old = bare_lists || (format < 0 && conv.text != NULL);
+	if (conv.text == NULL)
+		return conv;
+
+	backup = backup_old_format (text, len, was);
+	if (backup == NULL) {
+		g_warning ("nemo-config: %s %s and no backup could be written "
+		           "beside it; it won't be saved over", config_path,
+		           bare_lists ? "has lists without brackets"
+		                      : "is in an older SHCL format");
+		hands_off = TRUE;
+		return conv;
+	}
+
+	if (bare_lists)
+		g_message ("nemo-config: %s has lists without brackets, as "
+		           "builds before SHCL 3.0.0-beta1 wrote them, and is "
+		           "rewritten with them; the old file is %s",
+		           config_path, backup);
+	else
+		g_message ("nemo-config: %s was SHCL format %" G_GINT64_FORMAT
+		           " and is rewritten for format %d; the old file is %s",
+		           config_path, was, SHCL_FORMAT_MAJOR, backup);
+	if (conv.ambiguous > 0 || conv.lost > 0)
+		g_warning ("nemo-config: %zu value(s) could be read two "
+		           "ways and %zu line(s) couldn't be converted; "
+		           "check them against %s",
+		           conv.ambiguous, conv.lost, backup);
+	rewrite_due = TRUE;
+	g_free (backup);
+	return conv;
+}
+
+/* A broken line is skipped, not fatal - say which, once, so a hand-edit that lost a value isn't a silent mystery. */
+static void
+report_diagnostics (GPtrArray *dev_values)
+{
+	size_t i, n = shcl_diag_count (config_doc), shown = 0;
+
+	for (i = 0; i < n && shown < 10; i++) {
+		shcl_str m = shcl_diag_message (config_doc, i);
+
+		if (shcl_diag_severity (config_doc, i) != SHCL_SEV_ERROR ||
+		    dev_value_on_line (dev_values, shcl_diag_line (config_doc, i)))
+			continue;
+		shown++;
+		g_warning ("nemo-config: %s line %zu [%s] %.*s",
+		           config_path, shcl_diag_line (config_doc, i),
+		           shcl_diag_code (config_doc, i), (int) m.n, m.p);
+	}
+
+	/* Anything the parse couldn't keep is gone from the next save, so say so rather than let a hand-edited line disappear without a word. */
+	if (shcl_lost_count (config_doc) > 0)
+		g_warning ("nemo-config: %s has %zu line(s) that couldn't be kept; "
+		           "the next save won't carry them",
+		           config_path, shcl_lost_count (config_doc));
+}
+
+/* A transient failure (AV/sync/editor lock, the delete half of a non-atomic external save) must not swap defaults into memory: a queued save would then write that near-empty doc over the real file. Only a missing file resets. */
+static void
+read_failed_locked (const GError *error, gboolean at_start)
+{
+	if (!g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+		g_warning ("nemo-config: can't read %s: %s%s",
+		           config_path, error->message,
+		           at_start ? "; settings changed here won't be saved "
+		                      "until it can be read" : "");
+		keep_doc_locked (at_start);
+		return;
+	}
+
+	hands_off = FALSE;
+	rewrite_due = FALSE;
+	still_old = FALSE;
+	start_unread = FALSE;
+	forget_written_locked ();
+	shcl_free (config_doc);
+	config_doc = new_empty_doc ();
+	load_count++;
+}
+
+/* @at_start: a file with no format line is read as 2.x only at startup. One that turns up while running is a hand edit in progress, by today's rules, unless it is still the 2.x file startup read and couldn't save over, or the one startup couldn't read. */
 static void
 load_locked (gboolean at_start)
 {
-	char     *text = NULL;
-	gsize     len  = 0;
-	GError   *error = NULL;
-	shcl_doc *fresh;
+	char           *text = NULL;
+	gsize           len  = 0, bad_line;
+	GError         *error = NULL;
+	GStatBuf        st;
+	shcl_doc       *fresh;
+	shcl_migration  conv;
+	GPtrArray      *dev_values = NULL;
+	gboolean        was_hands_off = hands_off;
 
 	if (start_unread)
 		at_start = TRUE;
 
-	/* Refuse an implausibly large file. Keep the in-memory doc so a pending
-	 * save can't then overwrite the real file with defaults. */
-	{
-		GStatBuf st;
-		if (g_stat (config_path, &st) == 0 && st.st_size > CONFIG_MAX_BYTES) {
-			g_warning ("nemo-config: %s is %" G_GOFFSET_FORMAT
-			           " bytes (cap %d); refusing to load%s",
-			           config_path, (goffset) st.st_size, CONFIG_MAX_BYTES,
-			           at_start ? " or save over it" : "");
-			if (at_start)
-				hold_unread_locked ();
-			if (config_doc == NULL)
-				config_doc = new_empty_doc ();
-			return;
-		}
+	/* Refuse an implausibly large file. */
+	if (g_stat (config_path, &st) == 0 && st.st_size > CONFIG_MAX_BYTES) {
+		g_warning ("nemo-config: %s is %" G_GOFFSET_FORMAT
+		           " bytes (cap %d); refusing to load%s",
+		           config_path, (goffset) st.st_size, CONFIG_MAX_BYTES,
+		           at_start ? " or save over it" : "");
+		keep_doc_locked (at_start);
+		return;
 	}
 
-	if (g_file_get_contents (config_path, &text, &len, &error)) {
-		size_t          i, n, shown = 0;
-		gint64          format;
-		shcl_migration  conv = { NULL, 0, 0, 0, 0 };
-		gboolean        was_hands_off = hands_off;
-		gboolean        bare_lists = FALSE;
-		GPtrArray      *dev_values = NULL;
-		gsize           bad_line = first_line_not_utf8 (text, len);
+	if (!g_file_get_contents (config_path, &text, &len, &error)) {
+		read_failed_locked (error, at_start);
+		g_error_free (error);
+		return;
+	}
 
-		/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. It's refused as SHCL's file reader refuses it, and never saved over until it can be read, even while running, since a save would drop the whole hand edit. */
-		if (bad_line > 0) {
-			g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text, so the file "
-			           "isn't read, and settings changed here won't be saved "
-			           "until it's fixed", config_path, bad_line);
-			g_free (text);
-			if (at_start) {
-				hold_unread_locked ();
-			} else {
-				hands_off = TRUE;
-				rewrite_due = FALSE;
-				/* An edit back to our own last write still has to be read, to let saves go on. */
-				g_clear_pointer (&last_written, g_free);
-				last_written_len = 0;
-			}
-			if (config_doc == NULL)
-				config_doc = new_empty_doc ();
-			return;
-		}
-
-		format = shcl_format_version (text, len);
-		hands_off = FALSE;
-		rewrite_due = FALSE;
-
-		/* An older release would write over a newer format and lose what it
-		 * can't read, and the newer one would then convert it back with a
-		 * fresh backup every time. Read it, never save over it. */
-		if (format > SHCL_FORMAT_MAJOR) {
-			hands_off = TRUE;
-			if (!was_hands_off)
-				g_warning ("nemo-config: %s is SHCL format %" G_GINT64_FORMAT
-				           ", newer than this release reads (%d); "
-				           "settings changed here won't be saved",
-				           config_path, format, SHCL_FORMAT_MAJOR);
-		} else if (format == SHCL_FORMAT_MAJOR) {
-			/* Only at startup, as for a file with no format line: a bare
-			 * list typed while running is a hand edit by today's rules. */
-			if (at_start || still_old)
-				conv.text = bracket_bare_lists (text, len, &conv.len, &dev_values);
-			bare_lists = conv.text != NULL;
-		} else if (format >= 0 ? format < SHCL_FORMAT_MAJOR : at_start || still_old) {
-			/* No format line: every file a 2.x release wrote, or a hand edit
-			 * that dropped the line. Taken as 2.x, since the app's own files
-			 * are the common case. If both rules read it the same, the next
-			 * save adds the line and that is all. */
-			conv = shcl_migrate_unstamped (text, len, TRUE);
-			if (format < 0 && conv.lost == 0 && conv.len == len &&
-			    memcmp (conv.text, text, len) == 0)
-				g_clear_pointer (&conv.text, free);
-		}
-		still_old = bare_lists || (format < 0 && conv.text != NULL);
-
-		if (conv.text != NULL) {
-			gint64  was    = format >= 0 ? format : 2;
-			char   *backup = backup_old_format (text, len, was);
-
-			if (backup == NULL) {
-				g_warning ("nemo-config: %s %s and no backup could be written "
-				           "beside it; it won't be saved over", config_path,
-				           bare_lists ? "has lists without brackets"
-				                      : "is in an older SHCL format");
-				hands_off = TRUE;
-			} else {
-				if (bare_lists)
-					g_message ("nemo-config: %s has lists without brackets, as "
-					           "builds before SHCL 3.0.0-beta1 wrote them, and is "
-					           "rewritten with them; the old file is %s",
-					           config_path, backup);
-				else
-					g_message ("nemo-config: %s was SHCL format %" G_GINT64_FORMAT
-					           " and is rewritten for format %d; the old file is %s",
-					           config_path, was, SHCL_FORMAT_MAJOR, backup);
-				if (conv.ambiguous > 0 || conv.lost > 0)
-					g_warning ("nemo-config: %zu value(s) could be read two "
-					           "ways and %zu line(s) couldn't be converted; "
-					           "check them against %s",
-					           conv.ambiguous, conv.lost, backup);
-				rewrite_due = TRUE;
-			}
-			g_free (backup);
-		}
-
-		/* Out of memory, and the one case SHCL hands back. Same answer as an
-		 * unreadable file: keep what we have. */
-		fresh = conv.text != NULL ? shcl_parse (conv.text, conv.len)
-		                          : shcl_parse (text, len);
-		free (conv.text);
-		if (fresh != NULL && dev_values != NULL)
-			set_dev_values (fresh, dev_values);
-		if (fresh == NULL) {
-			g_clear_pointer (&dev_values, g_ptr_array_unref);
-			g_warning ("nemo-config: out of memory reading %s", config_path);
-			g_free (text);
-			rewrite_due = FALSE;
-			/* hands_off was cleared above for a doc that isn't loaded */
-			if (at_start)
-				hold_unread_locked ();
-			else if (was_hands_off)
-				hands_off = TRUE;
-			if (config_doc == NULL)
-				config_doc = new_empty_doc ();
-			return;
-		}
-		shcl_free (config_doc);
-		config_doc = fresh;
-		start_unread = FALSE;
-		load_count++;
-
-		/* A broken line is skipped, not fatal - say which, once, so a hand-edit that lost a value isn't a silent mystery. */
-		n = shcl_diag_count (config_doc);
-		for (i = 0; i < n && shown < 10; i++) {
-			shcl_str m = shcl_diag_message (config_doc, i);
-			if (shcl_diag_severity (config_doc, i) != SHCL_SEV_ERROR ||
-			    dev_value_on_line (dev_values, shcl_diag_line (config_doc, i)))
-				continue;
-			shown++;
-			g_warning ("nemo-config: %s line %zu [%s] %.*s",
-			           config_path, shcl_diag_line (config_doc, i),
-			           shcl_diag_code (config_doc, i), (int) m.n, m.p);
-		}
-		g_clear_pointer (&dev_values, g_ptr_array_unref);
-
-		/* Anything the parse couldn't keep is gone from the next save, so say
-		 * so rather than let a hand-edited line disappear without a word. */
-		if (shcl_lost_count (config_doc) > 0) {
-			g_warning ("nemo-config: %s has %zu line(s) that couldn't be kept; "
-			           "the next save won't carry them",
-			           config_path, shcl_lost_count (config_doc));
-		}
-
-		if (rewrite_due) {
-			shcl_doc *known = known_keys_only (config_doc);
-
-			shcl_free (config_doc);
-			config_doc = known;
-		}
-
-		g_free (last_written);
-		last_written = g_memdup2 (text, len);
-		last_written_len = len;
+	/* SHCL's parser trusts its input to be UTF-8, and a stray Latin-1 byte swallows what follows it, an escape included, so a save would write a changed value. It's refused as SHCL's file reader refuses it, and never saved over until it can be read, even while running, since a save would drop the whole hand edit. */
+	bad_line = first_line_not_utf8 (text, len);
+	if (bad_line > 0) {
+		g_warning ("nemo-config: %s line %" G_GSIZE_FORMAT " isn't UTF-8 text, so the file "
+		           "isn't read, and settings changed here won't be saved "
+		           "until it's fixed", config_path, bad_line);
 		g_free (text);
-	} else {
-		gboolean gone = g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT);
-
-		if (!gone)
-			g_warning ("nemo-config: can't read %s: %s%s",
-			           config_path, error->message,
-			           at_start ? "; settings changed here won't be saved "
-			                      "until it can be read" : "");
-		g_clear_error (&error);
-
-		/* At startup there's nothing to keep, so that empty doc would be
-		 * saved over the file. */
-		if (!gone && at_start)
-			hold_unread_locked ();
-
-		/* A transient failure (AV/sync/editor lock, the delete half of a
-		 * non-atomic external save) must not swap defaults into memory: a
-		 * queued save would then write that near-empty doc over the real
-		 * file. Keep what we have; only a missing file resets. */
-		if (!gone && config_doc != NULL)
-			return;
-
-		if (gone) {
-			hands_off = FALSE;
+		if (!at_start) {
+			hands_off = TRUE;
 			rewrite_due = FALSE;
-			still_old = FALSE;
-			start_unread = FALSE;
-			g_clear_pointer (&last_written, g_free);
-			last_written_len = 0;
+			/* An edit back to our own last write still has to be read, to let saves go on. */
+			forget_written_locked ();
 		}
-		shcl_free (config_doc);
-		config_doc = new_empty_doc ();
-		load_count++;
+		keep_doc_locked (at_start);
+		return;
 	}
+
+	conv = convert_locked (text, len, shcl_format_version (text, len), at_start, &dev_values);
+	fresh = conv.text != NULL ? shcl_parse (conv.text, conv.len) : shcl_parse (text, len);
+	free (conv.text);
+	/* Out of memory, and the one case SHCL hands back. Same answer as an unreadable file: keep what we have. */
+	if (fresh == NULL) {
+		g_clear_pointer (&dev_values, g_ptr_array_unref);
+		g_warning ("nemo-config: out of memory reading %s", config_path);
+		g_free (text);
+		rewrite_due = FALSE;
+		/* convert_locked set hands_off for a doc that isn't loaded */
+		if (was_hands_off)
+			hands_off = TRUE;
+		keep_doc_locked (at_start);
+		return;
+	}
+	if (dev_values != NULL)
+		set_dev_values (fresh, dev_values);
+	shcl_free (config_doc);
+	config_doc = fresh;
+	start_unread = FALSE;
+	load_count++;
+
+	report_diagnostics (dev_values);
+	g_clear_pointer (&dev_values, g_ptr_array_unref);
+
+	if (rewrite_due) {
+		shcl_doc *known = known_keys_only (config_doc);
+
+		shcl_free (config_doc);
+		config_doc = known;
+	}
+	remember_written_locked (text, len);
+	g_free (text);
 }
 
 /* Called with the lock held, once a read's result has been copied out. String
@@ -1413,8 +1421,7 @@ save_now (G_GNUC_UNUSED gpointer data)
 	 * monitor, would be written over here, and its late event then looks like
 	 * our own write. Take it in first; the keys changed here still win. */
 	if (have)
-		foreign = last_written == NULL || last_written_len != disk_len ||
-		          memcmp (last_written, on_disk, disk_len) != 0;
+		foreign = !wrote_this_locked (on_disk, disk_len);
 	else
 		foreign = gone && last_written != NULL;
 	g_free (on_disk);
@@ -1465,9 +1472,7 @@ save_now (G_GNUC_UNUSED gpointer data)
 	g_mutex_lock (&config_lock);
 	if (ok) {
 		/* Only now: last_written is the "is this event our own write?" test, so claiming a write that failed would make the untouched file on disk look foreign and reload it over the live settings. */
-		g_free (last_written);
-		last_written = g_memdup2 (text, text_len);
-		last_written_len = text_len;
+		remember_written_locked (text, text_len);
 		g_hash_table_foreach_remove (pending_keys, was_written, &written_at);
 		/* What other copies sent is in the file now too, written as theirs would have it. */
 		g_hash_table_remove_all (held_keys);
@@ -1957,8 +1962,7 @@ config_file_changed (G_GNUC_UNUSED GFileMonitor      *monitor,
 	if (g_file_get_contents (config_path, &text, &len, NULL)) {
 		gboolean ours;
 		g_mutex_lock (&config_lock);
-		ours = (last_written != NULL && last_written_len == len &&
-		        memcmp (last_written, text, len) == 0);
+		ours = wrote_this_locked (text, len);
 		g_mutex_unlock (&config_lock);
 		g_free (text);
 		if (ours)
