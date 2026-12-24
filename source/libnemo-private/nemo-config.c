@@ -1349,6 +1349,13 @@ apply_catalog (shcl_doc *doc, const char *text, gsize len, gsize *out_len)
 	return (char *) g_byte_array_free (body, FALSE);
 }
 
+/* A key set after the text was made isn't in the file, so it stays pending. */
+static gboolean
+was_written (gpointer key, G_GNUC_UNUSED gpointer value, gpointer written_at)
+{
+	return key_stamps[key_index (key)].when <= *(const gint64 *) written_at;
+}
+
 static gboolean
 save_now (G_GNUC_UNUSED gpointer data)
 {
@@ -1362,9 +1369,9 @@ save_now (G_GNUC_UNUSED gpointer data)
 	shcl_str    canon;
 	shcl_write_status why = SHCL_WRITE_OK;
 	gboolean    ok, have, gone, foreign;
+	gint64      written_at;
 
-	/* The other copies hear of a change before the file has it, so a stale
-	 * value in the file is one they already know lost. */
+	/* The other copies hear of a change before the file has it, so a stale value in the file is one they already know lost. */
 	send_outgoing ();
 
 	have = g_file_get_contents (config_path, &on_disk, &disk_len, &error);
@@ -1394,9 +1401,9 @@ save_now (G_GNUC_UNUSED gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
+	written_at = clock_seen;
 	canon = shcl_to_canonical (config_doc);
-	/* By length throughout: SHCL is NUL-transparent, so a NUL that came in
-	 * from the file must not truncate the write or the own-write check. */
+	/* By length throughout: SHCL is NUL-transparent, so a NUL that came in from the file must not truncate the write or the own-write check. */
 	stacked = stack_long_lists (canon.p, canon.n, &stacked_len);
 	if (stacked != NULL)
 		text = apply_catalog (config_doc, stacked, stacked_len, &text_len);
@@ -1429,15 +1436,12 @@ save_now (G_GNUC_UNUSED gpointer data)
 
 	g_mutex_lock (&config_lock);
 	if (ok) {
-		/* Only now: last_written is the "is this event our own write?" test,
-		 * so claiming a write that failed would make the untouched file on
-		 * disk look foreign and reload it over the live settings. */
+		/* Only now: last_written is the "is this event our own write?" test, so claiming a write that failed would make the untouched file on disk look foreign and reload it over the live settings. */
 		g_free (last_written);
 		last_written = g_memdup2 (text, text_len);
 		last_written_len = text_len;
-		g_hash_table_remove_all (pending_keys);
-		/* What other copies sent is in the file now too, written as theirs
-		 * would have it. */
+		g_hash_table_foreach_remove (pending_keys, was_written, &written_at);
+		/* What other copies sent is in the file now too, written as theirs would have it. */
 		g_hash_table_remove_all (held_keys);
 		save_failing = FALSE;
 		rewrite_due = FALSE;

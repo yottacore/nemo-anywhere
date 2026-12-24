@@ -839,6 +839,42 @@ test_hand_edit_survives_save (NemoConfigGroup *prefs, NemoConfigGroup *window_st
 	g_free (path);
 }
 
+/* The save drops the lock between making its text and writing it, and says what the hand edit changed in that gap. A key set there isn't in the file yet, so the next hand edit mustn't lose it. */
+static void
+set_width_in_gap (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer window_state)
+{
+	nemo_config_set_int (window_state, "sidebar-width", 561);
+}
+
+static void
+test_set_while_saving_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
+{
+	char  *path = nemo_config_get_path ();
+	char  *text;
+	gulong id;
+
+	nemo_config_flush ();
+	nemo_config_set_boolean (prefs, "always-use-browser", FALSE);
+	id = g_signal_connect (prefs, "changed::show-hidden-files", G_CALLBACK (set_width_in_gap), window_state);
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n", -1, NULL));
+	nemo_config_flush ();
+	g_signal_handler_disconnect (prefs, id);
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n\talways-use-browser: false\n", -1, NULL));
+	nemo_config_flush ();
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+	text = read_settings ();
+	check (strstr (text, "sidebar-width: 561") != NULL);
+	g_free (text);
+
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_reset (prefs, "always-use-browser");
+	nemo_config_flush ();
+	g_free (path);
+}
+
 /* The same race, with the file removed by hand, then with one in a newer
  * format put in its place. Each is taken as the monitor would take it. */
 static void
@@ -1253,6 +1289,7 @@ main (int argc, char *argv[])
 	test_not_utf8_file_kept (prefs, window_state);
 	test_pending_change_survives_reload (prefs, window_state);
 	test_hand_edit_survives_save (prefs, window_state);
+	test_set_while_saving_kept (prefs, window_state);
 	test_hand_delete_and_newer_before_save (prefs, window_state);
 	test_changed_on_main_thread (prefs);
 	test_backslash_paths_round_trip (prefs, window_state);
