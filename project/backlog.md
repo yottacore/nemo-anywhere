@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- Ctrl+C in the tree copies nothing
+	- ID: 2026122414151374
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261224-141513
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 2 checks of df066 fail: Ctrl+C in the tree should copy the tree's folder, and after a Ctrl move the selected folder. Seen on dev 2148fd4a.
+
 - The Windows delete guard test skips over its own failures
 	- ID: 2026122412494774
 	- Type: Bug
