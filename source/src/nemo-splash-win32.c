@@ -43,8 +43,7 @@
 #define LOG_LINES		10
 #define LINE_H			15
 
-/* Kept rather than trimmed to LOG_LINES so a line already half scrolled off
- * still has something to follow it. */
+/* Kept rather than trimmed to LOG_LINES so a line already half scrolled off still has something to follow it. */
 #define MAX_LINES		64
 
 #define ANIM_TIMER		1
@@ -64,8 +63,7 @@ static wchar_t          *log_lines[MAX_LINES];
 static int               log_first;		/* index of the oldest */
 static int               log_count;
 
-/* Pixels the viewport is still displaced by. A new line starts this at one
- * line height and the timer eases it back to nothing, which is the scroll. */
+/* Pixels the viewport is still displaced by. A new line starts this at one line height and the timer eases it back to nothing, which is the scroll. */
 static double            scroll_px;
 
 static HFONT             font_title;
@@ -81,8 +79,7 @@ static gboolean          dark;
 
 /* Colors */
 
-/* Read Windows' own light/dark choice. Done here rather than through the
- * appearance code because the splash runs before anything else is up. */
+/* Read Windows' own light/dark choice. Done here rather than through the appearance code because the splash runs before anything else is up. */
 static gboolean
 windows_prefers_dark (void)
 {
@@ -216,8 +213,7 @@ paint (HWND window, HDC target)
 
 	GetClientRect (window, &client);
 
-	/* Double buffered: the log scrolls a pixel at a time and painting
-	 * straight to the window flickers the whole panel while it does. */
+	/* Double buffered: the log scrolls a pixel at a time and painting straight to the window flickers the whole panel while it does. */
 	dc = CreateCompatibleDC (target);
 	bitmap = CreateCompatibleBitmap (target, client.right, client.bottom);
 	old_bitmap = (HBITMAP) SelectObject (dc, bitmap);
@@ -270,8 +266,7 @@ paint (HWND window, HDC target)
 			   client.right - SCALE (SPLASH_PAD), log_bottom);
 
 	for (i = 0; i < shown_count; i++) {
-		/* Filling: straight down from the top, nothing moving. Full: the
-		 * oldest of these sits one line above the top on its way out. */
+		/* Filling: straight down from the top, nothing moving. Full: the oldest of these sits one line above the top on its way out. */
 		int row = full
 			? log_top + SCALE (LINE_H) * (i - 1) + (int) (offset + 0.5)
 			: log_top + SCALE (LINE_H) * i;
