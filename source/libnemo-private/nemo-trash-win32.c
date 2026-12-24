@@ -1051,6 +1051,7 @@ trash_file_enumerate_children (GFile *file, G_GNUC_UNUSED const char *attributes
 	if (!uri_is_root (self->uri)) {
 		GFileEnumerator *children;
 		GFileInfo *child_info;
+		GError *walk_error = NULL;
 		TrashItem *item;
 		GFile *real;
 		char *real_path;
@@ -1078,8 +1079,7 @@ trash_file_enumerate_children (GFile *file, G_GNUC_UNUSED const char *attributes
 		enumerator = g_object_new (NEMO_TYPE_TRASH_WIN32_ENUMERATOR,
 					   "container", file, NULL);
 
-		while ((child_info = g_file_enumerator_next_file (children, cancellable,
-								  NULL)) != NULL) {
+		while ((child_info = g_file_enumerator_next_file (children, cancellable, &walk_error)) != NULL) {
 			TrashItem *copy = g_new0 (TrashItem, 1);
 
 			copy->display_name = g_strdup (g_file_info_get_name (child_info));
@@ -1091,6 +1091,13 @@ trash_file_enumerate_children (GFile *file, G_GNUC_UNUSED const char *attributes
 		g_file_enumerator_close (children, cancellable, NULL);
 		g_object_unref (children);
 		g_free (real_path);
+
+		/* A move to another drive copies what is listed, then deletes the whole folder. A short list would lose the rest. */
+		if (walk_error != NULL) {
+			g_propagate_error (error, walk_error);
+			g_object_unref (enumerator);
+			return NULL;
+		}
 
 		enumerator->position = enumerator->items;
 		return G_FILE_ENUMERATOR (enumerator);

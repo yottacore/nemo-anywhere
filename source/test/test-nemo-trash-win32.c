@@ -279,8 +279,20 @@ test_trashed_folder (void)
 	/* The pre-delete count walks in here, so a trashed folder that refuses to
 	 * list stops a permanent delete before it starts. top.txt, inner, deep.txt. */
 	if (uri != NULL) {
+		GCancellable *off = g_cancellable_new ();
+		GFileEnumerator *listing;
+
 		item = g_file_new_for_uri (uri);
 		check (walk_trash_tree (item) == 3);
+
+		/* A listing that was stopped is an error, never a short list. */
+		g_cancellable_cancel (off);
+		listing = g_file_enumerate_children (item, G_FILE_ATTRIBUTE_STANDARD_NAME, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, off, &error);
+		check (listing == NULL);
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED));
+		g_clear_error (&error);
+		g_clear_object (&listing);
+		g_object_unref (off);
 		g_object_unref (item);
 	}
 
