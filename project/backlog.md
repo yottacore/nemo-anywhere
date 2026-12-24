@@ -35,6 +35,30 @@ Round target: rc.1
 
 ## Issues
 
+- Split nemo-config.c into a file per subject
+	- ID: 2026122411531540
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115315
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It's about 3,600 lines on 5 subjects. The old formats, the defaults list, sharing between copies and property binding could each be a file, with a private header for the key table and the lock.
+		- It moves a lot of code for no change in what it does.
+
+- Saving settings waits for the disk on the main thread
+	- ID: 2026122411531399
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115313
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- save_now runs from a timer on the main thread, and SHCL syncs the file and its folder before it returns. On a slow or busy disk the window can't draw until that's done.
+		- Not measured. Time it on a busy hard disk first. If it shows, write from a worker thread, with care for last_written and the save at exit.
+
 - The Move tab to menu waits for each copy that doesn't answer, one after another
 	- ID: 2026122410465212
 	- Type: Enhancement
