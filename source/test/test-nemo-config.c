@@ -758,6 +758,37 @@ test_not_utf8_file_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
 	g_free (path);
 }
 
+static void
+look_for_e026 (const char *domain, GLogLevelFlags level, const char *message, gpointer found)
+{
+	if (strstr (message, "E026") != NULL)
+		*(gboolean *) found = TRUE;
+	else
+		g_log_default_handler (domain, level, message, NULL);
+}
+
+/* Hints don't use up the 10 lines the log gives to errors. */
+static void
+test_error_after_hints_logged (NemoConfigGroup *prefs)
+{
+	GString *text = g_string_new ("preferences:\n\tshow-hidden-files: true\n");
+	gboolean found = FALSE;
+	int      i;
+
+	nemo_config_flush ();
+	for (i = 0; i < 12; i++)
+		g_string_append_printf (text, "k%d: a#b\n", i);
+	g_string_append (text, "list-view:\n\tdefault-visible-columns: name, size\n");
+
+	g_log_set_default_handler (look_for_e026, &found);
+	rewrite_and_wait (prefs, "show-hidden-files", text->str);
+	g_log_set_default_handler (g_log_default_handler, NULL);
+	check (found);
+
+	rewrite_and_wait (prefs, "show-hidden-files", "");
+	g_string_free (text, TRUE);
+}
+
 /* A change is saved a couple of seconds after it is made. An external edit
  * arriving inside that window used to reload the file over it, so the change
  * was lost. It's kept across the reload and saved with the rest. */
@@ -1287,6 +1318,7 @@ main (int argc, char *argv[])
 	test_duplicate_key_falls_back (prefs, list_view);
 	test_bad_utf8_refused (prefs);
 	test_not_utf8_file_kept (prefs, window_state);
+	test_error_after_hints_logged (prefs);
 	test_pending_change_survives_reload (prefs, window_state);
 	test_hand_edit_survives_save (prefs, window_state);
 	test_set_while_saving_kept (prefs, window_state);

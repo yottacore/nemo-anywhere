@@ -792,7 +792,7 @@ load_locked (gboolean at_start)
 	}
 
 	if (g_file_get_contents (config_path, &text, &len, &error)) {
-		size_t          i, n;
+		size_t          i, n, shown = 0;
 		gint64          format;
 		shcl_migration  conv = { NULL, 0, 0, 0, 0 };
 		gboolean        was_hands_off = hands_off;
@@ -908,14 +908,14 @@ load_locked (gboolean at_start)
 		start_unread = FALSE;
 		load_count++;
 
-		/* A broken line is skipped, not fatal - say which, once, so a
-		 * hand-edit that lost a value isn't a silent mystery. */
+		/* A broken line is skipped, not fatal - say which, once, so a hand-edit that lost a value isn't a silent mystery. */
 		n = shcl_diag_count (config_doc);
-		for (i = 0; i < n && i < 10; i++) {
+		for (i = 0; i < n && shown < 10; i++) {
 			shcl_str m = shcl_diag_message (config_doc, i);
 			if (shcl_diag_severity (config_doc, i) != SHCL_SEV_ERROR ||
 			    dev_value_on_line (dev_values, shcl_diag_line (config_doc, i)))
 				continue;
+			shown++;
 			g_warning ("nemo-config: %s line %zu [%s] %.*s",
 			           config_path, shcl_diag_line (config_doc, i),
 			           shcl_diag_code (config_doc, i), (int) m.n, m.p);
