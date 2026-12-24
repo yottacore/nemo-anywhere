@@ -24,8 +24,6 @@
 #include <config.h>
 #include <glib.h>
 
-#ifdef G_OS_WIN32
-
 #include "nemo-security-win32.h"
 
 #include <windows.h>
@@ -215,5 +213,3 @@ nemo_security_win32_owner_full_name (const char *path)
 
 	return full_name;
 }
-
-#endif /* G_OS_WIN32 */

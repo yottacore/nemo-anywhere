@@ -423,11 +423,3 @@ nemo_shell_icon_win32_lookup (const gchar        *path,
 
 	return NULL;
 }
-
-void
-nemo_shell_icon_win32_clear_cache (void)
-{
-	if (cache != NULL) {
-		g_hash_table_remove_all (cache);
-	}
-}

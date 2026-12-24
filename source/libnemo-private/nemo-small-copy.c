@@ -226,7 +226,8 @@ nemo_small_copy_sums_new (void)
 	return sums;
 }
 
-void
+/* Writes what is held into the file cache. */
+static void
 nemo_small_copy_sums_flush (NemoSmallCopySums *sums)
 {
 	if (sums == NULL || sums->ids->len == 0) {

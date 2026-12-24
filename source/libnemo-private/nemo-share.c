@@ -313,8 +313,9 @@ root_of_locked (const char *path)
 	return root;
 }
 
-/* Returns: (transfer full): free with g_free */
-char *
+/* The root of the share path is on: a mount point, \\server\share, or a drive letter. NULL when the path is local.
+   Returns: (transfer full): free with g_free */
+static char *
 nemo_share_root_of (const char *path)
 {
 	char *root;

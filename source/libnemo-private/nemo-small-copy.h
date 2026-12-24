@@ -50,10 +50,7 @@ typedef struct _NemoSmallCopySums NemoSmallCopySums;
 
 NemoSmallCopySums *nemo_small_copy_sums_new (void);
 
-/* Writes what is held into the file cache. */
-void nemo_small_copy_sums_flush (NemoSmallCopySums *sums);
-
-/* Flushes first. */
+/* Writes what is held into the file cache first. */
 void nemo_small_copy_sums_free (NemoSmallCopySums *sums);
 
 /* Keeps sum for the source and the target in the file cache, and onto both
