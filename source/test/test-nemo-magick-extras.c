@@ -144,7 +144,7 @@ test_factory (const char *dir, const char *program)
 		{ "plain.xpm", "XPM", "image/x-xpixmap" },
 		{ "plain.ppm", "PPM", "image/x-portable-pixmap" },
 	};
-	NemoDesktopThumbnailFactory *factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	NemoDesktopThumbnailFactory *factory = nemo_desktop_thumbnail_factory_new ();
 	guint i, tried = 0;
 
 	for (i = 0; i < G_N_ELEMENTS (pictures); i++) {

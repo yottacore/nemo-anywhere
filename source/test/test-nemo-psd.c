@@ -508,7 +508,7 @@ test_factory (const char *dir)
 
 	check (g_file_set_contents (path, g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes), NULL));
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, "image/vnd.adobe.photoshop"));
 
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri,

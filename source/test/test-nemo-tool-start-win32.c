@@ -447,7 +447,7 @@ check_thumbnailer (const char *mime, const char *tool)
 
 	check (g_file_set_contents (path, "picture", -1, NULL));
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, mime, 128, NULL);
 	check (pixbuf != NULL);
 	if (pixbuf != NULL) {

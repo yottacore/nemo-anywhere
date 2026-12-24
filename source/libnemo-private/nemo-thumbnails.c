@@ -244,7 +244,7 @@ get_thumbnail_factory (void)
     static gsize once_init = 0;
 
     if (g_once_init_enter (&once_init)) {
-        thumbnail_factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+        thumbnail_factory = nemo_desktop_thumbnail_factory_new ();
 
         g_once_init_leave (&once_init, 1);
     }
@@ -1544,5 +1544,5 @@ nemo_thumbnail_pad_top_and_bottom (GdkPixbuf **pixbuf,
 gboolean
 nemo_thumbnail_factory_check_status (void)
 {
-    return nemo_desktop_thumbnail_cache_check_permissions (get_thumbnail_factory (), TRUE);
+    return nemo_desktop_thumbnail_cache_check_permissions (TRUE);
 }

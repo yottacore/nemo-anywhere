@@ -319,7 +319,7 @@ test_borrowed_settings_group (void)
 
 	check (favs_alive != NULL);
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	g_object_unref (factory);
 
 	check (thumb_alive != NULL);

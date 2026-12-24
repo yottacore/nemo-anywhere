@@ -713,10 +713,10 @@ nemo_application_startup (GApplication *app)
      * If running as a normal user, do a quick check, and we'll notify the
      * user later if there's a problem via an infobar */
     if (nemo_user_is_root ()) {
-        if (!nemo_desktop_thumbnail_cache_check_permissions (NULL, FALSE))
+        if (!nemo_desktop_thumbnail_cache_check_permissions (FALSE))
             nemo_desktop_thumbnail_cache_fix_permissions ();
     } else {
-        if (!nemo_desktop_thumbnail_cache_check_permissions (NULL, TRUE))
+        if (!nemo_desktop_thumbnail_cache_check_permissions (TRUE))
             self->priv->cache_problem = TRUE;
     }
 }

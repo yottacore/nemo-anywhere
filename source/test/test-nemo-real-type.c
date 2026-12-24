@@ -104,7 +104,7 @@ main (void)
 	hide_thumbnailers (home);
 
 	nemo_config_init ();
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
 	check (write_png (named_jpg, 0x1e28c8ff));
 	check (write_png (named_png, 0x1e28c8ff));

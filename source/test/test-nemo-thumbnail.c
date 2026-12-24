@@ -97,7 +97,7 @@ test_hung_thumbnailer (const char *self)
 	g_free (entry);
 	g_free (command);
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	/* Not an image, or the second look by the bytes reads it after the give-up. */
 	entry = g_build_filename (work_dir, "hang-source.bin", NULL);
 	g_file_set_contents (entry, "nothing to see here\n", -1, NULL);
@@ -107,7 +107,7 @@ test_hung_thumbnailer (const char *self)
 	/* Without a timeout this never comes back, and the worker thread it is
 	 * running on is gone for the rest of the session. */
 	started = g_get_monotonic_time ();
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail (factory, uri, HANG_MIME);
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, HANG_MIME, 128, NULL);
 	elapsed = (int) ((g_get_monotonic_time () - started) / G_USEC_PER_SEC);
 
 	check (pixbuf == NULL);
@@ -133,13 +133,13 @@ test_thin_image (void)
 	char *uri;
 	GdkPixbuf *pixbuf;
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
 	/* 5000x1 scaled to fit 128 asks for a height of 0.0256, which used to
 	 * round down to no pixels at all. */
 	uri = write_image ("thin.png", 5000, 1);
 
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail (factory, uri, "image/png");
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, "image/png", 128, NULL);
 
 	check (pixbuf != NULL);
 	if (pixbuf != NULL) {
@@ -165,10 +165,10 @@ test_thumbnailer_reload (void)
 	write_thumbnailer ("reload.thumbnailer",
 			   "[Thumbnailer Entry]\nExec=true %i %o\nMimeType=" RELOAD_MIME ";\n");
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	uri = write_image ("reload-source.png", 64, 64);
 
-	check (nemo_desktop_thumbnail_factory_can_thumbnail (factory, uri, RELOAD_MIME, 0));
+	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, RELOAD_MIME));
 
 	/* No group header, so the reload fails and the entry has to go - the list
 	 * node is freed underneath the walk that found it. */
@@ -178,7 +178,7 @@ test_thumbnailer_reload (void)
 	while (g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);
 
-		if (!nemo_desktop_thumbnail_factory_can_thumbnail (factory, uri, RELOAD_MIME, 0)) {
+		if (!nemo_desktop_thumbnail_factory_can_make (factory, uri, RELOAD_MIME)) {
 			dropped = TRUE;
 			break;
 		}
@@ -227,12 +227,12 @@ test_unreadable_try_exec (const char *self)
 			   "[Thumbnailer Entry]\nTryExec=C:\\Tools\\nope.exe\n"
 			   "Exec=true %i %o\nMimeType=" BADTRY_MIME ";\n");
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	uri = write_image ("badtry-source.png", 64, 64);
 
-	check (!nemo_desktop_thumbnail_factory_can_thumbnail (factory, uri, BADTRY_MIME, 0));
+	check (!nemo_desktop_thumbnail_factory_can_make (factory, uri, BADTRY_MIME));
 #ifdef G_OS_WIN32
-	check (nemo_desktop_thumbnail_factory_can_thumbnail (factory, uri, GOODTRY_MIME, 0));
+	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, GOODTRY_MIME));
 #endif
 
 	g_free (uri);
