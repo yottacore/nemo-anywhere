@@ -82,7 +82,8 @@ save_entry (GtkEntry *entry, Editor *editor)
 	char *previous;
 	GError *error = NULL;
 
-	if (g_strcmp0 (value, *slot) == 0) {
+	/* NULL is a field that couldn't be read, which the entry shows as empty. */
+	if (strcmp (value, *slot != NULL ? *slot : "") == 0) {
 		return;
 	}
 
@@ -175,13 +176,15 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 	GtkWidget *box, *grid;
 	GFile *location;
 	GError *error = NULL;
+	gboolean readable;
 	int field;
 
 	location = nemo_file_get_location (NEMO_FILE (files->data));
 	editor->lnk_path = g_file_get_path (location);
 	g_object_unref (location);
 
-	if (!nemo_shortcut_win32_read_info (editor->lnk_path, &editor->info, &error)) {
+	readable = nemo_shortcut_win32_read_info (editor->lnk_path, &editor->info, &error);
+	if (!readable) {
 		g_warning ("%s: %s", editor->lnk_path, error != NULL ? error->message : "couldn't read the shortcut");
 		g_clear_error (&error);
 	}
@@ -191,6 +194,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 	gtk_orientable_set_orientation (GTK_ORIENTABLE (grid), GTK_ORIENTATION_VERTICAL);
 	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
 	gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+	gtk_widget_set_sensitive (grid, readable);
 
 	for (field = 0; field < N_FIELDS; field++) {
 		char *text = g_strdup_printf ("%s:", _(field_info[field].label));
