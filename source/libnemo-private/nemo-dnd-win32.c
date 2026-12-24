@@ -60,7 +60,7 @@
 /* The shell's own names. The CFSTR_ macros follow whether UNICODE is defined,
  * which it isn't here, so they are spelled out wide. */
 #define SHELL_ID_LIST_FORMAT L"Shell IDList Array"
-#define PREFERRED_EFFECT_FORMAT L"Preferred DropEffect"
+/* #define PREFERRED_EFFECT_FORMAT L"Preferred DropEffect" - none is offered, see nemo_dnd_win32_data_object */
 #define PERFORMED_EFFECT_FORMAT L"Performed DropEffect"
 
 #ifndef CLR_NONE
@@ -949,9 +949,7 @@ nemo_dnd_win32_source_removes (gpointer data_object, guint32 effect)
 
 /* Returns: (transfer full): an IDataObject; drop it with IDataObject_Release */
 gpointer
-nemo_dnd_win32_data_object (const char    *uri_list,
-			    const char    *icon_list,
-			    G_GNUC_UNUSED GdkDragAction  actions)
+nemo_dnd_win32_data_object (const char *uri_list, const char *icon_list)
 {
 	DataObject *self;
 	gchar **paths;
@@ -1103,7 +1101,7 @@ nemo_dnd_win32_drag (GtkWidget       *widget,
 		return FALSE;
 	}
 
-	data = nemo_dnd_win32_data_object (uri_list, icon_list, actions);
+	data = nemo_dnd_win32_data_object (uri_list, icon_list);
 	if (data == NULL) {
 		return FALSE;
 	}

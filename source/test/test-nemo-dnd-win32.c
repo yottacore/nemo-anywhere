@@ -175,7 +175,7 @@ check_source_removes (const char *uri_list)
 		const RemoveCase *c = &remove_cases[i];
 		gboolean got;
 
-		data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+		data = nemo_dnd_win32_data_object (uri_list, NULL);
 		check (data != NULL);
 		if (data == NULL) {
 			continue;
@@ -195,7 +195,7 @@ check_source_removes (const char *uri_list)
 	}
 
 	/* The last word counts, and None after Move means the target moved them in the end. */
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	data = nemo_dnd_win32_data_object (uri_list, NULL);
 	check (data != NULL);
 	if (data != NULL) {
 		say_performed (data, DROPEFFECT_MOVE, TRUE);
@@ -205,7 +205,7 @@ check_source_removes (const char *uri_list)
 	}
 
 	/* Another Nemo Anywhere read its own list and moved them itself, whatever it reported. */
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	data = nemo_dnd_win32_data_object (uri_list, NULL);
 	check (data != NULL);
 	if (data != NULL) {
 		gsize len = 0;
@@ -245,7 +245,7 @@ main (void)
 	uri_list = g_strdup_printf ("%s\r\n%s\r\n", uri_one, uri_two);
 
 	/* What another program is handed. */
-	data = nemo_dnd_win32_data_object (uri_list, "icons here", GDK_ACTION_COPY);
+	data = nemo_dnd_win32_data_object (uri_list, "icons here");
 	check (data != NULL);
 
 	if (data != NULL) {
@@ -290,7 +290,7 @@ main (void)
 		IDataObject_Release (data);
 	}
 
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	data = nemo_dnd_win32_data_object (uri_list, NULL);
 	check (data != NULL);
 	if (data != NULL) {
 		/* Nothing was passed for it, so it isn't offered at all. */
@@ -305,12 +305,12 @@ main (void)
 	/* A place with no local path can't go to another program, and saying so is
 	 * what sends the caller back to the toolkit's own drag. */
 	EEL_ANALYZER_SKIP ("malloc-leak") // an object comes back only when the check fails, and the test fails with it
-	check (nemo_dnd_win32_data_object ("trash:///\r\n", NULL, GDK_ACTION_COPY) == NULL);
+	check (nemo_dnd_win32_data_object ("trash:///\r\n", NULL) == NULL);
 	EEL_ANALYZER_END
 	EEL_ANALYZER_SKIP ("malloc-leak") // the same
-	check (nemo_dnd_win32_data_object ("", NULL, GDK_ACTION_COPY) == NULL);
+	check (nemo_dnd_win32_data_object ("", NULL) == NULL);
 	EEL_ANALYZER_END
-	check (nemo_dnd_win32_data_object (NULL, NULL, GDK_ACTION_COPY) == NULL);
+	check (nemo_dnd_win32_data_object (NULL, NULL) == NULL);
 
 	g_remove (one);
 	g_remove (two);

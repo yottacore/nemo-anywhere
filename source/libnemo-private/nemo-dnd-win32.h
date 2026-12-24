@@ -68,8 +68,6 @@ void nemo_dnd_win32_prepare (void);
 
 /* The object a drag hands to the other program, for tests to read back. NULL if
  * the uris have no local paths. Release it with IUnknown::Release. */
-gpointer nemo_dnd_win32_data_object (const char    *uri_list,
-				     const char    *icon_list,
-				     GdkDragAction  actions);
+gpointer nemo_dnd_win32_data_object (const char *uri_list, const char *icon_list);
 
 #endif /* NEMO_DND_WIN32_H */

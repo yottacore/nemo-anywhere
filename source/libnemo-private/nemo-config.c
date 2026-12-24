@@ -3197,22 +3197,6 @@ nemo_config_drop_foreign_paths (void)
 #endif
 }
 
-/* Returns: (transfer full): free with g_strfreev */
-char **
-nemo_config_list_keys (NemoConfigGroup *group)
-{
-	const NemoConfigKey *k;
-	GPtrArray           *out = g_ptr_array_new ();
-	const char          *name = group ? group->name : "";
-
-	for (k = nemo_config_keys; k->key != NULL; k++) {
-		if (g_strcmp0 (k->group, name) == 0)
-			g_ptr_array_add (out, g_strdup (k->key));
-	}
-	g_ptr_array_add (out, NULL);
-	return (char **) g_ptr_array_free (out, FALSE);
-}
-
 /* Property binding */
 
 typedef struct {
