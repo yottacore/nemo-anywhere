@@ -768,19 +768,19 @@ nemo_win32_link_leads_nowhere_here (const char *link_path)
 
 /* Symlinks keep whatever spelling they were given; a junction has to be
    absolute, so a relative one is resolved against the directory the original
-   link sat in. */
+   link sat in. Any .. is taken out here, as mklink /J does, since nothing
+   does it for the path stored in a mount point. */
 static char *
 resolve_for_kind (const char        *target,
                   const char        *base_dir,
                   NemoLinkKind  kind)
 {
-	if (kind != NEMO_LINK_JUNCTION || base_dir == NULL) {
+	if (kind != NEMO_LINK_JUNCTION || volume_name_length (target) > 0 ||
+	    (base_dir == NULL && !g_path_is_absolute (target))) {
 		return g_strdup (target);
 	}
-	if (g_path_is_absolute (target)) {
-		return g_strdup (target);
-	}
-	return g_build_filename (base_dir, target, NULL);
+
+	return g_canonicalize_filename (target, base_dir);
 }
 
 gboolean
