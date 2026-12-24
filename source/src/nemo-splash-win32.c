@@ -25,6 +25,7 @@
 #include <config.h>
 #include <glib.h>
 #include <libnemo-private/nemo-version.h>
+#include <libnemo-private/nemo-win32-appearance.h>
 
 #include "nemo-splash.h"
 
@@ -78,32 +79,6 @@ static gboolean          dark;
 #define SCALE(v)	MulDiv ((v), dpi, 96)
 
 /* Colors */
-
-/* Read Windows' own light/dark choice. Done here rather than through the appearance code because the splash runs before anything else is up. */
-static gboolean
-windows_prefers_dark (void)
-{
-	HKEY  key;
-	DWORD value = 1;
-	DWORD size = sizeof (value);
-	DWORD type = 0;
-	gboolean is_dark = FALSE;
-
-	if (RegOpenKeyExW (HKEY_CURRENT_USER,
-			   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-			   0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS) {
-		return FALSE;
-	}
-
-	if (RegQueryValueExW (key, L"AppsUseLightTheme", NULL, &type,
-			      (LPBYTE) &value, &size) == ERROR_SUCCESS &&
-	    type == REG_DWORD) {
-		is_dark = (value == 0);
-	}
-
-	RegCloseKey (key);
-	return is_dark;
-}
 
 static COLORREF
 color_background (void)
@@ -384,7 +359,7 @@ splash_main (G_GNUC_UNUSED LPVOID data)
 	dpi = screen_dpi > 0 ? screen_dpi : 96;
 	g_mutex_unlock (&splash_lock);
 
-	dark = windows_prefers_dark ();
+	dark = nemo_win32_prefers_dark ();
 	make_fonts ();
 
 	MultiByteToWideChar (CP_UTF8, 0, nemo_version_string (), -1, version_text,
