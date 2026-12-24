@@ -132,74 +132,89 @@ key_path (const NemoConfigKey *k)
 	return g_strdup_printf ("%s.%s", k->group, k->key);
 }
 
-/* The same path, built once per key and measured once, in key-table order.
- * Reads happen per icon hover, so the accessors take this instead. */
+/* The same path, built once per key and measured once, in key-table order. Reads happen per icon hover, so everything takes this instead. */
 typedef struct {
 	const char *s;
 	gsize       len;
 } KeyPath;
 
-static KeyPath *key_paths;
+static KeyPath    *key_paths;
+static GHashTable *key_table;   /* path -> const NemoConfigKey* */
 
-/* Every accessor comes through here, so a linear walk of 168 keys with 2
- * string compares each was on the way into every read. */
+static void
+build_key_index (void)
+{
+	static gsize         once;
+	const NemoConfigKey *k;
+	gsize                i = 0;
+
+	if (!g_once_init_enter (&once))
+		return;
+
+	for (k = nemo_config_keys; k->key != NULL; k++)
+		key_count++;
+	key_paths = g_new0 (KeyPath, key_count);
+	key_table = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+
+	/* The table owns the string; key_paths borrows it. Neither is ever freed, since the key table can't change at runtime. */
+	for (k = nemo_config_keys; k->key != NULL; k++, i++) {
+		char *p = key_path (k);
+
+		key_paths[i].s   = p;
+		key_paths[i].len = strlen (p);
+		g_hash_table_insert (key_table, p, (gpointer) k);
+	}
+
+	g_once_init_leave (&once, 1);
+}
+
+/* Every accessor comes through here, so a linear walk of 168 keys with 2 string compares each was on the way into every read. */
 static const NemoConfigKey *
 find_key (const char *group, const char *key)
 {
-	static GHashTable *index;
-	static gsize       index_once;
-	char               buf[128];
-	char              *path = buf;
-	gint               n;
+	char                 buf[128];
+	char                *path = buf;
+	gint                 n;
 	const NemoConfigKey *found;
 
-	if (g_once_init_enter (&index_once)) {
-		const NemoConfigKey *k;
-		GHashTable *t = g_hash_table_new_full (g_str_hash, g_str_equal,
-		                                       g_free, NULL);
-		gsize count = 0, i = 0;
-
-		for (k = nemo_config_keys; k->key != NULL; k++)
-			count++;
-		key_paths = g_new0 (KeyPath, count);
-
-		/* The table owns the string; key_paths borrows it. Neither is ever
-		 * freed, since the key table can't change at runtime. */
-		for (k = nemo_config_keys; k->key != NULL; k++, i++) {
-			char *p = key_path (k);
-
-			key_paths[i].s   = p;
-			key_paths[i].len = strlen (p);
-			g_hash_table_insert (t, p, (gpointer) k);
-		}
-
-		index = t;
-		g_once_init_leave (&index_once, 1);
-	}
+	build_key_index ();
 
 	n = (group == NULL || *group == '\0')
 		? g_snprintf (buf, sizeof buf, "%s", key)
 		: g_snprintf (buf, sizeof buf, "%s.%s", group, key);
 
-	/* No declared key comes close to the buffer, but a caller could hand in
-	 * anything, and a truncated path would look up the wrong entry. */
+	/* No declared key comes close to the buffer, but a caller could hand in anything, and a truncated path would look up the wrong entry. */
 	if (n >= (gint) sizeof buf)
 		path = (group == NULL || *group == '\0')
 			? g_strdup (key)
 			: g_strdup_printf ("%s.%s", group, key);
 
-	found = g_hash_table_lookup (index, path);
+	found = g_hash_table_lookup (key_table, path);
 	if (path != buf)
 		g_free (path);
 	return found;
 }
 
-/* Only valid once find_key() has built the table, which every accessor does
- * before it has a key to ask about. */
 static const KeyPath *
 key_path_of (const NemoConfigKey *k)
 {
+	build_key_index ();
 	return &key_paths[k - nemo_config_keys];
+}
+
+/* Not for a value that can have a NUL in it, since each item is measured here. */
+static shcl_set_status
+set_list (shcl_doc *doc, const KeyPath *p, const char *const *values, gsize n)
+{
+	size_t          *lens = g_new0 (size_t, n + 1);
+	shcl_set_status  st;
+	gsize            i;
+
+	for (i = 0; i < n; i++)
+		lens[i] = strlen (values[i]);
+	st = shcl_set_string_array (doc, p->s, p->len, values, lens, n);
+	g_free (lens);
+	return st;
 }
 
 static gint
@@ -339,9 +354,7 @@ backup_old_format (const char *text, gsize len, gint64 format)
 	return path;
 }
 
-/* A converted file is written fresh, the way this release would have written
- * it: only the keys it knows, each with its comment. Anything else stays in
- * the backup. */
+/* A converted file is written fresh, the way this release would have written it: only the keys it knows, each with its comment. Anything else stays in the backup. */
 static shcl_doc *
 known_keys_only (shcl_doc *from)
 {
@@ -349,12 +362,11 @@ known_keys_only (shcl_doc *from)
 	const NemoConfigKey *k;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
-		char     *path = key_path (k);
-		gsize     plen = strlen (path);
-		gboolean  set  = FALSE;
+		const KeyPath *p   = key_path_of (k);
+		gboolean       set = FALSE;
 
 		if (k->type == NEMO_CONFIG_STRING_LIST) {
-			shcl_read_str_arr r = shcl_read_string_array (from, path, plen);
+			shcl_read_str_arr r = shcl_read_string_array (from, p->s, p->len);
 
 			if (r.status == SHCL_GOOD || r.status == SHCL_EMPTY) {
 				const char **values = g_new0 (const char *, r.n + 1);
@@ -365,21 +377,20 @@ known_keys_only (shcl_doc *from)
 					values[i] = r.values[i].p;
 					lens[i]   = r.values[i].n;
 				}
-				set = shcl_set_string_array (to, path, plen, values, lens, r.n) == SHCL_SET_OK;
+				set = shcl_set_string_array (to, p->s, p->len, values, lens, r.n) == SHCL_SET_OK;
 				g_free (values);
 				g_free (lens);
 			}
 		} else {
-			shcl_read_str r = shcl_read_string (from, path, plen);
+			shcl_read_str r = shcl_read_string (from, p->s, p->len);
 
 			if (r.status == SHCL_GOOD || r.status == SHCL_EMPTY)
-				set = shcl_set_string (to, path, plen, r.value.p, r.value.n) == SHCL_SET_OK;
+				set = shcl_set_string (to, p->s, p->len, r.value.p, r.value.n) == SHCL_SET_OK;
 		}
 		if (set && k->summary != NULL)
-			shcl_set_comment (to, path, plen, k->summary, strlen (k->summary));
+			shcl_set_comment (to, p->s, p->len, k->summary, strlen (k->summary));
 
 		shcl_reads_release (from);
-		g_free (path);
 	}
 	return to;
 }
@@ -679,10 +690,9 @@ set_dev_values (shcl_doc *doc, GPtrArray *values)
 	guint i, j;
 
 	for (i = 0; i < values->len; i++) {
-		DevValue *v    = values->pdata[i];
-		char     *path = key_path (v->key);
-		gsize     plen = strlen (path);
-		gboolean  set;
+		DevValue      *v = values->pdata[i];
+		const KeyPath *p = key_path_of (v->key);
+		gboolean       set;
 
 		if (v->key->type == NEMO_CONFIG_STRING_LIST) {
 			const char **items = g_new0 (const char *, v->items->len + 1);
@@ -694,20 +704,18 @@ set_dev_values (shcl_doc *doc, GPtrArray *values)
 				items[j] = item->str;
 				lens[j]  = item->len;
 			}
-			set = shcl_set_string_array (doc, path, plen, items, lens,
-			                             v->items->len) == SHCL_SET_OK;
+			set = shcl_set_string_array (doc, p->s, p->len, items, lens, v->items->len) == SHCL_SET_OK;
 			g_free (items);
 			g_free (lens);
 		} else {
 			GString *item = v->items->pdata[0];
 
-			set = shcl_set_string (doc, path, plen, item->str, item->len) == SHCL_SET_OK;
+			set = shcl_set_string (doc, p->s, p->len, item->str, item->len) == SHCL_SET_OK;
 		}
 		if (!set)
 			g_warning ("nemo-config: %s couldn't be set as the build that wrote %s "
-			           "read it", path, config_path);
+			           "read it", p->s, config_path);
 		v->set = set;
-		g_free (path);
 	}
 }
 
@@ -1005,7 +1013,6 @@ static const char *const catalog_header[] = {
 
 typedef struct {
 	const NemoConfigKey *key;
-	char                *path;
 	char                *desc;   /* "# <summary>", or NULL */
 	char                *line;   /* "#<path>: <default>" */
 } CatalogEntry;
@@ -1031,42 +1038,31 @@ default_texts (guint *n_out)
 	guint                n = 0, i;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
-		char  path[24];
-		gsize plen;
+		char    name[24];
+		KeyPath p = { name, 0 };
 
 		if (!in_catalog (k))
 			continue;
-		plen = g_snprintf (path, sizeof path, "k%u", n++);
+		p.len = (gsize) g_snprintf (name, sizeof name, "k%u", n++);
 
 		switch (k->type) {
 		case NEMO_CONFIG_BOOL:
-			shcl_set_bool (scratch, path, plen, g_strcmp0 (k->def, "true") == 0);
+			shcl_set_bool (scratch, p.s, p.len, g_strcmp0 (k->def, "true") == 0);
 			break;
 		case NEMO_CONFIG_INT:
-			shcl_set_int (scratch, path, plen, g_ascii_strtoll (k->def, NULL, 10));
+			shcl_set_int (scratch, p.s, p.len, g_ascii_strtoll (k->def, NULL, 10));
 			break;
 		case NEMO_CONFIG_FLOAT:
-			shcl_set_float (scratch, path, plen, g_ascii_strtod (k->def, NULL));
+			shcl_set_float (scratch, p.s, p.len, g_ascii_strtod (k->def, NULL));
 			break;
-		case NEMO_CONFIG_STRING_LIST: {
-			gsize  count = 0, j;
-			gsize *lens;
-
-			while (k->def_list != NULL && k->def_list[count] != NULL)
-				count++;
-			lens = g_new0 (gsize, count + 1);
-			for (j = 0; j < count; j++)
-				lens[j] = strlen (k->def_list[j]);
-			shcl_set_string_array (scratch, path, plen,
-			                       (const char *const *) k->def_list, lens, count);
-			g_free (lens);
+		case NEMO_CONFIG_STRING_LIST:
+			set_list (scratch, &p, k->def_list, k->def_list != NULL ? g_strv_length ((char **) k->def_list) : 0);
 			break;
-		}
 		default: {
 			/* A string, and an enum, which is stored as its nick. */
 			const char *def = default_text (k);
 
-			shcl_set_string (scratch, path, plen, def, strlen (def));
+			shcl_set_string (scratch, p.s, p.len, def, strlen (def));
 			break;
 		}
 		}
@@ -1117,17 +1113,15 @@ catalog_entries (void)
 		guint                n = 0;
 
 		for (k = nemo_config_keys; k->key != NULL && n < n_values; k++) {
+			const char   *path = key_path_of (k)->s;
 			CatalogEntry *e;
 
 			if (!in_catalog (k))
 				continue;
 			e = g_new0 (CatalogEntry, 1);
 			e->key  = k;
-			e->path = key_path (k);
 			e->desc = k->summary != NULL ? g_strdup_printf ("# %s", k->summary) : NULL;
-			e->line = *values[n] == '\0'
-				? g_strdup_printf ("#%s:", e->path)
-				: g_strdup_printf ("#%s: %s", e->path, values[n]);
+			e->line = *values[n] == '\0' ? g_strdup_printf ("#%s:", path) : g_strdup_printf ("#%s: %s", path, values[n]);
 			g_ptr_array_add (list, e);
 			n++;
 		}
@@ -1176,9 +1170,7 @@ catalog_line_sets (GHashTable **keys, GHashTable **descs)
 	*descs = desc_set;
 }
 
-/* The block to write: the header, then every key @doc doesn't already have.
- * Listing one that is set would invite uncommenting it, and 2 bindings of
- * one key read as ambiguous and fall back to the default. */
+/* The block to write: the header, then every key @doc doesn't already have. Listing one that is set would invite uncommenting it, and 2 bindings of one key read as ambiguous and fall back to the default. */
 static char *
 catalog_body (shcl_doc *doc)
 {
@@ -1191,9 +1183,10 @@ catalog_body (shcl_doc *doc)
 		g_string_append_printf (text, "%s\n", catalog_header[i]);
 
 	for (i = 0; i < entries->len; i++) {
-		CatalogEntry *e = g_ptr_array_index (entries, i);
+		CatalogEntry  *e = g_ptr_array_index (entries, i);
+		const KeyPath *p = key_path_of (e->key);
 
-		if (shcl_exists (doc, e->path, strlen (e->path)))
+		if (shcl_exists (doc, p->s, p->len))
 			continue;
 		if (group == NULL || strcmp (group, e->key->group) != 0) {
 			g_string_append_c (text, '\n');
@@ -1478,27 +1471,21 @@ schedule_save (const NemoConfigKey *k)
 
 /* Reload on external edit */
 
-/* Snapshot every declared key as text, so an external edit can be turned
- * into the same per-key change signals a set() would have produced. */
+/* Snapshot every declared key as text, so an external edit can be turned into the same per-key change signals a set() would have produced. The names are the kept ones, so only the values are freed. */
 static GHashTable *
 snapshot_locked (void)
 {
-	GHashTable          *out = g_hash_table_new_full (g_str_hash, g_str_equal,
-	                                                  g_free, g_free);
+	GHashTable          *out = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, g_free);
 	const NemoConfigKey *k;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
-		char          *path = key_path (k);
-		/* read_string, not read_raw: raw only works for fenced blocks and
-		 * reports every ordinary value as empty, which made the whole diff
-		 * blind to a changed value and only able to see a key appear or go. */
-		shcl_read_str  r    = shcl_read_string (config_doc, path, strlen (path));
+		const KeyPath *p = key_path_of (k);
+		/* read_string, not read_raw: raw only works for fenced blocks and reports every ordinary value as empty, which made the whole diff blind to a changed value and only able to see a key appear or go. */
+		shcl_read_str  r = shcl_read_string (config_doc, p->s, p->len);
 
-		if (r.status == SHCL_NOT_FOUND) {
-			g_free (path);
+		if (r.status == SHCL_NOT_FOUND)
 			continue;
-		}
-		g_hash_table_insert (out, path, g_strndup (r.value.p, r.value.n));
+		g_hash_table_insert (out, (gpointer) p->s, g_strndup (r.value.p, r.value.n));
 		release_reads_locked ();
 	}
 	return out;
@@ -1527,14 +1514,14 @@ pending_value_free (gpointer data)
 static PendingValue *
 read_value_locked (shcl_doc *doc, const NemoConfigKey *k)
 {
-	PendingValue *p    = g_new0 (PendingValue, 1);
-	char         *path = key_path (k);
+	PendingValue  *p    = g_new0 (PendingValue, 1);
+	const KeyPath *path = key_path_of (k);
 
 	p->key = k;
-	p->present = shcl_exists (doc, path, strlen (path)) != 0;
+	p->present = shcl_exists (doc, path->s, path->len) != 0;
 
 	if (p->present) {
-		shcl_read_str_arr r = shcl_read_string_array (doc, path, strlen (path));
+		shcl_read_str_arr r = shcl_read_string_array (doc, path->s, path->len);
 		size_t            i;
 
 		p->values = g_new0 (char *, r.n + 1);
@@ -1543,7 +1530,6 @@ read_value_locked (shcl_doc *doc, const NemoConfigKey *k)
 		shcl_reads_release (doc);
 	}
 
-	g_free (path);
 	return p;
 }
 
@@ -1620,40 +1606,34 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 		goto out;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
-		char     *path;
-		gsize     plen, line, s, e;
-		shcl_str  raw;
-		LongList  ll;
+		const KeyPath *p;
+		gsize          line, s, e;
+		shcl_str       raw;
+		LongList       ll;
 
 		if (k->type != NEMO_CONFIG_STRING_LIST)
 			continue;
-		path = key_path (k);
-		plen = strlen (path);
-		line = shcl_line (before, path, plen);
-		raw  = shcl_raw_text (before, path, plen);
-		if (line == 0 || line > starts->len || raw.n == 0 || raw.p[0] != '[') {
-			g_free (path);
+		p    = key_path_of (k);
+		line = shcl_line (before, p->s, p->len);
+		raw  = shcl_raw_text (before, p->s, p->len);
+		if (line == 0 || line > starts->len || raw.n == 0 || raw.p[0] != '[')
 			continue;
-		}
 		s = g_array_index (starts, gsize, line - 1);
 		e = list_line_end (text, len, starts, line - 1);
 		/* Only a line that's just the name and the brackets, so a comment
 		 * after them stays where it is. */
 		if (e - s < raw.n + 2 || memcmp (text + e - raw.n, raw.p, raw.n) != 0 ||
-		    memcmp (text + e - raw.n - 2, ": ", 2) != 0) {
-			g_free (path);
+		    memcmp (text + e - raw.n - 2, ": ", 2) != 0)
 			continue;
-		}
 		ll.key    = k;
 		ll.line   = line - 1;
 		ll.colon  = e - raw.n - 2;
 		ll.indent = 0;
 		while (s + ll.indent < e && (text[s + ll.indent] == '\t' || text[s + ll.indent] == ' '))
 			ll.indent++;
-		ll.n = shcl_read_string_array (before, path, plen).n;
+		ll.n = shcl_read_string_array (before, p->s, p->len).n;
 		if (e - s - ll.indent > LIST_LINE_MAX && ll.n > 0)
 			g_array_append_val (longs, ll);
-		g_free (path);
 	}
 	if (longs->len == 0)
 		goto out;
@@ -1698,16 +1678,8 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 	for (i = 0; i < longs->len && ok; i++) {
 		const LongList *ll   = &g_array_index (longs, LongList, i);
 		PendingValue   *want = read_value_locked (before, ll->key);
-		char           *path = key_path (ll->key);
-		gsize           n    = g_strv_length (want->values);
-		size_t         *lens = g_new0 (size_t, n + 1);
 
-		for (j = 0; j < n; j++)
-			lens[j] = strlen (want->values[j]);
-		ok = shcl_set_string_array (after, path, strlen (path),
-		                            (const char *const *) want->values, lens, n) == SHCL_SET_OK;
-		g_free (lens);
-		g_free (path);
+		ok = set_list (after, key_path_of (ll->key), (const char *const *) want->values, g_strv_length (want->values)) == SHCL_SET_OK;
 		pending_value_free (want);
 	}
 
@@ -1767,18 +1739,15 @@ out:
 	return out;
 }
 
-/* A key written twice by hand reads as its default, and SHCL sets neither
- * copy, so a change made here replaces both. */
+/* A key written twice by hand reads as its default, and SHCL sets neither copy, so a change made here replaces both. */
 static gboolean
-key_existed_locked (const char *path)
+key_existed_locked (const KeyPath *p)
 {
-	gsize plen = strlen (path);
-
-	if (shcl_check_set_path (config_doc, path, plen) == SHCL_SET_MULTIPLE) {
-		shcl_remove (config_doc, path, plen);
+	if (shcl_check_set_path (config_doc, p->s, p->len) == SHCL_SET_MULTIPLE) {
+		shcl_remove (config_doc, p->s, p->len);
 		return FALSE;
 	}
-	return shcl_exists (config_doc, path, plen) != 0;
+	return shcl_exists (config_doc, p->s, p->len) != 0;
 }
 
 /* A refused write leaves the old value, such as text that isn't UTF-8. */
@@ -1793,37 +1762,22 @@ note_refused (const NemoConfigKey *k, shcl_set_status st)
 static void
 apply_value_locked (const PendingValue *p)
 {
-	char  *path = key_path (p->key);
-	gsize  n    = 0;
+	const KeyPath *path = key_path_of (p->key);
 
 	if (!p->present) {
-		shcl_remove (config_doc, path, strlen (path));
-		g_free (path);
+		shcl_remove (config_doc, path->s, path->len);
 		return;
 	}
 	key_existed_locked (path);
 
-	while (p->values[n] != NULL)
-		n++;
-
 	if (p->key->type == NEMO_CONFIG_STRING_LIST) {
-		size_t *lens = g_new0 (size_t, n + 1);
-		gsize   i;
-
-		for (i = 0; i < n; i++)
-			lens[i] = strlen (p->values[i]);
-		note_refused (p->key, shcl_set_string_array (config_doc, path, strlen (path),
-		                                             (const char *const *) p->values, lens, n));
-		g_free (lens);
+		note_refused (p->key, set_list (config_doc, path, (const char *const *) p->values, g_strv_length (p->values)));
 	} else {
-		/* Every scalar is stored as its text form and SHCL writes strings
-		 * unquoted, so this reproduces the bool/int/enum spelling exactly. */
-		const char *v = n > 0 ? p->values[0] : "";
+		/* Every scalar is stored as its text form and SHCL writes strings unquoted, so this reproduces the bool/int/enum spelling exactly. */
+		const char *v = p->values[0] != NULL ? p->values[0] : "";
 
-		note_refused (p->key, shcl_set_string (config_doc, path, strlen (path), v, strlen (v)));
+		note_refused (p->key, shcl_set_string (config_doc, path->s, path->len, v, strlen (v)));
 	}
-
-	g_free (path);
 }
 
 static GList *
@@ -1937,13 +1891,10 @@ announce_changes (GHashTable *before, GHashTable *after)
 	const NemoConfigKey *k;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
-		char       *path = key_path (k);
-		const char *a = g_hash_table_lookup (before, path);
-		const char *b = g_hash_table_lookup (after, path);
+		const char *path = key_path_of (k)->s;
 
-		if (g_strcmp0 (a, b) != 0)
+		if (g_strcmp0 (g_hash_table_lookup (before, path), g_hash_table_lookup (after, path)) != 0)
 			emit_changed (k->group, k->key);
-		g_free (path);
 	}
 
 	g_hash_table_destroy (before);
@@ -2019,15 +1970,13 @@ take_outgoing_locked (void)
 	g_variant_builder_init (&changes, G_VARIANT_TYPE ("a(sxbaay)"));
 	g_hash_table_iter_init (&iter, outgoing);
 	while (g_hash_table_iter_next (&iter, &k, NULL)) {
-		PendingValue *v    = read_value_locked (config_doc, k);
-		char         *path = key_path (k);
+		PendingValue *v = read_value_locked (config_doc, k);
 
-		g_variant_builder_add (&changes, "(sxb@aay)", path, key_stamps[key_index (k)].when,
+		g_variant_builder_add (&changes, "(sxb@aay)", key_path_of (k)->s, key_stamps[key_index (k)].when,
 		                       v->present,
 		                       /* cppcheck-suppress leakNoVarFunctionCall ; the builder sinks the floating array */
 		                       g_variant_new_bytestring_array ((const char *const *) v->values,
 		                                                       v->present ? -1 : 0));
-		g_free (path);
 		pending_value_free (v);
 	}
 	g_hash_table_remove_all (outgoing);
@@ -2286,7 +2235,7 @@ nemo_config_init (void)
 		return;
 	}
 
-	g_mutex_init (&config_lock);
+	build_key_index ();
 	config_thread = g_thread_self ();
 	config_path   = build_config_path ();
 	config_groups = g_hash_table_new_full (g_str_hash, g_str_equal,
@@ -2300,15 +2249,7 @@ nemo_config_init (void)
 	                                       NULL, pending_value_free);
 	set_here      = g_hash_table_new_full (g_direct_hash, g_direct_equal,
 	                                       NULL, pending_value_free);
-	{
-		const NemoConfigKey *k;
-		gsize                count = 0;
-
-		for (k = nemo_config_keys; k->key != NULL; k++)
-			count++;
-		key_stamps = g_new0 (Stamp, count);
-		key_count = count;
-	}
+	key_stamps    = g_new0 (Stamp, key_count);
 	own_origin = ((guint64) g_random_int () << 32) | g_random_int ();
 
 	g_mutex_lock (&config_lock);
@@ -2685,55 +2626,49 @@ nemo_config_get_enum (NemoConfigGroup *group, const char *key)
 
 /* Writes */
 
-/* Storing a value that equals the default would pin the key: a later change
- * to that default could no longer reach the user. Drop it instead, which
- * also keeps the file down to what was chosen. */
+/* Storing a value that equals the default would pin the key: a later change to that default could no longer reach the user. Drop it instead, which also keeps the file down to what was chosen. */
 static gboolean
-drop_if_default (const NemoConfigKey *k, const char *as_text, char *path)
+drop_if_default (const NemoConfigKey *k, const char *as_text, const KeyPath *p)
 {
 	const char *def = default_text (k);
 
 	if (def == NULL || g_strcmp0 (def, as_text) != 0)
 		return FALSE;
 
-	shcl_remove (config_doc, path, strlen (path));
+	shcl_remove (config_doc, p->s, p->len);
 	return TRUE;
 }
 
-/* Only for a key that wasn't in the file yet: set_comment pushes another
- * leading line each time it's called, so re-commenting on every write would
- * grow the same line forever. An existing key already has its comment. */
+/* Only for a key that wasn't in the file yet: set_comment pushes another leading line each time it's called, so re-commenting on every write would grow the same line forever. An existing key already has its comment. */
 static void
-apply_comment_if_new (const NemoConfigKey *k, const char *path, gboolean existed)
+apply_comment_if_new (const NemoConfigKey *k, const KeyPath *p, gboolean existed)
 {
 	if (k->summary == NULL || existed)
 		return;
-	shcl_set_comment (config_doc, path, strlen (path),
-	                  k->summary, strlen (k->summary));
+	shcl_set_comment (config_doc, p->s, p->len, k->summary, strlen (k->summary));
 }
 
 void
 nemo_config_set_boolean (NemoConfigGroup *group, const char *key, gboolean value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_BOOL);
-	char                *path;
+	const KeyPath       *p;
 	PendingValue        *was;
 	gboolean             existed;
 
 	if (k == NULL)
 		return;
 
-	path = key_path (k);
+	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
-	if (!drop_if_default (k, value ? "true" : "false", path)) {
-		note_refused (k, shcl_set_bool (config_doc, path, strlen (path), value ? 1 : 0));
-		apply_comment_if_new (k, path, existed);
+	existed = key_existed_locked (p);
+	if (!drop_if_default (k, value ? "true" : "false", p)) {
+		note_refused (k, shcl_set_bool (config_doc, p->s, p->len, value ? 1 : 0));
+		apply_comment_if_new (k, p, existed);
 	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2748,26 +2683,26 @@ void
 nemo_config_set_int64 (NemoConfigGroup *group, const char *key, gint64 value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_INT);
-	char                *path, *text;
+	const KeyPath       *p;
+	char                *text;
 	PendingValue        *was;
 	gboolean             existed;
 
 	if (k == NULL)
 		return;
 
-	path = key_path (k);
+	p = key_path_of (k);
 	text = g_strdup_printf ("%" G_GINT64_FORMAT, value);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
-	if (!drop_if_default (k, text, path)) {
-		note_refused (k, shcl_set_int (config_doc, path, strlen (path), value));
-		apply_comment_if_new (k, path, existed);
+	existed = key_existed_locked (p);
+	if (!drop_if_default (k, text, p)) {
+		note_refused (k, shcl_set_int (config_doc, p->s, p->len, value));
+		apply_comment_if_new (k, p, existed);
 	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
 	g_free (text);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2776,27 +2711,26 @@ void
 nemo_config_set_double (NemoConfigGroup *group, const char *key, gdouble value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_FLOAT);
-	char                *path;
+	const KeyPath       *p;
 	gboolean             existed;
 	PendingValue        *was;
 
 	if (k == NULL)
 		return;
 
-	path = key_path (k);
+	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
+	existed = key_existed_locked (p);
 	/* By value, since "2" and 2.0 are one default however they're spelled. */
 	if (value == (k->def != NULL ? g_ascii_strtod (k->def, NULL) : 0.0)) {
-		shcl_remove (config_doc, path, strlen (path));
+		shcl_remove (config_doc, p->s, p->len);
 	} else {
-		note_refused (k, shcl_set_float (config_doc, path, strlen (path), value));
-		apply_comment_if_new (k, path, existed);
+		note_refused (k, shcl_set_float (config_doc, p->s, p->len, value));
+		apply_comment_if_new (k, p, existed);
 	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2805,7 +2739,7 @@ void
 nemo_config_set_string (NemoConfigGroup *group, const char *key, const char *value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_STRING);
-	char                *path;
+	const KeyPath       *p;
 	gboolean             existed;
 	PendingValue        *was;
 
@@ -2814,17 +2748,16 @@ nemo_config_set_string (NemoConfigGroup *group, const char *key, const char *val
 	if (value == NULL)
 		value = "";
 
-	path = key_path (k);
+	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
-	if (!drop_if_default (k, value, path)) {
-		note_refused (k, shcl_set_string (config_doc, path, strlen (path), value, strlen (value)));
-		apply_comment_if_new (k, path, existed);
+	existed = key_existed_locked (p);
+	if (!drop_if_default (k, value, p)) {
+		note_refused (k, shcl_set_string (config_doc, p->s, p->len, value, strlen (value)));
+		apply_comment_if_new (k, p, existed);
 	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2833,10 +2766,9 @@ void
 nemo_config_set_strv (NemoConfigGroup *group, const char *key, const char *const *value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_STRING_LIST);
-	char                *path;
+	const KeyPath       *p;
 	PendingValue        *was;
 	gsize                n = 0, i;
-	size_t              *lens;
 	gboolean             existed;
 
 	if (k == NULL)
@@ -2859,34 +2791,26 @@ nemo_config_set_strv (NemoConfigGroup *group, const char *key, const char *const
 				}
 			}
 			if (same) {
-				path = key_path (k);
+				p = key_path_of (k);
 				g_mutex_lock (&config_lock);
 				was = read_value_locked (config_doc, k);
-				shcl_remove (config_doc, path, strlen (path));
+				shcl_remove (config_doc, p->s, p->len);
 				changed_here_locked (k, was);
 				g_mutex_unlock (&config_lock);
-				g_free (path);
 				emit_changed (k->group, k->key);
 				return;
 			}
 		}
 	}
 
-	lens = g_new0 (size_t, n + 1);
-	for (i = 0; i < n; i++)
-		lens[i] = strlen (value[i]);
-
-	path = key_path (k);
+	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
-	note_refused (k, shcl_set_string_array (config_doc, path, strlen (path),
-	                                        (const char *const *) value, lens, n));
-	apply_comment_if_new (k, path, existed);
+	existed = key_existed_locked (p);
+	note_refused (k, set_list (config_doc, p, value, n));
+	apply_comment_if_new (k, p, existed);
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (lens);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2895,20 +2819,19 @@ nemo_config_set_strv (NemoConfigGroup *group, const char *key, const char *const
 static void
 store_enum_nick (const NemoConfigKey *k, const char *nick)
 {
-	char         *path = key_path (k);
-	gboolean      existed;
-	PendingValue *was;
+	const KeyPath *p = key_path_of (k);
+	gboolean       existed;
+	PendingValue  *was;
 
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (path);
-	if (!drop_if_default (k, nick, path)) {
-		note_refused (k, shcl_set_string (config_doc, path, strlen (path), nick, strlen (nick)));
-		apply_comment_if_new (k, path, existed);
+	existed = key_existed_locked (p);
+	if (!drop_if_default (k, nick, p)) {
+		note_refused (k, shcl_set_string (config_doc, p->s, p->len, nick, strlen (nick)));
+		apply_comment_if_new (k, p, existed);
 	}
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2959,7 +2882,7 @@ void
 nemo_config_reset (NemoConfigGroup *group, const char *key)
 {
 	const NemoConfigKey *k;
-	char                *path;
+	const KeyPath       *p;
 	PendingValue        *was;
 
 	if (group == NULL) {
@@ -2974,13 +2897,12 @@ nemo_config_reset (NemoConfigGroup *group, const char *key)
 		return;
 	}
 
-	path = key_path (k);
+	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
 	was = read_value_locked (config_doc, k);
-	shcl_remove (config_doc, path, strlen (path));
+	shcl_remove (config_doc, p->s, p->len);
 	changed_here_locked (k, was);
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	emit_changed (k->group, k->key);
 }
@@ -2990,14 +2912,13 @@ nemo_config_reset (NemoConfigGroup *group, const char *key)
 static int
 key_status (const NemoConfigKey *k)
 {
-	char          *path = key_path (k);
+	const KeyPath *p = key_path_of (k);
 	shcl_read_str  r;
 
 	g_mutex_lock (&config_lock);
-	r = shcl_read_string (config_doc, path, strlen (path));
+	r = shcl_read_string (config_doc, p->s, p->len);
 	release_reads_locked ();
 	g_mutex_unlock (&config_lock);
-	g_free (path);
 
 	return r.status;
 }
