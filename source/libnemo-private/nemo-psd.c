@@ -155,7 +155,8 @@ static void
 shrink_row (Shrink *s, const guint8 *line, guint y, guint8 *plane)
 {
 	guint cy = y / s->factor;
-	guint x;
+	guint left = s->width;
+	guint x, i;
 
 	if (s->nearest) {
 		if (y % s->factor == 0) {
@@ -168,9 +169,16 @@ shrink_row (Shrink *s, const guint8 *line, guint y, guint8 *plane)
 
 	guint32 *row = s->sums + (gsize) cy * s->cells_w;
 
-	/* The high byte of a 16 bit sample comes first. */
-	for (x = 0; x < s->width; x++) {
-		row[x / s->factor] += line[(gsize) x * s->depth_bytes];
+	/* The high byte of a 16 bit sample comes first. A division per sample took most of the load of a big file. */
+	for (x = 0; x < s->cells_w; x++) {
+		guint n = MIN (s->factor, left);
+		guint32 sum = 0;
+
+		for (i = 0; i < n; i++, line += s->depth_bytes) {
+			sum += *line;
+		}
+		row[x] += sum;
+		left -= n;
 	}
 }
 
