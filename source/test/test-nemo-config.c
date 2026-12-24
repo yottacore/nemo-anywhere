@@ -652,6 +652,59 @@ test_oversized_file_refused (NemoConfigGroup *prefs)
 	g_free (path);
 }
 
+static void
+count_up (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer count)
+{
+	(*(int *) count)++;
+}
+
+/* A whole number and a list go back out at their default too, no list at all means an empty one, and a reset drops both copies of a key written twice. */
+static void
+test_default_not_stored_others (NemoConfigGroup *prefs, NemoConfigGroup *list_view, NemoConfigGroup *window_state)
+{
+	char **cols, **def;
+	char  *text;
+	int    count = 0;
+	gulong id;
+
+	nemo_config_set_int64 (window_state, "sidebar-width", 333);
+	nemo_config_set_strv (list_view, "default-visible-columns", NULL);
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "sidebar-width: 333") != NULL);
+	check (strstr (text, "default-visible-columns") != NULL);
+	g_free (text);
+	cols = nemo_config_get_strv (list_view, "default-visible-columns");
+	check (g_strv_length (cols) == 0);
+	g_strfreev (cols);
+
+	/* The default still says it changed, the second time too. */
+	id = g_signal_connect (window_state, "changed::sidebar-width", G_CALLBACK (count_up), &count);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 1);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 2);
+	g_signal_handler_disconnect (window_state, id);
+
+	def = nemo_config_get_default_strv (list_view, "default-visible-columns");
+	nemo_config_set_strv (list_view, "default-visible-columns", (const char *const *) def);
+	g_strfreev (def);
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "sidebar-width") == NULL);
+	check (strstr (text, "default-visible-columns") == NULL);
+	g_free (text);
+
+	rewrite_and_wait (window_state, "sidebar-width", "preferences:\n\tshow-hidden-files: true\n\tshow-hidden-files: on\nwindow-state:\n\tsidebar-width: 444\n");
+	nemo_config_reset (prefs, "show-hidden-files");
+	check (!nemo_config_is_set (prefs, "show-hidden-files"));
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_flush ();
+	text = read_settings ();
+	check (strstr (text, "show-hidden-files") == NULL);
+	g_free (text);
+}
+
 /* A key written twice by hand used to read as an empty list, which opened the
  * list view with no columns at all. It falls back to the default instead, and
  * so does a scalar. The warning it logs is expected. */
@@ -1316,6 +1369,7 @@ main (int argc, char *argv[])
 	test_nul_survives_save (window_state);
 	test_oversized_file_refused (prefs);
 	test_duplicate_key_falls_back (prefs, list_view);
+	test_default_not_stored_others (prefs, list_view, window_state);
 	test_bad_utf8_refused (prefs);
 	test_not_utf8_file_kept (prefs, window_state);
 	test_error_after_hints_logged (prefs);
