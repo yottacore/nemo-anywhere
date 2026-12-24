@@ -919,66 +919,67 @@ helpers_job (void)
 	return job;
 }
 
-/* Started directly, so in the single-exe build it is hooked like anything else
- * started that way. Neither broker can hand over a pipe, and a tool that only
- * reads files and writes to us doesn't mind the hooks. GLib's own spawn goes
- * through a helper program, which gives a console tool a console window of its
- * own, and which never starts the tool at all from inside the single exe.
- *
- * Only the 3 handles given are inherited, so tools started at the same time
- * never hold each other's pipes open.
- *
- * A helper, which the app waits on or reads from, goes in helpers_job before it
- * runs an instruction, so anything it starts is in there too. A user's own
- * program is left out and outlives us, as it does on Linux. */
-static gboolean
-spawn_hidden (const gchar * const  *argv,
-	      const gchar          *workdir,
-	      HANDLE                in,
-	      HANDLE                out,
-	      HANDLE                err,
-	      gboolean              helper,
-	      HANDLE               *process_out,
-	      GError              **error)
+/* For a start that failed, where 0 would read as one that worked. */
+static DWORD
+last_error (void)
 {
-	HANDLE job = helper ? helpers_job () : NULL;
-	LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
+	DWORD code = GetLastError ();
+
+	return code != 0 ? code : ERROR_GEN_FAILURE;
+}
+
+/* The program and the line CreateProcessW gets. Returns 0, or the error code. Free both with g_free either way. */
+static DWORD
+child_lines (const gchar          *program,
+	     const gchar * const  *argv,
+	     wchar_t             **wexe,
+	     wchar_t             **wline)
+{
+	gchar *exe, *line;
+
+	if (is_batch_file (program)) {
+		gchar *args;
+
+		exe = system_cmd ();
+		if (exe == NULL) {
+			return last_error ();
+		}
+		args = batch_arguments (program, argv);
+		line = g_strconcat ("cmd.exe ", args, NULL);
+		g_free (args);
+	} else {
+		exe = g_strdup (program);
+		line = argument_line (program, argv);
+	}
+
+	*wexe = g_utf8_to_utf16 (exe, -1, NULL, NULL, NULL);
+	*wline = g_utf8_to_utf16 (line, -1, NULL, NULL, NULL);
+	g_free (line);
+	g_free (exe);
+
+	return *wexe != NULL && *wline != NULL ? 0 : ERROR_NO_UNICODE_TRANSLATION;
+}
+
+/* Only the 3 handles given are inherited, so tools started at the same time
+ * never hold each other's pipes open. Returns 0, or the error code. */
+static DWORD
+create_with_handles (const wchar_t       *wexe,
+		     wchar_t             *wline,
+		     const wchar_t       *wdir,
+		     HANDLE               in,
+		     HANDLE               out,
+		     HANDLE               err,
+		     gboolean             helper,
+		     gboolean             suspended,
+		     PROCESS_INFORMATION *process)
+{
+	LPPROC_THREAD_ATTRIBUTE_LIST attributes;
 	SIZE_T attributes_size = 0;
 	STARTUPINFOEXW startup;
-	PROCESS_INFORMATION process;
 	HANDLE given[3] = { in, out, err };
 	HANDLE handed[3];
 	guint n_handed = 0, i, j;
-	gchar *program;
-	wchar_t *wexe = NULL, *wline = NULL, *wdir = NULL;
-	gboolean started = FALSE;
 	DWORD failure = 0;
-
-	program = program_or_fail (argv[0], error);
-	if (program == NULL) {
-		return FALSE;
-	}
-
-	if (is_batch_file (program)) {
-		gchar *cmd = system_cmd ();
-		gchar *tail = batch_arguments (program, argv);
-		gchar *text = g_strconcat ("cmd.exe ", tail, NULL);
-
-		wexe = cmd != NULL ? g_utf8_to_utf16 (cmd, -1, NULL, NULL, NULL) : NULL;
-		wline = g_utf8_to_utf16 (text, -1, NULL, NULL, NULL);
-		g_free (text);
-		g_free (tail);
-		g_free (cmd);
-	} else {
-		gchar *line = argument_line (program, argv);
-
-		wexe = g_utf8_to_utf16 (program, -1, NULL, NULL, NULL);
-		wline = g_utf8_to_utf16 (line, -1, NULL, NULL, NULL);
-		g_free (line);
-	}
-	if (workdir != NULL) {
-		wdir = g_utf8_to_utf16 (workdir, -1, NULL, NULL, NULL);
-	}
 
 	/* The list refuses the same handle twice. */
 	for (i = 0; i < G_N_ELEMENTS (given); i++) {
@@ -991,67 +992,124 @@ spawn_hidden (const gchar * const  *argv,
 
 	InitializeProcThreadAttributeList (NULL, 1, 0, &attributes_size);
 	attributes = g_malloc (attributes_size);
-
-	if (wexe != NULL && wline != NULL && (workdir == NULL || wdir != NULL) &&
-	    InitializeProcThreadAttributeList (attributes, 1, 0, &attributes_size)) {
-		if (UpdateProcThreadAttribute (attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-					       handed, n_handed * sizeof (HANDLE), NULL, NULL)) {
-			memset (&startup, 0, sizeof startup);
-			startup.StartupInfo.cb = sizeof startup;
-			startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-			startup.StartupInfo.hStdInput = in;
-			startup.StartupInfo.hStdOutput = out;
-			startup.StartupInfo.hStdError = err;
-			startup.lpAttributeList = attributes;
-
-			/* A helper keeps ours. */
-			if (helper) {
-				g_rec_mutex_lock (&start_lock);
-			} else {
-				nemo_launch_win32_user_environ_enter ();
-			}
-			started = CreateProcessW (wexe, wline, NULL, NULL, TRUE,
-						  CREATE_NO_WINDOW | CREATE_DEFAULT_ERROR_MODE |
-						  CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT |
-						  (job != NULL ? CREATE_SUSPENDED : 0),
-						  NULL, wdir, &startup.StartupInfo, &process);
-			failure = GetLastError ();
-			if (helper) {
-				g_rec_mutex_unlock (&start_lock);
-			} else {
-				nemo_launch_win32_user_environ_leave ();
-			}
-		}
-		DeleteProcThreadAttributeList (attributes);
+	if (!InitializeProcThreadAttributeList (attributes, 1, 0, &attributes_size)) {
+		failure = last_error ();
+		g_free (attributes);
+		return failure;
 	}
 
-	if (started && job != NULL) {
-		/* Not fatal: the helper still runs, only without the tie. */
-		if (!AssignProcessToJobObject (job, process.hProcess)) {
-			g_debug ("helper %s not in the job: %lu", program, (unsigned long) GetLastError ());
+	if (!UpdateProcThreadAttribute (attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+					handed, n_handed * sizeof (HANDLE), NULL, NULL)) {
+		failure = last_error ();
+	} else {
+		memset (&startup, 0, sizeof startup);
+		startup.StartupInfo.cb = sizeof startup;
+		startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+		startup.StartupInfo.hStdInput = in;
+		startup.StartupInfo.hStdOutput = out;
+		startup.StartupInfo.hStdError = err;
+		startup.lpAttributeList = attributes;
+
+		/* A helper keeps ours. */
+		if (helper) {
+			g_rec_mutex_lock (&start_lock);
+		} else {
+			nemo_launch_win32_user_environ_enter ();
 		}
-		if (ResumeThread (process.hThread) == (DWORD) -1) {
-			failure = GetLastError ();
-			TerminateProcess (process.hProcess, 1);
-			CloseHandle (process.hThread);
-			CloseHandle (process.hProcess);
-			started = FALSE;
+		if (!CreateProcessW (wexe, wline, NULL, NULL, TRUE,
+				     CREATE_NO_WINDOW | CREATE_DEFAULT_ERROR_MODE |
+				     CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT |
+				     (suspended ? CREATE_SUSPENDED : 0),
+				     NULL, wdir, &startup.StartupInfo, process)) {
+			failure = last_error ();
+		}
+		if (helper) {
+			g_rec_mutex_unlock (&start_lock);
+		} else {
+			nemo_launch_win32_user_environ_leave ();
 		}
 	}
 
-	if (started) {
+	DeleteProcThreadAttributeList (attributes);
+	g_free (attributes);
+
+	return failure;
+}
+
+/* Puts a program started suspended in the job, and lets it run. Returns 0, or the error code when it wouldn't run and was ended. */
+static DWORD
+tie_to_job (HANDLE job, PROCESS_INFORMATION *process)
+{
+	DWORD failure;
+
+	/* Not fatal: the helper still runs, only without the tie. */
+	if (!AssignProcessToJobObject (job, process->hProcess)) {
+		g_debug ("helper %lu not in the job: %lu", (unsigned long) process->dwProcessId,
+			 (unsigned long) GetLastError ());
+	}
+	if (ResumeThread (process->hThread) != (DWORD) -1) {
+		return 0;
+	}
+
+	failure = last_error ();
+	TerminateProcess (process->hProcess, 1);
+	CloseHandle (process->hThread);
+	CloseHandle (process->hProcess);
+
+	return failure;
+}
+
+/* Started directly, so in the single-exe build it is hooked like anything else
+ * started that way. Neither broker can hand over a pipe, and a tool that only
+ * reads files and writes to us doesn't mind the hooks. GLib's own spawn goes
+ * through a helper program, which gives a console tool a console window of its
+ * own, and which never starts the tool at all from inside the single exe.
+ *
+ * A helper, which the app waits on or reads from, goes in helpers_job before it
+ * runs an instruction, so anything it starts is in there too. A user's own
+ * program is left out and outlives us, as it does on Linux.
+ *
+ * @program is argv[0], looked up. */
+static gboolean
+spawn_hidden (const gchar          *program,
+	      const gchar * const  *argv,
+	      const gchar          *workdir,
+	      HANDLE                in,
+	      HANDLE                out,
+	      HANDLE                err,
+	      gboolean              helper,
+	      HANDLE               *process_out,
+	      GError              **error)
+{
+	HANDLE job = helper ? helpers_job () : NULL;
+	PROCESS_INFORMATION process = { 0 };
+	wchar_t *wexe = NULL, *wline = NULL, *wdir = NULL;
+	DWORD failure;
+
+	failure = child_lines (program, argv, &wexe, &wline);
+	if (failure == 0 && workdir != NULL) {
+		wdir = g_utf8_to_utf16 (workdir, -1, NULL, NULL, NULL);
+		failure = wdir != NULL ? 0 : ERROR_NO_UNICODE_TRANSLATION;
+	}
+	if (failure == 0) {
+		failure = create_with_handles (wexe, wline, wdir, in, out, err, helper, job != NULL, &process);
+	}
+	if (failure == 0 && job != NULL) {
+		failure = tie_to_job (job, &process);
+	}
+
+	if (failure == 0) {
 		CloseHandle (process.hThread);
 		*process_out = process.hProcess;
 	} else {
-		set_failed (error, failure != 0 ? failure : GetLastError (), program);
+		set_failed (error, failure, program);
 	}
 
-	g_free (attributes);
 	g_free (wdir);
 	g_free (wline);
 	g_free (wexe);
-	g_free (program);
-	return started;
+
+	return failure == 0;
 }
 
 /* Everything the program has written so far, without waiting for more. */
@@ -1084,6 +1142,7 @@ nemo_launch_win32_pipe (const gchar * const  *argv,
 	HANDLE process = NULL;
 	GByteArray *got = NULL;
 	wchar_t *winput;
+	gchar *program;
 	gint64 deadline;
 	gboolean started = FALSE, ended = FALSE, stopped = FALSE, late = FALSE;
 	GError *error = NULL;
@@ -1120,8 +1179,11 @@ nemo_launch_win32_pipe (const gchar * const  *argv,
 		if (out_read != NULL) {
 			SetHandleInformation (out_read, HANDLE_FLAG_INHERIT, 0);
 		}
-		started = spawn_hidden (argv, NULL, input, out_write != NULL ? out_write : nowhere,
+		program = program_or_fail (argv[0], &error);
+		started = program != NULL &&
+			  spawn_hidden (program, argv, NULL, input, out_write != NULL ? out_write : nowhere,
 					nowhere, TRUE, &process, &error);
+		g_free (program);
 		close_valid (out_write);
 	}
 
@@ -1229,7 +1291,7 @@ nemo_launch_win32_spawn (const gchar * const  *argv,
 			set_failed (error, GetLastError (), program);
 			started = FALSE;
 		} else {
-			started = spawn_hidden (argv, NULL, nowhere, nowhere, nowhere, FALSE, &process, error);
+			started = spawn_hidden (program, argv, NULL, nowhere, nowhere, nowhere, FALSE, &process, error);
 		}
 		close_valid (process);
 		close_valid (nowhere);
@@ -1321,6 +1383,7 @@ nemo_launch_win32_child_start (const gchar * const  *argv,
 	HANDLE out_ours = INVALID_HANDLE_VALUE, out_theirs = INVALID_HANDLE_VALUE;
 	HANDLE err_ours = INVALID_HANDLE_VALUE, err_theirs = INVALID_HANDLE_VALUE;
 	HANDLE out, err, process = NULL;
+	gchar *program;
 	gboolean ok;
 
 	g_return_val_if_fail (argv != NULL && argv[0] != NULL, NULL);
@@ -1341,7 +1404,10 @@ nemo_launch_win32_child_start (const gchar * const  *argv,
 		err = err_theirs != INVALID_HANDLE_VALUE ? err_theirs
 		    : (flags & G_SUBPROCESS_FLAGS_STDERR_MERGE) != 0 ? out
 		    : nowhere;
-		ok = spawn_hidden (argv, workdir, nowhere, out, err, TRUE, &process, error);
+		program = program_or_fail (argv[0], error);
+		ok = program != NULL &&
+		     spawn_hidden (program, argv, workdir, nowhere, out, err, TRUE, &process, error);
+		g_free (program);
 	}
 
 	close_valid (nowhere);
