@@ -186,13 +186,15 @@ rename_to (const char *path, const char *new_path, GError **error)
 	return FALSE;
 }
 
-/* A name beside path that nothing has, for the new link to be made under
-   before it takes the old one's place. */
+/* A name in dir that nothing has, for the new link to be made under
+   before it takes the old one's place. A long name is left out of it, since
+   a name can't pass 255 bytes. */
 static char *
 spare_path (const char *dir, const char *name)
 {
 	for (;;) {
-		char *spare_name = g_strdup_printf (".%s.edit-%06x", name, g_random_int_range (0, 0xffffff));
+		char *spare_name = g_strdup_printf (".%s.edit-%06x", strlen (name) > 200 ? "link" : name,
+						    g_random_int_range (0, 0xffffff));
 		char *spare = g_build_filename (dir, spare_name, NULL);
 
 		g_free (spare_name);
