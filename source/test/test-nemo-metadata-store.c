@@ -118,6 +118,57 @@ test_bad_text (void)
 	g_free (dir);
 }
 
+/* Setting what is already there, or taking out what isn't, saves nothing. Text and a list in the same key each replace the other. */
+static void
+test_no_change_no_save (void)
+{
+	const char *uri = "file:///tmp/same";
+	char *one[] = { (char *) "x", NULL };
+	char *none[] = { NULL };
+	char *dir, *store_file, *held, *value;
+	char **values;
+
+	dir = nemo_get_user_directory ();
+	store_file = g_build_filename (dir, "metadata.json", NULL);
+	held = g_strconcat (store_file, ".held", NULL);
+
+	nemo_metadata_store_set_string (uri, "text", "x");
+	nemo_metadata_store_set_stringv (uri, "list", one);
+	nemo_metadata_store_set_stringv (uri, "empty", none);
+	nemo_metadata_store_flush ();
+
+	/* With the file out of the way, a save would make a new one. */
+	check (g_rename (store_file, held) == 0);
+	nemo_metadata_store_set_string (uri, "text", "x");
+	nemo_metadata_store_set_stringv (uri, "list", one);
+	nemo_metadata_store_set_stringv (uri, "empty", none);
+	nemo_metadata_store_set_string (uri, "never-set", NULL);
+	nemo_metadata_store_set_stringv ("file:///tmp/never-seen", "list", NULL);
+	nemo_metadata_store_flush ();
+	check (!g_file_test (store_file, G_FILE_TEST_EXISTS));
+	check (g_rename (held, store_file) == 0);
+
+	nemo_metadata_store_set_stringv (uri, "text", one);
+	value = nemo_metadata_store_get_string (uri, "text");
+	values = nemo_metadata_store_get_stringv (uri, "text");
+	check (value == NULL && values != NULL && g_strcmp0 (values[0], "x") == 0);
+	g_free (value);
+	g_strfreev (values);
+
+	nemo_metadata_store_set_string (uri, "text", "x");
+	value = nemo_metadata_store_get_string (uri, "text");
+	values = nemo_metadata_store_get_stringv (uri, "text");
+	check (g_strcmp0 (value, "x") == 0 && values == NULL);
+	g_free (value);
+	g_strfreev (values);
+
+	nemo_metadata_store_remove (uri);
+	nemo_metadata_store_flush ();
+	g_free (held);
+	g_free (store_file);
+	g_free (dir);
+}
+
 /* When the damaged file can't be moved aside, it's still the only copy, so
  * nothing may be saved over it. A folder already named .bad makes the move
  * fail on every platform. Run in a process of its own, since the store loads
@@ -493,6 +544,7 @@ main (int argc, char **argv)
 
 	test_damaged_file_set_aside ();
 	test_bad_text ();
+	test_no_change_no_save ();
 
 	/* set / read back */
 	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", "hello");

@@ -180,6 +180,36 @@ check_torn_write_is_refused (const char *scratch)
 	check (memcmp (back, second, sizeof (second)) == 0);
 }
 
+/* A file that has the checksum already isn't written again. The time is stored with a 0 in front, which reads the same, and a write would take it off. */
+static void
+check_update_leaves_same (const char *scratch)
+{
+	g_autoptr (GFile) file = write_file (scratch, "update", "hello");
+	g_autofree char *kept = NULL;
+	g_autofree char *written = NULL;
+	const gint64 mtime = G_GINT64_CONSTANT (1700000000000000);
+	guint8 digest[NEMO_CACHE_DIGEST_LEN], back[NEMO_CACHE_DIGEST_LEN];
+
+	check (file != NULL);
+	if (file == NULL)
+		return;
+
+	nemo_file_digest_bytes ("hello", 5, digest);
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	check (nemo_file_digest_read_attr (file, 5, mtime, back) && memcmp (back, digest, sizeof (digest)) == 0);
+
+	check (nemo_file_xattr_set (file, "blake3.mtime", "01700000000000000"));
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	kept = nemo_file_xattr_get (file, "blake3.mtime");
+	check (g_strcmp0 (kept, "01700000000000000") == 0);
+
+	nemo_file_digest_bytes ("world", 5, digest);
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	written = nemo_file_xattr_get (file, "blake3.mtime");
+	check (g_strcmp0 (written, "1700000000000000") == 0);
+	check (nemo_file_digest_read_attr (file, 5, mtime, back) && memcmp (back, digest, sizeof (digest)) == 0);
+}
+
 /* A checksum half written by something else, or an attribute that isn't one at
  * all, isn't a checksum. */
 static void
@@ -227,6 +257,7 @@ main (int argc, char *argv[])
 	check_stale_attribute_is_refused (scratch);
 	check_write_keeps_file_time (scratch);
 	check_torn_write_is_refused (scratch);
+	check_update_leaves_same (scratch);
 	check_junk_is_refused (scratch);
 
 	if (failures > 0) {
