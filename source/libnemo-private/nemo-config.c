@@ -202,14 +202,17 @@ key_path_of (const NemoConfigKey *k)
 	return &key_paths[k - nemo_config_keys];
 }
 
-/* Not for a value that can have a NUL in it, since each item is measured here. */
+/* @values is NULL-terminated, and NULL is an empty list. Not for a value that can have a NUL in it, since each item is measured here. */
 static shcl_set_status
-set_list (shcl_doc *doc, const KeyPath *p, const char *const *values, gsize n)
+set_list (shcl_doc *doc, const KeyPath *p, const char *const *values)
 {
-	size_t          *lens = g_new0 (size_t, n + 1);
+	size_t          *lens;
 	shcl_set_status  st;
-	gsize            i;
+	gsize            n = 0, i;
 
+	while (values != NULL && values[n] != NULL)
+		n++;
+	lens = g_new0 (size_t, n + 1);
 	for (i = 0; i < n; i++)
 		lens[i] = strlen (values[i]);
 	st = shcl_set_string_array (doc, p->s, p->len, values, lens, n);
@@ -1123,7 +1126,7 @@ default_texts (guint *n_out)
 			shcl_set_float (scratch, p.s, p.len, default_float (k));
 			break;
 		case NEMO_CONFIG_STRING_LIST:
-			set_list (scratch, &p, k->def_list, k->def_list != NULL ? g_strv_length ((char **) k->def_list) : 0);
+			set_list (scratch, &p, k->def_list);
 			break;
 		default: {
 			/* A string, and an enum, which is stored as its nick. */
@@ -1800,7 +1803,7 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 		const NemoConfigKey *key  = g_array_index (longs, LongList, i).key;
 		PendingValue        *want = read_value_locked (before, key);
 
-		ok = set_list (after, key_path_of (key), (const char *const *) want->values, g_strv_length (want->values)) == SHCL_SET_OK;
+		ok = set_list (after, key_path_of (key), (const char *const *) want->values) == SHCL_SET_OK;
 		pending_value_free (want);
 	}
 
@@ -1871,7 +1874,7 @@ apply_value_locked (const PendingValue *p)
 	key_existed_locked (path);
 
 	if (p->key->type == NEMO_CONFIG_STRING_LIST) {
-		note_refused (p->key, set_list (config_doc, path, (const char *const *) p->values, g_strv_length (p->values)));
+		note_refused (p->key, set_list (config_doc, path, (const char *const *) p->values));
 	} else {
 		/* Every scalar is stored as its text form and SHCL writes strings unquoted, so this reproduces the bool/int/enum spelling exactly. */
 		const char *v = p->values[0] != NULL ? p->values[0] : "";
@@ -2860,7 +2863,7 @@ nemo_config_set_strv (NemoConfigGroup *group, const char *key, const char *const
 	if (k->def_list != NULL && g_strv_equal (k->def_list, value))
 		end_drop (&s);
 	else
-		end_set (&s, set_list (config_doc, s.path, value, g_strv_length ((char **) value)));
+		end_set (&s, set_list (config_doc, s.path, value));
 }
 
 /* The file stores the nick. Set by it rather than by number, for callers that already have it (the bind set-mappings all do). Unknown nicks are refused, not stored. */
