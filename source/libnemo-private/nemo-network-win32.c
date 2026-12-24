@@ -307,18 +307,34 @@ G_DEFINE_TYPE_WITH_CODE (NemoNetworkWin32File, nemo_network_win32_file, G_TYPE_O
 static gboolean
 uri_is_root (const char *uri)
 {
-	return strcmp (uri, ROOT_URI) == 0 || strcmp (uri, "network://") == 0 ||
-	       strcmp (uri, "network:") == 0;
+	return strcmp (uri, ROOT_URI) == 0;
 }
 
-/* server name from network:///SERVER, NULL for the root */
+/* Returns: (transfer full) (nullable): NULL when s has a bad escape */
+static char *
+smb_unescape (const char *s)
+{
+	return strchr (s, '%') != NULL ? g_uri_unescape_string (s, NULL) : g_strdup (s);
+}
+
+/* The server name from network:///SERVER, NULL for the root. One that has a stray % or that isn't UTF-8 is taken as it was written, since a NULL would list the whole network. */
 static char *
 uri_to_server (const char *uri)
 {
+	const char *name = uri + strlen (ROOT_URI);
+	char *server;
+
 	if (uri_is_root (uri)) {
 		return NULL;
 	}
-	return g_uri_unescape_string (uri + strlen (ROOT_URI), NULL);
+
+	server = smb_unescape (name);
+	if (server == NULL || !g_utf8_validate (server, -1, NULL)) {
+		g_free (server);
+		server = g_strdup (name);
+	}
+
+	return server;
 }
 
 static GFileInfo *
@@ -779,9 +795,7 @@ nemo_network_win32_file_iface_init (GFileIface *iface)
 	iface->monitor_file = network_file_monitor;
 }
 
-/* Kept as network:/// plus the rest, however many slashes it was typed
-   with. Everything that reads past ROOT_URI counts on it: "network:x" was
-   read from beyond its end. */
+/* Kept as network:/// plus the rest, however many slashes it was typed with. Everything that reads past ROOT_URI counts on it: "network:x" was read from beyond its end. */
 static GFile *
 network_file_new_for_uri (const char *uri)
 {
@@ -809,13 +823,6 @@ network_vfs_lookup (G_GNUC_UNUSED GVfs *vfs, const char *identifier, G_GNUC_UNUS
 		return network_file_new_for_uri (identifier);
 	}
 	return NULL;
-}
-
-/* Returns: (transfer full) (nullable): NULL when s has a bad escape */
-static char *
-smb_unescape (const char *s)
-{
-	return strchr (s, '%') != NULL ? g_uri_unescape_string (s, NULL) : g_strdup (s);
 }
 
 /* The server part of an smb:// address as a UNC path names it. Who, which
