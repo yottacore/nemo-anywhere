@@ -899,8 +899,7 @@ fRun fCheckMarginGuard
 ## Test ID: dd5b4
 fCheckWinLaunch(){
 	local allowed=' '
-	allowed+='nemo-view-win32.c:nemo_view_win32_open_elevated '		# runas on our own exe, the only way to ask for elevation
-	allowed+='nemo-view-win32.c:nemo_view_win32_open_in_explorer '	# explore verb, for the item that says Explorer on it
+	allowed+='nemo-view-win32.c:shell_execute '						# runas on our own exe, the only way to ask for elevation, and the explore verb, for the item that says Explorer on it
 	allowed+='nemo-view-win32.c:explorer_select_by_command_line '	# names explorer.exe, but starts it through the broker
 	allowed+='test-nemo-raise-win32.c:start_copy '					# a test starting copies of itself detached from its console
 	allowed+='test-nemo-helper-end-win32.c:start_app '				# a test starting a copy of itself to play the app
