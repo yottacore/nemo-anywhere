@@ -1607,7 +1607,7 @@ check_subfolder_permissions_only (const gchar *path, uid_t uid, gid_t gid)
 }
 
 /**
- * gnome_desktop_cache_fix_permissions:
+ * nemo_desktop_thumbnail_cache_fix_permissions:
  *
  * Fixes any file or folder ownership issues for the *currently
  * logged-in* user.  Note - this may not be the same as the uid
@@ -1637,7 +1637,7 @@ nemo_desktop_thumbnail_cache_fix_permissions (void)
 }
 
 /**
- * gnome_desktop_cache_check_permissions:
+ * nemo_desktop_thumbnail_cache_check_permissions:
  * @quick: if TRUE, only do a quick check of directory ownership
  * This is more serious than thumbnail ownership issues, and is faster.
  *
