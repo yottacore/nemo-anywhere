@@ -562,7 +562,7 @@ know (GHashTable *entries)
 	}
 }
 
-void
+static void
 nemo_shortcuts_file_reread (void)
 {
 	GHashTable *now;

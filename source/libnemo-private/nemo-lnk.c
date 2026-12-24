@@ -29,6 +29,7 @@
 #include <config.h>
 
 #include "nemo-lnk.h"
+#include "nemo-bytes.h"
 #include "nemo-dir-enum.h"
 #include "nemo-link-copy.h"
 
@@ -98,19 +99,6 @@ static char *by_uuid_path;
 static char *gvfs_path;
 #endif
 
-static guint16
-get_u16 (const guint8 *p)
-{
-	return (guint16) (p[0] | (p[1] << 8));
-}
-
-static guint32
-get_u32 (const guint8 *p)
-{
-	return (guint32) p[0] | ((guint32) p[1] << 8) |
-	       ((guint32) p[2] << 16) | ((guint32) p[3] << 24);
-}
-
 /* Code page text. The file doesn't say which code page wrote it. 1252 is
    right for most, and Latin-1 can't fail, so there is always an answer. */
 static char *
@@ -139,7 +127,7 @@ utf16_to_utf8 (const guint8 *text, gsize units)
 
 	wide = g_new (gunichar2, units + 1);
 	for (i = 0; i < units; i++) {
-		wide[i] = get_u16 (text + 2 * i);
+		wide[i] = nemo_le16 (text + 2 * i);
 	}
 	utf8 = g_utf16_to_utf8 (wide, units, NULL, NULL, NULL);
 	g_free (wide);
@@ -176,7 +164,7 @@ utf16_in_block (const guint8 *block, gsize size, guint32 offset)
 	}
 
 	while (offset + 2 * units + 1 < size) {
-		if (get_u16 (block + offset + 2 * units) == 0) {
+		if (nemo_le16 (block + offset + 2 * units) == 0) {
 			return utf16_to_utf8 (block + offset, units);
 		}
 		units++;
@@ -208,31 +196,31 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 		return;
 	}
 
-	flags = get_u32 (info + 8);
-	if (get_u32 (info + 4) >= 0x24 && size >= 0x24) {
-		base_unicode = get_u32 (info + 28);
-		suffix_unicode = get_u32 (info + 32);
+	flags = nemo_le32 (info + 8);
+	if (nemo_le32 (info + 4) >= 0x24 && size >= 0x24) {
+		base_unicode = nemo_le32 (info + 28);
+		suffix_unicode = nemo_le32 (info + 32);
 	}
 
 	/* The UTF-16 copies are there only when the ANSI ones lost something,
 	   so they win when present. */
 	suffix = utf16_in_block (info, size, suffix_unicode);
 	if (suffix == NULL) {
-		suffix = ansi_in_block (info, size, get_u32 (info + 24));
+		suffix = ansi_in_block (info, size, nemo_le32 (info + 24));
 	}
 
 	if (flags & INFO_VOLUME_AND_PATH) {
-		guint32 volume = get_u32 (info + 12);
+		guint32 volume = nemo_le32 (info + 12);
 		char *base;
 
 		if (volume != 0 && volume <= size - 16) {
-			lnk->drive_serial = get_u32 (info + volume + 8);
+			lnk->drive_serial = nemo_le32 (info + volume + 8);
 			lnk->has_serial = TRUE;
 		}
 
 		base = utf16_in_block (info, size, base_unicode);
 		if (base == NULL) {
-			base = ansi_in_block (info, size, get_u32 (info + 16));
+			base = ansi_in_block (info, size, nemo_le32 (info + 16));
 		}
 		if (base != NULL && base[0] != '\0') {
 			lnk->local_path = join_windows (base, suffix);
@@ -241,16 +229,16 @@ parse_link_info (const guint8 *info, gsize size, NemoLnk *lnk)
 	}
 
 	if (flags & INFO_NETWORK) {
-		guint32 net = get_u32 (info + 20);
+		guint32 net = nemo_le32 (info + 20);
 
 		if (net != 0 && net <= size - 20) {
 			const guint8 *block = info + net;
-			gsize block_size = MIN ((gsize) get_u32 (block), size - net);
-			guint32 name_offset = get_u32 (block + 8);
+			gsize block_size = MIN ((gsize) nemo_le32 (block), size - net);
+			guint32 name_offset = nemo_le32 (block + 8);
 			char *share = NULL;
 
 			if (name_offset > 0x14 && block_size >= 0x1c) {
-				share = utf16_in_block (block, block_size, get_u32 (block + 20));
+				share = utf16_in_block (block, block_size, nemo_le32 (block + 20));
 			}
 			if (share == NULL) {
 				share = ansi_in_block (block, block_size, name_offset);
@@ -295,7 +283,7 @@ read_string (const guint8 *bytes, gsize length, gsize *pos,
 		return FALSE;
 	}
 
-	count = get_u16 (bytes + *pos);
+	count = nemo_le16 (bytes + *pos);
 	*pos += 2;
 	need = unicode ? 2 * count : count;
 	if (need > length - *pos) {
@@ -319,20 +307,20 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 	memset (lnk, 0, sizeof *lnk);
 
 	if (length < LNK_HEADER_SIZE ||
-	    get_u32 (bytes) != LNK_HEADER_SIZE ||
+	    nemo_le32 (bytes) != LNK_HEADER_SIZE ||
 	    memcmp (bytes + 4, lnk_clsid, sizeof lnk_clsid) != 0) {
 		return FALSE;
 	}
 
-	flags = get_u32 (bytes + 20);
-	lnk->attributes = get_u32 (bytes + 24);
+	flags = nemo_le32 (bytes + 20);
+	lnk->attributes = nemo_le32 (bytes + 24);
 	pos = LNK_HEADER_SIZE;
 
 	if (flags & FLAG_HAS_ID_LIST) {
 		if (pos + 2 > length) {
 			return FALSE;
 		}
-		pos += 2 + get_u16 (bytes + pos);
+		pos += 2 + nemo_le16 (bytes + pos);
 		if (pos > length) {
 			return FALSE;
 		}
@@ -344,7 +332,7 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 		if (pos + 4 > length) {
 			return FALSE;
 		}
-		size = get_u32 (bytes + pos);
+		size = nemo_le32 (bytes + pos);
 		if (size < 4 || size > length - pos) {
 			return FALSE;
 		}
@@ -379,13 +367,13 @@ nemo_lnk_parse (const guint8 *bytes, gsize length, NemoLnk *lnk)
 
 	/* Windows reads each block only when its flag says to, and so does this. */
 	while ((flags & (FLAG_HAS_EXP_STRING | FLAG_HAS_EXP_ICON)) && pos + 8 <= length) {
-		guint32 size = get_u32 (bytes + pos);
+		guint32 size = nemo_le32 (bytes + pos);
 		guint32 signature;
 
 		if (size < 8 || size > length - pos) {
 			break;
 		}
-		signature = get_u32 (bytes + pos + 4);
+		signature = nemo_le32 (bytes + pos + 4);
 		if (size >= ENV_BLOCK_SIZE && signature == ENV_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_STRING) && lnk->env_path == NULL) {
 			lnk->env_path = env_block_path (bytes + pos);
 		} else if (size >= ENV_BLOCK_SIZE && signature == ICON_BLOCK_SIGNATURE && (flags & FLAG_HAS_EXP_ICON) && lnk->icon_env_path == NULL) {
@@ -550,10 +538,17 @@ nemo_lnk_points_at_share (const NemoLnk *lnk)
 static gboolean
 same_name (const char *a, const char *b)
 {
-	char *fa = g_utf8_casefold (a, -1);
-	char *fb = g_utf8_casefold (b, -1);
-	gboolean same = strcmp (fa, fb) == 0;
+	char *fa, *fb;
+	gboolean same;
 
+	/* Folding reads past the end of text that isn't UTF-8. */
+	if (!g_utf8_validate (a, -1, NULL) || !g_utf8_validate (b, -1, NULL)) {
+		return strcmp (a, b) == 0;
+	}
+
+	fa = g_utf8_casefold (a, -1);
+	fb = g_utf8_casefold (b, -1);
+	same = strcmp (fa, fb) == 0;
 	g_free (fa);
 	g_free (fb);
 
@@ -627,6 +622,13 @@ to_backslashes (const char *path)
 
 	g_strdelimit (out, "/", '\\');
 	return out;
+}
+
+/* The drive letter a Windows path starts with, or 0. */
+static char
+drive_letter (const char *path)
+{
+	return path != NULL && g_ascii_isalpha (path[0]) && path[1] == ':' ? g_ascii_toupper (path[0]) : 0;
 }
 
 #ifndef G_OS_WIN32
@@ -1050,18 +1052,12 @@ mount_point_for_serial (guint32 serial, GPtrArray *mounts)
 	return found;
 }
 
-static gboolean
-is_drive_path (const char *path)
-{
-	return path != NULL && g_ascii_isalpha (path[0]) && path[1] == ':';
-}
-
 static char *
 path_on_volume (const char *windows_path, guint32 serial, GPtrArray *mounts)
 {
 	char *mount_point, *found;
 
-	if (!is_drive_path (windows_path)) {
+	if (drive_letter (windows_path) == 0) {
 		return NULL;
 	}
 
@@ -1076,11 +1072,56 @@ path_on_volume (const char *windows_path, guint32 serial, GPtrArray *mounts)
 	return found;
 }
 
-/* A share this machine already has mounted: by the kernel's SMB client, or by
-   gvfs under its FUSE folder. */
+static gboolean
+is_smb_mount (const MountEntry *entry)
+{
+	return strcmp (entry->fstype, "cifs") == 0 || strcmp (entry->fstype, "smb3") == 0 || strcmp (entry->fstype, "smbfs") == 0;
+}
+
+/* Where gvfs has a folder for each of its mounts. */
 static char *
-path_on_share (const char *server, const char *share, const char *rest,
-	       GPtrArray *mounts)
+gvfs_root (void)
+{
+	return gvfs_path != NULL ? g_strdup (gvfs_path) : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+}
+
+/* The server and share in the name gvfs gives a mount's folder, whose values it escapes. FALSE, with both NULL, when it isn't an SMB one or lacks either. */
+static gboolean
+gvfs_share (const char *name, char **server, char **share)
+{
+	char **pairs;
+	int p;
+
+	*server = NULL;
+	*share = NULL;
+	if (!g_str_has_prefix (name, "smb-share:")) {
+		return FALSE;
+	}
+
+	pairs = g_strsplit (name + strlen ("smb-share:"), ",", -1);
+	for (p = 0; pairs[p] != NULL; p++) {
+		if (g_str_has_prefix (pairs[p], "server=")) {
+			g_free (*server);
+			*server = g_uri_unescape_string (pairs[p] + strlen ("server="), NULL);
+		} else if (g_str_has_prefix (pairs[p], "share=")) {
+			g_free (*share);
+			*share = g_uri_unescape_string (pairs[p] + strlen ("share="), NULL);
+		}
+	}
+	g_strfreev (pairs);
+
+	if (*server == NULL || *share == NULL) {
+		g_clear_pointer (server, g_free);
+		g_clear_pointer (share, g_free);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* A share this machine already has mounted: by the kernel's SMB client, or by gvfs under its FUSE folder. */
+static char *
+path_on_share (const char *server, const char *share, const char *rest, GPtrArray *mounts)
 {
 	GFileEnumerator *children;
 	GFileInfo *info;
@@ -1092,9 +1133,7 @@ path_on_share (const char *server, const char *share, const char *rest,
 		MountEntry *entry = g_ptr_array_index (mounts, i);
 		char *mount_server, *mount_share, *mount_rest, *under;
 
-		if (strcmp (entry->fstype, "cifs") != 0 &&
-		    strcmp (entry->fstype, "smb3") != 0 &&
-		    strcmp (entry->fstype, "smbfs") != 0) {
+		if (!is_smb_mount (entry)) {
 			continue;
 		}
 		if (!split_share (entry->source, &mount_server, &mount_share, &mount_rest)) {
@@ -1119,35 +1158,22 @@ path_on_share (const char *server, const char *share, const char *rest,
 		return found;
 	}
 
-	gvfs_dir = gvfs_path != NULL ? g_strdup (gvfs_path)
-				     : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+	gvfs_dir = gvfs_root ();
 	children = open_dir (gvfs_dir);
 
-	while (children != NULL && found == NULL &&
-	       (info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
+	while (children != NULL && found == NULL && (info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
 		const char *name = g_file_info_get_name (info);
+		char *mount_server, *mount_share;
 
-		if (g_str_has_prefix (name, "smb-share:")) {
-			char **pairs = g_strsplit (name + strlen ("smb-share:"), ",", -1);
-			const char *mount_server = NULL, *mount_share = NULL;
-			int p;
-
-			for (p = 0; pairs[p] != NULL; p++) {
-				if (g_str_has_prefix (pairs[p], "server=")) {
-					mount_server = pairs[p] + strlen ("server=");
-				} else if (g_str_has_prefix (pairs[p], "share=")) {
-					mount_share = pairs[p] + strlen ("share=");
-				}
-			}
-
-			if (mount_server != NULL && mount_share != NULL &&
-			    same_name (mount_server, server) && same_name (mount_share, share)) {
+		if (gvfs_share (name, &mount_server, &mount_share)) {
+			if (same_name (mount_server, server) && same_name (mount_share, share)) {
 				char *mount_point = g_build_filename (gvfs_dir, name, NULL);
 
 				found = walk_path (mount_point, rest);
 				g_free (mount_point);
 			}
-			g_strfreev (pairs);
+			g_free (mount_server);
+			g_free (mount_share);
 		}
 		g_object_unref (info);
 	}
@@ -1304,11 +1330,8 @@ nemo_lnk_resolve_dir (const NemoLnk *lnk, const char *windows_path)
 
 	mounts = read_mounts ();
 
-	/* Only a folder on the target's own drive can be placed: that is the one
-	   drive whose serial is known. */
-	if (is_drive_path (windows_path) && lnk->has_serial &&
-	    is_drive_path (lnk->local_path) &&
-	    g_ascii_tolower (windows_path[0]) == g_ascii_tolower (lnk->local_path[0])) {
+	/* Only a folder on the target's own drive can be placed: that is the one drive whose serial is known. */
+	if (drive_letter (windows_path) != 0 && lnk->has_serial && drive_letter (windows_path) == drive_letter (lnk->local_path)) {
 		found = path_on_volume (windows_path, lnk->drive_serial, mounts);
 	} else if (g_str_has_prefix (windows_path, "\\\\")) {
 		char *server, *share, *rest;
@@ -1329,8 +1352,7 @@ nemo_lnk_resolve_dir (const NemoLnk *lnk, const char *windows_path)
 	return found;
 }
 
-/* The \\server\share a local path is on, and the rest of it under that, when
-   it is on a share mounted by the kernel or by gvfs. The deepest mount wins. */
+/* The \\server\share a local path is on, and the rest of it under that, when it is on a share mounted by the kernel or by gvfs. The deepest mount wins. */
 static gboolean
 share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 {
@@ -1342,9 +1364,7 @@ share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 	for (i = 0; i < mounts->len; i++) {
 		MountEntry *entry = g_ptr_array_index (mounts, i);
 
-		if (strcmp (entry->fstype, "cifs") != 0 &&
-		    strcmp (entry->fstype, "smb3") != 0 &&
-		    strcmp (entry->fstype, "smbfs") != 0) {
+		if (!is_smb_mount (entry)) {
 			continue;
 		}
 		under = path_under (path, entry->mount_point);
@@ -1362,32 +1382,15 @@ share_for_path (const char *path, GPtrArray *mounts, char **unc, char **suffix)
 		rest = joined;
 	}
 
-	gvfs_dir = gvfs_path != NULL ? g_strdup (gvfs_path)
-				     : g_build_filename (g_get_user_runtime_dir (), "gvfs", NULL);
+	gvfs_dir = gvfs_root ();
 	under = server == NULL ? path_under (path, gvfs_dir) : NULL;
-	if (under != NULL && g_str_has_prefix (under, "smb-share:")) {
-		const char *fields = under + strlen ("smb-share:");
-		const char *slash = strchr (fields, '/');
-		char *name = slash != NULL ? g_strndup (fields, slash - fields) : g_strdup (fields);
-		char **pairs = g_strsplit (name, ",", -1);
-		int p;
+	if (under != NULL) {
+		const char *slash = strchr (under, '/');
+		char *name = slash != NULL ? g_strndup (under, slash - under) : g_strdup (under);
 
-		for (p = 0; pairs[p] != NULL; p++) {
-			if (g_str_has_prefix (pairs[p], "server=")) {
-				g_free (server);
-				server = g_uri_unescape_string (pairs[p] + strlen ("server="), NULL);
-			} else if (g_str_has_prefix (pairs[p], "share=")) {
-				g_free (share);
-				share = g_uri_unescape_string (pairs[p] + strlen ("share="), NULL);
-			}
-		}
-		if (server != NULL && share != NULL) {
+		if (gvfs_share (name, &server, &share)) {
 			rest = g_strdup (slash != NULL ? slash + 1 : "");
-		} else {
-			g_clear_pointer (&server, g_free);
-			g_clear_pointer (&share, g_free);
 		}
-		g_strfreev (pairs);
 		g_free (name);
 	}
 	g_free (gvfs_dir);
@@ -1590,18 +1593,16 @@ put_u16 (GByteArray *out, guint16 value)
 static void
 put_u32 (GByteArray *out, guint32 value)
 {
-	guint8 bytes[4] = { value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, value >> 24 };
+	guint8 bytes[4];
 
+	nemo_put_le32 (bytes, value);
 	g_byte_array_append (out, bytes, 4);
 }
 
 static void
 set_u32 (GByteArray *out, gsize at, guint32 value)
 {
-	out->data[at] = value & 0xff;
-	out->data[at + 1] = (value >> 8) & 0xff;
-	out->data[at + 2] = (value >> 16) & 0xff;
-	out->data[at + 3] = value >> 24;
+	nemo_put_le32 (out->data + at, value);
 }
 
 static void
@@ -1785,6 +1786,138 @@ put_env_block (GByteArray *out, const char *path)
 	pad_to (out, start, 2 * ENV_PATH_CHARS);
 }
 
+static gboolean
+fits_env_block (const char *text)
+{
+	glong units = utf16_length (text);
+
+	return units >= 0 && units < ENV_PATH_CHARS;
+}
+
+static gboolean
+put_counted (GByteArray *out, const char *text)
+{
+	glong units = utf16_length (text);
+
+	if (units < 0 || units > G_MAXUINT16) {
+		return FALSE;
+	}
+	put_u16 (out, (guint16) units);
+	put_utf16 (out, text, FALSE);
+
+	return TRUE;
+}
+
+/* \\server\share\rest as \\server\share and rest. FALSE unless path starts with 2 slashes, since split_share takes C:\dir as server C: and share dir. */
+static gboolean
+split_unc (const char *path, char **unc, char **suffix)
+{
+	char *server, *share, *rest;
+
+	if ((path[0] != '\\' && path[0] != '/') || (path[1] != '\\' && path[1] != '/') || !split_share (path, &server, &share, &rest)) {
+		return FALSE;
+	}
+	*unc = g_strconcat ("\\\\", server, "\\", share, NULL);
+	*suffix = to_backslashes (rest);
+	g_free (server);
+	g_free (share);
+	g_free (rest);
+
+	return TRUE;
+}
+
+/* On a share, the \\server\share path is the absolute one, since the mount point here means nothing on another machine. */
+static gboolean
+target_on_share (const char *target_path, char **unc, char **suffix)
+{
+#ifndef G_OS_WIN32
+	GPtrArray *mounts = read_mounts ();
+	char *real = realpath (target_path, NULL);
+	gboolean on_share = real != NULL && share_for_path (real, mounts, unc, suffix);
+
+	free (real);
+	g_ptr_array_unref (mounts);
+
+	return on_share;
+#else
+	return split_unc (target_path, unc, suffix);
+#endif
+}
+
+/* Written the way Windows writes it, from the folder the shortcut is in. NULL when there is none, or no room for it. */
+static char *
+relative_text_for (const char *target_path, const char *lnk_path)
+{
+	char *dir = g_path_get_dirname (lnk_path);
+	char *text = nemo_link_relative_target (target_path, dir);
+	char *windows = NULL;
+
+	if (text != NULL) {
+		glong units;
+
+		g_strdelimit (text, "/", '\\');
+		windows = g_strconcat (g_str_has_prefix (text, "..") ? "" : ".\\", text, NULL);
+		units = utf16_length (windows);
+		if (units < 0 || units > G_MAXUINT16) {
+			g_clear_pointer (&windows, g_free);
+		}
+	}
+	g_free (text);
+	g_free (dir);
+
+	return windows;
+}
+
+/* Windows follows this block from a shortcut made anywhere, and not the other two, so a share path goes in when no variable covers the target. NULL when there's nothing to put there, or no room for it. */
+static char *
+portable_text_for (const char *target_path, const char *unc, const char *suffix)
+{
+	char *text = unc != NULL ? join_windows (unc, suffix) : nemo_lnk_portable_path (target_path);
+
+	if (text != NULL && !fits_env_block (text)) {
+		g_clear_pointer (&text, g_free);
+	}
+
+	return text;
+}
+
+static void
+put_header (GByteArray *out, guint32 flags, const GStatBuf *info)
+{
+	gboolean is_dir = S_ISDIR (info->st_mode);
+
+	put_u32 (out, LNK_HEADER_SIZE);
+	g_byte_array_append (out, lnk_clsid, sizeof lnk_clsid);
+	put_u32 (out, flags);
+	put_u32 (out, is_dir ? ATTRIBUTE_DIRECTORY : ATTRIBUTE_ARCHIVE);
+	put_filetime (out, info->st_ctime);
+	put_filetime (out, info->st_atime);
+	put_filetime (out, info->st_mtime);
+	put_u32 (out, is_dir ? 0 : (guint32) info->st_size);
+	put_u32 (out, 0);                 /* icon index */
+	put_u32 (out, SW_SHOWNORMAL);
+	put_u16 (out, 0);                 /* hotkey */
+	put_u16 (out, 0);
+	put_u32 (out, 0);
+	put_u32 (out, 0);
+}
+
+/* A write that fails part way is left as it is and reported. Nothing here deletes, so the delete guard has one less place to cover, and a short file reads as an ordinary one rather than a shortcut. */
+static gboolean
+save_new (const char *lnk_path, const GByteArray *out, GError **error)
+{
+	GFile *file = g_file_new_for_path (lnk_path);
+	GFileOutputStream *stream = g_file_create (file, G_FILE_CREATE_NONE, NULL, error);
+	gboolean ok = stream != NULL &&
+		      g_output_stream_write_all (G_OUTPUT_STREAM (stream), out->data, out->len, NULL, NULL, error) &&
+		      g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error);
+
+	g_clear_object (&stream);
+	g_object_unref (file);
+
+	return ok;
+}
+
 gboolean
 nemo_lnk_write (const char  *lnk_path,
 		const char  *target_path,
@@ -1793,104 +1926,32 @@ nemo_lnk_write (const char  *lnk_path,
 {
 	GStatBuf info;
 	GByteArray *out;
-	GFile *file;
-	GFileOutputStream *stream;
-	char *dir, *relative_text, *relative_windows = NULL, *unc = NULL, *suffix = NULL;
-	char *absolute = NULL, *portable = NULL;
+	char *unc = NULL, *suffix = NULL, *absolute = NULL, *relative, *portable = NULL;
 	guint32 flags = FLAG_IS_UNICODE | FLAG_HAS_LINK_INFO;
-	gboolean is_dir, ok;
-	glong units;
+	gboolean ok;
 
 	if (g_stat (target_path, &info) != 0) {
 		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (errno),
 			     _("Couldn't read \"%s\"."), target_path);
 		return FALSE;
 	}
-	is_dir = S_ISDIR (info.st_mode);
 
-#ifndef G_OS_WIN32
-	/* On a share, the \\server\share path is the absolute one, since the
-	   mount point here means nothing on another machine. */
-	{
-		GPtrArray *mounts = read_mounts ();
-		char *real = realpath (target_path, NULL);
-
-		if (real == NULL || !share_for_path (real, mounts, &unc, &suffix)) {
-			unc = NULL;
-		}
-		free (real);
-		g_ptr_array_unref (mounts);
-	}
-#else
-	{
-		char *server, *share, *rest;
-
-		/* split_share takes C:\dir as server C: and share dir, so only a
-		   path that starts with 2 slashes gets that far. */
-		if ((target_path[0] == '\\' || target_path[0] == '/') &&
-		    (target_path[1] == '\\' || target_path[1] == '/') &&
-		    split_share (target_path, &server, &share, &rest)) {
-			unc = g_strconcat ("\\\\", server, "\\", share, NULL);
-			suffix = to_backslashes (rest);
-			g_free (server);
-			g_free (share);
-			g_free (rest);
-		}
-	}
-#endif
-
-	if (unc == NULL) {
+	if (!target_on_share (target_path, &unc, &suffix)) {
 		absolute = to_backslashes (target_path);
 	}
-
-	/* Written the way Windows writes it, from the folder the shortcut is in. */
-	dir = g_path_get_dirname (lnk_path);
-	relative_text = nemo_link_relative_target (target_path, dir);
-	g_free (dir);
-	units = relative_text != NULL ? utf16_length (relative_text) : -1;
-	if (units >= 0 && units <= G_MAXUINT16) {
-		relative_windows = to_backslashes (relative_text);
-		if (!g_str_has_prefix (relative_text, "..")) {
-			char *dotted = g_strconcat (".\\", relative_windows, NULL);
-
-			g_free (relative_windows);
-			relative_windows = dotted;
-		}
+	relative = relative_text_for (target_path, lnk_path);
+	if (relative != NULL) {
 		flags |= FLAG_HAS_RELATIVE_PATH;
 	}
-	g_free (relative_text);
-
-	/* Windows follows this block from a shortcut made anywhere, and not the
-	   other two, so a share path goes in when no variable covers the target. */
 	if (with_portable) {
-		if (unc != NULL) {
-			portable = join_windows (unc, suffix);
-		} else {
-			portable = nemo_lnk_portable_path (target_path);
-		}
-		units = portable != NULL ? utf16_length (portable) : -1;
-		if (units >= 0 && units < ENV_PATH_CHARS) {
-			flags |= FLAG_HAS_EXP_STRING;
-		} else {
-			g_clear_pointer (&portable, g_free);
-		}
+		portable = portable_text_for (target_path, unc, suffix);
+	}
+	if (portable != NULL) {
+		flags |= FLAG_HAS_EXP_STRING;
 	}
 
 	out = g_byte_array_new ();
-	put_u32 (out, LNK_HEADER_SIZE);
-	g_byte_array_append (out, lnk_clsid, sizeof lnk_clsid);
-	put_u32 (out, flags);
-	put_u32 (out, is_dir ? ATTRIBUTE_DIRECTORY : ATTRIBUTE_ARCHIVE);
-	put_filetime (out, info.st_ctime);
-	put_filetime (out, info.st_atime);
-	put_filetime (out, info.st_mtime);
-	put_u32 (out, is_dir ? 0 : (guint32) info.st_size);
-	put_u32 (out, 0);                 /* icon index */
-	put_u32 (out, SW_SHOWNORMAL);
-	put_u16 (out, 0);                 /* hotkey */
-	put_u16 (out, 0);
-	put_u32 (out, 0);
-	put_u32 (out, 0);
+	put_header (out, flags, &info);
 
 	/* A name that isn't UTF-8 has no UTF-16 spelling, and the shortcut would lead nowhere. */
 	ok = unc != NULL ? put_network_link_info (out, unc, suffix) : put_local_link_info (out, absolute, 0);
@@ -1900,29 +1961,18 @@ nemo_lnk_write (const char  *lnk_path,
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The name \"%s\" can't be stored in a shortcut."), shown);
 		g_free (shown);
 	} else {
-		if (flags & FLAG_HAS_RELATIVE_PATH) {
-			put_u16 (out, (guint16) utf16_length (relative_windows));
-			put_utf16 (out, relative_windows, FALSE);
+		if (relative != NULL) {
+			put_counted (out, relative);
 		}
-		if (flags & FLAG_HAS_EXP_STRING) {
+		if (portable != NULL) {
 			put_env_block (out, portable);
 		}
 		put_u32 (out, 0);                 /* end of extra data */
-
-		file = g_file_new_for_path (lnk_path);
-		stream = g_file_create (file, G_FILE_CREATE_NONE, NULL, error);
-		/* A write that fails part way is left as it is and reported. Nothing
-		   here deletes, so the delete guard has one less place to cover, and a
-		   short file reads as an ordinary one rather than a shortcut. */
-		ok = stream != NULL &&
-		     g_output_stream_write_all (G_OUTPUT_STREAM (stream), out->data, out->len, NULL, NULL, error) &&
-		     g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error);
-		g_clear_object (&stream);
-		g_object_unref (file);
+		ok = save_new (lnk_path, out, error);
 	}
 
 	g_byte_array_unref (out);
-	g_free (relative_windows);
+	g_free (relative);
 	g_free (absolute);
 	g_free (portable);
 	g_free (unc);
@@ -1935,20 +1985,20 @@ nemo_lnk_write (const char  *lnk_path,
 static gboolean
 strings_start (const guint8 *bytes, gsize length, gsize *pos)
 {
-	guint32 flags = get_u32 (bytes + 20);
+	guint32 flags = nemo_le32 (bytes + 20);
 
 	*pos = LNK_HEADER_SIZE;
 	if (flags & FLAG_HAS_ID_LIST) {
 		if (*pos + 2 > length) {
 			return FALSE;
 		}
-		*pos += 2 + get_u16 (bytes + *pos);
+		*pos += 2 + nemo_le16 (bytes + *pos);
 	}
 	if (flags & FLAG_HAS_LINK_INFO) {
 		if (*pos + 4 > length) {
 			return FALSE;
 		}
-		*pos += get_u32 (bytes + *pos);
+		*pos += nemo_le32 (bytes + *pos);
 	}
 
 	return *pos <= length;
@@ -2000,20 +2050,6 @@ block_names_target (guint32 signature)
 	}
 }
 
-static gboolean
-put_counted (GByteArray *out, const char *text)
-{
-	glong units = utf16_length (text);
-
-	if (units < 0 || units > G_MAXUINT16) {
-		return FALSE;
-	}
-	put_u16 (out, (guint16) units);
-	put_utf16 (out, text, FALSE);
-
-	return TRUE;
-}
-
 /* Steps past one counted string, and notes where it starts. */
 static gboolean
 skip_string (const guint8 *bytes, gsize length, gsize *pos, gboolean unicode, gsize *at)
@@ -2023,7 +2059,7 @@ skip_string (const guint8 *bytes, gsize length, gsize *pos, gboolean unicode, gs
 	if (*pos + 2 > length) {
 		return FALSE;
 	}
-	need = get_u16 (bytes + *pos);
+	need = nemo_le16 (bytes + *pos);
 	if (unicode) {
 		need *= 2;
 	}
@@ -2036,13 +2072,30 @@ skip_string (const guint8 *bytes, gsize length, gsize *pos, gboolean unicode, gs
 	return TRUE;
 }
 
-/* A string kept from the old file. UTF-16 goes back byte for byte: Windows
-   doesn't check it, and one that won't convert still has to fill its
-   place, or every string after it reads one along. */
+/* Where each string starts in the file, for the ones its flags name. */
+typedef struct {
+	gsize name, relative, working_dir, arguments, icon;
+} StringPlaces;
+
+/* pos is where the extra data blocks start, past the strings. */
+static gboolean
+find_strings (const guint8 *bytes, gsize length, guint32 flags, StringPlaces *places, gsize *pos)
+{
+	gboolean unicode = (flags & FLAG_IS_UNICODE) != 0;
+
+	return strings_start (bytes, length, pos) &&
+	       (!(flags & FLAG_HAS_NAME) || skip_string (bytes, length, pos, unicode, &places->name)) &&
+	       (!(flags & FLAG_HAS_RELATIVE_PATH) || skip_string (bytes, length, pos, unicode, &places->relative)) &&
+	       (!(flags & FLAG_HAS_WORKING_DIR) || skip_string (bytes, length, pos, unicode, &places->working_dir)) &&
+	       (!(flags & FLAG_HAS_ARGUMENTS) || skip_string (bytes, length, pos, unicode, &places->arguments)) &&
+	       (!(flags & FLAG_HAS_ICON_LOCATION) || skip_string (bytes, length, pos, unicode, &places->icon));
+}
+
+/* A string kept from the old file. UTF-16 goes back byte for byte: Windows doesn't check it, and one that won't convert still has to fill its place, or every string after it reads one along. */
 static gboolean
 put_kept (GByteArray *out, const guint8 *bytes, gsize at, gboolean unicode)
 {
-	guint16 count = get_u16 (bytes + at);
+	guint16 count = nemo_le16 (bytes + at);
 	char *text;
 	gboolean ok;
 
@@ -2058,15 +2111,49 @@ put_kept (GByteArray *out, const guint8 *bytes, gsize at, gboolean unicode)
 	return ok;
 }
 
-/* The drive letter a Windows path starts with, or 0. */
-static char
-drive_letter (const char *path)
+/* FALSE when absolute isn't UTF-8. */
+static gboolean
+put_absolute (GByteArray *out, const char *absolute, const NemoLnk *old)
 {
-	if (path != NULL && g_ascii_isalpha (path[0]) && path[1] == ':') {
-		return g_ascii_toupper (path[0]);
+	char *unc, *suffix, *local;
+	guint32 serial = 0;
+	gboolean ok;
+	char drive;
+
+	if (split_unc (absolute, &unc, &suffix)) {
+		ok = put_network_link_info (out, unc, suffix);
+		g_free (unc);
+		g_free (suffix);
+		return ok;
 	}
 
-	return 0;
+	/* The same drive keeps its serial, which is how it is found again off Windows. */
+	drive = drive_letter (absolute);
+	if (old->has_serial && drive != 0 && drive == drive_letter (old->local_path)) {
+		serial = old->drive_serial;
+	}
+	local = to_backslashes (absolute);
+	ok = put_local_link_info (out, local, serial);
+	g_free (local);
+
+	return ok;
+}
+
+/* The blocks from pos on that have nothing to do with the target, such as console settings and the icon's own path, as they were. */
+static void
+put_other_blocks (GByteArray *out, const guint8 *bytes, gsize length, gsize pos)
+{
+	while (pos + 4 <= length) {
+		guint32 size = nemo_le32 (bytes + pos);
+
+		if (size < 8 || size > length - pos) {
+			break;
+		}
+		if (!block_names_target (nemo_le32 (bytes + pos + 4))) {
+			g_byte_array_append (out, bytes + pos, size);
+		}
+		pos += size;
+	}
 }
 
 gboolean
@@ -2081,7 +2168,7 @@ nemo_lnk_set_paths (const char  *lnk_path,
 	gsize length, pos;
 	guint32 flags, new_flags;
 	gboolean unicode, ok = FALSE;
-	gsize name_at = 0, old_relative_at = 0, working_dir_at = 0, arguments_at = 0, icon_at = 0;
+	StringPlaces at = { 0 };
 	char *relative_windows = NULL;
 	GByteArray *out = NULL;
 	NemoLnk old = { 0 };
@@ -2100,14 +2187,10 @@ nemo_lnk_set_paths (const char  *lnk_path,
 				     _("A shortcut needs at least one path."));
 		return FALSE;
 	}
-	if (portable != NULL) {
-		glong units = utf16_length (portable);
-
-		if (units < 0 || units >= ENV_PATH_CHARS) {
-			g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-				     _("The portable path can be at most %d characters."), ENV_PATH_CHARS - 1);
-			return FALSE;
-		}
+	if (portable != NULL && !fits_env_block (portable)) {
+		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			     _("The portable path can be at most %d characters."), ENV_PATH_CHARS - 1);
+		return FALSE;
 	}
 
 	if (!g_file_get_contents (lnk_path, &contents, &length, error)) {
@@ -2120,22 +2203,15 @@ nemo_lnk_set_paths (const char  *lnk_path,
 		goto out;
 	}
 
-	flags = get_u32 (bytes + 20);
+	flags = nemo_le32 (bytes + 20);
 	unicode = (flags & FLAG_IS_UNICODE) != 0;
-	if (!strings_start (bytes, length, &pos) ||
-	    ((flags & FLAG_HAS_NAME) && !skip_string (bytes, length, &pos, unicode, &name_at)) ||
-	    ((flags & FLAG_HAS_RELATIVE_PATH) && !skip_string (bytes, length, &pos, unicode, &old_relative_at)) ||
-	    ((flags & FLAG_HAS_WORKING_DIR) && !skip_string (bytes, length, &pos, unicode, &working_dir_at)) ||
-	    ((flags & FLAG_HAS_ARGUMENTS) && !skip_string (bytes, length, &pos, unicode, &arguments_at)) ||
-	    ((flags & FLAG_HAS_ICON_LOCATION) && !skip_string (bytes, length, &pos, unicode, &icon_at))) {
+	if (!find_strings (bytes, length, flags, &at, &pos)) {
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
 			     _("\"%s\" isn't a shortcut."), lnk_path);
 		goto out;
 	}
 
-	/* The id list goes, since it is the old target and Windows reads it
-	   before anything else. Strings are all written back as UTF-16, so an
-	   old ANSI shortcut comes out as a new one. */
+	/* The id list goes, since it is the old target and Windows reads it before anything else. Strings are all written back as UTF-16, so an old ANSI shortcut comes out as a new one. */
 	new_flags = flags & ~(FLAG_HAS_ID_LIST | FLAG_HAS_LINK_INFO | FLAG_HAS_RELATIVE_PATH |
 			      FLAG_FORCE_NO_LINK_INFO | FLAG_HAS_EXP_STRING | FLAG_HAS_DARWIN_ID);
 	new_flags |= FLAG_IS_UNICODE;
@@ -2153,66 +2229,25 @@ nemo_lnk_set_paths (const char  *lnk_path,
 	g_byte_array_append (out, bytes, LNK_HEADER_SIZE);
 	set_u32 (out, 20, new_flags);
 
-	if (absolute != NULL) {
-		char *server, *share, *rest;
-		gboolean written;
-
-		if ((absolute[0] == '\\' || absolute[0] == '/') &&
-		    (absolute[1] == '\\' || absolute[1] == '/') &&
-		    split_share (absolute, &server, &share, &rest)) {
-			char *unc = g_strconcat ("\\\\", server, "\\", share, NULL);
-			char *suffix = to_backslashes (rest);
-
-			written = put_network_link_info (out, unc, suffix);
-			g_free (unc);
-			g_free (suffix);
-			g_free (server);
-			g_free (share);
-			g_free (rest);
-		} else {
-			char *local = to_backslashes (absolute);
-			char drive = drive_letter (local);
-			/* The same drive keeps its serial, which is how it is found
-			   again off Windows. */
-			guint32 serial = old.has_serial && drive != 0 && drive == drive_letter (old.local_path)
-				? old.drive_serial : 0;
-
-			written = put_local_link_info (out, local, serial);
-			g_free (local);
-		}
-		if (!written) {
-			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The full path has characters a shortcut can't store."));
-			goto out;
-		}
+	if (absolute != NULL && !put_absolute (out, absolute, &old)) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME, _("The full path has characters a shortcut can't store."));
+		goto out;
 	}
 
 	if (relative != NULL) {
 		relative_windows = to_backslashes (relative);
 	}
-	if (((flags & FLAG_HAS_NAME) && !put_kept (out, bytes, name_at, unicode)) ||
+	if (((flags & FLAG_HAS_NAME) && !put_kept (out, bytes, at.name, unicode)) ||
 	    (relative != NULL && !put_counted (out, relative_windows)) ||
-	    ((flags & FLAG_HAS_WORKING_DIR) && !put_kept (out, bytes, working_dir_at, unicode)) ||
-	    ((flags & FLAG_HAS_ARGUMENTS) && !put_kept (out, bytes, arguments_at, unicode)) ||
-	    ((flags & FLAG_HAS_ICON_LOCATION) && !put_kept (out, bytes, icon_at, unicode))) {
+	    ((flags & FLAG_HAS_WORKING_DIR) && !put_kept (out, bytes, at.working_dir, unicode)) ||
+	    ((flags & FLAG_HAS_ARGUMENTS) && !put_kept (out, bytes, at.arguments, unicode)) ||
+	    ((flags & FLAG_HAS_ICON_LOCATION) && !put_kept (out, bytes, at.icon, unicode))) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
 				     _("A path is too long for a shortcut."));
 		goto out;
 	}
-	g_clear_pointer (&relative_windows, g_free);
 
-	/* The blocks that have nothing to do with the target, such as console
-	   settings and the icon's own path, are kept as they were. */
-	while (pos + 4 <= length) {
-		guint32 size = get_u32 (bytes + pos);
-
-		if (size < 8 || size > length - pos) {
-			break;
-		}
-		if (!block_names_target (get_u32 (bytes + pos + 4))) {
-			g_byte_array_append (out, bytes + pos, size);
-		}
-		pos += size;
-	}
+	put_other_blocks (out, bytes, length, pos);
 	if (portable != NULL) {
 		put_env_block (out, portable);
 	}

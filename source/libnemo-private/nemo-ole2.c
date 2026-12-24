@@ -23,6 +23,7 @@
 #include <config.h>
 
 #include "nemo-ole2.h"
+#include "nemo-bytes.h"
 
 #include <string.h>
 
@@ -59,18 +60,6 @@ struct _NemoOle2 {
 	guint32      *mini_chain;	/* the root's sectors, where the small streams are */
 	guint32       n_mini_chain;
 };
-
-static guint16
-rd16 (const guint8 *p)
-{
-	return (guint16) (p[0] | (p[1] << 8));
-}
-
-static guint32
-rd32 (const guint8 *p)
-{
-	return (guint32) p[0] | ((guint32) p[1] << 8) | ((guint32) p[2] << 16) | ((guint32) p[3] << 24);
-}
 
 gboolean
 nemo_ole2_magic (const guint8 *p, gsize len)
@@ -148,24 +137,24 @@ read_sectors (NemoOle2 *ole, const guint32 *sectors, guint32 n, guint8 *buf, gsi
 static guint64
 entry_size (const NemoOle2 *ole, const guint8 *entry)
 {
-	guint64 low = rd32 (entry + 0x78);
+	guint64 low = nemo_le32 (entry + 0x78);
 
 	/* Version 3 leaves junk in the high half. */
-	return ole->v4 ? low | ((guint64) rd32 (entry + 0x7c) << 32) : low;
+	return ole->v4 ? low | ((guint64) nemo_le32 (entry + 0x7c) << 32) : low;
 }
 
 static gboolean
 load_fat (NemoOle2 *ole, const guint8 *header)
 {
 	guint32 per_sector = 1u << (ole->shift - 2);
-	guint32 wanted = MIN (rd32 (header + 0x2c), (ole->n_sectors + per_sector - 1) / per_sector);
+	guint32 wanted = MIN (nemo_le32 (header + 0x2c), (ole->n_sectors + per_sector - 1) / per_sector);
 	guint32 *fat_sectors = g_new (guint32, MAX (wanted, 1));
-	guint32 n = 0, difat = rd32 (header + 0x44), steps = 0, i;
+	guint32 n = 0, difat = nemo_le32 (header + 0x44), steps = 0, i;
 	g_autofree guint8 *buf = NULL;
 	gsize done = 0;
 
 	for (i = 0; i < HEADER_FATS && n < wanted; i++) {
-		guint32 s = rd32 (header + 0x4c + i * 4);
+		guint32 s = nemo_le32 (header + 0x4c + i * 4);
 
 		if (s >= ole->n_sectors) {
 			break;
@@ -186,7 +175,7 @@ load_fat (NemoOle2 *ole, const guint8 *header)
 				return FALSE;
 			}
 			for (j = 0; j + 1 < per_sector && n < wanted; j++) {
-				guint32 s = rd32 (block + j * 4);
+				guint32 s = nemo_le32 (block + j * 4);
 
 				if (s >= ole->n_sectors) {
 					break;
@@ -196,7 +185,7 @@ load_fat (NemoOle2 *ole, const guint8 *header)
 			if (j + 1 < per_sector && n < wanted) {
 				break;
 			}
-			difat = rd32 (block + (per_sector - 1) * 4);
+			difat = nemo_le32 (block + (per_sector - 1) * 4);
 		}
 	}
 
@@ -209,7 +198,7 @@ load_fat (NemoOle2 *ole, const guint8 *header)
 
 	ole->fat = g_new (guint32, ole->n_sectors);
 	for (i = 0; i < ole->n_sectors; i++) {
-		ole->fat[i] = (gsize) i * 4 + 4 <= done ? rd32 (buf + (gsize) i * 4) : G_MAXUINT32;
+		ole->fat[i] = (gsize) i * 4 + 4 <= done ? nemo_le32 (buf + (gsize) i * 4) : G_MAXUINT32;
 	}
 
 	return TRUE;
@@ -255,12 +244,12 @@ nemo_ole2_open (GInputStream *stream, GCancellable *cancellable, GError **error)
 	ole->cancellable = cancellable;
 
 	if (size < HEADER_LEN || !read_at (ole, 0, header, sizeof header) || !nemo_ole2_magic (header, sizeof header) ||
-	    rd16 (header + 0x1c) != 0xfffe || rd16 (header + 0x20) != MINI_SHIFT) {
+	    nemo_le16 (header + 0x1c) != 0xfffe || nemo_le16 (header + 0x20) != MINI_SHIFT) {
 		goto bad;
 	}
 
-	ole->shift = rd16 (header + 0x1e);
-	ole->v4 = rd16 (header + 0x1a) == 4;
+	ole->shift = nemo_le16 (header + 0x1e);
+	ole->v4 = nemo_le16 (header + 0x1a) == 4;
 	if (ole->shift != 9 && ole->shift != 12) {
 		goto bad;
 	}
@@ -272,10 +261,10 @@ nemo_ole2_open (GInputStream *stream, GCancellable *cancellable, GError **error)
 	}
 	ole->n_sectors = (guint32) MIN (sectors - 1, MAX_SECTORS);
 
-	ole->minifat_start = rd32 (header + 0x3c);
-	ole->minifat_count = rd32 (header + 0x40);
+	ole->minifat_start = nemo_le32 (header + 0x3c);
+	ole->minifat_count = nemo_le32 (header + 0x40);
 
-	if (!load_fat (ole, header) || !load_dir (ole, rd32 (header + 0x30))) {
+	if (!load_fat (ole, header) || !load_dir (ole, nemo_le32 (header + 0x30))) {
 		goto bad;
 	}
 
@@ -292,7 +281,7 @@ bad:
 static gboolean
 name_is (const guint8 *entry, const char *name)
 {
-	guint16 bytes = rd16 (entry + 0x40);
+	guint16 bytes = nemo_le16 (entry + 0x40);
 	gsize units, i;
 
 	if (bytes < 2 || bytes > 64 || bytes % 2 != 0) {
@@ -304,7 +293,7 @@ name_is (const guint8 *entry, const char *name)
 	}
 
 	for (i = 0; i < units; i++) {
-		guint16 u = rd16 (entry + i * 2);
+		guint16 u = nemo_le16 (entry + i * 2);
 
 		if (u > 0x7f || g_ascii_tolower ((char) u) != g_ascii_tolower (name[i])) {
 			return FALSE;
@@ -326,7 +315,7 @@ find_stream (NemoOle2 *ole, const char *name)
 	EEL_ANALYZER_SKIP ("malloc-leak") // the same, for seen
 	g_autofree guint8 *seen = g_new0 (guint8, ole->n_dir / 8 + 1);
 	EEL_ANALYZER_END
-	guint32 top = 0, child = rd32 (ole->dir + 0x4c);
+	guint32 top = 0, child = nemo_le32 (ole->dir + 0x4c);
 
 	if (child < ole->n_dir) {
 		stack[top++] = child;
@@ -347,8 +336,8 @@ find_stream (NemoOle2 *ole, const char *name)
 			return entry;
 		}
 
-		side[0] = rd32 (entry + 0x44);
-		side[1] = rd32 (entry + 0x48);
+		side[0] = nemo_le32 (entry + 0x44);
+		side[1] = nemo_le32 (entry + 0x48);
 		for (k = 0; k < 2; k++) {
 			if (side[k] < ole->n_dir && !(seen[side[k] / 8] & (1u << (side[k] % 8)))) {
 				stack[top++] = side[k];
@@ -375,7 +364,7 @@ load_mini (NemoOle2 *ole)
 
 	root_size = MIN (root_size, MAX_MINI_STREAM);
 	want = (guint32) MIN ((root_size + ((guint64) 1 << ole->shift) - 1) >> ole->shift, ole->n_sectors);
-	ole->mini_chain = walk_chain (ole->fat, ole->n_sectors, rd32 (ole->dir + 0x74), want, &ole->n_mini_chain);
+	ole->mini_chain = walk_chain (ole->fat, ole->n_sectors, nemo_le32 (ole->dir + 0x74), want, &ole->n_mini_chain);
 
 	/* No more table than the small streams' space needs. */
 	want = (guint32) MIN ((guint64) ole->minifat_count, ole->n_sectors);
@@ -394,7 +383,7 @@ load_mini (NemoOle2 *ole)
 	ole->n_minifat = (guint32) MIN (done / 4, (gsize) ole->n_mini_chain << (ole->shift - MINI_SHIFT));
 	ole->minifat = g_new (guint32, MAX (ole->n_minifat, 1));
 	for (i = 0; i < ole->n_minifat; i++) {
-		ole->minifat[i] = rd32 (buf + i * 4);
+		ole->minifat[i] = nemo_le32 (buf + i * 4);
 	}
 }
 
@@ -443,7 +432,7 @@ nemo_ole2_read (NemoOle2 *ole, const char *name, gsize cap)
 	}
 
 	size = entry_size (ole, entry);
-	start = rd32 (entry + 0x74);
+	start = nemo_le32 (entry + 0x74);
 	len = (gsize) MIN (size, (guint64) cap);
 
 	if (size < MINI_CUTOFF) {

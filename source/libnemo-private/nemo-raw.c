@@ -23,7 +23,8 @@
 #include <config.h>
 
 #include "nemo-raw.h"
-#include "nemo-file-utilities.h"
+#include "nemo-bytes.h"
+#include "nemo-picture.h"
 #include <eel/eel-analyzer.h>
 
 #include <stdlib.h>
@@ -66,12 +67,6 @@ read_at (Reader *r, goffset at, void *buf, gsize len)
 	       got == len;
 }
 
-static guint32
-be32 (const guint8 *p)
-{
-	return ((guint32) p[0] << 24) | ((guint32) p[1] << 16) | ((guint32) p[2] << 8) | p[3];
-}
-
 typedef struct {
 	gboolean rgb;		/* uncompressed 8 bit RGB, else a JPEG */
 	goffset  offset;
@@ -84,7 +79,7 @@ typedef struct {
 	goffset  base;		/* TIFF offsets count from its header */
 	gboolean big_endian;
 	guint    ifds;		/* read so far, across every chain */
-	guint    orientation;	/* 0 until the first directory gives one */
+	guint32  orientation;	/* 0 until the first directory gives one */
 	Preview  found[MAX_PREVIEWS];
 	guint    n_found;
 } Scan;
@@ -92,17 +87,13 @@ typedef struct {
 static guint
 u16 (const Scan *s, const guint8 *p)
 {
-	return s->big_endian ? (p[0] << 8) | p[1] : (p[1] << 8) | p[0];
+	return s->big_endian ? nemo_be16 (p) : nemo_le16 (p);
 }
 
 static guint32
 u32 (const Scan *s, const guint8 *p)
 {
-	if (s->big_endian) {
-		return be32 (p);
-	}
-
-	return ((guint32) p[3] << 24) | ((guint32) p[2] << 16) | ((guint32) p[1] << 8) | p[0];
+	return s->big_endian ? nemo_be32 (p) : nemo_le32 (p);
 }
 
 static void
@@ -310,14 +301,109 @@ scan_olympus (Scan *s, goffset at, goffset length)
 	s->big_endian = big_endian;
 }
 
+/* What one directory says. The pointers are to entries of its own. */
+typedef struct {
+	guint32 width, height, bits, compression, photometric, samples, planar;
+	guint32 jpeg_at, jpeg_len;
+	guint32 exif;
+	const guint8 *strips, *strip_counts, *subifds;
+} Ifd;
+
+/* whole_file is TRUE for the first directory, the only one that speaks for the file. */
+static void
+note_entry (Scan *s, const guint8 *e, gboolean whole_file, Ifd *ifd)
+{
+	switch (u16 (s, e)) {
+	case 0x100:
+		entry_value (s, e, 0, &ifd->width);
+		break;
+	case 0x101:
+		entry_value (s, e, 0, &ifd->height);
+		break;
+	case 0x102:
+		entry_value (s, e, 0, &ifd->bits);
+		break;
+	case 0x103:
+		entry_value (s, e, 0, &ifd->compression);
+		break;
+	case 0x106:
+		entry_value (s, e, 0, &ifd->photometric);
+		break;
+	case 0x111:
+		ifd->strips = e;
+		break;
+	case 0x112:
+		if (whole_file) {
+			entry_value (s, e, 0, &s->orientation);
+		}
+		break;
+	case 0x115:
+		entry_value (s, e, 0, &ifd->samples);
+		break;
+	case 0x117:
+		ifd->strip_counts = e;
+		break;
+	case 0x11C:
+		entry_value (s, e, 0, &ifd->planar);
+		break;
+	case 0x14A:
+		ifd->subifds = e;
+		break;
+	case 0x201:
+		entry_value (s, e, 0, &ifd->jpeg_at);
+		break;
+	case 0x202:
+		entry_value (s, e, 0, &ifd->jpeg_len);
+		break;
+	case 0x8769:
+		entry_value (s, e, 0, &ifd->exif);
+		break;
+	case 0x927C:
+		if (u16 (s, e + 2) == 7) {
+			scan_olympus (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
+		}
+		break;
+	case 0x2E:
+		/* Panasonic keeps its preview as one opaque tag. */
+		if (u16 (s, e + 2) == 7) {
+			add_jpeg (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void
+add_pictures (Scan *s, const Ifd *ifd)
+{
+	goffset at = 0, length = 0;
+
+	if (ifd->jpeg_at != 0 && ifd->jpeg_len != 0) {
+		add_jpeg (s, s->base + ifd->jpeg_at, ifd->jpeg_len);
+	}
+
+	if (ifd->strips == NULL || ifd->strip_counts == NULL ||
+	    !strip_run (s, ifd->strips, ifd->strip_counts, &at, &length)) {
+		return;
+	}
+	if (ifd->compression == 6 || ifd->compression == 7) {
+		add_jpeg (s, at, length);
+	} else if (ifd->compression == 1 && ifd->photometric == 2 && ifd->samples == 3 &&
+		   ifd->bits == 8 && ifd->planar == 1 &&
+		   ifd->width > 0 && ifd->height > 0 &&
+		   ifd->width <= MAX_RGB_SIDE && ifd->height <= MAX_RGB_SIDE &&
+		   length >= (goffset) ifd->width * ifd->height * 3 && at <= s->r->size - length) {
+		add (s, TRUE, at, length, ifd->width, ifd->height);
+	}
+}
+
 /* Returns the next directory in the chain, or 0. */
 static guint32
 walk_ifd (Scan *s, guint32 offset, guint depth, gboolean first)
 {
 	g_autofree guint8 *entries = NULL;
-	const guint8 *strips = NULL, *strip_counts = NULL, *subifds = NULL;
-	guint32 width = 0, height = 0, bits = 0, compression = 0, photometric = 0;
-	guint32 samples = 0, planar = 1, jpeg_at = 0, jpeg_len = 0, exif = 0;
+	Ifd ifd = { .planar = 1 };
 	guint8 head[2];
 	guint n, i;
 
@@ -336,102 +422,19 @@ walk_ifd (Scan *s, guint32 offset, guint depth, gboolean first)
 	}
 
 	for (i = 0; i < n; i++) {
-		const guint8 *e = entries + (gsize) i * 12;
-		guint32 v = 0;
+		note_entry (s, entries + (gsize) i * 12, depth == 0 && first, &ifd);
+	}
+	add_pictures (s, &ifd);
 
-		switch (u16 (s, e)) {
-		case 0x100:
-			entry_value (s, e, 0, &width);
-			break;
-		case 0x101:
-			entry_value (s, e, 0, &height);
-			break;
-		case 0x102:
-			entry_value (s, e, 0, &bits);
-			break;
-		case 0x103:
-			entry_value (s, e, 0, &compression);
-			break;
-		case 0x106:
-			entry_value (s, e, 0, &photometric);
-			break;
-		case 0x111:
-			strips = e;
-			break;
-		case 0x112:
-			/* Only the first directory speaks for the whole file. */
-			if (depth == 0 && first && entry_value (s, e, 0, &v)) {
-				s->orientation = v;
-			}
-			break;
-		case 0x115:
-			entry_value (s, e, 0, &samples);
-			break;
-		case 0x117:
-			strip_counts = e;
-			break;
-		case 0x11C:
-			entry_value (s, e, 0, &planar);
-			break;
-		case 0x14A:
-			subifds = e;
-			break;
-		case 0x201:
-			entry_value (s, e, 0, &jpeg_at);
-			break;
-		case 0x202:
-			entry_value (s, e, 0, &jpeg_len);
-			break;
-		case 0x8769:
-			if (depth == 0) {
-				entry_value (s, e, 0, &exif);
-			}
-			break;
-		case 0x927C:
-			if (u16 (s, e + 2) == 7) {
-				scan_olympus (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
-			}
-			break;
-		case 0x2E:
-			/* Panasonic keeps its preview as one opaque tag. */
-			if (u16 (s, e + 2) == 7) {
-				add_jpeg (s, s->base + u32 (s, e + 8), u32 (s, e + 4));
-			}
-			break;
-		default:
-			break;
-		}
+	if (ifd.exif != 0 && depth == 0) {
+		walk_ifd (s, ifd.exif, depth + 1, FALSE);
 	}
 
-	if (jpeg_at != 0 && jpeg_len != 0) {
-		add_jpeg (s, s->base + jpeg_at, jpeg_len);
-	}
-
-	if (strips != NULL && strip_counts != NULL) {
-		goffset at = 0, length = 0;
-
-		if (strip_run (s, strips, strip_counts, &at, &length)) {
-			if (compression == 6 || compression == 7) {
-				add_jpeg (s, at, length);
-			} else if (compression == 1 && photometric == 2 && samples == 3 &&
-				   bits == 8 && planar == 1 &&
-				   width > 0 && height > 0 &&
-				   width <= MAX_RGB_SIDE && height <= MAX_RGB_SIDE &&
-				   length >= (goffset) width * height * 3 && at <= s->r->size - length) {
-				add (s, TRUE, at, length, width, height);
-			}
-		}
-	}
-
-	if (exif != 0) {
-		walk_ifd (s, exif, depth + 1, FALSE);
-	}
-
-	if (subifds != NULL && depth < 2) {
-		guint32 count = MIN (u32 (s, subifds + 4), 8), sub;
+	if (ifd.subifds != NULL && depth < 2) {
+		guint32 count = MIN (u32 (s, ifd.subifds + 4), 8), sub;
 
 		for (i = 0; i < count; i++) {
-			if (entry_value (s, subifds, i, &sub) && sub != 0) {
+			if (entry_value (s, ifd.subifds, i, &sub) && sub != 0) {
 				walk_ifd (s, sub, depth + 1, FALSE);
 			}
 		}
@@ -478,7 +481,7 @@ scan_raf (Scan *s)
 	guint8 b[8];
 
 	if (read_at (s->r, 84, b, 8)) {
-		add_jpeg (s, be32 (b), be32 (b + 4));
+		add_jpeg (s, nemo_be32 (b), nemo_be32 (b + 4));
 	}
 }
 
@@ -498,12 +501,12 @@ find_box (Reader *r, goffset from, goffset to, const char *type, const guint8 *u
 		if (!read_at (r, from, b, 8)) {
 			return FALSE;
 		}
-		size = be32 (b);
+		size = nemo_be32 (b);
 		if (size == 1) {
 			if (!read_at (r, from + 8, b + 8, 8)) {
 				return FALSE;
 			}
-			size = ((guint64) be32 (b + 8) << 32) | be32 (b + 12);
+			size = ((guint64) nemo_be32 (b + 8) << 32) | nemo_be32 (b + 12);
 			head = 16;
 		} else if (size == 0) {
 			size = to - from;
@@ -550,7 +553,7 @@ scan_cr3 (Scan *s)
 	if (find_box (s->r, 0, s->r->size, "uuid", preview_id, &body, &end) &&
 	    find_box (s->r, body + 8, end, "PRVW", NULL, &inner, &inner_end) &&
 	    read_at (s->r, inner, b, 16) && inner_end - inner > 16) {
-		add_jpeg (s, inner + 16, MIN ((goffset) be32 (b + 12), inner_end - inner - 16));
+		add_jpeg (s, inner + 16, MIN ((goffset) nemo_be32 (b + 12), inner_end - inner - 16));
 	}
 
 	/* The orientation is in a TIFF directory inside the movie box. */
@@ -650,6 +653,66 @@ rank (const Preview *p, guint target)
 	return side >= target ? side : 0x10000 + (0xFFFF - MIN (side, 0xFFFF));
 }
 
+static void
+by_rank (Scan *s, guint target)
+{
+	guint i, j;
+
+	for (i = 1; i < s->n_found; i++) {
+		Preview p = s->found[i];
+
+		for (j = i; j > 0 && rank (&s->found[j - 1], target) > rank (&p, target); j--) {
+			s->found[j] = s->found[j - 1];
+		}
+		s->found[j] = p;
+	}
+}
+
+/* One that won't decode gives way to the next. */
+static GdkPixbuf *
+decode_first (Scan *s, int size)
+{
+	GdkPixbuf *pixbuf = NULL;
+	guint i;
+
+	for (i = 0; i < s->n_found && pixbuf == NULL; i++) {
+		const Preview *p = &s->found[i];
+
+		if (g_cancellable_is_cancelled (s->r->cancellable)) {
+			return NULL;
+		}
+		pixbuf = p->rgb ? decode_rgb (s->r, p) : decode_jpeg (s->r, p, size);
+	}
+
+	return pixbuf;
+}
+
+/* The file's own orientation wins over any the JPEG has, since the preview is stored the way the sensor saw it. 0 for none. */
+static guint
+orientation_of (GdkPixbuf *pixbuf, const Scan *s)
+{
+	const char *own = gdk_pixbuf_get_option (pixbuf, "orientation");
+
+	if (s->orientation >= 1 && s->orientation <= 8) {
+		return s->orientation;
+	}
+
+	return own != NULL ? (guint) atoi (own) : 0;
+}
+
+static void
+orient (GdkPixbuf *pixbuf, guint orientation)
+{
+	char value[2] = { (char) ('0' + orientation), '\0' };
+
+	if (orientation < 1 || orientation > 8) {
+		return;
+	}
+
+	gdk_pixbuf_remove_option (pixbuf, "orientation");
+	gdk_pixbuf_set_option (pixbuf, "orientation", value);
+}
+
 /* Returns: (transfer full): unref with g_object_unref */
 GdkPixbuf *
 nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
@@ -659,10 +722,9 @@ nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
 	 * seek and a read on the file. Real files need under 50. */
 	Reader r = { stream, cancellable, 0, MAX_READS };
 	Scan s = { 0 };
-	GdkPixbuf *pixbuf = NULL;
-	const char *own;
+	GdkPixbuf *pixbuf;
 	guint8 head[16];
-	guint i, j, target, orientation;
+	guint orientation;
 
 	g_return_val_if_fail (G_IS_SEEKABLE (stream), NULL);
 
@@ -687,54 +749,17 @@ nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
 	r.reads_left = G_MAXUINT;
 
 	size = CLAMP (size, 1, 4096);
-	target = MAX (size, SMALL_PREVIEW);
-	for (i = 1; i < s.n_found; i++) {
-		Preview p = s.found[i];
-
-		for (j = i; j > 0 && rank (&s.found[j - 1], target) > rank (&p, target); j--) {
-			s.found[j] = s.found[j - 1];
-		}
-		s.found[j] = p;
-	}
-
-	/* One that won't decode gives way to the next. */
-	for (i = 0; i < s.n_found && pixbuf == NULL; i++) {
-		if (g_cancellable_is_cancelled (cancellable)) {
-			return NULL;
-		}
-		pixbuf = s.found[i].rgb ? decode_rgb (&r, &s.found[i]) : decode_jpeg (&r, &s.found[i], size);
-	}
+	by_rank (&s, MAX (size, SMALL_PREVIEW));
+	pixbuf = decode_first (&s, size);
 	if (pixbuf == NULL) {
 		return NULL;
 	}
 
-	/* The file's own orientation wins over any the JPEG has, since the
-	 * preview is stored the way the sensor saw it. */
-	own = gdk_pixbuf_get_option (pixbuf, "orientation");
-	orientation = s.orientation >= 1 && s.orientation <= 8 ? s.orientation :
-		      own != NULL ? (guint) atoi (own) : 0;
-
-	if (gdk_pixbuf_get_width (pixbuf) > size || gdk_pixbuf_get_height (pixbuf) > size) {
-		int width = gdk_pixbuf_get_width (pixbuf), height = gdk_pixbuf_get_height (pixbuf);
-		double scale = (double) size / MAX (width, height);
-		GdkPixbuf *scaled;
-
-		scaled = gdk_pixbuf_scale_simple (pixbuf,
-						  CLAMP ((int) (width * scale + 0.5), 1, size),
-						  CLAMP ((int) (height * scale + 0.5), 1, size),
-						  GDK_INTERP_BILINEAR);
-		g_object_unref (pixbuf);
-		pixbuf = scaled;
-		if (pixbuf == NULL) {
-			return NULL;
-		}
-	}
-
-	if (orientation >= 1 && orientation <= 8) {
-		char value[2] = { (char) ('0' + orientation), '\0' };
-
-		gdk_pixbuf_remove_option (pixbuf, "orientation");
-		gdk_pixbuf_set_option (pixbuf, "orientation", value);
+	/* Read first, since the scaling drops it. */
+	orientation = orientation_of (pixbuf, &s);
+	pixbuf = nemo_picture_fit (pixbuf, size);
+	if (pixbuf != NULL) {
+		orient (pixbuf, orientation);
 	}
 
 	return pixbuf;
@@ -760,7 +785,7 @@ nemo_raw_type_ok (const char *mime_type)
 {
 	/* Canon CRW, Minolta MRW and Sigma X3F are other containers, and
 	 * Panasonic's .raw name is taken by too much else. */
-	static const char *types[] = {
+	static const char * const types[] = {
 		"image/x-adobe-dng",
 		"image/x-canon-cr2",
 		"image/x-canon-cr3",
@@ -777,40 +802,14 @@ nemo_raw_type_ok (const char *mime_type)
 		"image/x-sony-arw",
 		"image/x-sony-sr2",
 		"image/x-sony-srf",
+		NULL,
 	};
 	/* On Windows the type is the extension. */
-	static const char *extensions[] = {
+	static const char * const extensions[] = {
 		".dng", ".cr2", ".cr3", ".raf", ".dcr", ".k25", ".kdc", ".nef",
 		".nrw", ".orf", ".rw2", ".rwl", ".pef", ".srw", ".arw", ".sr2",
-		".srf", ".erf", ".3fr", ".iiq",
+		".srf", ".erf", ".3fr", ".iiq", NULL,
 	};
-	guint i;
-#ifdef __APPLE__
-	g_autofree char *mime = NULL;
-#endif
 
-	if (mime_type == NULL) {
-		return FALSE;
-	}
-
-#ifdef __APPLE__
-	/* A UTI there, and never an extension. */
-	if (mime_type[0] != '.') {
-		mime = nemo_content_type_get_mime_type (mime_type);
-		mime_type = mime;
-	}
-#endif
-
-	for (i = 0; i < G_N_ELEMENTS (extensions); i++) {
-		if (g_ascii_strcasecmp (mime_type, extensions[i]) == 0) {
-			return TRUE;
-		}
-	}
-	for (i = 0; i < G_N_ELEMENTS (types); i++) {
-		if (g_ascii_strcasecmp (mime_type, types[i]) == 0) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return nemo_picture_type_in (mime_type, extensions, types);
 }

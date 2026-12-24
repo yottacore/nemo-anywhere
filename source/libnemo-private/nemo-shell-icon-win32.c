@@ -332,10 +332,8 @@ lookup_done (gpointer user_data)
 }
 
 static gpointer
-lookup_thread (gpointer unused)
+lookup_thread (G_GNUC_UNUSED gpointer unused)
 {
-	(void) unused;
-
 	/* The shell wants COM on the calling thread, and some icon handlers
 	   only work in a single-threaded apartment. */
 	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
@@ -422,12 +420,4 @@ nemo_shell_icon_win32_lookup (const gchar        *path,
 	g_async_queue_push (queue, lookup);
 
 	return NULL;
-}
-
-void
-nemo_shell_icon_win32_clear_cache (void)
-{
-	if (cache != NULL) {
-		g_hash_table_remove_all (cache);
-	}
 }

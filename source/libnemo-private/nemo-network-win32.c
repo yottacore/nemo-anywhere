@@ -23,8 +23,6 @@
 #include <config.h>
 #include "nemo-network-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include <string.h>
 #include <gio/gio.h>
 #include <glib/gi18n.h>
@@ -55,6 +53,24 @@ net_item_free (gpointer data)
 	g_free (item->name);
 	g_free (item->unc);
 	g_free (item);
+}
+
+/* A share is named by the last part of \\server\share, and a server by all of \\server but the slashes. */
+static NetItem *
+new_item (const char *remote, gboolean is_share)
+{
+	NetItem *item = g_new0 (NetItem, 1);
+	const char *leaf = is_share ? strrchr (remote, '\\') : NULL;
+
+	if (is_share) {
+		item->name = g_strdup (leaf != NULL ? leaf + 1 : remote);
+	} else {
+		item->name = g_strdup (remote + strspn (remote, "\\"));
+	}
+	item->unc = g_strdup (remote);
+	item->is_share = is_share;
+
+	return item;
 }
 
 /* WNet enumeration */
@@ -91,11 +107,15 @@ enum_container (NETRESOURCEW *container, gboolean shares, int depth, DWORD *open
 	}
 
 	for (;;) {
-		BYTE buffer[16384];
+		/* A union, so the bytes are aligned for the structs that go in them. */
+		union {
+			BYTE         bytes[16384];
+			NETRESOURCEW first;
+		} buffer;
 		DWORD count = (DWORD) -1, size = sizeof (buffer), i;
-		NETRESOURCEW *resources = (NETRESOURCEW *) buffer;
+		NETRESOURCEW *resources = (NETRESOURCEW *) buffer.bytes;
 
-		rc = WNetEnumResourceW (handle, &count, buffer, &size);
+		rc = WNetEnumResourceW (handle, &count, buffer.bytes, &size);
 		if (rc != NO_ERROR) {
 			break;
 		}
@@ -115,26 +135,11 @@ enum_container (NETRESOURCEW *container, gboolean shares, int depth, DWORD *open
 
 			if (shares) {
 				/* under a server: shares only */
-				if (res->dwType == RESOURCETYPE_DISK &&
-				    res->dwDisplayType == RESOURCEDISPLAYTYPE_SHARE) {
-					NetItem *item = g_new0 (NetItem, 1);
-					const char *leaf = strrchr (remote, '\\');
-
-					item->name = g_strdup (leaf != NULL ? leaf + 1 : remote);
-					item->unc = g_strdup (remote);
-					item->is_share = TRUE;
-					items = g_list_prepend (items, item);
+				if (res->dwType == RESOURCETYPE_DISK && res->dwDisplayType == RESOURCEDISPLAYTYPE_SHARE) {
+					items = g_list_prepend (items, new_item (remote, TRUE));
 				}
 			} else if (res->dwDisplayType == RESOURCEDISPLAYTYPE_SERVER) {
-				NetItem *item = g_new0 (NetItem, 1);
-				const char *name = remote;
-
-				while (*name == '\\') {
-					name++;
-				}
-				item->name = g_strdup (name);
-				item->unc = g_strdup (remote);
-				items = g_list_prepend (items, item);
+				items = g_list_prepend (items, new_item (remote, FALSE));
 			} else if (res->dwUsage & RESOURCEUSAGE_CONTAINER) {
 				/* descend through providers/domains to servers */
 				GList *sub = enum_container (res, FALSE, depth + 1, NULL);
@@ -307,38 +312,48 @@ G_DEFINE_TYPE_WITH_CODE (NemoNetworkWin32File, nemo_network_win32_file, G_TYPE_O
 static gboolean
 uri_is_root (const char *uri)
 {
-	return strcmp (uri, ROOT_URI) == 0 || strcmp (uri, "network://") == 0 ||
-	       strcmp (uri, "network:") == 0;
+	return strcmp (uri, ROOT_URI) == 0;
 }
 
-/* server name from network:///SERVER, NULL for the root */
+/* Returns: (transfer full) (nullable): NULL when s has a bad escape */
+static char *
+smb_unescape (const char *s)
+{
+	return strchr (s, '%') != NULL ? g_uri_unescape_string (s, NULL) : g_strdup (s);
+}
+
+/* The server name from network:///SERVER, NULL for the root. One that has a stray % or that isn't UTF-8 is taken as it was written, since a NULL would list the whole network. */
 static char *
 uri_to_server (const char *uri)
 {
+	const char *name = uri + strlen (ROOT_URI);
+	char *server;
+
 	if (uri_is_root (uri)) {
 		return NULL;
 	}
-	return g_uri_unescape_string (uri + strlen (ROOT_URI), NULL);
+
+	server = smb_unescape (name);
+	if (server == NULL || !g_utf8_validate (server, -1, NULL)) {
+		g_free (server);
+		server = g_strdup (name);
+	}
+
+	return server;
 }
 
+/* What every info here has. Nothing on the network can be changed from its list. */
 static GFileInfo *
-make_server_info (NetItem *item)
+new_info (GFileType type, const char *name, const char *display_name, const char *icon_name)
 {
-	GFileInfo *info;
-	GIcon *icon;
-	char *escaped;
+	GFileInfo *info = g_file_info_new ();
+	GIcon *icon = g_themed_icon_new_with_default_fallbacks (icon_name);
 
-	info = g_file_info_new ();
-	g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
-	g_file_info_set_content_type (info, "inode/directory");
+	g_file_info_set_file_type (info, type);
+	/* GIO logs a critical when this is read and was never set. */
 	g_file_info_set_is_symlink (info, FALSE);
-
-	escaped = g_uri_escape_string (item->name, NULL, TRUE);
-	g_file_info_set_name (info, escaped);
-	g_free (escaped);
-	g_file_info_set_display_name (info, item->name);
-
-	icon = g_themed_icon_new_with_default_fallbacks ("network-server");
+	g_file_info_set_name (info, name);
+	g_file_info_set_display_name (info, display_name);
 	g_file_info_set_icon (info, icon);
 	g_object_unref (icon);
 
@@ -351,38 +366,30 @@ make_server_info (NetItem *item)
 }
 
 static GFileInfo *
+make_server_info (NetItem *item)
+{
+	char *escaped = g_uri_escape_string (item->name, NULL, TRUE);
+	GFileInfo *info = new_info (G_FILE_TYPE_DIRECTORY, escaped, item->name, "network-server");
+
+	g_file_info_set_content_type (info, "inode/directory");
+	g_free (escaped);
+
+	return info;
+}
+
+static GFileInfo *
 make_share_info (NetItem *item)
 {
-	GFileInfo *info;
-	GFile *target;
-	GIcon *icon;
-	char *escaped, *target_uri;
-
-	info = g_file_info_new ();
-	g_file_info_set_file_type (info, G_FILE_TYPE_SHORTCUT);
-	g_file_info_set_is_symlink (info, FALSE);
-
-	escaped = g_uri_escape_string (item->name, NULL, TRUE);
-	g_file_info_set_name (info, escaped);
-	g_free (escaped);
-	g_file_info_set_display_name (info, item->name);
-
+	char *escaped = g_uri_escape_string (item->name, NULL, TRUE);
+	GFileInfo *info = new_info (G_FILE_TYPE_SHORTCUT, escaped, item->name, "folder-remote");
 	/* the share's UNC path is an ordinary native location for GIO */
-	target = g_file_new_for_path (item->unc);
-	target_uri = g_file_get_uri (target);
-	g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI,
-					  target_uri);
+	GFile *target = g_file_new_for_path (item->unc);
+	char *target_uri = g_file_get_uri (target);
+
+	g_file_info_set_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI, target_uri);
 	g_free (target_uri);
 	g_object_unref (target);
-
-	icon = g_themed_icon_new_with_default_fallbacks ("folder-remote");
-	g_file_info_set_icon (info, icon);
-	g_object_unref (icon);
-
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_RENAME, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, FALSE);
+	g_free (escaped);
 
 	return info;
 }
@@ -445,12 +452,6 @@ network_file_get_path (G_GNUC_UNUSED GFile *file)
 
 static char *
 network_file_get_uri (GFile *file)
-{
-	return g_strdup (NEMO_NETWORK_WIN32_FILE (file)->uri);
-}
-
-static char *
-network_file_get_parse_name (GFile *file)
 {
 	return g_strdup (NEMO_NETWORK_WIN32_FILE (file)->uri);
 }
@@ -526,46 +527,27 @@ network_file_query_info (GFile *file, G_GNUC_UNUSED const char *attributes,
 {
 	NemoNetworkWin32File *self = NEMO_NETWORK_WIN32_FILE (file);
 	GFileInfo *info;
-	GIcon *icon;
-	char *server;
+	char *server = uri_to_server (self->uri);
 
-	info = g_file_info_new ();
-	g_file_info_set_file_type (info, G_FILE_TYPE_DIRECTORY);
-	g_file_info_set_content_type (info, "inode/directory");
-	/* GIO logs a critical when this is read and was never set. */
-	g_file_info_set_is_symlink (info, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ, TRUE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_RENAME, FALSE);
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_TRASH, FALSE);
-
-	server = uri_to_server (self->uri);
 	if (server == NULL) {
-		g_file_info_set_name (info, "/");
-		g_file_info_set_display_name (info, _("Network"));
-		icon = g_themed_icon_new_with_default_fallbacks ("network-workgroup");
+		info = new_info (G_FILE_TYPE_DIRECTORY, "/", _("Network"), "network-workgroup");
 	} else {
-		/* Anything typed used to come back as a perfectly good empty folder.
-		   Confirm the name can be reached first. */
+		/* Anything typed used to come back as a perfectly good empty folder. Confirm the name can be reached first. */
 		DWORD open_rc = NO_ERROR;
 		GList *shares = enum_shares (server, &open_rc);
 
 		if (shares == NULL && open_rc != NO_ERROR) {
 			nemo_network_win32_set_error (error, open_rc, server);
-			g_object_unref (info);
 			g_free (server);
 			return NULL;
 		}
 		g_list_free_full (shares, net_item_free);
 
-		g_file_info_set_name (info, self->uri + strlen (ROOT_URI));
-		g_file_info_set_display_name (info, server);
-		icon = g_themed_icon_new_with_default_fallbacks ("network-server");
+		info = new_info (G_FILE_TYPE_DIRECTORY, self->uri + strlen (ROOT_URI), server, "network-server");
+		g_free (server);
 	}
-	g_file_info_set_icon (info, icon);
-	g_object_unref (icon);
-	g_free (server);
+	g_file_info_set_content_type (info, "inode/directory");
+	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ, TRUE);
 
 	return info;
 }
@@ -766,7 +748,7 @@ nemo_network_win32_file_iface_init (GFileIface *iface)
 	iface->get_basename = network_file_get_basename;
 	iface->get_path = network_file_get_path;
 	iface->get_uri = network_file_get_uri;
-	iface->get_parse_name = network_file_get_parse_name;
+	iface->get_parse_name = network_file_get_uri;
 	iface->get_parent = network_file_get_parent;
 	iface->prefix_matches = network_file_prefix_matches;
 	iface->get_relative_path = network_file_get_relative_path;
@@ -779,9 +761,7 @@ nemo_network_win32_file_iface_init (GFileIface *iface)
 	iface->monitor_file = network_file_monitor;
 }
 
-/* Kept as network:/// plus the rest, however many slashes it was typed
-   with. Everything that reads past ROOT_URI counts on it: "network:x" was
-   read from beyond its end. */
+/* Kept as network:/// plus the rest, however many slashes it was typed with. Everything that reads past ROOT_URI counts on it: "network:x" was read from beyond its end. */
 static GFile *
 network_file_new_for_uri (const char *uri)
 {
@@ -809,13 +789,6 @@ network_vfs_lookup (G_GNUC_UNUSED GVfs *vfs, const char *identifier, G_GNUC_UNUS
 		return network_file_new_for_uri (identifier);
 	}
 	return NULL;
-}
-
-/* Returns: (transfer full) (nullable): NULL when s has a bad escape */
-static char *
-smb_unescape (const char *s)
-{
-	return strchr (s, '%') != NULL ? g_uri_unescape_string (s, NULL) : g_strdup (s);
 }
 
 /* The server part of an smb:// address as a UNC path names it. Who, which
@@ -1014,12 +987,3 @@ nemo_network_win32_register (void)
 		g_once_init_leave (&once_init_value, 1);
 	}
 }
-
-#else /* !G_OS_WIN32 */
-
-void
-nemo_network_win32_register (void)
-{
-}
-
-#endif /* G_OS_WIN32 */

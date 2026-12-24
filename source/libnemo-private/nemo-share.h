@@ -33,11 +33,6 @@ G_BEGIN_DECLS
 
 gboolean nemo_path_is_on_a_share (const char *path);
 
-/* The root of the share path is on: a mount point, \\server\share, or a
-   drive letter. NULL when the path is local.
-   Returns: (transfer full): free with g_free. */
-char    *nemo_share_root_of (const char *path);
-
 /* Whether a link sitting in link_folder, whose target reads target, leads
    onto a share other than the one it's on. The target is placed by its
    text alone, so only the first link of a chain is read. */

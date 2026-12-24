@@ -57,8 +57,6 @@ nemo_private_sources = [
   'nemo-metadata-store.c',
   'nemo-folder-settings.c',
   'nemo-tab-list.c',
-  'nemo-network-win32.c',
-  'nemo-security-win32.c',
   'nemo-share.c',
   'nemo-link-copy.c',
   'nemo-link-edit.c',
@@ -85,6 +83,7 @@ nemo_private_sources = [
   'nemo-module.c',
   'nemo-monitor.c',
   'nemo-paste-target.c',
+  'nemo-picture.c',
   'nemo-placement-grid.c',
   'nemo-places-tree-view.c',
   'nemo-program-choosing.c',
@@ -142,6 +141,8 @@ if is_windows
   nemo_private_sources += 'nemo-shell-icon-win32.c'
   nemo_private_sources += 'nemo-drives-win32.c'
   nemo_private_sources += 'nemo-instances-win32.c'
+  nemo_private_sources += 'nemo-network-win32.c'
+  nemo_private_sources += 'nemo-security-win32.c'
 endif
 nemo_private_sources += 'nemo-lnk.c'
 

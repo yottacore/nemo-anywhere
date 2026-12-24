@@ -24,8 +24,6 @@
 #include <config.h>
 #include <glib.h>
 
-#ifdef G_OS_WIN32
-
 #include "nemo-security-win32.h"
 
 #include <windows.h>
@@ -104,9 +102,28 @@ nemo_security_win32_permissions_source (const char *path)
 G_LOCK_DEFINE_STATIC (full_names);
 static GHashTable *full_names;
 
-/* Only the local account database is asked, so this never waits on a domain
-   controller. A domain account is left without a name, the same as a Linux
-   account with an empty GECOS. */
+/* The local domain's SID is asked for once, with full_names locked. */
+static gboolean
+is_local_account (PSID owner)
+{
+	static BYTE local_domain[SECURITY_MAX_SID_SIZE];
+	static gboolean have_domain;
+	BOOL same = FALSE;
+
+	if (!have_domain) {
+		USER_MODALS_INFO_2 *info = NULL;
+
+		if (NetUserModalsGet (NULL, 2, (LPBYTE *) &info) != NERR_Success) {
+			return FALSE;
+		}
+		have_domain = info->usrmod2_domain_id != NULL && CopySid (sizeof (local_domain), local_domain, info->usrmod2_domain_id);
+		NetApiBufferFree (info);
+	}
+
+	return have_domain && EqualDomainSid (owner, local_domain, &same) && same;
+}
+
+/* Only the local account database is asked, so this never waits on a domain controller. LookupAccountSidW goes on to one for any account that isn't local, hence the check before it. A domain account is left without a name, the same as a Linux account with an empty GECOS. */
 static char *
 look_up_full_name (PSID owner)
 {
@@ -116,15 +133,10 @@ look_up_full_name (PSID owner)
 	DWORD domain_len = G_N_ELEMENTS (domain);
 	SID_NAME_USE use;
 	USER_INFO_10 *info = NULL;
-	BYTE local_sid[SECURITY_MAX_SID_SIZE];
-	DWORD local_sid_len = sizeof (local_sid);
-	wchar_t local_domain[DNLEN + 1];
-	DWORD local_domain_len = G_N_ELEMENTS (local_domain);
-	SID_NAME_USE local_use;
 	char *full_name = NULL;
 
-	if (!LookupAccountSidW (NULL, owner, name, &name_len, domain, &domain_len, &use) ||
-	    use != SidTypeUser) {
+	if (!is_local_account (owner) ||
+	    !LookupAccountSidW (NULL, owner, name, &name_len, domain, &domain_len, &use) || use != SidTypeUser) {
 		return NULL;
 	}
 
@@ -132,12 +144,7 @@ look_up_full_name (PSID owner)
 		return NULL;
 	}
 
-	/* A domain user can share a name with a local one. Only take the local
-	   account's full name when it is the same account. */
-	if (LookupAccountNameW (NULL, name, local_sid, &local_sid_len,
-				local_domain, &local_domain_len, &local_use) &&
-	    EqualSid (owner, local_sid) &&
-	    info->usri10_full_name != NULL && info->usri10_full_name[0] != L'\0') {
+	if (info->usri10_full_name != NULL && info->usri10_full_name[0] != L'\0') {
 		full_name = g_utf16_to_utf8 ((gunichar2 *) info->usri10_full_name, -1, NULL, NULL, NULL);
 	}
 
@@ -206,5 +213,3 @@ nemo_security_win32_owner_full_name (const char *path)
 
 	return full_name;
 }
-
-#endif /* G_OS_WIN32 */

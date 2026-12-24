@@ -83,6 +83,12 @@ gboolean nemo_file_digest_write_attr (GFile        *file,
 				      gint64        mtime,
 				      const guint8 *digest);
 
+/* The same, but a file that has this checksum already is left alone, so a second visit costs a read rather than a write. */
+gboolean nemo_file_digest_update_attr (GFile        *file,
+				       gint64        bytes,
+				       gint64        mtime,
+				       const guint8 *digest);
+
 G_END_DECLS
 
 #endif /* NEMO_FILE_DIGEST_H */

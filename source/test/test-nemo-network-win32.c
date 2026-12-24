@@ -117,6 +117,22 @@ test_missing_server (void)
 	g_object_unref (root);
 }
 
+/* A stray % is no way to say the whole network. Refused or shown under its own
+ * name, either will do. */
+static void
+test_stray_percent (void)
+{
+	GFile *file = g_file_new_for_uri ("network:///FILE%ZZ");
+	GError *error = NULL;
+	GFileInfo *info = g_file_query_info (file, "standard::*", 0, NULL, &error);
+
+	check (info != NULL || error != NULL);
+	check (info == NULL || g_strcmp0 (g_file_info_get_display_name (info), "FILE%ZZ") == 0);
+	g_clear_error (&error);
+	g_clear_object (&info);
+	g_object_unref (file);
+}
+
 /* The neighborhood, against what the machine says about itself. With no network
  * the enumeration still succeeds and hands back an empty list, so this is the
  * check that the empty list isn't passed off as a loaded folder. */
@@ -495,6 +511,7 @@ main (void)
 	test_unc_servers ();
 	test_error_wording ();
 	test_missing_server ();
+	test_stray_percent ();
 	test_root_against_the_machine ();
 	test_live_shares ();
 

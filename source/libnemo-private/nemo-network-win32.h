@@ -23,7 +23,7 @@
 /* In-process network:/// scheme for Windows: the network neighborhood
  * enumerated natively (WNet), servers as folders, shares as shortcuts
  * to their UNC path, which win32 GIO handles as an ordinary native
- * location. No-op on other platforms.
+ * location.
  */
 
 #ifndef NEMO_NETWORK_WIN32_H
@@ -32,9 +32,9 @@
 #include <glib.h>
 #include <gio/gio.h>
 
+#ifdef G_OS_WIN32
 void nemo_network_win32_register (void);
 
-#ifdef G_OS_WIN32
 /* What a WNet failure is shown as. @server names the machine being browsed, or
  * NULL for the neighborhood itself. Public so the failures can be checked on a
  * box that doesn't fail in those ways. */
