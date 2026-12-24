@@ -98,6 +98,17 @@ is_under (const char *path, const char *root)
 	return path[len] == '\0' || is_sep (path[len]) || is_sep (root[len - 1]);
 }
 
+/* The next separator, or the end. */
+static const char *
+name_end (const char *p)
+{
+	while (*p != '\0' && !is_sep (*p)) {
+		p++;
+	}
+
+	return p;
+}
+
 static gboolean
 same_root (const char *a, const char *b)
 {
@@ -133,23 +144,17 @@ has_prefix_caseless (const char *s, const char *prefix)
 static char *
 unc_root (const char *server)
 {
-	const char *share, *end;
+	const char *share = name_end (server);
+	const char *end;
 	GString *root = g_string_new ("\\\\");
 
-	share = server;
-	while (*share != '\0' && !is_sep (*share)) {
-		share++;
-	}
 	g_string_append_len (root, server, share - server);
 	if (*share == '\0') {
 		return g_string_free (root, FALSE);
 	}
 
 	share++;
-	end = share;
-	while (*end != '\0' && !is_sep (*end)) {
-		end++;
-	}
+	end = name_end (share);
 	g_string_append_c (root, '\\');
 	g_string_append_len (root, share, end - share);
 
@@ -420,7 +425,6 @@ nemo_share_host_to_reach (GFile *location)
 	g_autofree char *scheme = NULL;
 	g_autofree char *uri = NULL;
 	char *root, *host;
-	const char *end;
 
 	g_return_val_if_fail (G_IS_FILE (location), NULL);
 
@@ -430,11 +434,7 @@ nemo_share_host_to_reach (GFile *location)
 			return root;
 		}
 
-		end = root + 2;
-		while (*end != '\0' && !is_sep (*end)) {
-			end++;
-		}
-		host = g_strndup (root + 2, end - (root + 2));
+		host = g_strndup (root + 2, name_end (root + 2) - (root + 2));
 		g_free (root);
 		return host;
 	}

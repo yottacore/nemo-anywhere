@@ -393,35 +393,42 @@ tag_is (const char *tag, gsize len, const char *want)
 	return local_name_is (tag, name_len (tag, len), want);
 }
 
-/* The 5 entities xml has, which an href with an & in it uses. */
+/* The entity text starts with, one of the 5 xml has or the space a document body uses. Its length, or 0 for none. */
+static gsize
+entity_at (const char *text, gsize left, char *c)
+{
+	static const struct {
+		const char *name;
+		char        c;
+	} entities[] = {
+		{ "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }, { "&nbsp;", ' ' }, { "&amp;", '&' },
+	};
+	gsize e;
+
+	for (e = 0; e < G_N_ELEMENTS (entities) && text[0] == '&'; e++) {
+		gsize n = strlen (entities[e].name);
+
+		if (left >= n && memcmp (text, entities[e].name, n) == 0) {
+			*c = entities[e].c;
+			return n;
+		}
+	}
+
+	return 0;
+}
+
 static char *
 unescape_attr (const char *value, gsize len)
 {
-	static const struct {
-		const char *text;
-		char        c;
-	} entities[] = {
-		{ "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }, { "&amp;", '&' },
-	};
 	GString *out = g_string_sized_new (len);
-	gsize i = 0, e;
+	gsize i = 0;
 
 	while (i < len) {
-		if (value[i] == '&') {
-			for (e = 0; e < G_N_ELEMENTS (entities); e++) {
-				gsize n = strlen (entities[e].text);
+		char c = value[i];
+		gsize n = entity_at (value + i, len - i, &c);
 
-				if (len - i >= n && memcmp (value + i, entities[e].text, n) == 0) {
-					g_string_append_c (out, entities[e].c);
-					i += n;
-					break;
-				}
-			}
-			if (e < G_N_ELEMENTS (entities)) {
-				continue;
-			}
-		}
-		g_string_append_c (out, value[i++]);
+		g_string_append_c (out, c);
+		i += MAX (n, 1);
 	}
 
 	return g_string_free (out, FALSE);
@@ -1034,30 +1041,14 @@ strip_feed (Strip *s, const guint8 *p, gsize n)
 static void
 decode_entities (GString *text)
 {
-	static const struct {
-		const char *name;
-		char        c;
-	} entities[] = {
-		{ "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }, { "&nbsp;", ' ' }, { "&amp;", '&' },
-	};
-	gsize r = 0, w = 0, e;
+	gsize r = 0, w = 0;
 
 	while (r < text->len) {
-		if (text->str[r] == '&') {
-			for (e = 0; e < G_N_ELEMENTS (entities); e++) {
-				gsize n = strlen (entities[e].name);
+		char c = text->str[r];
+		gsize n = entity_at (text->str + r, text->len - r, &c);
 
-				if (text->len - r >= n && memcmp (text->str + r, entities[e].name, n) == 0) {
-					text->str[w++] = entities[e].c;
-					r += n;
-					break;
-				}
-			}
-			if (e < G_N_ELEMENTS (entities)) {
-				continue;
-			}
-		}
-		text->str[w++] = text->str[r++];
+		text->str[w++] = c;
+		r += MAX (n, 1);
 	}
 
 	g_string_truncate (text, w);
