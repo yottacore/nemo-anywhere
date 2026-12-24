@@ -145,6 +145,72 @@ click (GtkWidget *list, const char *title)
 	}
 }
 
+/* A new list often gets the address of the one before it, and has to watch the stack all the same. */
+static void
+test_list_replaced (void)
+{
+	GtkWidget *stack = g_object_ref_sink (gtk_stack_new ());
+	int i;
+
+	page (stack, "A");
+	for (i = 0; i < 20; i++) {
+		GtkWidget *list = g_object_ref_sink (nemo_tab_list_new ());
+		GtkWidget *added;
+
+		nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (stack));
+		EXPECT (list, "*A:0");
+		added = page (stack, "B");
+		EXPECT (list, "*A:0 B:0");
+		gtk_widget_destroy (added);
+		EXPECT (list, "*A:0");
+
+		gtk_widget_destroy (list);
+		g_object_unref (list);
+	}
+	gtk_widget_destroy (stack);
+	g_object_unref (stack);
+}
+
+static int warned = 0;
+
+static GLogWriterOutput
+counting_writer (GLogLevelFlags level, const GLogField *fields, gsize n_fields, gpointer data)
+{
+	if (level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL)) {
+		warned++;
+	}
+	return g_log_writer_default (level, fields, n_fields, data);
+}
+
+/* The stack shows another page before the one going is off it. */
+static void
+test_showing_page_removed (void)
+{
+	GtkWidget *root = g_object_ref_sink (gtk_stack_new ());
+	GtkWidget *list = g_object_ref_sink (nemo_tab_list_new ());
+	GtkWidget *a, *b, *b1;
+	int before;
+
+	a = page (root, "A");
+	b = sub_stack (root, "B");
+	b1 = page (b, "B1");
+	page (b, "B2");
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (root));
+	EXPECT (list, "*A:0 B:0 B1:1 B2:1");
+
+	before = warned;
+	gtk_widget_destroy (a);
+	EXPECT (list, "*B:0 *B1:1 B2:1");
+	gtk_widget_destroy (b1);
+	EXPECT (list, "*B:0 *B2:1");
+	check (warned == before);
+
+	gtk_widget_destroy (list);
+	g_object_unref (list);
+	gtk_widget_destroy (root);
+	g_object_unref (root);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -155,6 +221,8 @@ main (int argc, char *argv[])
 		g_print ("SKIP: no display\n");
 		return 77;
 	}
+
+	g_log_set_writer_func (counting_writer, NULL, NULL);
 
 	root = gtk_stack_new ();
 	page (root, "A");
@@ -322,6 +390,9 @@ main (int argc, char *argv[])
 	gtk_widget_hide (b);
 	page (root, "D");
 	gtk_widget_destroy (window);
+
+	test_list_replaced ();
+	test_showing_page_removed ();
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);
