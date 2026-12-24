@@ -434,9 +434,11 @@ rename_favorite (NemoFavorites *favorites,
             real_file = g_file_new_for_uri (info->uri);
             parent = g_file_get_parent (real_file);
 
-            renamed_file = g_file_get_child_for_display_name (parent,
-                                                              new_display_name,
-                                                              NULL);
+            /* The top of a drive or share has no folder to be renamed in. */
+            renamed_file = parent != NULL ? g_file_get_child_for_display_name (parent,
+                                                                               new_display_name,
+                                                                               NULL)
+                                          : NULL;
 
             if (renamed_file != NULL)
             {
@@ -444,7 +446,7 @@ rename_favorite (NemoFavorites *favorites,
             }
 
             g_object_unref (real_file);
-            g_object_unref (parent);
+            g_clear_object (&parent);
             g_clear_object (&renamed_file);
         }
     }
@@ -497,7 +499,12 @@ remove_favorite (NemoFavorites *favorites,
         real_uri = g_strdup (uri);
     }
 
-    g_return_if_fail (real_uri != NULL);
+    if (real_uri == NULL)
+    {
+        /* Another window can take it away first. */
+        g_debug ("NemoFavorites: remove_favorite: '%s' is already gone", uri);
+        return;
+    }
 
     g_debug ("NemoFavorites: remove favorite: %s", real_uri);
 
@@ -527,14 +534,19 @@ remove_favorite (NemoFavorites *favorites,
 
 /* A short label for a favorite's parent dir, used to tell apart favorites that
  * share a basename. Home-relative when possible, the native path otherwise,
- * ellipsized in the middle when long. */
+ * ellipsized in the middle when long. The top of a share or drive has no
+ * parent (NULL) and gets its own uri. */
 static gchar *
 favorite_parent_label (GFile *parent_file, const gchar *fallback_uri)
 {
     GFile *home_file = g_file_new_for_path (g_get_home_dir ());
     gchar *label = NULL;
 
-    if (g_file_equal (parent_file, home_file))
+    if (parent_file == NULL)
+    {
+        label = g_strdup (fallback_uri);
+    }
+    else if (g_file_equal (parent_file, home_file))
     {
         label = g_strdup ("~");
     }
@@ -669,7 +681,7 @@ deduplicate_display_names (G_GNUC_UNUSED NemoFavorites *favorites,
             }
 
             g_object_unref (uri_file);
-            g_object_unref (parent_file);
+            g_clear_object (&parent_file);
 
             // Look up the info from our master table
             info = g_hash_table_lookup (infos, current_uri);

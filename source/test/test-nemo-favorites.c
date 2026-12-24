@@ -142,6 +142,41 @@ test_points_at_favorite (NemoFavorites *favorites, const char *dir)
 	g_remove (path);
 }
 
+/* The top of a drive or share has no parent folder to name it by, or to rename it in. */
+static void
+test_no_parent (NemoFavorites *favorites)
+{
+	const char *const share[] = { "smb://box/", "file:///tmp/x/box", NULL };
+	const char *const top[] = { "file:///", "file:///tmp/file:", NULL };
+	const char *const only_top[] = { "file:///", NULL };
+	NemoFavoriteInfo *a, *b;
+
+	seed (share);
+	a = nemo_favorites_find_by_uri (favorites, "smb://box/");
+	b = nemo_favorites_find_by_uri (favorites, "file:///tmp/x/box");
+	check (a != NULL && b != NULL && g_strcmp0 (a->display_name, b->display_name) != 0);
+
+	seed (top);
+	a = nemo_favorites_find_by_uri (favorites, "file:///");
+	b = nemo_favorites_find_by_uri (favorites, "file:///tmp/file:");
+	check (a != NULL && b != NULL && g_strcmp0 (a->display_name, b->display_name) != 0);
+
+	seed (only_top);
+	nemo_favorites_rename (favorites, "favorites:///file:", "favorites:///other");
+	check (nemo_favorites_find_by_uri (favorites, "file:///") != NULL);
+}
+
+/* Another window can take a favorite away first. */
+static void
+test_remove_gone (NemoFavorites *favorites)
+{
+	const char *const one[] = { "text/plain::file:///tmp/stays.txt", NULL };
+
+	seed (one);
+	nemo_favorites_remove (favorites, "favorites:///not-there");
+	check (nemo_favorites_get_n_favorites (favorites) == 1);
+}
+
 /* vfs */
 
 static void
@@ -622,6 +657,10 @@ main (int argc, char *argv[])
 
 	if (want ("points-at-favorite", argc, argv))
 		test_points_at_favorite (favorites, tmp);
+	if (want ("no-parent", argc, argv))
+		test_no_parent (favorites);
+	if (want ("remove-gone", argc, argv))
+		test_remove_gone (favorites);
 	if (want ("entry-parsing", argc, argv))
 		test_entry_parsing (favorites);
 	if (want ("stored-order", argc, argv))
