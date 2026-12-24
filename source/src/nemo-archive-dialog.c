@@ -452,8 +452,7 @@ split_size_changed (GtkComboBox   *combo,
 	}
 }
 
-/* The group's access key goes to the button that's on, and moves nothing.
-   Arrows change the choice from there, as in any radio group. */
+/* The group's access key goes to the button that's on, and moves nothing. Arrows change the choice from there, as in any radio group. */
 static gboolean
 link_group_mnemonic (GtkWidget *button,
 		     G_GNUC_UNUSED gboolean   group_cycling,
@@ -639,8 +638,7 @@ decoration_size (GtkWidget *widget, int *width, int *height)
 	*height = MAX (0, frame.height - gdk_window_get_height (gdk_window));
 }
 
-/* Out of the size-allocate that asked for it, since moving a toplevel from
-   inside one is a request the window manager may lose. */
+/* Out of the size-allocate that asked for it, since moving a toplevel from inside one is a request the window manager may lose. */
 static gboolean
 recenter_dialog (gpointer data)
 {
@@ -656,8 +654,7 @@ recenter_dialog (gpointer data)
 	}
 	gdk_window = gtk_widget_get_window (self->dialog);
 
-	/* Everything here is the outer rectangle, which is what the window
-	   manager places and what has to fit on the screen. */
+	/* Everything here is the outer rectangle, which is what the window manager places and what has to fit on the screen. */
 	decoration_size (self->dialog, &deco_width, &deco_height);
 	width = self->width_now + deco_width;
 	height = self->height_now + deco_height;
@@ -665,8 +662,7 @@ recenter_dialog (gpointer data)
 	x = self->center_x - width / 2;
 	y = self->center_y - height / 2;
 
-	/* The work area, so a taller dialog doesn't end up under a panel or
-	   with its buttons off the bottom of the screen. */
+	/* The work area, so a taller dialog doesn't end up under a panel or with its buttons off the bottom of the screen. */
 	if (gdk_window != NULL) {
 		GdkDisplay *display = gtk_widget_get_display (self->dialog);
 		GdkMonitor *monitor = gdk_display_get_monitor_at_window (display, gdk_window);
@@ -688,9 +684,7 @@ recenter_dialog (gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-/* The size the expander asked for arrives here, one or more allocations after
-   it was toggled. Waiting for it rather than reading the window back is the
-   point: gtk_window_get_size still returns the old one at that stage. */
+/* The size the expander asked for arrives here, one or more allocations after it was toggled. Waiting for it rather than reading the window back is the point: gtk_window_get_size still returns the old one at that stage. */
 static void
 dialog_size_allocated (G_GNUC_UNUSED GtkWidget     *widget,
 		       GdkRectangle  *allocation,
@@ -783,8 +777,7 @@ show_level_and_size (ArchiveDialog *self)
 	self->showing = FALSE;
 }
 
-/* Every choice under Options back to its default, the remembered ones
-   dropped from the settings file, and Options closed. */
+/* Every choice under Options back to its default, the remembered ones dropped from the settings file, and Options closed. */
 static void
 reset_clicked (G_GNUC_UNUSED GtkButton     *button,
 	       ArchiveDialog *self)
@@ -803,9 +796,7 @@ reset_clicked (G_GNUC_UNUSED GtkButton     *button,
 	gtk_expander_set_expanded (GTK_EXPANDER (self->expander), FALSE);
 }
 
-/* Once, when the dialog is first on screen, so opening goes the same way as
-   a click: the options scroll on a short screen and the dialog keeps its
-   place. */
+/* Once, when the dialog is first on screen, so opening goes the same way as a click: the options scroll on a short screen and the dialog keeps its place. */
 static gboolean
 open_remembered (GtkWidget     *widget,
 		 G_GNUC_UNUSED GdkEvent      *event,
@@ -837,10 +828,7 @@ label_baseline (GtkWidget *label,
 	return within_y + pango_layout_get_baseline (gtk_label_get_layout (GTK_LABEL (label))) / PANGO_SCALE;
 }
 
-/* A button's padding puts Reset's text below Advanced's, by however much the
-   theme pads it, and the expander has no baseline for the box to line them
-   up by. So whichever text sits higher is moved down to the other. Margins
-   only, so the next allocation finds them level and changes nothing. */
+/* A button's padding puts Reset's text below Advanced's, by however much the theme pads it, and the expander has no baseline for the box to line them up by. So whichever text sits higher is moved down to the other. Margins only, so the next allocation finds them level and changes nothing. */
 static gboolean
 line_up_reset (gpointer data)
 {
