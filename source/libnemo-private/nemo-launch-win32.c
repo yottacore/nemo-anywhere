@@ -505,6 +505,15 @@ nemo_launch_win32_split_command (const gchar  *command_line,
 	return exe;
 }
 
+/* Returns: (transfer full): free with g_free */
+static gchar *
+quoted_line (const gchar *program, const gchar *args)
+{
+	return args != NULL && args[0] != '\0'
+		? g_strdup_printf ("\"%s\" %s", program, args)
+		: g_strdup_printf ("\"%s\"", program);
+}
+
 gboolean
 nemo_launch_win32_open_path (const gchar  *path,
 			     const gchar  *workdir,
@@ -624,9 +633,7 @@ nemo_launch_win32_run (const gchar  *exe,
 		return TRUE;
 	}
 
-	line = args != NULL && args[0] != '\0'
-		? g_strdup_printf ("\"%s\" %s", program, args)
-		: g_strdup_printf ("\"%s\"", program);
+	line = quoted_line (program, args);
 	g_free (program);
 
 	nemo_launch_win32_user_environ_enter ();
@@ -650,7 +657,7 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 {
 	gchar *args = NULL;
 	gchar *exe, *program, *line;
-	gboolean started;
+	gboolean started, bare;
 	DWORD failure;
 
 	g_return_val_if_fail (command_line != NULL, FALSE);
@@ -665,14 +672,9 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 
 	started = nemo_launch_win32_via_shell (program, args, workdir);
 
-	/* The line as it was built, not as it was split, so nothing about the quoting has to survive a round trip. Only a name that was looked up goes back in front, as its path, with the rest of the line as it came. */
-	if (strcmp (program, exe) == 0) {
-		line = g_strdup (command_line);
-	} else {
-		line = args != NULL
-			? g_strdup_printf ("\"%s\" %s", program, args)
-			: g_strdup_printf ("\"%s\"", program);
-	}
+	/* The arguments go as they came, never split and quoted again. The program goes in front as its whole path in quotes when it was looked up, and when it has a space in it and came with no quotes, since Windows takes C:\Program Files\x.exe for C:\Program.exe first. Any other line stays whole: cmd drops the first and last quote of a batch file's, and C:\My Dir\tool.bat was split at the wrong space. */
+	bare = strchr (exe, ' ') != NULL && command_line[strspn (command_line, " ")] != '"';
+	line = bare || strcmp (program, exe) != 0 ? quoted_line (program, args) : g_strdup (command_line);
 	g_free (args);
 	g_free (exe);
 	g_free (program);

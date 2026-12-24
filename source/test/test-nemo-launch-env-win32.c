@@ -233,6 +233,59 @@ check_no_current_folder (const char *scratch, const char *dumper)
 	g_list_free_full (files, g_object_unref);
 }
 
+/* A command from the registry often has no quotes around a path with a space in it. Windows tries "a.exe" before "a b\\tool.exe" for one, so the program it was split into has to be quoted before it is started. */
+static void
+check_unquoted_path (const char *scratch, const char *dumper)
+{
+	g_autofree char *spaced = g_build_filename (scratch, "a b", NULL);
+	g_autofree char *tool = g_build_filename (spaced, "tool.exe", NULL);
+	g_autofree char *other = g_build_filename (scratch, "a.exe", NULL);
+	g_autofree char *batch_dir = g_build_filename (scratch, "c d", NULL);
+	g_autofree char *batch = g_build_filename (batch_dir, "tool.bat", NULL);
+	g_autofree char *plain_batch = g_build_filename (scratch, "plain.bat", NULL);
+	g_autofree char *plain_out = dump_path (scratch, "plain batch.txt");
+	g_autofree char *plain_line = g_strdup_printf ("%s \"%s\" \"x  y\"", plain_batch, plain_out);
+	g_autofree char *out = dump_path (scratch, "un  quoted.txt");
+	g_autofree char *batch_out = dump_path (scratch, "unquoted-batch.txt");
+	g_autofree char *line = g_strdup_printf ("%s \"%s\"", tool, out);
+	g_autofree char *batch_line = g_strdup_printf ("%s %s", batch, batch_out);
+	g_autofree char *script = g_strdup_printf ("@\"%s\" %%1\r\n", dumper);
+	GError *error = NULL;
+	char *bytes = NULL;
+	gsize size = 0;
+	char **lines;
+
+	check (g_mkdir_with_parents (spaced, 0700) == 0);
+	check (g_mkdir_with_parents (batch_dir, 0700) == 0);
+	check (g_file_get_contents (dumper, &bytes, &size, NULL));
+	check (bytes != NULL && g_file_set_contents (tool, bytes, (gssize) size, NULL));
+	check (bytes != NULL && g_file_set_contents (other, bytes, (gssize) size, NULL));
+	check (g_file_set_contents (batch, script, -1, NULL));
+	g_free (bytes);
+
+	check (nemo_launch_win32_run_command (line, scratch, &error));
+	g_clear_error (&error);
+	/* a.exe gets one argument too many, and writes nothing. */
+	lines = wait_for_dump (out);
+	check (lines != NULL);
+	g_strfreev (lines);
+
+	/* A batch file's line goes as it came. Quotes added around the file would be the ones cmd drops. */
+	check (g_file_set_contents (plain_batch, script, -1, NULL));
+	check (nemo_launch_win32_run_command (plain_line, scratch, &error));
+	g_clear_error (&error);
+	lines = wait_for_dump (plain_out);
+	check (lines != NULL);
+	g_strfreev (lines);
+
+	/* Only an .exe is looked for past the first space. Anything else works as the whole line, or not at all. */
+	check (nemo_launch_win32_run_command (batch_line, scratch, &error));
+	g_clear_error (&error);
+	lines = wait_for_dump (batch_out);
+	check (lines != NULL);
+	g_strfreev (lines);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -375,6 +428,8 @@ main (int argc, char *argv[])
 	}
 
 	check_no_current_folder (scratch, dumper);
+	check_ours_still ();
+	check_unquoted_path (scratch, dumper);
 	check_ours_still ();
 
 	/* A helper keeps the app's settings. */
