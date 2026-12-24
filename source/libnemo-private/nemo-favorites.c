@@ -31,6 +31,8 @@
 #define SETTINGS_DELIMITER "::"
 #define MAX_DISPLAY_URI_LENGTH 20
 
+static NemoFavorites *global_favorites;
+
 G_DEFINE_BOXED_TYPE (NemoFavoriteInfo, nemo_favorite_info, nemo_favorite_info_copy, nemo_favorite_info_free);
 
 /**
@@ -43,9 +45,6 @@ G_DEFINE_BOXED_TYPE (NemoFavoriteInfo, nemo_favorite_info, nemo_favorite_info_co
  *
  * Since 2.0
  */
-NemoFavorites *global_favorites;
-
-/* Returns: (transfer full): free with nemo_favorite_info_free */
 NemoFavoriteInfo *
 nemo_favorite_info_copy (const NemoFavoriteInfo *info)
 {

@@ -102,7 +102,6 @@ char *   nemo_get_desktop_directory_uri          (void);
 /* For when the user sends something there. */
 void     nemo_ensure_desktop_directory           (void);
 
-/* Locate a file in either the uers directory or the datadir. */
 /* Installed data, translations and helper binaries, resolved against the
    running executable so a relocated prefix (and every Windows layout) works.
    Never NULL; owned by nemo. */
