@@ -363,11 +363,13 @@ direct_start (const gchar *command_line,
 	return started;
 }
 
+/* The code is read right after the call that failed, since a cleanup after it can reset it. */
 static void
 set_failed (GError      **error,
+	    DWORD         code,
 	    const gchar  *what)
 {
-	gchar *reason = g_win32_error_message (GetLastError ());
+	gchar *reason = g_win32_error_message (code);
 
 	g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 		     _("Couldn't start \"%s\": %s"), what, reason);
@@ -377,9 +379,10 @@ set_failed (GError      **error,
 /* A command line has its own quotes already. */
 static void
 set_failed_line (GError      **error,
+		 DWORD         code,
 		 const gchar  *line)
 {
-	gchar *reason = g_win32_error_message (GetLastError ());
+	gchar *reason = g_win32_error_message (code);
 
 	g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 		     _("Couldn't start %s: %s"), line, reason);
@@ -395,8 +398,7 @@ program_or_fail (const gchar  *exe,
 	gchar *program = g_path_is_absolute (exe) ? g_strdup (exe) : nemo_find_program (exe);
 
 	if (program == NULL) {
-		SetLastError (ERROR_FILE_NOT_FOUND);
-		set_failed (error, exe);
+		set_failed (error, ERROR_FILE_NOT_FOUND, exe);
 	}
 	return program;
 }
@@ -514,39 +516,61 @@ quoted_line (const gchar *program, const gchar *args)
 		: g_strdup_printf ("\"%s\"", program);
 }
 
+/* Opened from here rather than by the desktop's shell, so the child stays hooked. Nothing else can find the program a type or a scheme opens with. */
+static gboolean
+shell_open (const gchar  *what,
+	    const gchar  *workdir,
+	    GError      **error)
+{
+	wchar_t *wwhat = g_utf8_to_utf16 (what, -1, NULL, NULL, NULL);
+	wchar_t *wdir = workdir != NULL ? g_utf8_to_utf16 (workdir, -1, NULL, NULL, NULL) : NULL;
+	gboolean started;
+	DWORD failure;
+
+	nemo_launch_win32_user_environ_enter ();
+	started = wwhat != NULL &&
+		  (INT_PTR) ShellExecuteW (NULL, NULL, wwhat, NULL, wdir, SW_SHOWNORMAL) > 32;
+	failure = GetLastError ();
+	nemo_launch_win32_user_environ_leave ();
+	g_free (wdir);
+	g_free (wwhat);
+
+	if (!started) {
+		set_failed (error, failure, what);
+	}
+
+	return started;
+}
+
+/* What the desktop's shell wouldn't start: the service, then a start from here. */
+static gboolean
+start_line (const gchar  *line,
+	    const gchar  *workdir,
+	    GError      **error)
+{
+	gboolean started;
+	DWORD failure;
+
+	nemo_launch_win32_user_environ_enter ();
+	started = nemo_launch_win32_via_service (line, workdir) || direct_start (line, workdir);
+	failure = GetLastError ();
+	nemo_launch_win32_user_environ_leave ();
+
+	if (!started) {
+		set_failed_line (error, failure, line);
+	}
+
+	return started;
+}
+
 gboolean
 nemo_launch_win32_open_path (const gchar  *path,
 			     const gchar  *workdir,
 			     GError      **error)
 {
-	wchar_t *wpath, *wdir;
-	gboolean started;
-	DWORD failure;
-
 	g_return_val_if_fail (path != NULL, FALSE);
 
-	if (nemo_launch_win32_via_shell (path, NULL, workdir)) {
-		return TRUE;
-	}
-
-	/* Nothing else can resolve a type's default handler for us, so this one
-	 * falls back to doing it in-process even though the child stays hooked. */
-	wpath = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
-	wdir = workdir != NULL ? g_utf8_to_utf16 (workdir, -1, NULL, NULL, NULL) : NULL;
-	nemo_launch_win32_user_environ_enter ();
-	started = wpath != NULL &&
-		  (INT_PTR) ShellExecuteW (NULL, NULL, wpath, NULL, wdir, SW_SHOWNORMAL) > 32;
-	failure = GetLastError ();
-	nemo_launch_win32_user_environ_leave ();
-	g_free (wdir);
-	g_free (wpath);
-
-	if (!started) {
-		SetLastError (failure);
-		set_failed (error, path);
-	}
-
-	return started;
+	return nemo_launch_win32_via_shell (path, NULL, workdir) || shell_open (path, workdir, error);
 }
 
 /* A scheme nobody handles gets a box from Explorer, the same as a missing
@@ -571,9 +595,7 @@ nemo_launch_win32_open_uri (const gchar  *uri,
 			    GError      **error)
 {
 	gchar *path;
-	wchar_t *wuri;
 	gboolean started;
-	DWORD failure;
 
 	g_return_val_if_fail (uri != NULL, FALSE);
 
@@ -590,25 +612,7 @@ nemo_launch_win32_open_uri (const gchar  *uri,
 		return FALSE;
 	}
 
-	if (shell_execute (uri, NULL, NULL)) {
-		return TRUE;
-	}
-
-	/* As for a file: nothing else finds the handler for us. */
-	wuri = g_utf8_to_utf16 (uri, -1, NULL, NULL, NULL);
-	nemo_launch_win32_user_environ_enter ();
-	started = wuri != NULL &&
-		  (INT_PTR) ShellExecuteW (NULL, NULL, wuri, NULL, NULL, SW_SHOWNORMAL) > 32;
-	failure = GetLastError ();
-	nemo_launch_win32_user_environ_leave ();
-	g_free (wuri);
-
-	if (!started) {
-		SetLastError (failure);
-		set_failed (error, uri);
-	}
-
-	return started;
+	return shell_execute (uri, NULL, NULL) || shell_open (uri, NULL, error);
 }
 
 gboolean
@@ -619,7 +623,6 @@ nemo_launch_win32_run (const gchar  *exe,
 {
 	gchar *program, *line;
 	gboolean started;
-	DWORD failure;
 
 	g_return_val_if_fail (exe != NULL, FALSE);
 
@@ -636,16 +639,7 @@ nemo_launch_win32_run (const gchar  *exe,
 	line = quoted_line (program, args);
 	g_free (program);
 
-	nemo_launch_win32_user_environ_enter ();
-	started = nemo_launch_win32_via_service (line, workdir) || direct_start (line, workdir);
-	failure = GetLastError ();
-	nemo_launch_win32_user_environ_leave ();
-
-	if (!started) {
-		SetLastError (failure);
-		set_failed_line (error, line);
-	}
-
+	started = start_line (line, workdir, error);
 	g_free (line);
 	return started;
 }
@@ -658,7 +652,6 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 	gchar *args = NULL;
 	gchar *exe, *program, *line;
 	gboolean started, bare;
-	DWORD failure;
 
 	g_return_val_if_fail (command_line != NULL, FALSE);
 
@@ -684,16 +677,7 @@ nemo_launch_win32_run_command (const gchar  *command_line,
 		return TRUE;
 	}
 
-	nemo_launch_win32_user_environ_enter ();
-	started = nemo_launch_win32_via_service (line, workdir) || direct_start (line, workdir);
-	failure = GetLastError ();
-	nemo_launch_win32_user_environ_leave ();
-
-	if (!started) {
-		SetLastError (failure);
-		set_failed_line (error, line);
-	}
-
+	started = start_line (line, workdir, error);
 	g_free (line);
 	return started;
 }
@@ -751,6 +735,20 @@ append_argument (GString *line, const gchar *arg)
 		g_string_append_c (line, *p);
 	}
 	g_string_append_c (line, '"');
+}
+
+/* Returns: (transfer full): free with g_free */
+static gchar *
+argument_line (const gchar *program, const gchar * const *argv)
+{
+	GString *line = g_string_new (NULL);
+
+	append_argument (line, program);
+	for (guint i = 1; argv[i] != NULL; i++) {
+		append_argument (line, argv[i]);
+	}
+
+	return g_string_free (line, FALSE);
 }
 
 static gboolean
@@ -951,7 +949,6 @@ spawn_hidden (const gchar * const  *argv,
 	HANDLE given[3] = { in, out, err };
 	HANDLE handed[3];
 	guint n_handed = 0, i, j;
-	GString *line;
 	gchar *program;
 	wchar_t *wexe = NULL, *wline = NULL, *wdir = NULL;
 	gboolean started = FALSE;
@@ -973,14 +970,11 @@ spawn_hidden (const gchar * const  *argv,
 		g_free (tail);
 		g_free (cmd);
 	} else {
-		line = g_string_new (NULL);
-		append_argument (line, program);
-		for (i = 1; argv[i] != NULL; i++) {
-			append_argument (line, argv[i]);
-		}
+		gchar *line = argument_line (program, argv);
+
 		wexe = g_utf8_to_utf16 (program, -1, NULL, NULL, NULL);
-		wline = g_utf8_to_utf16 (line->str, -1, NULL, NULL, NULL);
-		g_string_free (line, TRUE);
+		wline = g_utf8_to_utf16 (line, -1, NULL, NULL, NULL);
+		g_free (line);
 	}
 	if (workdir != NULL) {
 		wdir = g_utf8_to_utf16 (workdir, -1, NULL, NULL, NULL);
@@ -1049,11 +1043,7 @@ spawn_hidden (const gchar * const  *argv,
 		CloseHandle (process.hThread);
 		*process_out = process.hProcess;
 	} else {
-		/* The environment swap and the cleanup above both reset it. */
-		if (failure != 0) {
-			SetLastError (failure);
-		}
-		set_failed (error, program);
+		set_failed (error, failure != 0 ? failure : GetLastError (), program);
 	}
 
 	g_free (attributes);
@@ -1236,7 +1226,7 @@ nemo_launch_win32_spawn (const gchar * const  *argv,
 		HANDLE process = NULL;
 
 		if (nowhere == INVALID_HANDLE_VALUE) {
-			set_failed (error, program);
+			set_failed (error, GetLastError (), program);
 			started = FALSE;
 		} else {
 			started = spawn_hidden (argv, NULL, nowhere, nowhere, nowhere, FALSE, &process, error);
@@ -1245,13 +1235,14 @@ nemo_launch_win32_spawn (const gchar * const  *argv,
 		close_valid (nowhere);
 	} else if (is_batch_file (program)) {
 		gchar *cmd = system_cmd ();
+		DWORD failure = GetLastError ();
 		gchar *args = batch_arguments (program, argv);
 		gchar *cwd = g_get_current_dir ();
 
 		if (cmd != NULL) {
 			started = nemo_launch_win32_run (cmd, args, cwd, error);
 		} else {
-			set_failed (error, program);
+			set_failed (error, failure, program);
 			started = FALSE;
 		}
 		g_free (cwd);
@@ -1282,8 +1273,7 @@ gboolean
 nemo_launch_win32_new_copy (const gchar * const  *argv,
 			    GError              **error)
 {
-	GString *line;
-	gchar *program;
+	gchar *program, *line;
 	gboolean started;
 	DWORD failure;
 
@@ -1294,24 +1284,19 @@ nemo_launch_win32_new_copy (const gchar * const  *argv,
 		return FALSE;
 	}
 
-	line = g_string_new (NULL);
-	append_argument (line, program);
-	for (guint i = 1; argv[i] != NULL; i++) {
-		append_argument (line, argv[i]);
-	}
+	line = argument_line (program, argv);
 
 	/* It makes its own settings again, from the user's. */
 	nemo_launch_win32_user_environ_enter ();
-	started = direct_start (line->str, NULL);
+	started = direct_start (line, NULL);
 	failure = GetLastError ();
 	nemo_launch_win32_user_environ_leave ();
 
 	if (!started) {
-		SetLastError (failure);
-		set_failed (error, program);
+		set_failed (error, failure, program);
 	}
 
-	g_string_free (line, TRUE);
+	g_free (line);
 	g_free (program);
 	return started;
 }
@@ -1350,7 +1335,7 @@ nemo_launch_win32_child_start (const gchar * const  *argv,
 	}
 
 	if (!ok) {
-		set_failed (error, argv[0]);
+		set_failed (error, GetLastError (), argv[0]);
 	} else {
 		out = out_theirs != INVALID_HANDLE_VALUE ? out_theirs : nowhere;
 		err = err_theirs != INVALID_HANDLE_VALUE ? err_theirs
