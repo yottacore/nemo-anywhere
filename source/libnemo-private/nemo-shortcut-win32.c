@@ -10,8 +10,6 @@
 #include <config.h>
 #include "nemo-shortcut-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include "nemo-launch-win32.h"
 #include "nemo-lnk.h"
 
@@ -746,5 +744,3 @@ nemo_shortcut_win32_launch (const char  *lnk_path,
 	   and any run-as flag all come along. */
 	return nemo_launch_win32_open_path (lnk_path, NULL, error);
 }
-
-#endif /* G_OS_WIN32 */

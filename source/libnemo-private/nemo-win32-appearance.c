@@ -7,8 +7,6 @@
 
 #include <glib.h>
 
-#ifdef G_OS_WIN32
-
 #include "nemo-win32-appearance.h"
 
 #include <windows.h>
@@ -83,5 +81,3 @@ nemo_win32_watch_dark (NemoWin32DarkChanged cb, gpointer user_data)
 	thread = g_thread_new ("win32-dark-watch", watch_thread, NULL);
 	g_thread_unref (thread);	/* fire and forget; runs for process life */
 }
-
-#endif /* G_OS_WIN32 */

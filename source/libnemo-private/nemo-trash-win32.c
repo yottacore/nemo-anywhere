@@ -28,8 +28,6 @@
 #include "nemo-dir-enum.h"
 #include "nemo-drives-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include <string.h>
 #include <gio/gio.h>
 #include <glib/gi18n.h>
@@ -1588,12 +1586,3 @@ nemo_trash_win32_register (void)
 		g_once_init_leave (&once_init_value, 1);
 	}
 }
-
-#else /* !G_OS_WIN32 */
-
-void
-nemo_trash_win32_register (void)
-{
-}
-
-#endif /* G_OS_WIN32 */

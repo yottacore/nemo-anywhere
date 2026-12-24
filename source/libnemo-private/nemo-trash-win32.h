@@ -24,7 +24,7 @@
  * Items come from the shell Recycle Bin folder (works on real Windows
  * and under wine, which maps it onto the XDG trash); browse, restore,
  * per-item delete and empty-trash all flow through the normal GIO
- * paths nemo already uses. No-op on other platforms.
+ * paths nemo already uses.
  */
 
 #ifndef NEMO_TRASH_WIN32_H
@@ -32,9 +32,9 @@
 
 #include <gio/gio.h>
 
+#ifdef G_OS_WIN32
 void nemo_trash_win32_register (void);
 
-#ifdef G_OS_WIN32
 /* Move one file to the Recycle Bin with the shell's own prompts off. A No to the warning for a drive with no bin is G_IO_ERROR_CANCELLED. */
 gboolean nemo_trash_win32_recycle (GFile *file, GError **error);
 

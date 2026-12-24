@@ -10,8 +10,6 @@
 #include <config.h>
 #include "nemo-link-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include <string.h>
 #include <gio/gio.h>
 #include <glib/gi18n.h>
@@ -997,5 +995,3 @@ nemo_win32_link_kinds_supported (const char *dir_path)
 
 	return kinds;
 }
-
-#endif /* G_OS_WIN32 */
