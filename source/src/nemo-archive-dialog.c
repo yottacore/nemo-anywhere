@@ -1169,6 +1169,8 @@ confirm_password (ArchiveDialog *self,
 	gtk_widget_hide (mismatch);
 	gtk_widget_grab_focus (entry);
 
+	/* The parent going drops the last reference, mid-run. */
+	g_object_ref (dialog);
 	while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
 		if (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), password) == 0) {
 			matched = TRUE;
@@ -1181,6 +1183,7 @@ confirm_password (ArchiveDialog *self,
 	}
 
 	gtk_widget_destroy (dialog);
+	g_object_unref (dialog);
 
 	return matched;
 }
