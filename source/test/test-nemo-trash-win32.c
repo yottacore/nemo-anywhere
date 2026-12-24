@@ -917,6 +917,95 @@ out:
 	g_free (fixture_b);
 }
 
+static void
+count_monitor_fired (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other,
+		     G_GNUC_UNUSED GFileMonitorEvent event, gpointer user_data)
+{
+	(*(int *) user_data)++;
+}
+
+/* Every item of this run whose name starts with @start, from one listing. */
+static void
+delete_items_starting (const char *start)
+{
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GFileEnumerator *enumerator = g_file_enumerate_children (root, "standard::*", 0, NULL, NULL);
+	GFileInfo *info;
+
+	check (enumerator != NULL);
+	while (enumerator != NULL && (info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
+		if (g_str_has_prefix (g_file_info_get_display_name (info), start)) {
+			GFile *item = g_file_get_child (root, g_file_info_get_name (info));
+
+			check (g_file_delete (item, NULL, NULL));
+			g_object_unref (item);
+		}
+		g_object_unref (info);
+	}
+	g_clear_object (&enumerator);
+	g_object_unref (root);
+}
+
+/* Each event has every drive's bin measured, on the window's thread, so many files going at once are one event. */
+static void
+test_burst_is_one_event (void)
+{
+	g_autofree char *start = tagged ("nemoverify-burst");
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GFileMonitor *monitor;
+	gint64 deadline;
+	int events = 0;
+	int done = 0;
+	int i;
+
+	/* What the cases above set going finishes first. */
+	deadline = g_get_monotonic_time () + 2 * G_USEC_PER_SEC;
+	while (g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (20 * 1000);
+	}
+
+	monitor = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, NULL);
+	check (monitor != NULL);
+	if (monitor == NULL) {
+		g_object_unref (root);
+		return;
+	}
+	g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &events);
+
+	for (i = 0; i < 20; i++) {
+		g_autofree char *name = g_strdup_printf ("%s-%02d.txt", start, i);
+		g_autofree char *path = g_build_filename (g_get_home_dir (), name, NULL);
+
+		write_fixture (path, "burst");
+		if (recycle_quietly (path)) {
+			done++;
+		} else {
+			g_unlink (path);
+		}
+	}
+
+	if (done < 20) {
+		g_printerr ("SKIP burst case: only %d of 20 could be recycled\n", done);
+	} else {
+		deadline = g_get_monotonic_time () + G_USEC_PER_SEC;
+		while (g_get_monotonic_time () < deadline) {
+			g_main_context_iteration (NULL, FALSE);
+			g_usleep (20 * 1000);
+		}
+		if (events < 1 || events > 2) {
+			g_printerr ("  %d events for 20 files\n", events);
+		}
+		/* 2 when the 3 s poll came due while the files went. */
+		check (events >= 1 && events <= 2);
+	}
+
+	g_file_monitor_cancel (monitor);
+	g_object_unref (monitor);
+	g_object_unref (root);
+	delete_items_starting (start);
+}
+
 /* Something that has left the bin must not be listed as a healthy readable file.
  *
  * The entry list is snapshotted when the enumeration starts and each entry's
@@ -1125,6 +1214,7 @@ main (void)
 	test_outside_bin_refused ();
 	test_fresh_item_parent ();
 	test_same_count_change_noticed ();
+	test_burst_is_one_event ();
 	test_vanished_item_not_healthy ();
 	test_bad_escape ();
 

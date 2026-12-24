@@ -67,6 +67,13 @@ static guint scans = 0;
 static GList *active_monitors = NULL;
 static GMutex monitors_mutex;
 
+/* The bin as last seen, for all of them. Main thread only. The poll runs while there's a monitor. */
+static guint64 seen_count;
+static guint64 seen_size;
+static guint poll_id = 0;
+
+static gint change_queued = FALSE;
+
 static void trash_monitor_emit_changed (void);
 
 static void
@@ -1301,13 +1308,9 @@ trash_file_read_fn (GFile *file, GCancellable *cancellable, GError **error)
 /* monitor: poll the bin while anyone is watching */
 
 #define NEMO_TYPE_TRASH_WIN32_MONITOR (nemo_trash_win32_monitor_get_type ())
-#define NEMO_TRASH_WIN32_MONITOR(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), NEMO_TYPE_TRASH_WIN32_MONITOR, NemoTrashWin32Monitor))
 
 typedef struct {
 	GFileMonitor parent;
-	guint timeout_id;
-	guint64 last_count;
-	guint64 last_size;
 } NemoTrashWin32Monitor;
 
 typedef struct {
@@ -1319,76 +1322,75 @@ static GType nemo_trash_win32_monitor_get_type (void);
 G_DEFINE_TYPE (NemoTrashWin32Monitor, nemo_trash_win32_monitor, G_TYPE_FILE_MONITOR)
 
 static void
-monitor_emit (NemoTrashWin32Monitor *monitor)
+emit_to_all (void)
 {
-	GFile *root;
+	GFile *root = trash_file_new_for_uri (ROOT_URI);
+	GList *snapshot = NULL, *l;
 
-	root = trash_file_new_for_uri (ROOT_URI);
-	g_file_monitor_emit_event (G_FILE_MONITOR (monitor), root, NULL,
-				   G_FILE_MONITOR_EVENT_CHANGED);
+	/* Emission is synchronous, and a handler that opens or closes a trash view drops the last monitor reference - which re-enters cancel and deadlocks on this same non-recursive lock. Take a referenced copy, then let go. */
+	g_mutex_lock (&monitors_mutex);
+	for (l = active_monitors; l != NULL; l = l->next) {
+		snapshot = g_list_prepend (snapshot, g_object_ref (l->data));
+	}
+	g_mutex_unlock (&monitors_mutex);
+
+	for (l = snapshot; l != NULL; l = l->next) {
+		g_file_monitor_emit_event (l->data, root, NULL, G_FILE_MONITOR_EVENT_CHANGED);
+	}
+	g_list_free_full (snapshot, g_object_unref);
 	g_object_unref (root);
 }
 
 static gboolean
-monitor_poll (gpointer user_data)
+monitor_poll (G_GNUC_UNUSED gpointer user_data)
 {
-	NemoTrashWin32Monitor *monitor = user_data;
 	guint64 count, size;
 
 	query_bin_state (&count, &size);
-	if (count != monitor->last_count || size != monitor->last_size) {
-		monitor->last_count = count;
-		monitor->last_size = size;
-		monitor_emit (monitor);
+	if (count != seen_count || size != seen_size) {
+		seen_count = count;
+		seen_size = size;
+		emit_to_all ();
 	}
 	return G_SOURCE_CONTINUE;
 }
 
 static gboolean
-emit_changed_idle (G_GNUC_UNUSED gpointer user_data)
+emit_changed_cb (G_GNUC_UNUSED gpointer user_data)
 {
-	GList *snapshot = NULL, *l;
+	/* Before the bin is asked, so a change during that gets an event of its own. */
+	g_atomic_int_set (&change_queued, FALSE);
 
-	/* Emission is synchronous, and a handler that opens or closes a trash view
-	   drops the last monitor reference - which re-enters cancel and deadlocks
-	   on this same non-recursive lock. Take a referenced copy, then let go. */
-	g_mutex_lock (&monitors_mutex);
-	for (l = active_monitors; l != NULL; l = l->next) {
-		NemoTrashWin32Monitor *monitor = l->data;
-
-		query_bin_state (&monitor->last_count, &monitor->last_size);
-		snapshot = g_list_prepend (snapshot, g_object_ref (monitor));
+	if (poll_id != 0) {
+		query_bin_state (&seen_count, &seen_size);
+		emit_to_all ();
 	}
-	g_mutex_unlock (&monitors_mutex);
-
-	for (l = snapshot; l != NULL; l = l->next) {
-		monitor_emit (l->data);
-	}
-	g_list_free_full (snapshot, g_object_unref);
-
 	return G_SOURCE_REMOVE;
 }
 
-/* mutations can happen on GIO worker threads; emit from the main loop */
+/* Mutations can happen on GIO worker threads; emit from the main loop. Asking every drive's bin is slow and a delete of many files comes here once for each, so they share one event. */
 static void
 trash_monitor_emit_changed (void)
 {
-	g_idle_add (emit_changed_idle, NULL);
+	if (g_atomic_int_compare_and_exchange (&change_queued, FALSE, TRUE)) {
+		g_timeout_add (200, emit_changed_cb, NULL);
+	}
 }
 
 static gboolean
 trash_win32_monitor_cancel (GFileMonitor *file_monitor)
 {
-	NemoTrashWin32Monitor *monitor = NEMO_TRASH_WIN32_MONITOR (file_monitor);
-
-	if (monitor->timeout_id != 0) {
-		g_source_remove (monitor->timeout_id);
-		monitor->timeout_id = 0;
-	}
+	gboolean last;
 
 	g_mutex_lock (&monitors_mutex);
-	active_monitors = g_list_remove (active_monitors, monitor);
+	active_monitors = g_list_remove (active_monitors, file_monitor);
+	last = active_monitors == NULL;
 	g_mutex_unlock (&monitors_mutex);
+
+	if (last && poll_id != 0) {
+		g_source_remove (poll_id);
+		poll_id = 0;
+	}
 
 	return TRUE;
 }
@@ -1410,9 +1412,11 @@ trash_file_monitor (G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFileMonitorFlags f
 {
 	NemoTrashWin32Monitor *monitor;
 
+	if (poll_id == 0) {
+		query_bin_state (&seen_count, &seen_size);
+		poll_id = g_timeout_add_seconds (3, monitor_poll, NULL);
+	}
 	monitor = g_object_new (NEMO_TYPE_TRASH_WIN32_MONITOR, NULL);
-	query_bin_state (&monitor->last_count, &monitor->last_size);
-	monitor->timeout_id = g_timeout_add_seconds (3, monitor_poll, monitor);
 
 	g_mutex_lock (&monitors_mutex);
 	active_monitors = g_list_prepend (active_monitors, monitor);
