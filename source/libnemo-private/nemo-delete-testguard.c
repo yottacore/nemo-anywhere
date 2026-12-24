@@ -132,7 +132,7 @@ nemo_delete_testguard_armed (void)
 /* Heap held, since the waiting side can give up on the timeout below while the
    dialog is still up. Whoever lets go last frees it. */
 typedef struct {
-	const char *op;
+	/* const char *op; - nothing reads it */
 	char *primary;
 	char *detail;
 	gboolean go_ahead;
@@ -209,7 +209,7 @@ describe_stack (void)
 	}
 
 	out = g_string_new (NULL);
-	/* Frame 0 is this function, 1 is the text builder below it. */
+	/* Frame 0 is this function, 1 is ask_described below it. */
 	for (i = 2; i < n_frames; i++) {
 		g_string_append_printf (out, "  %s\n", names[i]);
 	}
@@ -253,30 +253,6 @@ static char *
 count_line (const char *op, guint count)
 {
 	return g_strdup_printf ("%s: %u item%s", op, count, count == 1 ? "" : "s");
-}
-
-/* Everything the dialog shows below the headline: where it came from in the C
-   source, what it would take, and how it got there. */
-static char *
-build_detail (GList      *files,
-	      const char *func,
-	      const char *source_file,
-	      int         line)
-{
-	char *paths;
-	char *stack;
-	char *detail;
-
-	paths = describe_files (files);
-	stack = describe_stack ();
-
-	detail = g_strdup_printf ("Asked from %s at %s:%d\n\nItems:\n%s\nCall stack:\n%s",
-				  func, source_file, line, paths, stack);
-
-	g_free (paths);
-	g_free (stack);
-
-	return detail;
 }
 
 void
@@ -446,7 +422,7 @@ ask (const char *op, char *primary, char *detail)
 	}
 
 	data = g_new0 (AskData, 1);
-	data->op = op;
+	/* data->op = op; */
 	data->primary = primary;
 	data->detail = detail;
 	data->refs = 1;
@@ -503,6 +479,34 @@ ask (const char *op, char *primary, char *detail)
 	return go_ahead;
 }
 
+/* Everything the dialog shows below the headline: where it came from in the C source, what it would take, and how it got there. Each caller words the middle part, since one list of paths can't say which side is being lost. */
+static gboolean
+ask_described (const char *op,
+	       char       *primary,
+	       char       *described,
+	       const char *func,
+	       const char *source_file,
+	       int         line)
+{
+	char *stack;
+	char *detail;
+	gboolean go_ahead;
+
+	stack = describe_stack ();
+	detail = g_strdup_printf ("Asked from %s at %s:%d\n\n%s\nCall stack:\n%s",
+				  func, source_file, line, described, stack);
+	g_free (described);
+	g_free (stack);
+
+	go_ahead = ask (op, primary, detail);
+
+	nemo_delete_guard_log ("test guard: %s from %s at %s:%d, %s",
+			       op, func, source_file, line,
+			       go_ahead ? "went ahead" : "called off");
+
+	return go_ahead;
+}
+
 gboolean
 nemo_delete_testguard_ask_at (const char *op,
 			      GList      *files,
@@ -510,20 +514,18 @@ nemo_delete_testguard_ask_at (const char *op,
 			      const char *source_file,
 			      int         line)
 {
-	gboolean go_ahead;
+	char *paths;
+	char *described;
 
 	if (files == NULL || !nemo_delete_testguard_armed ()) {
 		return TRUE;
 	}
 
-	go_ahead = ask (op, count_line (op, g_list_length (files)),
-			build_detail (files, func, source_file, line));
+	paths = describe_files (files);
+	described = g_strconcat ("Items:\n", paths, NULL);
+	g_free (paths);
 
-	nemo_delete_guard_log ("test guard: %s from %s at %s:%d, %s",
-			       op, func, source_file, line,
-			       go_ahead ? "went ahead" : "called off");
-
-	return go_ahead;
+	return ask_described (op, count_line (op, g_list_length (files)), described, func, source_file, line);
 }
 
 gboolean
@@ -590,35 +592,6 @@ nemo_delete_testguard_describe_overwrite (GFile *source,
 	g_free (kept);
 
 	return text;
-}
-
-/* The two below share the delete path's dialog, but build their own middle
-   section: one list of paths can't say which side is being lost. */
-static gboolean
-ask_described (const char *op,
-	       char       *primary,
-	       char       *described,
-	       const char *func,
-	       const char *source_file,
-	       int         line)
-{
-	char *stack;
-	char *detail;
-	gboolean go_ahead;
-
-	stack = describe_stack ();
-	detail = g_strdup_printf ("Asked from %s at %s:%d\n\n%s\nCall stack:\n%s",
-				  func, source_file, line, described, stack);
-	g_free (described);
-	g_free (stack);
-
-	go_ahead = ask (op, primary, detail);
-
-	nemo_delete_guard_log ("test guard: %s from %s at %s:%d, %s",
-			       op, func, source_file, line,
-			       go_ahead ? "went ahead" : "called off");
-
-	return go_ahead;
 }
 
 gboolean
