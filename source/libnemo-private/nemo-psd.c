@@ -24,7 +24,7 @@
 
 #include "nemo-psd.h"
 #include "nemo-bytes.h"
-#include "nemo-file-utilities.h"
+#include "nemo-picture.h"
 #include <eel/eel-analyzer.h>
 
 #include <string.h>
@@ -502,16 +502,8 @@ load (Reader *r, int size)
 		pixbuf = to_pixbuf (h.mode, planes, h.alpha, palette, &s);
 	}
 
-	if (pixbuf != NULL && (s.cells_w > (guint) size || s.cells_h > (guint) size)) {
-		double scale = (double) size / MAX (s.cells_w, s.cells_h);
-		GdkPixbuf *scaled;
-
-		scaled = gdk_pixbuf_scale_simple (pixbuf,
-						  CLAMP ((int) (s.cells_w * scale + 0.5), 1, size),
-						  CLAMP ((int) (s.cells_h * scale + 0.5), 1, size),
-						  GDK_INTERP_BILINEAR);
-		g_object_unref (pixbuf);
-		pixbuf = scaled;
+	if (pixbuf != NULL) {
+		pixbuf = nemo_picture_fit (pixbuf, size);
 	}
 
 	for (c = 0; c < G_N_ELEMENTS (planes); c++) {
@@ -554,43 +546,17 @@ nemo_psd_load_uri (const char *uri, int size, GCancellable *cancellable)
 gboolean
 nemo_psd_type_ok (const char *mime_type)
 {
-	static const char *types[] = {
+	/* On Windows the type is the extension, and with no Photoshop installed nothing maps it to a mime type. */
+	static const char * const extensions[] = { ".psd", ".psb", NULL };
+	static const char * const types[] = {
 		"image/vnd.adobe.photoshop",
 		"image/x-psd",
 		"image/psd",
 		"image/x-photoshop",
 		"application/photoshop",
 		"application/x-photoshop",
+		NULL,
 	};
-	guint i;
-#ifdef __APPLE__
-	g_autofree char *mime = NULL;
-#endif
 
-	if (mime_type == NULL) {
-		return FALSE;
-	}
-
-#ifdef __APPLE__
-	/* A UTI there, and never an extension. */
-	if (mime_type[0] != '.') {
-		mime = nemo_content_type_get_mime_type (mime_type);
-		mime_type = mime;
-	}
-#endif
-
-	/* On Windows the type is the extension, and with no Photoshop installed
-	 * nothing maps it to a mime type. */
-	if (g_ascii_strcasecmp (mime_type, ".psd") == 0 ||
-	    g_ascii_strcasecmp (mime_type, ".psb") == 0) {
-		return TRUE;
-	}
-
-	for (i = 0; i < G_N_ELEMENTS (types); i++) {
-		if (g_ascii_strcasecmp (mime_type, types[i]) == 0) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return nemo_picture_type_in (mime_type, extensions, types);
 }

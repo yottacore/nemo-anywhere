@@ -24,7 +24,7 @@
 
 #include "nemo-raw.h"
 #include "nemo-bytes.h"
-#include "nemo-file-utilities.h"
+#include "nemo-picture.h"
 #include <eel/eel-analyzer.h>
 
 #include <stdlib.h>
@@ -641,6 +641,66 @@ rank (const Preview *p, guint target)
 	return side >= target ? side : 0x10000 + (0xFFFF - MIN (side, 0xFFFF));
 }
 
+static void
+by_rank (Scan *s, guint target)
+{
+	guint i, j;
+
+	for (i = 1; i < s->n_found; i++) {
+		Preview p = s->found[i];
+
+		for (j = i; j > 0 && rank (&s->found[j - 1], target) > rank (&p, target); j--) {
+			s->found[j] = s->found[j - 1];
+		}
+		s->found[j] = p;
+	}
+}
+
+/* One that won't decode gives way to the next. */
+static GdkPixbuf *
+decode_first (Scan *s, int size)
+{
+	GdkPixbuf *pixbuf = NULL;
+	guint i;
+
+	for (i = 0; i < s->n_found && pixbuf == NULL; i++) {
+		const Preview *p = &s->found[i];
+
+		if (g_cancellable_is_cancelled (s->r->cancellable)) {
+			return NULL;
+		}
+		pixbuf = p->rgb ? decode_rgb (s->r, p) : decode_jpeg (s->r, p, size);
+	}
+
+	return pixbuf;
+}
+
+/* The file's own orientation wins over any the JPEG has, since the preview is stored the way the sensor saw it. 0 for none. */
+static guint
+orientation_of (GdkPixbuf *pixbuf, const Scan *s)
+{
+	const char *own = gdk_pixbuf_get_option (pixbuf, "orientation");
+
+	if (s->orientation >= 1 && s->orientation <= 8) {
+		return s->orientation;
+	}
+
+	return own != NULL ? (guint) atoi (own) : 0;
+}
+
+static void
+orient (GdkPixbuf *pixbuf, guint orientation)
+{
+	char value[2] = { (char) ('0' + orientation), '\0' };
+
+	if (orientation < 1 || orientation > 8) {
+		return;
+	}
+
+	gdk_pixbuf_remove_option (pixbuf, "orientation");
+	gdk_pixbuf_set_option (pixbuf, "orientation", value);
+}
+
 /* Returns: (transfer full): unref with g_object_unref */
 GdkPixbuf *
 nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
@@ -650,10 +710,9 @@ nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
 	 * seek and a read on the file. Real files need under 50. */
 	Reader r = { stream, cancellable, 0, MAX_READS };
 	Scan s = { 0 };
-	GdkPixbuf *pixbuf = NULL;
-	const char *own;
+	GdkPixbuf *pixbuf;
 	guint8 head[16];
-	guint i, j, target, orientation;
+	guint orientation;
 
 	g_return_val_if_fail (G_IS_SEEKABLE (stream), NULL);
 
@@ -678,54 +737,17 @@ nemo_raw_load (GInputStream *stream, int size, GCancellable *cancellable)
 	r.reads_left = G_MAXUINT;
 
 	size = CLAMP (size, 1, 4096);
-	target = MAX (size, SMALL_PREVIEW);
-	for (i = 1; i < s.n_found; i++) {
-		Preview p = s.found[i];
-
-		for (j = i; j > 0 && rank (&s.found[j - 1], target) > rank (&p, target); j--) {
-			s.found[j] = s.found[j - 1];
-		}
-		s.found[j] = p;
-	}
-
-	/* One that won't decode gives way to the next. */
-	for (i = 0; i < s.n_found && pixbuf == NULL; i++) {
-		if (g_cancellable_is_cancelled (cancellable)) {
-			return NULL;
-		}
-		pixbuf = s.found[i].rgb ? decode_rgb (&r, &s.found[i]) : decode_jpeg (&r, &s.found[i], size);
-	}
+	by_rank (&s, MAX (size, SMALL_PREVIEW));
+	pixbuf = decode_first (&s, size);
 	if (pixbuf == NULL) {
 		return NULL;
 	}
 
-	/* The file's own orientation wins over any the JPEG has, since the
-	 * preview is stored the way the sensor saw it. */
-	own = gdk_pixbuf_get_option (pixbuf, "orientation");
-	orientation = s.orientation >= 1 && s.orientation <= 8 ? s.orientation :
-		      own != NULL ? (guint) atoi (own) : 0;
-
-	if (gdk_pixbuf_get_width (pixbuf) > size || gdk_pixbuf_get_height (pixbuf) > size) {
-		int width = gdk_pixbuf_get_width (pixbuf), height = gdk_pixbuf_get_height (pixbuf);
-		double scale = (double) size / MAX (width, height);
-		GdkPixbuf *scaled;
-
-		scaled = gdk_pixbuf_scale_simple (pixbuf,
-						  CLAMP ((int) (width * scale + 0.5), 1, size),
-						  CLAMP ((int) (height * scale + 0.5), 1, size),
-						  GDK_INTERP_BILINEAR);
-		g_object_unref (pixbuf);
-		pixbuf = scaled;
-		if (pixbuf == NULL) {
-			return NULL;
-		}
-	}
-
-	if (orientation >= 1 && orientation <= 8) {
-		char value[2] = { (char) ('0' + orientation), '\0' };
-
-		gdk_pixbuf_remove_option (pixbuf, "orientation");
-		gdk_pixbuf_set_option (pixbuf, "orientation", value);
+	/* Read first, since the scaling drops it. */
+	orientation = orientation_of (pixbuf, &s);
+	pixbuf = nemo_picture_fit (pixbuf, size);
+	if (pixbuf != NULL) {
+		orient (pixbuf, orientation);
 	}
 
 	return pixbuf;
@@ -751,7 +773,7 @@ nemo_raw_type_ok (const char *mime_type)
 {
 	/* Canon CRW, Minolta MRW and Sigma X3F are other containers, and
 	 * Panasonic's .raw name is taken by too much else. */
-	static const char *types[] = {
+	static const char * const types[] = {
 		"image/x-adobe-dng",
 		"image/x-canon-cr2",
 		"image/x-canon-cr3",
@@ -768,40 +790,14 @@ nemo_raw_type_ok (const char *mime_type)
 		"image/x-sony-arw",
 		"image/x-sony-sr2",
 		"image/x-sony-srf",
+		NULL,
 	};
 	/* On Windows the type is the extension. */
-	static const char *extensions[] = {
+	static const char * const extensions[] = {
 		".dng", ".cr2", ".cr3", ".raf", ".dcr", ".k25", ".kdc", ".nef",
 		".nrw", ".orf", ".rw2", ".rwl", ".pef", ".srw", ".arw", ".sr2",
-		".srf", ".erf", ".3fr", ".iiq",
+		".srf", ".erf", ".3fr", ".iiq", NULL,
 	};
-	guint i;
-#ifdef __APPLE__
-	g_autofree char *mime = NULL;
-#endif
 
-	if (mime_type == NULL) {
-		return FALSE;
-	}
-
-#ifdef __APPLE__
-	/* A UTI there, and never an extension. */
-	if (mime_type[0] != '.') {
-		mime = nemo_content_type_get_mime_type (mime_type);
-		mime_type = mime;
-	}
-#endif
-
-	for (i = 0; i < G_N_ELEMENTS (extensions); i++) {
-		if (g_ascii_strcasecmp (mime_type, extensions[i]) == 0) {
-			return TRUE;
-		}
-	}
-	for (i = 0; i < G_N_ELEMENTS (types); i++) {
-		if (g_ascii_strcasecmp (mime_type, types[i]) == 0) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return nemo_picture_type_in (mime_type, extensions, types);
 }
