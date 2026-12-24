@@ -449,18 +449,14 @@ clear_link_fields (LinkFields *fields)
 	g_free (fields->path);
 }
 
-/* fields starts zeroed, and is cleared by the caller either way.
+/* fields has the path and is zero otherwise, and is cleared by the caller either way.
    Returns: (transfer full) (nullable): what to say when it can't be read, free with g_free. NULL when it was */
 static char *
 read_link_fields (GFile *link, LinkFields *fields)
 {
-	char *name, *text = NULL;
+	char *name = g_path_get_basename (fields->path);
+	char *text = NULL;
 
-	fields->path = g_file_get_path (link);
-	if (fields->path == NULL) {
-		return g_strdup (_("Only a link in a local folder can be edited."));
-	}
-	name = g_path_get_basename (fields->path);
 	fields->is_lnk = nemo_link_edit_is_shortcut (link);
 
 	if (fields->is_lnk) {
@@ -570,9 +566,17 @@ nemo_link_edit_ask (GtkWindow *parent,
                     GFile     *link)
 {
 	LinkFields fields = { 0 };
-	char *problem = read_link_fields (link, &fields);
+	char *problem;
 	GtkWidget *dialog;
 
+	fields.path = g_file_get_path (link);
+	if (fields.path == NULL) {
+		eel_show_error_dialog (_("This link can't be edited"),
+				       _("Only a link in a local folder can be edited."), parent);
+		return;
+	}
+
+	problem = read_link_fields (link, &fields);
 	if (problem != NULL) {
 		eel_show_error_dialog (_("This link can't be edited"), problem, parent);
 		g_free (problem);
