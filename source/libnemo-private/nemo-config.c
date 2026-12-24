@@ -251,24 +251,59 @@ default_text (const NemoConfigKey *k)
 	return k->def;
 }
 
+static gboolean
+default_bool (const NemoConfigKey *k)
+{
+	return g_strcmp0 (k->def, "true") == 0;
+}
+
+static gint64
+default_int (const NemoConfigKey *k)
+{
+	return k->def != NULL ? g_ascii_strtoll (k->def, NULL, 10) : 0;
+}
+
+static gdouble
+default_float (const NemoConfigKey *k)
+{
+	return k->def != NULL ? g_ascii_strtod (k->def, NULL) : 0.0;
+}
+
 static const NemoConfigKey *
-require_key (NemoConfigGroup *group, const char *key, NemoConfigType type)
+lookup_key (NemoConfigGroup *group, const char *key)
 {
 	const NemoConfigKey *k;
 
-	/* Almost always means nemo_global_preferences_init() hasn't run, so
-	 * say that rather than blaming the key. */
+	/* Almost always means nemo_global_preferences_init() hasn't run, so say that rather than blaming the key. */
 	if (group == NULL) {
-		g_critical ("nemo-config: '%s' read before the config store was opened", key);
+		g_critical ("nemo-config: '%s' used before the config store was opened", key);
 		return NULL;
 	}
-
 	k = find_key (group->name, key);
-	if (k == NULL) {
-		g_critical ("nemo-config: no such key '%s' in group '%s'",
-		            key, group->name);
-		return NULL;
+	if (k == NULL)
+		g_critical ("nemo-config: no such key '%s' in group '%s'", key, group->name);
+	return k;
+}
+
+static gint
+enum_value_of (const NemoConfigKey *k, const char *nick)
+{
+	const NemoConfigEnumValue *v;
+
+	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
+		if (g_strcmp0 (v->nick, nick) == 0)
+			return v->value;
 	}
+	return 0;
+}
+
+static const NemoConfigKey *
+require_key (NemoConfigGroup *group, const char *key, NemoConfigType type)
+{
+	const NemoConfigKey *k = lookup_key (group, key);
+
+	if (k == NULL)
+		return NULL;
 	/* An enum is stored as its nick, so reading one as a string is fine. */
 	if (k->type != type && !(k->type == NEMO_CONFIG_ENUM && type == NEMO_CONFIG_STRING)) {
 		g_critical ("nemo-config: key '%s.%s' read as the wrong type",
@@ -1047,13 +1082,13 @@ default_texts (guint *n_out)
 
 		switch (k->type) {
 		case NEMO_CONFIG_BOOL:
-			shcl_set_bool (scratch, p.s, p.len, g_strcmp0 (k->def, "true") == 0);
+			shcl_set_bool (scratch, p.s, p.len, default_bool (k));
 			break;
 		case NEMO_CONFIG_INT:
-			shcl_set_int (scratch, p.s, p.len, g_ascii_strtoll (k->def, NULL, 10));
+			shcl_set_int (scratch, p.s, p.len, default_int (k));
 			break;
 		case NEMO_CONFIG_FLOAT:
-			shcl_set_float (scratch, p.s, p.len, g_ascii_strtod (k->def, NULL));
+			shcl_set_float (scratch, p.s, p.len, default_float (k));
 			break;
 		case NEMO_CONFIG_STRING_LIST:
 			set_list (scratch, &p, k->def_list, k->def_list != NULL ? g_strv_length ((char **) k->def_list) : 0);
@@ -2315,7 +2350,7 @@ nemo_config_get_default_boolean (const char *group, const char *key)
 
 	g_return_val_if_fail (k != NULL && k->type == NEMO_CONFIG_BOOL, FALSE);
 
-	return g_strcmp0 (k->def, "true") == 0;
+	return default_bool (k);
 }
 
 /* Returns: (transfer full): free with g_free */
@@ -2453,16 +2488,14 @@ nemo_config_get_boolean (NemoConfigGroup *group, const char *key)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_BOOL);
 	const KeyPath       *p;
-	gboolean             fallback, out;
+	gboolean             out;
 
 	if (k == NULL)
 		return FALSE;
 
-	fallback = (g_strcmp0 (k->def, "true") == 0);
 	p = key_path_of (k);
-
 	g_mutex_lock (&config_lock);
-	out = shcl_get_bool_or (config_doc, p->s, p->len, fallback) ? TRUE : FALSE;
+	out = shcl_get_bool_or (config_doc, p->s, p->len, default_bool (k)) ? TRUE : FALSE;
 	g_mutex_unlock (&config_lock);
 
 	return out;
@@ -2480,8 +2513,7 @@ nemo_config_get_int64 (NemoConfigGroup *group, const char *key)
 
 	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
-	out = shcl_get_int_or (config_doc, p->s, p->len,
-	                       k->def ? g_ascii_strtoll (k->def, NULL, 10) : 0);
+	out = shcl_get_int_or (config_doc, p->s, p->len, default_int (k));
 	g_mutex_unlock (&config_lock);
 
 	return out;
@@ -2505,8 +2537,7 @@ nemo_config_get_double (NemoConfigGroup *group, const char *key)
 
 	p = key_path_of (k);
 	g_mutex_lock (&config_lock);
-	out = shcl_get_float_or (config_doc, p->s, p->len,
-	                         k->def ? g_ascii_strtod (k->def, NULL) : 0.0);
+	out = shcl_get_float_or (config_doc, p->s, p->len, default_float (k));
 	g_mutex_unlock (&config_lock);
 
 	return out;
@@ -2589,7 +2620,6 @@ nemo_config_get_enum (NemoConfigGroup *group, const char *key)
 	const KeyPath             *p;
 	char                      *nick = NULL;
 	shcl_read_str              r;
-	gint                       out = 0;
 
 	if (k == NULL)
 		return 0;
@@ -2612,65 +2642,76 @@ nemo_config_get_enum (NemoConfigGroup *group, const char *key)
 		}
 	}
 
-	/* An unrecognized nick is a hand-edit typo - fall back to the default
-	 * rather than to whatever 0 happens to mean. */
+	/* An unrecognized nick is a hand-edit typo - fall back to the default rather than to whatever 0 happens to mean. */
 	g_warning ("nemo-config: '%s' isn't a valid value for '%s.%s'",
 	           nick, k->group, k->key);
 	g_free (nick);
-	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
-		if (g_strcmp0 (v->nick, k->def) == 0)
-			out = v->value;
-	}
-	return out;
+	return enum_value_of (k, k->def);
 }
 
 /* Writes */
 
-/* Storing a value that equals the default would pin the key: a later change to that default could no longer reach the user. Drop it instead, which also keeps the file down to what was chosen. */
-static gboolean
-drop_if_default (const NemoConfigKey *k, const char *as_text, const KeyPath *p)
+/* One set, from the lock being taken to the signal going out. */
+typedef struct {
+	const NemoConfigKey *key;
+	const KeyPath       *path;
+	PendingValue        *was;
+	gboolean             existed;
+} SetInProgress;
+
+/* Takes the lock, which end_set or end_drop gives back. */
+static void
+begin_set (SetInProgress *s, const NemoConfigKey *k)
 {
-	const char *def = default_text (k);
-
-	if (def == NULL || g_strcmp0 (def, as_text) != 0)
-		return FALSE;
-
-	shcl_remove (config_doc, p->s, p->len);
-	return TRUE;
+	s->key = k;
+	s->path = key_path_of (k);
+	g_mutex_lock (&config_lock);
+	s->was = read_value_locked (config_doc, k);
+	s->existed = key_existed_locked (s->path);
 }
 
-/* Only for a key that wasn't in the file yet: set_comment pushes another leading line each time it's called, so re-commenting on every write would grow the same line forever. An existing key already has its comment. */
 static void
-apply_comment_if_new (const NemoConfigKey *k, const KeyPath *p, gboolean existed)
+announce_set (SetInProgress *s)
 {
-	if (k->summary == NULL || existed)
-		return;
-	shcl_set_comment (config_doc, p->s, p->len, k->summary, strlen (k->summary));
+	changed_here_locked (s->key, s->was);
+	g_mutex_unlock (&config_lock);
+	emit_changed (s->key->group, s->key->key);
+}
+
+static void
+end_set (SetInProgress *s, shcl_set_status status)
+{
+	const char *summary = s->key->summary;
+
+	note_refused (s->key, status);
+	/* Only for a key that wasn't in the file yet: set_comment pushes another leading line each time it's called, so re-commenting on every write would grow the same line forever. An existing key already has its comment. */
+	if (summary != NULL && !s->existed)
+		shcl_set_comment (config_doc, s->path->s, s->path->len, summary, strlen (summary));
+	announce_set (s);
+}
+
+/* For a reset, and for a value that equals the default. Storing that one would pin the key: a later change to that default could no longer reach the user. It also keeps the file down to what was chosen. */
+static void
+end_drop (SetInProgress *s)
+{
+	shcl_remove (config_doc, s->path->s, s->path->len);
+	announce_set (s);
 }
 
 void
 nemo_config_set_boolean (NemoConfigGroup *group, const char *key, gboolean value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_BOOL);
-	const KeyPath       *p;
-	PendingValue        *was;
-	gboolean             existed;
+	SetInProgress        s;
 
 	if (k == NULL)
 		return;
 
-	p = key_path_of (k);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
-	if (!drop_if_default (k, value ? "true" : "false", p)) {
-		note_refused (k, shcl_set_bool (config_doc, p->s, p->len, value ? 1 : 0));
-		apply_comment_if_new (k, p, existed);
-	}
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-
-	emit_changed (k->group, k->key);
+	begin_set (&s, k);
+	if (g_strcmp0 (k->def, value ? "true" : "false") == 0)
+		end_drop (&s);
+	else
+		end_set (&s, shcl_set_bool (config_doc, s.path->s, s.path->len, value ? 1 : 0));
 }
 
 void
@@ -2683,161 +2724,76 @@ void
 nemo_config_set_int64 (NemoConfigGroup *group, const char *key, gint64 value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_INT);
-	const KeyPath       *p;
-	char                *text;
-	PendingValue        *was;
-	gboolean             existed;
+	SetInProgress        s;
 
 	if (k == NULL)
 		return;
 
-	p = key_path_of (k);
-	text = g_strdup_printf ("%" G_GINT64_FORMAT, value);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
-	if (!drop_if_default (k, text, p)) {
-		note_refused (k, shcl_set_int (config_doc, p->s, p->len, value));
-		apply_comment_if_new (k, p, existed);
-	}
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-	g_free (text);
-
-	emit_changed (k->group, k->key);
+	begin_set (&s, k);
+	if (k->def != NULL && value == default_int (k))
+		end_drop (&s);
+	else
+		end_set (&s, shcl_set_int (config_doc, s.path->s, s.path->len, value));
 }
 
 void
 nemo_config_set_double (NemoConfigGroup *group, const char *key, gdouble value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_FLOAT);
-	const KeyPath       *p;
-	gboolean             existed;
-	PendingValue        *was;
+	SetInProgress        s;
 
 	if (k == NULL)
 		return;
 
-	p = key_path_of (k);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
+	begin_set (&s, k);
 	/* By value, since "2" and 2.0 are one default however they're spelled. */
-	if (value == (k->def != NULL ? g_ascii_strtod (k->def, NULL) : 0.0)) {
-		shcl_remove (config_doc, p->s, p->len);
-	} else {
-		note_refused (k, shcl_set_float (config_doc, p->s, p->len, value));
-		apply_comment_if_new (k, p, existed);
-	}
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
+	if (value == default_float (k))
+		end_drop (&s);
+	else
+		end_set (&s, shcl_set_float (config_doc, s.path->s, s.path->len, value));
+}
 
-	emit_changed (k->group, k->key);
+static void
+store_text (const NemoConfigKey *k, const char *value)
+{
+	SetInProgress s;
+
+	begin_set (&s, k);
+	if (g_strcmp0 (default_text (k), value) == 0)
+		end_drop (&s);
+	else
+		end_set (&s, shcl_set_string (config_doc, s.path->s, s.path->len, value, strlen (value)));
 }
 
 void
 nemo_config_set_string (NemoConfigGroup *group, const char *key, const char *value)
 {
 	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_STRING);
-	const KeyPath       *p;
-	gboolean             existed;
-	PendingValue        *was;
 
-	if (k == NULL)
-		return;
-	if (value == NULL)
-		value = "";
-
-	p = key_path_of (k);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
-	if (!drop_if_default (k, value, p)) {
-		note_refused (k, shcl_set_string (config_doc, p->s, p->len, value, strlen (value)));
-		apply_comment_if_new (k, p, existed);
-	}
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-
-	emit_changed (k->group, k->key);
+	if (k != NULL)
+		store_text (k, value != NULL ? value : "");
 }
 
 void
 nemo_config_set_strv (NemoConfigGroup *group, const char *key, const char *const *value)
 {
-	const NemoConfigKey *k = require_key (group, key, NEMO_CONFIG_STRING_LIST);
-	const KeyPath       *p;
-	PendingValue        *was;
-	gsize                n = 0, i;
-	gboolean             existed;
+	static const char *const none[] = { NULL };
+	const NemoConfigKey     *k = require_key (group, key, NEMO_CONFIG_STRING_LIST);
+	SetInProgress            s;
 
 	if (k == NULL)
 		return;
+	if (value == NULL)
+		value = none;
 
-	while (value != NULL && value[n] != NULL)
-		n++;
-
-	/* Same as the scalars: a list matching the default isn't stored. */
-	if (k->def_list != NULL) {
-		gsize dn = 0;
-		while (k->def_list[dn] != NULL)
-			dn++;
-		if (dn == n) {
-			gboolean same = TRUE;
-			for (i = 0; i < n; i++) {
-				if (g_strcmp0 (k->def_list[i], value[i]) != 0) {
-					same = FALSE;
-					break;
-				}
-			}
-			if (same) {
-				p = key_path_of (k);
-				g_mutex_lock (&config_lock);
-				was = read_value_locked (config_doc, k);
-				shcl_remove (config_doc, p->s, p->len);
-				changed_here_locked (k, was);
-				g_mutex_unlock (&config_lock);
-				emit_changed (k->group, k->key);
-				return;
-			}
-		}
-	}
-
-	p = key_path_of (k);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
-	note_refused (k, set_list (config_doc, p, value, n));
-	apply_comment_if_new (k, p, existed);
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-
-	emit_changed (k->group, k->key);
+	begin_set (&s, k);
+	if (k->def_list != NULL && g_strv_equal (k->def_list, value))
+		end_drop (&s);
+	else
+		end_set (&s, set_list (config_doc, s.path, value, g_strv_length ((char **) value)));
 }
 
-/* The file stores the nick, so both entry points below end up here. */
-static void
-store_enum_nick (const NemoConfigKey *k, const char *nick)
-{
-	const KeyPath *p = key_path_of (k);
-	gboolean       existed;
-	PendingValue  *was;
-
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	existed = key_existed_locked (p);
-	if (!drop_if_default (k, nick, p)) {
-		note_refused (k, shcl_set_string (config_doc, p->s, p->len, nick, strlen (nick)));
-		apply_comment_if_new (k, p, existed);
-	}
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-
-	emit_changed (k->group, k->key);
-}
-
-/* Set by nick rather than by number, for callers that already have the nick
- * (the bind set-mappings all do). Unknown nicks are refused, not stored. */
+/* The file stores the nick. Set by it rather than by number, for callers that already have it (the bind set-mappings all do). Unknown nicks are refused, not stored. */
 static void
 set_enum_by_nick (NemoConfigGroup *group, const char *key, const char *nick)
 {
@@ -2849,7 +2805,7 @@ set_enum_by_nick (NemoConfigGroup *group, const char *key, const char *nick)
 
 	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
 		if (g_strcmp0 (v->nick, nick) == 0) {
-			store_enum_nick (k, v->nick);
+			store_text (k, v->nick);
 			return;
 		}
 	}
@@ -2869,7 +2825,7 @@ nemo_config_set_enum (NemoConfigGroup *group, const char *key, gint value)
 
 	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
 		if (v->value == value) {
-			store_enum_nick (k, v->nick);
+			store_text (k, v->nick);
 			return;
 		}
 	}
@@ -2881,30 +2837,14 @@ nemo_config_set_enum (NemoConfigGroup *group, const char *key, gint value)
 void
 nemo_config_reset (NemoConfigGroup *group, const char *key)
 {
-	const NemoConfigKey *k;
-	const KeyPath       *p;
-	PendingValue        *was;
+	const NemoConfigKey *k = lookup_key (group, key);
+	SetInProgress        s;
 
-	if (group == NULL) {
-		g_critical ("nemo-config: '%s' reset before the config store was opened", key);
+	if (k == NULL)
 		return;
-	}
 
-	k = find_key (group->name, key);
-	if (k == NULL) {
-		g_critical ("nemo-config: no such key '%s' in group '%s'",
-		            key, group->name);
-		return;
-	}
-
-	p = key_path_of (k);
-	g_mutex_lock (&config_lock);
-	was = read_value_locked (config_doc, k);
-	shcl_remove (config_doc, p->s, p->len);
-	changed_here_locked (k, was);
-	g_mutex_unlock (&config_lock);
-
-	emit_changed (k->group, k->key);
+	begin_set (&s, k);
+	end_drop (&s);
 }
 
 /* How the key stands in the file. Only stored keys are worth touching - a
@@ -2932,48 +2872,9 @@ key_is_stored (const NemoConfigKey *k)
 gboolean
 nemo_config_is_set (NemoConfigGroup *group, const char *key)
 {
-	const NemoConfigKey *k;
+	const NemoConfigKey *k = lookup_key (group, key);
 
-	if (group == NULL) {
-		g_critical ("nemo-config: '%s' read before the config store was opened", key);
-		return FALSE;
-	}
-
-	k = find_key (group->name, key);
-	if (k == NULL) {
-		g_critical ("nemo-config: no such key '%s' in group '%s'",
-		            key, group->name);
-		return FALSE;
-	}
-	return key_is_stored (k);
-}
-
-static const NemoConfigKey *
-lookup_key (NemoConfigGroup *group, const char *key)
-{
-	const NemoConfigKey *k;
-
-	if (group == NULL) {
-		g_critical ("nemo-config: '%s' read before the config store was opened", key);
-		return NULL;
-	}
-	k = find_key (group->name, key);
-	if (k == NULL)
-		g_critical ("nemo-config: no such key '%s' in group '%s'",
-		            key, group->name);
-	return k;
-}
-
-static gint
-enum_value_of (const NemoConfigKey *k, const char *nick)
-{
-	const NemoConfigEnumValue *v;
-
-	for (v = k->enum_values; v != NULL && v->nick != NULL; v++) {
-		if (g_strcmp0 (v->nick, nick) == 0)
-			return v->value;
-	}
-	return 0;
+	return k != NULL && key_is_stored (k);
 }
 
 /* Compared as read, so a hand edit that writes the default out in full still
@@ -2989,13 +2890,13 @@ nemo_config_is_default (NemoConfigGroup *group, const char *key)
 
 	switch (k->type) {
 	case NEMO_CONFIG_BOOL:
-		same = nemo_config_get_boolean (group, key) == (g_strcmp0 (k->def, "true") == 0);
+		same = nemo_config_get_boolean (group, key) == default_bool (k);
 		break;
 	case NEMO_CONFIG_INT:
-		same = nemo_config_get_int64 (group, key) == (k->def ? g_ascii_strtoll (k->def, NULL, 10) : 0);
+		same = nemo_config_get_int64 (group, key) == default_int (k);
 		break;
 	case NEMO_CONFIG_FLOAT:
-		same = nemo_config_get_double (group, key) == (k->def ? g_ascii_strtod (k->def, NULL) : 0.0);
+		same = nemo_config_get_double (group, key) == default_float (k);
 		break;
 	case NEMO_CONFIG_STRING: {
 		char *now = nemo_config_get_string (group, key);
@@ -3214,13 +3115,13 @@ default_config_value (const NemoConfigKey *k, NemoConfigValue *cv)
 	cv->type = k->type;
 	switch (k->type) {
 	case NEMO_CONFIG_BOOL:
-		cv->b = g_strcmp0 (k->def, "true") == 0;
+		cv->b = default_bool (k);
 		break;
 	case NEMO_CONFIG_INT:
-		cv->i = k->def ? g_ascii_strtoll (k->def, NULL, 10) : 0;
+		cv->i = default_int (k);
 		break;
 	case NEMO_CONFIG_FLOAT:
-		cv->d = k->def ? g_ascii_strtod (k->def, NULL) : 0.0;
+		cv->d = default_float (k);
 		break;
 	case NEMO_CONFIG_STRING:
 		cv->s = g_strdup (default_text (k) != NULL ? default_text (k) : "");
