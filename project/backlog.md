@@ -35,6 +35,29 @@ Round target: rc.1
 
 ## Issues
 
+- Undo of a trash gives criticals for an item with no known original place
+	- ID: 2026122415400147
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-154001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Such as one whose .trashinfo is gone. Nothing else goes wrong. Found by reading.
+
+- On Windows, a read-only file can't be deleted for good
+	- ID: 2026122415400025
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261224-154000
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Windows refuses to delete a file with the read-only mark, and nothing clears it first. Explorer deletes such files. Seen under wine, so it needs a native check.
+		- Emptying the trash skips a trashed git checkout after deleting part of it, and says nothing, since git marks its object files read-only. delete_trash_file drops the error.
+
 - On Windows, an index search shows files inside hidden folders
 	- ID: 2026122414271374
 	- Type: Bug
