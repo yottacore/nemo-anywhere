@@ -118,9 +118,8 @@ path_is_external (const char *path)
 }
 
 void
-nemo_external_drive_set_sysfs_for_test (const char *root)
+nemo_external_drive_set_sysfs_for_test (G_GNUC_UNUSED const char *root)
 {
-	(void) root;
 }
 
 #elif defined(__linux__)
@@ -229,9 +228,8 @@ path_is_external (const char *path)
 #else
 
 void
-nemo_external_drive_set_sysfs_for_test (const char *root)
+nemo_external_drive_set_sysfs_for_test (G_GNUC_UNUSED const char *root)
 {
-	(void) root;
 }
 
 /* No sysfs here, and the disk arbitration and geom calls are more than this needs. A drive that plugs in is mounted under one of these by the system's own automounter, so a file there on a file system other than the root's counts. */

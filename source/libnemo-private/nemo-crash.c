@@ -877,7 +877,7 @@ frame_readable (const CONTEXT *context, DWORD64 image_base, DWORD64 pc,
 					return FALSE;
 				break;
 			case UWOP_SAVE_NONVOL_FAR:
-				if (!stack_readable (rsp + large,8))
+				if (!stack_readable (rsp + large, 8))
 					return FALSE;
 				break;
 			case UWOP_SAVE_XMM128:
@@ -885,7 +885,7 @@ frame_readable (const CONTEXT *context, DWORD64 image_base, DWORD64 pc,
 					return FALSE;
 				break;
 			case UWOP_SAVE_XMM128_FAR:
-				if (!stack_readable (rsp + large,16))
+				if (!stack_readable (rsp + large, 16))
 					return FALSE;
 				break;
 			case UWOP_PUSH_MACHFRAME:
@@ -1001,11 +1001,8 @@ emit_stack (const CONTEXT *context, HANDLE file)
 #else
 
 static void
-emit_stack (const CONTEXT *context, HANDLE file)
+emit_stack (G_GNUC_UNUSED const CONTEXT *context, G_GNUC_UNUSED HANDLE file)
 {
-	(void) context;
-	(void) file;
-
 	emit_str ("stack:\n  not available in this build\n");
 }
 
@@ -1119,13 +1116,11 @@ crash_exception_filter (EXCEPTION_POINTERS *info)
 /* abort() never reaches the unhandled-exception filter, and g_error and every
    failed assertion go out that way. */
 static void
-crash_abort_handler (int sig)
+crash_abort_handler (G_GNUC_UNUSED int sig)
 {
 	static EXCEPTION_RECORD record;
 	static EXCEPTION_POINTERS info;
 	static CONTEXT context;
-
-	(void) sig;
 
 	RtlCaptureContext (&context);
 
