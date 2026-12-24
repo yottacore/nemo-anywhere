@@ -206,8 +206,7 @@ next_member (struct archive *a, guint *seen)
 	return NULL;
 }
 
-/* The rest of the current member, or NULL when it doesn't read or is over cap.
-   Its stated size is never looked at. */
+/* The rest of the current member, or NULL when it doesn't read or is over cap. Its stated size is never looked at. */
 static GBytes *
 read_member (struct archive *a, gsize cap, GCancellable *cancellable)
 {
@@ -1036,8 +1035,7 @@ strip_feed (Strip *s, const guint8 *p, gsize n)
 	}
 }
 
-/* The entities a document body uses, in one pass, so nothing decoded is
-   read again. Same answer as the converter's &amp;-last replaces. */
+/* In one pass, so nothing decoded is read again. Same answer as the converter's &amp;-last replaces. */
 static void
 decode_entities (GString *text)
 {

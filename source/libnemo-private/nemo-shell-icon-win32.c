@@ -332,10 +332,8 @@ lookup_done (gpointer user_data)
 }
 
 static gpointer
-lookup_thread (gpointer unused)
+lookup_thread (G_GNUC_UNUSED gpointer unused)
 {
-	(void) unused;
-
 	/* The shell wants COM on the calling thread, and some icon handlers
 	   only work in a single-threaded apartment. */
 	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);

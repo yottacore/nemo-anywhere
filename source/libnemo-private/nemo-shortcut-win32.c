@@ -27,6 +27,8 @@
 #include <shlwapi.h>
 #include <objidl.h>
 
+#define SHORTCUT_MAX_HOPS 8
+
 /* CoInitialize on this thread; returns TRUE if the caller must CoUninitialize.
  * RPC_E_CHANGED_MODE means the thread is in the other apartment already, where
  * the shell link still works; it and any other failure take no balancing. */
@@ -679,7 +681,6 @@ NemoShortcutOpen
 nemo_shortcut_win32_open_action (const char  *path,
                                  char       **target_path)
 {
-#define SHORTCUT_MAX_HOPS 8
 	const char *current = path;
 	char *final = NULL;
 	GHashTable *seen;
@@ -693,9 +694,7 @@ nemo_shortcut_win32_open_action (const char  *path,
 		return NEMO_SHORTCUT_OPEN_NOT_A_SHORTCUT;
 	}
 
-	/* Follow the whole chain here rather than one hop at a time: a
-	 * shortcut can point at another shortcut, and a.lnk -> a.lnk
-	 * recursed until the stack ran out. */
+	/* Follow the whole chain here rather than one hop at a time: a shortcut can point at another shortcut, and a.lnk -> a.lnk recursed until the stack ran out. */
 	seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	for (hop = 0; hop < SHORTCUT_MAX_HOPS && current != NULL; hop++) {
 		char *target = NULL;
@@ -721,10 +720,7 @@ nemo_shortcut_win32_open_action (const char  *path,
 	}
 	g_hash_table_destroy (seen);
 
-	/* The shell can't open a chain it couldn't read all of itself, so
-	 * a file at the end of one is opened here, as a folder is. Never a
-	 * shortcut, though: one that leads back to itself would be opened
-	 * here again, and again. */
+	/* The shell can't open a chain it couldn't read all of itself, so a file at the end of one is opened here, as a folder is. Never a shortcut, though: one that leads back to itself would be opened here again, and again. */
 	if (final != NULL &&
 	    (g_file_test (final, G_FILE_TEST_IS_DIR) ||
 	     (!by_shell && !nemo_lnk_has_extension (final) && g_file_test (final, G_FILE_TEST_EXISTS)))) {
@@ -737,7 +733,6 @@ nemo_shortcut_win32_open_action (const char  *path,
 	 * do with it. */
 	g_free (final);
 	return NEMO_SHORTCUT_OPEN_BY_SHELL;
-#undef SHORTCUT_MAX_HOPS
 }
 
 gboolean
