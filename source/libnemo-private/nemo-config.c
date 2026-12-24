@@ -547,20 +547,78 @@ dev_items (const char *s, gsize n)
 	return items;
 }
 
-/* A dev build from 20260925 to 20261105 stamped its file format 3 but wrote
- * a list bare, `a, b`, which format 3 refuses (E026), so the key reads as its
- * default. Those builds split such a value on every unquoted comma, as format
- * 3 does inside brackets, so brackets around it read the same items. Only a
- * line SHCL refuses that way and whose key is a list is changed: text with a
- * comma in it stays text, and a file today's rules read cleanly is left
- * alone. Returns the changed text, malloc'd, or NULL when nothing changed.
+/* Lines SHCL refuses for a bare list, or NULL when there are none. */
+static GHashTable *
+refused_lines (shcl_doc *doc)
+{
+	GHashTable *refused = g_hash_table_new (NULL, NULL);
+	gsize       i;
+
+	for (i = 0; i < shcl_diag_count (doc); i++) {
+		if (strcmp (shcl_diag_code (doc, i), "E026") == 0)
+			g_hash_table_add (refused, GSIZE_TO_POINTER (shcl_diag_line (doc, i)));
+	}
+	if (g_hash_table_size (refused) == 0)
+		g_clear_pointer (&refused, g_hash_table_destroy);
+	return refused;
+}
+
+/* Adds @k to @found when those builds read its value another way. @value runs to the line end, since today's rules can take a # inside those quotes for a comment. */
+static void
+note_dev_value (GPtrArray *found, const NemoConfigKey *k, const char *value, gsize n, gsize line)
+{
+	GPtrArray *items;
+	DevValue  *v;
+
+	if (k->type != NEMO_CONFIG_STRING && k->type != NEMO_CONFIG_STRING_LIST)
+		return;
+	if (memchr (value, '"', n) == NULL)
+		return;
+	items = dev_items (value, n);
+	if (items == NULL)
+		return;
+	if (k->type != NEMO_CONFIG_STRING_LIST && items->len != 1) {
+		g_ptr_array_unref (items);
+		return;
+	}
+
+	v = g_new (DevValue, 1);
+	v->key   = k;
+	v->items = items;
+	v->line  = line;
+	v->set   = FALSE;
+	g_ptr_array_add (found, v);
+}
+
+/* Whether brackets around @value make a well formed list. @val is only room to work in. */
+static gboolean
+makes_a_list (shcl_doc *doc, const char *value, gsize n, shcl_tokens *val)
+{
+	GString *br = g_string_new ("[");
+
+	g_string_append_len (br, value, (gssize) n);
+	g_string_append_c (br, ']');
+	shcl_tokenize_value (doc, br->str, br->len, 0, SHCL_RULES_CURRENT, val);
+	g_string_free (br, TRUE);
+	return val->has_array && !val->has_array_fault;
+}
+
+/* From malloc, since the caller frees it as it does SHCL's own. */
+static char *
+malloc_copy (const char *text, gsize len)
+{
+	char *copy = malloc (len + 1);
+
+	if (copy == NULL)
+		SHCL_OOM ();
+	memcpy (copy, text, len);
+	copy[len] = '\0';
+	return copy;
+}
+
+/* A dev build from 20260925 to 20261105 stamped its file format 3 but wrote a list bare, `a, b`, which format 3 refuses (E026), so the key reads as its default. Those builds split such a value on every unquoted comma, as format 3 does inside brackets, so brackets around it read the same items. Only a line SHCL refuses that way and whose key is a list is changed: text with a comma in it stays text, and a file today's rules read cleanly is left alone. Returns the changed text, malloc'd, or NULL when nothing changed.
  *
- * Those builds also read a backslash in double quotes as an escape, which
- * today's rules read as text. A file in format 3 that today's rules also
- * read can't say which rules it was written for, so only a file with a bare
- * list is taken as from such a build. Then each text or list key that reads
- * another way goes to *dev_values, to be set as that build read it, and the
- * text comes back even with no bracket added. */
+ * Those builds also read a backslash in double quotes as an escape, which today's rules read as text. A file in format 3 that today's rules also read can't say which rules it was written for, so only a file with a bare list is taken as from such a build. Then each text or list key that reads another way goes to *dev_values, to be set as that build read it, and the text comes back even with no bracket added. */
 static char *
 bracket_bare_lists (const char *text, gsize len, size_t *out_len, GPtrArray **dev_values)
 {
@@ -570,7 +628,7 @@ bracket_bare_lists (const char *text, gsize len, size_t *out_len, GPtrArray **de
 	GPtrArray   *groups;       /* path of each open group, by depth */
 	GArray      *depths;       /* its indent */
 	GString     *out = NULL;
-	gsize        at = 0, line = 0, i, copied = 0;
+	gsize        at = 0, line = 0, copied = 0;
 	char        *result = NULL;
 	GPtrArray   *found;
 	gboolean     bare_list = FALSE;
@@ -579,13 +637,8 @@ bracket_bare_lists (const char *text, gsize len, size_t *out_len, GPtrArray **de
 	if (doc == NULL)
 		return NULL;
 
-	refused = g_hash_table_new (NULL, NULL);
-	for (i = 0; i < shcl_diag_count (doc); i++) {
-		if (strcmp (shcl_diag_code (doc, i), "E026") == 0)
-			g_hash_table_add (refused, GSIZE_TO_POINTER (shcl_diag_line (doc, i)));
-	}
-	if (g_hash_table_size (refused) == 0) {
-		g_hash_table_destroy (refused);
+	refused = refused_lines (doc);
+	if (refused == NULL) {
 		shcl_free (doc);
 		return NULL;
 	}
@@ -603,10 +656,10 @@ bracket_bare_lists (const char *text, gsize len, size_t *out_len, GPtrArray **de
 		const char          *nl = memchr (p, '\n', len - at);
 		gsize                whole = nl != NULL ? (gsize) (nl - p) + 1 : len - at;
 		gsize                n = nl != NULL ? (gsize) (nl - p) : whole;
-		gsize                indent, s;
+		gsize                indent, s, value_len;
 		GString             *path;
 		const NemoConfigKey *k;
-		GString             *br;
+		const char          *value;
 
 		line++;
 		at += whole;
@@ -636,73 +689,44 @@ bracket_bare_lists (const char *text, gsize len, size_t *out_len, GPtrArray **de
 			                     (gssize) (name->end - name->start));
 		}
 
-		if (tok.value_start == tok.value_end) {
+		value = p + indent + tok.value_start;
+		value_len = tok.value_end - tok.value_start;
+		if (value_len == 0) {
 			g_array_append_val (depths, indent);
 			g_ptr_array_add (groups, g_string_free (path, FALSE));
 			continue;
 		}
 		k = find_key (NULL, path->str);
 		g_string_free (path, TRUE);
-		/* From the value on to the line end, since today's rules can take
-		 * a # inside those quotes for a comment. */
-		if (k != NULL && (k->type == NEMO_CONFIG_STRING || k->type == NEMO_CONFIG_STRING_LIST) &&
-		    memchr (p + indent + tok.value_start, '"', n - indent - tok.value_start) != NULL) {
-			GPtrArray *items = dev_items (p + indent + tok.value_start,
-			                              n - indent - tok.value_start);
-
-			if (items != NULL && (k->type == NEMO_CONFIG_STRING_LIST || items->len == 1)) {
-				DevValue *v = g_new (DevValue, 1);
-
-				v->key   = k;
-				v->items = items;
-				v->line  = line;
-				v->set   = FALSE;
-				g_ptr_array_add (found, v);
-			} else if (items != NULL) {
-				g_ptr_array_unref (items);
-			}
-		}
-		if (k == NULL || k->type != NEMO_CONFIG_STRING_LIST ||
+		if (k == NULL)
+			continue;
+		note_dev_value (found, k, value, n - indent - tok.value_start, line);
+		if (k->type != NEMO_CONFIG_STRING_LIST ||
 		    !g_hash_table_contains (refused, GSIZE_TO_POINTER (line)) ||
 		    tok.has_array)
 			continue;
 		bare_list = TRUE;
 
 		/* Brackets that don't make a well formed list leave it as it was. */
-		br = g_string_new ("[");
-		g_string_append_len (br, p + indent + tok.value_start,
-		                     (gssize) (tok.value_end - tok.value_start));
-		g_string_append_c (br, ']');
-		shcl_tokenize_value (doc, br->str, br->len, 0, SHCL_RULES_CURRENT, &val);
-		g_string_free (br, TRUE);
-		if (!val.has_array || val.has_array_fault)
+		if (!makes_a_list (doc, value, value_len, &val))
 			continue;
 
 		if (out == NULL)
 			out = g_string_sized_new (len + 64);
-		g_string_append_len (out, text + copied,
-		                     (gssize) (p + indent + tok.value_start - (text + copied)));
+		g_string_append_len (out, text + copied, (gssize) (value - (text + copied)));
 		g_string_append_c (out, '[');
-		g_string_append_len (out, p + indent + tok.value_start,
-		                     (gssize) (tok.value_end - tok.value_start));
+		g_string_append_len (out, value, (gssize) value_len);
 		g_string_append_c (out, ']');
-		copied = (gsize) (p + indent + tok.value_end - text);
+		copied = (gsize) (value + value_len - text);
 	}
 
 	if (out != NULL) {
 		g_string_append_len (out, text + copied, (gssize) (len - copied));
-		result = malloc (out->len + 1);
-		if (result == NULL)
-			SHCL_OOM ();
-		memcpy (result, out->str, out->len + 1);
+		result = malloc_copy (out->str, out->len);
 		*out_len = out->len;
 		g_string_free (out, TRUE);
 	} else if (bare_list && found->len > 0) {
-		result = malloc (len + 1);
-		if (result == NULL)
-			SHCL_OOM ();
-		memcpy (result, text, len);
-		result[len] = '\0';
+		result = malloc_copy (text, len);
 		*out_len = len;
 	}
 	if (result != NULL && found->len > 0)
@@ -1610,40 +1634,39 @@ list_line_end (const char *text, gsize len, const GArray *starts, gsize i)
 	return len > 0 && text[len - 1] == '\n' ? len - 1 : len;
 }
 
-/* SHCL writes a list it made in brackets however long it is, and keeps one
- * stacked only when the file had it that way. So each long list in @text gets
- * a stacked stand-in, the real items are set over it, and SHCL writes them.
- * Kept only when every key reads as before and no other line moved; else NULL,
- * as when there's nothing to do. Called with the lock held. */
-static char *
-stack_long_lists (const char *text, gsize len, gsize *out_len)
+static GArray *
+line_starts (const char *text, gsize len)
 {
-	const NemoConfigKey *k;
-	shcl_doc            *before = NULL, *after = NULL;
-	GArray              *starts = g_array_new (FALSE, FALSE, sizeof (gsize));
-	GArray              *longs = g_array_new (FALSE, FALSE, sizeof (LongList));
-	GArray              *is_item = g_array_new (FALSE, FALSE, sizeof (gboolean));
-	GString             *draft = NULL;
-	shcl_str             again;
-	char                *out = NULL;
-	gsize                at, i, j, d;
-	gboolean             wide = FALSE, ok = TRUE;
+	GArray *starts = g_array_new (FALSE, FALSE, sizeof (gsize));
+	gsize   at = 0;
 
-	for (at = 0; at < len;) {
+	while (at < len) {
 		const char *nl = memchr (text + at, '\n', len - at);
 
 		g_array_append_val (starts, at);
 		at = nl != NULL ? (gsize) (nl - text) + 1 : len;
 	}
-	/* Most saves have no long line at all, and skip the parse. */
-	for (i = 0; i < starts->len && !wide; i++)
-		wide = list_line_end (text, len, starts, i) - g_array_index (starts, gsize, i) > LIST_LINE_MAX;
-	if (!wide)
-		goto out;
+	return starts;
+}
 
-	before = shcl_parse (text, len);
-	if (before == NULL)
-		goto out;
+static gboolean
+has_long_line (const char *text, gsize len, const GArray *starts)
+{
+	gsize i;
+
+	for (i = 0; i < starts->len; i++) {
+		if (list_line_end (text, len, starts, i) - g_array_index (starts, gsize, i) > LIST_LINE_MAX)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+/* Returns: (transfer full): the LongList of each, in file order */
+static GArray *
+find_long_lists (shcl_doc *doc, const char *text, gsize len, const GArray *starts)
+{
+	GArray              *longs = g_array_new (FALSE, FALSE, sizeof (LongList));
+	const NemoConfigKey *k;
 
 	for (k = nemo_config_keys; k->key != NULL; k++) {
 		const KeyPath *p;
@@ -1654,14 +1677,13 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 		if (k->type != NEMO_CONFIG_STRING_LIST)
 			continue;
 		p    = key_path_of (k);
-		line = shcl_line (before, p->s, p->len);
-		raw  = shcl_raw_text (before, p->s, p->len);
+		line = shcl_line (doc, p->s, p->len);
+		raw  = shcl_raw_text (doc, p->s, p->len);
 		if (line == 0 || line > starts->len || raw.n == 0 || raw.p[0] != '[')
 			continue;
 		s = g_array_index (starts, gsize, line - 1);
 		e = list_line_end (text, len, starts, line - 1);
-		/* Only a line that's just the name and the brackets, so a comment
-		 * after them stays where it is. */
+		/* Only a line that's just the name and the brackets, so a comment after them stays where it is. */
 		if (e - s < raw.n + 2 || memcmp (text + e - raw.n, raw.p, raw.n) != 0 ||
 		    memcmp (text + e - raw.n - 2, ": ", 2) != 0)
 			continue;
@@ -1671,28 +1693,31 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 		ll.indent = 0;
 		while (s + ll.indent < e && (text[s + ll.indent] == '\t' || text[s + ll.indent] == ' '))
 			ll.indent++;
-		ll.n = shcl_read_string_array (before, p->s, p->len).n;
+		ll.n = shcl_read_string_array (doc, p->s, p->len).n;
 		if (e - s - ll.indent > LIST_LINE_MAX && ll.n > 0)
 			g_array_append_val (longs, ll);
 	}
-	if (longs->len == 0)
-		goto out;
 	/* The key table isn't in file order. */
 	g_array_sort (longs, by_line);
+	return longs;
+}
 
-	/* The stand-in: the name alone, then one placeholder item per item. */
-	draft = g_string_sized_new (len + 64);
-	for (i = 0, j = 0; i < starts->len; i++) {
+/* @text with each long list as its name alone, then one placeholder item per item. @is_item gets whether each line is one of those. */
+static GString *
+stand_in (const char *text, gsize len, const GArray *starts, const GArray *longs, GArray *is_item)
+{
+	GString *draft = g_string_sized_new (len + 64);
+	gsize    i, j = 0, n;
+
+	for (i = 0; i < starts->len; i++) {
 		gsize    s = g_array_index (starts, gsize, i);
 		gsize    e = list_line_end (text, len, starts, i);
-		gboolean no = FALSE;
+		gboolean no = FALSE, yes = TRUE;
 
 		while (j < longs->len && g_array_index (longs, LongList, j).line < i)
 			j++;
 		if (j < longs->len && g_array_index (longs, LongList, j).line == i) {
 			const LongList *ll = &g_array_index (longs, LongList, j);
-			gboolean        yes = TRUE;
-			gsize           n;
 
 			g_string_append_len (draft, text + s, (gssize) (ll->colon - s));
 			g_string_append_c (draft, ':');
@@ -1710,16 +1735,72 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 		if (e < len)
 			g_string_append_c (draft, '\n');
 	}
+	return draft;
+}
 
+/* Whether @again is @draft line for line, but for the items SHCL filled in. */
+static gboolean
+only_items_moved (shcl_str again, const GString *draft, const GArray *is_item)
+{
+	gsize at = 0, d = 0, i;
+
+	for (i = 0; i < is_item->len; i++) {
+		const char *nl_a, *nl_d;
+		gsize       ea, ed;
+
+		if (at > again.n)
+			return FALSE;
+		nl_a = memchr (again.p + at, '\n', again.n - at);
+		nl_d = memchr (draft->str + d, '\n', draft->len - d);
+		ea   = nl_a != NULL ? (gsize) (nl_a - again.p) : again.n;
+		ed   = nl_d != NULL ? (gsize) (nl_d - draft->str) : draft->len;
+		if ((nl_a == NULL) != (nl_d == NULL))
+			return FALSE;
+		if (!g_array_index (is_item, gboolean, i) &&
+		    (ea - at != ed - d || memcmp (again.p + at, draft->str + d, ea - at) != 0))
+			return FALSE;
+		at = ea + 1;
+		d  = ed + 1;
+	}
+	return at >= again.n;
+}
+
+/* SHCL writes a list it made in brackets however long it is, and keeps one stacked only when the file had it that way. So each long list in @text gets a stacked stand-in, the real items are set over it, and SHCL writes them. Kept only when every key reads as before and no other line moved; else NULL, as when there's nothing to do. Called with the lock held. */
+static char *
+stack_long_lists (const char *text, gsize len, gsize *out_len)
+{
+	const NemoConfigKey *k;
+	shcl_doc            *before = NULL, *after = NULL;
+	GArray              *starts = line_starts (text, len);
+	GArray              *longs = NULL;
+	GArray              *is_item = g_array_new (FALSE, FALSE, sizeof (gboolean));
+	GString             *draft = NULL;
+	shcl_str             again;
+	char                *out = NULL;
+	gsize                i;
+	gboolean             ok = TRUE;
+
+	/* Most saves have no long line at all, and skip the parse. */
+	if (!has_long_line (text, len, starts))
+		goto out;
+
+	before = shcl_parse (text, len);
+	if (before == NULL)
+		goto out;
+	longs = find_long_lists (before, text, len, starts);
+	if (longs->len == 0)
+		goto out;
+
+	draft = stand_in (text, len, starts, longs, is_item);
 	after = shcl_parse (draft->str, draft->len);
 	if (after == NULL)
 		goto out;
 
 	for (i = 0; i < longs->len && ok; i++) {
-		const LongList *ll   = &g_array_index (longs, LongList, i);
-		PendingValue   *want = read_value_locked (before, ll->key);
+		const NemoConfigKey *key  = g_array_index (longs, LongList, i).key;
+		PendingValue        *want = read_value_locked (before, key);
 
-		ok = set_list (after, key_path_of (ll->key), (const char *const *) want->values, g_strv_length (want->values)) == SHCL_SET_OK;
+		ok = set_list (after, key_path_of (key), (const char *const *) want->values, g_strv_length (want->values)) == SHCL_SET_OK;
 		pending_value_free (want);
 	}
 
@@ -1734,30 +1815,8 @@ stack_long_lists (const char *text, gsize len, gsize *out_len)
 	if (!ok)
 		goto out;
 
-	/* Line for line the stand-in, but for the items SHCL filled in. */
 	again = shcl_to_canonical (after);
-	for (at = 0, d = 0, i = 0; ok && i < is_item->len; i++) {
-		const char *nl_a, *nl_d;
-		gsize       ea, ed;
-
-		if (at > again.n) {
-			ok = FALSE;
-			break;
-		}
-		nl_a = memchr (again.p + at, '\n', again.n - at);
-		nl_d = memchr (draft->str + d, '\n', draft->len - d);
-		ea   = nl_a != NULL ? (gsize) (nl_a - again.p) : again.n;
-		ed   = nl_d != NULL ? (gsize) (nl_d - draft->str) : draft->len;
-		if ((nl_a == NULL) != (nl_d == NULL))
-			ok = FALSE;
-		else if (!g_array_index (is_item, gboolean, i))
-			ok = ea - at == ed - d && memcmp (again.p + at, draft->str + d, ea - at) == 0;
-		at = ea + 1;
-		d  = ed + 1;
-	}
-	if (ok && at < again.n)
-		ok = FALSE;
-	if (ok) {
+	if (only_items_moved (again, draft, is_item)) {
 		out = g_malloc (again.n + 1);
 		memcpy (out, again.p, again.n);
 		out[again.n] = '\0';
@@ -1774,7 +1833,8 @@ out:
 	if (draft != NULL)
 		g_string_free (draft, TRUE);
 	g_array_free (starts, TRUE);
-	g_array_free (longs, TRUE);
+	if (longs != NULL)
+		g_array_free (longs, TRUE);
 	g_array_free (is_item, TRUE);
 	return out;
 }
