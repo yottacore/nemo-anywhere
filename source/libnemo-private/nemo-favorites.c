@@ -584,122 +584,109 @@ favorite_parent_label (GFile *parent_file, const gchar *fallback_uri)
     return label;
 }
 
+/* Basename to the uris that have it, in the order the table gives them. The uris are the table's own keys.
+ * Returns: (transfer full): unref with g_hash_table_unref */
+static GHashTable *
+group_by_basename (GHashTable *infos)
+{
+    GHashTable *groups = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                                g_free, (GDestroyNotify) g_ptr_array_unref);
+    GList *fav_uris, *ptr;
+
+    fav_uris = g_hash_table_get_keys (infos);
+
+    for (ptr = fav_uris; ptr != NULL; ptr = ptr->next)
+    {
+        gchar *basename = g_path_get_basename ((const gchar *) ptr->data);
+        GPtrArray *uris = g_hash_table_lookup (groups, basename);
+
+        if (uris == NULL)
+        {
+            uris = g_ptr_array_new ();
+            g_hash_table_insert (groups, g_strdup (basename), uris);
+        }
+
+        g_ptr_array_add (uris, ptr->data);
+        g_free (basename);
+    }
+
+    g_list_free (fav_uris);
+
+    return groups;
+}
+
+/* Puts a part of the uri after the name these favorites share. The display
+ * name is the favorites:/// identity, so within the group it must come out
+ * unique. */
+static void
+tell_apart (GHashTable  *infos,
+            const gchar *name,
+            GPtrArray   *uris)
+{
+    gchar *common_display_name = g_uri_unescape_string (name, NULL);
+    /* Borrowed set of the names already handed out, which live on in
+     * info->display_name. */
+    GHashTable *taken = g_hash_table_new (g_str_hash, g_str_equal);
+    guint i;
+
+    for (i = 0; i < uris->len; i++)
+    {
+        const gchar *uri = g_ptr_array_index (uris, i);
+        NemoFavoriteInfo *info = g_hash_table_lookup (infos, uri);
+        GFile *uri_file = g_file_new_for_uri (uri);
+        GFile *parent_file = g_file_get_parent (uri_file);
+        gchar *parent_label = favorite_parent_label (parent_file, uri);
+        GString *new_display_string = g_string_new (common_display_name);
+
+        g_string_append_printf (new_display_string, "  (%s)", parent_label);
+
+        /* Same basename and same parent label still collides - keep the
+         * label but append a counter until it is unique. */
+        if (g_hash_table_contains (taken, new_display_string->str))
+        {
+            guint n = 2;
+            gsize base_len = new_display_string->len;
+
+            do {
+                g_string_truncate (new_display_string, base_len);
+                g_string_append_printf (new_display_string, " %u", n++);
+            } while (g_hash_table_contains (taken, new_display_string->str));
+        }
+
+        g_free (parent_label);
+        g_object_unref (uri_file);
+        g_clear_object (&parent_file);
+
+        g_free (info->display_name);
+        info->display_name = g_string_free (new_display_string, FALSE);
+        g_hash_table_add (taken, info->display_name);
+    }
+
+    g_hash_table_destroy (taken);
+    g_free (common_display_name);
+}
+
 /* Callers hold infos_lock - this walks the table and rewrites display names in
  * place. */
 static void
 deduplicate_display_names (G_GNUC_UNUSED NemoFavorites *favorites,
                            GHashTable    *infos)
 {
-    GList *fav_uris, *ptr;
-    GHashTable *lists_of_keys_by_basename = g_hash_table_new_full (g_str_hash, g_str_equal,
-                                                                   g_free, NULL);
+    GHashTable *groups = group_by_basename (infos);
     GHashTableIter iter;
+    gpointer name, uris;
 
-    fav_uris = g_hash_table_get_keys (infos);
+    g_hash_table_iter_init (&iter, groups);
 
-    for (ptr = fav_uris; ptr != NULL; ptr = ptr->next)
+    while (g_hash_table_iter_next (&iter, &name, &uris))
     {
-        GList *uris;
-        gboolean first;
-        const gchar *uri = (gchar *) ptr->data;
-        gchar *original_display_name = g_path_get_basename (uri);
-
-        // A list in the table is never empty, so no list means a new name.
-        uris = g_hash_table_lookup (lists_of_keys_by_basename, original_display_name);
-        first = (uris == NULL);
-
-        // this could be prepend, but then the value in the table would have to be replaced
-        uris = g_list_append (uris, g_strdup (uri));
-        if (first)
+        if (((GPtrArray *) uris)->len > 1)
         {
-            g_hash_table_insert (lists_of_keys_by_basename,
-                                 g_strdup (original_display_name),
-                                 uris);
+            tell_apart (infos, name, uris);
         }
-
-        g_free (original_display_name);
     }
 
-    g_list_free (fav_uris);
-
-    gpointer key, value;
-
-    g_hash_table_iter_init (&iter, lists_of_keys_by_basename);
-
-    while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-        GList *same_names_list, *uri_ptr;
-        gchar *common_display_name = NULL;
-
-        if (((GList *) value)->next == NULL)
-        {
-            // Single member of current common name list;
-            g_list_free_full ((GList *) value, g_free);
-            continue;
-        }
-        // Now we know we have a list of uris that would have identical display names
-        // Add a part of the uri after each to distinguish them.
-        common_display_name = g_uri_unescape_string ((const gchar *) key, NULL);
-        same_names_list = (GList *) value;
-
-        /* The display name is the favorites:/// identity, so within a colliding
-         * group it must come out unique. Borrowed set of the names already
-         * handed out this pass (values live on in info->display_name). */
-        GHashTable *taken = g_hash_table_new (g_str_hash, g_str_equal);
-
-        for (uri_ptr = same_names_list; uri_ptr != NULL; uri_ptr = uri_ptr->next)
-        {
-            NemoFavoriteInfo *info;
-            GFile *uri_file, *parent_file;
-            GString *new_display_string;
-            const gchar *current_uri;
-            gchar *parent_label;
-
-            current_uri = (const gchar *) uri_ptr->data;
-
-            uri_file = g_file_new_for_uri (current_uri);
-            parent_file = g_file_get_parent (uri_file);
-
-            new_display_string = g_string_new (common_display_name);
-            g_string_append (new_display_string, "  (");
-            parent_label = favorite_parent_label (parent_file, current_uri);
-            g_string_append (new_display_string, parent_label);
-            g_string_append_c (new_display_string, ')');
-            g_free (parent_label);
-
-            /* Same basename and same parent label still collides - keep the
-             * label but append a counter until it is unique. */
-            if (g_hash_table_contains (taken, new_display_string->str))
-            {
-                guint n = 2;
-                gsize base_len = new_display_string->len;
-
-                do {
-                    g_string_truncate (new_display_string, base_len);
-                    g_string_append_printf (new_display_string, " %u", n++);
-                } while (g_hash_table_contains (taken, new_display_string->str));
-            }
-
-            g_object_unref (uri_file);
-            g_clear_object (&parent_file);
-
-            // Look up the info from our master table
-            info = g_hash_table_lookup (infos, current_uri);
-            g_free (info->display_name);
-
-            info->display_name = g_string_free (new_display_string, FALSE);
-            g_hash_table_add (taken, info->display_name);
-        }
-
-        g_hash_table_destroy (taken);
-
-        g_free (common_display_name);
-        g_list_free_full (same_names_list, g_free);
-    }
-
-    // We freed the individual lists just above, only the keys will need
-    // freed here.
-    g_hash_table_destroy (lists_of_keys_by_basename);
+    g_hash_table_unref (groups);
 }
 
 static void
@@ -1135,12 +1122,18 @@ lookup_display_name (G_GNUC_UNUSED gpointer key,
 {
     NemoFavoriteInfo *info = (NemoFavoriteInfo *) value;
 
-    if (g_strcmp0 (info->display_name, (const gchar *) user_data) == 0)
-    {
-        return TRUE;
-    }
+    return g_strcmp0 (info->display_name, (const gchar *) user_data) == 0;
+}
 
-    return FALSE;
+/* Callers hold infos_lock.
+ * Returns: (transfer none) (nullable) */
+static NemoFavoriteInfo *
+find_by_name_locked (NemoFavoritesPrivate *priv,
+                     const gchar          *display_name)
+{
+    return g_hash_table_find (priv->infos,
+                              (GHRFunc) lookup_display_name,
+                              (gpointer) display_name);
 }
 
 /**
@@ -1168,9 +1161,7 @@ nemo_favorites_find_by_display_name (NemoFavorites *favorites,
 
     g_rec_mutex_lock (&infos_lock);
 
-    info = g_hash_table_find (priv->infos,
-                              (GHRFunc) lookup_display_name,
-                              (gpointer) display_name);
+    info = find_by_name_locked (priv, display_name);
 
     g_rec_mutex_unlock (&infos_lock);
 
@@ -1192,9 +1183,7 @@ _nemo_favorites_dup_by_display_name (NemoFavorites *favorites,
 
     g_rec_mutex_lock (&infos_lock);
 
-    info = g_hash_table_find (priv->infos,
-                              (GHRFunc) lookup_display_name,
-                              (gpointer) display_name);
+    info = find_by_name_locked (priv, display_name);
 
     copy = info != NULL ? nemo_favorite_info_copy (info) : NULL;
 

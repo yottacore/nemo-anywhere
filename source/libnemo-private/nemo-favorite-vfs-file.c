@@ -713,11 +713,26 @@ file_query_writable_namespaces (GFile         *file,
     return list;
 }
 
+/* A row is "type==name==value". One written by hand with no "==" has no name, and is nobody's. */
+static gboolean
+row_is_for (const gchar *row,
+            const gchar *attr_name)
+{
+    gchar **t_n_v = g_strsplit (row, "==", 3);
+    gboolean ours = t_n_v[0] != NULL && t_n_v[1] != NULL && strcmp (t_n_v[1], attr_name) == 0;
+
+    g_strfreev (t_n_v);
+
+    return ours;
+}
+
+/* Puts entry where the name's first row was, or at the end, and drops the name's other rows. With no entry it only drops them. */
 static void
-remove_root_metadata (const gchar *attr_name)
+rewrite_root_metadata (const gchar *attr_name,
+                       const gchar *entry)
 {
     GPtrArray *new_array;
-    gchar **old_metadata, **new_metadata;
+    gchar **old_metadata;
     NemoConfigGroup *group;
     gint i;
 
@@ -734,35 +749,39 @@ remove_root_metadata (const gchar *attr_name)
         return;
     }
 
-    new_array = g_ptr_array_new ();
+    new_array = g_ptr_array_new_with_free_func (g_free);
 
     for (i = 0; old_metadata[i] != NULL; i++)
     {
-        gchar **t_n_v;
-
-        t_n_v = g_strsplit (old_metadata[i], "==", 3);
-
-        /* An entry with no "==" splits to one element, so t_n_v[1] is the
-           terminator and t_n_v[2] would be past the end - keep the row rather
-           than read off it. */
-        if (t_n_v[0] == NULL || t_n_v[1] == NULL ||
-            g_strcmp0 (t_n_v[1], attr_name) != 0)
+        if (!row_is_for (old_metadata[i], attr_name))
         {
             g_ptr_array_add (new_array, g_strdup (old_metadata[i]));
         }
+        else if (entry != NULL)
+        {
+            g_ptr_array_add (new_array, g_strdup (entry));
+            entry = NULL;
+        }
+    }
 
-        g_strfreev (t_n_v);
+    if (entry != NULL)
+    {
+        g_ptr_array_add (new_array, g_strdup (entry));
     }
 
     g_ptr_array_add (new_array, NULL);
     g_strfreev (old_metadata);
 
-    new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
-
-    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
-    g_strfreev (new_metadata);
+    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_array->pdata);
+    g_ptr_array_unref (new_array);
 
     g_rec_mutex_unlock (&root_metadata_write_lock);
+}
+
+static void
+remove_root_metadata (const gchar *attr_name)
+{
+    rewrite_root_metadata (attr_name, NULL);
 }
 
 static void
@@ -770,25 +789,7 @@ set_or_update_root_metadata (const gchar        *attr_name,
                              const gpointer      value,
                              GFileAttributeType  type)
 {
-    GPtrArray *new_array;
-    gchar **old_metadata, **new_metadata;
-    gint i;
-    gchar *entry;
-    gboolean exists;
-    NemoConfigGroup *group;
-
-    g_rec_mutex_lock (&root_metadata_write_lock);
-
-    G_LOCK (settings);
-    group = settings;
-    old_metadata = nemo_config_get_strv (group, FAVORITE_DCONF_METADATA_KEY);
-    G_UNLOCK (settings);
-
-    if (old_metadata == NULL)
-    {
-        g_rec_mutex_unlock (&root_metadata_write_lock);
-        return;
-    }
+    g_autofree gchar *entry = NULL;
 
     switch (type)
     {
@@ -806,54 +807,10 @@ set_or_update_root_metadata (const gchar        *attr_name,
         }
         default:
             g_warn_if_reached ();
-            g_strfreev (old_metadata);
-            g_rec_mutex_unlock (&root_metadata_write_lock);
             return;
     }
 
-    exists = FALSE;
-    new_array = g_ptr_array_new ();
-
-    for (i = 0; old_metadata[i] != NULL; i++)
-    {
-        gchar **t_n_v;
-
-        t_n_v = g_strsplit (old_metadata[i], "==", 3);
-
-        /* Same guard as the remove path: a row with no "==" has no t_n_v[1].
-         * A second row for the same name, written by hand, is dropped, since
-         * entry can only be in the list once or it's freed twice. */
-        if (t_n_v[0] != NULL && t_n_v[1] != NULL &&
-            g_strcmp0 (t_n_v[1], attr_name) == 0)
-        {
-            if (!exists)
-            {
-                g_ptr_array_add (new_array, entry);
-            }
-            exists = TRUE;
-        }
-        else
-        {
-            g_ptr_array_add (new_array, g_strdup (old_metadata[i]));
-        }
-
-        g_strfreev (t_n_v);
-    }
-
-    if (!exists)
-    {
-        g_ptr_array_add (new_array, entry);
-    }
-
-    g_ptr_array_add (new_array, NULL);
-    g_strfreev (old_metadata);
-
-    new_metadata = (gchar **) g_ptr_array_free (new_array, FALSE);
-
-    nemo_config_set_strv (group, FAVORITE_DCONF_METADATA_KEY, (const gchar * const *) new_metadata);
-    g_strfreev (new_metadata);
-
-    g_rec_mutex_unlock (&root_metadata_write_lock);
+    rewrite_root_metadata (attr_name, entry);
 }
 
 static gboolean
