@@ -26,16 +26,17 @@
  * does read - has no name to register it under. So the drag is ours, the same
  * way the clipboard is, and for the same reason.
  *
- * What goes in it is what Explorer puts in its own drags: CF_HDROP, the shell's
- * id list, and the preferred effect. Nemo's own formats ride along beside them
- * under their toolkit names, so a drop back into one of our own windows still
- * arrives as the icon list the drop code has always read.
+ * What goes in it is what Explorer puts in its own drags: CF_HDROP and the shell's
+ * id list. No preferred effect, since Explorer doesn't put one in either. Nemo's own
+ * formats ride along beside them under their toolkit names, so a drop back into one of
+ * our own windows still arrives as the icon list the drop code has always read.
  */
 
 #include <config.h>
 
 #include "nemo-dnd-win32.h"
 #include "nemo-drop-win32.h"
+#include "nemo-ole-win32.h"
 
 #include "nemo-file-operations.h"
 #include "nemo-file-utilities.h"
@@ -53,15 +54,7 @@
  * that one, so our own windows have to be listening on it too. */
 #define OLE_DND_ENV "GDK_WIN32_USE_EXPERIMENTAL_OLE2_DND"
 
-/* Nemo's own payloads, under the names the toolkit registers them as. */
-#define ICON_LIST_FORMAT L"x-special/gnome-icon-list"
-#define URI_LIST_FORMAT  L"text/uri-list"
-
-/* The shell's own names. The CFSTR_ macros follow whether UNICODE is defined,
- * which it isn't here, so they are spelled out wide. */
-#define SHELL_ID_LIST_FORMAT L"Shell IDList Array"
 /* #define PREFERRED_EFFECT_FORMAT L"Preferred DropEffect" - none is offered, see nemo_dnd_win32_data_object */
-#define PERFORMED_EFFECT_FORMAT L"Performed DropEffect"
 
 #ifndef CLR_NONE
 #define CLR_NONE 0xFFFFFFFFL
@@ -89,95 +82,6 @@ typedef struct {
 } DropSource;
 
 /* Blocks and formats */
-
-static HGLOBAL
-block_from (gconstpointer data, gsize len)
-{
-	HGLOBAL block;
-	gpointer copy;
-
-	block = GlobalAlloc (GMEM_MOVEABLE, len);
-	if (block == NULL) {
-		return NULL;
-	}
-
-	copy = GlobalLock (block);
-	if (copy == NULL) {
-		GlobalFree (block);
-		return NULL;
-	}
-	memcpy (copy, data, len);
-	GlobalUnlock (block);
-
-	return block;
-}
-
-static HGLOBAL
-block_copy (HGLOBAL block)
-{
-	SIZE_T len;
-	HGLOBAL copy;
-	gconstpointer from;
-
-	len = GlobalSize (block);
-	from = GlobalLock (block);
-	copy = from != NULL ? block_from (from, len) : NULL;
-	GlobalUnlock (block);
-
-	return copy;
-}
-
-/* A DROPFILES header, then the paths as wide strings one after another, each
- * ended with a nul and one more nul closing the list. */
-static HGLOBAL
-hdrop_block (gchar **paths)
-{
-	GArray *wide;
-	DROPFILES header;
-	HGLOBAL block;
-	gunichar2 end = 0;
-	guint i;
-
-	wide = g_array_new (FALSE, FALSE, sizeof (gunichar2));
-
-	for (i = 0; paths[i] != NULL; i++) {
-		glong written = 0;
-		gunichar2 *one = g_utf8_to_utf16 (paths[i], -1, NULL, &written, NULL);
-
-		if (one == NULL) {
-			g_array_free (wide, TRUE);
-			return NULL;
-		}
-
-		g_array_append_vals (wide, one, written + 1);
-		g_free (one);
-	}
-
-	g_array_append_val (wide, end);
-
-	memset (&header, 0, sizeof (header));
-	header.pFiles = sizeof (header);
-	header.fWide = TRUE;
-
-	block = GlobalAlloc (GMEM_MOVEABLE,
-			     sizeof (header) + wide->len * sizeof (gunichar2));
-	if (block != NULL) {
-		guchar *copy = GlobalLock (block);
-
-		if (copy != NULL) {
-			memcpy (copy, &header, sizeof (header));
-			memcpy (copy + sizeof (header), wide->data,
-				wide->len * sizeof (gunichar2));
-			GlobalUnlock (block);
-		} else {
-			GlobalFree (block);
-			block = NULL;
-		}
-	}
-
-	g_array_free (wide, TRUE);
-	return block;
-}
 
 /* An id list runs to a zero-length item, and its own 2 bytes count. */
 static guint
@@ -380,8 +284,8 @@ data_get_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *out)
 	/* Only another nemo asks for these, and it moves the files itself, so a
 	 * move must not also remove them here. Covers a second copy of nemo in
 	 * its own process as well as this one. */
-	if (want->cfFormat == RegisterClipboardFormatW (ICON_LIST_FORMAT) ||
-	    want->cfFormat == RegisterClipboardFormatW (URI_LIST_FORMAT)) {
+	if (want->cfFormat == RegisterClipboardFormatW (NEMO_OLE_ICON_LIST_FORMAT) ||
+	    want->cfFormat == RegisterClipboardFormatW (NEMO_OLE_URI_LIST_FORMAT)) {
 		self->read_own = TRUE;
 	}
 
@@ -390,7 +294,7 @@ data_get_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *out)
 
 	switch (entry->medium.tymed) {
 	case TYMED_HGLOBAL:
-		out->hGlobal = block_copy (entry->medium.hGlobal);
+		out->hGlobal = nemo_ole_win32_block_copy (entry->medium.hGlobal);
 		if (out->hGlobal == NULL) {
 			return E_OUTOFMEMORY;
 		}
@@ -453,7 +357,7 @@ data_set_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *medium, BOOL take
 	} else if (medium->tymed == TYMED_HGLOBAL) {
 		memset (&mine, 0, sizeof (mine));
 		mine.tymed = TYMED_HGLOBAL;
-		mine.hGlobal = block_copy (medium->hGlobal);
+		mine.hGlobal = nemo_ole_win32_block_copy (medium->hGlobal);
 		if (mine.hGlobal == NULL) {
 			return E_OUTOFMEMORY;
 		}
@@ -461,7 +365,7 @@ data_set_data (IDataObject *iface, FORMATETC *want, STGMEDIUM *medium, BOOL take
 		return E_NOTIMPL;
 	}
 
-	if (want->cfFormat == RegisterClipboardFormatW (PERFORMED_EFFECT_FORMAT) &&
+	if (want->cfFormat == RegisterClipboardFormatW (NEMO_OLE_PERFORMED_EFFECT_FORMAT) &&
 	    mine.tymed == TYMED_HGLOBAL && GlobalSize (mine.hGlobal) >= sizeof (DWORD)) {
 		const DWORD *said = GlobalLock (mine.hGlobal);
 
@@ -964,8 +868,8 @@ nemo_dnd_win32_data_object (const char *uri_list, const char *icon_list)
 	self->ref = 1;
 	self->formats = g_array_new (FALSE, FALSE, sizeof (DragFormat));
 
-	format_add (self, CF_HDROP, hdrop_block (paths));
-	format_add (self, RegisterClipboardFormatW (SHELL_ID_LIST_FORMAT),
+	format_add (self, CF_HDROP, nemo_ole_win32_hdrop_block (paths));
+	format_add (self, RegisterClipboardFormatW (NEMO_OLE_SHELL_ID_LIST_FORMAT),
 		    shell_id_list_block (paths));
 
 	/* No preferred effect goes in. Explorer doesn't put one in its own drags
@@ -974,12 +878,12 @@ nemo_dnd_win32_data_object (const char *uri_list, const char *icon_list)
 	 * The effects mask says what the drag allows instead. */
 
 	if (icon_list != NULL) {
-		format_add (self, RegisterClipboardFormatW (ICON_LIST_FORMAT),
-			    block_from (icon_list, strlen (icon_list)));
+		format_add (self, RegisterClipboardFormatW (NEMO_OLE_ICON_LIST_FORMAT),
+			    nemo_ole_win32_block_from (icon_list, strlen (icon_list)));
 	}
 
-	format_add (self, RegisterClipboardFormatW (URI_LIST_FORMAT),
-		    block_from (uri_list, strlen (uri_list)));
+	format_add (self, RegisterClipboardFormatW (NEMO_OLE_URI_LIST_FORMAT),
+		    nemo_ole_win32_block_from (uri_list, strlen (uri_list)));
 
 	g_strfreev (paths);
 
