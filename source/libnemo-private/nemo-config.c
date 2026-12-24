@@ -2171,11 +2171,66 @@ nemo_config_set_share_func (NemoConfigShareFunc func,
 		old_destroy (old_data);
 }
 
+/* What the file had for @k when it was last read or written. */
+static PendingValue *
+on_disk_locked (const NemoConfigKey *k, shcl_doc **disk)
+{
+	if (*disk == NULL && last_written != NULL)
+		*disk = shcl_parse (last_written, last_written_len);
+	return *disk != NULL ? read_value_locked (*disk, k) : g_new0 (PendingValue, 1);
+}
+
+/* One change from another copy, which is freed. @disk is the last written text parsed, made here when first needed and kept for the next call. Returns whether the value here changed. */
+static gboolean
+take_change_locked (PendingValue *theirs, gint64 when, guint64 origin, shcl_doc **disk)
+{
+	const NemoConfigKey *k = theirs->key;
+	PendingValue        *mine = read_value_locked (config_doc, k);
+	Stamp               *stamp = &key_stamps[key_index (k)];
+	gboolean             same = same_value (theirs, mine);
+	gboolean             changed = FALSE;
+
+	if (!stamp_beats (when, origin, stamp)) {
+		PendingValue *ours = g_hash_table_lookup (set_here, k);
+
+		/* Set at the same moment as ours, and ours won. */
+		if (!same) {
+			g_hash_table_replace (beaten_keys, (gpointer) k, g_steal_pointer (&theirs));
+		} else if (ours != NULL && !same_value (ours, mine)) {
+			/* Their save reached us before this did, and we read theirs from the file. Ours still wins, and is ours to write. */
+			apply_value_locked (ours);
+			schedule_save (k);
+			changed = TRUE;
+		}
+		goto out;
+	}
+
+	stamp->when = when;
+	stamp->origin = origin;
+	g_hash_table_remove (set_here, k);
+	if (!same) {
+		/* Theirs is newer than whatever was set here, so it is theirs to save and to tell about. */
+		g_hash_table_remove (pending_keys, k);
+		g_hash_table_remove (outgoing, k);
+		if (!g_hash_table_contains (held_keys, k))
+			g_hash_table_insert (held_keys, (gpointer) k, on_disk_locked (k, disk));
+		g_hash_table_remove (beaten_keys, k);
+		apply_value_locked (theirs);
+		changed = TRUE;
+	}
+
+out:
+	if (theirs != NULL)
+		pending_value_free (theirs);
+	pending_value_free (mine);
+	return changed;
+}
+
 void
 nemo_config_take_shared (GVariant *changes)
 {
 	GVariantIter *iter;
-	GPtrArray    *changed = g_ptr_array_new ();
+	GPtrArray    *changed;
 	const char   *path;
 	gint64        when;
 	gboolean      present;
@@ -2186,76 +2241,27 @@ nemo_config_take_shared (GVariant *changes)
 
 	g_return_if_fail (g_variant_is_of_type (changes, G_VARIANT_TYPE (NEMO_CONFIG_SHARED_TYPE)));
 
-	/* A copy is listed before it reads the file only if this is reached
-	 * first; after that its file watch has whatever was saved. */
-	if (!config_ready) {
-		g_ptr_array_free (changed, TRUE);
+	/* A copy is listed before it reads the file only if this is reached first; after that its file watch has whatever was saved. */
+	if (!config_ready)
 		return;
-	}
 
+	changed = g_ptr_array_new ();
 	g_variant_get (changes, "(ta(sxbaay))", &origin, &iter);
 	g_mutex_lock (&config_lock);
 	while (g_variant_iter_next (iter, "(&sxb@aay)", &path, &when, &present, &values)) {
 		const NemoConfigKey *k = find_key (NULL, path);
-		PendingValue        *theirs, *mine;
-		Stamp               *stamp;
 
 		clock_seen = MAX (clock_seen, when);
-		if (k == NULL || origin == own_origin) {
-			g_variant_unref (values);
-			continue;
-		}
+		if (k != NULL && origin != own_origin) {
+			PendingValue *theirs = g_new0 (PendingValue, 1);
 
-		theirs = g_new0 (PendingValue, 1);
-		theirs->key = k;
-		theirs->present = present;
-		theirs->values = g_variant_dup_bytestring_array (values, NULL);
-		g_variant_unref (values);
-		mine = read_value_locked (config_doc, k);
-		stamp = &key_stamps[key_index (k)];
-
-		if (!stamp_beats (when, origin, stamp)) {
-			PendingValue *ours = g_hash_table_lookup (set_here, k);
-
-			/* Set at the same moment as ours, and ours won. */
-			if (!same_value (theirs, mine)) {
-				g_hash_table_replace (beaten_keys, (gpointer) k, theirs);
-				theirs = NULL;
-			} else if (ours != NULL && !same_value (ours, mine)) {
-				/* Their save reached us before this did, and we read theirs
-				 * from the file. Ours still wins, and is ours to write. */
-				apply_value_locked (ours);
-				schedule_save (k);
+			theirs->key = k;
+			theirs->present = present;
+			theirs->values = g_variant_dup_bytestring_array (values, NULL);
+			if (take_change_locked (theirs, when, origin, &disk))
 				g_ptr_array_add (changed, (gpointer) k);
-			}
-		} else if (!same_value (theirs, mine)) {
-			stamp->when = when;
-			stamp->origin = origin;
-			g_hash_table_remove (set_here, k);
-			/* Theirs is newer than whatever was set here, so it is theirs to
-			 * save and to tell about. */
-			g_hash_table_remove (pending_keys, k);
-			g_hash_table_remove (outgoing, k);
-			if (!g_hash_table_contains (held_keys, k)) {
-				if (disk == NULL)
-					disk = last_written != NULL
-						? shcl_parse (last_written, last_written_len)
-						: NULL;
-				g_hash_table_insert (held_keys, (gpointer) k,
-				                     disk != NULL ? read_value_locked (disk, k)
-				                                  : g_new0 (PendingValue, 1));
-			}
-			g_hash_table_remove (beaten_keys, k);
-			apply_value_locked (theirs);
-			g_ptr_array_add (changed, (gpointer) k);
-		} else {
-			stamp->when = when;
-			stamp->origin = origin;
-			g_hash_table_remove (set_here, k);
 		}
-		if (theirs != NULL)
-			pending_value_free (theirs);
-		pending_value_free (mine);
+		g_variant_unref (values);
 	}
 	g_mutex_unlock (&config_lock);
 	g_variant_iter_free (iter);
