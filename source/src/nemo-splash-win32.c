@@ -40,7 +40,7 @@
 #define SPLASH_W		460
 #define SPLASH_H		250
 #define SPLASH_PAD		18
-#define LOG_LINES		10		/* the window the user asked for */
+#define LOG_LINES		10
 #define LINE_H			15
 
 /* Kept rather than trimmed to LOG_LINES so a line already half scrolled off
@@ -370,7 +370,7 @@ make_fonts (void)
 static DWORD WINAPI
 splash_main (G_GNUC_UNUSED LPVOID data)
 {
-	WNDCLASSEXW cls;
+	WNDCLASSEXW cls = { 0 };
 	HINSTANCE   instance = GetModuleHandleW (NULL);
 	HDC         screen;
 	HWND        window;
@@ -395,7 +395,6 @@ splash_main (G_GNUC_UNUSED LPVOID data)
 	MultiByteToWideChar (CP_UTF8, 0, nemo_version_string (), -1, version_text,
 			     (int) G_N_ELEMENTS (version_text));
 
-	memset (&cls, 0, sizeof (cls));
 	cls.cbSize = sizeof (cls);
 	cls.lpfnWndProc = splash_proc;
 	cls.hInstance = instance;

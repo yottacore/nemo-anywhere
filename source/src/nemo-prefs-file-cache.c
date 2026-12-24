@@ -108,13 +108,15 @@ usage_in_thread (GTask *task, G_GNUC_UNUSED gpointer source, gpointer task_data,
 
 	/* New rows sit in the journal until it is folded back in, so the main
 	 * file alone can read as nearly empty. */
-	if (path != NULL && g_stat (path, &info) == 0)
+	if (path != NULL && g_stat (path, &info) == 0) {
 		usage->file_bytes = info.st_size;
+	}
 	if (path != NULL) {
 		g_autofree char *wal = g_strconcat (path, "-wal", NULL);
 
-		if (g_stat (wal, &info) == 0)
+		if (g_stat (wal, &info) == 0) {
 			usage->file_bytes += info.st_size;
+		}
 	}
 
 	g_task_return_boolean (task, TRUE);
@@ -128,8 +130,9 @@ usage_done (G_GNUC_UNUSED GObject *source, GAsyncResult *res, G_GNUC_UNUSED gpoi
 	g_autofree char *size = NULL;
 	g_autofree char *line = NULL;
 
-	if (page == NULL)
+	if (page == NULL) {
 		return;
+	}
 
 	if (!usage->opened) {
 		line = g_strdup (_("The cache couldn't be opened."));
@@ -233,8 +236,9 @@ empty_done (G_GNUC_UNUSED GObject *source, GAsyncResult *res, gpointer user_data
 	Page *page = page_from_ref (user_data);
 	gboolean emptied = g_task_propagate_boolean (G_TASK (res), NULL);
 
-	if (page != NULL)
+	if (page != NULL) {
 		refresh_usage (page, emptied ? _("Emptied.") : _("Emptying didn't work."));
+	}
 }
 
 static void
@@ -263,8 +267,9 @@ empty_clicked (GtkButton *button, Page *page)
 	gtk_widget_destroy (ask);
 	g_object_unref (ask);
 
-	if (answer != GTK_RESPONSE_ACCEPT)
+	if (answer != GTK_RESPONSE_ACCEPT) {
 		return;
+	}
 
 	set_busy (page, TRUE);
 	gtk_label_set_text (page->usage, _("Emptying..."));

@@ -78,7 +78,6 @@ static const struct {
 	[FIELD_EXPANDERS] = { "list_view_show_expanders_checkbutton", KIND_CHECK, &nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_ENABLE_EXPANSION, NEMO_METADATA_KEY_LIST_VIEW_ENABLE_EXPANSION },
 };
 
-/* Same order as the view combo's rows. */
 /* The rows of the shared view dropdown, in View menu order */
 static const char * const view_iids[] = {
 	NEMO_LIST_VIEW_IID,

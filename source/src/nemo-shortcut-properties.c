@@ -203,7 +203,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 		const char *value = *field_slot (editor, field);
 
 		g_free (text);
-		gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
+		gtk_label_set_xalign (GTK_LABEL (label), 0.0);
 		gtk_size_group_add_widget (label_size_group, label);
 
 		gtk_widget_set_hexpand (entry, TRUE);
