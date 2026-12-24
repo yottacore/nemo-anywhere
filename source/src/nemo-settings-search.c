@@ -871,9 +871,13 @@ row_activated (G_GNUC_UNUSED GtkListBox *box, GtkListBoxRow *row, SearchState *s
 	go_to (state, row);
 }
 
+/* go_to leaves its rows behind, hidden and still selected. */
 static void
 entry_activated (G_GNUC_UNUSED GtkEntry *entry, SearchState *state)
 {
+	if (!gtk_widget_get_visible (state->scroll)) {
+		return;
+	}
 	go_to (state, gtk_list_box_get_selected_row (GTK_LIST_BOX (state->results)));
 }
 

@@ -1092,6 +1092,14 @@ test_search (GtkWidget *dialog)
 	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == reverse);
 	check (gtk_style_context_has_class (gtk_widget_get_style_context (reverse), "nemo-settings-found"));
 
+	/* Enter in the empty field goes nowhere. */
+	click_row (sidebar, "Advanced");
+	settle ();
+	GtkWidget *before = gtk_stack_get_visible_child (GTK_STACK (stack));
+	g_signal_emit_by_name (entry, "activate");
+	settle ();
+	check (gtk_stack_get_visible_child (GTK_STACK (stack)) == before);
+
 	/* A click on a match does the same. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
 	settle ();
