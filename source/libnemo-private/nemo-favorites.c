@@ -1177,30 +1177,9 @@ nemo_favorites_find_by_display_name (NemoFavorites *favorites,
     return info;
 }
 
-/* The two below exist so the vfs, which runs on GIO worker threads, never holds
- * a borrowed pointer into a table the main thread may replace. */
-gboolean
-_nemo_favorites_has_display_name (NemoFavorites *favorites,
-                                  const gchar   *display_name)
-{
-    g_return_val_if_fail (NEMO_IS_FAVORITES (favorites), FALSE);
-    g_return_val_if_fail (display_name != NULL, FALSE);
-
-    NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
-    gboolean found;
-
-    g_rec_mutex_lock (&infos_lock);
-
-    found = g_hash_table_find (priv->infos,
-                               (GHRFunc) lookup_display_name,
-                               (gpointer) display_name) != NULL;
-
-    g_rec_mutex_unlock (&infos_lock);
-
-    return found;
-}
-
-/* Returns: (transfer full): free with nemo_favorite_info_free */
+/* For the vfs, which runs on GIO worker threads, so it never holds a borrowed
+ * pointer into a table the main thread may replace.
+ * Returns: (transfer full): free with nemo_favorite_info_free */
 NemoFavoriteInfo *
 _nemo_favorites_dup_by_display_name (NemoFavorites *favorites,
                                      const gchar   *display_name)

@@ -50,7 +50,7 @@ next_file (GFileEnumerator *enumerator,
     while (priv->current_pos != NULL && info == NULL)
     {
         const gchar *display_name = (const gchar *) priv->current_pos->data;
-        gchar *uri;
+        NemoFavoriteInfo *favorite;
         GFile *file;
 
         /* Advance before doing anything else: every way out of an iteration has
@@ -58,7 +58,10 @@ next_file (GFileEnumerator *enumerator,
          * piling a fresh GError onto *error each pass. */
         priv->current_pos = priv->current_pos->next;
 
-        if (!_nemo_favorites_has_display_name (nemo_favorites_get_default (), display_name))
+        /* Looked up once. A second look by the file could miss one that was here for the first, and end the listing. */
+        favorite = _nemo_favorites_dup_by_display_name (nemo_favorites_get_default (), display_name);
+
+        if (favorite == NULL)
         {
             /* Went away between the listing being taken and us reaching it.
              * Skip it - failing here would throw away the whole folder over one
@@ -67,8 +70,8 @@ next_file (GFileEnumerator *enumerator,
             continue;
         }
 
-        uri = nemo_path_to_fav_uri (display_name);
-        file = g_file_new_for_uri (uri);
+        file = _nemo_favorite_vfs_file_new_for_info (favorite);
+        nemo_favorite_info_free (favorite);
 
         info = g_file_query_info (file,
                                   priv->attributes,
@@ -77,7 +80,6 @@ next_file (GFileEnumerator *enumerator,
                                   error);
 
         g_object_unref (file);
-        g_free (uri);
 
         if (info == NULL)
         {
