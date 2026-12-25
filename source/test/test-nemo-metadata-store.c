@@ -501,7 +501,7 @@ test_rename (void)
 	check (info_is ("file:///tmp/elsewhere2", "sib-key", NULL));
 }
 
-/* What the ones before it set. The loader runs on every start of the program, so the text is enough. */
+/* What the ones before it set. The loader runs on every start of the program, so that way the text is enough. */
 static void
 test_saved_file (void)
 {
@@ -558,6 +558,7 @@ main (int argc, char **argv)
 	}
 
 	tmpdir = test_scratch_config_home ("nemo-metastore-test-XXXXXX");
+	g_assert_nonnull (tmpdir);
 	self_path = g_canonicalize_filename (argv[0], NULL);
 	run ();
 	g_free (self_path);
