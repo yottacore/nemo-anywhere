@@ -642,6 +642,20 @@ run_conflict_dialog (gpointer user_data)
 	return FALSE;
 }
 
+/* Asks on the main loop, with the progress paused unless it already was. */
+static void
+ask_paused (NemoArchiveHostJob *job,
+	    GSourceFunc         func,
+	    gpointer            ask)
+{
+	gboolean paused_here = nemo_progress_info_pause (job->progress);
+
+	g_io_scheduler_job_send_to_mainloop (job->io_job, func, ask, NULL);
+	if (paused_here) {
+		nemo_progress_info_resume (job->progress);
+	}
+}
+
 static void
 job_conflict (gpointer           data,
 	      const ArcConflict *question,
@@ -649,15 +663,10 @@ job_conflict (gpointer           data,
 {
 	NemoArchiveHostJob *job = data;
 	ConflictAsk ask = { job, question, answer };
-	gboolean paused_here;
 
 	g_return_if_fail (job->io_job != NULL);
 
-	paused_here = nemo_progress_info_pause (job->progress);
-	g_io_scheduler_job_send_to_mainloop (job->io_job, run_conflict_dialog, &ask, NULL);
-	if (paused_here) {
-		nemo_progress_info_resume (job->progress);
-	}
+	ask_paused (job, run_conflict_dialog, &ask);
 
 	/* The whole job stops, and one paused by hand wakes up to stop. */
 	if (answer->response == ARC_CONFLICT_CANCEL) {
@@ -728,15 +737,10 @@ job_password (gpointer    data,
 {
 	NemoArchiveHostJob *job = data;
 	PasswordAsk ask = { job, archive_name, NULL };
-	gboolean paused_here;
 
 	g_return_val_if_fail (job->io_job != NULL, NULL);
 
-	paused_here = nemo_progress_info_pause (job->progress);
-	g_io_scheduler_job_send_to_mainloop (job->io_job, run_password_dialog, &ask, NULL);
-	if (paused_here) {
-		nemo_progress_info_resume (job->progress);
-	}
+	ask_paused (job, run_password_dialog, &ask);
 
 	return ask.password;
 }

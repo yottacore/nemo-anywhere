@@ -767,11 +767,11 @@ eel_gtk_notebook_keep_focus_off_tabs (GtkNotebook *notebook)
 }
 
 static void
-list_box_row_added_cb (G_GNUC_UNUSED GtkContainer *box,
-                       GtkWidget    *row,
-                       G_GNUC_UNUSED gpointer      user_data)
+child_added_refuses_focus_cb (G_GNUC_UNUSED GtkContainer *container,
+                              GtkWidget                  *child,
+                              G_GNUC_UNUSED gpointer      user_data)
 {
-    eel_gtk_widget_refuse_focus (row);
+    eel_gtk_widget_refuse_focus (child);
 }
 
 static gboolean
@@ -800,7 +800,7 @@ eel_gtk_list_box_keep_focus_off_rows (GtkListBox *box)
     }
     g_list_free (rows);
 
-    g_signal_connect_after (box, "add", G_CALLBACK (list_box_row_added_cb), NULL);
+    g_signal_connect_after (box, "add", G_CALLBACK (child_added_refuses_focus_cb), NULL);
     g_signal_connect (box, "focus", G_CALLBACK (list_box_focus_cb), NULL);
 }
 
@@ -942,14 +942,6 @@ refuse_focus_each (GtkWidget *button, G_GNUC_UNUSED gpointer user_data)
 }
 
 static void
-tab_button_added_cb (G_GNUC_UNUSED GtkContainer *strip,
-                     GtkWidget    *button,
-                     G_GNUC_UNUSED gpointer      user_data)
-{
-    eel_gtk_widget_refuse_focus (button);
-}
-
-static void
 refuse_focus_within (GtkWidget *widget, G_GNUC_UNUSED gpointer data)
 {
     if (GTK_IS_LIST_BOX (widget)) {
@@ -987,7 +979,7 @@ eel_gtk_tabs_keep_focus_off (GtkWidget *tabs)
     } else if (GTK_IS_STACK_SWITCHER (tabs)) {
         // A button per page, made as pages come and go.
         gtk_container_forall (GTK_CONTAINER (tabs), refuse_focus_each, NULL);
-        g_signal_connect_after (tabs, "add", G_CALLBACK (tab_button_added_cb), NULL);
+        g_signal_connect_after (tabs, "add", G_CALLBACK (child_added_refuses_focus_cb), NULL);
     } else {
         refuse_focus_within (tabs, NULL);
     }
