@@ -33,80 +33,30 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <X11/Xlib.h>
-#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
+#include "test-xtest.h"
 #include "test-check.h"
 
 static Display *display;
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-static char **
-child_environ (const char *root)
-{
-	char **envp = g_get_environ ();
-	char *path;
-
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-
-	return envp;
-}
 
 static GPid
 launch (const char *exe, const char *root, const char *err_path)
 {
 	char *folder = g_build_filename (root, "folder", NULL);
 	char *argv[] = { (char *) exe, folder, NULL };
-	char **envp = child_environ (root);
+	char **envp = test_scratch_environ (root);
 	GError *error = NULL;
 	GPid pid = 0;
 	int err_fd;
@@ -130,99 +80,19 @@ launch (const char *exe, const char *root, const char *err_path)
 	return pid;
 }
 
-static int
-ignore_x_error (G_GNUC_UNUSED Display *d, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
-static gboolean
-window_of (Window window, Atom pid_atom, GPid pid)
-{
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
-
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-/* The mapped top-level windows of pid, and the first of them. A menu on show
-   is one of these as well. */
-static int
-windows_of (GPid pid, Window *first)
-{
-	Window root, parent, *children = NULL;
-	unsigned int n = 0, i;
-	Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-	int found = 0;
-
-	XSync (display, False);
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		for (i = 0; i < n; i++) {
-			if (window_of (children[i], pid_atom, pid)) {
-				if (found == 0 && first != NULL) {
-					*first = children[i];
-				}
-				found++;
-			}
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-
-	return found;
-}
-
-static char *
-title_of (Window window)
-{
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	char *title = NULL;
-
-	if (XGetWindowProperty (display, window, XInternAtom (display, "_NET_WM_NAME", False),
-				0, 1024, False, XInternAtom (display, "UTF8_STRING", False),
-				&type, &format, &count, &after, &data) == Success && data != NULL) {
-		title = g_strndup ((const char *) data, count);
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return title;
-}
-
 /* The title starts with the folder's name; what follows is the program's.
    With away set, waits for it to show some other folder instead. */
 static gboolean
-wait_title (Window window, const char *folder, int tenths, gboolean away)
+wait_title (Window window, const char *folder, double seconds, gboolean away)
 {
+	gint64 end = test_deadline (seconds);
 	size_t len = strlen (folder);
-	int i;
 
-	for (i = 0; i < tenths; i++) {
-		char *title = title_of (window);
-		gboolean shows = title != NULL && strncmp (title, folder, len) == 0 &&
-				 (title[len] == '\0' || title[len] == ' ');
+	while (g_get_monotonic_time () < end) {
+		g_autofree char *title = test_x11_title (display, window);
+		gboolean shows = title != NULL && strncmp (title, folder, len) == 0 && (title[len] == '\0' || title[len] == ' ');
 		gboolean other = title != NULL && title[0] != '\0' && !shows;
 
-		g_free (title);
 		if (away ? other : shows) {
 			return TRUE;
 		}
@@ -230,24 +100,6 @@ wait_title (Window window, const char *folder, int tenths, gboolean away)
 	}
 
 	return FALSE;
-}
-
-static void
-press (KeySym modifier, KeySym key)
-{
-	KeyCode mod_code = modifier != NoSymbol ? XKeysymToKeycode (display, modifier) : 0;
-	KeyCode key_code = XKeysymToKeycode (display, key);
-
-	if (mod_code != 0) {
-		XTestFakeKeyEvent (display, mod_code, True, CurrentTime);
-	}
-	XTestFakeKeyEvent (display, key_code, True, CurrentTime);
-	XTestFakeKeyEvent (display, key_code, False, CurrentTime);
-	if (mod_code != 0) {
-		XTestFakeKeyEvent (display, mod_code, False, CurrentTime);
-	}
-	XFlush (display);
-	g_usleep (300 * 1000);
 }
 
 static void
@@ -267,6 +119,7 @@ check_menu_key (const char *exe)
 	char *settings = g_build_filename (root, "config", "nemo-anywhere", "settings.shcl", NULL);
 	Window window = None;
 	gboolean in_tree = FALSE, menu = FALSE;
+	gint64 end;
 	GPid pid;
 	int i;
 
@@ -278,10 +131,11 @@ check_menu_key (const char *exe)
 	pid = launch (exe, root, err_path);
 	check (pid > 0);
 
-	for (i = 0; i < 300 && alive (pid) && windows_of (pid, &window) == 0; i++) {
+	end = test_deadline (30);
+	while (g_get_monotonic_time () < end && test_alive (pid) && test_x11_windows_of (display, pid, &window) == 0) {
 		g_usleep (100 * 1000);
 	}
-	if (window == None || !wait_title (window, "folder", 100, FALSE)) {
+	if (window == None || !wait_title (window, "folder", 10, FALSE)) {
 		g_printerr ("the window never showed the start folder\n");
 		failures++;
 		goto out;
@@ -295,10 +149,10 @@ check_menu_key (const char *exe)
 	   another folder means the tree has the keys. Usually that is folder2,
 	   right below the start folder. On a slow box the tree can still be on
 	   its way to the start folder, and Down goes from wherever it is. */
-	for (i = 0; i < 8 && !in_tree && alive (pid); i++) {
-		press (NoSymbol, XK_F6);
-		press (NoSymbol, XK_Down);
-		in_tree = wait_title (window, "folder", 20, TRUE);
+	for (i = 0; i < 8 && !in_tree && test_alive (pid); i++) {
+		test_xtest_press (display, NoSymbol, XK_F6);
+		test_xtest_press (display, NoSymbol, XK_Down);
+		in_tree = wait_title (window, "folder", 2, TRUE);
 	}
 	check (in_tree);
 	if (!in_tree) {
@@ -306,21 +160,22 @@ check_menu_key (const char *exe)
 		goto out;
 	}
 
-	press (XK_Shift_L, XK_F10);
-	for (i = 0; i < 30 && !menu && alive (pid); i++) {
-		menu = windows_of (pid, NULL) > 1;
+	test_xtest_press (display, XK_Shift_L, XK_F10);
+	end = test_deadline (3);
+	while (!menu && test_alive (pid) && g_get_monotonic_time () < end) {
+		menu = test_x11_windows_of (display, pid, NULL) > 1;
 		if (!menu) {
 			g_usleep (100 * 1000);
 		}
 	}
-	check (alive (pid));
+	check (test_alive (pid));
 	check (menu);
 
-	press (NoSymbol, XK_Escape);
-	check (alive (pid));
+	test_xtest_press (display, NoSymbol, XK_Escape);
+	check (test_alive (pid));
 
 out:
-	if (!alive (pid)) {
+	if (!test_alive (pid)) {
 		char *err = NULL;
 
 		if (g_file_get_contents (err_path, &err, NULL, NULL)) {
@@ -328,7 +183,7 @@ out:
 		}
 		g_free (err);
 	}
-	stop (pid);
+	test_stop (pid);
 	g_free (settings);
 	g_free (err_path);
 	g_free (root);
@@ -355,7 +210,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	XSetErrorHandler (ignore_x_error);
+	XSetErrorHandler (test_x11_ignore_error);
 
 	check_menu_key (argv[1]);
 
