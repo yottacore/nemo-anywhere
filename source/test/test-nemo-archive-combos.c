@@ -106,6 +106,11 @@ static gboolean with_junctions;
 static char *mount_scratch;
 static char *mount_linked;
 static char *mount_sub;
+
+/* What every job here is run from, and the folder the links in a selection lead to. */
+static GtkWidget *window;
+static NemoProgressInfoManager *manager;
+static char *outside;
 static GHashTable *contents;	/* archive path -> GBytes, what's in each file */
 
 static void
@@ -338,7 +343,7 @@ know (const char *name, const char *bytes, gsize length)
 
 /* The twins are over rar's 64 KiB floor for storing a copy once. */
 static GList *
-make_items (const char *items, const char *outside)
+make_items (const char *items)
 {
 	char *sub = g_build_filename (items, "sub", NULL);
 	char *twin = noise (7, 80 * 1024);
@@ -756,7 +761,7 @@ answer_questions (G_GNUC_UNUSED gpointer data)
    started from the archive job is over before anything is looked at.
    Returns how many times the trash asked. */
 static int
-wait_for_jobs (NemoProgressInfoManager *manager)
+wait_for_jobs (void)
 {
 	gint64 give_up_at = g_get_monotonic_time () + (gint64) job_timeout * G_USEC_PER_SEC;
 	guint answer_id = g_timeout_add (20, answer_questions, NULL);
@@ -858,9 +863,8 @@ describe (NemoArchiveFormat format, const Row *row)
 }
 
 static void
-run_row (const char *tmp, const char *outside, int number,
-	 NemoArchiveFormat format, const Row *row, GtkWidget *window,
-	 NemoProgressInfoManager *manager)
+run_row (const char *tmp, int number,
+	 NemoArchiveFormat format, const Row *row)
 {
 	char *name = g_strdup_printf ("case-%03d", number);
 	char *root = g_build_filename (tmp, name, NULL);
@@ -883,7 +887,7 @@ run_row (const char *tmp, const char *outside, int number,
 
 	backend = nemo_archive_pick_backend (format, &options);
 	check (backend != NEMO_ARCHIVE_BACKEND_NONE);
-	sources = make_items (items, outside);
+	sources = make_items (items);
 	g_free (mount_sub);
 	mount_sub = g_build_filename (items, "sub", NULL);
 
@@ -945,7 +949,7 @@ run_row (const char *tmp, const char *outside, int number,
 			    job_timeout);
 		failures++;
 	}
-	asked = wait_for_jobs (manager);
+	asked = wait_for_jobs ();
 	take_dialogs (&warnings, &errors, said);
 
 	check (job_succeeded);
@@ -1088,7 +1092,6 @@ run_row (const char *tmp, const char *outside, int number,
    Returns whether the job said it succeeded. */
 static gboolean
 run_single (GList *sources, const char *dest_path, const NemoArchiveOptions *options,
-	    GtkWidget *window, NemoProgressInfoManager *manager,
 	    int *warnings, int *errors, int *asked, GString *said)
 {
 	GFile *dest = g_file_new_for_path (dest_path);
@@ -1108,7 +1111,7 @@ run_single (GList *sources, const char *dest_path, const NemoArchiveOptions *opt
 			    job_timeout);
 		failures++;
 	}
-	*asked = wait_for_jobs (manager);
+	*asked = wait_for_jobs ();
 	take_dialogs (warnings, errors, said);
 
 	return job_succeeded;
@@ -1158,7 +1161,7 @@ dangling_kept (NemoArchiveFormat format, NemoArchiveBackend backend,
    writer, with 7-Zip hidden. */
 static void
 check_dangling (const char *tmp, NemoArchiveFormat format, gboolean store, gboolean delete_sources,
-		gboolean split, gboolean library, GtkWidget *window, NemoProgressInfoManager *manager)
+		gboolean split, gboolean library)
 {
 	char *label = g_strdup_printf ("dangling-%s-%d%d%d%d", nemo_archive_format_id (format),
 				       store, delete_sources, split, library);
@@ -1231,7 +1234,7 @@ check_dangling (const char *tmp, NemoArchiveFormat format, gboolean store, gbool
 	odd_kept = TRUE;
 #endif
 
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
 	check (ok);
 	check (errors == 0);
@@ -1306,8 +1309,7 @@ check_dangling (const char *tmp, NemoArchiveFormat format, gboolean store, gbool
    nothing to write. */
 static void
 check_link_choice (const char *tmp, NemoArchiveFormat format, ArcLinkChoice choice,
-		   gboolean delete_sources, gboolean alone,
-		   GtkWidget *window, NemoProgressInfoManager *manager)
+		   gboolean delete_sources, gboolean alone)
 {
 	/* The second go at 7z, with 7-Zip hidden, has labels of its own. */
 	char *label = g_strdup_printf ("choice-%s%s-%d%d%d", nemo_archive_format_id (format),
@@ -1370,7 +1372,7 @@ check_link_choice (const char *tmp, NemoArchiveFormat format, ArcLinkChoice choi
 	followed = choice_done == ARC_LINK_FOLLOW;
 	whole = stored || (followed && keeps);
 
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 
 	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	if (alone) {
@@ -1435,8 +1437,7 @@ check_link_choice (const char *tmp, NemoArchiveFormat format, ArcLinkChoice choi
 /* The whole selection is one link that leads nowhere. Where it can go in as a
    link that is the archive; where it can't there is nothing to write. */
 static void
-check_dangling_alone (const char *tmp, NemoArchiveFormat format,
-		      GtkWidget *window, NemoProgressInfoManager *manager)
+check_dangling_alone (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("dangling-alone-%s", nemo_archive_format_id (format));
 	char *root = g_build_filename (tmp, label, NULL);
@@ -1461,7 +1462,7 @@ check_dangling_alone (const char *tmp, NemoArchiveFormat format,
 	backend = nemo_archive_pick_backend (format, &options);
 	kept = dangling_kept (format, backend, &options, "gone", FALSE);
 
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	check (ok == kept);
 	if (kept) {
 		check (errors == 0);
@@ -1494,7 +1495,7 @@ check_dangling_alone (const char *tmp, NemoArchiveFormat format,
    no link in it: there's no link to lock, so it checks out and the
    originals go. */
 static void
-check_locked_plain (const char *tmp, GtkWidget *window, NemoProgressInfoManager *manager)
+check_locked_plain (const char *tmp)
 {
 	char *root = g_build_filename (tmp, "locked-plain", NULL);
 	char *held = g_build_filename (root, "held", NULL);
@@ -1518,7 +1519,7 @@ check_locked_plain (const char *tmp, GtkWidget *window, NemoProgressInfoManager 
 	options.delete_sources = TRUE;
 	check (nemo_archive_pick_backend (NEMO_ARCHIVE_FORMAT_7Z, &options) == NEMO_ARCHIVE_BACKEND_7Z);
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
+	check (run_single (sources, dest, &options, &warnings, &errors, &asked, said));
 	check (errors == 0);
 	check (warnings == 0);
 	check (asked == 1);
@@ -1542,8 +1543,7 @@ check_locked_plain (const char *tmp, GtkWidget *window, NemoProgressInfoManager 
    there, and a program walking for itself is told to leave it out, or it
    would walk the loop. The check counts it as no miss. */
 static void
-check_loop (const char *tmp, NemoArchiveFormat format,
-	    GtkWidget *window, NemoProgressInfoManager *manager)
+check_loop (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("loop-%s%s", nemo_archive_format_id (format),
 				       nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) ? "" : "-lib");
@@ -1570,7 +1570,7 @@ check_loop (const char *tmp, NemoArchiveFormat format,
 	options.links.symlinks = ARC_LINK_FOLLOW;
 	options.delete_sources = TRUE;
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
+	check (run_single (sources, dest, &options, &warnings, &errors, &asked, said));
 	check (errors == 0);
 	check (warnings == 0);
 
@@ -1606,8 +1606,7 @@ check_loop (const char *tmp, NemoArchiveFormat format,
    says why. With junction, the link is a junction to a folder with a long
    path, which rar keeps as \??\ and the whole path. */
 static void
-check_long_target (const char *tmp, gboolean junction, GtkWidget *window,
-		   NemoProgressInfoManager *manager)
+check_long_target (const char *tmp, gboolean junction)
 {
 	char *root = g_build_filename (tmp, junction ? "long-junction" : "long-target", NULL);
 	char *held = g_build_filename (root, "held", NULL);
@@ -1642,7 +1641,7 @@ check_long_target (const char *tmp, gboolean junction, GtkWidget *window,
 	}
 	sources = g_list_append (NULL, g_file_new_for_path (held));
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
+	check (run_single (sources, dest, &options, &warnings, &errors, &asked, said));
 	check (errors == 0);
 
 	if (unlisted) {
@@ -1678,8 +1677,7 @@ check_long_target (const char *tmp, gboolean junction, GtkWidget *window,
    won't keep a link on a path through a linked folder, so under 7z it is
    left out and named, and the link beside the folder still goes in. */
 static void
-check_dangling_deep (const char *tmp, NemoArchiveFormat format,
-		     GtkWidget *window, NemoProgressInfoManager *manager)
+check_dangling_deep (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("dangling-deep-%s", nemo_archive_format_id (format));
 	char *root = g_build_filename (tmp, label, NULL);
@@ -1713,7 +1711,7 @@ check_dangling_deep (const char *tmp, NemoArchiveFormat format,
 	kept = dangling_kept (format, backend, &options, "held/gone", FALSE);
 	deep_kept = dangling_kept (format, backend, &options, "held/linked/deep", TRUE);
 
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	check (ok);
 	check (errors == 0);
 
@@ -1752,8 +1750,7 @@ check_dangling_deep (const char *tmp, NemoArchiveFormat format,
    linked folder is on another filesystem, so it stays out, and the link that
    leads nowhere goes in as a link where it can. */
 static void
-check_at_names (const char *tmp, const char *outside, NemoArchiveFormat format,
-		GtkWidget *window, NemoProgressInfoManager *manager)
+check_at_names (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("at-%s", nemo_archive_format_id (format));
 	char *root = g_build_filename (tmp, label, NULL);
@@ -1784,7 +1781,7 @@ check_at_names (const char *tmp, const char *outside, NemoArchiveFormat format,
 	kept = dangling_kept (format, backend, &options, "@gone", FALSE);
 
 	/* The linked folder on its own first. */
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	check (ok);
 	check (errors == 0);
 	check (warnings == 0);
@@ -1805,7 +1802,7 @@ check_at_names (const char *tmp, const char *outside, NemoArchiveFormat format,
 	   settings, tries every name beside the selection, picked or not. */
 	check (nemo_link_create ("nowhere", at_gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
 	sources = g_list_append (sources, g_file_new_for_path (at_gone));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	check (ok);
 	check (errors == 0);
 
@@ -1841,8 +1838,7 @@ check_at_names (const char *tmp, const char *outside, NemoArchiveFormat format,
    name doesn't bring the same name from a folder below, and a link that
    leads nowhere, not picked, isn't looked at. */
 static void
-check_beside (const char *tmp, NemoArchiveFormat format,
-	      GtkWidget *window, NemoProgressInfoManager *manager)
+check_beside (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("beside-%s", nemo_archive_format_id (format));
 	char *root = g_build_filename (tmp, label, NULL);
@@ -1882,7 +1878,7 @@ check_beside (const char *tmp, NemoArchiveFormat format,
 			g_unlink (dest);
 			check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
 		}
-		ok = run_single (sources, dest, &options, window, manager,
+		ok = run_single (sources, dest, &options,
 				 &warnings, &errors, &asked, said);
 		check (ok);
 		check (errors == 0);
@@ -1922,8 +1918,7 @@ check_beside (const char *tmp, NemoArchiveFormat format,
    picked on its own must not bring "abc" along. rar has no way to say that,
    so it refuses rather than writing the wrong archive. */
 static void
-check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
-		GtkWidget *window, NemoProgressInfoManager *manager)
+check_patterns (const char *tmp, NemoArchiveFormat format)
 {
 	char *label = g_strdup_printf ("patterns-%s", nemo_archive_format_id (format));
 	char *root = g_build_filename (tmp, label, NULL);
@@ -1958,7 +1953,7 @@ check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
 	base = g_strconcat ("wild", nemo_archive_format_extension (format), NULL);
 	dest = g_build_filename (root, base, NULL);
 	sources = g_list_append (NULL, g_file_new_for_path (wild));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	if (refuses) {
 		check (!ok);
 		check (errors == 1);
@@ -1988,7 +1983,7 @@ check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
 	base = g_strconcat ("qmark", nemo_archive_format_extension (format), NULL);
 	dest = g_build_filename (root, base, NULL);
 	sources = g_list_append (NULL, g_file_new_for_path (qmark));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 	if (refuses) {
 		check (!ok);
 		check (errors == 1);
@@ -2028,7 +2023,7 @@ check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
    it said. It used to drop the links as if the options couldn't keep them
    (2026101913111713). A script ahead of rar on the line fails that run only. */
 static int
-check_links_run_fails (const char *tmp, GtkWidget *window, NemoProgressInfoManager *manager)
+check_links_run_fails (const char *tmp)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	char *root = g_build_filename (tmp, "links-run-fails", NULL);
@@ -2065,7 +2060,7 @@ check_links_run_fails (const char *tmp, GtkWidget *window, NemoProgressInfoManag
 	options_for (NEMO_ARCHIVE_FORMAT_RAR, &options);
 	options.links.symlinks = ARC_LINK_FOLLOW;
 	sources = g_list_append (NULL, g_file_new_for_path (held));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = run_single (sources, dest, &options, &warnings, &errors, &asked, said);
 
 	check (!ok);
 	check (errors == 1);
@@ -2105,8 +2100,7 @@ check_links_run_fails (const char *tmp, GtkWidget *window, NemoProgressInfoManag
    a pattern through: 7-Zip without -spd, and rar with -r. The app adds what
    the line needs at run time. */
 static int
-check_edited_lines (const char *tmp, const char *outside,
-		    GtkWidget *window, NemoProgressInfoManager *manager)
+check_edited_lines (const char *tmp)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	char *edited = g_build_filename (tmp, "edited", NULL);
@@ -2123,16 +2117,14 @@ check_edited_lines (const char *tmp, const char *outside,
 
 #ifndef G_OS_WIN32
 	if (with_links && nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
-		check_patterns (edited, outside, NEMO_ARCHIVE_FORMAT_7Z, window, manager);
+		check_patterns (edited, NEMO_ARCHIVE_FORMAT_7Z);
 		runs += 2;
 	} else {
 		g_printerr ("note: no 7z command or no links here, edited 7-Zip line not checked\n");
 	}
-#else
-	(void) outside;
 #endif
 	if (nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_RAR)) {
-		check_beside (edited, NEMO_ARCHIVE_FORMAT_RAR, window, manager);
+		check_beside (edited, NEMO_ARCHIVE_FORMAT_RAR);
 		runs++;
 	} else {
 		g_printerr ("note: no rar command here, edited rar line not checked\n");
@@ -2236,8 +2228,7 @@ only_file_text (const char *path, char **name_out)
 
 /* Item 4, Code review 20261128: compressed separately with the originals deleted, 2 items of one name from 2 folders, as search results can show them, and 2 that differ only in case from one folder. Each gets an archive of its own with it inside, so every original that goes is in one. */
 static void
-check_same_names (const char *tmp, NemoArchiveFormat format,
-		  GtkWidget *window, NemoProgressInfoManager *manager)
+check_same_names (const char *tmp, NemoArchiveFormat format)
 {
 	static const struct {
 		const char *dir;
@@ -2302,7 +2293,7 @@ check_same_names (const char *tmp, NemoArchiveFormat format,
 		g_printerr ("FAIL: compressing didn't finish within %u seconds\n", job_timeout);
 		failures++;
 	}
-	asked = wait_for_jobs (manager);
+	asked = wait_for_jobs ();
 	take_dialogs (&warnings, &errors, said);
 
 	check (job_succeeded);
@@ -2345,8 +2336,8 @@ check_same_names (const char *tmp, NemoArchiveFormat format,
    differently: the crossed rows and each link choice. Returns the next case
    number. */
 static int
-run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboolean again,
-	    int number, GtkWidget *window, NemoProgressInfoManager *manager)
+run_format (const char *tmp, NemoArchiveFormat format, gboolean again,
+	    int number)
 {
 	NemoArchiveOptions options;
 	int counts[N_PARAMS];
@@ -2361,8 +2352,8 @@ run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboo
 	value_counts (format, counts);
 	rows = plan_rows (counts);
 	for (k = 0; k < rows->len; k++) {
-		run_row (tmp, outside, number++, format,
-			 &g_array_index (rows, Row, k), window, manager);
+		run_row (tmp, number++, format,
+			 &g_array_index (rows, Row, k));
 	}
 	g_print ("%s: %u combinations\n", nemo_archive_format_id (format), rows->len);
 	g_array_free (rows, TRUE);
@@ -2371,15 +2362,13 @@ run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboo
 		int del, choice;
 
 		if (with_links) {
-			check_loop (tmp, format, window, manager);
+			check_loop (tmp, format);
 			number++;
 		}
 		for (choice = ARC_LINK_IGNORE; with_links && choice <= ARC_LINK_STORE_SYMLINK; choice++) {
 			for (del = 0; del < 2; del++) {
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE,
-						   window, manager);
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE,
-						   window, manager);
+				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE);
+				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE);
 				number += 2;
 			}
 		}
@@ -2393,60 +2382,56 @@ run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboo
 		   leads nowhere is left out like any other, see check_link_choice. */
 		for (store = 0; store < 2; store++) {
 			for (del = 0; del < 2; del++) {
-				check_dangling (tmp, format, store, del, FALSE, FALSE,
-						window, manager);
+				check_dangling (tmp, format, store, del, FALSE, FALSE);
 				number++;
 			}
 		}
 		if (nemo_archive_format_caps (format) & NEMO_ARCHIVE_CAP_SPLIT) {
-			check_dangling (tmp, format, FALSE, FALSE, TRUE, FALSE, window, manager);
+			check_dangling (tmp, format, FALSE, FALSE, TRUE, FALSE);
 			number++;
 		}
-		check_loop (tmp, format, window, manager);
+		check_loop (tmp, format);
 		number++;
 		if (format == NEMO_ARCHIVE_FORMAT_RAR) {
-			check_long_target (tmp, FALSE, window, manager);
+			check_long_target (tmp, FALSE);
 			number++;
 		}
 		if (format == NEMO_ARCHIVE_FORMAT_7Z && !by_library) {
-			check_locked_plain (tmp, window, manager);
+			check_locked_plain (tmp);
 			number++;
 			for (del = 0; del < 2; del++) {
-				check_dangling (tmp, format, FALSE, del, FALSE, TRUE,
-						window, manager);
+				check_dangling (tmp, format, FALSE, del, FALSE, TRUE);
 				number++;
 			}
-			check_dangling (tmp, format, TRUE, FALSE, FALSE, TRUE, window, manager);
+			check_dangling (tmp, format, TRUE, FALSE, FALSE, TRUE);
 			number++;
 		}
 		for (choice = ARC_LINK_IGNORE; choice <= ARC_LINK_STORE_SYMLINK; choice++) {
 			for (del = 0; del < 2; del++) {
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE,
-						   window, manager);
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE,
-						   window, manager);
+				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE);
+				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE);
 				number += 2;
 			}
 		}
 		if (!by_library) {
 			/* A link that leads nowhere picked alone, and @gone beside an @
 			   folder, both about how a name is handed to a program. */
-			check_dangling_alone (tmp, format, window, manager);
-			check_at_names (tmp, outside, format, window, manager);
+			check_dangling_alone (tmp, format);
+			check_at_names (tmp, format);
 			number += 2;
 		}
-		check_dangling_deep (tmp, format, window, manager);
+		check_dangling_deep (tmp, format);
 		number++;
 #ifndef G_OS_WIN32
-		check_patterns (tmp, outside, format, window, manager);
+		check_patterns (tmp, format);
 		number += 2;
 #endif
 	}
 	if (with_junctions && format == NEMO_ARCHIVE_FORMAT_RAR) {
-		check_long_target (tmp, TRUE, window, manager);
+		check_long_target (tmp, TRUE);
 		number++;
 	}
-	check_beside (tmp, format, window, manager);
+	check_beside (tmp, format);
 	number++;
 
 	return number;
@@ -2478,9 +2463,7 @@ made_up_mounts (void)
 int
 main (int argc, char *argv[])
 {
-	NemoProgressInfoManager *manager;
-	GtkWidget *window;
-	char *home, *data_home, *tmp, *outside, *linked, *jdir;
+	char *home, *data_home, *tmp, *linked, *jdir;
 	int format;
 	int number = 0;
 
@@ -2554,25 +2537,25 @@ main (int argc, char *argv[])
 				    nemo_archive_format_id (format));
 			continue;
 		}
-		number = run_format (tmp, outside, format, FALSE, number, window, manager);
+		number = run_format (tmp, format, FALSE, number);
 	}
 	/* The library's own 7z writer, which 7-Zip gets ahead of. */
 	if (nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
 		g_print ("7z with 7-Zip hidden:\n");
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, TRUE);
-		number = run_format (tmp, outside, NEMO_ARCHIVE_FORMAT_7Z, TRUE, number, window, manager);
+		number = run_format (tmp, NEMO_ARCHIVE_FORMAT_7Z, TRUE, number);
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
 	}
-	number += check_edited_lines (tmp, outside, window, manager);
-	check_same_names (tmp, NEMO_ARCHIVE_FORMAT_ZIP, window, manager);
+	number += check_edited_lines (tmp);
+	check_same_names (tmp, NEMO_ARCHIVE_FORMAT_ZIP);
 	number++;
 	if (nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_7Z)) {
-		check_same_names (tmp, NEMO_ARCHIVE_FORMAT_7Z, window, manager);
+		check_same_names (tmp, NEMO_ARCHIVE_FORMAT_7Z);
 		number++;
 	}
 #ifndef G_OS_WIN32
 	if (with_links && nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_RAR)) {
-		number += check_links_run_fails (tmp, window, manager);
+		number += check_links_run_fails (tmp);
 	}
 #endif
 
