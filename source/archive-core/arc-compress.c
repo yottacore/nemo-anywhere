@@ -860,7 +860,6 @@ plan_runs (ArcCompress *job,
 	plan->roots = g_ptr_array_new ();
 	plan->skips = g_ptr_array_new ();
 	plan->links = g_ptr_array_new ();
-	plan->keep = FALSE;
 
 	for (i = 0; i < list->items->len; i++) {
 		const ArcItem *item = g_ptr_array_index (list->items, i);
@@ -1748,14 +1747,6 @@ arc_compress_destination (ArcCompress *job,
 		return NULL;
 	}
 	return ((ArchiveUnit *) g_ptr_array_index (job->units, index))->destination;
-}
-
-ArcBackend
-arc_compress_backend (ArcCompress *job)
-{
-	g_return_val_if_fail (job != NULL, ARC_BACKEND_NONE);
-
-	return job->backend;
 }
 
 gboolean

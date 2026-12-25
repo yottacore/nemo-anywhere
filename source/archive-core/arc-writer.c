@@ -70,6 +70,7 @@ static const char * const known_extensions[] = {
 	".tar.gz", ".tar.xz", ".tar.bz2", ".tgz", ".txz", ".tbz2",
 	".zip", ".tar", ".7z", ".rar", NULL
 };
+
 static gboolean
 format_is_valid (ArcFormat format)
 {

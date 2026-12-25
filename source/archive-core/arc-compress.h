@@ -57,7 +57,6 @@ void         arc_compress_add         (ArcCompress       *job,
 guint        arc_compress_count       (ArcCompress       *job);
 GFile       *arc_compress_destination (ArcCompress       *job,
 				       guint              index);
-ArcBackend   arc_compress_backend     (ArcCompress       *job);
 
 /* FALSE, with the job failed, when nothing installed can write it. Then
    there is nothing to run, only arc_compress_finish. */
