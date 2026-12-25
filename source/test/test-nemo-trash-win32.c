@@ -200,27 +200,7 @@ recycle_quietly (const char *path)
 	return ok;
 }
 
-/* What a case made in the home folder and couldn't recycle. A link goes as a link, and only a folder with this run's tag in its name is emptied. */
-static void
-remove_made (const char *path)
-{
-	GDir *dir;
-	const char *name;
-
-	if (g_unlink (path) == 0 || g_rmdir (path) == 0 || strstr (path, run_tag) == NULL) {
-		return;
-	}
-	dir = g_dir_open (path, 0, NULL);
-	while (dir != NULL && (name = g_dir_read_name (dir)) != NULL) {
-		g_autofree char *child = g_build_filename (path, name, NULL);
-
-		remove_made (child);
-	}
-	g_clear_pointer (&dir, g_dir_close);
-	g_rmdir (path);
-}
-
-/* FALSE, and a line saying what is skipped, when the bin wouldn't take it. It's removed then. */
+/* FALSE, and a line saying what is skipped, when the bin wouldn't take it. A file is removed then. What's in a folder is the caller's to remove. */
 static gboolean
 recycled_or_skip (const char *path, const char *what)
 {
@@ -228,7 +208,7 @@ recycled_or_skip (const char *path, const char *what)
 		return TRUE;
 	}
 	g_printerr ("SKIP %s: could not recycle %s\n", what, path);
-	remove_made (path);
+	g_unlink (path);
 
 	return FALSE;
 }
@@ -341,17 +321,19 @@ test_trashed_folder (void)
 	GFile *item;
 	GError *error = NULL;
 	g_autofree char *name = tagged ("nemo-trashdir-test");
-	g_autofree char *top_name = NULL;
-	g_autofree char *deep_name = NULL;
-	g_autofree char *dir = NULL;
-
-	top_name = g_build_filename (name, "top.txt", NULL);
-	deep_name = g_build_filename (name, "inner", "deep.txt", NULL);
-	g_free (home_file (top_name, "top"));
-	g_free (home_file (deep_name, "deep"));
-	dir = g_build_filename (g_get_home_dir (), name, NULL);
+	g_autofree char *top_name = g_build_filename (name, "top.txt", NULL);
+	g_autofree char *deep_name = g_build_filename (name, "inner", "deep.txt", NULL);
+	g_autofree char *top = home_file (top_name, "top");
+	g_autofree char *deep = home_file (deep_name, "deep");
+	g_autofree char *inner = g_path_get_dirname (deep);
+	g_autofree char *dir = g_path_get_dirname (top);
 
 	if (!recycled_or_skip (dir, "trashed-folder")) {
+		/* the real home, so nothing stays behind */
+		g_unlink (deep);
+		g_rmdir (inner);
+		g_unlink (top);
+		g_rmdir (dir);
 		return;
 	}
 
@@ -1136,6 +1118,8 @@ test_vanished_item_not_healthy (void)
 	GFileEnumerator *enumerator;
 
 	if (!recycled_or_skip (folder, "vanished-item case")) {
+		g_unlink (inner);
+		g_rmdir (folder);
 		g_unlink (fixture);
 		return;
 	}
