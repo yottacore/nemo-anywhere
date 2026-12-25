@@ -26,35 +26,36 @@
 #include "test-check.h"
 #include "test-argv.h"
 
+/* Frees got, and says what it was when it isn't want. NULL is a want too. */
+static gboolean
+is_text (char *got, const char *want)
+{
+	gboolean same = g_strcmp0 (got, want) == 0;
+
+	if (!same) {
+		g_printerr ("  got \"%s\", wanted \"%s\"\n", got != NULL ? got : "(none)", want != NULL ? want : "(none)");
+	}
+	g_free (got);
+	return same;
+}
+
 static void
 check_extensions (void)
 {
-	char *text;
-
 	/* Changing the format swaps the extension rather than stacking one on
 	   top of the other, and the two-part ones are read whole. */
-	text = nemo_archive_apply_extension ("photos.tar.gz", NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "photos.zip") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_apply_extension ("photos.tar.gz", NEMO_ARCHIVE_FORMAT_ZIP), "photos.zip"));
 
-	text = nemo_archive_apply_extension ("photos.zip", NEMO_ARCHIVE_FORMAT_TAR_XZ);
-	check (g_strcmp0 (text, "photos.tar.xz") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_apply_extension ("photos.zip", NEMO_ARCHIVE_FORMAT_TAR_XZ), "photos.tar.xz"));
 
 	/* A dot in the name that isn't an archive suffix stays put. */
-	text = nemo_archive_apply_extension ("report.v2", NEMO_ARCHIVE_FORMAT_7Z);
-	check (g_strcmp0 (text, "report.v2.7z") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_apply_extension ("report.v2", NEMO_ARCHIVE_FORMAT_7Z), "report.v2.7z"));
 
 	/* A file called only ".zip" has no base to strip. */
-	text = nemo_archive_strip_extension (".zip");
-	check (g_strcmp0 (text, ".zip") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_strip_extension (".zip"), ".zip"));
 
 	/* Case doesn't matter on the way in, but the suffix we write is ours. */
-	text = nemo_archive_apply_extension ("Notes.ZIP", NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "Notes.zip") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_apply_extension ("Notes.ZIP", NEMO_ARCHIVE_FORMAT_ZIP), "Notes.zip"));
 }
 
 /* Builds a list of GFile * from uris. */
@@ -71,8 +72,18 @@ files_for_uris (const char * const *uris)
 	return g_list_reverse (files);
 }
 
-/* The name offered for a selection. One item is named after itself; several
- * borrow the folder's name only when they are the whole folder. */
+/* Whether want is the name offered for the uris. */
+static gboolean
+suggests (const char * const *uris, gboolean whole_folder, NemoArchiveFormat format, const char *want)
+{
+	GList *files = files_for_uris (uris);
+	gboolean same = is_text (nemo_archive_suggest_name (files, whole_folder, format), want);
+
+	g_list_free_full (files, g_object_unref);
+	return same;
+}
+
+/* The name offered for a selection. One item is named after itself; several borrow the folder's name only when they are the whole folder. */
 static void
 check_names (void)
 {
@@ -85,99 +96,49 @@ check_names (void)
 	static const char * const one_archive[] = { "file:///tmp/photos/x.7z", NULL };
 	static const char * const one_tarball[] = { "file:///tmp/photos/x.tar.gz", NULL };
 	static const char * const one_upper[] = { "file:///tmp/photos/Photos.ZIP", NULL };
-	GList *files;
-	char *text;
 
-	/* A single file, extension and all, keeps its whole name - "holiday.jpg"
-	   compresses to "holiday.jpg.zip", not "holiday.zip". */
-	files = files_for_uris (one);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "holiday.jpg.zip") == 0);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	/* A single file, extension and all, keeps its whole name - "holiday.jpg" compresses to "holiday.jpg.zip", not "holiday.zip". */
+	check (suggests (one, FALSE, NEMO_ARCHIVE_FORMAT_ZIP, "holiday.jpg.zip"));
 
-	/* A single folder is named after itself, and the two-part suffix is
-	   kept whole. */
-	files = files_for_uris (one_folder);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ);
-	check (g_strcmp0 (text, "photos.tar.gz") == 0);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	/* A single folder is named after itself, and the two-part suffix is kept whole. */
+	check (suggests (one_folder, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ, "photos.tar.gz"));
 
 	/* An archive already in the format asked for keeps its whole name, or the name offered is the file being read. 2026112815520002 */
-	files = files_for_uris (one_archive);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_7Z);
-	check (g_strcmp0 (text, "x.7z.7z") == 0);
-	g_free (text);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "x.zip") == 0);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
-	files = files_for_uris (one_tarball);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ);
-	check (g_strcmp0 (text, "x.tar.gz.tar.gz") == 0);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	check (suggests (one_archive, FALSE, NEMO_ARCHIVE_FORMAT_7Z, "x.7z.7z"));
+	check (suggests (one_archive, FALSE, NEMO_ARCHIVE_FORMAT_ZIP, "x.zip"));
+	check (suggests (one_tarball, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ, "x.tar.gz.tar.gz"));
 	/* Where a drive ignores case, "Photos.zip" is the file being read too. */
-	files = files_for_uris (one_upper);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "Photos.ZIP.zip") == 0);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	check (suggests (one_upper, FALSE, NEMO_ARCHIVE_FORMAT_ZIP, "Photos.ZIP.zip"));
 
 	/* Everything in the folder: the archive takes the folder's name. */
-	files = files_for_uris (several);
-	text = nemo_archive_suggest_name (files, TRUE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "photos.zip") == 0);
-	g_free (text);
+	check (suggests (several, TRUE, NEMO_ARCHIVE_FORMAT_ZIP, "photos.zip"));
 
-	/* The same files as a part of the folder: no name, so the user picks
-	   one rather than getting the folder's by accident. */
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (text == NULL);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	/* The same files as a part of the folder: no name, so the user picks one rather than getting the folder's by accident. */
+	check (suggests (several, FALSE, NEMO_ARCHIVE_FORMAT_ZIP, NULL));
 
 	/* A root has no name to borrow. */
-	files = files_for_uris (root);
-	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (text == NULL);
-	g_free (text);
-	g_list_free_full (files, g_object_unref);
+	check (suggests (root, FALSE, NEMO_ARCHIVE_FORMAT_ZIP, NULL));
 
 	/* Nothing selected can't be compressed, so there is nothing to call it. */
-	text = nemo_archive_suggest_name (NULL, TRUE, NEMO_ARCHIVE_FORMAT_ZIP);
-	check (text == NULL);
-	g_free (text);
+	check (is_text (nemo_archive_suggest_name (NULL, TRUE, NEMO_ARCHIVE_FORMAT_ZIP), NULL));
 }
 
 /* The name each archive gets when a selection is compressed separately. */
 static void
 check_each_names (void)
 {
-	char *text;
-
 	/* Named after the item, extension and all, the same as a single
 	   selection would be offered. */
-	text = nemo_archive_each_name ("holiday.jpg", NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "holiday.jpg.zip") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_each_name ("holiday.jpg", NEMO_ARCHIVE_FORMAT_ZIP), "holiday.jpg.zip"));
 
-	text = nemo_archive_each_name ("photos", NEMO_ARCHIVE_FORMAT_TAR_GZ);
-	check (g_strcmp0 (text, "photos.tar.gz") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_each_name ("photos", NEMO_ARCHIVE_FORMAT_TAR_GZ), "photos.tar.gz"));
 
 	/* An archive suffix is kept rather than swapped. There is no name field
 	   to correct here, so swapping it would put the new archive on top of
 	   the file being read. */
-	text = nemo_archive_each_name ("old.zip", NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "old.zip.zip") == 0);
-	check (g_strcmp0 (text, "old.zip") != 0);
-	g_free (text);
+	check (is_text (nemo_archive_each_name ("old.zip", NEMO_ARCHIVE_FORMAT_ZIP), "old.zip.zip"));
 
-	text = nemo_archive_each_name ("notes.rar", NEMO_ARCHIVE_FORMAT_ZIP);
-	check (g_strcmp0 (text, "notes.rar.zip") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_each_name ("notes.rar", NEMO_ARCHIVE_FORMAT_ZIP), "notes.rar.zip"));
 
 	/* Nothing an archive could be named after or written to. */
 	check (nemo_archive_each_name (NULL, NEMO_ARCHIVE_FORMAT_ZIP) == NULL);
@@ -245,11 +206,11 @@ check_each_destinations (void)
 	g_ptr_array_unref (destinations);
 
 	/* The number goes before the whole extension, which stays as the format has it. */
-	destinations = nemo_archive_each_destinations (sources->next->next->next->next->next, folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
+	destinations = nemo_archive_each_destinations (g_list_nth (sources, 5), folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
 	check (each_destination_is (destinations, 0, "notes.tar.gz"));
 	g_ptr_array_unref (destinations);
 	sources = g_list_append (sources, g_file_new_for_path ("/f/notes"));
-	destinations = nemo_archive_each_destinations (sources->next->next->next->next->next, folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
+	destinations = nemo_archive_each_destinations (g_list_nth (sources, 5), folder, NEMO_ARCHIVE_FORMAT_TAR_GZ);
 	check (destinations->len == 2);
 	check (each_destination_is (destinations, 0, "notes.tar.gz"));
 	check (each_destination_is (destinations, 1, "notes (1).tar.gz"));
@@ -299,16 +260,8 @@ check_sizes (void)
 
 	/* A size written out comes back the same way it went in, and says which
 	   unit it means. */
-	{
-		char *text = nemo_archive_format_size (700ULL * 1024 * 1024);
-
-		check (g_strcmp0 (text, "700 MiB") == 0);
-		g_free (text);
-
-		text = nemo_archive_format_size (2ULL * 1024 * 1024 * 1024);
-		check (g_strcmp0 (text, "2 GiB") == 0);
-		g_free (text);
-	}
+	check (is_text (nemo_archive_format_size (700ULL * 1024 * 1024), "700 MiB"));
+	check (is_text (nemo_archive_format_size (2ULL * 1024 * 1024 * 1024), "2 GiB"));
 }
 
 /* Each volume size says what it's for, and still reads as its size. */
@@ -467,34 +420,20 @@ check_link_stores (void)
 static void
 check_volume_names (void)
 {
-	char *text;
-
 	/* 7z hangs the number off the end of the whole name. */
-	text = nemo_archive_volume_name ("photos.7z", NEMO_ARCHIVE_BACKEND_7Z, 1, 3);
-	check (g_strcmp0 (text, "photos.7z.001") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("photos.7z", NEMO_ARCHIVE_BACKEND_7Z, 1, 3), "photos.7z.001"));
 
-	text = nemo_archive_volume_name ("photos.zip", NEMO_ARCHIVE_BACKEND_7Z, 12, 3);
-	check (g_strcmp0 (text, "photos.zip.012") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("photos.zip", NEMO_ARCHIVE_BACKEND_7Z, 12, 3), "photos.zip.012"));
 
 	/* rar puts it in front of the extension instead. */
-	text = nemo_archive_volume_name ("photos.rar", NEMO_ARCHIVE_BACKEND_RAR, 1, 1);
-	check (g_strcmp0 (text, "photos.part1.rar") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("photos.rar", NEMO_ARCHIVE_BACKEND_RAR, 1, 1), "photos.part1.rar"));
 
-	text = nemo_archive_volume_name ("photos.rar", NEMO_ARCHIVE_BACKEND_RAR, 3, 2);
-	check (g_strcmp0 (text, "photos.part03.rar") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("photos.rar", NEMO_ARCHIVE_BACKEND_RAR, 3, 2), "photos.part03.rar"));
 
 	/* Only the last dot is the extension, and a name with none still works. */
-	text = nemo_archive_volume_name ("backup.2026.rar", NEMO_ARCHIVE_BACKEND_RAR, 1, 1);
-	check (g_strcmp0 (text, "backup.2026.part1.rar") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("backup.2026.rar", NEMO_ARCHIVE_BACKEND_RAR, 1, 1), "backup.2026.part1.rar"));
 
-	text = nemo_archive_volume_name ("photos", NEMO_ARCHIVE_BACKEND_RAR, 1, 1);
-	check (g_strcmp0 (text, "photos.part1") == 0);
-	g_free (text);
+	check (is_text (nemo_archive_volume_name ("photos", NEMO_ARCHIVE_BACKEND_RAR, 1, 1), "photos.part1"));
 }
 
 /* The bug this covers: a split that fits in one volume still came out numbered,
@@ -1070,7 +1009,6 @@ check_edited_lines (void)
 	NemoArchiveOptions options;
 	GList *names = g_list_append (NULL, (gpointer) "a*");
 	char **argv;
-	char *text;
 
 	nemo_config_set_string (group, NEMO_ARCHIVE_COMMAND_KEY_7Z, no_spd);
 	nemo_config_set_string (group, NEMO_ARCHIVE_COMMAND_KEY_RAR, with_r);
@@ -1115,21 +1053,9 @@ check_edited_lines (void)
 	check (!has_arg (argv, "-spd"));
 	g_strfreev (argv);
 
-	text = nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP,
-						  NEMO_ARCHIVE_COMMAND_KEY_7Z,
-						  NEMO_ARCHIVE_COMMAND_7Z_DEFAULT);
-	check (g_strcmp0 (text, no_spd) == 0);
-	g_free (text);
-	text = nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP,
-						  NEMO_ARCHIVE_COMMAND_KEY_RAR,
-						  NEMO_ARCHIVE_COMMAND_RAR_DEFAULT);
-	check (g_strcmp0 (text, with_r) == 0);
-	g_free (text);
-	text = nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP,
-						  NEMO_EXTRACT_COMMAND_KEY_7Z,
-						  NEMO_EXTRACT_COMMAND_7Z_DEFAULT);
-	check (g_strcmp0 (text, unpack_no_spd) == 0);
-	g_free (text);
+	check (is_text (nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_COMMAND_KEY_7Z, NEMO_ARCHIVE_COMMAND_7Z_DEFAULT), no_spd));
+	check (is_text (nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_COMMAND_KEY_RAR, NEMO_ARCHIVE_COMMAND_RAR_DEFAULT), with_r));
+	check (is_text (nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_EXTRACT_COMMAND_KEY_7Z, NEMO_EXTRACT_COMMAND_7Z_DEFAULT), unpack_no_spd));
 
 	/* The built-in lines already have -spd, and get it only once. */
 	nemo_config_reset (group, NEMO_ARCHIVE_COMMAND_KEY_7Z);
