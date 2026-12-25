@@ -89,8 +89,8 @@ char  **arc_build_links_command (const ArcSettings *settings,
 				 GList             *names);
 
 /* The command a 7z or rar backend unpacks with, from the extract lines in
-   settings. NULL for any other backend, or a line that can't be run as
-   written. Exposed so the switches can be checked without spawning
+   settings. NULL for any other backend, or with why set, for a line that
+   can't be run as written. Exposed so the switches can be checked without spawning
    anything. */
 char  **arc_build_extract_command (const ArcSettings *settings,
 				   const ArcHost     *host,
@@ -98,7 +98,8 @@ char  **arc_build_extract_command (const ArcSettings *settings,
 				   const char        *program,
 				   const char        *archive_path,
 				   const char        *destination_path,
-				   const char        *password);
+				   const char        *password,
+				   GError           **why);
 
 /* Whether a password can be handed to 7-Zip or rar on their command line
    and arrive as typed. On Windows neither has any way to take a " in one,

@@ -41,7 +41,8 @@ gboolean    arc_parse_size         (const char  *text,
 char       *arc_format_size        (guint64      bytes);
 
 /* What the tool writes when splitting is on. `digits` is how wide the
-   number is: 7z always uses 3, rar picks its own. */
+   number is at least: 7z starts at 3 and goes wider past 999, rar picks its
+   own for the whole set. */
 char       *arc_volume_name        (const char  *archive_name,
 				    ArcBackend   backend,
 				    guint        volume,
@@ -50,6 +51,11 @@ GFile      *arc_volume_file        (GFile       *destination,
 				    ArcBackend   backend,
 				    guint        volume,
 				    guint        digits);
+
+/* The width volume 1 beside destination was written with, or 0 when there's
+   none. */
+guint       arc_volume_digits      (GFile       *destination,
+				    ArcBackend   backend);
 
 /* Renames a split that came out as one volume back to the name asked for.
    Returns the file the archive is in, which the caller owns. */

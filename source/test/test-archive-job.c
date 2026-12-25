@@ -1810,6 +1810,347 @@ check_prescan_bar (void)
 	g_object_unref (info);
 }
 
+/* What a folder has, by the start of the name. */
+static guint
+count_named (const char *dir,
+	     const char *prefix)
+{
+	GDir *listing = g_dir_open (dir, 0, NULL);
+	const char *name;
+	guint n = 0;
+
+	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
+		if (g_str_has_prefix (name, prefix)) {
+			n++;
+		}
+	}
+	if (listing != NULL) {
+		g_dir_close (listing);
+	}
+	return n;
+}
+
+/* Past 999, 7-Zip's numbers get a fourth digit and rar's all have 4 from the start. Every volume gets its name, and a stop takes them all away. */
+static void
+check_many_volumes (const char        *tmp,
+		    NemoArchiveFormat  format,
+		    GtkWidget         *window)
+{
+	static const char * const names[] = { "noise.bin", NULL };
+	const char *id = nemo_archive_format_id (format);
+	const char *start = format == NEMO_ARCHIVE_FORMAT_RAR ? "many.part" : "many.7z.";
+	char *source_dir = g_build_filename (tmp, "noisy", NULL);
+	char *long_dir = g_build_filename (tmp, "noisier", NULL);
+	char *out_dir = g_strdup_printf ("%s/many-%s", tmp, id);
+	char *stop_dir = g_strdup_printf ("%s/many-stop-%s", tmp, id);
+	char *name = g_strdup_printf ("many%s", nemo_archive_format_extension (format));
+	char *path = g_build_filename (out_dir, name, NULL);
+	char *stop_path = g_build_filename (stop_dir, name, NULL);
+	GFile *destination = g_file_new_for_path (path);
+	GFile *stopped = g_file_new_for_path (stop_path);
+	GList *sources = sources_in (source_dir, names);
+	GList *more = sources_in (long_dir, names);
+	NemoArchiveOptions options;
+	CancelWatch watch = { NULL, stop_dir, 1050, FALSE };
+	guint watch_id;
+
+	nemo_archive_options_init (&options);
+	options.format = format;
+	options.level = 0;
+	options.split_size = 1024;
+	if (nemo_archive_pick_backend (format, &options) == NEMO_ARCHIVE_BACKEND_NONE) {
+		g_printerr ("note: nothing here writes %s in volumes, 1,000 of them not checked\n", id);
+		goto out;
+	}
+
+	g_mkdir_with_parents (source_dir, 0700);
+	g_mkdir_with_parents (long_dir, 0700);
+	g_mkdir_with_parents (out_dir, 0700);
+	g_mkdir_with_parents (stop_dir, 0700);
+	write_noise (source_dir, "noise.bin", 1100 * 1024);
+	write_noise (long_dir, "noise.bin", 12 * 1024 * 1024);
+
+	compress_to (sources, destination, &options, window);
+	close_dialogs ();
+	check (count_named (out_dir, start) > 1000);
+	check (count_named (out_dir, ".") == 0);
+	check (count_named (out_dir, "") == count_named (out_dir, start));
+	if (format == NEMO_ARCHIVE_FORMAT_7Z) {
+		char *first = g_strconcat (path, ".001", NULL);
+		char *argv[] = { (char *) arc_backend_program (ARC_BACKEND_7Z), (char *) "t", first, NULL };
+		int status = -1;
+
+		check (g_spawn_sync (NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
+		check (status == 0);
+		g_free (first);
+	}
+
+	watch.manager = nemo_progress_info_manager_new ();
+	watch_id = g_timeout_add (2, cancel_once_written, &watch);
+	job_finished = FALSE;
+	job_succeeded = TRUE;
+	nemo_archive_create (more, stopped, &options, GTK_WINDOW (window), archive_done, NULL);
+	wait_for_end ();
+	if (!watch.cancelled) {
+		g_source_remove (watch_id);
+	}
+	check (watch.cancelled);
+	check (!job_succeeded);
+	check (count_named (stop_dir, "") == 0);
+	close_dialogs ();
+	g_object_unref (watch.manager);
+
+ out:
+	nemo_archive_options_clear (&options);
+	g_list_free_full (more, g_object_unref);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (stopped);
+	g_object_unref (destination);
+	g_free (stop_path);
+	g_free (path);
+	g_free (name);
+	g_free (stop_dir);
+	g_free (out_dir);
+	g_free (long_dir);
+	g_free (source_dir);
+}
+
+#ifndef G_OS_WIN32
+
+/* The hidden name an archive is written under is longer than the one asked for, and still has to fit. */
+static void
+check_long_names (const char *tmp,
+		  GtkWidget  *window)
+{
+	static const char * const names[] = { "one.txt", NULL };
+	char *source_dir = g_build_filename (tmp, "items", NULL);
+	char *out_dir = g_build_filename (tmp, "long-names", NULL);
+	GString *stems[2] = { g_string_new (NULL), g_string_new (NULL) };
+	NemoArchiveOptions options;
+	guint i;
+
+	for (i = 0; i < 241; i++) {
+		g_string_append_c (stems[0], 'n');
+	}
+	/* Of 2 bytes each, starting on an odd one, so a cut at an even length would split a letter. */
+	g_string_append_c (stems[1], 'n');
+	for (i = 0; i < 120; i++) {
+		g_string_append (stems[1], "\xc3\xa9");
+	}
+
+	nemo_archive_options_init (&options);
+	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
+	g_mkdir_with_parents (out_dir, 0700);
+	for (i = 0; i < G_N_ELEMENTS (stems); i++) {
+		GList *sources = sources_in (source_dir, names);
+		char *name = g_strconcat (stems[i]->str, ".zip", NULL);
+		char *path = g_build_filename (out_dir, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		char **entries;
+
+		check (strlen (name) == 245);
+		compress_to (sources, destination, &options, window);
+		close_dialogs ();
+		entries = archive_entries (path);
+		check (holds_entry (entries, "one.txt"));
+		g_strfreev (entries);
+		check (count_entries (out_dir) == i + 1);
+
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+		g_list_free_full (sources, g_object_unref);
+		g_string_free (stems[i], TRUE);
+	}
+	nemo_archive_options_clear (&options);
+	g_free (out_dir);
+	g_free (source_dir);
+}
+
+#endif
+
+static char *core_details;
+
+static void
+core_keep_error (G_GNUC_UNUSED gpointer data,
+		 G_GNUC_UNUSED const char *primary,
+		 const char *details)
+{
+	core_errors++;
+	g_free (core_details);
+	core_details = g_strdup (details);
+}
+
+/* One archive through the core, with no window. TRUE when it worked. */
+static gboolean
+core_compress (GList            *sources,
+	       GFile            *destination,
+	       const ArcOptions *options)
+{
+	ArcSettings settings = { { NULL }, 1 };
+	ArcHost host;
+	GFile *folder = g_file_get_parent (destination);
+	ArcCompress *job;
+	gboolean ok;
+
+	nemo_archive_host_init (&host);
+	host.deletes.trash_by_user = core_trash;
+	host.ask.error = core_keep_error;
+	core_trashed = 0;
+	core_errors = 0;
+	g_clear_pointer (&core_details, g_free);
+
+	job = arc_compress_new (&host, &settings, options, NULL, folder);
+	arc_compress_add (job, sources, destination);
+	check (arc_compress_can_start (job));
+	arc_compress_run (job);
+	ok = arc_compress_succeeded (job);
+	arc_compress_finish (job);
+	arc_compress_free (job);
+	g_object_unref (folder);
+
+	return ok;
+}
+
+#ifndef G_OS_WIN32
+
+static gboolean
+file_has_bytes (const char *path,
+		const char *bytes)
+{
+	char *contents = NULL;
+	gsize length = 0;
+	gsize want = strlen (bytes);
+	gsize i;
+	gboolean found = FALSE;
+
+	check (g_file_get_contents (path, &contents, &length, NULL));
+	for (i = 0; !found && i + want <= length; i++) {
+		found = memcmp (contents + i, bytes, want) == 0;
+	}
+	g_free (contents);
+	return found;
+}
+
+/* A name that isn't UTF-8 goes into a tar and a zip as the bytes it is. The 7z writer would change it, so there it fails, with a message a dialog can show. 2 of them, as that writer says nothing about the first. */
+static void
+check_name_not_utf8 (const char *tmp)
+{
+	static const char bad[] = "bad\xff.txt";
+	static const ArcFormat formats[] = { ARC_FORMAT_TAR, ARC_FORMAT_TAR_GZ, ARC_FORMAT_ZIP, ARC_FORMAT_7Z };
+	char *dir = g_build_filename (tmp, "not-utf8", NULL);
+	char *out = g_build_filename (tmp, "not-utf8-out", NULL);
+	char *file = g_build_filename (dir, bad, NULL);
+	char *second = g_build_filename (dir, "worse\xfe.txt", NULL);
+	guint i;
+
+	g_mkdir_with_parents (dir, 0700);
+	g_mkdir_with_parents (out, 0700);
+	if (!g_file_set_contents (file, "text", -1, NULL) || !g_file_set_contents (second, "more", -1, NULL)) {
+		g_printerr ("note: no names but UTF-8 here, one that isn't not checked\n");
+		goto out;
+	}
+
+	for (i = 0; i < G_N_ELEMENTS (formats); i++) {
+		GList *sources = g_list_prepend (NULL, g_file_new_for_path (dir));
+		char *name = g_strconcat ("x", arc_format_extension (formats[i]), NULL);
+		char *path = g_build_filename (out, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		ArcOptions options;
+		char **entries;
+
+		arc_options_init (&options);
+		options.format = formats[i];
+		options.delete_sources = TRUE;
+		if (formats[i] == ARC_FORMAT_7Z) {
+			arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+			check (!core_compress (sources, destination, &options));
+			arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+			check (core_errors == 1);
+			check (core_details != NULL && g_utf8_validate (core_details, -1, NULL));
+		} else if (formats[i] == ARC_FORMAT_ZIP) {
+			/* The library won't list these from a zip, so it's down to the bytes. */
+			check (core_compress (sources, destination, &options));
+			check (core_errors == 0);
+			check (file_has_bytes (path, "not-utf8/bad\xff.txt"));
+			check (file_has_bytes (path, "not-utf8/worse\xfe.txt"));
+		} else {
+			check (core_compress (sources, destination, &options));
+			check (core_errors == 0);
+			check (core_trashed == 1);
+			entries = archive_entries (path);
+			check (holds_entry (entries, "not-utf8/bad\xff.txt"));
+			check (holds_entry (entries, "not-utf8/worse\xfe.txt"));
+			g_strfreev (entries);
+		}
+
+		arc_options_clear (&options);
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+		g_list_free_full (sources, g_object_unref);
+	}
+ out:
+	g_free (second);
+	g_free (file);
+	g_free (out);
+	g_free (dir);
+}
+
+#endif
+
+/* On a drive that ignores case, Photos.zip is Photos.ZIP. Where it doesn't, a hard link stands in for that, since both names then lead to one file. */
+static void
+check_over_itself_other_case (const char *tmp)
+{
+	const char *old = "the only copy of an older archive";
+	char *dir = g_build_filename (tmp, "other-case", NULL);
+	char *upper = g_build_filename (dir, "Photos.ZIP", NULL);
+	char *lower = g_build_filename (dir, "Photos.zip", NULL);
+	GList *sources = g_list_prepend (NULL, g_file_new_for_path (upper));
+	GFile *destination = g_file_new_for_path (lower);
+	ArcOptions options;
+	gboolean apart;
+
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_ZIP;
+	options.delete_sources = TRUE;
+	g_mkdir_with_parents (dir, 0700);
+	check (g_file_set_contents (upper, old, -1, NULL));
+	apart = !g_file_test (lower, G_FILE_TEST_EXISTS);
+#ifndef G_OS_WIN32
+	check (!apart || link (upper, lower) == 0);
+#endif
+
+	check (!core_compress (sources, destination, &options));
+	check (core_errors == 1);
+	check (core_trashed == 0);
+	check (holds_text (upper, old));
+	check (holds_text (lower, old));
+	check (count_entries (dir) == (apart ? 2u : 1u));
+
+	/* 2 files, on a drive that keeps them apart. */
+	if (apart) {
+		char **entries;
+
+		check (g_unlink (lower) == 0);
+		check (g_file_set_contents (lower, "another file", -1, NULL));
+		options.delete_sources = FALSE;
+		check (core_compress (sources, destination, &options));
+		check (holds_text (upper, old));
+		entries = archive_entries (lower);
+		check (holds_entry (entries, "Photos.ZIP"));
+		g_strfreev (entries);
+	}
+
+	arc_options_clear (&options);
+	g_object_unref (destination);
+	g_list_free_full (sources, g_object_unref);
+	g_free (lower);
+	g_free (upper);
+	g_free (dir);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1883,8 +2224,17 @@ main (int argc, char *argv[])
 	check_replaced (tmp, NEMO_ARCHIVE_FORMAT_RAR, 0, window);
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
+	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
+	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
+#ifndef G_OS_WIN32
+	/* With the folder's path, it's past MAX_PATH there. */
+	check_long_names (tmp, window);
+	check_name_not_utf8 (tmp);
+#endif
+	check_over_itself_other_case (tmp);
 
 	nemo_config_shutdown ();
+	g_free (core_details);
 	g_free (each_dir);
 	g_free (one_dir);
 	g_free (sub_dir);

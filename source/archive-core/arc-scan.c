@@ -681,18 +681,32 @@ frame_free (gpointer data)
 	g_free (frame);
 }
 
+/* Takes the error. A listing that ends on one had more to say, so the folder counts as unreadable. What it did give is kept, so it isn't on the job's list of unreadable names, which a program leaves out whole. */
+static void
+listing_ended (ArcScan *scan,
+	       Frame   *frame,
+	       GError  *error)
+{
+	if (error != NULL && !g_cancellable_is_cancelled (scan->cancellable)) {
+		leave_out (scan, scan->unreadable, g_file_peek_path (frame->dir), frame->needs);
+	}
+	g_clear_error (&error);
+}
+
 static void
 read_ahead (ArcScan *scan,
 	    Frame   *frame)
 {
 	GFileInfo *info;
+	GError *error = NULL;
 
 	if (frame->children == NULL) {
 		return;
 	}
-	while ((info = g_file_enumerator_next_file (frame->children, scan->cancellable, NULL)) != NULL) {
+	while ((info = g_file_enumerator_next_file (frame->children, scan->cancellable, &error)) != NULL) {
 		g_queue_push_tail (&frame->ahead, info);
 	}
+	listing_ended (scan, frame, error);
 	g_file_enumerator_close (frame->children, NULL, NULL);
 	g_clear_object (&frame->children);
 }
@@ -703,7 +717,13 @@ next_child (ArcScan *scan,
 	    Frame   *frame)
 {
 	if (frame->children != NULL) {
-		return g_file_enumerator_next_file (frame->children, scan->cancellable, NULL);
+		GError *error = NULL;
+		GFileInfo *info = g_file_enumerator_next_file (frame->children, scan->cancellable, &error);
+
+		if (info == NULL) {
+			listing_ended (scan, frame, error);
+		}
+		return info;
 	}
 	return g_queue_pop_head (&frame->ahead);
 }

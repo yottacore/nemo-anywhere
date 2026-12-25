@@ -177,7 +177,6 @@ arc_entry_read (const char  *path,
 	return entry;
 }
 
-
 /* A copy of the app's own check of where a link leads, which the core can't
    call. The long form, so a link past MAX_PATH isn't read as leading nowhere
    (2026112815520118). */
@@ -205,7 +204,7 @@ arc_entry_leads_somewhere (const char *path)
 	}
 
 	/* Something there that won't open, such as a file in use or one
-	   that isn't ours to read, is still somewhere. A target spelled with /
+	   that isn't ours to read, is still somewhere. A target written with /
 	   is the invalid name. */
 	switch (win_error) {
 	case ERROR_FILE_NOT_FOUND:
