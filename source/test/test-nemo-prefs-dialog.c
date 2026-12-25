@@ -69,6 +69,7 @@
 
 #include "test-scratch.h"
 #include "test-gui.h"
+#include "test-main-loop.h"
 #include "test-check.h"
 
 /* The same floor the dialog is written with, for a 96dpi screen. */
@@ -1533,9 +1534,9 @@ test_revert_arrows (GtkWidget *dialog)
 static void
 wait_for_dim (GtkWidget *arrow)
 {
-	int i;
+	gint64 end = test_deadline (5);
 
-	for (i = 0; i < 100 && gtk_widget_get_sensitive (arrow); i++) {
+	while (gtk_widget_get_sensitive (arrow) && g_get_monotonic_time () < end) {
 		g_usleep (10000);
 		drain ();
 	}
@@ -1990,6 +1991,7 @@ hover (GtkWidget *widget)
 	GdkWindow *window = gtk_widget_get_window (widget);
 	GtkAllocation at;
 	gint x = 0, y = 0, i;
+	gint64 end;
 	char *text = NULL, *still = NULL;
 
 	gtk_widget_get_allocation (widget, &at);
@@ -1999,7 +2001,7 @@ hover (GtkWidget *widget)
 		y += at.y;
 	}
 	gdk_device_warp (test_pointer (), gdk_screen_get_default (), x + 8, y + at.height / 2);
-	for (i = 0; i < 300 && text == NULL; i++) {
+	for (end = test_deadline (3); text == NULL && g_get_monotonic_time () < end;) {
 		g_usleep (10000);
 		drain ();
 		text = tooltip_shown ();
@@ -2618,9 +2620,9 @@ test_escape_closes (GtkWidget *dialog)
 static void
 wait_for_close (GtkWidget **dialog)
 {
-	int i;
+	gint64 end = test_deadline (5);
 
-	for (i = 0; i < 100 && *dialog != NULL; i++) {
+	while (*dialog != NULL && g_get_monotonic_time () < end) {
 		g_usleep (10000);
 		drain ();
 	}
@@ -2687,7 +2689,7 @@ test_enter_closes (void)
 	gtk_entry_set_text (GTK_ENTRY (search), "reverse sort");
 	test_settle ();
 	send_key (dialog, GDK_KEY_Return, 0);
-	wait_for_close (&dialog);
+	test_main_run_for (1000);
 	check (dialog != NULL);
 	if (dialog == NULL) {
 		return;
@@ -2706,7 +2708,7 @@ test_enter_closes (void)
 	test_settle ();
 	send_key (dialog, GDK_KEY_Return, 0);
 	send_key (dialog, GDK_KEY_Return, 0);
-	wait_for_close (&dialog);
+	test_main_run_for (1000);
 	check (dialog != NULL);
 	if (dialog == NULL) {
 		return;

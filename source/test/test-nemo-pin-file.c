@@ -13,27 +13,16 @@
 #include <libnemo-private/nemo-metadata.h>
 #include <libnemo-private/nemo-metadata-store.h>
 
-#include "test-scratch.h"
 #include "test-check.h"
-
-static gboolean ready_flag;
-
-static void
-ready_cb (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
-{
-	ready_flag = TRUE;
-}
+#include "test-file.h"
+#include "test-scratch.h"
 
 /* What a folder reload does to the file: its info is read again, and the kept pin and favorite answers with it. */
 static void
 reload (NemoFile *file)
 {
-	ready_flag = FALSE;
 	nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_INFO);
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, ready_cb, NULL);
-	while (!ready_flag) {
-		g_main_context_iteration (NULL, TRUE);
-	}
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
 }
 
 static NemoFile *

@@ -62,7 +62,7 @@ run (const char *path, guint32 fperm, guint32 fmask, guint32 dperm, guint32 dmas
 	finished = FALSE;
 	g_string_truncate (warnings, 0);
 	nemo_file_set_permissions_recursive (uri, fperm, fmask, dperm, dmask, done, NULL);
-	for (int spins = 0; !finished && spins < 10000; spins++) {
+	for (gint64 end = test_deadline (20); !finished && g_get_monotonic_time () < end;) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}

@@ -39,6 +39,36 @@ test_file_release (NemoFile *file)
 	nemo_file_unref (file);
 }
 
+static inline void
+test_file_ready_cb (G_GNUC_UNUSED NemoFile *file, gpointer data)
+{
+	*(gboolean *) data = TRUE;
+}
+
+/* Asks for the attributes again, for a file that may have had them before, and waits for the answer, up to 20 seconds, or more on a slow box. FALSE, and a failure, when it doesn't come. */
+static inline gboolean
+test_file_wait_ready (NemoFile *file, NemoFileAttributes attributes)
+{
+	gint64 end = test_deadline (20);
+	gboolean ready = FALSE;
+
+	nemo_file_call_when_ready (file, attributes, test_file_ready_cb, &ready);
+	while (!ready && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (!ready) {
+		g_autofree char *name = nemo_file_get_name (file);
+
+		nemo_file_cancel_call_when_ready (file, test_file_ready_cb, &ready);
+		g_printerr ("FAIL: %s wasn't ready in time (attributes 0x%x)\n", name, (guint) attributes);
+		failures++;
+	}
+
+	return ready;
+}
+
 /* What the file list asks for: about the link itself, never its target. Returns: (transfer full) (nullable) */
 static inline GFileInfo *
 test_link_info (const char *path)

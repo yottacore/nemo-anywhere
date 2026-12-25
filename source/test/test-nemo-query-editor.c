@@ -36,26 +36,14 @@
 
 #include "nemo-query-editor.h"
 
-#include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
+#include "test-scratch.h"
 
 typedef struct {
 	int count;
 	char *pattern;
 } Seen;
-
-static void
-wait_ms (int ms)
-{
-	gint64 until = g_get_monotonic_time () + ms * 1000;
-
-	while (g_get_monotonic_time () < until) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (5000);
-	}
-}
 
 static GtkWidget *
 find_named (GtkWidget *widget, const char *name)
@@ -125,7 +113,7 @@ main (int argc, char *argv[])
 
 	/* Left long enough to be checked, a broken pattern is refused. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "[");
-	wait_ms (300);
+	test_main_run_for (300);
 	gtk_widget_activate (entry);
 	check (seen.count == 0);
 
@@ -140,7 +128,7 @@ main (int argc, char *argv[])
 	gtk_widget_activate (entry);
 	check (seen.count == 1);
 
-	wait_ms (300);
+	test_main_run_for (300);
 
 	gtk_widget_destroy (window);
 	g_object_unref (location);
