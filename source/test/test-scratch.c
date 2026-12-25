@@ -475,6 +475,7 @@ test_scratch_point_tmp_at (const char *root)
 	}
 }
 
+/* Returns: (transfer full): free with g_strfreev */
 char **
 test_scratch_environ (const char *root)
 {
