@@ -42,30 +42,10 @@
 #include <libnemo-private/nemo-file-private.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
 #include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-static NemoFile *
-seen_file (const char *path)
-{
-	GFile *location = g_file_new_for_path (path);
-	NemoFile *file = nemo_file_get (location);
-	GFileInfo *info;
-
-	info = g_file_query_info (location, "standard::*",
-				  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-	g_object_unref (location);
-
-	if (info == NULL) {
-		nemo_file_unref (file);
-		return NULL;
-	}
-
-	nemo_file_update_info (file, info);
-	g_object_unref (info);
-	return file;
-}
 
 static void
 expect (const char *dir, const char *name, const char *format, gboolean want)
@@ -79,26 +59,23 @@ expect (const char *dir, const char *name, const char *format, gboolean want)
 		check (g_file_set_contents (path, "not a picture", -1, NULL));
 	}
 
-	file = seen_file (path);
-	check (file != NULL);
-	if (file != NULL) {
+	file = test_link_file (path);
+	/* One whose info never arrived would prove nothing. */
+	check (file->details->mime_type != NULL);
+	if (nemo_can_thumbnail (file) != want) {
 		g_autofree char *type = nemo_file_get_mime_type (file);
-		gboolean can = nemo_can_thumbnail (file);
 
-		if (can != want) {
-			g_printerr ("FAIL %s (type [%s]): can_thumbnail %d, want %d\n",
-				    name, type, can, want);
-			failures++;
-		}
-		nemo_file_unref (file);
+		g_printerr ("FAIL %s (type [%s]): can_thumbnail %d, want %d\n", name, type, !want, want);
+		failures++;
 	}
-	g_unlink (path);
+	nemo_file_unref (file);
 }
 
 int
 main (int argc, char *argv[])
 {
-	char *home, *dir;
+	g_autofree char *home = NULL;
+	g_autofree char *dir = NULL;
 
 	home = test_scratch_config_home ("nemo-thumbcase-XXXXXX");
 	g_assert (home != NULL);
@@ -119,10 +96,6 @@ main (int argc, char *argv[])
 	/* The other side, so a check that says yes to anything fails. */
 	expect (dir, "NOTES.TXT", NULL, FALSE);
 	expect (dir, "MYSTERY.ZZZ", NULL, FALSE);
-
-	g_rmdir (dir);
-	g_free (dir);
-	g_free (home);
 
 	if (failures == 0) {
 		g_print ("thumbnail-case-win32: all checks passed\n");
