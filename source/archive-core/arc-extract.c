@@ -109,6 +109,7 @@ struct _ArcExtract {
 	char               *stopped_at;
 	gboolean            long_link;		/* it was a link, which has a message of its own */
 	char               *library_error;	/* what it said about the data */
+	gboolean            not_rar;		/* it read enough to know */
 	guint               placed;
 	GHashTable         *handled;		/* entry paths, cleaned */
 
@@ -144,9 +145,11 @@ typedef struct {
 /* Which commands are worth trying, best first: a rar file goes to a rar tool
    ahead of 7-Zip, anything else the other way round. Both are listed rather
    than one picked, because being installed is no promise of being able to read
-   the file - an old build on the PATH can be years behind the format. */
+   the file - an old build on the PATH can be years behind the format.
+   rar is left out once the library knows it isn't one, or its "not RAR archive" is all that's said about a damaged zip. */
 static guint
 command_backends_for (const char *name,
+		      gboolean    not_rar,
 		      ArcBackend *order)
 {
 	gboolean is_rar = arc_extract_is_rar_name (name);
@@ -154,10 +157,10 @@ command_backends_for (const char *name,
 	ArcBackend second = is_rar ? ARC_BACKEND_7Z : ARC_BACKEND_RAR;
 	guint count = 0;
 
-	if (arc_extract_backend_present (first)) {
+	if (!(not_rar && first == ARC_BACKEND_RAR) && arc_extract_backend_present (first)) {
 		order[count++] = first;
 	}
-	if (arc_extract_backend_present (second)) {
+	if (!(not_rar && second == ARC_BACKEND_RAR) && arc_extract_backend_present (second)) {
 		order[count++] = second;
 	}
 
@@ -1093,6 +1096,7 @@ stopped_at_data (ExtractJob           *job,
 {
 	job->stopped_at = g_strdup (rel);
 	job->library_error = g_strdup (archive_error_string (a));
+	job->not_rar = !is_rar_format (a);
 	job->maybe_encrypted = archive_entry_is_data_encrypted (entry) != 0;
 	g_hash_table_remove (job->handled, rel);
 
@@ -1792,6 +1796,7 @@ extract_one (ExtractJob *job,
 	job->wrote_anything = FALSE;
 	job->maybe_encrypted = FALSE;
 	job->long_link = FALSE;
+	job->not_rar = FALSE;
 	g_clear_pointer (&job->stopped_at, g_free);
 	g_clear_pointer (&job->library_error, g_free);
 	job->placed = 0;
@@ -1836,7 +1841,7 @@ extract_one (ExtractJob *job,
 
 	if (result == EXTRACT_UNSUPPORTED) {
 		ArcBackend order[2];
-		guint count = command_backends_for (job->current_name, order);
+		guint count = command_backends_for (job->current_name, job->not_rar, order);
 		char *details = NULL;
 		char *passed = NULL;	/* why a command wasn't even tried */
 		guint i;

@@ -760,6 +760,17 @@ check_damaged_7z (void)
 	/* A 7z that isn't a rar is no news. */
 	check (last_details != NULL && strstr (last_details, "not RAR archive") == NULL);
 
+	/* Nor when rar is all there is, and then the library's words are left. */
+	make_dir ("dest14b");
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+	programs_started = 0;
+	check (!run_extract (sz, "dest14b", replace));
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	check (programs_started == 0);
+	check (errors_shown == 1);
+	check (last_details != NULL && strstr (last_details, "not RAR archive") == NULL);
+	check (lists ("dest14b", ""));
+
 	make_dir ("dest15");
 	put ("dest15/data.txt", old);
 	ok = run_extract (sz, "dest15", replace);
