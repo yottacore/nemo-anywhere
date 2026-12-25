@@ -51,12 +51,16 @@
 #include "nemo-new-process.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-wine.h"
 
 #define WAIT_SECONDS 30
 #define REPORT "copy-report.txt"
 #define URI_REPORT "env-dump.txt"
 #define USERS_BUS "nemo-test:the-users-own"
 #define PASSED_ON "NEMO_TEST_NEW_COPY_PASSED_ON"
+
+static char *scratch;
+static char *dumper;	/* test-env-dump.exe */
 
 static DWORD
 parent_of (DWORD pid)
@@ -201,8 +205,25 @@ check_copy (const char *how, char **lines)
 	g_free (parent);
 }
 
+/* A start that should have worked, in dir. Takes error. Returns: (transfer full) (nullable): the copy's report, free with g_strfreev */
+static char **
+check_started (gboolean ok, GError *error, const char *dir, const char *how)
+{
+	char **lines;
+
+	check (ok);
+	if (error != NULL) {
+		g_printerr ("  %s: %s\n", how, error->message);
+		g_error_free (error);
+	}
+	lines = wait_for_report (dir, REPORT);
+	check_copy (how, lines);
+
+	return lines;
+}
+
 static char *
-make_folder (const char *scratch, const char *name)
+make_folder (const char *name)
 {
 	char *dir = g_build_filename (scratch, name, NULL);
 
@@ -215,15 +236,12 @@ make_folder (const char *scratch, const char *name)
 static HKEY
 classes_root (void)
 {
-	HMODULE ntdll = GetModuleHandleW (L"ntdll.dll");
-
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL
-		? HKEY_CLASSES_ROOT : HKEY_CURRENT_USER;
+	return test_under_wine () ? HKEY_CLASSES_ROOT : HKEY_CURRENT_USER;
 }
 
 /* A scheme of the test's own, for the user only, that runs the dumper. */
 static gboolean
-register_scheme (HKEY root, const wchar_t *key, const char *dumper)
+register_scheme (HKEY root, const wchar_t *key)
 {
 	wchar_t *wdumper = g_utf8_to_utf16 (dumper, -1, NULL, NULL, NULL);
 	wchar_t command[2048];
@@ -253,14 +271,114 @@ register_scheme (HKEY root, const wchar_t *key, const char *dumper)
 	return ok;
 }
 
+/* A folder opened in a new window. */
+static void
+check_window (void)
+{
+	g_autofree char *dir = make_folder ("window");
+	g_autoptr (GFile) location = g_file_new_for_path (dir);
+	g_auto (GStrv) lines = NULL;
+	GError *error = NULL;
+	gboolean ok = nemo_new_process_spawn (location, NULL, &error);
+
+	lines = check_started (ok, error, dir, "new window");
+}
+
+/* An item opened in a new window shows its folder with it selected. */
+static void
+check_selected (void)
+{
+	g_autofree char *dir = make_folder ("with select");
+	g_autofree char *item = g_build_filename (dir, "picked.txt", NULL);
+	g_autoptr (GFile) location = g_file_new_for_path (dir);
+	g_autoptr (GFile) selection = g_file_new_for_path (item);
+	g_auto (GStrv) lines = NULL;
+	GError *error = NULL;
+	gboolean ok;
+
+	check (g_file_set_contents (item, "x", 1, NULL));
+	ok = nemo_new_process_spawn (location, selection, &error);
+	lines = check_started (ok, error, dir, "new window with a selection");
+	check (has_line (lines, "arg=--select"));
+}
+
+/* A tab moved out to a window of its own keeps its view and selection. */
+static void
+check_tab (void)
+{
+	g_autofree char *dir = make_folder ("tab 100%");
+	g_autoptr (GFile) location = g_file_new_for_path (dir);
+	g_auto (GStrv) lines = NULL;
+	char *selected[] = { (char *) "a \"quoted\" name.txt", NULL };
+	GError *error = NULL;
+	gboolean ok = nemo_new_process_spawn_tab (location, "OAFIID:Nemo_File_Manager_List_View", selected, &error);
+
+	lines = check_started (ok, error, dir, "tab moved out");
+	check (has_line (lines, "arg=--tab-view"));
+	check (has_line (lines, "arg=OAFIID:Nemo_File_Manager_List_View"));
+	check (has_line (lines, "arg=a \"quoted\" name.txt"));
+}
+
+/* A link whose scheme nothing handles fails, and starts nothing. */
+static void
+check_no_handler (void)
+{
+	GError *error = NULL;
+
+	check (!nemo_launch_win32_open_uri ("nemo-test-nothing-here:x", &error));
+	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED));
+	g_clear_error (&error);
+	check (!nemo_launch_win32_open_uri ("help:gnome-help/files", &error));
+	g_clear_error (&error);
+	check (helpers_of (GetCurrentProcessId ()) == 0);
+}
+
+/* A link the user has a program for opens in it. */
+static void
+check_link (void)
+{
+	g_autofree char *dir = make_folder ("link");
+	g_autoptr (GString) uri = g_string_new (NULL);
+	HKEY root = classes_root ();
+	wchar_t key[96];
+	wchar_t *wscheme;
+
+	g_string_printf (uri, "nemo-test-%lu:", (unsigned long) GetCurrentProcessId ());
+	wscheme = g_utf8_to_utf16 (uri->str, (glong) uri->len - 1, NULL, NULL, NULL);
+	_snwprintf (key, G_N_ELEMENTS (key), root == HKEY_CURRENT_USER ? L"Software\\Classes\\%ls" : L"%ls",
+		    wscheme);
+	key[G_N_ELEMENTS (key) - 1] = L'\0';
+	g_free (wscheme);
+	for (const char *p = dir; *p != '\0'; p++) {
+		g_string_append_printf (uri, "%02x", (guchar) *p);
+	}
+
+	if (register_scheme (root, key)) {
+		g_auto (GStrv) lines = NULL;
+		g_autofree char *arg = g_strdup_printf ("arg=%s", uri->str);
+		GError *error = NULL;
+
+		check (nemo_launch_win32_open_uri (uri->str, &error));
+		if (error != NULL) {
+			g_printerr ("%s\n", error->message);
+		}
+		g_clear_error (&error);
+		/* The link's own text, so it is known which start this was. */
+		lines = wait_for_report (dir, URI_REPORT);
+		check (lines != NULL);
+		check (lines == NULL || has_line (lines, arg));
+		check (helpers_of (GetCurrentProcessId ()) == 0);
+	} else {
+		g_printerr ("FAIL: could not set up a scheme for the user\n");
+		failures++;
+	}
+	RegDeleteTreeW (root, key);
+}
+
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *scratch = NULL;
-	g_autofree char *dumper = NULL;
 	g_autofree char *started_in = copy_folder (argc, argv);
-	GError *error = NULL;
-	char **lines;
 
 	if (started_in != NULL) {
 		return report (started_in, argc, argv);
@@ -286,106 +404,14 @@ main (int argc, char *argv[])
 	nemo_dnd_win32_prepare ();
 	g_setenv (PASSED_ON, "yes", TRUE);
 
-	/* A folder opened in a new window. */
-	{
-		g_autofree char *dir = make_folder (scratch, "window");
-		GFile *location = g_file_new_for_path (dir);
+	check_window ();
+	check_selected ();
+	check_tab ();
+	check_no_handler ();
+	check_link ();
 
-		check (nemo_new_process_spawn (location, NULL, &error));
-		g_clear_error (&error);
-		lines = wait_for_report (dir, REPORT);
-		check_copy ("new window", lines);
-		g_strfreev (lines);
-		g_object_unref (location);
-	}
-
-	/* An item opened in a new window shows its folder with it selected. */
-	{
-		g_autofree char *dir = make_folder (scratch, "with select");
-		g_autofree char *item = g_build_filename (dir, "picked.txt", NULL);
-		GFile *location = g_file_new_for_path (dir);
-		GFile *selection = g_file_new_for_path (item);
-
-		check (g_file_set_contents (item, "x", 1, NULL));
-		check (nemo_new_process_spawn (location, selection, &error));
-		g_clear_error (&error);
-		lines = wait_for_report (dir, REPORT);
-		check_copy ("new window with a selection", lines);
-		check (has_line (lines, "arg=--select"));
-		g_strfreev (lines);
-		g_object_unref (selection);
-		g_object_unref (location);
-	}
-
-	/* A tab moved out to a window of its own keeps its view and selection. */
-	{
-		g_autofree char *dir = make_folder (scratch, "tab 100%");
-		GFile *location = g_file_new_for_path (dir);
-		char *selected[] = { (char *) "a \"quoted\" name.txt", NULL };
-
-		check (nemo_new_process_spawn_tab (location, "OAFIID:Nemo_File_Manager_List_View", selected, &error));
-		g_clear_error (&error);
-		lines = wait_for_report (dir, REPORT);
-		check_copy ("tab moved out", lines);
-		check (has_line (lines, "arg=--tab-view"));
-		check (has_line (lines, "arg=OAFIID:Nemo_File_Manager_List_View"));
-		check (has_line (lines, "arg=a \"quoted\" name.txt"));
-		g_strfreev (lines);
-		g_object_unref (location);
-	}
-
-	/* A link whose scheme nothing handles fails, and starts nothing. */
-	{
-		check (!nemo_launch_win32_open_uri ("nemo-test-nothing-here:x", &error));
-		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED));
-		g_clear_error (&error);
-		check (!nemo_launch_win32_open_uri ("help:gnome-help/files", &error));
-		g_clear_error (&error);
-		check (helpers_of (GetCurrentProcessId ()) == 0);
-	}
-
-	/* A link the user has a program for opens in it. */
-	{
-		g_autofree char *dir = make_folder (scratch, "link");
-		HKEY root = classes_root ();
-		wchar_t key[96];
-		wchar_t *wscheme;
-		GString *uri = g_string_new (NULL);
-
-		g_string_printf (uri, "nemo-test-%lu:", (unsigned long) GetCurrentProcessId ());
-		wscheme = g_utf8_to_utf16 (uri->str, (glong) uri->len - 1, NULL, NULL, NULL);
-		_snwprintf (key, G_N_ELEMENTS (key), root == HKEY_CURRENT_USER ? L"Software\\Classes\\%ls" : L"%ls",
-			    wscheme);
-		key[G_N_ELEMENTS (key) - 1] = L'\0';
-		g_free (wscheme);
-		for (const char *p = dir; *p != '\0'; p++) {
-			g_string_append_printf (uri, "%02x", (guchar) *p);
-		}
-
-		if (register_scheme (root, key, dumper)) {
-			check (nemo_launch_win32_open_uri (uri->str, &error));
-			if (error != NULL) {
-				g_printerr ("%s\n", error->message);
-			}
-			g_clear_error (&error);
-			/* The link's own text, so it is known which start this was. */
-			lines = wait_for_report (dir, URI_REPORT);
-			check (lines != NULL);
-			if (lines != NULL) {
-				g_autofree char *arg = g_strdup_printf ("arg=%s", uri->str);
-
-				check (has_line (lines, arg));
-			}
-			g_strfreev (lines);
-			check (helpers_of (GetCurrentProcessId ()) == 0);
-		} else {
-			g_printerr ("FAIL: could not set up a scheme for the user\n");
-			failures++;
-		}
-		RegDeleteTreeW (root, key);
-		g_string_free (uri, TRUE);
-	}
-
+	g_free (dumper);
+	g_free (scratch);
 	if (failures == 0) {
 		g_print ("new copy start: all checks passed\n");
 	}

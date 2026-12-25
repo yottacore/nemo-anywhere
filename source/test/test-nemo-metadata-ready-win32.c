@@ -89,8 +89,6 @@ main (int argc, char **argv)
 	if (!make_link (link, dead)) {
 		g_print ("nemo-metadata-ready-win32: skipped, cannot create a link "
 			 "(needs Developer Mode or elevation)\n");
-		g_rmdir (sub);
-		g_rmdir (tmp);
 		g_free (link);
 		g_free (sub);
 		g_free (tmp);
@@ -130,11 +128,8 @@ main (int argc, char **argv)
 	nemo_directory_unref (directory);
 
 	g_free (uri);
-	g_rmdir (link);
 	g_free (link);
-	g_rmdir (sub);
 	g_free (sub);
-	g_rmdir (tmp);
 	g_free (tmp);
 
 	if (failures == 0)
