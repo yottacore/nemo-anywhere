@@ -51,8 +51,6 @@ void                  eel_pop_up_context_menu_at_item                 (GtkMenu  
                                                                        const GdkRectangle   *item);
 void                  eel_gtk_menu_destroy_on_close                   (GtkMenu              *menu);
 GtkMenuItem *         eel_gtk_menu_append_separator                   (GtkMenu              *menu);
-GtkMenuItem *         eel_gtk_menu_insert_separator                   (GtkMenu              *menu,
-								       int                   index);
 
 /* GtkMessageDialog */
 void                  eel_gtk_message_dialog_set_details_label        (GtkMessageDialog          *dialog,
@@ -60,8 +58,6 @@ void                  eel_gtk_message_dialog_set_details_label        (GtkMessag
 
 /* Native window id (X11 XID on X, 0 elsewhere) as a portable unsigned long. */
 gulong                eel_gtk_get_window_xid                          (GtkWindow *window);
-gboolean              eel_gtk_get_treeview_pointer_location           (GtkTreeView *treeview,
-                                                                       gint *x, gint *y);
 gboolean              eel_gtk_get_treeview_row_text_at_pos           (GtkTreeView *tree_view,
                                                                        gint x, gint y);
 gboolean              eel_gtk_get_treeview_row_text_is_under_pointer  (GtkTreeView *tree_view);

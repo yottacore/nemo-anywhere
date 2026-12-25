@@ -29,29 +29,17 @@
 #include <config.h>
 #include "eel-gtk-extensions.h"
 
-#include "eel-glib-extensions.h"
-#include "eel-gnome-extensions.h"
 #include "eel-gdk-extensions.h"
-#include "eel-string.h"
 
 #ifdef GDK_WINDOWING_X11
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
 #include <gdk/gdkx.h>
 #endif
 #include <gdk/gdk.h>
-#include <gdk/gdkprivate.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
 #include <gtk/gtk.h>
 #include <glib/gi18n-lib.h>
-#include <math.h>
-
-/* This number is fairly arbitrary. Long enough to show a pretty long
- * menu title, but not so long to make a menu grotesquely wide.
- */
-#define MAXIMUM_MENU_TITLE_LENGTH	48
 
 /* Used for window position & size sanity-checking. The sizes are big enough to prevent
  * at least normal-sized gnome panels from obscuring the window at the screen edges.
@@ -465,18 +453,11 @@ eel_gtk_menu_destroy_on_close (GtkMenu *menu)
 GtkMenuItem *
 eel_gtk_menu_append_separator (GtkMenu *menu)
 {
-	return eel_gtk_menu_insert_separator (menu, -1);
-}
-
-/* Returns: (transfer none): owned by @menu */
-GtkMenuItem *
-eel_gtk_menu_insert_separator (GtkMenu *menu, int index)
-{
 	GtkWidget *menu_item;
 
 	menu_item = gtk_separator_menu_item_new ();
 	gtk_widget_show (menu_item);
-	gtk_menu_shell_insert (GTK_MENU_SHELL (menu), menu_item, index);
+	gtk_menu_shell_append (GTK_MENU_SHELL (menu), menu_item);
 
 	return GTK_MENU_ITEM (menu_item);
 }
@@ -523,8 +504,8 @@ eel_gtk_get_window_xid (GtkWindow *window)
 #endif
 }
 
-gboolean
-eel_gtk_get_treeview_pointer_location (GtkTreeView *treeview,
+static gboolean
+get_treeview_pointer_location (GtkTreeView *treeview,
                                gint *x, gint *y)
 {
     GdkWindow *bin_window;
@@ -684,7 +665,7 @@ eel_gtk_get_treeview_row_text_is_under_pointer (GtkTreeView *tree_view)
 {
     gint x, y;
 
-    if (eel_gtk_get_treeview_pointer_location (tree_view, &x, &y)) {
+    if (get_treeview_pointer_location (tree_view, &x, &y)) {
         return eel_gtk_get_treeview_row_text_at_pos (tree_view, x, y);
     }
 
