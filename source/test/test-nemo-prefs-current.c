@@ -152,6 +152,7 @@ static const Field sizes[] = {
 	{ "list_view_size_spinbutton", NEMO_METADATA_KEY_LIST_VIEW_ZOOM_LEVEL, &nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_DEFAULT_ICON_SIZE },
 };
 
+/* NULL, and a failure, when it won't load. */
 static GtkBuilder *
 load_dialog (void)
 {
@@ -160,6 +161,7 @@ load_dialog (void)
 
 	if (!gtk_builder_add_from_resource (builder, "/org/nemo/nemo-file-management-properties.glade", &error)) {
 		g_printerr ("FAIL cannot load the dialog: %s\n", error->message);
+		failures++;
 		g_clear_error (&error);
 		g_clear_object (&builder);
 	}
@@ -209,95 +211,103 @@ forget (GtkBuilder *builder, NemoFile *folder)
 	check (!nemo_folder_settings_has_own (folder));
 }
 
-/* Each field shows its preference while the folder has no settings, and a change to it is kept under the folder's own key. */
-static void
-check_fields (const char *folder_path)
+typedef struct {
+	GtkBuilder *builder;
+	NemoFile   *folder;
+	char       *uri;
+} Tab;
+
+/* On the Current tab, or on Default when current is FALSE. The same for the 2 below. */
+static gboolean
+box_is (const Tab *tab, const char *id, gboolean current, gboolean on)
 {
-	GtkBuilder *builder = load_dialog ();
-	GtkWidget *dialog, *window, *view, *arrange;
-	NemoFile *folder;
-	char *uri;
+	return gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (built (tab->builder, id, current))) == on;
+}
+
+static gboolean
+size_is (const Tab *tab, const char *id, gboolean current, int percent)
+{
+	return gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (built (tab->builder, id, current))) == percent;
+}
+
+static gboolean
+combo_is (const Tab *tab, const char *id, gboolean current, int row)
+{
+	return gtk_combo_box_get_active (GTK_COMBO_BOX (built (tab->builder, id, current))) == row;
+}
+
+static void
+check_boxes (const Tab *tab)
+{
 	guint i;
 	int on;
 
-	if (builder == NULL) {
-		failures++;
-		return;
-	}
-	set_remembering (TRUE);
-	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS, FALSE);
-
-	uri = g_filename_to_uri (folder_path, NULL, NULL);
-	folder = nemo_file_get_by_uri (uri);
-	dialog = GTK_WIDGET (gtk_builder_get_object (builder, "file_management_dialog"));
-	window = g_object_new (fake_window_get_type (), NULL);
-	nemo_prefs_current_folder_setup (builder, dialog, GTK_WINDOW (window));
-	g_signal_emit_by_name (window, "loading_uri", uri);
-	check (gtk_widget_get_sensitive (GTK_WIDGET (gtk_builder_get_object (builder, "views_current_page"))));
-
 	for (i = 0; i < G_N_ELEMENTS (boxes); i++) {
-		GtkToggleButton *box = GTK_TOGGLE_BUTTON (built (builder, boxes[i].widget, TRUE));
+		const char *id = boxes[i].widget;
 
 		for (on = 0; on <= 1; on++) {
-			g_print ("%s, default %d\n", boxes[i].widget, on);
+			g_print ("%s, default %d\n", id, on);
 			nemo_config_set_boolean (*boxes[i].group, boxes[i].preference, on);
-			look_again (builder);
-			check (gtk_toggle_button_get_active (box) == on);
-			gtk_toggle_button_set_active (box, !on);
-			check (kept (folder, boxes[i].folder_key, on ? "false" : "true"));
-			look_again (builder);
-			check (gtk_toggle_button_get_active (box) == !on);
-			forget (builder, folder);
-			check (gtk_toggle_button_get_active (box) == on);
+			look_again (tab->builder);
+			check (box_is (tab, id, TRUE, on));
+			gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (built (tab->builder, id, TRUE)), !on);
+			check (kept (tab->folder, boxes[i].folder_key, on ? "false" : "true"));
+			look_again (tab->builder);
+			check (box_is (tab, id, TRUE, !on));
+			forget (tab->builder, tab->folder);
+			check (box_is (tab, id, TRUE, on));
 		}
 		nemo_config_reset (*boxes[i].group, boxes[i].preference);
 	}
+}
+
+static void
+check_sizes (const Tab *tab)
+{
+	g_autofree char *want = g_strdup_printf ("%d", nemo_icon_size_from_percent (200));
+	guint i;
 
 	for (i = 0; i < G_N_ELEMENTS (sizes); i++) {
-		GtkSpinButton *spin = GTK_SPIN_BUTTON (built (builder, sizes[i].widget, TRUE));
-		char *want = g_strdup_printf ("%d", nemo_icon_size_from_percent (200));
+		const char *id = sizes[i].widget;
 
-		g_print ("%s\n", sizes[i].widget);
+		g_print ("%s\n", id);
 		nemo_config_set_int (*sizes[i].group, sizes[i].preference, 150);
-		look_again (builder);
-		check (gtk_spin_button_get_value_as_int (spin) == 150);
-		gtk_spin_button_set_value (spin, 200);
-		check (kept (folder, sizes[i].folder_key, want));
-		look_again (builder);
-		check (gtk_spin_button_get_value_as_int (spin) == 200);
-		forget (builder, folder);
-		check (gtk_spin_button_get_value_as_int (spin) == 150);
+		look_again (tab->builder);
+		check (size_is (tab, id, TRUE, 150));
+		gtk_spin_button_set_value (GTK_SPIN_BUTTON (built (tab->builder, id, TRUE)), 200);
+		check (kept (tab->folder, sizes[i].folder_key, want));
+		look_again (tab->builder);
+		check (size_is (tab, id, TRUE, 200));
+		forget (tab->builder, tab->folder);
+		check (size_is (tab, id, TRUE, 150));
 		nemo_config_reset (*sizes[i].group, sizes[i].preference);
-		g_free (want);
 	}
+}
 
-	view = built (builder, "default_view_combobox", TRUE);
-	nemo_config_set_string (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, "compact-view");
-	look_again (builder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (view)) == 1);
-	gtk_combo_box_set_active (GTK_COMBO_BOX (view), 2);
-	check (kept (folder, NEMO_METADATA_KEY_DEFAULT_VIEW, NEMO_ICON_VIEW_IID));
-	look_again (builder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (view)) == 2);
-	forget (builder, folder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (view)) == 1);
+/* value is the preference's, shown as row. Picking other_row keeps want under folder_key. */
+static void
+check_combo (const Tab *tab, const char *id, const char *preference, const char *value, int row, int other_row, const char *folder_key, const char *want)
+{
+	nemo_config_set_string (nemo_preferences, preference, value);
+	look_again (tab->builder);
+	check (combo_is (tab, id, TRUE, row));
+	gtk_combo_box_set_active (GTK_COMBO_BOX (built (tab->builder, id, TRUE)), other_row);
+	check (kept (tab->folder, folder_key, want));
+	look_again (tab->builder);
+	check (combo_is (tab, id, TRUE, other_row));
+	forget (tab->builder, tab->folder);
+	check (combo_is (tab, id, TRUE, row));
+}
 
-	arrange = built (builder, "sort_order_combobox", TRUE);
-	nemo_config_set_string (nemo_preferences, NEMO_PREFERENCES_DEFAULT_SORT_ORDER, "size");
-	look_again (builder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (arrange)) == 1);
-	gtk_combo_box_set_active (GTK_COMBO_BOX (arrange), 4);
-	check (kept (folder, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, "date_modified"));
-	look_again (builder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (arrange)) == 4);
-	forget (builder, folder);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (arrange)) == 1);
+/* Copy to current keeps every field, and copy to default sets the other tab's controls. */
+static void
+check_copies (const Tab *tab)
+{
+	GtkBuilder *builder = tab->builder;
+	guint i;
 
-	/* Copy to current keeps every field, and copy to default sets the other tab's controls. */
 	for (i = 0; i < G_N_ELEMENTS (boxes); i++) {
-		GtkToggleButton *box = GTK_TOGGLE_BUTTON (built (builder, boxes[i].widget, FALSE));
-
-		gtk_toggle_button_set_active (box, !nemo_config_get_boolean (*boxes[i].group, boxes[i].preference));
+		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (built (builder, boxes[i].widget, FALSE)), !nemo_config_get_boolean (*boxes[i].group, boxes[i].preference));
 	}
 	for (i = 0; i < G_N_ELEMENTS (sizes); i++) {
 		gtk_spin_button_set_value (GTK_SPIN_BUTTON (built (builder, sizes[i].widget, FALSE)), 250);
@@ -307,54 +317,69 @@ check_fields (const char *folder_path)
 	gtk_button_clicked (GTK_BUTTON (gtk_builder_get_object (builder, "copy_to_current_button")));
 	look_again (builder);
 	for (i = 0; i < G_N_ELEMENTS (boxes); i++) {
-		on = nemo_config_get_boolean (*boxes[i].group, boxes[i].preference);
-		check (kept (folder, boxes[i].folder_key, on ? "false" : "true"));
-		check (gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (built (builder, boxes[i].widget, TRUE))) == !on);
+		gboolean on = nemo_config_get_boolean (*boxes[i].group, boxes[i].preference);
+
+		check (kept (tab->folder, boxes[i].folder_key, on ? "false" : "true"));
+		check (box_is (tab, boxes[i].widget, TRUE, !on));
 	}
 	for (i = 0; i < G_N_ELEMENTS (sizes); i++) {
-		check (gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (built (builder, sizes[i].widget, TRUE))) == 250);
+		check (size_is (tab, sizes[i].widget, TRUE, 250));
 	}
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (view)) == 2);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (arrange)) == 4);
+	check (combo_is (tab, "default_view_combobox", TRUE, 2));
+	check (combo_is (tab, "sort_order_combobox", TRUE, 4));
 
 	gtk_spin_button_set_value (GTK_SPIN_BUTTON (built (builder, "list_view_size_spinbutton", TRUE)), 300);
-	gtk_combo_box_set_active (GTK_COMBO_BOX (view), 0);
+	gtk_combo_box_set_active (GTK_COMBO_BOX (built (builder, "default_view_combobox", TRUE)), 0);
 	gtk_button_clicked (GTK_BUTTON (gtk_builder_get_object (builder, "copy_to_default_button")));
-	check (gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (built (builder, "list_view_size_spinbutton", FALSE))) == 300);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (built (builder, "default_view_combobox", FALSE))) == 0);
+	check (size_is (tab, "list_view_size_spinbutton", FALSE, 300));
+	check (combo_is (tab, "default_view_combobox", FALSE, 0));
+}
+
+/* Each field shows its preference while the folder has no settings, and a change to it is kept under the folder's own key. */
+static void
+check_fields (const char *folder_path)
+{
+	Tab tab = { load_dialog (), NULL, NULL };
+	GtkWidget *dialog, *window;
+
+	if (tab.builder == NULL) {
+		return;
+	}
+	set_remembering (TRUE);
+	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS, FALSE);
+
+	tab.uri = g_filename_to_uri (folder_path, NULL, NULL);
+	tab.folder = nemo_file_get_by_uri (tab.uri);
+	dialog = GTK_WIDGET (gtk_builder_get_object (tab.builder, "file_management_dialog"));
+	window = g_object_new (fake_window_get_type (), NULL);
+	nemo_prefs_current_folder_setup (tab.builder, dialog, GTK_WINDOW (window));
+	g_signal_emit_by_name (window, "loading_uri", tab.uri);
+	check (gtk_widget_get_sensitive (GTK_WIDGET (gtk_builder_get_object (tab.builder, "views_current_page"))));
+
+	check_boxes (&tab);
+	check_sizes (&tab);
+	check_combo (&tab, "default_view_combobox", NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, "compact-view", 1, 2, NEMO_METADATA_KEY_DEFAULT_VIEW, NEMO_ICON_VIEW_IID);
+	check_combo (&tab, "sort_order_combobox", NEMO_PREFERENCES_DEFAULT_SORT_ORDER, "size", 1, 4, NEMO_METADATA_KEY_LIST_VIEW_SORT_COLUMN, "date_modified");
+	check_copies (&tab);
 
 	gtk_widget_destroy (dialog);
 	gtk_widget_destroy (window);
-	g_object_unref (builder);
-	nemo_file_unref (folder);
-	g_free (uri);
+	g_object_unref (tab.builder);
+	nemo_file_unref (tab.folder);
+	g_free (tab.uri);
 }
 
-int
-main (int argc, char *argv[])
+/* With the setting off, and with no window to follow. */
+static void
+check_grayed (void)
 {
-	GtkBuilder *builder;
-	GtkWidget *dialog, *current_page, *current_tab;
+	GtkBuilder *builder = load_dialog ();
+	GtkWidget *dialog, *current_page, *default_page, *current_tab;
 	GtkStack *views;
-	GtkWidget *default_page;
-	char *tmp;
 
-	tmp = test_scratch_config_home ("nemo-prefs-current-test-XXXXXX");
-
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		g_free (tmp);
-		return 77;
-	}
-
-	nemo_global_preferences_init ();
-
-	g_type_ensure (NEMO_TYPE_TAB_LIST);
-	builder = load_dialog ();
 	if (builder == NULL) {
-		return EXIT_FAILURE;
+		return;
 	}
-
 	dialog = GTK_WIDGET (gtk_builder_get_object (builder, "file_management_dialog"));
 	/* Default and Current were tabs on top until 2026101009150769 made
 	   them sub-tabs in the list, so the switches below go through the
@@ -407,7 +432,25 @@ main (int argc, char *argv[])
 
 	gtk_widget_destroy (dialog);
 	g_object_unref (builder);
+}
 
+int
+main (int argc, char *argv[])
+{
+	char *tmp;
+
+	tmp = test_scratch_config_home ("nemo-prefs-current-test-XXXXXX");
+
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
+
+	nemo_global_preferences_init ();
+
+	g_type_ensure (NEMO_TYPE_TAB_LIST);
+	check_grayed ();
 	check_fields (tmp);
 	g_free (tmp);
 
