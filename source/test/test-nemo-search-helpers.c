@@ -22,16 +22,18 @@
 
 #include <eel/eel-analyzer.h>
 
-#include "test-scratch.h"
+#include "test-bytes.h"
+#include "test-check.h"
 #include "test-ole2-writer.h"
+#include "test-scratch.h"
 
-static int failures;
 static char *tmpdir;
 static gboolean search_done;
 static GList *found;
 
+/* Says each one, passed or not. */
 static void
-check (gboolean ok, const char *what)
+report (gboolean ok, const char *what)
 {
 	g_print ("%s: %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok) {
@@ -112,14 +114,14 @@ expect (const char *file, const char *const present[], const char *const absent[
 	for (i = 0; present[i] != NULL; i++) {
 		char *what = g_strdup_printf ("%s carries '%s'", base, present[i]);
 
-		check (strstr (out, present[i]) != NULL, what);
+		report (strstr (out, present[i]) != NULL, what);
 		g_free (what);
 	}
 
 	for (i = 0; absent != NULL && absent[i] != NULL; i++) {
 		char *what = g_strdup_printf ("%s leaves out '%s'", base, absent[i]);
 
-		check (strstr (out, absent[i]) == NULL, what);
+		report (strstr (out, absent[i]) == NULL, what);
 		g_free (what);
 	}
 
@@ -154,12 +156,12 @@ write_zip (const char *name, const char *const names[], const char *const bodies
 		archive_entry_set_filetype (entry, AE_IFREG);
 		archive_entry_set_perm (entry, 0644);
 		archive_entry_set_size (entry, (la_int64_t) len);
-		check (archive_write_header (a, entry) == ARCHIVE_OK, "zip member header written");
-		check (archive_write_data (a, bodies[i], len) == (la_ssize_t) len, "zip member written");
+		check (archive_write_header (a, entry) == ARCHIVE_OK);
+		check (archive_write_data (a, bodies[i], len) == (la_ssize_t) len);
 		archive_entry_free (entry);
 	}
 
-	check (archive_write_close (a) == ARCHIVE_OK, "zip closed");
+	check (archive_write_close (a) == ARCHIVE_OK);
 	archive_write_free (a);
 	return path;
 }
@@ -168,7 +170,7 @@ static char *
 write_ole (const char *name, const char *const names[], GByteArray *const bodies[])
 {
 	char *path = path_for (name);
-	OleEntry entries[MAX_ENTRIES];
+	OleEntry entries[MAX_ENTRIES] = {0};
 	OleLayout lay = { 9, { 0 }, { 0 }, 0, 0 };
 	GBytes *file;
 	guint n;
@@ -195,35 +197,9 @@ write_ole (const char *name, const char *const names[], GByteArray *const bodies
 }
 
 static void
-put16 (GByteArray *b, guint16 v)
-{
-	guint8 raw[2] = { v & 0xFF, v >> 8 };
-
-	g_byte_array_append (b, raw, 2);
-}
-
-static void
-put32 (GByteArray *b, guint32 v)
-{
-	guint8 raw[4] = { v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, v >> 24 };
-
-	g_byte_array_append (b, raw, 4);
-}
-
-static void
 put_bytes (GByteArray *b, const char *s)
 {
 	g_byte_array_append (b, (const guint8 *) s, strlen (s));
-}
-
-static void
-put_utf16 (GByteArray *b, const char *s)
-{
-	glong units = 0;
-	gunichar2 *w = g_utf8_to_utf16 (s, -1, NULL, &units, NULL);
-
-	g_byte_array_append (b, (const guint8 *) w, units * 2);
-	g_free (w);
 }
 
 static void
@@ -235,10 +211,47 @@ put_double (GByteArray *b, double v)
 static void
 biff_record (GByteArray *b, guint16 type, GByteArray *payload)
 {
-	put16 (b, type);
-	put16 (b, payload->len);
+	test_put16 (b, type);
+	test_put16 (b, payload->len);
 	g_byte_array_append (b, payload->data, payload->len);
 	g_byte_array_free (payload, TRUE);
+}
+
+/* BIFF8 workbook globals, which come first. */
+static void
+put_bof (GByteArray *wb)
+{
+	GByteArray *p = g_byte_array_new ();
+
+	test_put16 (p, 0x0600);
+	test_put16 (p, 0x0005);
+	test_put32 (p, 0);
+	test_put32 (p, 0);
+	test_put32 (p, 0);
+	biff_record (wb, 0x0809, p);
+}
+
+/* What each cell record starts with, the format last. */
+static GByteArray *
+cell (guint row, guint column)
+{
+	GByteArray *p = g_byte_array_new ();
+
+	test_put16 (p, row);
+	test_put16 (p, column);
+	test_put16 (p, 0);
+	return p;
+}
+
+static void
+put_label (GByteArray *wb, guint row, guint column, const char *text)
+{
+	GByteArray *p = cell (row, column);
+
+	test_put16 (p, (guint) strlen (text));
+	g_byte_array_append (p, (const guint8 *) "\x00", 1);
+	put_bytes (p, text);
+	biff_record (wb, 0x0204, p);
 }
 
 static void
@@ -295,40 +308,33 @@ test_xls (void)
 	const char *present[] = { "Sheet1", "Hotel", "India", "Juliet", "Kilo", "42.5", "7", NULL };
 	char *path;
 
-	/* BOF: BIFF8 workbook globals */
-	p = g_byte_array_new ();
-	put16 (p, 0x0600);
-	put16 (p, 0x0005);
-	put32 (p, 0);
-	put32 (p, 0);
-	put32 (p, 0);
-	biff_record (wb, 0x0809, p);
+	put_bof (wb);
 
 	/* BOUNDSHEET: one-byte name */
 	p = g_byte_array_new ();
-	put32 (p, 0);
-	put16 (p, 0);
+	test_put32 (p, 0);
+	test_put16 (p, 0);
 	g_byte_array_append (p, (const guint8 *) "\x06\x00", 2);
 	put_bytes (p, "Sheet1");
 	biff_record (wb, 0x0085, p);
 
 	/* SST: a one-byte string and a UTF-16 one */
 	p = g_byte_array_new ();
-	put32 (p, 2);
-	put32 (p, 2);
-	put16 (p, 5);
+	test_put32 (p, 2);
+	test_put32 (p, 2);
+	test_put16 (p, 5);
 	g_byte_array_append (p, (const guint8 *) "\x00", 1);
 	put_bytes (p, "Hotel");
-	put16 (p, 5);
+	test_put16 (p, 5);
 	g_byte_array_append (p, (const guint8 *) "\x01", 1);
-	put_utf16 (p, "India");
+	test_put_utf16 (p, "India");
 	biff_record (wb, 0x00FC, p);
 
 	/* SST split by a CONTINUE in the middle of its string */
 	p = g_byte_array_new ();
-	put32 (p, 1);
-	put32 (p, 1);
-	put16 (p, 4);
+	test_put32 (p, 1);
+	test_put32 (p, 1);
+	test_put16 (p, 4);
 	g_byte_array_append (p, (const guint8 *) "\x00", 1);
 	put_bytes (p, "Ki");
 	biff_record (wb, 0x00FC, p);
@@ -337,30 +343,16 @@ test_xls (void)
 	put_bytes (p, "lo");
 	biff_record (wb, 0x003C, p);
 
-	/* LABEL */
-	p = g_byte_array_new ();
-	put16 (p, 0);
-	put16 (p, 0);
-	put16 (p, 0);
-	put16 (p, 6);
-	g_byte_array_append (p, (const guint8 *) "\x00", 1);
-	put_bytes (p, "Juliet");
-	biff_record (wb, 0x0204, p);
+	put_label (wb, 0, 0, "Juliet");
 
 	/* NUMBER */
-	p = g_byte_array_new ();
-	put16 (p, 1);
-	put16 (p, 0);
-	put16 (p, 0);
+	p = cell (1, 0);
 	put_double (p, 42.5);
 	biff_record (wb, 0x0203, p);
 
 	/* RK: the integer 7 */
-	p = g_byte_array_new ();
-	put16 (p, 2);
-	put16 (p, 0);
-	put16 (p, 0);
-	put32 (p, (7 << 2) | 2);
+	p = cell (2, 0);
+	test_put32 (p, (7 << 2) | 2);
 	biff_record (wb, 0x027E, p);
 
 	p = g_byte_array_new ();
@@ -387,41 +379,27 @@ test_xls_truncated_sst (void)
 	const char *present[] = { "Xray", NULL };
 	char *path, *out = NULL;
 
-	/* BOF: BIFF8 workbook globals */
-	p = g_byte_array_new ();
-	put16 (p, 0x0600);
-	put16 (p, 0x0005);
-	put32 (p, 0);
-	put32 (p, 0);
-	put32 (p, 0);
-	biff_record (wb, 0x0809, p);
+	put_bof (wb);
 
 	/* SST: one string, and a claim of 0xFFFFFFFF. Nothing continues it. */
 	p = g_byte_array_new ();
-	put32 (p, 0xFFFFFFFF);
-	put32 (p, 0xFFFFFFFF);
-	put16 (p, 5);
+	test_put32 (p, 0xFFFFFFFF);
+	test_put32 (p, 0xFFFFFFFF);
+	test_put16 (p, 5);
 	g_byte_array_append (p, (const guint8 *) "\x00", 1);
 	put_bytes (p, "Whisk\x79");
 	biff_record (wb, 0x00FC, p);
 
 	/* A record after it, so the parser has to get past the SST to read it. */
-	p = g_byte_array_new ();
-	put16 (p, 0);
-	put16 (p, 0);
-	put16 (p, 0);
-	put16 (p, 4);
-	g_byte_array_append (p, (const guint8 *) "\x00", 1);
-	put_bytes (p, "Xray");
-	biff_record (wb, 0x0204, p);
+	put_label (wb, 0, 0, "Xray");
 
 	p = g_byte_array_new ();
 	biff_record (wb, 0x000A, p);
 
 	path = write_ole ("truncated-sst.xls", names, bodies);
-	check (reads_within (path, 10, &out),
+	report (reads_within (path, 10, &out),
 	       "a truncated shared-string table does not hang the Excel reader");
-	check (strstr (out, present[0]) != NULL,
+	report (strstr (out, present[0]) != NULL,
 	       "the records after a truncated shared-string table are still read");
 	g_free (out);
 	g_free (path);
@@ -440,23 +418,23 @@ test_ppt (void)
 	char *path;
 
 	/* TextCharsAtom, TextBytesAtom, and an atom of another kind to be stepped over */
-	put16 (inner, 0);
-	put16 (inner, 0x0FA0);
-	put32 (inner, 8);
-	put_utf16 (inner, "Lima");
-	put16 (inner, 0);
-	put16 (inner, 0x0FA8);
-	put32 (inner, 4);
+	test_put16 (inner, 0);
+	test_put16 (inner, 0x0FA0);
+	test_put32 (inner, 8);
+	test_put_utf16 (inner, "Lima");
+	test_put16 (inner, 0);
+	test_put16 (inner, 0x0FA8);
+	test_put32 (inner, 4);
 	put_bytes (inner, "Mike");
-	put16 (inner, 0);
-	put16 (inner, 0xF01E);
-	put32 (inner, 12);
+	test_put16 (inner, 0);
+	test_put16 (inner, 0xF01E);
+	test_put32 (inner, 12);
 	put_bytes (inner, "PICTUREBYTES");
 
 	/* wrapped in a container */
-	put16 (doc, 0x000F);
-	put16 (doc, 0x03E8);
-	put32 (doc, inner->len);
+	test_put16 (doc, 0x000F);
+	test_put16 (doc, 0x03E8);
+	test_put32 (doc, inner->len);
 	g_byte_array_append (doc, inner->data, inner->len);
 
 	path = write_ole ("t.ppt", names, bodies);
@@ -481,16 +459,16 @@ test_doc (void)
 
 	/* piece table: 8 one-byte characters at 0x800, then 5 UTF-16 ones at 0x900 */
 	g_byte_array_append (table, (const guint8 *) "\x02", 1);
-	put32 (table, 4 * 3 + 8 * 2);
-	put32 (table, 0);
-	put32 (table, 8);
-	put32 (table, 13);
-	put16 (table, 0);
-	put32 (table, 0x40000000 | (0x800 * 2));
-	put16 (table, 0);
-	put16 (table, 0);
-	put32 (table, 0x900);
-	put16 (table, 0);
+	test_put32 (table, 4 * 3 + 8 * 2);
+	test_put32 (table, 0);
+	test_put32 (table, 8);
+	test_put32 (table, 13);
+	test_put16 (table, 0);
+	test_put32 (table, 0x40000000 | (0x800 * 2));
+	test_put16 (table, 0);
+	test_put16 (table, 0);
+	test_put32 (table, 0x900);
+	test_put16 (table, 0);
 
 	g_byte_array_set_size (word, 0x1000);
 	memset (word->data, 0, word->len);
@@ -597,7 +575,7 @@ search_for (const char *word, const char *expected_file)
 
 	what = g_strdup_printf ("searching for '%s' finds %s and %d other file(s)",
 				word, expected_file, g_list_length (found) - (hit ? 1 : 0));
-	check (search_done && hit && g_list_length (found) == 1, what);
+	report (search_done && hit && g_list_length (found) == 1, what);
 	g_free (what);
 
 	g_list_free_full (found, g_free);
@@ -618,7 +596,7 @@ test_engine (const char *data_home)
 	   GKeyFile hands back no list at all. That has to skip the helper, not
 	   take it unchecked. On Windows it is a path naming no program. */
 	path = g_build_filename (dir, "badtry.nemo_search_helper", NULL);
-	check (g_file_set_contents (path, "[Nemo Search Helper]\nTryExec=C:\\Tools\\nope.exe;\n"
+	report (g_file_set_contents (path, "[Nemo Search Helper]\nTryExec=C:\\Tools\\nope.exe;\n"
 				    "Exec=nope %s\nMimeType=application/msword;\nPriority=200\n", -1, NULL),
 	       "bad TryExec helper written");
 	g_free (path);
@@ -634,11 +612,11 @@ test_engine (const char *data_home)
 	search_for ("november", "t.doc");
 
 	g_log_set_default_handler (old_handler, NULL);
-	check (glib_criticals == 0, "no GLib criticals while loading helpers");
+	report (glib_criticals == 0, "no GLib criticals while loading helpers");
 #ifdef G_OS_WIN32
-	check (badtry_warnings == 0, "a helper whose TryExec names no program is skipped quietly");
+	report (badtry_warnings == 0, "a helper whose TryExec names no program is skipped quietly");
 #else
-	check (badtry_warnings > 0, "a helper with an unreadable TryExec is named and skipped");
+	report (badtry_warnings > 0, "a helper with an unreadable TryExec is named and skipped");
 #endif
 }
 
@@ -668,24 +646,6 @@ main (int argc, char *argv[])
 	test_ppt ();
 	test_doc ();
 	test_engine (scratch);
-
-	{
-		GFile *dir = g_file_new_for_path (tmpdir);
-		GFileEnumerator *e = g_file_enumerate_children (dir, "standard::name", 0, NULL, NULL);
-		GFileInfo *info;
-
-		while (e != NULL && (info = g_file_enumerator_next_file (e, NULL, NULL)) != NULL) {
-			GFile *child = g_file_get_child (dir, g_file_info_get_name (info));
-
-			g_file_delete (child, NULL, NULL);
-			g_object_unref (child);
-			g_object_unref (info);
-		}
-
-		g_clear_object (&e);
-		g_file_delete (dir, NULL, NULL);
-		g_object_unref (dir);
-	}
 
 	g_free (tmpdir);
 

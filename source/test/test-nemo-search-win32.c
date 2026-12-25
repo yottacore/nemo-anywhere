@@ -11,14 +11,15 @@
 #include <libnemo-private/nemo-search-engine-win32.h>
 #include <libnemo-private/nemo-query.h>
 
+#include "test-check.h"
 #include "test-scratch.h"
 
-static int failures;
 static gboolean done;
 static int n_hits;
 
+/* Says each one, passed or not. */
 static void
-check (gboolean ok, const char *what)
+expect (gboolean ok, const char *what)
 {
 	g_print ("%s: %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok) {
@@ -29,7 +30,7 @@ check (gboolean ok, const char *what)
 static void
 check_sql (const char *what, const char *got, const char *expected)
 {
-	check (g_strcmp0 (got, expected) == 0, what);
+	expect (g_strcmp0 (got, expected) == 0, what);
 	if (g_strcmp0 (got, expected) != 0) {
 		g_print ("     got: %s\n  wanted: %s\n", got, expected);
 	}
@@ -95,8 +96,8 @@ test_live (void)
 		home = g_get_home_dir ();
 	}
 
-	check (!nemo_search_win32_folder_is_indexed ("Q:\\no\\such\\folder\\anywhere"),
-	       "a folder that does not exist is not indexed");
+	expect (!nemo_search_win32_folder_is_indexed ("Q:\\no\\such\\folder\\anywhere"),
+		"a folder that does not exist is not indexed");
 
 	indexed = nemo_search_win32_folder_is_indexed (home);
 	g_print ("      %s is %s\n", home, indexed ? "indexed" : "not indexed (the walk answers instead)");
@@ -123,11 +124,11 @@ test_live (void)
 		g_usleep (10000);
 	}
 
-	check (done, "a search of the home folder finishes");
+	expect (done, "a search of the home folder finishes");
 	g_print ("      %d item(s) found\n", n_hits);
 
 	if (indexed) {
-		check (n_hits > 0, "the index answers with the home folder's items");
+		expect (n_hits > 0, "the index answers with the home folder's items");
 	}
 
 	/* A content search goes through the index's own phrase syntax. What it
@@ -150,7 +151,7 @@ test_live (void)
 		g_usleep (10000);
 	}
 
-	check (done, "a content search of the home folder finishes");
+	expect (done, "a content search of the home folder finishes");
 	g_print ("      %d item(s) contain the word\n", n_hits);
 
 	g_object_unref (engine);
