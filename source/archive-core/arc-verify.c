@@ -231,6 +231,7 @@ verify_walk_directory (VerifyWalk *walk,
 {
 	GFileEnumerator *children;
 	GFileInfo *child_info;
+	GError *error = NULL;
 
 	children = arc_walk_children (walk->host, dir, SCAN_ATTRIBUTES,
 				      G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
@@ -244,7 +245,7 @@ verify_walk_directory (VerifyWalk *walk,
 		GFile *child;
 		char *child_rel;
 
-		child_info = g_file_enumerator_next_file (children, walk->cancellable, NULL);
+		child_info = g_file_enumerator_next_file (children, walk->cancellable, &error);
 		if (child_info == NULL) {
 			break;
 		}
@@ -259,6 +260,11 @@ verify_walk_directory (VerifyWalk *walk,
 		g_object_unref (child_info);
 	}
 
+	/* The job's walk most likely stopped at the same place, so nothing else would show that there was more. */
+	if (error != NULL) {
+		walk->whole = FALSE;
+		g_error_free (error);
+	}
 	g_file_enumerator_close (children, NULL, NULL);
 	g_object_unref (children);
 }

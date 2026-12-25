@@ -12,7 +12,9 @@
 #include <gio/gio.h>
 
 #include "arc-host.h"
+#include "arc-compress.h"
 #include "arc-scan.h"
+#include "arc-verify.h"
 #include <libnemo-private/nemo-archive-host.h>
 #include <libnemo-private/nemo-share.h>
 #ifdef G_OS_WIN32
@@ -290,6 +292,7 @@ typedef struct {
 	gboolean   open;
 	char      *share;
 	gboolean   blind;	/* see check_undescribed */
+	char      *breaks;	/* the folder whose listing fails after one name */
 } Fake;
 
 static Fake fake;
@@ -308,6 +311,8 @@ is_under (const char *path,
 typedef struct {
 	GFileEnumerator  parent;
 	GFileEnumerator *real;
+	gboolean         breaks;
+	guint            given;
 } Blind;
 typedef GFileEnumeratorClass BlindClass;
 
@@ -319,8 +324,19 @@ blind_next_file (GFileEnumerator  *enumerator,
 		 GCancellable     *cancellable,
 		 GError          **error)
 {
-	GFileInfo *info = g_file_enumerator_next_file (((Blind *) enumerator)->real, cancellable, error);
-	const char *name = info != NULL ? g_file_info_get_name (info) : NULL;
+	Blind *self = (Blind *) enumerator;
+	GFileInfo *info;
+	const char *name;
+
+	if (self->breaks && self->given++ > 0) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "the drive went away");
+		return NULL;
+	}
+	info = g_file_enumerator_next_file (self->real, cancellable, error);
+	name = info != NULL ? g_file_info_get_name (info) : NULL;
+	if (self->breaks) {
+		return info;
+	}
 
 	if (g_strcmp0 (name, "b.bin") == 0) {
 		g_file_info_remove_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
@@ -369,6 +385,7 @@ fake_children (gpointer             data,
 	       GError             **error)
 {
 	const char *path = g_file_peek_path (dir);
+	gboolean breaks = g_strcmp0 (path, fake.breaks) == 0;
 
 	check (data == &fake);
 	g_mutex_lock (&fake.lock);
@@ -383,7 +400,7 @@ fake_children (gpointer             data,
 	}
 	g_mutex_unlock (&fake.lock);
 
-	if (fake.blind && is_under (path, root) && g_str_has_suffix (path, G_DIR_SEPARATOR_S "sel" G_DIR_SEPARATOR_S "sub")) {
+	if (breaks || (fake.blind && is_under (path, root) && g_str_has_suffix (path, G_DIR_SEPARATOR_S "sel" G_DIR_SEPARATOR_S "sub"))) {
 		GFileEnumerator *real = g_file_enumerate_children (dir, attributes, flags, cancellable, error);
 		Blind *blind;
 
@@ -392,6 +409,7 @@ fake_children (gpointer             data,
 		}
 		blind = g_object_new (blind_get_type (), "container", dir, NULL);
 		blind->real = real;
+		blind->breaks = breaks;
 		return G_FILE_ENUMERATOR (blind);
 	}
 	return g_file_enumerate_children (dir, attributes, flags, cancellable, error);
@@ -803,6 +821,66 @@ check_undescribed (void)
 	fake.blind = FALSE;
 }
 
+/* A listing that fails partway had more to say. The folder counts as unreadable, and an archive that has all the walk was given still isn't whole, though the check's walk stops at the same place. */
+static void
+check_listing_breaks (void)
+{
+	Seen seen;
+	ArcScan *scan;
+	ArcSettings settings = { { NULL }, 1 };
+	ArcOptions options;
+	ArcCompress *job;
+	char *cut = at ("cut");
+	char *one = at ("cut/one.bin");
+	char *two = at ("cut/two.bin");
+	char *path = at ("cut.zip");
+	GFile *top = g_file_new_for_path (root);
+	GFile *archive = g_file_new_for_path (path);
+	GList *sources = g_list_prepend (NULL, g_file_new_for_path (cut));
+	char *reason = NULL;
+	guint pass;
+
+	check (g_mkdir (cut, 0700) == 0);
+	check (g_file_set_contents (one, "1", 1, NULL));
+	check (g_file_set_contents (two, "22", 2, NULL));
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_ZIP;
+
+	/* Broken, then whole, so the check is shown to pass on this tree. */
+	for (pass = 0; pass < 2; pass++) {
+		gboolean broken = pass == 0;
+
+		fake.breaks = broken ? g_strdup (cut) : NULL;
+		seen_reset (&seen);
+		fake_reset (NULL);
+		scan = scan_of (&fake_host, "cut", NULL, 0);
+		arc_scan_start (scan, saw_report, &seen);
+		check (run_until_done (&seen));
+		check (seen.last.unreadable == (broken ? 1u : 0u));
+		check (seen.last.files == (broken ? 1u : 2u));
+		arc_scan_free (scan);
+
+		job = arc_compress_new (&fake_host, &settings, &options, NULL, top);
+		arc_compress_add (job, sources, archive);
+		arc_compress_run (job);
+		check (arc_compress_succeeded (job));
+		arc_compress_free (job);
+		check (arc_verify (&fake_host, archive, sources, &options, ARC_BACKEND_LIBARCHIVE, NULL, &reason) == !broken);
+		check ((reason != NULL) == broken);
+		g_clear_pointer (&reason, g_free);
+		g_clear_pointer (&fake.breaks, g_free);
+	}
+
+	arc_options_clear (&options);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (archive);
+	g_object_unref (top);
+	g_free (path);
+	g_free (two);
+	g_free (one);
+	g_free (cut);
+}
+
 /* Cancel while the walk waits: it stops, and nothing is reported after. */
 static void
 check_cancel (void)
@@ -1111,6 +1189,7 @@ main (int    argc,
 	check_widened_mid_scan ();
 	check_reached_twice ();
 	check_undescribed ();
+	check_listing_breaks ();
 	check_cancel ();
 	check_bare_host ();
 	check_app_host ();
