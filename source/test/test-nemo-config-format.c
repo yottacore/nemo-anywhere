@@ -13,6 +13,8 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-file-utilities.h>
 
+#include "test-config.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -35,37 +37,6 @@ static const char dev_file[] =
 	"\r\n"
 	"##    Format   3\r\n";
 
-static int changed_count;
-
-static void
-on_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer data)
-{
-	changed_count++;
-}
-
-static void
-wait_for_change (int from)
-{
-	gint64 until = test_deadline (10);
-
-	while (changed_count == from && g_get_monotonic_time () < until) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-}
-
-/* Let the monitor deliver whatever it has, when no change signal is due. */
-static void
-settle (void)
-{
-	int spins;
-
-	for (spins = 0; spins < 1000; spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-}
-
 static gboolean
 strv_is (char **got, const char *want0, const char *want1)
 {
@@ -86,44 +57,18 @@ read_path (const char *path)
 	return text;
 }
 
-/* g_ptr_array_sort hands over pointers to the elements, so g_strcmp0 as is compared pointer bytes. */
-static int
-compare_names (gconstpointer a,
-	       gconstpointer b)
-{
-	return g_strcmp0 (*(const char * const *) a, *(const char * const *) b);
-}
-
-/* Backups in the config dir, by name, sorted. */
-static GPtrArray *
-list_backups (const char *dir)
-{
-	GPtrArray  *out = g_ptr_array_new_with_free_func (g_free);
-	GDir       *d = g_dir_open (dir, 0, NULL);
-	const char *name;
-
-	while (d != NULL && (name = g_dir_read_name (d)) != NULL) {
-		if (g_str_has_prefix (name, "settings_backup_"))
-			g_ptr_array_add (out, g_strdup (name));
-	}
-	if (d != NULL)
-		g_dir_close (d);
-	g_ptr_array_sort (out, compare_names);
-	return out;
-}
-
 /* The backups once there are n, or what's there when the wait runs out. */
 static GPtrArray *
 wait_for_backups (const char *dir, guint n)
 {
 	gint64     until = test_deadline (10);
-	GPtrArray *backups = list_backups (dir);
+	GPtrArray *backups = test_config_backups (dir);
 
 	while (backups->len < n && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 		g_ptr_array_unref (backups);
-		backups = list_backups (dir);
+		backups = test_config_backups (dir);
 	}
 	return backups;
 }
@@ -170,7 +115,6 @@ main (void)
 	GPtrArray       *backups;
 	NemoConfigGroup *prefs, *terminal, *root;
 	char            *exec_arg;
-	gulong           id;
 
 	tmp = test_scratch_config_home ("nemo-config-format-XXXXXX");
 
@@ -191,7 +135,7 @@ main (void)
 	terminal = nemo_config_get_group ("terminal");
 
 	/* No format line at startup: converted, with the original kept as is. */
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == 1);
 	first_backup = backups->len > 0 ? g_strdup (backups->pdata[0]) : g_strdup ("");
 	g_assert (first_backup != NULL);
@@ -217,25 +161,16 @@ main (void)
 	check (g_strcmp0 (exec_arg, "-x\\#y") == 0);
 	g_free (exec_arg);
 
-	id = g_signal_connect (prefs, "changed", G_CALLBACK (on_changed), NULL);
-
 	/* A file with no format line that turns up while running is a hand
 	 * edit, read by today's rules and left alone. */
-	changed_count = 0;
-	check (g_file_set_contents (path, "preferences.show-hidden-files: false\n", -1, NULL));
-	wait_for_change (0);
+	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: false\n", -1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == 1);
 	g_ptr_array_unref (backups);
 
 	/* A format line naming an older major is converted while running too. */
-	changed_count = 0;
-	check (g_file_set_contents (path,
-	                            "preferences.show-hidden-files: true\n"
-	                            "\n"
-	                            "##    Format   2\n", -1, NULL));
-	wait_for_change (0);
+	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: true\n\n##    Format   2\n", -1);
 	backups = wait_for_backups (dir, 2);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (backups->len == 2);
@@ -259,9 +194,7 @@ main (void)
 			"##    Format   999\n";
 		char *before;
 
-		changed_count = 0;
-		check (g_file_set_contents (path, newer, -1, NULL));
-		wait_for_change (0);
+		test_config_rewrite (prefs, "show-hidden-files", newer, -1);
 		check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
 
 		nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
@@ -270,7 +203,7 @@ main (void)
 		check (strcmp (before, newer) == 0);
 		g_free (before);
 
-		backups = list_backups (dir);
+		backups = test_config_backups (dir);
 		check (backups->len == 2);
 		g_ptr_array_unref (backups);
 	}
@@ -285,21 +218,15 @@ main (void)
 	/* A bare list typed into a current file while running is a hand edit by
 	 * today's rules: refused, and nothing converts. */
 	root = nemo_config_get_group ("");
-	changed_count = 0;
-	check (g_file_set_contents (path,
-	                            "preferences.show-hidden-files: false\n"
-	                            "favorites: /x, /y\n"
-	                            "\n"
-	                            "##    Format   3\n", -1, NULL));
-	wait_for_change (0);
-	settle ();
+	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: false\nfavorites: /x, /y\n\n##    Format   3\n", -1);
+	/* Whatever the monitor still has, since no other change is due. */
+	test_main_run_for (2000);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
 	check (!strv_is (nemo_config_get_strv (root, "favorites"), "/x", "/y"));
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == 2);
 	g_ptr_array_unref (backups);
 
-	g_signal_handler_disconnect (prefs, id);
 	nemo_config_shutdown ();
 
 	/* The same spelling at startup is a dev build's file: backed up as format
@@ -317,7 +244,7 @@ main (void)
 	check (g_strcmp0 (exec_arg, "-e") == 0);
 	g_free (exec_arg);
 
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == 3);
 	{
 		guint    i;
@@ -347,7 +274,7 @@ main (void)
 	nemo_config_init ();
 	check (strv_is (nemo_config_get_strv (nemo_config_get_group (""), "favorites"),
 	                "/home/a", "/b, c"));
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == 3);
 	g_ptr_array_unref (backups);
 	nemo_config_shutdown ();
