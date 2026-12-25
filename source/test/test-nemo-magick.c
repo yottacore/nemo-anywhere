@@ -35,6 +35,8 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-magick.h"
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -76,46 +78,12 @@ test_argv (void)
 	check (n > 0 && g_strcmp0 (argv[n - 1], "png:-") == 0);
 }
 
-static gboolean
-make_jp2 (const char *program, const char *path, const char *color)
-{
-	g_autofree char *fill = g_strdup_printf ("xc:%s", color);
-	g_autofree char *out = g_strdup_printf ("jp2:%s", path);
-	const char *argv[] = { program, "-size", "200x100", fill, out, NULL };
-	int status = 1;
-
-	return g_spawn_sync (NULL, (char **) argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_STDOUT_TO_DEV_NULL,
-			     NULL, NULL, NULL, NULL, &status, NULL) &&
-	       status == 0 && g_file_test (path, G_FILE_TEST_EXISTS);
-}
-
 static GdkPixbuf *
 load (const char *path, int size)
 {
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
 
 	return nemo_magick_load_uri (uri, size, NULL);
-}
-
-static gboolean
-color_is (GdkPixbuf *pixbuf, int r, int g, int b)
-{
-	const guint8 *p;
-
-	if (pixbuf == NULL) {
-		g_printerr ("  no picture\n");
-		return FALSE;
-	}
-	p = gdk_pixbuf_read_pixels (pixbuf) +
-	    (gdk_pixbuf_get_height (pixbuf) / 2) * gdk_pixbuf_get_rowstride (pixbuf) +
-	    (gdk_pixbuf_get_width (pixbuf) / 2) * gdk_pixbuf_get_n_channels (pixbuf);
-
-	if (abs (p[0] - r) > 8 || abs (p[1] - g) > 8 || abs (p[2] - b) > 8) {
-		g_printerr ("  center is %d %d %d\n", p[0], p[1], p[2]);
-		return FALSE;
-	}
-
-	return TRUE;
 }
 
 /* Names ImageMagick would read something into, were it ever given one. */
@@ -145,7 +113,7 @@ test_names (const char *dir, const char *plain)
 		check (g_file_get_contents (plain, &bytes, &len, NULL) &&
 		       g_file_set_contents (path, bytes, len, NULL));
 		pixbuf = load (path, 64);
-		if (!color_is (pixbuf, 30, 40, 200)) {
+		if (!test_center_is (pixbuf, 30, 40, 200, 8)) {
 			g_printerr ("  for %s\n", names[i]);
 			failures++;
 		}
@@ -165,7 +133,7 @@ test_real (const char *dir)
 
 	pixbuf = load (plain, 256);
 	check (pixbuf != NULL && gdk_pixbuf_get_width (pixbuf) == 200 && gdk_pixbuf_get_height (pixbuf) == 100);
-	check (color_is (pixbuf, 30, 40, 200));
+	check (test_center_is (pixbuf, 30, 40, 200, 8));
 
 	small = load (plain, 64);
 	check (small != NULL && gdk_pixbuf_get_width (small) == 64 && gdk_pixbuf_get_height (small) == 32);
@@ -200,7 +168,7 @@ test_factory (const char *dir)
 	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, "image/jp2"));
 
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, "image/jp2", 128, NULL);
-	check (color_is (pixbuf, 30, 40, 200));
+	check (test_center_is (pixbuf, 30, 40, 200, 8));
 
 	g_object_unref (factory);
 }
@@ -218,7 +186,7 @@ main (void)
 	test_argv ();
 
 	program = nemo_magick_program ();
-	if (program == NULL || !make_jp2 (program, plain, "#1e28c8")) {
+	if (program == NULL || !test_magick_picture (program, plain, "jp2", "#1e28c8")) {
 		g_print ("nemo-magick: no ImageMagick that writes JPEG 2000, skipping the rest\n");
 		return failures == 0 ? 77 : 1;
 	}
