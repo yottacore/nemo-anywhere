@@ -101,33 +101,10 @@ map_changed (G_GNUC_UNUSED GtkAccelMap *map, G_GNUC_UNUSED char *path,
 	}
 }
 
-int
-main (int argc, char **argv)
+static void
+check_other_window (void)
 {
-	char *dir;
 	int before;
-
-	/* Key names need the display's keymap. */
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		return 77;
-	}
-
-	dir = test_scratch_dir ("nemo-shortcuts-file-XXXXXX", NULL);
-	g_assert_nonnull (dir);
-	file = g_build_filename (dir, "accels", NULL);
-
-	gtk_accel_map_add_entry (PATH_A, GDK_KEY_F1, 0);
-	gtk_accel_map_add_entry (PATH_B, GDK_KEY_F2, 0);
-	gtk_accel_map_add_entry (PATH_C, GDK_KEY_F3, 0);
-
-	/* Start up the way the app does: load, then watch. */
-	other_window_writes (GDK_KEY_F6, GDK_KEY_F11, 0);
-	gtk_accel_map_load (file);
-	nemo_shortcuts_file_watch (file);
-	check (key_of (PATH_A) == GDK_KEY_F6);
-	check (key_of (PATH_B) == GDK_KEY_F11);
-	g_signal_connect (gtk_accel_map_get (), "changed", G_CALLBACK (map_changed), NULL);
 
 	/* Changed here, waiting out the save delay. */
 	gtk_accel_map_change_entry (PATH_B, GDK_KEY_F7, 0, TRUE);
@@ -154,6 +131,12 @@ main (int argc, char **argv)
 	test_main_run_for (500);
 	check (unsaved_changes == before);
 	check (key_of (PATH_A) == GDK_KEY_F9 && key_of (PATH_B) == GDK_KEY_F7 && key_of (PATH_C) == GDK_KEY_F8);
+}
+
+static void
+check_missing_lines (void)
+{
+	int before = unsaved_changes;
 
 	/* A file with some lines missing takes nothing back, and a change in it
 	   still counts. */
@@ -165,47 +148,86 @@ main (int argc, char **argv)
 	check (g_file_set_contents (file, "(gtk_accel_path \"" PATH_A "\" \"\")\n", -1, NULL));
 	check (wait_for (PATH_A, 0));
 	check (unsaved_changes == before);
+}
 
 #ifndef G_OS_WIN32
-	/* A save that can't be written whole, as on a full disk, leaves the old file as it was. */
-	{
-		struct rlimit had, tight;
-		char *was = NULL, *now = NULL;
+/* A save that can't be written whole, as on a full disk, leaves the old file as it was. */
+static void
+check_full_disk (void)
+{
+	struct rlimit had, tight;
+	char *was = NULL, *now = NULL;
 
-		nemo_shortcuts_file_save ();
-		check (g_file_get_contents (file, &was, NULL, NULL));
-		gtk_accel_map_change_entry (PATH_B, GDK_KEY_F12, 0, TRUE);
-		check (getrlimit (RLIMIT_FSIZE, &had) == 0);
-		tight = had;
-		tight.rlim_cur = 32;
-		signal (SIGXFSZ, SIG_IGN);
-		check (setrlimit (RLIMIT_FSIZE, &tight) == 0);
-		nemo_shortcuts_file_save ();
-		check (setrlimit (RLIMIT_FSIZE, &had) == 0);
-		check (g_file_get_contents (file, &now, NULL, NULL));
-		check (g_strcmp0 (was, now) == 0);
-		g_free (was);
-		g_free (now);
-		test_main_run_for (500);
+	nemo_shortcuts_file_save ();
+	check (g_file_get_contents (file, &was, NULL, NULL));
+	gtk_accel_map_change_entry (PATH_B, GDK_KEY_F12, 0, TRUE);
+	check (getrlimit (RLIMIT_FSIZE, &had) == 0);
+	tight = had;
+	tight.rlim_cur = 32;
+	signal (SIGXFSZ, SIG_IGN);
+	check (setrlimit (RLIMIT_FSIZE, &tight) == 0);
+	nemo_shortcuts_file_save ();
+	check (setrlimit (RLIMIT_FSIZE, &had) == 0);
+	check (g_file_get_contents (file, &now, NULL, NULL));
+	check (g_strcmp0 (was, now) == 0);
+	g_free (was);
+	g_free (now);
+	test_main_run_for (500);
+}
+
+/* A shortcut file that is a link into a dotfiles folder stays one, and what it leads to is what changes. */
+static void
+check_linked_file (const char *dir)
+{
+	char *dotfiles = g_build_filename (dir, "dotfiles", NULL);
+	char *real = g_build_filename (dotfiles, "accels", NULL);
+
+	check (g_mkdir (dotfiles, 0700) == 0);
+	check (g_file_set_contents (real, "", -1, NULL));
+	check (g_unlink (file) == 0);
+	check (symlink (real, file) == 0);
+	nemo_shortcuts_file_watch (file);
+	gtk_accel_map_change_entry (PATH_C, GDK_KEY_F5, 0, TRUE);
+	nemo_shortcuts_file_save ();
+	check (g_file_test (file, G_FILE_TEST_IS_SYMLINK));
+	check (file_has (PATH_C, GDK_KEY_F5));
+	g_free (real);
+	g_free (dotfiles);
+}
+#endif
+
+int
+main (int argc, char **argv)
+{
+	char *dir;
+
+	/* Key names need the display's keymap. */
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
 	}
 
-	/* A shortcut file that is a link into a dotfiles folder stays one, and what it leads to is what changes. */
-	{
-		char *dotfiles = g_build_filename (dir, "dotfiles", NULL);
-		char *real = g_build_filename (dotfiles, "accels", NULL);
+	dir = test_scratch_dir ("nemo-shortcuts-file-XXXXXX", NULL);
+	g_assert_nonnull (dir);
+	file = g_build_filename (dir, "accels", NULL);
 
-		check (g_mkdir (dotfiles, 0700) == 0);
-		check (g_file_set_contents (real, "", -1, NULL));
-		check (g_unlink (file) == 0);
-		check (symlink (real, file) == 0);
-		nemo_shortcuts_file_watch (file);
-		gtk_accel_map_change_entry (PATH_C, GDK_KEY_F5, 0, TRUE);
-		nemo_shortcuts_file_save ();
-		check (g_file_test (file, G_FILE_TEST_IS_SYMLINK));
-		check (file_has (PATH_C, GDK_KEY_F5));
-		g_free (real);
-		g_free (dotfiles);
-	}
+	gtk_accel_map_add_entry (PATH_A, GDK_KEY_F1, 0);
+	gtk_accel_map_add_entry (PATH_B, GDK_KEY_F2, 0);
+	gtk_accel_map_add_entry (PATH_C, GDK_KEY_F3, 0);
+
+	/* Start up the way the app does: load, then watch. */
+	other_window_writes (GDK_KEY_F6, GDK_KEY_F11, 0);
+	gtk_accel_map_load (file);
+	nemo_shortcuts_file_watch (file);
+	check (key_of (PATH_A) == GDK_KEY_F6);
+	check (key_of (PATH_B) == GDK_KEY_F11);
+	g_signal_connect (gtk_accel_map_get (), "changed", G_CALLBACK (map_changed), NULL);
+
+	check_other_window ();
+	check_missing_lines ();
+#ifndef G_OS_WIN32
+	check_full_disk ();
+	check_linked_file (dir);
 #endif
 
 	g_free (file);
