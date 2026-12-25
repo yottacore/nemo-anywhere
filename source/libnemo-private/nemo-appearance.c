@@ -257,9 +257,10 @@ other_names (const char *name, guint *fits)
 /* Enumeration */
 
 typedef struct {
-	NemoThemeKind kind;
-	GHashTable   *by_name;		/* name -> NemoThemeInfo*, first wins */
-	GPtrArray    *order;		/* NemoThemeInfo*, discovery order */
+	NemoThemeKind       kind;
+	const char * const *only;	/* the names to look for, or NULL for all of them */
+	GHashTable         *by_name;	/* name -> NemoThemeInfo*, first wins */
+	GPtrArray          *order;	/* NemoThemeInfo*, discovery order */
 } ScanState;
 
 void
@@ -275,6 +276,29 @@ nemo_theme_info_free (NemoThemeInfo *info)
 	g_free (info->dir);
 	g_free (info->counterpart);
 	g_free (info);
+}
+
+static void
+state_init (ScanState *state, NemoThemeKind kind)
+{
+	state->kind = kind;
+	state->only = NULL;
+	state->by_name = g_hash_table_new (g_str_hash, g_str_equal);
+	state->order = g_ptr_array_new_with_free_func ((GDestroyNotify) nemo_theme_info_free);
+}
+
+static void
+state_clear (ScanState *state)
+{
+	g_hash_table_destroy (state->by_name);
+	g_ptr_array_free (state->order, TRUE);
+}
+
+/* Reading a theme's index is most of the time, so a name nobody asked for, or one a folder before this had, is passed over first. */
+static gboolean
+scan_wants (const ScanState *state, const char *name)
+{
+	return (state->only == NULL || g_strv_contains (state->only, name)) && !g_hash_table_contains (state->by_name, name);
 }
 
 static gboolean
@@ -466,10 +490,9 @@ scan_bundled (ScanState *state)
 			name[len - 1] = '\0';
 		}
 
-		/* The legacy set is a shim with the two dozen names Adwaita
-		 * dropped, not something anyone would choose to look at. */
-		if (state->kind == NEMO_THEME_KIND_ICON &&
-		    g_strcmp0 (name, "AdwaitaLegacy") == 0) {
+		/* The legacy set is a shim with the two dozen names Adwaita dropped, not something anyone would choose to look at. */
+		if (!scan_wants (state, name) ||
+		    (state->kind == NEMO_THEME_KIND_ICON && strcmp (name, "AdwaitaLegacy") == 0)) {
 			g_free (name);
 			continue;
 		}
@@ -534,22 +557,48 @@ push_bundled_icon_paths (const char *chosen)
 	g_free (path);
 }
 
+/* Everywhere GTK itself would look, in GTK's own order.
+ * Returns: (transfer full): free with g_strfreev */
+static char **
+gtk_theme_dirs (NemoThemeKind kind)
+{
+	const gchar * const *sys;
+	GPtrArray           *dirs;
+	int                  i;
+
+	if (kind == NEMO_THEME_KIND_ICON) {
+		gchar **paths = NULL;
+
+		gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, NULL);
+		return paths;
+	}
+
+	dirs = g_ptr_array_new ();
+	g_ptr_array_add (dirs, g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL));
+	g_ptr_array_add (dirs, g_build_filename (g_get_home_dir (), ".themes", NULL));
+	sys = nemo_get_system_data_dirs ();
+	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
+		g_ptr_array_add (dirs, g_build_filename (sys[i], THEME_SUBDIR, NULL));
+	}
+	g_ptr_array_add (dirs, NULL);
+
+	return (char **) g_ptr_array_free (dirs, FALSE);
+}
+
 static gboolean
 gtk_finds_icon_theme (const char *name)
 {
-	gchar    **paths = NULL;
-	gint       n_paths = 0;
+	char     **dirs = gtk_theme_dirs (NEMO_THEME_KIND_ICON);
 	gboolean   found = FALSE;
 	int        i;
 
-	gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, &n_paths);
-	for (i = 0; i < n_paths && !found; i++) {
-		char *index = g_build_filename (paths[i], name, "index.theme", NULL);
+	for (i = 0; dirs != NULL && dirs[i] != NULL && !found; i++) {
+		char *index = g_build_filename (dirs[i], name, "index.theme", NULL);
 
 		found = g_file_test (index, G_FILE_TEST_IS_REGULAR);
 		g_free (index);
 	}
-	g_strfreev (paths);
+	g_strfreev (dirs);
 
 	return found;
 }
@@ -583,8 +632,7 @@ scan_dir (ScanState *state, const char *dir, gboolean bundled)
 		gboolean  has_dark_css = FALSE;
 		GKeyFile *keys = NULL;
 
-		/* First wins in scan_add anyway, so skip the stats and the index read. */
-		if (g_hash_table_contains (state->by_name, name)) {
+		if (!scan_wants (state, name)) {
 			continue;
 		}
 
@@ -628,40 +676,30 @@ scan_dir (ScanState *state, const char *dir, gboolean bundled)
 	g_dir_close (handle);
 }
 
-/* Everywhere GTK itself would look, in GTK's own order. */
+/* Every place a theme can be, for the names in @only or for all of them. Ours first so a drop-in shadows a same-named system theme. */
 static void
-scan_gtk_dirs (ScanState *state)
+scan_themes (ScanState *state, const char * const *only)
 {
-	const gchar * const *sys;
-	char  *dir;
+	char **dirs;
 	int    i;
 
-	if (state->kind == NEMO_THEME_KIND_ICON) {
-		gchar **paths = NULL;
-		gint    n_paths = 0;
+	build_theme_roots ();
+	state->only = only;
 
-		gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, &n_paths);
-		for (i = 0; i < n_paths; i++) {
-			scan_dir (state, paths[i], FALSE);
-		}
-		g_strfreev (paths);
-		return;
-	}
+	for (i = 0; theme_roots != NULL && theme_roots[i] != NULL; i++) {
+		char *dir = g_build_filename (theme_roots[i], state->kind == NEMO_THEME_KIND_ICON ? ICON_SUBDIR : THEME_SUBDIR, NULL);
 
-	dir = g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL);
-	scan_dir (state, dir, FALSE);
-	g_free (dir);
-
-	dir = g_build_filename (g_get_home_dir (), ".themes", NULL);
-	scan_dir (state, dir, FALSE);
-	g_free (dir);
-
-	sys = nemo_get_system_data_dirs ();
-	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
-		dir = g_build_filename (sys[i], THEME_SUBDIR, NULL);
-		scan_dir (state, dir, FALSE);
+		scan_dir (state, dir, i > 0);
 		g_free (dir);
 	}
+
+	scan_bundled (state);
+
+	dirs = gtk_theme_dirs (state->kind);
+	for (i = 0; dirs != NULL && dirs[i] != NULL; i++) {
+		scan_dir (state, dirs[i], FALSE);
+	}
+	g_strfreev (dirs);
 }
 
 /* Themes that never said which background they were drawn for get judged by their name: an explicit dark or light suffix, or a dark sibling, which makes this one the light half of a pair. */
@@ -716,26 +754,9 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 	ScanState  state;
 	GList     *out = NULL;
 	guint      i;
-	int        r;
 
-	build_theme_roots ();
-
-	state.kind = kind;
-	state.by_name = g_hash_table_new (g_str_hash, g_str_equal);
-	state.order = g_ptr_array_new ();
-
-	/* Ours first so a drop-in shadows a same-named system theme. */
-	for (r = 0; theme_roots != NULL && theme_roots[r] != NULL; r++) {
-		char *dir = g_build_filename (theme_roots[r],
-					      kind == NEMO_THEME_KIND_ICON
-						? ICON_SUBDIR : THEME_SUBDIR,
-					      NULL);
-		scan_dir (&state, dir, r > 0);
-		g_free (dir);
-	}
-
-	scan_bundled (&state);
-	scan_gtk_dirs (&state);
+	state_init (&state, kind);
+	scan_themes (&state, NULL);
 	infer_fits (&state);
 
 	for (i = 0; i < state.order->len; i++) {
@@ -743,58 +764,50 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 
 		if ((info->fits & fits) != 0) {
 			out = g_list_prepend (out, info);
-		} else {
-			nemo_theme_info_free (info);
+			g_ptr_array_index (state.order, i) = NULL;
 		}
 	}
 
-	g_ptr_array_free (state.order, TRUE);
-	g_hash_table_destroy (state.by_name);
+	state_clear (&state);
 
 	return g_list_sort (out, compare_display);
-}
-
-static gint
-compare_name (gconstpointer info, gconstpointer name)
-{
-	return strcmp (((const NemoThemeInfo *) info)->name, name);
 }
 
 /* Returns: (transfer full): free with g_free */
 char *
 nemo_appearance_theme_for_mode (NemoThemeKind kind, const char *name)
 {
-	GList    *themes;
-	GList    *node;
-	char     *out = NULL;
-	gboolean  dark;
-	guint     wanted;
+	ScanState      state;
+	NemoThemeInfo *info;
+	char          *out = NULL;
+	guint          wanted;
 
 	if (name == NULL || name[0] == '\0') {
 		return NULL;
 	}
 
-	dark = nemo_appearance_is_dark ();
-	wanted = dark ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT;
+	wanted = nemo_appearance_is_dark () ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT;
 
-	themes = nemo_appearance_list_themes (kind, NEMO_THEME_FITS_BOTH);
+	/* Only this one and what could be its other half, since every window asks before it shows. */
+	state_init (&state, kind);
+	scan_themes (&state, (const char * const []) { name, NULL });
 
-	for (node = themes; node != NULL; node = node->next) {
-		NemoThemeInfo *info = node->data;
+	info = g_hash_table_lookup (state.by_name, name);
+	if (info != NULL) {
+		guint  unused;
+		char **guesses = other_names (name, &unused);
 
-		if (strcmp (info->name, name) != 0) {
-			continue;
-		}
+		scan_themes (&state, info->counterpart != NULL ? (const char * const []) { info->counterpart, NULL } : (const char * const *) guesses);
+		infer_fits (&state);
+		g_strfreev (guesses);
 
 		/* A half the theme only says it has may not be installed. */
-		if ((info->fits & wanted) == 0 && info->counterpart != NULL &&
-		    g_list_find_custom (themes, info->counterpart, compare_name) != NULL) {
+		if ((info->fits & wanted) == 0 && info->counterpart != NULL && g_hash_table_contains (state.by_name, info->counterpart)) {
 			out = g_strdup (info->counterpart);
 		}
-		break;
 	}
 
-	g_list_free_full (themes, (GDestroyNotify) nemo_theme_info_free);
+	state_clear (&state);
 
 	return out != NULL ? out : g_strdup (name);
 }
@@ -855,11 +868,10 @@ nemo_appearance_icons_for_widget_theme (const char *widget_name)
 static gboolean
 gtk_knows_widget_theme (const char *name)
 {
-	const gchar * const *sys;
-	gboolean  unused;
-	char     *dir;
-	gboolean  found;
-	int       i;
+	char     **dirs;
+	gboolean   unused;
+	gboolean   found = FALSE;
+	int        i;
 
 	/* GTK has this one in its own resources, so it resolves everywhere and
 	 * is never on disk. Searching for it finds nothing and warns about a theme
@@ -868,31 +880,13 @@ gtk_knows_widget_theme (const char *name)
 		return TRUE;
 	}
 
-	dir = g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL);
-	found = widget_theme_at (dir, name, &unused);
-	g_free (dir);
-	if (found) {
-		return TRUE;
+	dirs = gtk_theme_dirs (NEMO_THEME_KIND_WIDGET);
+	for (i = 0; dirs[i] != NULL && !found; i++) {
+		found = widget_theme_at (dirs[i], name, &unused);
 	}
+	g_strfreev (dirs);
 
-	dir = g_build_filename (g_get_home_dir (), ".themes", NULL);
-	found = widget_theme_at (dir, name, &unused);
-	g_free (dir);
-	if (found) {
-		return TRUE;
-	}
-
-	sys = nemo_get_system_data_dirs ();
-	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
-		dir = g_build_filename (sys[i], THEME_SUBDIR, NULL);
-		found = widget_theme_at (dir, name, &unused);
-		g_free (dir);
-		if (found) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return found;
 }
 
 static void

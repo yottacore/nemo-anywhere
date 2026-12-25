@@ -339,6 +339,43 @@ test_pairs_by_name (void)
 	set_mode ("light");
 }
 
+/* Only the picked theme and its other half are read off the disk for this, and the answer has to be the one the full list gives. */
+static void
+test_mode_matches_list (void)
+{
+	static const NemoThemeKind kinds[] = { NEMO_THEME_KIND_ICON, NEMO_THEME_KIND_WIDGET };
+	guint k, dark;
+
+	for (k = 0; k < G_N_ELEMENTS (kinds); k++) {
+		for (dark = 0; dark < 2; dark++) {
+			GList *themes, *node;
+
+			set_mode (dark ? "dark" : "light");
+			themes = nemo_appearance_list_themes (kinds[k], NEMO_THEME_FITS_BOTH);
+			check (themes != NULL);
+
+			for (node = themes; node != NULL; node = node->next) {
+				NemoThemeInfo *info = node->data;
+				const char    *expected = info->name;
+				char          *resolved = nemo_appearance_theme_for_mode (kinds[k], info->name);
+
+				if ((info->fits & (dark ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT)) == 0 &&
+				    info->counterpart != NULL && find (themes, info->counterpart) != NULL) {
+					expected = info->counterpart;
+				}
+				if (g_strcmp0 (resolved, expected) != 0) {
+					g_printerr ("FAIL %s in %s mode gives %s, and the list says %s\n",
+						    info->name, dark ? "dark" : "light", resolved, expected);
+					failures++;
+				}
+				g_free (resolved);
+			}
+			g_list_free_full (themes, (GDestroyNotify) nemo_theme_info_free);
+		}
+	}
+	set_mode ("light");
+}
+
 /* The bundled set is compiled into the binary rather than installed as files.
  * Three things have to be true or it silently stops working: the catalog the
  * picker reads has to be there, the widget sheets have to be reachable by the
@@ -905,6 +942,8 @@ main (int argc, char *argv[])
 			 "X-Nemo-Modes=light;dark\nX-Nemo-Style=Test Style\n");
 	make_icon_theme ("hicolor", NULL);
 	make_icon_theme ("ZzCaps-Dark", NULL);
+	make_icon_theme ("ZzPlain", NULL);
+	make_icon_theme ("ZzPlain-Dark", NULL);
 	make_icon_theme ("ZzCaps-Light", NULL);
 	make_icon_theme ("ZzUnder_dark", NULL);
 	make_icon_theme ("ZzUnder_light", NULL);
@@ -931,6 +970,7 @@ main (int argc, char *argv[])
 	test_widget_dark_sheet ();
 	test_theme_for_mode ();
 	test_pairs_by_name ();
+	test_mode_matches_list ();
 	test_bundled_set ();
 
 	test_named_pair_listed_once ();
