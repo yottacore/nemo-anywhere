@@ -761,7 +761,7 @@ check_links_command (void)
 	g_list_free (names);
 }
 
-/* Every option asked for has to be on the command line, or it is silently not honored. */
+/* rar: every option the user asked for has to be on the command line, or it is silently not honored. */
 static void
 check_rar_command (GList *names)
 {
@@ -829,7 +829,7 @@ check_rar_defaults (GList *names)
 	nemo_archive_options_clear (&options);
 }
 
-/* -ol keeps links. Not keeping them means following, which is what rar does with no switch; -ola and -ol- would keep or drop them. A linked folder that isn't followed is named as left out. */
+/* Links: -ol keeps them. Not keeping them means following, which is what rar does with no switch; -ola and -ol- would keep or drop them. A linked folder that isn't followed is named as left out. */
 static void
 check_link_switches (GList *names)
 {
@@ -882,7 +882,7 @@ check_link_switches (GList *names)
 	g_list_free (skip);
 }
 
-/* The level is on its own scale, and encrypted headers are -mhe. */
+/* 7z: the level is on its own scale, and encrypted headers are -mhe. */
 static void
 check_7z_command (GList *names)
 {
