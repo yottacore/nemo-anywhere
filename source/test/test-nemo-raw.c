@@ -36,8 +36,12 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
+
+/* What a flat color can be off by after a trip through JPEG. */
+#define JPEG_SLACK 8
 
 typedef struct {
 	GByteArray *out;
@@ -120,6 +124,31 @@ ifd (W *w, const Entry *e, guint n, guint32 next)
 	return at;
 }
 
+/* A directory for one JPEG strip. */
+static guint32
+jpeg_ifd (W *w, guint32 at, guint32 length)
+{
+	const Entry e[] = {
+		{ 0x103, 3, 1, 7 },
+		{ 0x111, 4, 1, at },
+		{ 0x117, 4, 1, length },
+	};
+
+	return ifd (w, e, G_N_ELEMENTS (e), 0);
+}
+
+static void
+flat_rgb (guint8 *rgb, gsize size, guint8 r, guint8 g, guint8 b)
+{
+	gsize i;
+
+	for (i = 0; i < size; i += 3) {
+		rgb[i] = r;
+		rgb[i + 1] = g;
+		rgb[i + 2] = b;
+	}
+}
+
 /* Starts a TIFF with its first directory offset left to patch at 4. */
 static void
 tiff_head (W *w, guint magic)
@@ -160,36 +189,6 @@ read_array (GByteArray *array, int size)
 }
 
 static gboolean
-near (int a, int b)
-{
-	return abs (a - b) <= 8;
-}
-
-static gboolean
-color_is (GdkPixbuf *pixbuf, int r, int g, int b)
-{
-	const guint8 *p;
-	int x, y;
-
-	if (pixbuf == NULL) {
-		g_printerr ("  no picture\n");
-		return FALSE;
-	}
-
-	x = gdk_pixbuf_get_width (pixbuf) / 2;
-	y = gdk_pixbuf_get_height (pixbuf) / 2;
-	p = gdk_pixbuf_read_pixels (pixbuf) + y * gdk_pixbuf_get_rowstride (pixbuf) +
-	    x * gdk_pixbuf_get_n_channels (pixbuf);
-
-	if (!near (p[0], r) || !near (p[1], g) || !near (p[2], b)) {
-		g_printerr ("  center is %d %d %d\n", p[0], p[1], p[2]);
-		return FALSE;
-	}
-
-	return TRUE;
-}
-
-static gboolean
 orientation_is (GdkPixbuf *pixbuf, const char *want)
 {
 	const char *have = pixbuf != NULL ? gdk_pixbuf_get_option (pixbuf, "orientation") : NULL;
@@ -219,13 +218,8 @@ build_dng (gboolean big)
 	g_autoptr (GBytes) large = jpeg (1200, 800, 30, 30, 200);
 	guint8 rgb[4 * 2 * 3];
 	guint32 rgb_at, small_at, large_at, lossless_at, sub_small, sub_large, sub_raw, subs, ifd0;
-	guint i;
 
-	for (i = 0; i < sizeof rgb; i += 3) {
-		rgb[i] = 10;
-		rgb[i + 1] = 220;
-		rgb[i + 2] = 10;
-	}
+	flat_rgb (rgb, sizeof rgb, 10, 220, 10);
 
 	tiff_head (&w, 42);
 	rgb_at = blob (&w, rgb, sizeof rgb);
@@ -233,30 +227,9 @@ build_dng (gboolean big)
 	large_at = put_jpeg (&w, large);
 	lossless_at = blob (&w, lossless, sizeof lossless);
 
-	{
-		Entry e[] = {
-			{ 0x103, 3, 1, 7 },
-			{ 0x111, 4, 1, small_at },
-			{ 0x117, 4, 1, g_bytes_get_size (small) },
-		};
-		sub_small = ifd (&w, e, G_N_ELEMENTS (e), 0);
-	}
-	{
-		Entry e[] = {
-			{ 0x103, 3, 1, 7 },
-			{ 0x111, 4, 1, large_at },
-			{ 0x117, 4, 1, g_bytes_get_size (large) },
-		};
-		sub_large = ifd (&w, e, G_N_ELEMENTS (e), 0);
-	}
-	{
-		Entry e[] = {
-			{ 0x103, 3, 1, 7 },
-			{ 0x111, 4, 1, lossless_at },
-			{ 0x117, 4, 1, sizeof lossless },
-		};
-		sub_raw = ifd (&w, e, G_N_ELEMENTS (e), 0);
-	}
+	sub_small = jpeg_ifd (&w, small_at, g_bytes_get_size (small));
+	sub_large = jpeg_ifd (&w, large_at, g_bytes_get_size (large));
+	sub_raw = jpeg_ifd (&w, lossless_at, sizeof lossless);
 	subs = w.out->len;
 	w32 (&w, sub_raw);
 	w32 (&w, sub_small);
@@ -291,15 +264,15 @@ test_dng (void)
 	g_autoptr (GdkPixbuf) big = read_array (be, 2048);
 
 	/* A small draw takes the smallest preview that isn't a thumbnail. */
-	check (color_is (small, 200, 30, 30));
+	check (test_center_is (small, 200, 30, 30, JPEG_SLACK));
 	check (fits (small, 128));
 	check (orientation_is (small, "6"));
 
-	check (color_is (mid, 30, 30, 200));
+	check (test_center_is (mid, 30, 30, 200, JPEG_SLACK));
 	check (fits (mid, 512));
 
 	/* Nothing covers it, so the biggest. Never the sensor data. */
-	check (color_is (big, 30, 30, 200));
+	check (test_center_is (big, 30, 30, 200, JPEG_SLACK));
 	check (gdk_pixbuf_get_width (big) == 1200);
 	check (orientation_is (big, "6"));
 }
@@ -313,13 +286,8 @@ test_rgb_only (void)
 	g_autoptr (GdkPixbuf) pixbuf = NULL;
 	guint8 rgb[6 * 4 * 3];
 	guint32 rgb_at, ifd0;
-	guint i;
 
-	for (i = 0; i < sizeof rgb; i += 3) {
-		rgb[i] = 90;
-		rgb[i + 1] = 80;
-		rgb[i + 2] = 70;
-	}
+	flat_rgb (rgb, sizeof rgb, 90, 80, 70);
 
 	tiff_head (&w, 42);
 	rgb_at = blob (&w, rgb, sizeof rgb);
@@ -357,7 +325,7 @@ test_rgb_only (void)
 
 	pixbuf = read_array (out, 128);
 	check (pixbuf != NULL && gdk_pixbuf_get_width (pixbuf) == 6 && gdk_pixbuf_get_height (pixbuf) == 4);
-	check (color_is (pixbuf, 90, 80, 70));
+	check (test_center_is (pixbuf, 90, 80, 70, JPEG_SLACK));
 	check (orientation_is (pixbuf, NULL));
 }
 
@@ -371,13 +339,8 @@ test_tall_rgb (void)
 	g_autoptr (GdkPixbuf) pixbuf = NULL;
 	g_autofree guint8 *rgb = g_malloc (4096 * 3);
 	guint32 rgb_at, ifd0;
-	guint i;
 
-	for (i = 0; i < 4096 * 3; i += 3) {
-		rgb[i] = 40;
-		rgb[i + 1] = 90;
-		rgb[i + 2] = 160;
-	}
+	flat_rgb (rgb, 4096 * 3, 40, 90, 160);
 
 	tiff_head (&w, 42);
 	rgb_at = blob (&w, rgb, 4096 * 3);
@@ -398,7 +361,7 @@ test_tall_rgb (void)
 
 	pixbuf = read_array (out, 128);
 	check (pixbuf != NULL && gdk_pixbuf_get_height (pixbuf) == 128);
-	check (color_is (pixbuf, 40, 90, 160));
+	check (test_center_is (pixbuf, 40, 90, 160, JPEG_SLACK));
 }
 
 /* NEF and ARW style: the preview named by JPEG offset and length in the
@@ -430,7 +393,7 @@ test_chain (void)
 	patch32 (&w, 4, ifd0);
 
 	pixbuf = read_array (out, 256);
-	check (color_is (pixbuf, 250, 200, 0));
+	check (test_center_is (pixbuf, 250, 200, 0, JPEG_SLACK));
 	check (fits (pixbuf, 256));
 	check (orientation_is (pixbuf, "8"));
 }
@@ -456,7 +419,7 @@ test_rw2 (void)
 	patch32 (&w, 4, ifd0);
 
 	pixbuf = read_array (out, 128);
-	check (color_is (pixbuf, 0, 180, 180));
+	check (test_center_is (pixbuf, 0, 180, 180, JPEG_SLACK));
 }
 
 /* Olympus: the preview is in the maker note, found through the EXIF
@@ -507,7 +470,7 @@ test_orf (void)
 	patch32 (&w, 4, ifd0);
 
 	pixbuf = read_array (out, 128);
-	check (color_is (pixbuf, 230, 120, 20));
+	check (test_center_is (pixbuf, 230, 120, 20, JPEG_SLACK));
 	check (orientation_is (pixbuf, "6"));
 }
 
@@ -527,7 +490,7 @@ test_raf (void)
 	put_jpeg (&w, preview);
 
 	pixbuf = read_array (out, 128);
-	check (color_is (pixbuf, 120, 0, 160));
+	check (test_center_is (pixbuf, 120, 0, 160, JPEG_SLACK));
 }
 
 static guint
@@ -608,7 +571,7 @@ test_cr3 (void)
 	box_end (&w, box_begin (&w, "mdat"));
 
 	pixbuf = read_array (out, 256);
-	check (color_is (pixbuf, 60, 160, 60));
+	check (test_center_is (pixbuf, 60, 160, 60, JPEG_SLACK));
 	check (fits (pixbuf, 256));
 	check (orientation_is (pixbuf, "6"));
 }
@@ -812,7 +775,7 @@ test_factory (const char *dir)
 
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri,
 									    "image/x-adobe-dng", 128, NULL);
-	check (color_is (pixbuf, 200, 30, 30));
+	check (test_center_is (pixbuf, 200, 30, 30, JPEG_SLACK));
 	/* Turned upright by the factory: 400 by 300 on its side. */
 	check (pixbuf != NULL && gdk_pixbuf_get_height (pixbuf) > gdk_pixbuf_get_width (pixbuf));
 
