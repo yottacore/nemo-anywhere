@@ -50,6 +50,8 @@
 #include <libnemo-private/nemo-file-attributes.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -330,35 +332,6 @@ on_received (G_GNUC_UNUSED GtkWidget *widget, GdkDragContext *context, G_GNUC_UN
 	g_strfreev (uris);
 }
 
-static NemoFile *
-loaded (const char *path)
-{
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	int spins;
-
-	nemo_file_monitor_add (file, file, NEMO_FILE_ATTRIBUTE_INFO);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO));
-
-	return file;
-}
-
-static void
-spin (int ms)
-{
-	gint64 until = g_get_monotonic_time () + ms * 1000;
-
-	while (g_get_monotonic_time () < until) {
-		while (g_main_context_iteration (NULL, FALSE)) {
-		}
-		g_usleep (5000);
-	}
-}
-
 /* One whole drag, in over the window and dropped. The effects are what the
  * target returned at the way in and at the drop. */
 static void
@@ -391,7 +364,7 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
 	/* drag-data-received can come after 50 ms on a busy box */
 	end = test_deadline (5);
 	while (dropped == NULL && g_get_monotonic_time () < end) {
-		spin (50);
+		test_main_run_for (50);
 	}
 }
 
@@ -427,7 +400,7 @@ main (int argc, char *argv[])
 	check (g_file_set_contents (file, "x", -1, NULL));
 	file_uri = g_filename_to_uri (file, NULL, NULL);
 	folder_uri = g_filename_to_uri (dir, NULL, NULL);
-	folder = loaded (dir);
+	folder = test_file_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_default_size (GTK_WINDOW (window), 300, 200);
@@ -439,7 +412,7 @@ main (int argc, char *argv[])
 	g_signal_connect (box, "drag-drop", G_CALLBACK (on_drop), NULL);
 	g_signal_connect (box, "drag-data-received", G_CALLBACK (on_received), NULL);
 	gtk_widget_show_all (window);
-	spin (500);
+	test_main_run_for (500);
 
 	target = nemo_drop_win32_target (gtk_widget_get_window (window));
 	check (target != NULL);
@@ -497,8 +470,7 @@ main (int argc, char *argv[])
 	check (g_file_test (file, G_FILE_TEST_EXISTS));
 
 	gtk_widget_destroy (window);
-	nemo_file_monitor_remove (folder, folder);
-	nemo_file_unref (folder);
+	test_file_release (folder);
 	g_free (folder_uri);
 	g_free (dropped);
 

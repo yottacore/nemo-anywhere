@@ -42,6 +42,7 @@
 
 #include "nemo-desktop-item-properties.h"
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -79,29 +80,19 @@ use_language (const char *locale)
 	g_setenv ("LANG", locale, TRUE);
 }
 
+/* One file is opened twice with its mode changed between, so what was known of it goes first. */
 static NemoFile *
 loaded (const char *path)
 {
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	NemoFileAttributes wanted = NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO;
-	int spins;
+	NemoFile *known = nemo_file_get_by_uri (uri);
+	NemoFile *file;
 
-	nemo_file_invalidate_all_attributes (file);
-	nemo_file_monitor_add (file, file, wanted);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, wanted); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, wanted));
+	nemo_file_invalidate_all_attributes (known);
+	file = test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO);
+	nemo_file_unref (known);
+
 	return file;
-}
-
-static void
-release (NemoFile *file)
-{
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
 }
 
 static GtkWidget *
@@ -155,7 +146,7 @@ static void
 page_close (Page *page)
 {
 	gtk_widget_destroy (page->window);
-	release (page->file);
+	test_file_release (page->file);
 	spin (5);
 }
 

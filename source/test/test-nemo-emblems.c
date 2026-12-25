@@ -39,6 +39,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-lnk.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -46,25 +47,8 @@ static NemoFile *
 loaded (const char *dir, const char *name)
 {
 	g_autofree char *path = g_build_filename (dir, name, NULL);
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	int spins;
 
-	nemo_file_monitor_add (file, file, NEMO_FILE_ATTRIBUTE_INFO);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO));
-
-	return file;
-}
-
-static void
-release (NemoFile *file)
-{
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
+	return test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO);
 }
 
 static gboolean
@@ -103,22 +87,22 @@ test_which_emblem (const char *dir)
 	f = loaded (dir, "x.lnk");
 	check (wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
-	release (f);
+	test_file_release (f);
 
 	f = loaded (dir, "x.desktop");
 	check (wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
-	release (f);
+	test_file_release (f);
 
 	f = loaded (dir, "plain.txt");
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
-	release (f);
+	test_file_release (f);
 
 	f = loaded (dir, "target");
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
 	check (!wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
-	release (f);
+	test_file_release (f);
 
 #ifndef G_OS_WIN32
 	{
@@ -131,12 +115,12 @@ test_which_emblem (const char *dir)
 		f = loaded (dir, "to plain");
 		check (wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
 		check (!wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
-		release (f);
+		test_file_release (f);
 
 		f = loaded (dir, "to target");
 		check (wears (f, NEMO_FILE_EMBLEM_NAME_SYMBOLIC_LINK));
 		check (!wears (f, NEMO_FILE_EMBLEM_NAME_SHORTCUT));
-		release (f);
+		test_file_release (f);
 	}
 #endif
 }
