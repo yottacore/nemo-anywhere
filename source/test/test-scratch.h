@@ -62,6 +62,9 @@ void  test_own_display (int argc, char **argv, const char *screen);
    parent's reading from NEMO_TEST_SLOWNESS instead, or the directory stays. */
 double test_slowness (void);
 
+/* The monotonic time that many seconds from now, or more on a slow box, for a wait to give up at. */
+gint64 test_deadline (double seconds);
+
 /* A bar set to tell the old 200 ms view timer from a fixed build can't be
    scaled, and a sanitizer build on a loaded box goes past it with the fix in
    (2026102411433800). Such tests still run there for the memory checks and

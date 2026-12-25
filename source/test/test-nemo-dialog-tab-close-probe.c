@@ -31,11 +31,12 @@
 
 #define _GNU_SOURCE
 
-#include <dlfcn.h>
 #include <stdio.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
+
+#include "test-probe-actions.h"
 
 typedef struct {
 	const char *action;
@@ -51,56 +52,12 @@ static const Case cases[] = {
 };
 
 static FILE      *out;
-static GList     *managers;
 static GtkWidget *window;
 static GList     *before;
 static GtkWidget *dialog;
 static guint      which;
 static int        step;
 static int        waited;
-
-typedef GtkUIManager *(*UiManagerNewFunc) (void);
-
-static void
-manager_gone_cb (G_GNUC_UNUSED gpointer data, GObject *gone)
-{
-	managers = g_list_remove (managers, gone);
-}
-
-GtkUIManager *
-gtk_ui_manager_new (void)
-{
-	static UiManagerNewFunc real;
-	GtkUIManager *manager;
-
-	if (real == NULL) {
-		*(void **) &real = dlsym (RTLD_NEXT, "gtk_ui_manager_new");
-	}
-	manager = real ();
-	managers = g_list_prepend (managers, manager);
-	g_object_weak_ref (G_OBJECT (manager), manager_gone_cb, NULL);
-	return manager;
-}
-
-static gboolean
-activate (const char *name)
-{
-	GList *m, *g;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	for (m = managers; m != NULL; m = m->next) {
-		for (g = gtk_ui_manager_get_action_groups (m->data); g != NULL; g = g->next) {
-			GtkAction *action = gtk_action_group_get_action (g->data, name);
-
-			if (action != NULL && gtk_action_is_sensitive (action)) {
-				gtk_action_activate (action);
-				return TRUE;
-			}
-		}
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return FALSE;
-}
 
 static gboolean
 is_a (gpointer object, const char *type_name)
@@ -223,7 +180,7 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	switch (step) {
 	case 1:
-		if (!c->keep && !activate ("New Tab")) {
+		if (!c->keep && !test_probe_activate ("New Tab")) {
 			report (FALSE, c->what, "no New Tab action");
 			next_case ();
 			break;
@@ -252,7 +209,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 5) {
 			break;
 		}
-		if (waited == 5 && !activate (c->action)) {
+		if (waited == 5 && !test_probe_activate (c->action)) {
 			report (FALSE, c->what, "no action, or not sensitive");
 			next_case ();
 			break;
@@ -269,15 +226,15 @@ tick (G_GNUC_UNUSED gpointer data)
 		step = c->keep ? 4 : 5;
 		waited = 0;
 		if (!c->keep) {
-			activate ("Close");
+			test_probe_activate ("Close");
 		}
 		break;
 	case 4:
 		/* Close only once the second tab is there, or it takes the dialog's own tab */
 		if (waited == 1) {
-			activate ("New Tab");
+			test_probe_activate ("New Tab");
 		} else if (waited >= 15 && tabs () == 2) {
-			activate ("Close");
+			test_probe_activate ("Close");
 			step = 5;
 			waited = 0;
 		} else if (waited > 50) {

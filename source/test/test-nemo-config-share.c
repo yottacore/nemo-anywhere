@@ -21,10 +21,6 @@
 
 #include <gio/gio.h>
 
-#ifndef G_OS_WIN32
-#include <unistd.h>
-#endif
-
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-instances.h>
@@ -32,6 +28,7 @@
 /* The implementation is in the store. */
 #include "shcl.h"
 
+#include "test-bus.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -115,7 +112,7 @@ static void
 wait_until_file_has (const char *key, const char *value)
 {
 	char *line_key = g_strdup_printf ("preferences.%s", key);
-	gint64 end = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (60);
 
 	for (;;) {
 		char *now = file_value (copy.settings, line_key);
@@ -285,7 +282,6 @@ typedef struct {
 } Peer;
 
 static char *settings_path;
-static char *real_home;
 
 static gpointer
 read_lines (gpointer data)
@@ -320,19 +316,12 @@ tell (Peer *peer, const char *format, ...)
 	g_free (text);
 }
 
-static gint64
-wait_limit (void)
-{
-	return g_get_monotonic_time () +
-	       (gint64) (WAIT_SECONDS * test_slowness () * G_USEC_PER_SEC);
-}
-
 /* The next line from @peer that starts with @prefix, skipping others.
    Returns: (transfer full): NULL on a timeout or an exit */
 static char *
 wait_for (Peer *peer, const char *prefix)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 
 	while (g_get_monotonic_time () < end) {
 		char *line = g_async_queue_timeout_pop (peer->lines, 100 * 1000);
@@ -380,18 +369,12 @@ start (Peer *peer, const char *self, const char *address)
 	GSubprocessLauncher *launcher;
 	GError *error = NULL;
 	char *ready;
+	char slowness[G_ASCII_DTOSTR_BUF_SIZE];
 
 	launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
 	                                      G_SUBPROCESS_FLAGS_STDOUT_PIPE);
-#ifdef G_OS_WIN32
-	/* GLib's bus on Windows checks a cookie kept under the home folder, so a
-	   copy has to see the real one, set or not. Its settings follow APPDATA. */
-	if (real_home != NULL) {
-		g_subprocess_launcher_setenv (launcher, "HOME", real_home, TRUE);
-	} else {
-		g_subprocess_launcher_unsetenv (launcher, "HOME");
-	}
-#endif
+	/* One of them gets killed, and measuring makes a folder. */
+	g_subprocess_launcher_setenv (launcher, "NEMO_TEST_SLOWNESS", g_ascii_dtostr (slowness, sizeof slowness, test_slowness ()), TRUE);
 	peer->process = g_subprocess_launcher_spawn (launcher, &error, self, "--copy", address, NULL);
 	g_object_unref (launcher);
 	if (peer->process == NULL) {
@@ -489,7 +472,7 @@ file_has (const char *key, const char *value)
 static gboolean
 wait_file (const char *key, const char *value, gboolean present)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 
 	while (file_has (key, value) != present) {
 		if (g_get_monotonic_time () > end) {
@@ -570,6 +553,13 @@ check_count (Peer *peer, const char *key, const char *want)
 	g_free (count);
 }
 
+/* Longer than any save still waiting. */
+static void
+wait_past_save (void)
+{
+	g_usleep ((gulong) ((SAVE_DELAY_MS + 1500) * 1000 * test_slowness ()));
+}
+
 static void
 test_set_and_reset (Peer *a, Peer *b)
 {
@@ -581,7 +571,7 @@ test_set_and_reset (Peer *a, Peer *b)
 	   copy that only took it must not write it back. */
 	check (wait_file ("preferences." BOOL_KEY, "true", TRUE));
 	stamp = file_stamp ();
-	g_usleep ((SAVE_DELAY_MS + 1500) * 1000 * test_slowness ());
+	wait_past_save ();
 	later = file_stamp ();
 	check (g_strcmp0 (stamp, later) == 0);
 	if (g_strcmp0 (stamp, later) != 0) {
@@ -655,7 +645,7 @@ test_same_key_at_once (Peer *a, Peer *b)
 		char *va2, *vb2;
 
 		check (wait_file ("preferences." STRING_KEY, va, TRUE));
-		g_usleep ((SAVE_DELAY_MS + 1500) * 1000 * test_slowness ());
+		wait_past_save ();
 		check (file_has ("preferences." STRING_KEY, va));
 		va2 = ask (a, "value", STRING_KEY);
 		vb2 = ask (b, "value", STRING_KEY);
@@ -715,7 +705,7 @@ test_sender_killed (Peer *b, const char *self, const char *address)
 	g_subprocess_wait (c.process, NULL, NULL);
 	forget (&c);
 
-	g_usleep ((SAVE_DELAY_MS + 1500) * 1000 * test_slowness ());
+	wait_past_save ();
 	check (!file_has ("preferences." BOOL_KEY, "true"));
 	if (file_has ("preferences." BOOL_KEY, "true")) {
 		g_printerr ("copy b saved a change it only took\n");
@@ -736,7 +726,7 @@ test_sender_killed (Peer *b, const char *self, const char *address)
 static void
 check_agree (Peer *a, Peer *b, const char *value, const char *after)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 	char *va = NULL, *vb = NULL;
 	gboolean same = FALSE;
 
@@ -804,52 +794,6 @@ test_late_message_repaired (Peer *a, Peer *b)
 	check_agree (a, b, "late-won", "a message that came after the save");
 }
 
-/* Kept open for the whole run: GLib's bus on Windows ends a few seconds after
-   its last client leaves, and starting a copy can take longer than that. */
-static GDBusConnection *probe;
-
-static char *
-session_address (int argc, char **argv)
-{
-	char *address = g_dbus_address_get_for_bus_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-
-	if (address != NULL) {
-		probe = g_dbus_connection_new_for_address_sync (address,
-		                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-		                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
-		                                                NULL, NULL, NULL);
-	}
-	if (probe != NULL) {
-		return address;
-	}
-	g_free (address);
-
-#ifndef G_OS_WIN32
-	/* meson hands every test a bus address that goes nowhere. */
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") == NULL) {
-		char *dbus_run = g_find_program_in_path ("dbus-run-session");
-		char **relaunch;
-
-		if (dbus_run != NULL) {
-			g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-			relaunch = g_new0 (char *, argc + 3);
-			relaunch[0] = dbus_run;
-			relaunch[1] = (char *) "--";
-			for (int i = 0; i < argc; i++) {
-				relaunch[i + 2] = argv[i];
-			}
-			execv (dbus_run, relaunch);
-			g_free (relaunch);
-			g_free (dbus_run);
-		}
-	}
-#else
-	(void) argc;
-	(void) argv;
-#endif
-	return NULL;
-}
-
 int
 main (int argc, char **argv)
 {
@@ -861,14 +805,13 @@ main (int argc, char **argv)
 		return run_copy (argv[2]);
 	}
 
-	address = session_address (argc, argv);
+	address = test_session_bus (argc, argv) ? g_dbus_address_get_for_bus_sync (G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
 	if (address == NULL) {
 		g_print ("SKIP: no session bus\n");
 		return 77;
 	}
 
 	/* The copies take the scratch config from here. */
-	real_home = g_strdup (g_getenv ("HOME"));
 	dir = test_scratch_config_home ("nemo-config-share-XXXXXX");
 	self = nemo_get_exe_path ();
 
@@ -896,13 +839,10 @@ main (int argc, char **argv)
 	check (wait_file ("preferences." BOOL_KEY, "true", FALSE));
 	check (stop (&b));
 
-	g_dbus_connection_close_sync (probe, NULL, NULL);
-	g_object_unref (probe);
 	g_free (self);
 	g_free (dir);
 	g_free (address);
 	g_free (settings_path);
-	g_free (real_home);
 
 	if (failures == 0) {
 		g_print ("OK\n");

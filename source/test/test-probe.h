@@ -98,6 +98,30 @@ test_probe_find (GtkWidget *within, const char *type_name, gboolean mapped)
 	return find.found;
 }
 
+/* Hands the program a key press or release the way a real one comes, which is always at the toplevel. */
+static inline void
+test_probe_key (GtkWidget *toplevel, GdkEventType type, guint keyval, GdkModifierType state)
+{
+	GdkDisplay *display = gtk_widget_get_display (toplevel);
+	GdkEvent *event = gdk_event_new (type);
+	GdkKeymapKey *keys = NULL;
+	gint n_keys = 0;
+
+	event->key.window = g_object_ref (gtk_widget_get_window (toplevel));
+	event->key.send_event = TRUE;
+	event->key.time = GDK_CURRENT_TIME;
+	event->key.keyval = keyval;
+	event->key.state = state;
+	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval, &keys, &n_keys) && n_keys > 0) {
+		event->key.hardware_keycode = (guint16) keys[0].keycode;
+		event->key.group = (guint8) keys[0].group;
+	}
+	g_free (keys);
+	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
+	gtk_main_do_event (event);
+	gdk_event_free (event);
+}
+
 /* ticks, times the slowness the driver measured, see test_scratch_environ. */
 static inline int
 test_probe_limit (int ticks)

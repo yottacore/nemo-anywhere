@@ -38,6 +38,8 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE      *out;
 static GtkWidget *window;
 static int        step;
@@ -151,53 +153,6 @@ let_go (GQuark domain, int code, const char *message)
 	g_object_unref (task);
 }
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	gboolean    mapped;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && (!find->mapped || gtk_widget_get_mapped (widget))) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (const char *type_name, gboolean mapped)
-{
-	Find find = { type_name, mapped, NULL };
-
-	if (window != NULL) {
-		find_cb (window, &find);
-	}
-	return find.found;
-}
-
 typedef struct {
 	const char *text;
 	gboolean    spinning;
@@ -247,48 +202,16 @@ sign_text (gboolean *spinning)
 static void
 go_to (const char *address)
 {
-	GtkWidget *entry = find_widget ("NemoLocationEntry", FALSE);
+	GtkWidget *entry = test_probe_find (window, "NemoLocationEntry", FALSE);
 
 	gtk_entry_set_text (GTK_ENTRY (entry), address);
 	g_signal_emit_by_name (entry, "activate");
 }
 
-/* Keys always arrive at the toplevel, so this is the path a real one takes. */
-static void
-press_key (guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-					       keyval, &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-		event->key.group = keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
-press_escape (void)
-{
-	press_key (GDK_KEY_Escape, 0);
-}
-
 static int
 tab_count (void)
 {
-	GtkWidget *notebook = find_widget ("NemoNotebook", TRUE);
+	GtkWidget *notebook = test_probe_find (window, "NemoNotebook", TRUE);
 
 	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : -1;
 }
@@ -316,7 +239,7 @@ click_view (void)
 {
 	GdkDisplay *display = gtk_widget_get_display (window);
 	GdkDevice *pointer = gdk_seat_get_pointer (gdk_display_get_default_seat (display));
-	GtkWidget *view = find_widget ("NemoView", TRUE);
+	GtkWidget *view = test_probe_find (window, "NemoView", TRUE);
 	GtkWidget *under = NULL;
 	GdkWindow *target;
 	GtkAllocation allocation;
@@ -480,7 +403,7 @@ pixels_apart (const guchar *a, const guchar *b, int count)
 static void
 shoot (int n)
 {
-	GtkWidget *view = find_widget ("NemoView", TRUE);
+	GtkWidget *view = test_probe_find (window, "NemoView", TRUE);
 	GdkRectangle box;
 	guchar *alone;
 
@@ -525,7 +448,7 @@ fade_gone (const char *what)
 		return FALSE;
 	}
 	shoot (1);
-	report (covered[0] == 0 && covered[1] == 0 && ticks == 0, what);
+	test_probe_report (out, covered[0] == 0 && covered[1] == 0 && ticks == 0, what);
 	return TRUE;
 }
 
@@ -559,16 +482,9 @@ close_dialogs (void)
 }
 
 static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static void
 closed_cb (G_GNUC_UNUSED GCancellable *cancellable, G_GNUC_UNUSED gpointer data)
 {
-	report (TRUE, "closing the window stops the attempt");
+	test_probe_report (out, TRUE, "closing the window stops the attempt");
 	closed = TRUE;
 }
 
@@ -580,36 +496,23 @@ tick (G_GNUC_UNUSED gpointer data)
 	const char *text = window != NULL ? sign_text (&spinning) : NULL;
 	GtkWidget *view;
 
-	if (++waited > (step == 0 ? 300 : 100)) {
-		report (FALSE, step == 0 ? "the folder never showed" :
-			step == 1 || step == 8 || step == 11 ? "the mount never started" :
-			step == 5 ? "Escape stops the attempt" :
-			step == 13 ? "closing the window stops the attempt" :
-			"timed out");
-		finish ();
+	if (++waited > test_probe_limit (step == 0 ? 300 : 100)) {
+		test_probe_report (out, FALSE, step == 0 ? "the folder never showed" : step == 1 || step == 8 || step == 11 ? "the mount never started" : step == 5 ? "Escape stops the attempt" : step == 13 ? "closing the window stops the attempt" : "timed out");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL || find_widget ("NemoView", TRUE) == NULL ||
-		    find_widget ("NemoPathBar", TRUE) == NULL) {
+	case 0:
+		window = test_probe_window ("NemoWindow");
+		if (window == NULL || test_probe_find (window, "NemoView", TRUE) == NULL || test_probe_find (window, "NemoPathBar", TRUE) == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		sign_seen_early = sign_seen_early || text != NULL;
 		if (++settled < 10) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (!sign_seen_early, "a local folder shows no connecting sign");
+		test_probe_report (out, !sign_seen_early, "a local folder shows no connecting sign");
 		g_signal_connect (window, "destroy", G_CALLBACK (gtk_widget_destroyed), &window);
 		g_signal_add_emission_hook (g_signal_lookup ("button-press-event", GTK_TYPE_WIDGET),
 					    0, press_hook, NULL, NULL);
@@ -618,7 +521,6 @@ tick (G_GNUC_UNUSED gpointer data)
 		g_object_set (gtk_settings_get_default (), "gtk-enable-animations", TRUE, NULL);
 		go_to ("smb://fakehost/share");
 		break;
-	}
 	case 1:
 		if (mounts < 1) {
 			return G_SOURCE_CONTINUE;
@@ -629,20 +531,17 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 3) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (g_strcmp0 (text, "Connecting to fakehost...") == 0 && spinning,
-			"the path bar shows a turning spinner and \"Connecting to fakehost...\"");
-		report (pointer_busy_not_blocked (), "the pointer shows work in the background, not a blocked app");
+		test_probe_report (out, g_strcmp0 (text, "Connecting to fakehost...") == 0 && spinning, "the path bar shows a turning spinner and \"Connecting to fakehost...\"");
+		test_probe_report (out, pointer_busy_not_blocked (), "the pointer shows work in the background, not a blocked app");
 		/* Was "the window takes input while it waits", until 20261009, when
 		 * the window started taking no input but Escape meanwhile.
 		 * report (gtk_widget_is_sensitive (window) && gtk_grab_get_current () == NULL,
 		 *	"the window takes input while it waits"); */
-		view = find_widget ("NemoView", TRUE);
-		report (view != NULL && gtk_widget_is_sensitive (view) && gtk_grab_get_current () == NULL &&
-			gtk_window_group_get_current_grab (gtk_window_get_group (GTK_WINDOW (window))) == NULL,
-			"nothing is made insensitive, and no grab holds the app's other windows");
+		view = test_probe_find (window, "NemoView", TRUE);
+		test_probe_report (out, view != NULL && gtk_widget_is_sensitive (view) && gtk_grab_get_current () == NULL && gtk_window_group_get_current_grab (gtk_window_get_group (GTK_WINDOW (window))) == NULL, "nothing is made insensitive, and no grab holds the app's other windows");
 		/* The click first, since a new tab would take the view away. */
 		click_view ();
-		press_key (GDK_KEY_t, GDK_CONTROL_MASK);
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_t, GDK_CONTROL_MASK);
 		break;
 	case 3:
 		/* A fade takes 2 s to go and come back, so 3 looks 0.3 s apart
@@ -653,30 +552,26 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 7) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (ticks > 0 && covered[0] >= 0 && covered[1] >= 0 && covered[2] >= 0 &&
-			MAX (covered[0], MAX (covered[1], covered[2])) > 50 &&
-			MAX (shots_apart (0, 1), MAX (shots_apart (1, 2), shots_apart (0, 2))) > 50,
-			"the window fades while it waits");
+		test_probe_report (out, ticks > 0 && covered[0] >= 0 && covered[1] >= 0 && covered[2] >= 0 && MAX (covered[0], MAX (covered[1], covered[2])) > 50 && MAX (shots_apart (0, 1), MAX (shots_apart (1, 2), shots_apart (0, 2))) > 50, "the window fades while it waits");
 		break;
 	case 4:
-		report (tab_count () == tabs_before, "a shortcut does nothing while it waits");
-		report (clicked && presses == 0, "a click in the window goes nowhere while it waits");
-		report (clicked && no_drop_target, "a drop onto the window finds no target while it waits");
-		press_escape ();
+		test_probe_report (out, tab_count () == tabs_before, "a shortcut does nothing while it waits");
+		test_probe_report (out, clicked && presses == 0, "a click in the window goes nowhere while it waits");
+		test_probe_report (out, clicked && no_drop_target, "a drop onto the window finds no target while it waits");
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_Escape, 0);
 		break;
 	case 5:
 		if (held != NULL && !g_cancellable_is_cancelled (g_task_get_cancellable (held))) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (held != NULL, "Escape stops the attempt");
+		test_probe_report (out, held != NULL, "Escape stops the attempt");
 		if (held != NULL) {
 			let_go (G_IO_ERROR, G_IO_ERROR_CANCELLED, "Cancelled");
 		}
 		break;
 	case 6:
 		if (waited == 3) {
-			report (text == NULL && find_widget ("NemoPathBar", TRUE) != NULL && pointer_plain (),
-				"the sign and the pointer go back once stopped");
+			test_probe_report (out, text == NULL && test_probe_find (window, "NemoPathBar", TRUE) != NULL && pointer_plain (), "the sign and the pointer go back once stopped");
 		}
 		if (!fade_gone ("the fade stops and the window looks as before once stopped")) {
 			return G_SOURCE_CONTINUE;
@@ -687,8 +582,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 3) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (clicked && presses > 0 && !no_drop_target,
-			"clicks and drops reach the view again once stopped");
+		test_probe_report (out, clicked && presses > 0 && !no_drop_target, "clicks and drops reach the view again once stopped");
 		go_to ("smb://someone@otherhost:445/share");
 		break;
 	case 8:
@@ -700,13 +594,12 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 3) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (g_strcmp0 (text, "Connecting to otherhost...") == 0,
-			"the path bar shows \"Connecting to otherhost...\"");
+		test_probe_report (out, g_strcmp0 (text, "Connecting to otherhost...") == 0, "the path bar shows \"Connecting to otherhost...\"");
 		let_go (G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "Timed out");
 		break;
 	case 10:
 		if (waited == 5) {
-			report (text == NULL, "the sign goes when the attempt fails");
+			test_probe_report (out, text == NULL, "the sign goes when the attempt fails");
 			close_dialogs ();
 		}
 		if (!fade_gone ("the fade stops and the window looks as before when the attempt fails")) {
@@ -727,8 +620,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 8) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (ticks == 0 && covered[0] > 50 && covered[1] > 50 && shots_apart (0, 1) == 0,
-			"with animations off the window looks grayed and stays still while it waits");
+		test_probe_report (out, ticks == 0 && covered[0] > 50 && covered[1] > 50 && shots_apart (0, 1) == 0, "with animations off the window looks grayed and stays still while it waits");
 		/* Kept going past its last window, to see what is left running. */
 		g_application_hold (g_application_get_default ());
 		/* As the title bar's close button would. */
@@ -750,8 +642,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		/* A fade left behind would wake the app many times a second. This
 		   probe's own tick is 10 of them. */
-		report (ticks == 0 && polls <= 20, "nothing of the fade runs on after the window closes");
-		finish ();
+		test_probe_report (out, ticks == 0 && polls <= 20, "nothing of the fade runs on after the window closes");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -763,13 +655,7 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_CONNECTING_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_CONNECTING_OUT");
 	if (out == NULL) {
 		return;
 	}

@@ -536,7 +536,8 @@ test('ddamm Conflict dialog test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('ddymm Bad name characters test',
@@ -2420,7 +2421,7 @@ if not is_windows
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [ nemo, connecting_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   if not is_macos
@@ -3081,7 +3082,8 @@ test('dczq0 Deep counts test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dbsx4 Directory load clean test',

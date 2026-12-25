@@ -46,9 +46,10 @@
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <X11/Xlib.h>
-#include <X11/Xatom.h>
 
+#include "test-bus.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
 #include "test-check.h"
 
 #define PENDING_ID "unmount-pending"
@@ -116,83 +117,6 @@ launch (const char *exe, const char *folder, char **envp)
 	}
 
 	return pid;
-}
-
-static int
-ignore_x_error (G_GNUC_UNUSED Display *display, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
-static gboolean
-window_of (Display *display, Window window, Atom pid_atom, GPid pid)
-{
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
-
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-static Window
-find_window (Display *display, GPid pid)
-{
-	Window root, parent, *children = NULL;
-	Window found = None;
-	unsigned int n = 0, i;
-
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-
-		for (i = 0; i < n && found == None; i++) {
-			if (window_of (display, children[i], pid_atom, pid)) {
-				found = children[i];
-			}
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-
-	return found;
-}
-
-/* What the window manager sends when the close button is clicked. */
-static gboolean
-close_window (Display *display, GPid pid)
-{
-	Window window = find_window (display, pid);
-	XEvent event;
-
-	if (window == None) {
-		return FALSE;
-	}
-
-	memset (&event, 0, sizeof (event));
-	event.xclient.type = ClientMessage;
-	event.xclient.window = window;
-	event.xclient.message_type = XInternAtom (display, "WM_PROTOCOLS", False);
-	event.xclient.format = 32;
-	event.xclient.data.l[0] = (long) XInternAtom (display, "WM_DELETE_WINDOW", False);
-	event.xclient.data.l[1] = CurrentTime;
-
-	XSendEvent (display, window, False, NoEventMask, &event);
-	XFlush (display);
-
-	return TRUE;
 }
 
 /* What the hooks wrote, once they have written it, or NULL. */
@@ -326,47 +250,6 @@ serve_notifications (gpointer user_data)
 	return NULL;
 }
 
-/* Same as the instances test: meson turns the bus off for every test. */
-static gboolean
-ensure_session_bus (int argc, char *argv[])
-{
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
-	int i;
-
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
-		return TRUE;
-	}
-
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
-		return FALSE;
-	}
-
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return FALSE;
-	}
-
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
-	}
-
-	execv (dbus_run, relaunch);
-
-	g_free (relaunch);
-	g_free (dbus_run);
-
-	return FALSE;
-}
-
 /* An uncommented line for the probe shortcut with key in it. An empty key
  * matches any probe line. */
 static gboolean
@@ -427,7 +310,7 @@ run_once (Display *display, const char *exe, const char *folder, char **envp, co
 		return NULL;
 	}
 	text = wait_hooks (out, pid, 30);
-	if (!close_window (display, pid) || !wait_exit (pid, 30)) {
+	if (!test_x11_close (display, pid) || !wait_exit (pid, 30)) {
 		g_printerr ("the program did not quit cleanly\n");
 		g_clear_pointer (&text, g_free);
 	}
@@ -568,7 +451,7 @@ quit_saves (Display *display, const char *exe, const char *hooks, gboolean with_
 		check (wait_seen ("add " PENDING_ID, 10));
 	}
 
-	check (close_window (display, pid));
+	check (test_x11_close (display, pid));
 	check (wait_exit (pid, 30));
 	stop (pid);
 
@@ -592,7 +475,7 @@ quit_saves (Display *display, const char *exe, const char *hooks, gboolean with_
 	check (text != NULL && strstr (text, "F12") != NULL);
 	g_free (text);
 
-	check (close_window (display, pid));
+	check (test_x11_close (display, pid));
 	check (wait_exit (pid, 30));
 	stop (pid);
 
@@ -628,9 +511,9 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	with_bus = ensure_session_bus (argc, argv);
+	with_bus = test_session_bus (argc, argv);
 
-	XSetErrorHandler (ignore_x_error);
+	XSetErrorHandler (test_x11_ignore_error);
 	display = XOpenDisplay (NULL);
 	if (display == NULL) {
 		g_print ("SKIP: display will not open\n");

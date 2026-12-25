@@ -20,8 +20,7 @@
 #include "shcl.h"
 
 #include "test-scratch.h"
-
-static int failures = 0;
+#include "test-check.h"
 
 static void
 fail (const char *fmt, ...) G_GNUC_PRINTF (1, 2);
@@ -39,6 +38,17 @@ fail (const char *fmt, ...)
 	g_printerr ("FAIL %s\n", message);
 	g_free (message);
 	failures++;
+}
+
+/* The schema may be checked out with CRLF on Windows, and a carriage return left on the end of a field name matches nothing. */
+static void
+drop_cr (char *line)
+{
+	gsize len = strlen (line);
+
+	if (len > 0 && line[len - 1] == '\r') {
+		line[len - 1] = '\0';
+	}
 }
 
 typedef struct {
@@ -118,13 +128,8 @@ read_schema (const char *path)
 
 	for (i = 0; lines[i] != NULL; i++) {
 		const char *line = lines[i];
-		gsize line_len = strlen (line);
 
-		/* Git checks the schema out with CRLF on Windows, and a carriage return
-		   left on the end of a field name matches nothing. */
-		if (line_len > 0 && line[line_len - 1] == '\r') {
-			lines[i][line_len - 1] = '\0';
-		}
+		drop_cr (lines[i]);
 
 		if (g_str_has_prefix (line, "field: ")) {
 			const char *name = line + strlen ("field: ");
@@ -316,14 +321,9 @@ write_crlf_copy (const char *path)
 		return NULL;
 	}
 
-	/* The source may already be CRLF on a Windows checkout. */
 	lines = g_strsplit (text, "\n", -1);
 	for (i = 0; lines[i] != NULL; i++) {
-		gsize len = strlen (lines[i]);
-
-		if (len > 0 && lines[i][len - 1] == '\r') {
-			lines[i][len - 1] = '\0';
-		}
+		drop_cr (lines[i]);
 	}
 	joined = g_strjoinv ("\r\n", lines);
 	copy = g_build_filename (dir, "crlf.schema.shcl", NULL);

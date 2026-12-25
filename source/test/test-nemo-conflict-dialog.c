@@ -19,9 +19,9 @@
 static char *
 wait_for_name (NemoFileConflictDialog *dialog)
 {
-	int spins;
+	gint64 end = test_deadline (10);
 
-	for (spins = 0; spins < 5000; spins++) {
+	while (g_get_monotonic_time () < end) {
 		char *name = nemo_file_conflict_dialog_get_new_name (dialog);
 
 		if (name != NULL && *name != '\0') {

@@ -23,6 +23,7 @@
 #include <libnemo-private/nemo-clipboard.h>
 #include <libnemo-private/nemo-clipboard-win32.h>
 
+#include "test-gui.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -209,13 +210,60 @@ check_files_without_window (const char *dir)
 	g_object_unref (loose);
 }
 
+static gboolean
+text_is (const char *want)
+{
+	g_autofree char *got = clipboard_text ();
+
+	if (g_strcmp0 (got, want) != 0) {
+		g_printerr ("the clipboard has \"%s\", not \"%s\"\n", got != NULL ? got : "(none)", want);
+		return FALSE;
+	}
+	return TRUE;
+}
+
+static void
+check_text (GtkWidget *window)
+{
+	const char *first = "C:\\some\\path\\one.txt";
+	const char *second = "C:\\some\\path\\two.txt\r\nC:\\some\\path\\three.txt";
+
+	nemo_clipboard_set_text (window, first);
+	check (text_is (first));
+
+	/* A second copy has to replace the first, not sit behind it. */
+	nemo_clipboard_set_text (window, second);
+	check (text_is (second));
+}
+
+/* An entry's own copy and cut end up written out rather than advertised. With only the toolkit's advertised copy, nothing can be read back here. */
+static void
+check_entry (GtkWidget *window)
+{
+	GtkWidget *entry = gtk_entry_new ();
+
+	gtk_container_add (GTK_CONTAINER (window), entry);
+	gtk_widget_show (entry);
+	nemo_clipboard_win32_watch_editables ();
+
+	gtk_entry_set_text (GTK_ENTRY (entry), "copied from an entry");
+	gtk_editable_select_region (GTK_EDITABLE (entry), 0, -1);
+	g_signal_emit_by_name (entry, "copy-clipboard");
+	test_pump ();
+	check (text_is ("copied from an entry"));
+
+	gtk_editable_select_region (GTK_EDITABLE (entry), 0, 6);
+	g_signal_emit_by_name (entry, "cut-clipboard");
+	test_pump ();
+	check (text_is ("copied"));
+	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), " from an entry") == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
 	GtkWidget *window;
-	const char *first = "C:\\some\\path\\one.txt";
-	const char *second = "C:\\some\\path\\two.txt\r\nC:\\some\\path\\three.txt";
-	char *got, *dir;
+	char *dir;
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
@@ -225,42 +273,8 @@ main (int argc, char *argv[])
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	gtk_widget_realize (window);
 
-	nemo_clipboard_set_text (window, first);
-	got = clipboard_text ();
-	check (g_strcmp0 (got, first) == 0);
-	g_free (got);
-
-	/* A second copy has to replace the first, not sit behind it. */
-	nemo_clipboard_set_text (window, second);
-	got = clipboard_text ();
-	check (g_strcmp0 (got, second) == 0);
-	g_free (got);
-
-	/* An entry's own copy and cut end up written out rather than advertised.
-	 * With only the toolkit's advertised copy, nothing can be read back here. */
-	{
-		GtkWidget *entry = gtk_entry_new ();
-
-		gtk_container_add (GTK_CONTAINER (window), entry);
-		gtk_widget_show (entry);
-		nemo_clipboard_win32_watch_editables ();
-
-		gtk_entry_set_text (GTK_ENTRY (entry), "copied from an entry");
-		gtk_editable_select_region (GTK_EDITABLE (entry), 0, -1);
-		g_signal_emit_by_name (entry, "copy-clipboard");
-		while (g_main_context_iteration (NULL, FALSE));
-		got = clipboard_text ();
-		check (g_strcmp0 (got, "copied from an entry") == 0);
-		g_free (got);
-
-		gtk_editable_select_region (GTK_EDITABLE (entry), 0, 6);
-		g_signal_emit_by_name (entry, "cut-clipboard");
-		while (g_main_context_iteration (NULL, FALSE));
-		got = clipboard_text ();
-		check (g_strcmp0 (got, "copied") == 0);
-		check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), " from an entry") == 0);
-		g_free (got);
-	}
+	check_text (window);
+	check_entry (window);
 
 	dir = test_scratch_dir ("nemo-clip-XXXXXX", NULL);
 	if (dir != NULL) {
@@ -274,7 +288,8 @@ main (int argc, char *argv[])
 		g_rmdir (dir);
 		g_free (dir);
 	} else {
-		g_printerr ("SKIP files: no temp directory\n");
+		g_printerr ("FAIL no scratch folder\n");
+		failures++;
 	}
 
 	gtk_widget_destroy (window);

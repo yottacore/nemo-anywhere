@@ -159,26 +159,10 @@ check_shared_move (const char *sandbox)
 	g_free (legacy);
 }
 
-int
-main (void)
+/* Before the first call: GLib caches its XDG path, and so do we. HOME too, since the macOS root is under it, and the move must not touch a real config folder. */
+static void
+point_env (const char *sandbox, const char *xdg, const char *roaming)
 {
-	char *sandbox;
-	char *xdg;
-	char *roaming;
-	char *legacy;
-	char *expected;
-	char *user_dir;
-	const char *root;
-
-	sandbox = test_scratch_dir ("nemo-config-root-XXXXXX", NULL);
-	g_assert (sandbox != NULL);
-
-	xdg     = g_build_filename (sandbox, "xdg", NULL);
-	roaming = g_build_filename (sandbox, "roaming", NULL);
-
-	/* Before the first call: GLib caches its XDG path, and so do we. HOME
-	 * too, since the macOS root is under it, and the move below must not
-	 * touch a real config folder. */
 	g_setenv ("XDG_CONFIG_HOME", xdg, TRUE);
 	g_setenv ("APPDATA", roaming, TRUE);
 	g_setenv ("HOME", sandbox, TRUE);
@@ -195,8 +179,11 @@ main (void)
 		g_free (data);
 	}
 #endif
+}
 
-	root = nemo_get_user_config_root ();
+static void
+check_native_root (const char *root, G_GNUC_UNUSED const char *xdg, G_GNUC_UNUSED const char *roaming)
+{
 	check (root != NULL && *root != '\0');
 
 #if defined(G_OS_WIN32)
@@ -216,35 +203,35 @@ main (void)
 	check (g_strcmp0 (root, g_get_user_config_dir ()) == 0);
 	check (g_strcmp0 (root, xdg) == 0);
 #endif
+}
 
-	legacy = g_build_filename (g_get_user_config_dir (), NEMO_APP_SLUG, NULL);
-	expected = g_build_filename (root, NEMO_APP_SLUG, NULL);
+/* The XDG location is also the user data dir on Windows, where actions and scripts live. A directory there with no settings file isn't an old config and must stay where it is. */
+static void
+check_data_folder_stays (const char *legacy, const char *expected)
+{
+	char *actions = g_build_filename (legacy, "actions", NULL);
+	char *user_dir, *moved;
 
-	/* The XDG location is also the user data dir on Windows, where actions and
-	 * scripts live. A directory there with no settings file isn't an old
-	 * config and must stay where it is. */
-	if (g_strcmp0 (root, g_get_user_config_dir ()) != 0) {
-		char *actions = g_build_filename (legacy, "actions", NULL);
-		char *moved;
+	g_mkdir_with_parents (actions, 0700);
+	user_dir = nemo_get_user_directory ();
+	moved = g_build_filename (user_dir, "actions", NULL);
 
-		g_mkdir_with_parents (actions, 0700);
-		user_dir = nemo_get_user_directory ();
-		moved = g_build_filename (user_dir, "actions", NULL);
+	check (g_strcmp0 (user_dir, expected) == 0);
+	check (g_file_test (actions, G_FILE_TEST_IS_DIR));
+	check (!g_file_test (moved, G_FILE_TEST_EXISTS));
 
-		check (g_strcmp0 (user_dir, expected) == 0);
-		check (g_file_test (actions, G_FILE_TEST_IS_DIR));
-		check (!g_file_test (moved, G_FILE_TEST_EXISTS));
+	check (test_scratch_remove_tree (user_dir));
+	g_free (user_dir);
+	g_free (moved);
+	g_free (actions);
+}
 
-		check (test_scratch_remove_tree (user_dir));
-		g_free (user_dir);
-		g_free (moved);
-		g_free (actions);
-	}
+/* A directory an older build left in the XDG location moves across rather than being ignored, which would read as settings lost. */
+static void
+check_old_folder_moves (const char *legacy, const char *expected, gboolean same_place)
+{
+	char *user_dir;
 
-	check_shared_move (sandbox);
-
-	/* A directory an older build left in the XDG location moves across
-	 * rather than being ignored, which would read as settings lost. */
 #if defined(G_OS_WIN32)
 	write_shared_profile (legacy);
 #else
@@ -259,7 +246,7 @@ main (void)
 
 	/* On a platform where the 2 are the same place, "moving" it must be a
 	 * no-op and not lose the directory it was handed. On Windows the old place is also the data and cache folder, so only the settings leave it. */
-	if (g_strcmp0 (root, g_get_user_config_dir ()) == 0) {
+	if (same_place) {
 		check (g_strcmp0 (user_dir, legacy) == 0);
 	} else {
 #if defined(G_OS_WIN32)
@@ -270,6 +257,33 @@ main (void)
 	}
 
 	g_free (user_dir);
+}
+
+int
+main (void)
+{
+	char *sandbox, *xdg, *roaming, *legacy, *expected;
+	const char *root;
+	gboolean same_place;
+
+	sandbox = test_scratch_dir ("nemo-config-root-XXXXXX", NULL);
+	g_assert (sandbox != NULL);
+	xdg     = g_build_filename (sandbox, "xdg", NULL);
+	roaming = g_build_filename (sandbox, "roaming", NULL);
+	point_env (sandbox, xdg, roaming);
+
+	root = nemo_get_user_config_root ();
+	check_native_root (root, xdg, roaming);
+
+	same_place = g_strcmp0 (root, g_get_user_config_dir ()) == 0;
+	legacy = g_build_filename (g_get_user_config_dir (), NEMO_APP_SLUG, NULL);
+	expected = g_build_filename (root, NEMO_APP_SLUG, NULL);
+	if (!same_place) {
+		check_data_folder_stays (legacy, expected);
+	}
+	check_shared_move (sandbox);
+	check_old_folder_moves (legacy, expected, same_place);
+
 	g_free (expected);
 	g_free (legacy);
 	g_free (roaming);
