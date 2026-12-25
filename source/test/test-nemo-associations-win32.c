@@ -10,11 +10,11 @@
 #include <libnemo-private/nemo-global-preferences.h>
 
 #include "test-scratch.h"
+#include "test-check.h"
 
-static int failures;
-
+/* Says each one, passed or not. */
 static void
-check (gboolean ok, const char *what)
+expect (gboolean ok, const char *what)
 {
 	g_print ("%s: %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok) {
@@ -25,44 +25,31 @@ check (gboolean ok, const char *what)
 static void
 check_str (const char *what, const char *got, const char *expected)
 {
-	check (g_strcmp0 (got, expected) == 0, what);
+	expect (g_strcmp0 (got, expected) == 0, what);
 	if (g_strcmp0 (got, expected) != 0) {
 		g_print ("     got: %s\n  wanted: %s\n", got ? got : "(null)", expected ? expected : "(null)");
 	}
 }
 
 static void
+command_becomes (const char *what, const char *template, const char *file, const char *want)
+{
+	char *line = nemo_associations_win32_command_for_file (template, file);
+
+	check_str (what, line, want);
+	g_free (line);
+}
+
+static void
 test_substitution (void)
 {
-	char *line;
-
-	line = nemo_associations_win32_command_for_file ("\"C:\\App\\app.exe\" \"%1\"", "C:\\Docs\\a b.txt");
-	check_str ("quoted %1 takes the path", line, "\"C:\\App\\app.exe\" \"C:\\Docs\\a b.txt\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("C:\\App\\app.exe %1", "C:\\Docs\\a b.txt");
-	check_str ("bare %1 is quoted", line, "C:\\App\\app.exe \"C:\\Docs\\a b.txt\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("\"C:\\App\\app.exe\" -pt \"%2\" \"%1\"", "C:\\x.doc");
-	check_str ("%2 and its quotes fall away", line, "\"C:\\App\\app.exe\" -pt \"C:\\x.doc\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("\"C:\\App\\app.exe\"", "C:\\x.doc");
-	check_str ("no placeholder: the file is appended", line, "\"C:\\App\\app.exe\" \"C:\\x.doc\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("app.exe --rate=100%% %L", "C:\\x.doc");
-	check_str ("%% and %L", line, "app.exe --rate=100% \"C:\\x.doc\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("cmd.exe /c start \"\" \"%1\"", "C:\\x.doc");
-	check_str ("an empty argument of its own stays", line, "cmd.exe /c start \"\" \"C:\\x.doc\"");
-	g_free (line);
-
-	line = nemo_associations_win32_command_for_file ("app.exe \"%2\" \"\" %1", "C:\\x.doc");
-	check_str ("only the dropped %2 goes", line, "app.exe \"\" \"C:\\x.doc\"");
-	g_free (line);
+	command_becomes ("quoted %1 takes the path", "\"C:\\App\\app.exe\" \"%1\"", "C:\\Docs\\a b.txt", "\"C:\\App\\app.exe\" \"C:\\Docs\\a b.txt\"");
+	command_becomes ("bare %1 is quoted", "C:\\App\\app.exe %1", "C:\\Docs\\a b.txt", "C:\\App\\app.exe \"C:\\Docs\\a b.txt\"");
+	command_becomes ("%2 and its quotes fall away", "\"C:\\App\\app.exe\" -pt \"%2\" \"%1\"", "C:\\x.doc", "\"C:\\App\\app.exe\" -pt \"C:\\x.doc\"");
+	command_becomes ("no placeholder: the file is appended", "\"C:\\App\\app.exe\"", "C:\\x.doc", "\"C:\\App\\app.exe\" \"C:\\x.doc\"");
+	command_becomes ("%% and %L", "app.exe --rate=100%% %L", "C:\\x.doc", "app.exe --rate=100% \"C:\\x.doc\"");
+	command_becomes ("an empty argument of its own stays", "cmd.exe /c start \"\" \"%1\"", "C:\\x.doc", "cmd.exe /c start \"\" \"C:\\x.doc\"");
+	command_becomes ("only the dropped %2 goes", "app.exe \"%2\" \"\" %1", "C:\\x.doc", "app.exe \"\" \"C:\\x.doc\"");
 }
 
 static void
@@ -73,7 +60,7 @@ test_overrides (void)
 
 	nemo_associations_win32_set_override (".zzz", NULL);
 	command = nemo_associations_win32_get_override (".zzz");
-	check (command == NULL, "no override to begin with");
+	expect (command == NULL, "no override to begin with");
 
 	nemo_associations_win32_set_override (".zzz", "\"C:\\Windows\\notepad.exe\" \"%1\"");
 	nemo_associations_win32_set_override (".yyy", "\"C:\\Windows\\write.exe\" \"%1\"");
@@ -82,7 +69,7 @@ test_overrides (void)
 	g_free (command);
 
 	app = nemo_associations_win32_default_for_type (".zzz");
-	check (app != NULL, "the override answers as the default");
+	expect (app != NULL, "the override answers as the default");
 	if (app != NULL) {
 		check_str ("and carries its command", nemo_associations_win32_command_of (app), "\"C:\\Windows\\notepad.exe\" \"%1\"");
 		check_str ("under the program's own name", g_app_info_get_display_name (app), "Notepad");
@@ -96,13 +83,13 @@ test_overrides (void)
 
 	nemo_associations_win32_set_override (".zzz", NULL);
 	command = nemo_associations_win32_get_override (".zzz");
-	check (command == NULL, "and NULL removes");
+	expect (command == NULL, "and NULL removes");
 	command = nemo_associations_win32_get_override (".yyy");
-	check (command != NULL, "leaving the others alone");
+	expect (command != NULL, "leaving the others alone");
 	g_free (command);
 	nemo_associations_win32_set_override (".yyy", NULL);
 
-	check (nemo_associations_win32_default_for_type ("text/plain") == NULL, "a mime type is not answered");
+	expect (nemo_associations_win32_default_for_type ("text/plain") == NULL, "a mime type is not answered");
 }
 
 static void
@@ -112,14 +99,14 @@ test_registry (void)
 	char *command = nemo_associations_win32_registry_command (".txt", &name);
 	GAppInfo *app;
 
-	check (command != NULL, ".txt has a program in the registry");
+	expect (command != NULL, ".txt has a program in the registry");
 	g_print ("      .txt -> %s [%s]\n", name ? name : "(no name)", command ? command : "");
-	check (command == NULL || strstr (command, "%2") == NULL, "and it is the open verb, not a print one");
+	expect (command == NULL || strstr (command, "%2") == NULL, "and it is the open verb, not a print one");
 	g_free (command);
 	g_free (name);
 
 	command = nemo_associations_win32_registry_command (".no-such-type-here", NULL);
-	check (command == NULL, "an unknown type has none");
+	expect (command == NULL, "an unknown type has none");
 
 	{
 		const char *types[] = { ".docx", ".pdf", ".png", ".html", ".zip", NULL };
@@ -135,7 +122,7 @@ test_registry (void)
 	}
 
 	app = nemo_associations_win32_default_for_type (".txt");
-	check (app != NULL && nemo_associations_win32_command_of (app) != NULL, "the default for .txt is ours to launch");
+	expect (app != NULL && nemo_associations_win32_command_of (app) != NULL, "the default for .txt is ours to launch");
 	g_clear_object (&app);
 }
 
@@ -149,10 +136,10 @@ test_command_for_app (void)
 	GList *apps, *l;
 	gboolean any = FALSE;
 
-	check (app != NULL, "an app info can be made from a command line");
+	expect (app != NULL, "an app info can be made from a command line");
 	if (app != NULL) {
-		check (nemo_associations_win32_command_of (app) == NULL, "it is not one of ours");
-		check (nemo_associations_win32_command_for_app (app) != NULL,
+		expect (nemo_associations_win32_command_of (app) == NULL, "it is not one of ours");
+		expect (nemo_associations_win32_command_for_app (app) != NULL,
 		       "and it still answers with a command line");
 		g_object_unref (app);
 	}
@@ -166,7 +153,7 @@ test_command_for_app (void)
 		}
 
 		any = TRUE;
-		check (nemo_associations_win32_command_for_app (l->data) != NULL,
+		expect (nemo_associations_win32_command_for_app (l->data) != NULL,
 		       g_app_info_get_name (l->data));
 	}
 	g_list_free_full (apps, g_object_unref);
@@ -186,22 +173,22 @@ test_set_default (void)
 
 	app = g_app_info_create_from_commandline ("\"C:\\Windows\\notepad.exe\" \"%1\"",
 						  NULL, G_APP_INFO_CREATE_NONE, NULL);
-	check (app != NULL, "an app info can be made from a command line");
+	expect (app != NULL, "an app info can be made from a command line");
 	if (app == NULL) {
 		return;
 	}
 	g_print ("      GIO spells it: %s\n", g_app_info_get_commandline (app));
 
-	check (!nemo_associations_win32_set_default (app, "text/plain"),
+	expect (!nemo_associations_win32_set_default (app, "text/plain"),
 	       "a mime type is refused, since nothing is looked up by one");
 
-	check (nemo_associations_win32_set_default (app, ".qqq"), "set as default for .qqq");
+	expect (nemo_associations_win32_set_default (app, ".qqq"), "set as default for .qqq");
 	back = nemo_associations_win32_default_for_type (".qqq");
-	check (back != NULL, "and it reads back as the default");
+	expect (back != NULL, "and it reads back as the default");
 	if (back != NULL) {
 		const char *command = nemo_associations_win32_command_of (back);
 
-		check (command != NULL && strstr (command, "notepad.exe") != NULL &&
+		expect (command != NULL && strstr (command, "notepad.exe") != NULL &&
 		       strstr (command, "%1") != NULL,
 		       "carrying the program and where the file goes");
 		g_print ("      .qqq -> %s\n", command ? command : "(null)");
@@ -213,9 +200,9 @@ test_set_default (void)
 	app = g_app_info_create_from_commandline ("\"C:\\Windows\\write.exe\"",
 						  NULL, G_APP_INFO_CREATE_NONE, NULL);
 	if (app != NULL) {
-		check (nemo_associations_win32_set_default (app, ".qqq"), "set again, with no placeholder");
+		expect (nemo_associations_win32_set_default (app, ".qqq"), "set again, with no placeholder");
 		back = nemo_associations_win32_default_for_type (".qqq");
-		check (back != NULL && nemo_associations_win32_command_of (back) != NULL &&
+		expect (back != NULL && nemo_associations_win32_command_of (back) != NULL &&
 		       strstr (nemo_associations_win32_command_of (back), "write.exe") != NULL &&
 		       strstr (nemo_associations_win32_command_of (back), "%1") != NULL,
 		       "the new choice replaces the old, with a place for the file");
