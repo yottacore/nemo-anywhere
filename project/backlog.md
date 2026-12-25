@@ -35,6 +35,28 @@ Round target: rc.1
 
 ## Issues
 
+- 11 tests count failures on their own
+	- ID: 2026122420172480
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-201724
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- They can use the shared count, as each file is next worked on.
+
+- 42 tests have their own copy of what starts and stops the program with a probe
+	- ID: 2026122420172344
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-201723
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 37 probes have their own is_a too. They can move to test-preload.h and test-probe.h as each file is next worked on.
+
 - An overlong ANSI path gets past the Windows test fence
 	- ID: 2026122420065823
 	- Type: Bug
