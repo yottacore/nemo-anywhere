@@ -73,6 +73,8 @@
 /* The smallest leak there is, once a round, is twice this. */
 #define ANY_LEAK (TEST_HEAP_SMALLEST_BLOCK / 2)
 
+static NemoProgressInfoManager *manager;
+
 static void
 drain_main_loop (void)
 {
@@ -83,11 +85,9 @@ drain_main_loop (void)
 
 /* A job's progress, from start to finish. */
 static void
-progress_round (gpointer data)
+progress_round (G_GNUC_UNUSED gpointer data)
 {
 	NemoProgressInfo *info;
-
-	(void) data;
 
 	info = nemo_progress_info_new ();
 	nemo_progress_info_start (info);
@@ -248,11 +248,10 @@ typedef struct {
 } ZipCase;
 
 static void
-zip_done (GFile *result, gboolean success, gpointer data)
+zip_done (G_GNUC_UNUSED GFile *result, gboolean success, gpointer data)
 {
 	ZipCase *zip = data;
 
-	(void) result;
 	zip->succeeded = success;
 	gtk_main_quit ();
 }
@@ -271,11 +270,8 @@ cancel_once_writing (NemoProgressInfo *info, gpointer data)
 }
 
 static void
-watch_new_progress (NemoProgressInfoManager *manager,
-		    NemoProgressInfo        *info,
-		    gpointer                 data)
+watch_new_progress (G_GNUC_UNUSED NemoProgressInfoManager *source, NemoProgressInfo *info, gpointer data)
 {
-	(void) manager;
 	g_signal_connect (info, "progress-changed", G_CALLBACK (cancel_once_writing), data);
 }
 
@@ -344,11 +340,10 @@ typedef struct {
 } ExtractCase;
 
 static void
-extract_done (GFile *destination_dir, gboolean success, gpointer data)
+extract_done (G_GNUC_UNUSED GFile *destination_dir, gboolean success, gpointer data)
 {
 	ExtractCase *extract = data;
 
-	(void) destination_dir;
 	extract->succeeded = success;
 	gtk_main_quit ();
 }
@@ -508,15 +503,10 @@ typedef struct {
 } RenameProbe;
 
 static void
-rename_probe_changed (GFileMonitor *monitor, GFile *file, GFile *other,
-		      GFileMonitorEvent event, gpointer data)
+rename_probe_changed (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other, G_GNUC_UNUSED GFileMonitorEvent event, gpointer data)
 {
 	RenameProbe *probe = data;
 
-	(void) monitor;
-	(void) file;
-	(void) other;
-	(void) event;
 	probe->events++;
 }
 
@@ -573,9 +563,8 @@ glib_leaks_renames (const char *tmp)
 }
 #else
 static gboolean
-glib_leaks_renames (const char *tmp)
+glib_leaks_renames (G_GNUC_UNUSED const char *tmp)
 {
-	(void) tmp;
 	return FALSE;
 }
 #endif
@@ -588,12 +577,10 @@ typedef struct {
 } SettingsCase;
 
 static void
-settings_changed (NemoConfigGroup *group, const char *key, gpointer data)
+settings_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer data)
 {
 	SettingsCase *settings = data;
 
-	(void) group;
-	(void) key;
 	settings->changed = TRUE;
 }
 
@@ -753,24 +740,19 @@ drag_case_begin (GtkWidget *widget, GdkDragContext *context, gpointer data)
 }
 
 static gint
-drag_case_icon_scale (NemoListModel *model, gpointer data)
+drag_case_icon_scale (G_GNUC_UNUSED NemoListModel *model, gpointer data)
 {
 	DragCase *drag = data;
 
-	(void) model;
 	return gtk_widget_get_scale_factor (drag->tree);
 }
 
 static void
-drag_case_data_get (GtkWidget *widget, GdkDragContext *context, GtkSelectionData *selection,
-		    guint info, guint time, gpointer data)
+drag_case_data_get (G_GNUC_UNUSED GtkWidget *widget, GdkDragContext *context, GtkSelectionData *selection, G_GNUC_UNUSED guint info, G_GNUC_UNUSED guint time, gpointer data)
 {
 	DragCase *drag = data;
 	GList *rows = g_object_get_data (G_OBJECT (context), "drag-info");
 
-	(void) widget;
-	(void) info;
-	(void) time;
 	if (rows != NULL) {
 		egg_tree_multi_drag_source_drag_data_get (EGG_TREE_MULTI_DRAG_SOURCE (drag->model),
 							  rows, selection);
@@ -778,25 +760,21 @@ drag_case_data_get (GtkWidget *widget, GdkDragContext *context, GtkSelectionData
 }
 
 static void
-drag_case_end (GtkWidget *widget, GdkDragContext *context, gpointer data)
+drag_case_end (G_GNUC_UNUSED GtkWidget *widget, G_GNUC_UNUSED GdkDragContext *context, gpointer data)
 {
 	DragCase *drag = data;
 
-	(void) widget;
-	(void) context;
 	drag->ended = TRUE;
 }
 
 /* What a drop target hears back when it asks for the files. */
 static void
-drag_case_received (GtkWidget *widget, GtkSelectionData *selection, guint time, gpointer data)
+drag_case_received (G_GNUC_UNUSED GtkWidget *widget, GtkSelectionData *selection, G_GNUC_UNUSED guint time, gpointer data)
 {
 	DragCase *drag = data;
 	const char *text = (const char *) gtk_selection_data_get_data (selection);
 	GList *l;
 
-	(void) widget;
-	(void) time;
 	check (text != NULL && gtk_selection_data_get_length (selection) > 0);
 	for (l = drag->files; text != NULL && l != NULL; l = l->next) {
 		char *name = nemo_file_get_name (l->data);
@@ -808,11 +786,10 @@ drag_case_received (GtkWidget *widget, GtkSelectionData *selection, guint time, 
 }
 
 static void
-drag_case_context_gone (gpointer data, GObject *where_it_was)
+drag_case_context_gone (gpointer data, G_GNUC_UNUSED GObject *where_it_was)
 {
 	DragCase *drag = data;
 
-	(void) where_it_was;
 	drag->context_gone = TRUE;
 }
 
@@ -1136,13 +1113,12 @@ check_seen_once (void)
 }
 
 static int
-run_case_expecting (const char *name, void (*op) (gpointer), gpointer data,
-		    gint64 limit, gboolean leaks)
+run_case_expecting (const char *name, void (*op) (gpointer), gpointer data, gboolean leaks)
 {
+	const gint64 limit = (gint64) COUNTED_ROUNDS * ANY_LEAK;
 	gint64 growth;
 
-	switch (test_heap_growth (op, data, WARMUP_ROUNDS, COUNTED_ROUNDS,
-				  (gint64) COUNTED_ROUNDS * limit, &growth)) {
+	switch (test_heap_growth (op, data, WARMUP_ROUNDS, COUNTED_ROUNDS, limit, &growth)) {
 	case TEST_HEAP_READ:
 		break;
 	case TEST_HEAP_UNREADABLE:
@@ -1155,30 +1131,260 @@ run_case_expecting (const char *name, void (*op) (gpointer), gpointer data,
 		return 0;
 	}
 
-	g_print ("%s: the heap grew %" G_GINT64_FORMAT " bytes over %d rounds\n",
-		 name, growth, COUNTED_ROUNDS);
+	g_print ("%s: the heap grew %" G_GINT64_FORMAT " bytes over %d rounds\n", name, growth, COUNTED_ROUNDS);
 	if (leaks) {
-		check (growth >= (gint64) COUNTED_ROUNDS * limit);
+		check (growth >= limit);
 	} else {
-		check (growth < (gint64) COUNTED_ROUNDS * limit);
+		check (growth < limit);
 	}
 
 	return 0;
 }
 
 static int
-run_case (const char *name, void (*op) (gpointer), gpointer data, gint64 limit)
+run_case (const char *name, void (*op) (gpointer), gpointer data)
 {
-	return run_case_expecting (name, op, data, limit, FALSE);
+	return run_case_expecting (name, op, data, FALSE);
+}
+
+/* The cases. Each returns 0, or 77 for a skip. */
+
+static int
+progress_leaks (const char *name, G_GNUC_UNUSED const char *tmp)
+{
+	return run_case (name, progress_round, NULL);
+}
+
+static int
+move_leaks (const char *name, const char *tmp)
+{
+	MoveCase move = { 0 };
+	int res;
+
+	setup_move (&move, tmp);
+	res = run_case (name, move_round, &move);
+	teardown_move (&move);
+
+	return res;
+}
+
+static int
+clipboard_leaks (const char *name, const char *tmp)
+{
+	ClipboardCase clip = { 0 };
+	int res;
+
+	setup_clipboard (&clip, tmp);
+	res = run_case (name, clipboard_round, &clip);
+	teardown_clipboard (&clip);
+
+	return res;
+}
+
+/* A tar fails what is written after a stop, where a zip drops it, and the 7z writer is closed as failed. Each way has to leave nothing behind. */
+static int
+archive_leaks (const char *name, const char *tmp)
+{
+	NemoArchiveFormat format = NEMO_ARCHIVE_FORMAT_ZIP;
+	ZipCase zip = { 0 };
+	gulong watch_id;
+	int res;
+
+	if (strcmp (name, "tar.gz-cancel") == 0) {
+		format = NEMO_ARCHIVE_FORMAT_TAR_GZ;
+	} else if (strcmp (name, "7z-cancel") == 0) {
+		format = NEMO_ARCHIVE_FORMAT_7Z;
+	}
+	setup_zip (&zip, tmp, format);
+	/* Or a 7z goes to the 7-Zip program, where it is installed. */
+	if (format == NEMO_ARCHIVE_FORMAT_7Z) {
+		zip.options.links.symlinks = ARC_LINK_IGNORE;
+		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, TRUE);
+		check (nemo_archive_pick_backend (format, &zip.options) == NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
+	}
+	watch_id = g_signal_connect (manager, "new-progress-info", G_CALLBACK (watch_new_progress), &zip);
+	res = run_case (name, zip_cancel_round, &zip);
+	g_signal_handler_disconnect (manager, watch_id);
+	teardown_zip (&zip);
+	nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
+
+	return res;
+}
+
+static int
+extract_leaks (const char *name, const char *tmp)
+{
+	ExtractCase extract = { 0 };
+	int res;
+
+	setup_extract (&extract, tmp);
+	res = run_case (name, extract_round, &extract);
+	teardown_extract (&extract);
+
+	return res;
+}
+
+static int
+query_leaks (const char *name, const char *tmp)
+{
+	QueryCase search = { 0 };
+	int res;
+
+	setup_query (&search, tmp);
+	res = run_case (name, query_round, &search);
+	teardown_query (&search);
+
+	return res;
+}
+
+static void
+write_bookmarks_file (const char *tmp)
+{
+	GFile *file = nemo_bookmark_list_get_file ();
+	GFile *parent = g_file_get_parent (file);
+	char *dir = g_file_get_path (parent);
+	char *path = g_file_get_path (file);
+	char *uri = g_filename_to_uri (tmp, NULL, NULL);
+	char *line = g_strdup_printf ("%s Scratch\n", uri);
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_file_set_contents (path, line, -1, NULL));
+
+	g_free (uri);
+	g_free (line);
+	g_free (path);
+	g_free (dir);
+	g_object_unref (parent);
+	g_object_unref (file);
+}
+
+/* With a bookmarks file, the load goes on to the metadata file, which is missing in the usual case. */
+static int
+bookmarks_leaks (const char *name, const char *tmp)
+{
+	gboolean with_file = strcmp (name, "bookmarks-file") == 0;
+	NemoBookmarkList *bookmarks;
+
+	if (with_file) {
+		write_bookmarks_file (tmp);
+	}
+	bookmarks = nemo_bookmark_list_get_default ();
+	wait_for_bookmark_ops (bookmarks);
+	if (with_file) {
+		check (nemo_bookmark_list_length (bookmarks) == 1);
+	}
+
+	return run_case (name, bookmarks_round, bookmarks);
+}
+
+static int
+settings_leaks (const char *name, const char *tmp)
+{
+	SettingsCase settings = { 0 };
+	int res;
+
+	if (glib_leaks_renames (tmp)) {
+		g_print ("SKIP: GLib leaks a name on every rename seen here\n");
+		return 77;
+	}
+	setup_settings (&settings);
+	res = run_case (name, settings_round, &settings);
+	teardown_settings (&settings);
+
+	return res;
+}
+
+static int
+checksum_leaks (const char *name, const char *tmp)
+{
+	ChecksumCase sum = { 0 };
+	int res;
+
+	setup_checksum (&sum, tmp);
+	res = run_case (name, checksum_round, &sum);
+	g_object_unref (sum.file);
+
+	return res;
+}
+
+static int
+drag_leaks (const char *name, const char *tmp)
+{
+	DragCase drag = { 0 };
+	int res;
+
+	/* A service session on Windows has no monitor, and no window there is ever shown, so a drag can't take the pointer. */
+	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
+		g_print ("SKIP: no monitor\n");
+		return 77;
+	}
+	setup_drag (&drag, tmp);
+	res = run_case (name, drag_round, &drag);
+	teardown_drag (&drag);
+
+	return res;
+}
+
+static int
+self_check_leaks (const char *name, G_GNUC_UNUSED const char *tmp)
+{
+	SelfCheck self = { 0 };
+	int res;
+
+	res = run_case_expecting (name, self_check_round, &self, TRUE);
+	teardown_self_check (&self);
+	if (res == 0) {
+		check_seen_once ();
+	}
+
+	return res;
+}
+
+typedef struct {
+	const char *name;
+	int       (*run) (const char *name, const char *tmp);
+	gboolean    own_display;
+} LeakCase;
+
+/* The clipboard is one per display, and the clipboard test beside this one in the suite owns it too. A drag grabs the pointer. */
+static const LeakCase cases[] = {
+	{ "progress", progress_leaks, FALSE },
+	{ "move", move_leaks, FALSE },
+	{ "clipboard", clipboard_leaks, TRUE },
+	{ "zip-cancel", archive_leaks, FALSE },
+	{ "tar.gz-cancel", archive_leaks, FALSE },
+	{ "7z-cancel", archive_leaks, FALSE },
+	{ "extract", extract_leaks, FALSE },
+	{ "query-editor", query_leaks, FALSE },
+	{ "bookmarks", bookmarks_leaks, FALSE },
+	{ "bookmarks-file", bookmarks_leaks, FALSE },
+	{ "settings", settings_leaks, FALSE },
+	{ "checksum", checksum_leaks, FALSE },
+	{ "drag", drag_leaks, TRUE },
+	{ "self-check", self_check_leaks, FALSE },
+};
+
+static const LeakCase *
+find_case (const char *name)
+{
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		if (strcmp (cases[i].name, name) == 0) {
+			return &cases[i];
+		}
+	}
+
+	return NULL;
 }
 
 int
 main (int argc, char *argv[])
 {
-	NemoProgressInfoManager *manager;
 	const char *which;
+	const LeakCase *leak_case;
 	char *tmp;
-	int skipped = 0;
+	int skipped;
 
 	test_heap_init (argc, argv);
 
@@ -1186,10 +1392,13 @@ main (int argc, char *argv[])
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 
 	which = argc > 1 ? argv[1] : "progress";
+	leak_case = find_case (which);
+	if (leak_case == NULL) {
+		g_printerr ("unknown case: %s\n", which);
+		return EXIT_FAILURE;
+	}
 
-	/* The clipboard is one per display, and the clipboard test beside this
-	   one in the suite owns it too. A drag grabs the pointer. */
-	if (strcmp (which, "clipboard") == 0 || strcmp (which, "drag") == 0) {
+	if (leak_case->own_display) {
 		test_own_display (argc, argv, NULL);
 	}
 	/* Measured before any round, so what it keeps isn't growth. */
@@ -1204,131 +1413,7 @@ main (int argc, char *argv[])
 	nemo_global_preferences_init ();
 	manager = nemo_progress_info_manager_new ();
 
-	if (strcmp (which, "progress") == 0) {
-		skipped = run_case (which, progress_round, NULL, ANY_LEAK);
-	} else if (strcmp (which, "move") == 0) {
-		MoveCase move = { 0 };
-
-		setup_move (&move, tmp);
-		skipped = run_case (which, move_round, &move, ANY_LEAK);
-		teardown_move (&move);
-	} else if (strcmp (which, "clipboard") == 0) {
-		ClipboardCase clip = { 0 };
-
-		setup_clipboard (&clip, tmp);
-		skipped = run_case (which, clipboard_round, &clip, ANY_LEAK);
-		teardown_clipboard (&clip);
-	} else if (strcmp (which, "zip-cancel") == 0 || strcmp (which, "tar.gz-cancel") == 0 ||
-		   strcmp (which, "7z-cancel") == 0) {
-		/* A tar fails what is written after a stop, where a zip drops it,
-		   and the 7z writer is closed as failed. Each way has to leave
-		   nothing behind. */
-		NemoArchiveFormat format = NEMO_ARCHIVE_FORMAT_ZIP;
-		ZipCase zip = { 0 };
-		gulong watch_id;
-
-		if (strcmp (which, "tar.gz-cancel") == 0) {
-			format = NEMO_ARCHIVE_FORMAT_TAR_GZ;
-		} else if (strcmp (which, "7z-cancel") == 0) {
-			format = NEMO_ARCHIVE_FORMAT_7Z;
-		}
-		setup_zip (&zip, tmp, format);
-		/* Or a 7z goes to the 7-Zip program, where it is installed. */
-		if (format == NEMO_ARCHIVE_FORMAT_7Z) {
-			zip.options.links.symlinks = ARC_LINK_IGNORE;
-			nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, TRUE);
-			check (nemo_archive_pick_backend (format, &zip.options) ==
-			       NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
-		}
-		watch_id = g_signal_connect (manager, "new-progress-info",
-					     G_CALLBACK (watch_new_progress), &zip);
-		skipped = run_case (which, zip_cancel_round, &zip, ANY_LEAK);
-		g_signal_handler_disconnect (manager, watch_id);
-		teardown_zip (&zip);
-		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
-	} else if (strcmp (which, "extract") == 0) {
-		ExtractCase extract = { 0 };
-
-		setup_extract (&extract, tmp);
-		skipped = run_case (which, extract_round, &extract, ANY_LEAK);
-		teardown_extract (&extract);
-	} else if (strcmp (which, "query-editor") == 0) {
-		QueryCase search = { 0 };
-
-		setup_query (&search, tmp);
-		skipped = run_case (which, query_round, &search, ANY_LEAK);
-		teardown_query (&search);
-	} else if (strcmp (which, "bookmarks") == 0 || strcmp (which, "bookmarks-file") == 0) {
-		NemoBookmarkList *bookmarks;
-
-		/* With a bookmarks file, the load goes on to the metadata file,
-		   which is missing in the usual case. */
-		if (strcmp (which, "bookmarks-file") == 0) {
-			GFile *file = nemo_bookmark_list_get_file ();
-			GFile *parent = g_file_get_parent (file);
-			char *dir = g_file_get_path (parent);
-			char *path = g_file_get_path (file);
-			char *uri = g_filename_to_uri (tmp, NULL, NULL);
-			char *line = g_strdup_printf ("%s Scratch\n", uri);
-
-			check (g_mkdir_with_parents (dir, 0700) == 0);
-			check (g_file_set_contents (path, line, -1, NULL));
-			g_free (uri);
-			g_free (line);
-			g_free (path);
-			g_free (dir);
-			g_object_unref (parent);
-			g_object_unref (file);
-		}
-
-		bookmarks = nemo_bookmark_list_get_default ();
-		wait_for_bookmark_ops (bookmarks);
-		if (strcmp (which, "bookmarks-file") == 0) {
-			check (nemo_bookmark_list_length (bookmarks) == 1);
-		}
-		skipped = run_case (which, bookmarks_round, bookmarks, ANY_LEAK);
-	} else if (strcmp (which, "settings") == 0) {
-		SettingsCase settings = { 0 };
-
-		if (glib_leaks_renames (tmp)) {
-			g_print ("SKIP: GLib leaks a name on every rename seen here\n");
-			skipped = 77;
-		} else {
-			setup_settings (&settings);
-			skipped = run_case (which, settings_round, &settings, ANY_LEAK);
-			teardown_settings (&settings);
-		}
-	} else if (strcmp (which, "checksum") == 0) {
-		ChecksumCase sum = { 0 };
-
-		setup_checksum (&sum, tmp);
-		skipped = run_case (which, checksum_round, &sum, ANY_LEAK);
-		g_object_unref (sum.file);
-	} else if (strcmp (which, "drag") == 0) {
-		DragCase drag = { 0 };
-
-		/* A service session on Windows has no monitor, and no window
-		   there is ever shown, so a drag can't take the pointer. */
-		if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
-			g_print ("SKIP: no monitor\n");
-			skipped = 77;
-		} else {
-			setup_drag (&drag, tmp);
-			skipped = run_case (which, drag_round, &drag, ANY_LEAK);
-			teardown_drag (&drag);
-		}
-	} else if (strcmp (which, "self-check") == 0) {
-		SelfCheck self = { 0 };
-
-		skipped = run_case_expecting (which, self_check_round, &self, ANY_LEAK, TRUE);
-		teardown_self_check (&self);
-		if (skipped == 0) {
-			check_seen_once ();
-		}
-	} else {
-		g_printerr ("unknown case: %s\n", which);
-		failures++;
-	}
+	skipped = leak_case->run (which, tmp);
 
 	g_object_unref (manager);
 	g_free (tmp);
