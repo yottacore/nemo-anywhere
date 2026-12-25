@@ -32,6 +32,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 
 #define EXTRACT_TIMEOUT_SECONDS 30
 
@@ -46,19 +47,6 @@ extract_done (G_GNUC_UNUSED GFile    *destination_dir,
 	job_succeeded = success;
 	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-/* zero the id - removing a source that already ran logs a critical */
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: unpacking did not finish within %d seconds\n",
-		    EXTRACT_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-
-	return G_SOURCE_REMOVE;
 }
 
 static void
@@ -129,7 +117,6 @@ start_and_wait (GList             *archives,
 		GtkWidget         *window)
 {
 	GFile *dest;
-	guint timeout_id;
 
 	job_finished = FALSE;
 	job_succeeded = FALSE;
@@ -138,14 +125,7 @@ start_and_wait (GList             *archives,
 
 	nemo_extract_files (archives, dest, layout, GTK_WINDOW (window), extract_done, NULL);
 
-	/* The job runs on a worker; without a deadline a hang would sit here
-	   until meson's own timeout killed the run. */
-	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, &timeout_id);
-	gtk_main ();
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
-
+	test_main_until (EXTRACT_TIMEOUT_SECONDS, "unpacking");
 	check (job_finished);
 	g_object_unref (dest);
 

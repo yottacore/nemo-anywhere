@@ -29,6 +29,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 #include "nemo-progress-info-widget.h"
 
 #define ARCHIVE_TIMEOUT_SECONDS 30
@@ -46,30 +47,10 @@ archive_done (G_GNUC_UNUSED GFile    *result,
 	gtk_main_quit ();
 }
 
-/* Clears the caller's id, since a source that ran is gone and removing it again is a critical. */
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: compressing did not finish within %d seconds\n",
-		    ARCHIVE_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-
-	return G_SOURCE_REMOVE;
-}
-
 static void
 wait_for_end (void)
 {
-	guint timeout_id = 0;
-
-	timeout_id = g_timeout_add_seconds (ARCHIVE_TIMEOUT_SECONDS, give_up, &timeout_id);
-	gtk_main ();
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
-
+	test_main_until (ARCHIVE_TIMEOUT_SECONDS, "compressing");
 	check (job_finished);
 }
 

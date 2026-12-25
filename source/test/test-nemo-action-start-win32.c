@@ -73,7 +73,9 @@ reported (const char *tool, const char *line)
 static gboolean
 wait_for_report (const char *tool, const char *last)
 {
-	for (int i = 0; i < 200; i++) {
+	int tries = (int) (200 * test_slowness ());
+
+	for (int i = 0; i < tries; i++) {
 		if (reported (tool, last)) {
 			return TRUE;
 		}

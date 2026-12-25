@@ -52,6 +52,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 
 #define EXTRACT_TIMEOUT_SECONDS 60
 #define TARGET_BYTES 140
@@ -71,18 +72,6 @@ extract_done (G_GNUC_UNUSED GFile    *destination_dir,
 	job_succeeded = success;
 	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: unpacking did not finish within %d seconds\n",
-		    EXTRACT_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-
-	return G_SOURCE_REMOVE;
 }
 
 /* A question here would be about a file the job put there itself. */
@@ -112,20 +101,16 @@ extract (const char *archive_path,
 {
 	GList *archives = g_list_prepend (NULL, g_file_new_for_path (archive_path));
 	GFile *dest = g_file_new_for_path (destination);
-	guint asked = 0, timeout_id, refuse_id;
+	guint asked = 0, refuse_id;
 
 	g_mkdir_with_parents (destination, 0700);
 	job_finished = FALSE;
 	job_succeeded = FALSE;
 
 	nemo_extract_files (archives, dest, NEMO_EXTRACT_HERE, GTK_WINDOW (window), extract_done, NULL);
-	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, &timeout_id);
 	refuse_id = g_timeout_add (100, refuse_questions, &asked);
-	gtk_main ();
+	test_main_until (EXTRACT_TIMEOUT_SECONDS, "unpacking");
 	g_source_remove (refuse_id);
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
 
 	check (job_finished);
 	check (asked == 0);
