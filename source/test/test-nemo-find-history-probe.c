@@ -128,20 +128,26 @@ check (gboolean passed, const char *what)
 	g_free (now);
 }
 
+/* What a step waits to see, and what it does next. */
+typedef struct {
+	const char *query;	/* NULL for the folder, out of find mode */
+	int         rows;
+	const char *what;
+	const char *next;	/* the menu item, or NULL */
+} Shown;
+
 static gboolean
-shows_search (const char *text, int count)
+shows (const Shown *shown)
 {
 	GtkEntry *entry = test_probe_search_entry (window);
 
-	return strstr (title (), "Search in") != NULL && strstr (title (), "findme") != NULL &&
-	       entry != NULL && g_strcmp0 (gtk_entry_get_text (entry), text) == 0 &&
-	       rows () == count;
-}
-
-static gboolean
-shows_folder (void)
-{
-	return !finding () && strstr (title (), "findme") != NULL && rows () == 4;
+	if (strstr (title (), "findme") == NULL || rows () != shown->rows) {
+		return FALSE;
+	}
+	if (shown->query == NULL) {
+		return !finding ();
+	}
+	return strstr (title (), "Search in") != NULL && entry != NULL && g_strcmp0 (gtk_entry_get_text (entry), shown->query) == 0;
 }
 
 /* A right click on the toolbar's Back button pops its history up, and so
@@ -211,10 +217,40 @@ count_glib_critical (const gchar *domain, GLogLevelFlags level, const gchar *mes
 	g_log_default_handler (domain, level, message, data);
 }
 
+/* By step. */
+static const Shown shown[] = {
+	[2] = { "apple", 2, "the search shows its 2 results", "_Back" },
+	[3] = { NULL, 4, "Back shows the folder", "_Forward" },
+	[4] = { "apple", 2, "Forward shows the search it left", "_Search for files..." },
+	[5] = { NULL, 4, "leaving find mode shows the folder", "_Back" },
+	[6] = { "apple", 2, "Back after leaving shows the search", "_Search for files..." },
+	[7] = { NULL, 4, "leaving again shows the folder", "_Search for files..." },
+	[9] = { "pear", 1, "a new search looks in the folder", NULL },
+	[11] = { "apple", 2, "the history menu goes from one search to the other", "_Search for files..." },
+	[12] = { NULL, 4, "leaving that one shows the folder", NULL },
+};
+
+/* Once what the step before set going has loaded and stays put. FALSE until then. */
+static gboolean
+showed (int at)
+{
+	if (loads == loads_before || !settled ()) {
+		return FALSE;
+	}
+	check (shows (&shown[at]), shown[at].what);
+	if (shown[at].next != NULL) {
+		pick (shown[at].next);
+	}
+	return TRUE;
+}
+
 /* Each step waits for what the one before set going. Up to 10 seconds each. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
+	GList *items;
+	gboolean pressed;
+
 	if (++waited > test_probe_limit (100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
@@ -234,70 +270,21 @@ tick (G_GNUC_UNUSED gpointer data)
 		pick ("_Search for files...");
 		break;
 	case 1:
-		if (test_probe_search_entry (window) == NULL) {
-			return G_SOURCE_CONTINUE;
-		}
-		query ("apple");
-		break;
-	case 2:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "the search shows its 2 results");
-		pick ("_Back");
-		break;
-	case 3:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "Back shows the folder");
-		pick ("_Forward");
-		break;
-	case 4:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "Forward shows the search it left");
-		pick ("_Search for files...");
-		break;
-	case 5:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "leaving find mode shows the folder");
-		pick ("_Back");
-		break;
-	case 6:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "Back after leaving shows the search");
-		pick ("_Search for files...");
-		break;
-	case 7:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "leaving again shows the folder");
-		pick ("_Search for files...");
-		break;
 	case 8:
 		if (test_probe_search_entry (window) == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
-		query ("pear");
+		query (step == 1 ? "apple" : "pear");
 		break;
 	case 9:
-		if (loads == loads_before || !settled ()) {
+		if (!showed (step)) {
 			return G_SOURCE_CONTINUE;
 		}
-		check (shows_search ("pear", 1), "a new search looks in the folder");
 		press_back (3);
 		break;
-	case 10: {
+	case 10:
 		/* Back's history is the folder, the first search and the folder. */
-		GList *items = shown_menu_items ();
-
+		items = shown_menu_items ();
 		if (g_list_length (items) != 3) {
 			g_list_free (items);
 			return G_SOURCE_CONTINUE;
@@ -306,32 +293,17 @@ tick (G_GNUC_UNUSED gpointer data)
 		gtk_menu_item_activate (GTK_MENU_ITEM (g_list_nth_data (items, 1)));
 		g_list_free (items);
 		break;
-	}
-	case 11:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "the history menu goes from one search to the other");
-		pick ("_Search for files...");
-		break;
 	case 12:
-		if (loads == loads_before || !settled ()) {
+		if (!showed (step)) {
 			return G_SOURCE_CONTINUE;
 		}
-		check (shows_folder (), "leaving that one shows the folder");
 		glib_handler = g_log_set_handler ("GLib", G_LOG_LEVEL_CRITICAL, count_glib_critical, NULL);
 		press_back (1);
 		break;
-	case 13: {
+	case 13:
 		/* Its timer has run once the menu is up, so the next press must not
 		   remove it again (#2026102113191977). */
-		GList *items;
-		gboolean pressed;
-
-		if (waited < 20) {
-			return G_SOURCE_CONTINUE;
-		}
-		items = shown_menu_items ();
+		items = waited < 20 ? NULL : shown_menu_items ();
 		if (items == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
@@ -342,7 +314,11 @@ tick (G_GNUC_UNUSED gpointer data)
 		check (pressed && glib_criticals == 0, "holding Back down twice logs no GLib criticals");
 		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
-	}
+	default:
+		if (!showed (step)) {
+			return G_SOURCE_CONTINUE;
+		}
+		break;
 	}
 
 	step++;
