@@ -35,6 +35,61 @@ Round target: rc.1
 
 ## Issues
 
+- A split rar's own folder is named x.part1
+	- ID: 2026122417193218
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171932
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- x.7z.001 already gives x.
+
+- About 7,000 links that lead nowhere fail a 7z under Ignore
+	- ID: 2026122417193083
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171930
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 7-Zip names each one twice, which goes past the 1 MiB of output that's kept. Seen with 8,000, and 4,500 worked. Reading the warnings as they come would remove the limit.
+
+- A file that shrinks while it goes into a tar is filled up with zeros, with no message
+	- ID: 2026122417192949
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171929
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The delete check catches it, but nothing is said. tar warns.
+
+- Extract doesn't say when a link couldn't be made
+	- ID: 2026122417192689
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171926
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
+
+- Compress doesn't say when something in the selection couldn't be read
+	- ID: 2026122417192554
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261224-171925
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A folder that can't be opened goes in empty and the job ends as a success, unless Delete originals was on. It needs a warning that names it, like the one for links that were left out.
+
 - The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
 	- ID: 2026122416273484
 	- Type: Enhancement
@@ -1760,7 +1815,7 @@ Round target: rc.1
 	- Parent ID: 2026112815520000
 	- Target version: rc.2
 	- Requirements:
-		- Keep the set only for rar5.
+		- Keep the set only for the formats that can go to a program: 7z, rar, and zip. A tar doesn't need it.
 	- Note: the set takes about 100 bytes an entry, so about 100 MB for a million entries.
 	- Test case: none yet.
 
