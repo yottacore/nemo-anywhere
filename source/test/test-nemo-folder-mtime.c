@@ -70,6 +70,16 @@ make_old (const char *path, time_t old)
 #endif
 }
 
+/* After the change under test, the time has to leave old. */
+static void
+time_moves (NemoFile *box, time_t old, const char *what)
+{
+	if (!wait_for_mtime (box, old, FALSE)) {
+		g_printerr ("FAIL folder time did not change after %s\n", what);
+		failures++;
+	}
+}
+
 int
 main (int argc, char **argv)
 {
@@ -117,19 +127,13 @@ main (int argc, char **argv)
 
 	write_file (added);
 	notify_one (nemo_directory_notify_files_added, added);
-	if (!wait_for_mtime (box, OLD_TIME, FALSE)) {
-		g_printerr ("FAIL folder time did not change after an add\n");
-		failures++;
-	}
+	time_moves (box, OLD_TIME, "an add");
 
 	make_old (box_path, OLD_TIME + 100);
 	check (wait_for_mtime (box, OLD_TIME + 100, TRUE));
 	g_unlink (added);
 	notify_one (nemo_directory_notify_files_removed, added);
-	if (!wait_for_mtime (box, OLD_TIME + 100, FALSE)) {
-		g_printerr ("FAIL folder time did not change after a removal\n");
-		failures++;
-	}
+	time_moves (box, OLD_TIME + 100, "a removal");
 
 	make_old (box_path, OLD_TIME + 200);
 	check (wait_for_mtime (box, OLD_TIME + 200, TRUE));
@@ -141,21 +145,11 @@ main (int argc, char **argv)
 	g_list_free (pairs);
 	g_object_unref (pair.from);
 	g_object_unref (pair.to);
-	if (!wait_for_mtime (box, OLD_TIME + 200, FALSE)) {
-		g_printerr ("FAIL folder time did not change after a move in\n");
-		failures++;
-	}
+	time_moves (box, OLD_TIME + 200, "a move in");
 
 	nemo_file_unref (box);
 out:
 	test_directory_release (directory);
-
-	g_unlink (moved_to);
-	g_unlink (moved_from);
-	g_unlink (added);
-	g_rmdir (box_path);
-	g_rmdir (other_path);
-	g_rmdir (tmp);
 
 	g_free (added);
 	g_free (moved_from);
