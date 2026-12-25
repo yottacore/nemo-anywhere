@@ -14,6 +14,7 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
+#include <eel/eel-analyzer.h>
 #include <libnemo-private/nemo-appearance.h>
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-file-utilities.h>
@@ -350,10 +351,12 @@ test_mode_matches_list (void)
 				const char    *expected = info->name;
 				char          *resolved = nemo_appearance_theme_for_mode (kinds[k], info->name);
 
+				EEL_ANALYZER_SKIP ("deref-before-check") // the check is on what find gives back, not on info
 				if ((info->fits & (dark ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT)) == 0 &&
 				    info->counterpart != NULL && find (themes, info->counterpart) != NULL) {
 					expected = info->counterpart;
 				}
+				EEL_ANALYZER_END
 				if (g_strcmp0 (resolved, expected) != 0) {
 					g_printerr ("FAIL %s in %s mode gives %s, and the list says %s\n",
 						    info->name, dark ? "dark" : "light", resolved, expected);

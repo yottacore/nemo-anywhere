@@ -277,11 +277,10 @@ check_window (void)
 {
 	g_autofree char *dir = make_folder ("window");
 	g_autoptr (GFile) location = g_file_new_for_path (dir);
-	g_auto (GStrv) lines = NULL;
 	GError *error = NULL;
 	gboolean ok = nemo_new_process_spawn (location, NULL, &error);
 
-	lines = check_started (ok, error, dir, "new window");
+	g_strfreev (check_started (ok, error, dir, "new window"));
 }
 
 /* An item opened in a new window shows its folder with it selected. */

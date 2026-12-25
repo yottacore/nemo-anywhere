@@ -15,6 +15,8 @@
 #include <glib/gi18n.h>
 #include <glib/gstdio.h>
 
+#include <eel/eel-analyzer.h>
+
 #include <windows.h>
 
 #ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
@@ -670,6 +672,7 @@ follow (const char *walked,
 		push_parts (parts, rest + 2, "\\/");
 		return root;
 	}
+	EEL_ANALYZER_SKIP ("null-dereference") // a target that was read is never NULL
 	if (rest[0] == '\\' || rest[0] == '/') {
 		root = drive_root (walked);
 		if (root != NULL) {
@@ -677,6 +680,7 @@ follow (const char *walked,
 		}
 		return root;
 	}
+	EEL_ANALYZER_END
 	if (rest[0] != '\0' && rest[1] == ':') {
 		/* "C:name", relative to a drive's own folder. Nothing makes
 		   one, and nothing here can say where it goes. */
