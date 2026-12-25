@@ -65,53 +65,38 @@ make_icon_theme (const char *name, const char *extra_keys)
 	g_free (icon);
 }
 
+/* A widget theme with that sheet, and a dark sheet and an index of its own where they're not NULL. */
 static void
-make_widget_theme (const char *name, gboolean with_dark_sheet, const char *extra_keys)
+make_theme (const char *name, const char *sheet, const char *dark_sheet, const char *extra_keys)
 {
-	char *path;
+	g_autofree char *css = g_build_filename (root, "themes", name, "gtk-3.0", "gtk.css", NULL);
+	g_autofree char *dark_css = g_build_filename (root, "themes", name, "gtk-3.0", "gtk-dark.css", NULL);
+	g_autofree char *index = g_build_filename (root, "themes", name, "index.theme", NULL);
 
-	path = g_build_filename (root, "themes", name, "gtk-3.0", "gtk.css", NULL);
-	write_file (path, "/* test */\n");
-	g_free (path);
-
-	if (with_dark_sheet) {
-		path = g_build_filename (root, "themes", name, "gtk-3.0", "gtk-dark.css", NULL);
-		write_file (path, "/* test dark */\n");
-		g_free (path);
+	write_file (css, sheet);
+	if (dark_sheet != NULL) {
+		write_file (dark_css, dark_sheet);
 	}
-
 	if (extra_keys != NULL) {
-		char *text = g_strdup_printf ("[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n%s",
-					      name, extra_keys);
-		path = g_build_filename (root, "themes", name, "index.theme", NULL);
-		write_file (path, text);
-		g_free (text);
-		g_free (path);
+		g_autofree char *text = g_strdup_printf ("[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n%s", name, extra_keys);
+
+		write_file (index, text);
 	}
 }
 
-/* A widget theme whose sheet paints one class a color nothing else uses, so
-   whether its sheet is on screen can be read back from a label. */
+static void
+make_widget_theme (const char *name, gboolean with_dark_sheet, const char *extra_keys)
+{
+	make_theme (name, "/* test */\n", with_dark_sheet ? "/* test dark */\n" : NULL, extra_keys);
+}
+
+/* A widget theme whose sheet paints one class a color nothing else uses, so whether its sheet is on screen can be read back from a label. */
 static void
 make_probe_theme (const char *name, const char *color, const char *extra_keys)
 {
-	char *path;
-	char *css;
+	g_autofree char *css = g_strdup_printf (".zz-probe { color: %s; }\n", color);
 
-	path = g_build_filename (root, "themes", name, "gtk-3.0", "gtk.css", NULL);
-	css = g_strdup_printf (".zz-probe { color: %s; }\n", color);
-	write_file (path, css);
-	g_free (css);
-	g_free (path);
-
-	if (extra_keys != NULL) {
-		char *text = g_strdup_printf ("[Desktop Entry]\nType=X-GNOME-Metatheme\nName=%s\n%s",
-					      name, extra_keys);
-		path = g_build_filename (root, "themes", name, "index.theme", NULL);
-		write_file (path, text);
-		g_free (text);
-		g_free (path);
-	}
+	make_theme (name, css, NULL, extra_keys);
 }
 
 /* The hicolor directories the app's art and the bundled sets use, as the
@@ -162,6 +147,26 @@ find (GList *themes, const char *name)
 	}
 
 	return NULL;
+}
+
+/* In the binary, with no folder anywhere. */
+static gboolean
+from_bundle (const NemoThemeInfo *info)
+{
+	return info->bundled && info->dir == NULL;
+}
+
+/* Frees got, and says what it was when it isn't want. */
+static gboolean
+is_name (char *got, const char *want)
+{
+	gboolean same = g_strcmp0 (got, want) == 0;
+
+	if (!same) {
+		g_printerr ("  got %s, wanted %s\n", got != NULL ? got : "nothing", want);
+	}
+	g_free (got);
+	return same;
 }
 
 static void
@@ -271,39 +276,25 @@ test_widget_dark_sheet (void)
 static void
 test_theme_for_mode (void)
 {
-	char *resolved;
-
 	set_mode ("dark");
 
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair");
-	check (g_strcmp0 (resolved, "ZzTestPair-dark") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair"), "ZzTestPair-dark"));
 
 	/* Already the right half - left alone. */
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair-dark");
-	check (g_strcmp0 (resolved, "ZzTestPair-dark") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair-dark"), "ZzTestPair-dark"));
 
 	/* For both, so no swap. */
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestLone");
-	check (g_strcmp0 (resolved, "ZzTestLone") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestLone"), "ZzTestLone"));
 
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_WIDGET, "ZzWidgetPair");
-	check (g_strcmp0 (resolved, "ZzWidgetPair-dark") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_WIDGET, "ZzWidgetPair"), "ZzWidgetPair-dark"));
 
 	set_mode ("light");
 
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair-dark");
-	check (g_strcmp0 (resolved, "ZzTestPair") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzTestPair-dark"), "ZzTestPair"));
 
 	/* A name nobody installed comes back unchanged rather than as NULL, so a
 	 * stale setting never silently becomes "no theme at all". */
-	resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzNotInstalled");
-	check (g_strcmp0 (resolved, "ZzNotInstalled") == 0);
-	g_free (resolved);
+	check (is_name (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, "ZzNotInstalled"), "ZzNotInstalled"));
 
 	check (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, NULL) == NULL);
 }
@@ -445,8 +436,7 @@ test_bundled_set (void)
 		 * used to name Fluent, and went red the day that set was dropped. */
 		if (g_strcmp0 (info->name, "Adwaita") == 0) {
 			listed = TRUE;
-			check (info->bundled);
-			check (info->dir == NULL);		/* not a directory anywhere */
+			check (from_bundle (info));
 			check (info->style != NULL && info->style[0] != '\0');
 		}
 
@@ -524,26 +514,21 @@ choose_icon_theme (const char *name)
 static void
 test_dropin_applied (void)
 {
-	gboolean  prefer_dark = FALSE;
-	char     *name;
+	gboolean prefer_dark = FALSE;
 
 	set_mode ("light");
 	check (probe_red () != 1);
 
 	choose_widget_theme ("ZzProbe");
 	check (probe_red () == 1);
-	name = gtk_theme_name ();
-	check (g_strcmp0 (name, "Adwaita") == 0);
-	g_free (name);
+	check (is_name (gtk_theme_name (), "Adwaita"));
 
 	set_mode ("dark");
 	g_object_get (gtk_settings_get_default (),
 		      "gtk-application-prefer-dark-theme", &prefer_dark, NULL);
 	check (prefer_dark);
 	check (probe_red () == 1);
-	name = gtk_theme_name ();
-	check (g_strcmp0 (name, "Adwaita") == 0);
-	g_free (name);
+	check (is_name (gtk_theme_name (), "Adwaita"));
 
 	/* Warns that it isn't found, which is expected here. */
 	choose_widget_theme ("ZzNotInstalled");
@@ -568,21 +553,13 @@ icon_theme_name (void)
 static void
 test_platform_icons_come_back (void)
 {
-	char *name;
-
-	name = icon_theme_name ();
-	check (g_strcmp0 (name, "ZzTestLone") == 0);
-	g_free (name);
+	check (is_name (icon_theme_name (), "ZzTestLone"));
 
 	choose_icon_theme ("ZzTestPair");
-	name = icon_theme_name ();
-	check (g_strcmp0 (name, "ZzTestPair") == 0);
-	g_free (name);
+	check (is_name (icon_theme_name (), "ZzTestPair"));
 
 	choose_icon_theme ("");
-	name = icon_theme_name ();
-	check (g_strcmp0 (name, "ZzTestLone") == 0);
-	g_free (name);
+	check (is_name (icon_theme_name (), "ZzTestLone"));
 }
 
 /* Count of entries called @name in a list. */
@@ -621,13 +598,13 @@ test_named_pair_listed_once (void)
 	for (node = themes; node != NULL; node = node->next) {
 		NemoThemeInfo *a = node->data;
 
-		if (!a->bundled || a->dir != NULL || a->style == NULL) {
+		if (!from_bundle (a) || a->style == NULL) {
 			continue;
 		}
 		for (other = node->next; other != NULL; other = other->next) {
 			NemoThemeInfo *b = other->data;
 
-			if (b->bundled && b->dir == NULL && g_strcmp0 (a->style, b->style) == 0) {
+			if (from_bundle (b) && g_strcmp0 (a->style, b->style) == 0) {
 				g_printerr ("FAIL style %s is in the dark list twice: %s and %s\n",
 					    a->style, a->name, b->name);
 				failures++;
@@ -649,14 +626,10 @@ test_icons_follow_style (void)
 	int    mode;
 
 	set_mode ("light");
-	icons_for = nemo_appearance_icons_for_widget_theme ("ZzStyled");
-	check (g_strcmp0 (icons_for, "ZzLook") == 0);
-	g_free (icons_for);
+	check (is_name (nemo_appearance_icons_for_widget_theme ("ZzStyled"), "ZzLook"));
 
 	set_mode ("dark");
-	icons_for = nemo_appearance_icons_for_widget_theme ("ZzStyled");
-	check (g_strcmp0 (icons_for, "ZzLook-dark") == 0);
-	g_free (icons_for);
+	check (is_name (nemo_appearance_icons_for_widget_theme ("ZzStyled"), "ZzLook-dark"));
 
 	check (nemo_appearance_icons_for_widget_theme ("ZzWidgetBoth") == NULL);
 	check (nemo_appearance_icons_for_widget_theme ("") == NULL);
@@ -672,8 +645,7 @@ test_icons_follow_style (void)
 			NemoThemeInfo *info = node->data;
 			NemoThemeInfo *set;
 
-			if (!info->bundled || info->dir != NULL ||
-			    !g_str_has_prefix (info->style != NULL ? info->style : "", "Windows")) {
+			if (!from_bundle (info) || !g_str_has_prefix (info->style != NULL ? info->style : "", "Windows")) {
 				continue;
 			}
 
@@ -758,7 +730,7 @@ test_bundled_icons_resolve (void)
 	for (node = themes; node != NULL; node = node->next) {
 		NemoThemeInfo *info = node->data;
 
-		if (!info->bundled || info->dir != NULL) {
+		if (!from_bundle (info)) {
 			continue;
 		}
 		sets++;
@@ -803,8 +775,9 @@ svg_loads (void)
 static gboolean
 bundled_set_has_folder (const char *name)
 {
-	char    *top = g_strconcat ("/org/nemo/themes/icontheme/", name, "/", NULL);
+	char    *top = g_strconcat (BUNDLE_ICONS "/", name, "/", NULL);
 	char   **sizes = g_resources_enumerate_children (top, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
+	gboolean svg_too = svg_loads ();
 	gboolean found = FALSE;
 	int      i;
 
@@ -812,8 +785,7 @@ bundled_set_has_folder (const char *name)
 		char *svg = g_strconcat (top, sizes[i], "places/folder.svg", NULL);
 		char *png = g_strconcat (top, sizes[i], "places/folder.png", NULL);
 
-		found = (svg_loads () && g_resources_get_info (svg, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL)) ||
-			g_resources_get_info (png, G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL);
+		found = (svg_too && resource_exists (svg)) || resource_exists (png);
 		g_free (svg);
 		g_free (png);
 	}
@@ -857,7 +829,7 @@ test_bundled_icons_beat_disk_adwaita (const char *tmp)
 		char          *own;
 
 		/* The Adwaita on disk is the real one and rightly wins its own name. */
-		if (!info->bundled || info->dir != NULL || strcmp (info->name, "Adwaita") == 0) {
+		if (!from_bundle (info) || strcmp (info->name, "Adwaita") == 0) {
 			continue;
 		}
 		sets++;
@@ -865,7 +837,7 @@ test_bundled_icons_beat_disk_adwaita (const char *tmp)
 		choose_icon_theme (info->name);
 		icon = gtk_icon_theme_lookup_icon (gtk_icon_theme_get_default (), "folder", 48, 0);
 		file = icon != NULL ? gtk_icon_info_get_filename (icon) : NULL;
-		own = g_strconcat ("/org/nemo/themes/icontheme/", info->name, "/", NULL);
+		own = g_strconcat (BUNDLE_ICONS "/", info->name, "/", NULL);
 		if (file == NULL || g_str_has_prefix (file, disk) ||
 		    (!g_str_has_prefix (file, own) && bundled_set_has_folder (info->name))) {
 			g_printerr ("FAIL %s: folder from %s\n", info->name, file != NULL ? file : "nowhere");
@@ -894,52 +866,34 @@ test_mode_resolution (void)
 	check (nemo_appearance_is_dark () == TRUE);
 }
 
-int
-main (int argc, char *argv[])
+/* Nothing from the box: no installed icon or widget themes, only the hicolor index every GTK stack has, which says what a resource path contains. */
+static void
+hide_system_themes (const char *tmp)
 {
-	char *tmp;
+	g_autofree char *data = g_build_filename (tmp, "system-data", NULL);
+	g_autofree char *index = g_build_filename (data, "icons", "hicolor", "index.theme", NULL);
+	g_autofree char *text = hicolor_index ();
 
-	tmp = test_scratch_config_home ("nemo-appearance-test-XXXXXX");
+	write_file (index, text);
+	g_setenv ("XDG_DATA_DIRS", data, TRUE);
+}
 
-	/* Nothing from the box: no installed icon or widget themes, only the
-	   hicolor index every GTK stack has, which says what a resource path
-	   contains. */
-	{
-		char *data = g_build_filename (tmp, "system-data", NULL);
-		char *index = g_build_filename (data, "icons", "hicolor", "index.theme", NULL);
-		char *text = hicolor_index ();
+/* What the platform names before the app does. */
+static void
+name_platform_icons (const char *tmp)
+{
+	g_autofree char *ini = g_build_filename (tmp, "gtk-3.0", "settings.ini", NULL);
 
-		write_file (index, text);
-		g_setenv ("XDG_DATA_DIRS", data, TRUE);
-		g_free (text);
-		g_free (index);
-		g_free (data);
-	}
+	write_file (ini, "[Settings]\ngtk-icon-theme-name = ZzTestLone\n");
+}
 
-	/* What the platform names before the app does. */
-	{
-		char *ini = g_build_filename (tmp, "gtk-3.0", "settings.ini", NULL);
-
-		write_file (ini, "[Settings]\ngtk-icon-theme-name = ZzTestLone\n");
-		g_free (ini);
-	}
-
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		g_free (tmp);
-		return 77;
-	}
-
-	nemo_global_preferences_init ();
-
-	/* The drop-in folders nemo_appearance_get_theme_roots () points at. */
-	root = nemo_get_user_directory ();
-
+static void
+make_themes (void)
+{
 	make_icon_theme ("ZzTestPair", NULL);
 	make_icon_theme ("ZzTestPair-dark", NULL);
 	make_icon_theme ("ZzTestLone", NULL);
-	make_icon_theme ("ZzTestDeclared-dark",
-			 "X-Nemo-Modes=light;dark\nX-Nemo-Style=Test Style\n");
+	make_icon_theme ("ZzTestDeclared-dark", "X-Nemo-Modes=light;dark\nX-Nemo-Style=Test Style\n");
 	make_icon_theme ("hicolor", NULL);
 	make_icon_theme ("ZzCaps-Dark", NULL);
 	make_icon_theme ("ZzPlain", NULL);
@@ -953,16 +907,38 @@ main (int argc, char *argv[])
 	make_widget_theme ("ZzWidgetPair-dark", FALSE, NULL);
 	make_widget_theme ("ZzWidgetBoth", TRUE, NULL);
 
-	make_widget_theme ("ZzNamed", TRUE,
-			   "X-Nemo-Modes=light\nX-Nemo-Counterpart=ZzNamed-dark\n");
-	make_widget_theme ("ZzNamed-dark", FALSE,
-			   "X-Nemo-Modes=dark\nX-Nemo-Counterpart=ZzNamed\n");
+	make_widget_theme ("ZzNamed", TRUE, "X-Nemo-Modes=light\nX-Nemo-Counterpart=ZzNamed-dark\n");
+	make_widget_theme ("ZzNamed-dark", FALSE, "X-Nemo-Modes=dark\nX-Nemo-Counterpart=ZzNamed\n");
 
 	make_widget_theme ("ZzStyled", FALSE, "X-Nemo-Style=Zz Look\n");
 	make_icon_theme ("ZzLook", "X-Nemo-Modes=light\nX-Nemo-Style=Zz Look\n");
 	make_icon_theme ("ZzLook-dark", "X-Nemo-Modes=dark\nX-Nemo-Style=Zz Look\n");
 
 	make_probe_theme ("ZzProbe", "rgb(1,2,3)", NULL);
+}
+
+int
+main (int argc, char *argv[])
+{
+	char *tmp;
+
+	tmp = test_scratch_config_home ("nemo-appearance-test-XXXXXX");
+
+	hide_system_themes (tmp);
+	name_platform_icons (tmp);
+
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
+
+	nemo_global_preferences_init ();
+
+	/* The drop-in folders nemo_appearance_get_theme_roots () points at. */
+	root = nemo_get_user_directory ();
+
+	make_themes ();
 
 	test_mode_resolution ();
 	test_inferred_pairing ();
