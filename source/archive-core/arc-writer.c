@@ -28,12 +28,10 @@ typedef struct {
 	const char      *id;
 	const char      *name;		/* untranslated; run through _() at use */
 	const char      *extension;
-	gboolean         by_libarchive;
-	ArcCaps          caps_libarchive;
-	gboolean         by_7z;
-	ArcCaps          caps_7z;
-	gboolean         by_rar;
-	ArcCaps          caps_rar;
+	struct {
+		gboolean writes;
+		ArcCaps  caps;
+	} by[ARC_N_BACKENDS];
 } FormatInfo;
 
 /* What each writer can do, established against libarchive 3.8 and the switch
@@ -41,39 +39,29 @@ typedef struct {
    support for volumes, solid blocks, duplicate-as-reference, or 7z encryption,
    which is the whole reason the commands are still worth reaching for. */
 static const FormatInfo formats[ARC_N_FORMATS] = {
-	{ "zip", N_("ZIP"), ".zip",
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_STORE_LINKS,
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_SPLIT |
-		 ARC_CAP_STORE_LINKS,
-	  FALSE, 0 },
+	{ "zip", N_("ZIP"), ".zip", {
+		[ARC_BACKEND_LIBARCHIVE] = { TRUE, ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_STORE_LINKS },
+		[ARC_BACKEND_7Z]         = { TRUE, ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_SPLIT |
+						   ARC_CAP_STORE_LINKS } } },
 
-	{ "tar", N_("TAR, uncompressed"), ".tar",
-	  TRUE,  ARC_CAP_STORE_LINKS,
-	  FALSE, 0,
-	  FALSE, 0 },
+	{ "tar", N_("TAR, uncompressed"), ".tar", {
+		[ARC_BACKEND_LIBARCHIVE] = { TRUE, ARC_CAP_STORE_LINKS } } },
 
-	{ "tar.gz", N_("TAR, gzip compressed"), ".tar.gz",
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS,
-	  FALSE, 0,
-	  FALSE, 0 },
+	{ "tar.gz", N_("TAR, gzip compressed"), ".tar.gz", {
+		[ARC_BACKEND_LIBARCHIVE] = { TRUE, ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS } } },
 
-	{ "tar.xz", N_("TAR, xz compressed"), ".tar.xz",
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS,
-	  FALSE, 0,
-	  FALSE, 0 },
+	{ "tar.xz", N_("TAR, xz compressed"), ".tar.xz", {
+		[ARC_BACKEND_LIBARCHIVE] = { TRUE, ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS } } },
 
-	{ "7z", N_("7z"), ".7z",
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS,
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_ENCRYPT_NAMES |
-		 ARC_CAP_SPLIT | ARC_CAP_SOLID | ARC_CAP_STORE_LINKS,
-	  FALSE, 0 },
+	{ "7z", N_("7z"), ".7z", {
+		[ARC_BACKEND_LIBARCHIVE] = { TRUE, ARC_CAP_LEVEL | ARC_CAP_STORE_LINKS },
+		[ARC_BACKEND_7Z]         = { TRUE, ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_ENCRYPT_NAMES |
+						   ARC_CAP_SPLIT | ARC_CAP_SOLID | ARC_CAP_STORE_LINKS } } },
 
-	{ "rar", N_("RAR"), ".rar",
-	  FALSE, 0,
-	  FALSE, 0,
-	  TRUE,  ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_ENCRYPT_NAMES |
-		 ARC_CAP_SPLIT | ARC_CAP_SOLID | ARC_CAP_DEDUPE |
-		 ARC_CAP_STORE_LINKS | ARC_CAP_RECOVERY | ARC_CAP_LOCK },
+	{ "rar", N_("RAR"), ".rar", {
+		[ARC_BACKEND_RAR]        = { TRUE, ARC_CAP_LEVEL | ARC_CAP_PASSWORD | ARC_CAP_ENCRYPT_NAMES |
+						   ARC_CAP_SPLIT | ARC_CAP_SOLID | ARC_CAP_DEDUPE |
+						   ARC_CAP_STORE_LINKS | ARC_CAP_RECOVERY | ARC_CAP_LOCK } } },
 };
 
 /* Every suffix we recognize as ours, longest first so ".tar.gz" isn't read as
@@ -86,6 +74,12 @@ static gboolean
 format_is_valid (ArcFormat format)
 {
 	return format >= 0 && format < ARC_N_FORMATS;
+}
+
+static gboolean
+backend_is_valid (ArcBackend backend)
+{
+	return backend >= 0 && backend < ARC_N_BACKENDS;
 }
 
 /* Returns: (transfer none): a static string */
@@ -137,13 +131,32 @@ arc_format_from_id (const char *id,
 	return FALSE;
 }
 
+/* The programs a backend may be, best first, and the one that was found. */
+typedef struct {
+	const char * const *names;	/* NULL for a backend with no program */
+	const char         *win_subdir;
+	char               *program;
+	gboolean            probed;
+} Probe;
+
+static const char * const seven_zip_names[] = { "7z", "7zz", "7za", NULL };
+static const char * const rar_names[] = { "rar", NULL };
+static const char * const unrar_names[] = { "unrar", "rar", NULL };
+
 /* PATH doesn't change under a running app, so one probe per backend is enough.
    Both the dialog on the main thread and the job on its own can ask, hence the
    lock. */
 static GMutex   probe_lock;
-static char    *probed_program[4];
-static gboolean probed[4];
-static gboolean hidden_backend[4];
+static Probe    compress_probes[ARC_N_BACKENDS] = {
+	[ARC_BACKEND_7Z]  = { seven_zip_names, "7-Zip", NULL, FALSE },
+	[ARC_BACKEND_RAR] = { rar_names, "WinRAR", NULL, FALSE },
+};
+/* Unpacking has a probe of its own, since unrar is enough to read a rar. */
+static Probe    extract_probes[ARC_N_BACKENDS] = {
+	[ARC_BACKEND_7Z]  = { seven_zip_names, "7-Zip", NULL, FALSE },
+	[ARC_BACKEND_RAR] = { unrar_names, "WinRAR", NULL, FALSE },
+};
+static gboolean hidden_backend[ARC_N_BACKENDS];
 
 /* 7-Zip on Windows keeps a link as the raw reparse data. Only 7-Zip on Windows
    gives it back as a link; libarchive, which extracts here, reads a file of
@@ -228,33 +241,36 @@ arc_find_command (const char * const *names,
 	return NULL;
 }
 
-/* Returns: (transfer none) */
-const char *
-arc_backend_program (ArcBackend backend)
+static const char *
+probed_program (Probe     *probes,
+		ArcBackend backend)
 {
-	static const char * const seven_zip_names[] = { "7z", "7zz", "7za", NULL };
-	static const char * const rar_names[] = { "rar", NULL };
+	Probe *probe;
 	const char *program;
 
-	if (backend != ARC_BACKEND_7Z && backend != ARC_BACKEND_RAR) {
+	if (!backend_is_valid (backend) || probes[backend].names == NULL) {
 		return NULL;
 	}
 
 	g_mutex_lock (&probe_lock);
 
-	if (!probed[backend]) {
-		if (backend == ARC_BACKEND_7Z) {
-			probed_program[backend] = arc_find_command (seven_zip_names, "7-Zip");
-		} else {
-			probed_program[backend] = arc_find_command (rar_names, "WinRAR");
-		}
-		probed[backend] = TRUE;
+	probe = &probes[backend];
+	if (!probe->probed) {
+		probe->program = arc_find_command (probe->names, probe->win_subdir);
+		probe->probed = TRUE;
 	}
-	program = hidden_backend[backend] ? NULL : probed_program[backend];
+	program = hidden_backend[backend] ? NULL : probe->program;
 
 	g_mutex_unlock (&probe_lock);
 
 	return program;
+}
+
+/* Returns: (transfer none) */
+const char *
+arc_backend_program (ArcBackend backend)
+{
+	return probed_program (compress_probes, backend);
 }
 
 void
@@ -284,10 +300,6 @@ arc_backend_present (ArcBackend backend)
 	return arc_backend_program (backend) != NULL;
 }
 
-/* Unpacking has a probe of its own, since unrar is enough to read a rar. */
-static char    *extract_program[4];
-static gboolean extract_probed[4];
-
 void
 arc_set_extract_program (ArcBackend  backend,
 			 const char *program)
@@ -295,9 +307,9 @@ arc_set_extract_program (ArcBackend  backend,
 	g_return_if_fail (backend == ARC_BACKEND_7Z || backend == ARC_BACKEND_RAR);
 
 	g_mutex_lock (&probe_lock);
-	g_free (extract_program[backend]);
-	extract_program[backend] = g_strdup (program);
-	extract_probed[backend] = program != NULL;
+	g_free (extract_probes[backend].program);
+	extract_probes[backend].program = g_strdup (program);
+	extract_probes[backend].probed = program != NULL;
 	g_mutex_unlock (&probe_lock);
 }
 
@@ -305,29 +317,7 @@ arc_set_extract_program (ArcBackend  backend,
 const char *
 arc_extract_program (ArcBackend backend)
 {
-	static const char * const seven_zip_names[] = { "7z", "7zz", "7za", NULL };
-	static const char * const rar_names[] = { "unrar", "rar", NULL };
-	const char *program;
-
-	if (backend != ARC_BACKEND_7Z && backend != ARC_BACKEND_RAR) {
-		return NULL;
-	}
-
-	g_mutex_lock (&probe_lock);
-
-	if (!extract_probed[backend]) {
-		if (backend == ARC_BACKEND_7Z) {
-			extract_program[backend] = arc_find_command (seven_zip_names, "7-Zip");
-		} else {
-			extract_program[backend] = arc_find_command (rar_names, "WinRAR");
-		}
-		extract_probed[backend] = TRUE;
-	}
-	program = hidden_backend[backend] ? NULL : extract_program[backend];
-
-	g_mutex_unlock (&probe_lock);
-
-	return program;
+	return probed_program (extract_probes, backend);
 }
 
 gboolean
@@ -344,46 +334,23 @@ ArcCaps
 arc_backend_caps (ArcFormat  format,
 		  ArcBackend backend)
 {
-	const FormatInfo *info;
+	ArcCaps caps;
 
 	g_return_val_if_fail (format_is_valid (format), 0);
 
-	info = &formats[format];
-
-	switch (backend) {
-	case ARC_BACKEND_LIBARCHIVE:
-		return info->by_libarchive ? info->caps_libarchive : 0;
-	case ARC_BACKEND_7Z:
-		if (!info->by_7z) {
-			return 0;
-		}
-		return seven_zip_keeps_links ? info->caps_7z
-					     : info->caps_7z & ~ARC_CAP_STORE_LINKS;
-	case ARC_BACKEND_RAR:
-		return info->by_rar ? info->caps_rar : 0;
-	case ARC_BACKEND_NONE:
-	default:
+	if (!backend_is_valid (backend)) {
 		return 0;
 	}
+
+	caps = formats[format].by[backend].caps;
+	return backend == ARC_BACKEND_7Z && !seven_zip_keeps_links ? caps & ~ARC_CAP_STORE_LINKS : caps;
 }
 
 static gboolean
 backend_writes_format (ArcFormat  format,
 		       ArcBackend backend)
 {
-	const FormatInfo *info = &formats[format];
-
-	switch (backend) {
-	case ARC_BACKEND_LIBARCHIVE:
-		return info->by_libarchive;
-	case ARC_BACKEND_7Z:
-		return info->by_7z;
-	case ARC_BACKEND_RAR:
-		return info->by_rar;
-	case ARC_BACKEND_NONE:
-	default:
-		return FALSE;
-	}
+	return backend_is_valid (backend) && formats[format].by[backend].writes;
 }
 
 /* Preference order: libarchive first, since it needs nothing installed and can
