@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- The check on decimals under a comma locale never runs on Linux
+	- ID: 2026122421155115
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-211551
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The build container has no such locale, so test_float_under_comma_locale skips itself. Make one with localedef in the scratch folder, or add one to the image.
+
 - 11 tests count failures on their own
 	- ID: 2026122420172480
 	- Type: Task
