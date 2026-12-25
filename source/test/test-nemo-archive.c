@@ -84,6 +84,7 @@ check_names (void)
 	static const char * const root[] = { "file:///", NULL };
 	static const char * const one_archive[] = { "file:///tmp/photos/x.7z", NULL };
 	static const char * const one_tarball[] = { "file:///tmp/photos/x.tar.gz", NULL };
+	static const char * const one_upper[] = { "file:///tmp/photos/Photos.ZIP", NULL };
 	GList *files;
 	char *text;
 
@@ -115,6 +116,12 @@ check_names (void)
 	files = files_for_uris (one_tarball);
 	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_TAR_GZ);
 	check (g_strcmp0 (text, "x.tar.gz.tar.gz") == 0);
+	g_free (text);
+	g_list_free_full (files, g_object_unref);
+	/* Where a drive ignores case, "Photos.zip" is the file being read too. */
+	files = files_for_uris (one_upper);
+	text = nemo_archive_suggest_name (files, FALSE, NEMO_ARCHIVE_FORMAT_ZIP);
+	check (g_strcmp0 (text, "Photos.ZIP.zip") == 0);
 	g_free (text);
 	g_list_free_full (files, g_object_unref);
 

@@ -50,7 +50,7 @@ struct _ArcCompress {
 	GPtrArray          *units;		/* ArchiveUnit *, in order */
 	guint               unit_index;		/* which one is being written */
 	/* Built once for destination_trouble, so a job of many items isn't a walk of all of them per item. */
-	GHashTable         *all_sources;	/* GFile *, borrowed from units */
+	GHashTable         *all_sources;	/* destination_key -> GPtrArray of GFile *, borrowed from units */
 	GHashTable         *destination_uses;	/* destination_key -> count */
 	GFile              *result_file;	/* what the callback is handed */
 
@@ -1548,7 +1548,7 @@ index_destinations (ArcCompress *job)
 {
 	guint u;
 
-	job->all_sources = g_hash_table_new (g_file_hash, (GEqualFunc) g_file_equal);
+	job->all_sources = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_ptr_array_unref);
 	job->destination_uses = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	for (u = 0; u < job->units->len; u++) {
 		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
@@ -1558,9 +1558,62 @@ index_destinations (ArcCompress *job)
 
 		g_hash_table_insert (job->destination_uses, key, GUINT_TO_POINTER (uses + 1));
 		for (l = unit->sources; l != NULL; l = l->next) {
-			g_hash_table_add (job->all_sources, l->data);
+			char *source_key = destination_key (G_FILE (l->data));
+			GPtrArray *same = g_hash_table_lookup (job->all_sources, source_key);
+
+			if (same == NULL) {
+				same = g_ptr_array_new ();
+				g_hash_table_insert (job->all_sources, g_strdup (source_key), same);
+			}
+			g_ptr_array_add (same, l->data);
+			g_free (source_key);
 		}
 	}
+}
+
+/* Whether 2 names that differ in case lead to one file. With no way to tell, they do. */
+static gboolean
+same_file (GFile *a,
+	   GFile *b)
+{
+	GFile *files[2] = { a, b };
+	GFileInfo *infos[2];
+	gboolean same;
+	guint i;
+
+	for (i = 0; i < 2; i++) {
+		infos[i] = g_file_query_info (files[i], G_FILE_ATTRIBUTE_ID_FILE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	}
+	same = infos[0] != NULL && infos[1] != NULL;
+	if (same) {
+		const char *id = g_file_info_get_attribute_string (infos[0], G_FILE_ATTRIBUTE_ID_FILE);
+		const char *other = g_file_info_get_attribute_string (infos[1], G_FILE_ATTRIBUTE_ID_FILE);
+
+		same = id == NULL || other == NULL || strcmp (id, other) == 0;
+	}
+	for (i = 0; i < 2; i++) {
+		g_clear_object (&infos[i]);
+	}
+	return same;
+}
+
+/* By its path, or on a drive that ignores case, by that path in another case. */
+static gboolean
+is_a_source (ArcCompress *job,
+	     GFile       *file)
+{
+	char *key = destination_key (file);
+	GPtrArray *named = g_hash_table_lookup (job->all_sources, key);
+	gboolean found = FALSE;
+	guint i;
+
+	g_free (key);
+	for (i = 0; named != NULL && i < named->len && !found; i++) {
+		GFile *source = g_ptr_array_index (named, i);
+
+		found = g_file_equal (source, file) || same_file (source, file);
+	}
+	return found;
 }
 
 /* Refused before anything is written. An archive written over a file it reads would end up holding the old copy of itself, and one inside a folder it reads goes in with it, or out with it when the originals are deleted. Replace is only asked about the name typed, and older volumes can't be replaced without knowing how many there were, so they stay too. Returns: (transfer full): NULL when there's nothing in the way */
@@ -1575,7 +1628,7 @@ destination_trouble (ArcCompress *job)
 		index_destinations (job);
 	}
 
-	if (g_hash_table_contains (job->all_sources, job->destination)) {
+	if (is_a_source (job, job->destination)) {
 		char *name = g_file_get_basename (job->destination);
 
 		trouble = g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name);
@@ -1584,7 +1637,7 @@ destination_trouble (ArcCompress *job)
 	for (above = trouble == NULL ? g_file_get_parent (job->destination) : NULL; above != NULL; ) {
 		GFile *next;
 
-		if (g_hash_table_contains (job->all_sources, above)) {
+		if (is_a_source (job, above)) {
 			char *name = g_file_get_basename (above);
 
 			trouble = g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);

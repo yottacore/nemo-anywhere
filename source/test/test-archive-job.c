@@ -2095,6 +2095,55 @@ check_name_not_utf8 (const char *tmp)
 
 #endif
 
+#ifndef G_OS_WIN32
+
+/* On a drive that ignores case, Photos.zip is Photos.ZIP. A hard link stands in for that here, since both names then lead to one file. */
+static void
+check_over_itself_other_case (const char *tmp)
+{
+	const char *old = "the only copy of an older archive";
+	char *dir = g_build_filename (tmp, "other-case", NULL);
+	char *upper = g_build_filename (dir, "Photos.ZIP", NULL);
+	char *lower = g_build_filename (dir, "Photos.zip", NULL);
+	GList *sources = g_list_prepend (NULL, g_file_new_for_path (upper));
+	GFile *destination = g_file_new_for_path (lower);
+	ArcOptions options;
+	char **entries;
+
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_ZIP;
+	options.delete_sources = TRUE;
+	g_mkdir_with_parents (dir, 0700);
+	check (g_file_set_contents (upper, old, -1, NULL));
+	check (link (upper, lower) == 0);
+
+	check (!core_compress (sources, destination, &options));
+	check (core_errors == 1);
+	check (core_trashed == 0);
+	check (holds_text (upper, old));
+	check (holds_text (lower, old));
+	check (count_entries (dir) == 2);
+
+	/* 2 files, on a drive that keeps them apart. */
+	check (g_unlink (lower) == 0);
+	check (g_file_set_contents (lower, "another file", -1, NULL));
+	options.delete_sources = FALSE;
+	check (core_compress (sources, destination, &options));
+	check (holds_text (upper, old));
+	entries = archive_entries (lower);
+	check (holds_entry (entries, "Photos.ZIP"));
+	g_strfreev (entries);
+
+	arc_options_clear (&options);
+	g_object_unref (destination);
+	g_list_free_full (sources, g_object_unref);
+	g_free (lower);
+	g_free (upper);
+	g_free (dir);
+}
+
+#endif
+
 int
 main (int argc, char *argv[])
 {
@@ -2173,6 +2222,9 @@ main (int argc, char *argv[])
 	check_long_names (tmp, window);
 #ifndef G_OS_WIN32
 	check_name_not_utf8 (tmp);
+#endif
+#ifndef G_OS_WIN32
+	check_over_itself_other_case (tmp);
 #endif
 
 	nemo_config_shutdown ();
