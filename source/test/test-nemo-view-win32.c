@@ -12,7 +12,7 @@
 
 #include <src/nemo-view-win32.h>
 
-static int failures = 0;
+#include "test-check.h"
 
 static void
 check_quote (const char *arg, const char *want)

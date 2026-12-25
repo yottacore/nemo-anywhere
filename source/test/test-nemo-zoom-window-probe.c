@@ -24,172 +24,146 @@
 /* Preloaded into the real program by test-nemo-zoom-window. Once the folder
  * shows, it presses Ctrl+plus through the window's own shortcuts, then
  * Ctrl+minus. With $NEMO_ZOOMWIN_EXPECT at "grow" the window has to get
- * bigger and then come back to where it was. At "stay" it has to keep its
- * size. One "ok" or "FAIL" line per check goes to $NEMO_ZOOMWIN_OUT, and
- * "done" at the end. */
+ * bigger and then come back to where it was. At "stay" the icons have to do
+ * that, and the window has to keep its size. One "ok" or "FAIL" line per check
+ * goes to $NEMO_ZOOMWIN_OUT, and "done" at the end. */
 
 #include <stdio.h>
-#include <string.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 
+#include "test-probe.h"
+#include "test-probe-view.h"
+
 static FILE       *out;
-static gboolean    expect_grow;
 static GtkWidget  *window;
 static int         step;
 static int         waited;
 static int         start_width, start_height;
 static int         big_width, big_height;
+static guint       start_icons;
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-static void
-find_view_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (is_a (widget, "NemoView") && gtk_widget_get_mapped (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_view_cb, data);
-	}
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
+/* Presses Ctrl and the key, and goes on to the next step. */
 static void
 press (guint key)
 {
 	gtk_accel_groups_activate (G_OBJECT (window), key, GDK_CONTROL_MASK);
+	step++;
+	waited = 0;
 }
 
-/* Each step waits for what the one before set going. Up to 10 seconds each,
-   and a window that should keep its size is watched for 3. */
+/* The first step of both runs. */
 static gboolean
-tick (G_GNUC_UNUSED gpointer data)
+zoom_in_once_shown (void)
+{
+	window = test_probe_window ("NemoWindow");
+	/* Let the first layout settle. */
+	if (window != NULL && test_probe_find (window, "NemoView", TRUE) != NULL && waited >= 20) {
+		gtk_window_get_size (GTK_WINDOW (window), &start_width, &start_height);
+		start_icons = test_probe_laid_out_height (window);
+		press (GDK_KEY_plus);
+	} else if (waited > test_probe_limit (100)) {
+		test_probe_report (out, FALSE, "timed out waiting for the folder");
+		test_probe_finish (out);
+		return G_SOURCE_REMOVE;
+	}
+
+	return G_SOURCE_CONTINUE;
+}
+
+/* Each step waits for what the one before set going, up to 10 seconds. */
+static gboolean
+tick_grow (G_GNUC_UNUSED gpointer data)
 {
 	int width, height;
 
 	waited++;
-	if (!expect_grow && step > 0 && waited >= 30) {
-		gtk_window_get_size (GTK_WINDOW (window), &width, &height);
-		report (width == start_width && height == start_height,
-			step == 1 ? "zooming in keeps the size" : "zooming out keeps the size");
-		if (step == 2) {
-			finish ();
-			return G_SOURCE_REMOVE;
-		}
-		press (GDK_KEY_minus);
-		step++;
-		waited = 0;
-		return G_SOURCE_CONTINUE;
-	}
-	if (waited > 100) {
-		if (window != NULL && step > 0) {
-			gtk_window_get_size (GTK_WINDOW (window), &width, &height);
-			fprintf (out, "size %dx%d, then %dx%d, now %dx%d\n", start_width, start_height,
-				 big_width, big_height, width, height);
-		}
-		report (FALSE, step == 2 ? "zooming back out goes back to the size it had" :
-			step == 1 ? "zooming in grows the window" : "timed out waiting for the folder");
-		finish ();
-		return G_SOURCE_REMOVE;
+	if (step == 0) {
+		return zoom_in_once_shown ();
 	}
 
-	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-		GtkWidget *view = NULL;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL) {
-			return G_SOURCE_CONTINUE;
-		}
-		find_view_cb (window, &view);
-		/* Let the first layout settle. */
-		if (view == NULL || waited < 20) {
-			return G_SOURCE_CONTINUE;
-		}
-		gtk_window_get_size (GTK_WINDOW (window), &start_width, &start_height);
-		press (GDK_KEY_plus);
-		break;
-	}
-	case 1:
-		if (!expect_grow) {
-			return G_SOURCE_CONTINUE;
-		}
-		gtk_window_get_size (GTK_WINDOW (window), &width, &height);
-		/* A compact view grows only its rows. */
-		if (width < start_width || height <= start_height) {
-			return G_SOURCE_CONTINUE;
-		}
+	gtk_window_get_size (GTK_WINDOW (window), &width, &height);
+	/* A compact view grows only its rows. */
+	if (step == 1 && width >= start_width && height > start_height) {
 		big_width = width;
 		big_height = height;
-		report (TRUE, "zooming in grows the window");
+		test_probe_report (out, TRUE, "zooming in grows the window");
 		press (GDK_KEY_minus);
-		break;
-	case 2:
-		if (!expect_grow) {
-			return G_SOURCE_CONTINUE;
-		}
-		gtk_window_get_size (GTK_WINDOW (window), &width, &height);
-		if (width != start_width || height != start_height) {
-			return G_SOURCE_CONTINUE;
-		}
-		report (big_height > start_height, "zooming back out goes back to the size it had");
-		finish ();
+		return G_SOURCE_CONTINUE;
+	}
+	if (step == 2 && width == start_width && height == start_height) {
+		test_probe_report (out, TRUE, "zooming back out goes back to the size it had");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
+	if (waited <= test_probe_limit (100)) {
+		return G_SOURCE_CONTINUE;
+	}
 
-	step++;
-	waited = 0;
-	return G_SOURCE_CONTINUE;
+	fprintf (out, "# size %dx%d, then %dx%d, now %dx%d\n", start_width, start_height, big_width, big_height, width, height);
+	test_probe_report (out, FALSE, step == 1 ? "zooming in grows the window" : "zooming back out goes back to the size it had");
+	test_probe_finish (out);
+
+	return G_SOURCE_REMOVE;
+}
+
+static void
+check_icons (guint icons, gboolean passed, const char *what)
+{
+	if (!passed) {
+		fprintf (out, "# icons laid out %u high, now %u\n", start_icons, icons);
+	}
+	test_probe_report (out, passed, what);
+}
+
+static void
+check_size_kept (const char *what)
+{
+	int width, height;
+
+	gtk_window_get_size (GTK_WINDOW (window), &width, &height);
+	if (width != start_width || height != start_height) {
+		fprintf (out, "# size %dx%d, now %dx%d\n", start_width, start_height, width, height);
+	}
+	test_probe_report (out, width == start_width && height == start_height, what);
+}
+
+/* A size that shouldn't change is watched for 3 seconds after each key. The icons show that the key did something. */
+static gboolean
+tick_stay (G_GNUC_UNUSED gpointer data)
+{
+	guint icons;
+
+	waited++;
+	if (step == 0) {
+		return zoom_in_once_shown ();
+	}
+	if (waited < test_probe_limit (30)) {
+		return G_SOURCE_CONTINUE;
+	}
+
+	icons = test_probe_laid_out_height (window);
+	if (step == 1) {
+		check_icons (icons, start_icons > 0 && icons > start_icons, "zooming in makes the icons bigger");
+		check_size_kept ("zooming in keeps the size");
+		press (GDK_KEY_minus);
+		return G_SOURCE_CONTINUE;
+	}
+	check_icons (icons, icons == start_icons, "zooming out puts the icons back");
+	check_size_kept ("zooming out keeps the size");
+	test_probe_finish (out);
+
+	return G_SOURCE_REMOVE;
 }
 
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ZOOMWIN_OUT");
+	gboolean grow = g_strcmp0 (g_getenv ("NEMO_ZOOMWIN_EXPECT"), "grow") == 0;
 
-	if (path == NULL) {
-		return;
+	out = test_probe_open ("NEMO_ZOOMWIN_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, grow ? tick_grow : tick_stay, NULL);
 	}
-	expect_grow = g_strcmp0 (g_getenv ("NEMO_ZOOMWIN_EXPECT"), "grow") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
-		return;
-	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_ZOOMWIN_OUT");
-	g_unsetenv ("LD_PRELOAD");
-	g_timeout_add (100, tick, NULL);
 }

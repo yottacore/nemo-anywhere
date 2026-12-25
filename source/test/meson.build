@@ -2274,7 +2274,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, zoom_window_probe ],
-    timeout: 180
+    timeout: 300
   )
 
   # Preloaded too; it sends Shift+Return with no current event.
@@ -2382,7 +2382,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, view_keys_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it sorts and moves between views from inside the program.

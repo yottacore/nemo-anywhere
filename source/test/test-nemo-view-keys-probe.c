@@ -27,23 +27,25 @@
  * line per check goes to $NEMO_VIEWKEYS_OUT, and "done" at the end. */
 
 #include <stdio.h>
-#include <string.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 
+#include "test-probe.h"
+#include "test-probe-view.h"
+
 static const char *const order[] = { "Detailed view", "Compact view", "Icon view", "Image thumbnail view" };
 
-/* Each press, the view it has to show, and the widget type that shows it. */
+/* Each press, the view it has to show, and whether that's the list. */
 static const struct {
 	guint       key;
 	const char *label;
-	const char *type_name;
+	gboolean    list;
 } presses[] = {
-	{ GDK_KEY_4, "Image thumbnail view", "NemoIconView" },
-	{ GDK_KEY_3, "Icon view",            "NemoIconView" },
-	{ GDK_KEY_2, "Compact view",         "NemoIconView" },
-	{ GDK_KEY_1, "Detailed view",        "NemoListView" },
+	{ GDK_KEY_4, "Image thumbnail view", FALSE },
+	{ GDK_KEY_3, "Icon view",            FALSE },
+	{ GDK_KEY_2, "Compact view",         FALSE },
+	{ GDK_KEY_1, "Detailed view",        TRUE },
 };
 
 static FILE      *out;
@@ -52,130 +54,6 @@ static guint      step;
 static int        waited;
 static guint      image_height;
 static gboolean   images;
-
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_view_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, "NemoView") && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_view_cb, data);
-	}
-}
-
-static gboolean
-view_is (const char *type_name)
-{
-	Find find = { NULL, NULL };
-
-	find_view_cb (window, &find);
-	return is_a (find.found, type_name);
-}
-
-static void
-find_layout_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (GTK_IS_LAYOUT (widget) && gtk_widget_get_mapped (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_layout_cb, data);
-	}
-}
-
-/* How tall the icons laid out in the view are, which grows with their size. */
-static guint
-laid_out_height (void)
-{
-	Find find = { NULL, NULL };
-	GtkWidget *layout = NULL;
-	guint width = 0, height = 0;
-
-	find_view_cb (window, &find);
-	if (find.found != NULL) {
-		find_layout_cb (find.found, &layout);
-	}
-	if (layout != NULL) {
-		gtk_layout_get_size (GTK_LAYOUT (layout), &width, &height);
-	}
-	return height;
-}
-
-typedef struct {
-	const char *label;
-	GtkWidget  *found;
-} ItemSearch;
-
-static void
-find_item_cb (GtkWidget *widget, gpointer data)
-{
-	ItemSearch *search = data;
-
-	if (search->found != NULL) {
-		return;
-	}
-	if (GTK_IS_MENU_ITEM (widget) &&
-	    g_strcmp0 (gtk_menu_item_get_label (GTK_MENU_ITEM (widget)), search->label) == 0) {
-		search->found = widget;
-		return;
-	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_item_cb, data);
-	}
-}
-
-/* Menus hang off their own toplevels, shown or not. */
-static GtkWidget *
-menu_item (const char *label)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	ItemSearch search = { label, NULL };
-
-	for (l = toplevels; l != NULL && search.found == NULL; l = l->next) {
-		find_item_cb (l->data, &search);
-	}
-	g_list_free (toplevels);
-
-	return search.found;
-}
-
-static gboolean
-showing (const char *label)
-{
-	GtkWidget *item = menu_item (label);
-
-	return GTK_IS_CHECK_MENU_ITEM (item) && gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item));
-}
 
 /* -1 when one of the first n labels is missing or out of place. */
 static int
@@ -199,7 +77,7 @@ place_in (GList *labels_seen, guint n)
 static void
 check_menu_order (void)
 {
-	GtkWidget *first = menu_item (order[0]);
+	GtkWidget *first = test_probe_menu_item (order[0]);
 	GtkWidget *menu = first != NULL ? gtk_widget_get_parent (first) : NULL;
 	GList *children = NULL, *labels = NULL, *l;
 
@@ -211,8 +89,7 @@ check_menu_order (void)
 			labels = g_list_append (labels, (gpointer) gtk_menu_item_get_label (l->data));
 		}
 	}
-	report (place_in (labels, G_N_ELEMENTS (order)) >= 0,
-		"the View menu lists Detailed, Compact, Icon and Image thumbnail view in that order");
+	test_probe_report (out, place_in (labels, G_N_ELEMENTS (order)) >= 0, "the View menu lists Detailed, Compact, Icon and Image thumbnail view in that order");
 	g_list_free (labels);
 	g_list_free (children);
 }
@@ -240,8 +117,7 @@ check_toolbar_order (void)
 	GList *tips = NULL;
 
 	collect_tips_cb (window, &tips);
-	report (place_in (tips, G_N_ELEMENTS (order)) >= 0,
-		"the toolbar has Detailed, Compact, Icon and Image thumbnail view in that order");
+	test_probe_report (out, place_in (tips, G_N_ELEMENTS (order)) >= 0, "the toolbar has Detailed, Compact, Icon and Image thumbnail view in that order");
 	g_list_free_full (tips, g_free);
 }
 
@@ -280,154 +156,142 @@ toolbar_pressed (const char *tip)
 	return search.found != NULL && gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (search.found));
 }
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
+/* Presses Ctrl and the key, and goes on to the next step. */
 static void
 press (guint key)
 {
 	gtk_accel_groups_activate (G_OBJECT (window), key, GDK_CONTROL_MASK);
+	step++;
+	waited = 0;
 }
 
-/* A folder of pictures: the switch has to move it from Detailed view to
- * Image thumbnail view once it has loaded, and Ctrl+3 then shows it in icon
- * view at the plain size, smaller than in Image thumbnail view. */
+/* Each step gets up to 10 seconds. */
+static gboolean
+given_up (void)
+{
+	return waited > test_probe_limit (100);
+}
+
+/* Whether that view has been up for a while, for the icons to be laid out, or it's been given up on. */
+static gboolean
+shown (const char *label, gboolean list)
+{
+	return given_up () || (test_probe_ticked (label) && test_probe_view (window, list) != NULL && waited >= 15);
+}
+
+/* Icon view against the height image thumbnail view had. */
+static void
+check_plain_size (const char *what)
+{
+	guint icon_height = test_probe_laid_out_height (window);
+	gboolean smaller = icon_height > 0 && icon_height < image_height;
+
+	if (!smaller) {
+		fprintf (out, "# laid out %u high in image thumbnail view, %u in icon view\n", image_height, icon_height);
+	}
+	test_probe_report (out, smaller, what);
+}
+
+/* A folder of pictures: the switch has to move it from Detailed view to Image thumbnail view once it has loaded, and Ctrl+3 then shows it in icon view at the plain size, smaller than in Image thumbnail view. */
 static gboolean
 tick_images (void)
 {
+	if (!shown (step == 0 ? "Image thumbnail view" : "Icon view", FALSE)) {
+		return G_SOURCE_CONTINUE;
+	}
+
 	if (step == 0) {
-		if (!(showing ("Image thumbnail view") && view_is ("NemoIconView") && waited >= 15) &&
-		    waited <= 100) {
-			return G_SOURCE_CONTINUE;
-		}
-		report (waited <= 100, "a folder of pictures opens in Image thumbnail view");
-		report (toolbar_pressed ("Image thumbnail view"), "the toolbar shows Image thumbnail view pressed");
-		image_height = laid_out_height ();
+		test_probe_report (out, !given_up (), "a folder of pictures opens in Image thumbnail view");
+		test_probe_report (out, toolbar_pressed ("Image thumbnail view"), "the toolbar shows Image thumbnail view pressed");
+		image_height = test_probe_laid_out_height (window);
 		press (GDK_KEY_3);
-		step = 1;
-		waited = 0;
 		return G_SOURCE_CONTINUE;
 	}
 
-	if (!(showing ("Icon view") && view_is ("NemoIconView") && waited >= 15) && waited <= 100) {
-		return G_SOURCE_CONTINUE;
-	}
-	if (waited <= 100) {
-		guint icon_height = laid_out_height ();
-
-		if (icon_height == 0 || icon_height >= image_height) {
-			fprintf (out, "laid out %u high in image thumbnail view, %u in icon view\n", image_height, icon_height);
-		}
-		report (icon_height > 0 && icon_height < image_height,
-			"icon view keeps the plain size in a folder of pictures");
+	if (given_up ()) {
+		test_probe_report (out, FALSE, "Ctrl+3 shows Icon view in a folder of pictures");
 	} else {
-		report (FALSE, "Ctrl+3 shows Icon view in a folder of pictures");
+		check_plain_size ("icon view keeps the plain size in a folder of pictures");
 	}
-	finish ();
+	test_probe_finish (out);
+
 	return G_SOURCE_REMOVE;
 }
 
-/* Up to 10 seconds for each step. */
+static gboolean
+wait_for_folder (void)
+{
+	/* Let the first layout settle. */
+	if (test_probe_view (window, TRUE) != NULL && waited >= 20) {
+		check_menu_order ();
+		check_toolbar_order ();
+		press (presses[0].key);
+	} else if (given_up ()) {
+		test_probe_report (out, FALSE, "timed out waiting for the folder in Detailed view");
+		test_probe_finish (out);
+		return G_SOURCE_REMOVE;
+	}
+
+	return G_SOURCE_CONTINUE;
+}
+
+/* What the view shows after the key at that place in presses. */
+static void
+check_press (guint at)
+{
+	g_autofree char *what = g_strdup_printf ("Ctrl+%s shows %s", gdk_keyval_name (presses[at].key), presses[at].label);
+
+	test_probe_report (out, !given_up (), what);
+	if (presses[at].key == GDK_KEY_4) {
+		image_height = test_probe_laid_out_height (window);
+	} else if (presses[at].key == GDK_KEY_3) {
+		check_plain_size ("Image thumbnail view shows the icons bigger than icon view");
+	}
+}
+
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	char *what;
-
 	waited++;
 
 	if (window == NULL) {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL && waited <= 100) {
+		window = test_probe_window ("NemoWindow");
+	}
+	if (window == NULL) {
+		if (!given_up ()) {
 			return G_SOURCE_CONTINUE;
 		}
-		if (window == NULL) {
-			report (FALSE, "timed out waiting for the window");
-			finish ();
-			return G_SOURCE_REMOVE;
-		}
+		test_probe_report (out, FALSE, "timed out waiting for the window");
+		test_probe_finish (out);
+		return G_SOURCE_REMOVE;
 	}
 
 	if (images) {
 		return tick_images ();
 	}
-
 	if (step == 0) {
-		/* Let the first layout settle. */
-		if (window != NULL && (!view_is ("NemoListView") || waited < 20) && waited <= 100) {
-			return G_SOURCE_CONTINUE;
-		}
-		if (window == NULL || !view_is ("NemoListView")) {
-			report (FALSE, "timed out waiting for the folder in Detailed view");
-			finish ();
-			return G_SOURCE_REMOVE;
-		}
-		check_menu_order ();
-		check_toolbar_order ();
-		press (presses[0].key);
-		step = 1;
-		waited = 0;
+		return wait_for_folder ();
+	}
+
+	if (!shown (presses[step - 1].label, presses[step - 1].list)) {
 		return G_SOURCE_CONTINUE;
 	}
-
-	/* Some time after it shows, for the icons to be laid out. */
-	if (!(showing (presses[step - 1].label) && view_is (presses[step - 1].type_name) && waited >= 15) &&
-	    waited <= 100) {
-		return G_SOURCE_CONTINUE;
-	}
-	what = g_strdup_printf ("Ctrl+%s shows %s", gdk_keyval_name (presses[step - 1].key), presses[step - 1].label);
-	report (waited <= 100, what);
-	g_free (what);
-
-	if (presses[step - 1].key == GDK_KEY_4) {
-		image_height = laid_out_height ();
-	} else if (presses[step - 1].key == GDK_KEY_3) {
-		guint icon_height = laid_out_height ();
-
-		if (icon_height == 0 || image_height <= icon_height) {
-			fprintf (out, "laid out %u high in image thumbnail view, %u in icon view\n", image_height, icon_height);
-		}
-		report (icon_height > 0 && image_height > icon_height,
-			"Image thumbnail view shows the icons bigger than icon view");
-	}
-
-	if (step == G_N_ELEMENTS (presses) || waited > 100) {
-		finish ();
+	check_press (step - 1);
+	if (step == G_N_ELEMENTS (presses) || given_up ()) {
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	press (presses[step].key);
-	step++;
-	waited = 0;
+
 	return G_SOURCE_CONTINUE;
 }
 
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_VIEWKEYS_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
 	images = g_getenv ("NEMO_VIEWKEYS_IMAGES") != NULL;
-	/* A thumbnailer the program starts loads this too, and would empty the file again. */
-	g_unsetenv ("NEMO_VIEWKEYS_OUT");
-	g_unsetenv ("NEMO_VIEWKEYS_IMAGES");
-	if (out == NULL) {
-		return;
+	out = test_probe_open ("NEMO_VIEWKEYS_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	g_timeout_add (100, tick, NULL);
 }
