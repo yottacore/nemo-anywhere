@@ -308,6 +308,37 @@ test_theme_for_mode (void)
 	check (nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, NULL) == NULL);
 }
 
+/* Pairs with no plain name between them, each named its own way, and a theme whose other half was never installed. */
+static void
+test_pairs_by_name (void)
+{
+	static const struct {
+		const char *mode;
+		const char *picked;
+		const char *applied;
+	} cases[] = {
+		{ "dark", "ZzCaps-Light", "ZzCaps-Dark" },
+		{ "light", "ZzCaps-Dark", "ZzCaps-Light" },
+		{ "dark", "ZzUnder_light", "ZzUnder_dark" },
+		{ "light", "ZzUnder_dark", "ZzUnder_light" },
+		{ "dark", "ZzWidow", "ZzWidow" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *resolved;
+
+		set_mode (cases[i].mode);
+		resolved = nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, cases[i].picked);
+		if (g_strcmp0 (resolved, cases[i].applied) != 0) {
+			g_printerr ("FAIL %s in %s mode gives %s\n", cases[i].picked, cases[i].mode, resolved);
+			failures++;
+		}
+		g_free (resolved);
+	}
+	set_mode ("light");
+}
+
 /* The bundled set is compiled into the binary rather than installed as files.
  * Three things have to be true or it silently stops working: the catalog the
  * picker reads has to be there, the widget sheets have to be reachable by the
@@ -873,6 +904,11 @@ main (int argc, char *argv[])
 	make_icon_theme ("ZzTestDeclared-dark",
 			 "X-Nemo-Modes=light;dark\nX-Nemo-Style=Test Style\n");
 	make_icon_theme ("hicolor", NULL);
+	make_icon_theme ("ZzCaps-Dark", NULL);
+	make_icon_theme ("ZzCaps-Light", NULL);
+	make_icon_theme ("ZzUnder_dark", NULL);
+	make_icon_theme ("ZzUnder_light", NULL);
+	make_icon_theme ("ZzWidow", "X-Nemo-Modes=light\nX-Nemo-Counterpart=ZzWidow-dark\n");
 
 	make_widget_theme ("ZzWidgetPair", FALSE, NULL);
 	make_widget_theme ("ZzWidgetPair-dark", FALSE, NULL);
@@ -894,6 +930,7 @@ main (int argc, char *argv[])
 	test_declared_modes ();
 	test_widget_dark_sheet ();
 	test_theme_for_mode ();
+	test_pairs_by_name ();
 	test_bundled_set ();
 
 	test_named_pair_listed_once ();

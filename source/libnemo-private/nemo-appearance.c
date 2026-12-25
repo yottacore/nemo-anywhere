@@ -210,22 +210,48 @@ strip_variant_suffix (const char *name, const char *word)
 	}
 }
 
-/* Same separator and capitalization as @sibling_of, so a guessed counterpart
- * matches how the theme's own author spelled it. */
-static char *
-variant_sibling (const char *name, const char *word, gboolean capitalize)
+/* What the other half of a light/dark pair may be called, going by @name alone, best guess first. @fits is what the name says it was drawn for, both when it says nothing.
+ * Returns: (transfer full): free with g_strfreev */
+static char **
+other_names (const char *name, guint *fits)
 {
-	char *suffix = capitalize ? g_strdup (word) : g_ascii_strdown (word, -1);
-	char *out;
+	GPtrArray  *names = g_ptr_array_new ();
+	const char *lower = "dark";
+	const char *capital = "Dark";
+	char        separator = '-';
+	gboolean    capitalized = FALSE;
+	char       *stem;
 
-	if (capitalize) {
-		suffix[0] = g_ascii_toupper (suffix[0]);
+	*fits = NEMO_THEME_FITS_BOTH;
+
+	stem = strip_variant_suffix (name, "dark");
+	if (stem != NULL) {
+		*fits = NEMO_THEME_FITS_DARK;
+		g_ptr_array_add (names, g_strdup (stem));
+		lower = "light";
+		capital = "Light";
+	} else {
+		stem = strip_variant_suffix (name, "light");
+		if (stem != NULL) {
+			*fits = NEMO_THEME_FITS_LIGHT;
+		} else {
+			stem = g_strdup (name);
+		}
 	}
 
-	out = g_strconcat (name, "-", suffix, NULL);
-	g_free (suffix);
+	if (*fits != NEMO_THEME_FITS_BOTH) {
+		const char *suffix = name + strlen (stem);
 
-	return out;
+		separator = suffix[0];
+		capitalized = g_ascii_isupper (suffix[1]);
+	}
+
+	g_ptr_array_add (names, g_strdup_printf ("%s%c%s", stem, separator, capitalized ? capital : lower));
+	g_ptr_array_add (names, g_strdup_printf ("%s%c%s", stem, separator, capitalized ? lower : capital));
+	g_ptr_array_add (names, NULL);
+	g_free (stem);
+
+	return (char **) g_ptr_array_free (names, FALSE);
 }
 
 /* Enumeration */
@@ -638,9 +664,7 @@ scan_gtk_dirs (ScanState *state)
 	}
 }
 
-/* Themes that never said which background they were drawn for get judged by
- * their name: an explicit -dark or -light suffix, or the existence of a -dark
- * sibling, which makes this one the light half of a pair. */
+/* Themes that never said which background they were drawn for get judged by their name: an explicit dark or light suffix, or a dark sibling, which makes this one the light half of a pair. */
 static void
 infer_fits (ScanState *state)
 {
@@ -648,59 +672,27 @@ infer_fits (ScanState *state)
 
 	for (i = 0; i < state->order->len; i++) {
 		NemoThemeInfo *info = g_ptr_array_index (state->order, i);
-		char          *stem;
-		char          *sibling;
-		gboolean       capitalized;
+		char         **names;
+		guint          fits;
+		int            n = 0;
 
-		/* A theme that answered for itself isn't second-guessed. Naming is
-		 * only ever the fallback: "Foo-dark" that declares itself fit for
-		 * both really is fit for both. */
+		/* A theme that answered for itself isn't second-guessed. Naming is only ever the fallback: "Foo-dark" that declares itself fit for both really is fit for both. */
 		if (info->declared || info->counterpart != NULL) {
 			continue;
 		}
 
-		stem = strip_variant_suffix (info->name, "dark");
-		if (stem != NULL) {
-			info->fits = NEMO_THEME_FITS_DARK;
-			if (g_hash_table_contains (state->by_name, stem)) {
-				info->counterpart = stem;
-			} else {
-				sibling = g_strconcat (stem, "-light", NULL);
-				if (g_hash_table_contains (state->by_name, sibling)) {
-					info->counterpart = sibling;
-					sibling = NULL;
-				}
-				g_free (sibling);
-				g_free (stem);
-			}
-			continue;
+		names = other_names (info->name, &fits);
+		while (names[n] != NULL && !g_hash_table_contains (state->by_name, names[n])) {
+			n++;
 		}
+		info->counterpart = g_strdup (names[n]);
 
-		stem = strip_variant_suffix (info->name, "light");
-		if (stem != NULL) {
+		if (fits != NEMO_THEME_FITS_BOTH) {
+			info->fits = fits;
+		} else if (info->counterpart != NULL) {
 			info->fits = NEMO_THEME_FITS_LIGHT;
-			capitalized = g_ascii_isupper (info->name[strlen (info->name) - 5]);
-			sibling = variant_sibling (stem, "dark", capitalized);
-			if (g_hash_table_contains (state->by_name, sibling)) {
-				info->counterpart = sibling;
-				sibling = NULL;
-			}
-			g_free (sibling);
-			g_free (stem);
-			continue;
 		}
-
-		sibling = g_strconcat (info->name, "-dark", NULL);
-		if (!g_hash_table_contains (state->by_name, sibling)) {
-			g_free (sibling);
-			sibling = g_strconcat (info->name, "-Dark", NULL);
-		}
-		if (g_hash_table_contains (state->by_name, sibling)) {
-			info->fits = NEMO_THEME_FITS_LIGHT;
-			info->counterpart = sibling;
-		} else {
-			g_free (sibling);
-		}
+		g_strfreev (names);
 	}
 }
 
@@ -762,6 +754,12 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 	return g_list_sort (out, compare_display);
 }
 
+static gint
+compare_name (gconstpointer info, gconstpointer name)
+{
+	return strcmp (((const NemoThemeInfo *) info)->name, name);
+}
+
 /* Returns: (transfer full): free with g_free */
 char *
 nemo_appearance_theme_for_mode (NemoThemeKind kind, const char *name)
@@ -788,9 +786,9 @@ nemo_appearance_theme_for_mode (NemoThemeKind kind, const char *name)
 			continue;
 		}
 
-		if ((info->fits & wanted) != 0 || info->counterpart == NULL) {
-			out = g_strdup (info->name);
-		} else {
+		/* A half the theme only says it has may not be installed. */
+		if ((info->fits & wanted) == 0 && info->counterpart != NULL &&
+		    g_list_find_custom (themes, info->counterpart, compare_name) != NULL) {
 			out = g_strdup (info->counterpart);
 		}
 		break;
