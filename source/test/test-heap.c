@@ -50,14 +50,12 @@
 #endif
 
 void
-test_heap_init (int argc, char **argv)
+test_heap_init (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 {
 #ifdef __GLIBC__
 	const char *old;
 	char *tunables;
 	char *slice;
-
-	(void) argc;
 
 	if (g_getenv ("NEMO_TEST_HEAP") != NULL) {
 		return;
@@ -79,9 +77,6 @@ test_heap_init (int argc, char **argv)
 	g_free (slice);
 
 	execv ("/proc/self/exe", argv);
-#else
-	(void) argc;
-	(void) argv;
 #endif
 }
 
@@ -493,11 +488,8 @@ settled_reading (void (*op) (gpointer data), gpointer data, guint rounds,
 #define HELD_HANDLERS 1024
 
 static void
-held_handler (GObject *object, GParamSpec *pspec, gpointer data)
+held_handler (G_GNUC_UNUSED GObject *object, G_GNUC_UNUSED GParamSpec *pspec, G_GNUC_UNUSED gpointer data)
 {
-	(void) object;
-	(void) pspec;
-	(void) data;
 }
 
 static GPtrArray *
@@ -555,5 +547,5 @@ test_heap_growth (void (*op) (gpointer data), gpointer data,
 		}
 	}
 
-	return settled > 0 ? TEST_HEAP_READ : TEST_HEAP_UNSETTLED;
+	return settled == HEAP_SHOWINGS || (settled > 0 && *growth < limit) ? TEST_HEAP_READ : TEST_HEAP_UNSETTLED;
 }

@@ -73,7 +73,9 @@ reported (const char *tool, const char *line)
 static gboolean
 wait_for_report (const char *tool, const char *last)
 {
-	for (int i = 0; i < 200; i++) {
+	int tries = (int) (200 * test_slowness ());
+
+	for (int i = 0; i < tries; i++) {
 		if (reported (tool, last)) {
 			return TRUE;
 		}
@@ -118,45 +120,29 @@ write_text (const char *name, const char *text)
 	check (g_file_set_contents (path, text, -1, NULL));
 }
 
-/* Both run as <program args> from the action's own folder, which has a space
-   in it. */
+/* An action with the lines in body, as a user on Windows writes one. NULL when it's left out. */
 static NemoAction *
-load_action (const char *name, const char *exec, const char *condition, gboolean terminal)
+write_action (const char *name, const char *body)
 {
 	g_autofree char *file = g_strdup_printf ("%s.nemo_action", name);
 	g_autofree char *path = g_build_filename (dir, file, NULL);
-	g_autofree char *conditions = condition != NULL
-		? g_strdup_printf ("Conditions=exec <%s>;\n", condition) : g_strdup ("");
-	g_autofree char *text = g_strdup_printf ("[Nemo Action]\n"
-						 "Name=%s\n"
-						 "Exec=<%s>\n"
-						 "Selection=any\n"
-						 "Extensions=any;\n"
-						 "Terminal=%s\n"
-						 "%s", name, exec, terminal ? "true" : "false", conditions);
-	NemoAction *action;
-
-	check (g_file_set_contents (path, text, -1, NULL));
-	action = nemo_action_new (name, path);
-	check (action != NULL);
-
-	return action;
-}
-
-/* As a user on Windows writes one: full paths, single backslashes. */
-static NemoAction *
-load_as_written (const char *name, const char *keys)
-{
-	g_autofree char *file = g_strdup_printf ("%s.nemo_action", name);
-	g_autofree char *path = g_build_filename (dir, file, NULL);
-	g_autofree char *text = g_strdup_printf ("[Nemo Action]\n"
-						 "Name=%s\n"
-						 "Selection=any\n"
-						 "Extensions=any;\n"
-						 "%s", name, keys);
+	g_autofree char *text = g_strdup_printf ("[Nemo Action]\nName=%s\nSelection=any\nExtensions=any;\n%s", name, body);
 
 	check (g_file_set_contents (path, text, -1, NULL));
 	return nemo_action_new (name, path);
+}
+
+/* Both run as <program args> from the action's own folder, which has a space in it. */
+static NemoAction *
+load_action (const char *name, const char *exec, const char *condition, gboolean terminal)
+{
+	g_autofree char *conditions = condition != NULL
+		? g_strdup_printf ("Conditions=exec <%s>;\n", condition) : g_strdup ("");
+	g_autofree char *body = g_strdup_printf ("Exec=<%s>\nTerminal=%s\n%s", exec, terminal ? "true" : "false", conditions);
+	NemoAction *action = write_action (name, body);
+
+	check (action != NULL);
+	return action;
 }
 
 static gboolean
@@ -206,7 +192,7 @@ check_names (NemoFile *parent)
 		NemoAction *action;
 
 		place (self_fake_tool, exe);
-		action = load_as_written (cases[i].tool, cases[i].keys);
+		action = write_action (cases[i].tool, cases[i].keys);
 		check (action != NULL);
 		if (action == NULL) {
 			continue;
@@ -223,13 +209,91 @@ check_names (NemoFile *parent)
 	nemo_file_list_free (selection);
 }
 
+static void
+check_conditions (NemoFile *parent)
+{
+	g_autoptr (NemoAction) yes = load_action ("yes", "quiet.exe", "cond.exe \"two words\"", FALSE);
+	g_autoptr (NemoAction) no = load_action ("no", "quiet.exe", "cond.exe", FALSE);
+	g_autoptr (NemoAction) cmd_yes = load_action ("cmd-yes", "quiet.exe", "yes.cmd", FALSE);
+	g_autoptr (NemoAction) cmd_no = load_action ("cmd-no", "quiet.exe", "no.cmd", FALSE);
+	g_autoptr (NemoAction) missing = load_action ("missing", "quiet.exe", "missing.exe", FALSE);
+
+	g_print ("conditions\n");
+	check (shown (yes, parent));
+	check (reported ("cond", "window=0"));
+	check (reported ("cond", "arg=two words"));
+	check (started_by_us ("cond"));
+	g_setenv ("NEMO_FAKE_TOOL_EXIT", "4", TRUE);
+	check (!shown (no, parent));
+	g_unsetenv ("NEMO_FAKE_TOOL_EXIT");
+	check (shown (cmd_yes, parent));
+	check (!shown (cmd_no, parent));
+	check (!shown (missing, parent));
+}
+
+static void
+check_command (NemoFile *parent)
+{
+	g_autoptr (NemoAction) quiet = load_action ("quiet", "quiet.exe \"two words\"", NULL, FALSE);
+
+	g_print ("command\n");
+	run (quiet, parent);
+	check (wait_for_report ("quiet", "arg=two words"));
+	check (reported ("quiet", "window=0"));
+	check (started_by_us ("quiet"));
+}
+
+static void
+check_terminal (NemoFile *parent)
+{
+	g_autoptr (NemoAction) console = load_action ("console", "console.exe \"two words\"", NULL, TRUE);
+
+	g_print ("command in a terminal\n");
+	run (console, parent);
+	check (wait_for_report ("console", "arg=two words"));
+	check (reported ("console", "window=1"));
+	check (started_by_broker ("console"));
+}
+
+static void
+check_windowed (NemoFile *parent)
+{
+	g_autoptr (NemoAction) windowed = load_action ("windowed", "windowed.exe \"two words\"", NULL, FALSE);
+
+	g_print ("command with windows of its own\n");
+	run (windowed, parent);
+	check (wait_for_report ("windowed", "arg=two words"));
+	check (started_by_broker ("windowed"));
+}
+
+/* Full paths, single backslashes. */
+static void
+check_as_written (NemoFile *parent)
+{
+	g_autofree char *keys = g_strdup_printf ("Exec=\"%s\\full.exe\" \"two words\" C:\\plain\\path %%P\n"
+						 "Conditions=exec \"%s\\cond2.exe\";\n"
+						 "Dependencies=%s\\full.exe;\n", dir, dir, dir);
+	/* Only a program found by its full path keeps this one out. */
+	g_autofree char *gone_keys = g_strdup_printf ("Exec=full.exe\nDependencies=!%s\\full.exe;\n", dir);
+	g_autofree char *wanted = g_strdup_printf ("arg=%s", dir);
+	g_autoptr (NemoAction) full = write_action ("full", keys);
+	g_autoptr (NemoAction) gone = write_action ("gone", gone_keys);
+
+	g_print ("full paths as written on Windows\n");
+	check (full != NULL);
+	check (gone == NULL);
+	check (shown (full, parent));
+	check (reported ("cond2", "window=0"));
+	run (full, parent);
+	check (wait_for_report ("full", wanted));
+	check (reported ("full", "arg=two words"));
+	check (reported ("full", "arg=C:\\plain\\path"));
+}
+
 int
 main (int argc, char *argv[])
 {
 	g_autofree char *scratch = NULL, *uri = NULL;
-	NemoAction *yes, *no, *cmd_yes, *cmd_no, *missing, *quiet, *console, *windowed;
-	NemoAction *full, *gone;
-	g_autofree char *keys = NULL, *wanted = NULL;
 	NemoFile *parent;
 
 	if (argc < 3) {
@@ -278,77 +342,15 @@ main (int argc, char *argv[])
 	uri = g_filename_to_uri (dir, NULL, NULL);
 	parent = nemo_file_get_by_uri (uri);
 
-	yes = load_action ("yes", "quiet.exe", "cond.exe \"two words\"", FALSE);
-	no = load_action ("no", "quiet.exe", "cond.exe", FALSE);
-	cmd_yes = load_action ("cmd-yes", "quiet.exe", "yes.cmd", FALSE);
-	cmd_no = load_action ("cmd-no", "quiet.exe", "no.cmd", FALSE);
-	missing = load_action ("missing", "quiet.exe", "missing.exe", FALSE);
-	quiet = load_action ("quiet", "quiet.exe \"two words\"", NULL, FALSE);
-	console = load_action ("console", "console.exe \"two words\"", NULL, TRUE);
-	windowed = load_action ("windowed", "windowed.exe \"two words\"", NULL, FALSE);
-
-	keys = g_strdup_printf ("Exec=\"%s\\full.exe\" \"two words\" C:\\plain\\path %%P\n"
-				"Conditions=exec \"%s\\cond2.exe\";\n"
-				"Dependencies=%s\\full.exe;\n", dir, dir, dir);
-	full = load_as_written ("full", keys);
-	g_free (keys);
-	/* Only a program found by its full path keeps this one out. */
-	keys = g_strdup_printf ("Exec=full.exe\nDependencies=!%s\\full.exe;\n", dir);
-	gone = load_as_written ("gone", keys);
-
-	g_print ("conditions\n");
-	check (shown (yes, parent));
-	check (reported ("cond", "window=0"));
-	check (reported ("cond", "arg=two words"));
-	check (started_by_us ("cond"));
-	g_setenv ("NEMO_FAKE_TOOL_EXIT", "4", TRUE);
-	check (!shown (no, parent));
-	g_unsetenv ("NEMO_FAKE_TOOL_EXIT");
-	check (shown (cmd_yes, parent));
-	check (!shown (cmd_no, parent));
-	check (!shown (missing, parent));
-
-	g_print ("command\n");
-	run (quiet, parent);
-	check (wait_for_report ("quiet", "arg=two words"));
-	check (reported ("quiet", "window=0"));
-	check (started_by_us ("quiet"));
-
-	g_print ("command in a terminal\n");
-	run (console, parent);
-	check (wait_for_report ("console", "arg=two words"));
-	check (reported ("console", "window=1"));
-	check (started_by_broker ("console"));
-
-	g_print ("command with windows of its own\n");
-	run (windowed, parent);
-	check (wait_for_report ("windowed", "arg=two words"));
-	check (started_by_broker ("windowed"));
-
-	g_print ("full paths as written on Windows\n");
-	check (full != NULL);
-	check (gone == NULL);
-	check (shown (full, parent));
-	check (reported ("cond2", "window=0"));
-	run (full, parent);
-	wanted = g_strdup_printf ("arg=%s", dir);
-	check (wait_for_report ("full", wanted));
-	check (reported ("full", "arg=two words"));
-	check (reported ("full", "arg=C:\\plain\\path"));
+	check_conditions (parent);
+	check_command (parent);
+	check_terminal (parent);
+	check_windowed (parent);
+	check_as_written (parent);
 
 	g_print ("names with a space\n");
 	check_names (parent);
 
-	g_clear_object (&full);
-	g_clear_object (&gone);
-	g_clear_object (&yes);
-	g_clear_object (&no);
-	g_clear_object (&cmd_yes);
-	g_clear_object (&cmd_no);
-	g_clear_object (&missing);
-	g_clear_object (&quiet);
-	g_clear_object (&console);
-	g_clear_object (&windowed);
 	nemo_file_unref (parent);
 	g_free (self_name);
 	g_free (dir);

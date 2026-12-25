@@ -363,9 +363,8 @@ blind_finalize (GObject *object)
 }
 
 static void
-blind_init (Blind *self)
+blind_init (G_GNUC_UNUSED Blind *self)
 {
-	(void) self;
 }
 
 static void
@@ -594,6 +593,24 @@ scan_of (const ArcHost *host,
 	return scan;
 }
 
+/* A whole scan, nothing in its way, waited for. Returns: (transfer full): free with arc_scan_free */
+static ArcScan *
+scan_through (Seen          *seen,
+	      const ArcHost *host,
+	      const char    *first,
+	      const char    *second,
+	      guint          follow)
+{
+	ArcScan *scan;
+
+	seen_reset (seen);
+	fake_reset (NULL);
+	scan = scan_of (host, first, second, follow);
+	arc_scan_start (scan, saw_report, seen);
+	check (run_until_done (seen));
+	return scan;
+}
+
 /* The gap is a floor, so it holds under load too. */
 #define GAP_FLOOR (G_USEC_PER_SEC / 4 - G_TIME_SPAN_MILLISECOND)
 
@@ -629,11 +646,7 @@ check_every_mix (void)
 		gboolean names_only = FALSE;
 		guint option;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, "sel", NULL, mix);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, "sel", NULL, mix);
 		check_report_matches (&seen.last, mix);
 
 		for (option = SYM; option <= OTHER; option <<= 1) {
@@ -780,11 +793,7 @@ check_reached_twice (void)
 		Seen seen;
 		ArcScan *scan;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, orders[i][0], orders[i][1], SYM);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, orders[i][0], orders[i][1], SYM);
 		check (seen.last.totals[0] == outside_bytes ());
 		check (seen.last.totals[SYM] == outside_bytes ());
 		check (times_listed ("outside/dir", NULL) == (i == 0 ? 2 : 1));
@@ -808,11 +817,7 @@ check_undescribed (void)
 		Seen seen;
 		ArcScan *scan;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, "sel", NULL, mixes[i]);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, "sel", NULL, mixes[i]);
 		check (arc_scan_report_total (&seen.last) == expected (mixes[i]) - 2 - 4);
 		check (seen.last.files == expected_files (mixes[i]) - 2);
 		check (seen.last.unreadable == 2);
@@ -851,11 +856,7 @@ check_listing_breaks (void)
 		gboolean broken = pass == 0;
 
 		fake.breaks = broken ? g_strdup (cut) : NULL;
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, "cut", NULL, 0);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, "cut", NULL, 0);
 		check (seen.last.unreadable == (broken ? 1u : 0u));
 		check (seen.last.files == (broken ? 1u : 2u));
 		arc_scan_free (scan);
@@ -926,19 +927,12 @@ check_bare_host (void)
 	Seen seen;
 	ArcScan *scan;
 
-	seen_reset (&seen);
-	scan = scan_of (NULL, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, NULL, "sel", NULL, ARC_FOLLOW_ALL);
 	check (arc_scan_report_total (&seen.last) == 0);
 	check (seen.last.unreadable == 1);
 	arc_scan_free (scan);
 
-	seen_reset (&seen);
-	fake_reset (NULL);
-	scan = scan_of (&walk_only, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, &walk_only, "sel", NULL, ARC_FOLLOW_ALL);
 	check (arc_scan_report_total (&seen.last) == expected (0));
 	check (seen.last.shares >= 3);
 	check (!listed_under ("sel/share"));
@@ -961,10 +955,7 @@ check_app_host (void)
 	nemo_archive_host_init (&host);
 	nemo_share_set_roots_for_test (shares);
 
-	seen_reset (&seen);
-	scan = scan_of (&host, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, &host, "sel", NULL, ARC_FOLLOW_ALL);
 	check_report_matches (&seen.last, ARC_FOLLOW_ALL);
 	arc_scan_free (scan);
 
@@ -1029,27 +1020,21 @@ list_of (ArcLinkChoice symlinks,
 	return list;
 }
 
-/* The job's own list. Ignore leaves links out by name, and the mounts too
-   with the filesystem options off. Store puts each link in as itself, the
-   one that leads nowhere too. Follow puts in what they lead to under their
-   own names, and the one that leads nowhere as a link. A share is followed,
-   since OK was the person's action. Junctions go by Symlinks' choice, with
-   what the library stores. */
+/* Every symlink in sel itself. */
+static const char * const in_sel[] = { "flink", "dlink", "again", "self", "nowhere", "tonest", "toother", "toshare", "hop" };
+
+/* Junctions go by Symlinks' choice, with what the library stores. */
+#define LIBRARY_STORES (ARC_STORES_SYMLINKS | ARC_STORES_JUNCTIONS_AS_SYMLINKS)
+
+/* The job's own list. Ignore leaves links out by name, and the mounts too with the filesystem options off. */
 static void
-check_list (void)
+check_list_ignore (void)
 {
-	guint library = ARC_STORES_SYMLINKS | ARC_STORES_JUNCTIONS_AS_SYMLINKS;
-	static const char * const symlinks[] = { "flink", "dlink", "again", "self", "nowhere", "tonest",
-						 "toother", "toshare", "hop" };
 	ArcScanList *list;
 	const ArcItem *item;
-	GCancellable *stopped;
-	char *sel;
-	const char *paths[2] = { NULL, NULL };
-	ArcLinkOptions link_opts;
 	gsize i;
 
-	list = list_of (ARC_LINK_IGNORE, FALSE, library);
+	list = list_of (ARC_LINK_IGNORE, FALSE, LIBRARY_STORES);
 	item = item_named (list, "sel/a.bin");
 	check (item != NULL && item->kind == ARC_ITEM_FILE);
 	check (item_named (list, "sel/sub/deeper/c.bin") != NULL);
@@ -1058,23 +1043,32 @@ check_list (void)
 	check (item_named (list, "sel/nest/h.bin") == NULL && named_in (list->left_out, "sel/nest"));
 	check (item_named (list, "sel/other/i.bin") == NULL && named_in (list->left_out, "sel/other"));
 	check (item_named (list, "sel/share/j.bin") == NULL && named_in (list->left_out, "sel/share"));
-	for (i = 0; i < G_N_ELEMENTS (symlinks); i++) {
-		char *name = g_strconcat ("sel/", symlinks[i], NULL);
+	for (i = 0; i < G_N_ELEMENTS (in_sel); i++) {
+		char *name = g_strconcat ("sel/", in_sel[i], NULL);
 
-		check (!link_made (symlinks[i]) || (named_in (list->left_out, name) && item_named (list, name) == NULL));
+		check (!link_made (in_sel[i]) || (named_in (list->left_out, name) && item_named (list, name) == NULL));
 		g_free (name);
 	}
 	check (list->files == expected_files (0));
 	check (list->bytes == expected (0));
 	check (list->unreadable->len == 0);
 	arc_scan_list_free (list);
+}
 
-	list = list_of (ARC_LINK_STORE_SYMLINK, TRUE, library);
-	for (i = 0; i < G_N_ELEMENTS (symlinks); i++) {
-		char *name = g_strconcat ("sel/", symlinks[i], NULL);
+/* Store puts each link in as itself, the one that leads nowhere too. */
+static void
+check_list_store (void)
+{
+	ArcScanList *list;
+	const ArcItem *item;
+	gsize i;
+
+	list = list_of (ARC_LINK_STORE_SYMLINK, TRUE, LIBRARY_STORES);
+	for (i = 0; i < G_N_ELEMENTS (in_sel); i++) {
+		char *name = g_strconcat ("sel/", in_sel[i], NULL);
 
 		item = item_named (list, name);
-		check (!link_made (symlinks[i]) || (item != NULL && item->kind == ARC_ITEM_LINK && item->target != NULL));
+		check (!link_made (in_sel[i]) || (item != NULL && item->kind == ARC_ITEM_LINK && item->target != NULL));
 		g_free (name);
 	}
 	item = item_named (list, "sel/flink");
@@ -1092,12 +1086,19 @@ check_list (void)
 	check (!link_made ("flink") || named_in (list->left_out, "sel/flink"));
 	check (item_named (list, "sel/flink") == NULL);
 	arc_scan_list_free (list);
+}
 
-	list = list_of (ARC_LINK_FOLLOW, TRUE, library);
+/* Follow puts in what the links lead to under their own names, and the one that leads nowhere as a link. A share is followed, since OK was the person's action. */
+static void
+check_list_follow (void)
+{
+	ArcScanList *list;
+
+	list = list_of (ARC_LINK_FOLLOW, TRUE, LIBRARY_STORES);
 	if (link_made ("flink")) {
 		char *real = at ("outside/f.bin");
+		const ArcItem *item = item_named (list, "sel/flink");
 
-		item = item_named (list, "sel/flink");
 		check (item != NULL && item->kind == ARC_ITEM_FILE && item->bytes == 16 &&
 		       item->needs == ARC_FOLLOW_SYMLINKS && g_strcmp0 (item->path, real) == 0);
 		g_free (real);
@@ -1121,20 +1122,31 @@ check_list (void)
 	check (list->left_out->len == 0);
 	check (list->unreadable->len == 0);
 	arc_scan_list_free (list);
+}
 
-	/* Follow with the filesystems off: the links that cross are left out by
-	   name, like the mounts. */
-	list = list_of (ARC_LINK_FOLLOW, FALSE, library);
+/* Follow with the filesystems off: the links that cross are left out by name, like the mounts. */
+static void
+check_list_follow_no_crossing (void)
+{
+	ArcScanList *list;
+
+	list = list_of (ARC_LINK_FOLLOW, FALSE, LIBRARY_STORES);
 	check (!link_made ("tonest") || named_in (list->left_out, "sel/tonest"));
 	check (!link_made ("toother") || named_in (list->left_out, "sel/toother"));
 	check (item_named (list, "sel/tonest/m.bin") == NULL);
 	check (!link_made ("flink") || item_named (list, "sel/flink") != NULL);
 	arc_scan_list_free (list);
+}
 
-	stopped = g_cancellable_new ();
+static void
+check_list_canceled (void)
+{
+	GCancellable *stopped = g_cancellable_new ();
+	char *sel = at ("sel");
+	const char *paths[] = { sel, NULL };
+	ArcLinkOptions link_opts;
+
 	g_cancellable_cancel (stopped);
-	sel = at ("sel");
-	paths[0] = sel;
 	arc_link_options_init (&link_opts);
 	check (arc_scan_list (&fake_host, root, paths, &link_opts, 0, made_up_mounts (), stopped, NULL, NULL) == NULL);
 	g_object_unref (stopped);
@@ -1142,14 +1154,11 @@ check_list (void)
 }
 
 int
-main (int    argc,
-      char **argv)
+main (G_GNUC_UNUSED int argc,
+      G_GNUC_UNUSED char **argv)
 {
 	GError *error = NULL;
 	char *made;
-
-	(void) argc;
-	(void) argv;
 
 	made = test_scratch_dir ("arc-scan-XXXXXX", &error);
 	if (made == NULL) {
@@ -1193,7 +1202,11 @@ main (int    argc,
 	check_cancel ();
 	check_bare_host ();
 	check_app_host ();
-	check_list ();
+	check_list_ignore ();
+	check_list_store ();
+	check_list_follow ();
+	check_list_follow_no_crossing ();
+	check_list_canceled ();
 
 	g_ptr_array_unref (fake.listed);
 	g_free (fake.share);

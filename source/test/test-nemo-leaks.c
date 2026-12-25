@@ -1159,6 +1159,47 @@ teardown_self_check (SelfCheck *self)
 	}
 }
 
+/* HEAP_READINGS in test-heap.c, less the first. */
+#define BUSY_READINGS 7
+
+typedef struct {
+	SelfCheck leak;
+	Worker workers[BUSY_READINGS];
+	guint n_workers;
+} BusyCheck;
+
+/* Leaks as above, with nothing else going on in the first reading and a thread started in each one after. */
+static void
+busy_check_round (gpointer data)
+{
+	BusyCheck *busy = data;
+	gpointer *block = g_malloc (3 * sizeof (gpointer));
+	guint round = busy->leak.round++;
+
+	*block = busy->leak.leaked;
+	busy->leak.leaked = block;
+
+	if (round >= WARMUP_ROUNDS + COUNTED_ROUNDS && (round - WARMUP_ROUNDS) % COUNTED_ROUNDS == 0 &&
+	    busy->n_workers < BUSY_READINGS) {
+		worker_start (&busy->workers[busy->n_workers++]);
+	}
+}
+
+/* Growth seen in 1 settled reading isn't a leak yet. */
+static void
+check_seen_once (void)
+{
+	BusyCheck busy = { 0 };
+	gint64 growth;
+	guint i;
+
+	check (test_heap_growth (busy_check_round, &busy, WARMUP_ROUNDS, COUNTED_ROUNDS,
+				 (gint64) COUNTED_ROUNDS * ANY_LEAK, &growth) == TEST_HEAP_UNSETTLED);
+	for (i = 0; i < busy.n_workers; i++) {
+		worker_end (&busy.workers[i]);
+	}
+	teardown_self_check (&busy.leak);
+}
 
 static int
 run_case_expecting (const char *name, void (*op) (gpointer), gpointer data,
@@ -1175,7 +1216,7 @@ run_case_expecting (const char *name, void (*op) (gpointer), gpointer data,
 		return 77;
 	case TEST_HEAP_UNSETTLED:
 	default:
-		g_printerr ("FAIL: a thread started or ended in every reading\n");
+		g_printerr ("FAIL: too few readings without a thread starting or ending\n");
 		failures++;
 		return 0;
 	}
@@ -1345,6 +1386,9 @@ main (int argc, char *argv[])
 
 		skipped = run_case_expecting (which, self_check_round, &self, ANY_LEAK, TRUE);
 		teardown_self_check (&self);
+		if (skipped == 0) {
+			check_seen_once ();
+		}
 	} else {
 		g_printerr ("unknown case: %s\n", which);
 		failures++;

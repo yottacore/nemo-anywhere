@@ -35,20 +35,8 @@
 #include <libnemo-private/nemo-dnd.h>
 
 #include "test-check.h"
+#include "test-gui.h"
 #include "test-scratch.h"
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
-}
 
 static GtkWidget *
 new_menu (void)
@@ -104,7 +92,7 @@ pop_up_at_item (GtkWidget *view, const GdkRectangle *item, int *x, int *y)
 	} else {
 		eel_pop_up_context_menu (GTK_MENU (menu), NULL, view);
 	}
-	settle ();
+	test_settle ();
 
 	menu_window = gtk_widget_get_toplevel (menu);
 	shown = gtk_widget_get_mapped (menu);
@@ -117,7 +105,7 @@ pop_up_at_item (GtkWidget *view, const GdkRectangle *item, int *x, int *y)
 	g_signal_handler_disconnect (toplevel, focus_id);
 	g_signal_handler_disconnect (menu, grab_id);
 	gtk_menu_popdown (GTK_MENU (menu));
-	settle ();
+	test_settle ();
 	gtk_widget_destroy (menu);
 	/* cppcheck-suppress doubleFree ; the ref_sink above is ours to drop */
 	g_object_unref (menu);
@@ -154,14 +142,14 @@ check_destroy_on_close (GtkWidget *view, gboolean pick)
 	eel_gtk_menu_destroy_on_close (GTK_MENU (menu));
 	gtk_menu_popup_at_widget (GTK_MENU (menu), view, GDK_GRAVITY_SOUTH_WEST,
 				  GDK_GRAVITY_NORTH_WEST, NULL);
-	settle ();
+	test_settle ();
 	check (gtk_widget_get_mapped (menu));
 	if (pick) {
 		gtk_menu_shell_activate_item (GTK_MENU_SHELL (menu), item, TRUE);
 	} else {
 		gtk_menu_shell_cancel (GTK_MENU_SHELL (menu));
 	}
-	settle ();
+	test_settle ();
 	check (activated == pick);
 	g_print ("menu %s: %s\n", pick ? "picked from" : "closed",
 		 weak == NULL ? "freed" : "still there");
@@ -205,7 +193,7 @@ check_drop_menu_freed (GtkWidget *view)
 	guint timeout_id = g_timeout_add (100, close_drop_menu, NULL);
 
 	check (nemo_drag_drop_action_ask (view, GDK_ACTION_COPY | GDK_ACTION_MOVE) == 0);
-	settle ();
+	test_settle ();
 	/* never seen open would pass the NULL check without testing the free */
 	check (drop_menu_seen);
 	check (drop_menu == NULL);
@@ -256,15 +244,15 @@ main (int argc, char *argv[])
 	gtk_fixed_put (GTK_FIXED (fixed), focused, 400, 300);
 
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 
 	/* The pointer as far from both as the screen allows. */
 	pointer = gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ()));
 	gdk_device_warp (pointer, gdk_screen_get_default (), 1, 1);
-	settle ();
+	test_settle ();
 
 	gtk_widget_grab_focus (focused);
-	settle ();
+	test_settle ();
 	check (pop_up (view, &x, &y));
 	screen_origin (focused, &want_x, &want_y);
 	g_print ("focused at %d,%d: menu at %d,%d\n", want_x, want_y, x, y);
@@ -272,7 +260,7 @@ main (int argc, char *argv[])
 
 	/* No focus in the window: the view itself. */
 	gtk_window_set_focus (GTK_WINDOW (window), NULL);
-	settle ();
+	test_settle ();
 	check (pop_up (view, &x, &y));
 	screen_origin (view, &want_x, &want_y);
 	g_print ("view at %d,%d: menu at %d,%d\n", want_x, want_y, x, y);

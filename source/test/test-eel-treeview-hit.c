@@ -11,6 +11,8 @@
 #include <gtk/gtk.h>
 #include <eel/eel-gtk-extensions.h>
 
+#include "test-check.h"
+
 int
 main (int argc, char *argv[])
 {
@@ -19,7 +21,6 @@ main (int argc, char *argv[])
 	GtkTreeViewColumn *column;
 	GtkTreeIter        iter;
 	GtkTreePath       *path;
-	int                failures = 0;
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("no display; skipping\n");

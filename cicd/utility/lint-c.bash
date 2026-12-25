@@ -1283,7 +1283,7 @@ fCheckForegroundAlone(){
 	local build='source/test/meson.build'
 	local takes='gtk_window_present|gdk_window_focus|SetForegroundWindow|SwitchToThisWindow|BringWindowToTop'
 	takes+='|gtk_menu_popup|pop_up_context_menu|drag_drop_action_ask|gtk_popover_popup|gtk_combo_box_popup'
-	takes+='|GDK_KEY_Menu|"popup-menu"'
+	takes+='|GDK_KEY_Menu|"popup-menu"|test_take_keyboard'
 	local line name files f bad=""
 	local -A taking=()
 

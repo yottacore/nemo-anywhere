@@ -34,6 +34,7 @@
 #include <eel/eel-editable-label.h>
 
 #include "test-check.h"
+#include "test-gui.h"
 #include "test-scratch.h"
 
 #define FIELD_X 40
@@ -49,19 +50,6 @@ count_complaint (const char *domain, GLogLevelFlags level, const char *message, 
 		complaints++;
 	}
 	old_handler (domain, level, message, data);
-}
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
 }
 
 static void
@@ -163,12 +151,12 @@ main (int argc, char *argv[])
 	fixed = gtk_fixed_new ();
 	gtk_container_add (GTK_CONTAINER (window), fixed);
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 	/* Into a window already on screen, as a rename puts it. */
 	field = eel_editable_label_new ("photo.jpg");
 	gtk_fixed_put (GTK_FIXED (fixed), field, FIELD_X, FIELD_Y);
 	gtk_widget_show (field);
-	settle ();
+	test_settle ();
 
 	complaints = 0;
 	old_handler = g_log_set_default_handler (count_complaint, NULL);
@@ -200,7 +188,7 @@ main (int argc, char *argv[])
 	/* An edit through the accessible object changes the field, and the
 	   text it then reports follows. */
 	atk_editable_text_set_text_contents (ATK_EDITABLE_TEXT (accessible), "other.png");
-	settle ();
+	test_settle ();
 	check (strcmp (eel_editable_label_get_text (EEL_EDITABLE_LABEL (field)), "other.png") == 0);
 	check (text_is (accessible, "other.png"));
 

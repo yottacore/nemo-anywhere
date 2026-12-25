@@ -51,7 +51,9 @@
 #include <glib/gstdio.h>
 
 #include "test-scratch.h"
+#include "test-archive-tools.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 
 #define EXTRACT_TIMEOUT_SECONDS 60
 #define TARGET_BYTES 140
@@ -71,18 +73,6 @@ extract_done (G_GNUC_UNUSED GFile    *destination_dir,
 	job_succeeded = success;
 	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: unpacking did not finish within %d seconds\n",
-		    EXTRACT_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-
-	return G_SOURCE_REMOVE;
 }
 
 /* A question here would be about a file the job put there itself. */
@@ -112,20 +102,16 @@ extract (const char *archive_path,
 {
 	GList *archives = g_list_prepend (NULL, g_file_new_for_path (archive_path));
 	GFile *dest = g_file_new_for_path (destination);
-	guint asked = 0, timeout_id, refuse_id;
+	guint asked = 0, refuse_id;
 
 	g_mkdir_with_parents (destination, 0700);
 	job_finished = FALSE;
 	job_succeeded = FALSE;
 
 	nemo_extract_files (archives, dest, NEMO_EXTRACT_HERE, GTK_WINDOW (window), extract_done, NULL);
-	timeout_id = g_timeout_add_seconds (EXTRACT_TIMEOUT_SECONDS, give_up, &timeout_id);
 	refuse_id = g_timeout_add (100, refuse_questions, &asked);
-	gtk_main ();
+	test_main_until (EXTRACT_TIMEOUT_SECONDS, "unpacking");
 	g_source_remove (refuse_id);
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
 
 	check (job_finished);
 	check (asked == 0);
@@ -164,25 +150,6 @@ take_messages (void)
 	return g_string_free (said, FALSE);
 }
 
-static gboolean
-run_in (const char *dir, char **argv)
-{
-	char *out = NULL, *err = NULL;
-	int status = -1;
-	gboolean ok;
-
-	ok = g_spawn_sync (dir, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-			   &out, &err, &status, NULL) &&
-	     g_spawn_check_wait_status (status, NULL);
-	if (!ok) {
-		g_printerr ("%s said: %s%s\n", argv[0], out != NULL ? out : "", err != NULL ? err : "");
-	}
-	g_free (out);
-	g_free (err);
-
-	return ok;
-}
-
 /* Writes an archive with rar, then lists it back. On 20261019 a loaded box
    got archives with no z.txt in them and nothing said, which read as an
    unpacking fault (2026101916300276). One that comes up short is written
@@ -200,7 +167,7 @@ write_rar (const char *dir, char **argv)
 		char **names;
 
 		g_unlink (path);
-		if (!run_in (dir, argv) ||
+		if (!test_run_in (dir, argv) ||
 		    !g_spawn_sync (dir, list_argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
 				   &listed, NULL, NULL, NULL)) {
 			break;

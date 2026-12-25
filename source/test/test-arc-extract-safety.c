@@ -27,6 +27,7 @@
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-archive-host.h>
+#include "test-archive-tools.h"
 #include "test-check.h"
 #include "test-scratch.h"
 
@@ -42,6 +43,24 @@ typedef struct {
 	const char          *new_name;	/* for Rename, which then answers only once */
 } Answer;
 
+static const Answer replace_data[] = {
+	{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+	{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+};
+
+static const Answer replace_in_txt[] = {
+	{ "in.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+	{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+};
+
+#ifndef G_OS_WIN32
+/* Only the link cases use it. */
+static const Answer replace_all[] = {
+	{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
+	{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+};
+#endif
+
 static const Answer *answers;
 static GCancellable *job_cancellable;
 static const char *password_given;
@@ -56,7 +75,7 @@ static const char *line_7z;	/* in place of the default one */
 static guint programs_started;
 
 static gboolean
-host_remove_tree (gpointer      data,
+host_remove_tree (G_GNUC_UNUSED gpointer data,
 		  GFile        *file,
 		  GCancellable *cancellable)
 {
@@ -64,7 +83,6 @@ host_remove_tree (gpointer      data,
 	gboolean dir;
 	gboolean ok;
 
-	(void) data;
 	if (removals_fail) {
 		return FALSE;
 	}
@@ -85,21 +103,19 @@ host_remove_tree (gpointer      data,
 }
 
 static gboolean
-host_remove_own (gpointer data,
-		 GFile   *file)
+host_remove_own (G_GNUC_UNUSED gpointer data,
+		 GFile *file)
 {
-	(void) data;
 	return g_file_delete (file, NULL, NULL);
 }
 
 static void
-host_conflict (gpointer           data,
+host_conflict (G_GNUC_UNUSED gpointer data,
 	       const ArcConflict *question,
 	       ArcConflictAnswer *answer)
 {
 	const Answer *a;
 
-	(void) data;
 	conflicts_asked++;
 
 	for (a = answers; a != NULL && a->response != ARC_CONFLICT_CANCEL; a++) {
@@ -129,11 +145,9 @@ host_conflict (gpointer           data,
 }
 
 static char *
-host_password (gpointer    data,
-	       const char *name)
+host_password (G_GNUC_UNUSED gpointer data,
+	       G_GNUC_UNUSED const char *name)
 {
-	(void) data;
-	(void) name;
 	if (password_list != NULL && password_list[passwords_asked] != NULL) {
 		return g_strdup (password_list[passwords_asked++]);
 	}
@@ -142,12 +156,10 @@ host_password (gpointer    data,
 }
 
 static void
-host_error (gpointer    data,
-	    const char *primary,
+host_error (G_GNUC_UNUSED gpointer data,
+	    G_GNUC_UNUSED const char *primary,
 	    const char *details)
 {
-	(void) data;
-	(void) primary;
 	g_free (last_details);
 	last_details = g_strdup (details);
 	errors_shown++;
@@ -191,18 +203,30 @@ at (const char *rel)
 	return g_build_filename (root, rel, NULL);
 }
 
-/* dest is relative to root. */
+/* Feeds an archive through a pipe from a thread of its own, so the job can be canceled while it reads or writes. */
+typedef struct {
+	GThreadFunc  thread;
+	char        *fifo;
+	char        *bytes;
+	gsize        len;
+	char        *watch_dir;
+	gboolean     started;	/* the job had written something by the cancel */
+	gboolean     cancelled;
+} Feed;
+
+/* feed is NULL for an archive that's a file. */
 static gboolean
-run_extract_as (const char       *archive,
-		const char       *dest,
-		const Answer     *script,
-		ArcExtractLayout  layout)
+run_extract_file (const char       *archive_path,
+		  const char       *dest_path,
+		  const Answer     *script,
+		  ArcExtractLayout  layout,
+		  Feed             *feed)
 {
 	ArcHost host;
 	ArcSettings settings;
-	GList *list = g_list_prepend (NULL, g_file_new_for_path (archive));
-	g_autofree char *dest_path = at (dest);
+	GList *list = g_list_prepend (NULL, g_file_new_for_path (archive_path));
 	GFile *dest_file = g_file_new_for_path (dest_path);
+	GThread *thread = NULL;
 	ArcExtract *job;
 	gboolean ok;
 
@@ -211,20 +235,40 @@ run_extract_as (const char       *archive,
 	answers = script;
 	conflicts_asked = 0;
 	errors_shown = 0;
+	g_clear_pointer (&last_details, g_free);
 	renames_used = 0;
 	job_cancellable = g_cancellable_new ();
+	if (feed != NULL) {
+		thread = g_thread_new ("feed", feed->thread, feed);
+	}
 
 	job = arc_extract_new (&host, &settings, list, dest_file, layout, job_cancellable);
 	arc_extract_run (job);
 	arc_extract_finish (job);
 	ok = arc_extract_succeeded (job);
 	arc_extract_free (job);
+	if (thread != NULL) {
+		g_thread_join (thread);
+		feed->cancelled = g_cancellable_is_cancelled (job_cancellable);
+	}
 
 	g_clear_object (&job_cancellable);
 	g_list_free_full (list, g_object_unref);
 	g_object_unref (dest_file);
 
 	return ok;
+}
+
+/* dest is relative to root. */
+static gboolean
+run_extract_as (const char       *archive,
+		const char       *dest,
+		const Answer     *script,
+		ArcExtractLayout  layout)
+{
+	g_autofree char *dest_path = at (dest);
+
+	return run_extract_file (archive, dest_path, script, layout, NULL);
 }
 
 static gboolean
@@ -335,20 +379,43 @@ lists (const char *rel,
 
 /* Writing archives */
 
+/* contents gives the size, NULL for an entry that has none. The caller sets the rest, then calls finish_entry. */
+static struct archive_entry *
+new_entry (const char   *path,
+	   unsigned int  type,
+	   guint         mode,
+	   const char   *contents)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_filetype (e, type);
+	archive_entry_set_perm (e, mode);
+	if (contents != NULL) {
+		archive_entry_set_size (e, (la_int64_t) strlen (contents));
+	}
+	return e;
+}
+
+/* An entry that never got in would pass any check that nothing got out. */
+static void
+finish_entry (struct archive       *a,
+	      struct archive_entry *e,
+	      const char           *contents)
+{
+	gsize len = contents != NULL ? strlen (contents) : 0;
+
+	check (archive_write_header (a, e) == ARCHIVE_OK);
+	check (len == 0 || archive_write_data (a, contents, len) == (la_ssize_t) len);
+	archive_entry_free (e);
+}
+
 static void
 add_file (struct archive *a,
 	  const char     *path,
 	  const char     *contents)
 {
-	struct archive_entry *e = archive_entry_new ();
-
-	archive_entry_set_pathname (e, path);
-	archive_entry_set_size (e, (la_int64_t) strlen (contents));
-	archive_entry_set_filetype (e, AE_IFREG);
-	archive_entry_set_perm (e, 0644);
-	archive_write_header (a, e);
-	archive_write_data (a, contents, strlen (contents));
-	archive_entry_free (e);
+	finish_entry (a, new_entry (path, AE_IFREG, 0644, contents), contents);
 }
 
 #ifndef G_OS_WIN32
@@ -356,13 +423,7 @@ static void
 add_dir (struct archive *a,
 	 const char     *path)
 {
-	struct archive_entry *e = archive_entry_new ();
-
-	archive_entry_set_pathname (e, path);
-	archive_entry_set_filetype (e, AE_IFDIR);
-	archive_entry_set_perm (e, 0755);
-	archive_write_header (a, e);
-	archive_entry_free (e);
+	finish_entry (a, new_entry (path, AE_IFDIR, 0755, NULL), NULL);
 }
 
 static void
@@ -370,14 +431,11 @@ add_link (struct archive *a,
 	  const char     *path,
 	  const char     *target)
 {
-	struct archive_entry *e = archive_entry_new ();
+	/* A cpio won't take one without a size. */
+	struct archive_entry *e = new_entry (path, AE_IFLNK, 0777, "");
 
-	archive_entry_set_pathname (e, path);
-	archive_entry_set_filetype (e, AE_IFLNK);
 	archive_entry_set_symlink (e, target);
-	archive_entry_set_perm (e, 0777);
-	archive_write_header (a, e);
-	archive_entry_free (e);
+	finish_entry (a, e, NULL);
 }
 
 static void
@@ -385,15 +443,10 @@ add_hard_link (struct archive *a,
 	       const char     *path,
 	       const char     *target)
 {
-	struct archive_entry *e = archive_entry_new ();
+	struct archive_entry *e = new_entry (path, AE_IFREG, 0644, "");
 
-	archive_entry_set_pathname (e, path);
 	archive_entry_set_hardlink (e, target);
-	archive_entry_set_filetype (e, AE_IFREG);
-	archive_entry_set_perm (e, 0644);
-	archive_entry_set_size (e, 0);
-	archive_write_header (a, e);
-	archive_entry_free (e);
+	finish_entry (a, e, "");
 }
 #endif
 
@@ -484,10 +537,6 @@ truncate_by (const char *path,
 static void
 check_link_over_made_folder (void)
 {
-	static const Answer replace_all[] = {
-		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	char *outside = at ("outside1");
 	char *tar = at ("link-over-folder.tar");
 	struct archive *a;
@@ -523,10 +572,6 @@ check_link_over_made_folder (void)
 static void
 check_link_over_folder_other_case (void)
 {
-	static const Answer replace_all[] = {
-		{ NULL, ARC_CONFLICT_REPLACE, TRUE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	char *outside = at ("outside3");
 	char *tar = at ("link-other-case.tar");
 	struct archive *a;
@@ -634,10 +679,6 @@ check_rename_out_of_folder (void)
 static void
 check_failed_replace_keeps_old (void)
 {
-	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	static const Answer replace_then_cancel[] = {
 		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, TRUE, NULL },
 		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
@@ -657,14 +698,14 @@ check_failed_replace_keeps_old (void)
 	/* A bad CRC, found once all of the data is out. */
 	make_dir ("dest3");
 	put ("dest3/data.txt", old);
-	ok = run_extract (zip, "dest3", replace);
+	ok = run_extract (zip, "dest3", replace_data);
 	check (!ok);
 	check (conflicts_asked == 1);
 	check (holds ("dest3/data.txt", old));
 	check (lists ("dest3", "data.txt"));
 
 	make_dir ("dest4");
-	ok = run_extract (zip, "dest4", replace);
+	ok = run_extract (zip, "dest4", replace_data);
 	check (!ok);
 	check (lists ("dest4", ""));
 
@@ -680,13 +721,13 @@ check_failed_replace_keeps_old (void)
 	}
 	make_dir ("dest5");
 	put ("dest5/data.txt", old);
-	ok = run_extract (cut, "dest5", replace);
+	ok = run_extract (cut, "dest5", replace_data);
 	check (!ok);
 	check (holds ("dest5/data.txt", old));
 	check (lists ("dest5", "data.txt"));
 
 	make_dir ("dest6");
-	ok = run_extract (cut, "dest6", replace);
+	ok = run_extract (cut, "dest6", replace_data);
 	check (!ok);
 	check (lists ("dest6", ""));
 
@@ -695,7 +736,7 @@ check_failed_replace_keeps_old (void)
 		make_dir ("dest7");
 		put ("dest7/data.txt", old);
 		password_given = "wrong";
-		run_extract (locked, "dest7", replace);
+		run_extract (locked, "dest7", replace_data);
 		password_given = NULL;
 		check (holds ("dest7/data.txt", old));
 		check (lists ("dest7", "data.txt"));
@@ -714,7 +755,7 @@ check_failed_replace_keeps_old (void)
 	/* And the control: Replace that works still replaces. */
 	make_dir ("dest9");
 	put ("dest9/data.txt", old);
-	ok = run_extract (good, "dest9", replace);
+	ok = run_extract (good, "dest9", replace_data);
 	check (ok);
 	check (holds ("dest9/data.txt", text));
 	check (lists ("dest9", "data.txt"));
@@ -729,10 +770,6 @@ check_failed_replace_keeps_old (void)
 static void
 check_damaged_7z (void)
 {
-	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
 	const char *old = "the only copy of the old file";
 	char *sz = at ("damaged.7z");
@@ -753,7 +790,7 @@ check_damaged_7z (void)
 	damage (sz, "IMPORTANT");
 
 	make_dir ("dest14");
-	ok = run_extract (sz, "dest14", replace);
+	ok = run_extract (sz, "dest14", replace_data);
 	check (!ok);
 	check (errors_shown == 1);
 	check (lists ("dest14", ""));
@@ -764,7 +801,7 @@ check_damaged_7z (void)
 	make_dir ("dest14b");
 	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
 	programs_started = 0;
-	check (!run_extract (sz, "dest14b", replace));
+	check (!run_extract (sz, "dest14b", replace_data));
 	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
 	check (programs_started == 0);
 	check (errors_shown == 1);
@@ -773,14 +810,14 @@ check_damaged_7z (void)
 
 	make_dir ("dest15");
 	put ("dest15/data.txt", old);
-	ok = run_extract (sz, "dest15", replace);
+	ok = run_extract (sz, "dest15", replace_data);
 	check (!ok);
 	check (holds ("dest15/data.txt", old));
 	check (lists ("dest15", "data.txt"));
 
 	/* The same 7z undamaged still comes out. */
 	make_dir ("dest16");
-	ok = run_extract (good, "dest16", replace);
+	ok = run_extract (good, "dest16", replace_data);
 	check (ok);
 	check (errors_shown == 0);
 	check (holds ("dest16/data.txt", text));
@@ -790,15 +827,6 @@ check_damaged_7z (void)
 }
 
 #ifndef G_OS_WIN32
-
-/* Feeds a tar through a pipe, so the job can be canceled while an entry is half written. */
-typedef struct {
-	char   *fifo;
-	char   *bytes;
-	gsize   len;
-	char   *watch_dir;
-	gboolean started;
-} Feed;
 
 static gboolean
 written_yet (const Feed *feed)
@@ -821,28 +849,40 @@ written_yet (const Feed *feed)
 	return seen;
 }
 
-static gpointer
-feed_thread (gpointer data)
+/* Writes first bytes, waits for the job to write some of them out, cancels it, and writes rest bytes more. */
+static void
+feed_until_written (Feed  *feed,
+		    gsize  first,
+		    gsize  rest,
+		    gulong pause)
 {
-	Feed *feed = data;
 	FILE *out = fopen (feed->fifo, "wb");
-	gsize half = feed->len / 2;
 	gint64 until = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
 
 	if (out == NULL) {
-		return NULL;
+		return;
 	}
 	setvbuf (out, NULL, _IONBF, 0);
-	fwrite (feed->bytes, 1, half, out);
+	fwrite (feed->bytes, 1, first, out);
 
 	while (!(feed->started = written_yet (feed)) && g_get_monotonic_time () < until) {
 		g_usleep (10 * 1000);
 	}
+	g_usleep (pause);
 	g_cancellable_cancel (job_cancellable);
 
-	/* The rest, so the job's next write is the one that sees the cancel. */
-	fwrite (feed->bytes + half, 1, feed->len - half, out);
+	fwrite (feed->bytes + first, 1, rest, out);
 	fclose (out);
+}
+
+/* The rest goes in too, so the job's next write is the one that sees the cancel. */
+static gpointer
+feed_thread (gpointer data)
+{
+	Feed *feed = data;
+	gsize half = feed->len / 2;
+
+	feed_until_written (feed, half, feed->len - half, 0);
 	return NULL;
 }
 
@@ -850,14 +890,9 @@ static void
 check_cancel_midway (const char *dest_rel,
 		     gboolean    with_old)
 {
-	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	const char *old = "the only copy of the old file";
 	char *tar = at ("midway.tar");
-	Feed feed = { 0 };
-	GThread *thread;
+	Feed feed = { .thread = feed_thread };
 	char *data_rel = g_build_filename (dest_rel, "data.txt", NULL);
 	struct archive *a;
 
@@ -880,35 +915,11 @@ check_cancel_midway (const char *dest_rel,
 		put (data_rel, old);
 	}
 
-	job_cancellable = NULL;
-	{
-		ArcHost host;
-		ArcSettings settings;
-		GList *list = g_list_prepend (NULL, g_file_new_for_path (feed.fifo));
-		GFile *dest_file = g_file_new_for_path (feed.watch_dir);
-		ArcExtract *job;
-
-		host_setup (&host, &settings);
-		answers = replace;
-		errors_shown = 0;
-		job_cancellable = g_cancellable_new ();
-
-		thread = g_thread_new ("feed", feed_thread, &feed);
-		job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
-		arc_extract_run (job);
-		arc_extract_finish (job);
-		check (!arc_extract_succeeded (job));
-		arc_extract_free (job);
-		g_thread_join (thread);
-
-		/* else the cancel came after a stall, not midway */
-		check (feed.started);
-		check (g_cancellable_is_cancelled (job_cancellable));
-		check (errors_shown == 0);
-		g_clear_object (&job_cancellable);
-		g_list_free_full (list, g_object_unref);
-		g_object_unref (dest_file);
-	}
+	check (!run_extract_file (feed.fifo, feed.watch_dir, replace_data, ARC_EXTRACT_HERE, &feed));
+	/* else the cancel came after a stall, not midway */
+	check (feed.started);
+	check (feed.cancelled);
+	check (errors_shown == 0);
 
 	if (with_old) {
 		check (holds (data_rel, old));
@@ -927,36 +938,30 @@ check_cancel_midway (const char *dest_rel,
 
 #endif
 
+/* Text for a file that has to span volumes even when packed. Caller frees. */
 static char *
-find_seven_zip (void)
+noise_text (gsize len)
 {
-	static const char *const names[] = { "7z", "7zz", "7za", NULL };
-	guint i;
+	GRand *rand = g_rand_new_with_seed (24);
+	char *text = g_malloc (len + 1);
+	gsize i;
 
-	for (i = 0; names[i] != NULL; i++) {
-		char *found = g_find_program_in_path (names[i]);
-
-		if (found != NULL) {
-			return found;
-		}
+	for (i = 0; i < len; i++) {
+		text[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
 	}
-	return NULL;
+	text[len] = '\0';
+	g_rand_free (rand);
+	return text;
 }
 
 /* The staged move from a command's own folder: Replace over an old file still replaces, and leaves nothing of its own behind. libarchive can't read a split 7z, so 7z unpacks it. */
 static void
 check_staged_replace (void)
 {
-	static const Answer replace[] = {
-		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *src = at ("split-src");
 	char *first = at ("split-src/split.7z.001");
 	char *contents;
-	GRand *rand;
-	gsize i;
 	gboolean ok;
 
 	if (seven == NULL) {
@@ -967,27 +972,19 @@ check_staged_replace (void)
 	}
 
 	/* Noise, so stored it still spans 3 volumes. */
-	rand = g_rand_new_with_seed (23);
-	contents = g_malloc (120 * 1024 + 1);
-	for (i = 0; i < 120 * 1024; i++) {
-		contents[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
-	}
-	contents[120 * 1024] = '\0';
-	g_rand_free (rand);
+	contents = noise_text (120 * 1024);
 
 	make_dir ("split-src");
 	put ("split-src/data.txt", contents);
 	{
 		char *argv[] = { seven, (char *) "a", (char *) "-mx0", (char *) "-v50k", (char *) "split.7z", (char *) "data.txt", NULL };
-		int status = -1;
 
-		check (g_spawn_sync (src, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
-		check (status == 0);
+		check (test_run_in (src, argv));
 	}
 
 	make_dir ("dest12");
 	put ("dest12/data.txt", "the only copy of the old file");
-	ok = run_extract (first, "dest12", replace);
+	ok = run_extract (first, "dest12", replace_data);
 	check (ok);
 	check (conflicts_asked == 1);
 	check (holds ("dest12/data.txt", contents));
@@ -1007,14 +1004,10 @@ add_dir_stamped (struct archive *a,
 		 guint           mode,
 		 time_t          mtime)
 {
-	struct archive_entry *e = archive_entry_new ();
+	struct archive_entry *e = new_entry (path, AE_IFDIR, mode, NULL);
 
-	archive_entry_set_pathname (e, path);
-	archive_entry_set_filetype (e, AE_IFDIR);
-	archive_entry_set_perm (e, mode);
 	archive_entry_set_mtime (e, mtime, 0);
-	archive_write_header (a, e);
-	archive_entry_free (e);
+	finish_entry (a, e, NULL);
 }
 
 /* Item 74, Code review 20261128: a hard link to a symlink comes back as another link to the same place, as tar makes it, never as a copy of what it leads to. */
@@ -1055,7 +1048,7 @@ dir_is (const char *rel,
 	time_t      mtime)
 {
 	char *path = at (rel);
-	GStatBuf info;
+	GStatBuf info = { 0 };
 	gboolean same = g_stat (path, &info) == 0 && (info.st_mode & 07777) == mode && (mtime == 0 || info.st_mtime == mtime);
 
 	if (!same) {
@@ -1127,6 +1120,7 @@ check_wrong_password_asked_again (void)
 	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
 	char *locked = at ("asked-again.zip");
 	gint64 started;
+	gint64 took;
 	gboolean ok;
 
 	if (!write_zip (locked, "zip:encryption=zipcrypt", "right", "data.txt", text)) {
@@ -1149,13 +1143,15 @@ check_wrong_password_asked_again (void)
 	passwords_asked = 0;
 	started = g_get_monotonic_time ();
 	ok = run_extract (locked, "dest24", NULL);
+	took = g_get_monotonic_time () - started;
 	password_given = NULL;
 	check (!ok);
 	check (passwords_asked == 3);
+	check (errors_shown == 1);
 	check (lists ("dest24", ""));
 	/* What it says is about the password, whatever else had a go at the archive. */
 	check (last_details != NULL && (strstr (last_details, "assphrase") != NULL || strstr (last_details, "assword") != NULL));
-	check (g_get_monotonic_time () - started < 2 * G_USEC_PER_SEC);
+	check ((double) took < 2 * G_USEC_PER_SEC * test_slowness ());
 
 	g_free (locked);
 }
@@ -1166,8 +1162,7 @@ run_in (const char *rel,
 	char      **argv)
 {
 	char *cwd = at (rel);
-	int status = -1;
-	gboolean ok = g_spawn_sync (cwd, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL) && status == 0;
+	gboolean ok = test_run_in (cwd, argv);
 
 	g_free (cwd);
 	return ok;
@@ -1195,10 +1190,6 @@ check_locked_one (char       *program,
 		  const char *name)
 {
 	static const char * const wrong_then_right[] = { "wrong", "secret", NULL };
-	static const Answer replace[] = {
-		{ "in.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	char *locked = pack_locked (program, name);
 	char *dest = g_strconcat ("locked-", name, NULL);
 	char *in_txt = g_strconcat (dest, "/d/in.txt", NULL);
@@ -1223,7 +1214,7 @@ check_locked_one (char       *program,
 	put (again_txt, "the only copy of the old file");
 	password_list = wrong_then_right;
 	passwords_asked = 0;
-	check (run_extract (locked, again, replace));
+	check (run_extract (locked, again, replace_in_txt));
 	password_list = NULL;
 	check (passwords_asked == 2);
 	check (conflicts_asked == 1);
@@ -1248,27 +1239,11 @@ check_locked_one (char       *program,
 	g_free (locked);
 }
 
-/* Text for a file that has to span volumes even when packed. Caller frees. */
-static char *
-noise_text (gsize len)
-{
-	GRand *rand = g_rand_new_with_seed (24);
-	char *text = g_malloc (len + 1);
-	gsize i;
-
-	for (i = 0; i < len; i++) {
-		text[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
-	}
-	text[len] = '\0';
-	g_rand_free (rand);
-	return text;
-}
-
 /* A 7z or rar whose names read fine but whose data the library can't, over a password or a volume that ends partway. A program takes over then. */
 static void
 check_data_needs_program (void)
 {
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *rar = g_find_program_in_path ("rar");
 
 	if (seven != NULL) {
@@ -1333,14 +1308,10 @@ check_data_needs_program (void)
 static void
 check_folder_not_made (void)
 {
-	static const Answer replace[] = {
-		{ "in.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
-		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
-	};
 	char *tar = at ("long-folder.tar");
 	char *name = g_strnfill (300, 'n');	/* past what a file system takes */
 	char *entry = g_strconcat (name, "/f.txt", NULL);
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	struct archive *a;
 
 	a = tar_open (tar);
@@ -1366,7 +1337,7 @@ check_folder_not_made (void)
 		make_dir ("not-moved/in.txt/kept");
 		password_given = "secret";
 		removals_fail = TRUE;
-		check (!run_extract (locked, "not-moved", replace));
+		check (!run_extract (locked, "not-moved", replace_in_txt));
 		removals_fail = FALSE;
 		password_given = NULL;
 		check (conflicts_asked == 1);
@@ -1508,28 +1479,11 @@ check_no_hole_at_end (int       (*set_format) (struct archive *),
 
 #ifndef G_OS_WIN32
 
-/* Canceled between 2 entries, with part of the next header still to come, so a read is what finds out. */
+/* Canceled between 2 entries, with part of the next header still to come, so a read is what finds out. The pause is long enough for the job to get back to waiting. */
 static gpointer
 feed_header_thread (gpointer data)
 {
-	Feed *feed = data;
-	FILE *out = fopen (feed->fifo, "wb");
-	const gsize first = 512 + 4096;
-	gint64 until = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
-
-	if (out == NULL) {
-		return NULL;
-	}
-	setvbuf (out, NULL, _IONBF, 0);
-	fwrite (feed->bytes, 1, first, out);
-	while (!(feed->started = written_yet (feed)) && g_get_monotonic_time () < until) {
-		g_usleep (10 * 1000);
-	}
-	/* Long enough for the job to get back to waiting. */
-	g_usleep (200 * 1000);
-	g_cancellable_cancel (job_cancellable);
-	fwrite (feed->bytes + first, 1, 100, out);
-	fclose (out);
+	feed_until_written (data, 512 + 4096, 100, 200 * 1000);
 	return NULL;
 }
 
@@ -1538,13 +1492,7 @@ check_cancel_in_a_read (void)
 {
 	char *tar = at ("in-a-read.tar");
 	char *text = g_strnfill (4096, 'z');
-	Feed feed = { 0 };
-	ArcHost host;
-	ArcSettings settings;
-	GList *list;
-	GFile *dest_file;
-	GThread *thread;
-	ArcExtract *job;
+	Feed feed = { .thread = feed_header_thread };
 	struct archive *a = archive_write_new ();
 
 	archive_write_set_format_ustar (a);
@@ -1559,27 +1507,10 @@ check_cancel_in_a_read (void)
 	check (mkfifo (feed.fifo, 0600) == 0);
 	check (g_file_get_contents (tar, &feed.bytes, &feed.len, NULL));
 
-	host_setup (&host, &settings);
-	answers = NULL;
-	errors_shown = 0;
-	job_cancellable = g_cancellable_new ();
-	list = g_list_prepend (NULL, g_file_new_for_path (feed.fifo));
-	dest_file = g_file_new_for_path (feed.watch_dir);
-
-	thread = g_thread_new ("feed", feed_header_thread, &feed);
-	job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
-	arc_extract_run (job);
-	arc_extract_finish (job);
-	check (!arc_extract_succeeded (job));
-	arc_extract_free (job);
-	g_thread_join (thread);
-
+	check (!run_extract_file (feed.fifo, feed.watch_dir, NULL, ARC_EXTRACT_HERE, &feed));
 	check (feed.started);
 	check (errors_shown == 0);
 
-	g_clear_object (&job_cancellable);
-	g_list_free_full (list, g_object_unref);
-	g_object_unref (dest_file);
 	g_unlink (feed.fifo);
 	g_free (feed.fifo);
 	g_free (feed.bytes);
@@ -1595,19 +1526,13 @@ add_linked (struct archive *a,
 	    const char     *path,
 	    const char     *contents)
 {
-	struct archive_entry *e = archive_entry_new ();
+	struct archive_entry *e = new_entry (path, AE_IFREG, 0644, contents);
 
-	archive_entry_set_pathname (e, path);
-	archive_entry_set_size (e, (la_int64_t) strlen (contents));
-	archive_entry_set_filetype (e, AE_IFREG);
-	archive_entry_set_perm (e, 0644);
 	archive_entry_set_mtime (e, 1000000000, 0);
 	archive_entry_set_nlink (e, 3);
 	archive_entry_set_dev (e, 1);
 	archive_entry_set_ino (e, 42);
-	check (archive_write_header (a, e) == ARCHIVE_OK);
-	archive_write_data (a, contents, strlen (contents));
-	archive_entry_free (e);
+	finish_entry (a, e, contents);
 }
 
 #ifndef G_OS_WIN32
@@ -1704,7 +1629,7 @@ check_cpio_hard_links (void)
 static void
 check_program_error_reads (void)
 {
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *locked;
 
 	if (seven == NULL) {
@@ -1892,8 +1817,8 @@ check_staged_junction (void)
 #endif
 
 int
-main (int    argc,
-      char **argv)
+main (G_GNUC_UNUSED int argc,
+      G_GNUC_UNUSED char **argv)
 {
 	GError *error = NULL;
 	char *made;
@@ -1902,9 +1827,6 @@ main (int    argc,
 	if (argc > 1 && strcmp (argv[1], "x") == 0) {
 		return stand_in_7z (argc, argv);
 	}
-#else
-	(void) argc;
-	(void) argv;
 #endif
 
 	made = test_scratch_dir ("arc-extract-safety-XXXXXX", &error);

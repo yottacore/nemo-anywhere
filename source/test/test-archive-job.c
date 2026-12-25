@@ -29,6 +29,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 #include "nemo-progress-info-widget.h"
 
 #define ARCHIVE_TIMEOUT_SECONDS 30
@@ -46,38 +47,50 @@ archive_done (G_GNUC_UNUSED GFile    *result,
 	gtk_main_quit ();
 }
 
-/* Clears the caller's id, since a source that ran is gone and removing it again is a critical. */
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: compressing did not finish within %d seconds\n",
-		    ARCHIVE_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-
-	return G_SOURCE_REMOVE;
-}
-
 static void
 wait_for_end (void)
 {
-	guint timeout_id = 0;
-
-	timeout_id = g_timeout_add_seconds (ARCHIVE_TIMEOUT_SECONDS, give_up, &timeout_id);
-	gtk_main ();
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
-
+	test_main_until (ARCHIVE_TIMEOUT_SECONDS, "compressing");
 	check (job_finished);
 }
 
-static void
-wait_for_job (void)
+/* Runs one job, and says whether it worked. */
+static gboolean
+run_create (GList                    *sources,
+	    GFile                    *destination,
+	    const NemoArchiveOptions *options,
+	    GtkWidget                *window)
 {
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_archive_create (sources, destination, options, GTK_WINDOW (window), archive_done, NULL);
 	wait_for_end ();
-	check (job_succeeded);
+
+	return job_succeeded;
+}
+
+/* The same, for an archive apiece in a folder. */
+static gboolean
+run_create_each (GList                    *sources,
+		 GFile                    *folder,
+		 const NemoArchiveOptions *options,
+		 GtkWidget                *window)
+{
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_archive_create_each (sources, folder, options, GTK_WINDOW (window), archive_done, NULL);
+	wait_for_end ();
+
+	return job_succeeded;
+}
+
+static void
+compress_to (GList                    *sources,
+	     GFile                    *destination,
+	     const NemoArchiveOptions *options,
+	     GtkWidget                *window)
+{
+	check (run_create (sources, destination, options, window));
 }
 
 static void
@@ -153,8 +166,7 @@ sources_in (const char *dir,
 	return sources;
 }
 
-/* One archive containing the whole selection, which is what the dialog does with
-   the box unticked. */
+/* One archive containing the whole selection, which is what the dialog does with the box unticked. */
 static void
 check_one_archive (const char         *source_dir,
 		   const char         *out_dir,
@@ -170,11 +182,7 @@ check_one_archive (const char         *source_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
+	compress_to (sources, destination, &options, window);
 
 	entries = archive_entries (path);
 	check (entries != NULL);
@@ -189,8 +197,7 @@ check_one_archive (const char         *source_dir,
 	g_free (path);
 }
 
-/* The same selection with the box ticked: an archive apiece, each named after
-   its item and each containing only that item. */
+/* The same selection with the box ticked: an archive apiece, each named after its item and each containing only that item. */
 static void
 check_each_archive (const char         *source_dir,
 		    const char         *out_dir,
@@ -206,11 +213,7 @@ check_each_archive (const char         *source_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create_each (sources, out, &options, GTK_WINDOW (window),
-				  archive_done, NULL);
-	wait_for_job ();
+	check (run_create_each (sources, out, &options, window));
 
 	/* The item's whole name is kept, so a file keeps its extension. */
 	path = g_build_filename (out_dir, "one.txt.zip", NULL);
@@ -238,8 +241,7 @@ check_each_archive (const char         *source_dir,
 	g_strfreev (entries);
 	g_free (path);
 
-	/* Nothing was written under the name the whole selection would have
-	   used, so the 2 ways can't be confused for each other. */
+	/* Nothing was written under the name the whole selection would have used, so the 2 ways can't be confused for each other. */
 	path = g_build_filename (out_dir, "everything.zip", NULL);
 	check (!g_file_test (path, G_FILE_TEST_EXISTS));
 	g_free (path);
@@ -249,8 +251,7 @@ check_each_archive (const char         *source_dir,
 	g_object_unref (out);
 }
 
-/* An archive in the selection keeps its suffix rather than swapping it, or the
-   archive being written would overwrite the file being read. */
+/* An archive in the selection keeps its suffix rather than swapping it, or the archive being written would overwrite the file being read. */
 static void
 check_archive_of_archive (const char *out_dir,
 			  GtkWidget  *window)
@@ -265,11 +266,7 @@ check_archive_of_archive (const char *out_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create_each (sources, out, &options, GTK_WINDOW (window),
-				  archive_done, NULL);
-	wait_for_job ();
+	check (run_create_each (sources, out, &options, window));
 
 	path = g_build_filename (out_dir, "one.txt.zip.zip", NULL);
 	entries = archive_entries (path);
@@ -327,6 +324,7 @@ check_each_nothing_to_name (const char *out_dir,
 
 static guint core_trashed;
 static guint core_errors;
+static char *core_details;
 
 static void
 core_trash (G_GNUC_UNUSED gpointer data,
@@ -336,11 +334,13 @@ core_trash (G_GNUC_UNUSED gpointer data,
 }
 
 static void
-core_error (G_GNUC_UNUSED gpointer data,
-	    G_GNUC_UNUSED const char *primary,
-	    G_GNUC_UNUSED const char *details)
+core_keep_error (G_GNUC_UNUSED gpointer data,
+		 G_GNUC_UNUSED const char *primary,
+		 const char *details)
 {
 	core_errors++;
+	g_free (core_details);
+	core_details = g_strdup (details);
 }
 
 /* Item 4, Code review 20261128: 2 archives of one job under one name, case aside, as a caller that doesn't number them would ask for. Neither is written, and no original goes, where the second would have replaced the first after its check passed. */
@@ -374,7 +374,7 @@ check_same_destination_refused (const char *tmp)
 
 		nemo_archive_host_init (&host);
 		host.deletes.trash_by_user = core_trash;
-		host.ask.error = core_error;
+		host.ask.error = core_keep_error;
 		arc_options_init (&options);
 		options.format = ARC_FORMAT_ZIP;
 		options.delete_sources = TRUE;
@@ -508,6 +508,130 @@ rewrite_without (const char *src,
 	return ok;
 }
 
+/* The archive has all of the sources, and there's nothing to say about it. */
+static gboolean
+verifies (GFile                    *archive,
+	  GList                    *sources,
+	  const NemoArchiveOptions *options)
+{
+	char *reason = NULL;
+	gboolean whole = nemo_archive_verify (archive, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason);
+
+	if (reason != NULL) {
+		g_printerr ("the check said: %s\n", reason);
+		whole = FALSE;
+	}
+	g_free (reason);
+	return whole;
+}
+
+static void
+check_refused (GFile                    *archive,
+	       GList                    *sources,
+	       const NemoArchiveOptions *options,
+	       NemoArchiveBackend        backend,
+	       const char               *what)
+{
+	char *reason = NULL;
+
+	if (nemo_archive_verify (archive, sources, options, backend, NULL, &reason)) {
+		g_printerr ("FAIL: the check passed with %s\n", what);
+		failures++;
+	}
+	check (reason != NULL);
+	g_free (reason);
+}
+
+/* With the folder entries dropped, "deep" is still in there because b.txt is, and "empty" can't be. */
+static void
+check_verify_flat (const char               *dir,
+		   const char               *out,
+		   const char               *path,
+		   GList                    *sources,
+		   const NemoArchiveOptions *options)
+{
+	static const char * const kept[] = { "a.txt", "deep", NULL };
+	char  *flat_path = g_build_filename (out, "flat.zip", NULL);
+	GFile *flat = g_file_new_for_path (flat_path);
+	GList *flat_sources = sources_in (dir, kept);
+
+	check (rewrite_without (path, flat_path, NULL));
+	check (verifies (flat, flat_sources, options));
+	check_refused (flat, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "an empty folder missing from the archive");
+
+	g_list_free_full (flat_sources, g_object_unref);
+	g_object_unref (flat);
+	g_free (flat_path);
+}
+
+/* What the options rule out by themselves. The archive is the plain one that has just checked out, so a no can only come from them. */
+static void
+check_verify_options (GFile              *archive,
+		      GList              *sources,
+		      NemoArchiveOptions *options)
+{
+	/* One volume of a set isn't an archive on its own, so there is nothing to check and the answer is no whatever is on disk. */
+	options->split_size = 1024;
+	check_refused (archive, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "the archive in volumes");
+	options->split_size = 0;
+
+	/* With the names encrypted the reader won't open the archive at all, password or no password, so the answer is no before anything is read. */
+	options->encrypt_names = TRUE;
+	options->password = g_strdup ("secret");
+	check_refused (archive, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "the names encrypted");
+
+	/* The names box with no password behind it encrypts nothing. */
+	g_clear_pointer (&options->password, g_free);
+	check (verifies (archive, sources, options));
+	options->encrypt_names = FALSE;
+
+	/* The same 4 results straight from the predicate. The Compress dialog grays its delete box on this, so the rule is checked once here rather than through a window. */
+	check_predicate ();
+}
+
+#ifndef G_OS_WIN32
+/* Anything the walk had to pass over means the archive was never offered all of it, whether or not what did go in reads back cleanly. A link that leads nowhere is one of those under Ignore, and where the writer can't keep it as a link. */
+static void
+check_verify_dangling (const char         *deep,
+		       const char         *out,
+		       GList              *sources,
+		       NemoArchiveOptions *options,
+		       GtkWidget          *window)
+{
+	static const ArcLinkChoice keeping[] = { ARC_LINK_FOLLOW, ARC_LINK_STORE_SYMLINK };
+	char *link_path = g_build_filename (deep, "dangling", NULL);
+	GFile *link_file = g_file_new_for_path (link_path);
+	char *link_archive = g_build_filename (out, "links.zip", NULL);
+	GFile *link_destination = g_file_new_for_path (link_archive);
+	gsize k;
+
+	check (g_file_make_symbolic_link (link_file, "nowhere", NULL, NULL));
+	options->links.symlinks = ARC_LINK_IGNORE;
+	compress_to (sources, link_destination, options, window);
+
+	/* Ignore leaves the link out, so the archive comes up short. */
+	check_refused (link_destination, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a link left out");
+
+	/* Still a miss for a writer that couldn't take it as a link, as 7z on Windows can't. rar writes no zip, so it keeps no links here and stands in for that. */
+	check_refused (link_destination, sources, options, NEMO_ARCHIVE_BACKEND_RAR, "a link its writer can't keep");
+
+	/* Follow and Store put it in as a link, so the walk is whole. */
+	for (k = 0; k < G_N_ELEMENTS (keeping); k++) {
+		options->links.symlinks = keeping[k];
+		compress_to (sources, link_destination, options, window);
+		check (verifies (link_destination, sources, options));
+	}
+
+	g_remove (link_path);
+	options->links.symlinks = ARC_LINK_IGNORE;
+
+	g_object_unref (link_destination);
+	g_object_unref (link_file);
+	g_free (link_archive);
+	g_free (link_path);
+}
+#endif
+
 /* Whether the originals may go is decided by reading the archive back, so that decision is checked from both sides: an archive that does contain the lot, and each way one can come up short. The good case runs again between the others, so a later refusal can't come from something an earlier case left behind. */
 static void
 check_verify (const char *tmp,
@@ -519,202 +643,59 @@ check_verify (const char *tmp,
 	char *empty = g_build_filename (dir, "empty", NULL);
 	char *out = g_build_filename (tmp, "verify-out", NULL);
 	char *path = g_build_filename (out, "all.zip", NULL);
+	char *plain_path = g_build_filename (out, "notes.txt", NULL);
 	char *extra = g_build_filename (deep, "c.txt", NULL);
-	GFile *archive;
-	GFile *plain;
+	GFile *archive = g_file_new_for_path (path);
+	GFile *plain = g_file_new_for_path (plain_path);
 	GList *sources;
 	NemoArchiveOptions options;
-	char *reason = NULL;
 
 	g_mkdir_with_parents (deep, 0700);
 	g_mkdir_with_parents (empty, 0700);
 	g_mkdir_with_parents (out, 0700);
 	write_file (dir, "a.txt", "alpha");
 	write_file (deep, "b.txt", "bravo");
-
 	sources = sources_in (dir, names);
-	archive = g_file_new_for_path (path);
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
-
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, archive, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
+	compress_to (sources, archive, &options, window);
 
 	/* Everything went in, including the folder with nothing in it. */
-	check (nemo_archive_verify (archive, sources, &options,
-				    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason == NULL);
+	check (verifies (archive, sources, &options));
 
-	/* With the folder entries dropped, "deep" is still in there because
-	   b.txt is, and "empty" can't be. */
-	{
-		static const char * const kept[] = { "a.txt", "deep", NULL };
-		char  *flat_path = g_build_filename (out, "flat.zip", NULL);
-		GFile *flat = g_file_new_for_path (flat_path);
-		GList *flat_sources = sources_in (dir, kept);
-
-		check (rewrite_without (path, flat_path, NULL));
-
-		check (nemo_archive_verify (flat, flat_sources, &options,
-					    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-		check (reason == NULL);
-
-		check (!nemo_archive_verify (flat, sources, &options,
-					     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-		check (reason != NULL);
-		g_free (reason);
-		reason = NULL;
-
-		g_list_free_full (flat_sources, g_object_unref);
-		g_object_unref (flat);
-		g_free (flat_path);
-	}
+	check_verify_flat (dir, out, path, sources, &options);
 
 	/* A source that changed after the archive was written. */
 	write_file (dir, "a.txt", "alpha and then some");
-	check (!nemo_archive_verify (archive, sources, &options,
-				     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason != NULL);
-	g_free (reason);
-	reason = NULL;
+	check_refused (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a source that changed");
 
 	write_file (dir, "a.txt", "alpha");
-	check (nemo_archive_verify (archive, sources, &options,
-				    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, NULL));
+	check (verifies (archive, sources, &options));
 
-	/* A file that appeared inside one of the sources after it was written.
-	   Beside them rather than inside would prove nothing: only what was
-	   selected is checked. */
+	/* A file that appeared inside one of the sources after it was written. Beside them rather than inside would prove nothing: only what was selected is checked. */
 	write_file (deep, "c.txt", "charlie");
-	check (!nemo_archive_verify (archive, sources, &options,
-				     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason != NULL);
-	g_free (reason);
-	reason = NULL;
+	check_refused (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a file added to a source");
 
 	g_remove (extra);
-	check (nemo_archive_verify (archive, sources, &options,
-				    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, NULL));
+	check (verifies (archive, sources, &options));
 
-	/* One volume of a set isn't an archive on its own, so there is nothing
-	   to check and the answer is no whatever is on disk. */
-	options.split_size = 1024;
-	check (!nemo_archive_verify (archive, sources, &options,
-				     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason != NULL);
-	g_free (reason);
-	reason = NULL;
-	options.split_size = 0;
-
-	/* With the names encrypted the reader won't open the archive at all,
-	   password or no password, so the answer is no before anything is read.
-	   The archive here is the plain one that has just checked out, so a no
-	   can only have come from the options. */
-	options.encrypt_names = TRUE;
-	options.password = g_strdup ("secret");
-	check (!nemo_archive_verify (archive, sources, &options,
-				     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason != NULL);
-	g_free (reason);
-	reason = NULL;
-
-	/* The names box with no password behind it encrypts nothing. */
-	g_clear_pointer (&options.password, g_free);
-	check (nemo_archive_verify (archive, sources, &options,
-				    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, NULL));
-	options.encrypt_names = FALSE;
-
-	/* The same 4 results straight from the predicate. The Compress dialog
-	   grays its delete box on this, so the rule is checked once here rather
-	   than through a window. */
-	check_predicate ();
+	check_verify_options (archive, sources, &options);
 
 	/* Something that won't open as an archive at all. */
 	write_file (out, "notes.txt", "this is not an archive");
-	g_free (path);
-	path = g_build_filename (out, "notes.txt", NULL);
-	plain = g_file_new_for_path (path);
-	check (!nemo_archive_verify (plain, sources, &options,
-				     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-	check (reason != NULL);
-	g_free (reason);
-	reason = NULL;
-	g_object_unref (plain);
+	check_refused (plain, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a file that isn't an archive");
 
 #ifndef G_OS_WIN32
-	/* Anything the walk had to pass over means the archive was never offered
-	   all of it, whether or not what did go in reads back cleanly. A link
-	   that leads nowhere is one of those under Ignore, and where the writer
-	   can't keep it as a link. */
-	{
-		char *link_path = g_build_filename (deep, "dangling", NULL);
-		GFile *link_file = g_file_new_for_path (link_path);
-		char *link_archive = g_build_filename (out, "links.zip", NULL);
-		GFile *link_destination = g_file_new_for_path (link_archive);
-
-		check (g_file_make_symbolic_link (link_file, "nowhere", NULL, NULL));
-		options.links.symlinks = ARC_LINK_IGNORE;
-
-		job_finished = FALSE;
-		job_succeeded = FALSE;
-		nemo_archive_create (sources, link_destination, &options, GTK_WINDOW (window),
-				     archive_done, NULL);
-		wait_for_job ();
-
-		/* Ignore leaves the link out, so the archive comes up short. */
-		check (!nemo_archive_verify (link_destination, sources, &options,
-					     NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-		check (reason != NULL);
-		g_free (reason);
-		reason = NULL;
-
-		/* Still a miss for a writer that couldn't take it as a link, as
-		   7z on Windows can't. rar writes no zip, so it keeps no links
-		   here and stands in for that. */
-		check (!nemo_archive_verify (link_destination, sources, &options,
-					     NEMO_ARCHIVE_BACKEND_RAR, NULL, &reason));
-		check (reason != NULL);
-		g_free (reason);
-		reason = NULL;
-
-		/* Follow and Store put it in as a link, so the walk is whole. */
-		{
-			static const ArcLinkChoice keeping[] = { ARC_LINK_FOLLOW, ARC_LINK_STORE_SYMLINK };
-			gsize k;
-
-			for (k = 0; k < G_N_ELEMENTS (keeping); k++) {
-				options.links.symlinks = keeping[k];
-				job_finished = FALSE;
-				job_succeeded = FALSE;
-				nemo_archive_create (sources, link_destination, &options, GTK_WINDOW (window),
-						     archive_done, NULL);
-				wait_for_job ();
-				check (nemo_archive_verify (link_destination, sources, &options,
-							    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
-				check (reason == NULL);
-				g_free (reason);
-				reason = NULL;
-			}
-		}
-
-		g_remove (link_path);
-		options.links.symlinks = ARC_LINK_IGNORE;
-
-		g_object_unref (link_destination);
-		g_object_unref (link_file);
-		g_free (link_archive);
-		g_free (link_path);
-	}
+	check_verify_dangling (deep, out, sources, &options, window);
 #endif
 
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
+	g_object_unref (plain);
 	g_object_unref (archive);
 	g_free (extra);
+	g_free (plain_path);
 	g_free (path);
 	g_free (out);
 	g_free (empty);
@@ -744,43 +725,43 @@ other_fs_mounts (void)
 				    );
 }
 
+/* The followed folder on another filesystem. */
 static void
-compress_to (GList                    *sources,
-	     GFile                    *destination,
-	     const NemoArchiveOptions *options,
-	     GtkWidget                *window)
+check_verify_crossing (const char         *outside,
+		       const char         *path,
+		       GFile              *archive,
+		       GList              *sources,
+		       NemoArchiveOptions *options,
+		       GtkWidget          *window)
 {
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, destination, options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
-}
+	char **entries;
 
-static void
-check_refused (GFile                    *archive,
-	       GList                    *sources,
-	       const NemoArchiveOptions *options,
-	       const char               *what)
-{
-	char *reason = NULL;
+#ifndef G_OS_WIN32
+	{
+		char *real = realpath (outside, NULL);
 
-	if (nemo_archive_verify (archive, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				 NULL, &reason)) {
-		g_printerr ("FAIL: the check passed with %s\n", what);
-		failures++;
+		other_fs = g_strdup (real);
+		free (real);
 	}
-	check (reason != NULL);
-	g_free (reason);
+#else
+	other_fs = g_strdup (outside);
+#endif
+	nemo_archive_set_mounts_for_test (other_fs_mounts);
+	options->links.follow_other = FALSE;
+	compress_to (sources, archive, options, window);
+	entries = archive_entries (path);
+	check (entries != NULL && !holds_entry (entries, "sel/out/f.txt") && !holds_entry (entries, "sel/f"));
+	g_strfreev (entries);
+	check_refused (archive, sources, options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a followed folder on a filesystem not followed");
+
+	options->links.follow_other = TRUE;
+	compress_to (sources, archive, options, window);
+	check (verifies (archive, sources, options));
+	nemo_archive_set_mounts_for_test (NULL);
+	g_clear_pointer (&other_fs, g_free);
 }
 
-/* With links followed, the delete check compares the archive to what they led
-   to as well, under the links' own names: a followed file that changed, one
-   that's missing from the archive, and one added since all refuse. A link
-   back into the selection adds nothing, and is no miss. Ignore refuses the
-   same archive, since the links were never in. A followed link onto another
-   filesystem with that option off was left out, so it refuses too, without
-   reading what's there; with it on, it passes. */
+/* With links followed, the delete check compares the archive to what they led to as well, under the links' own names: a followed file that changed, one that's missing from the archive, and one added since all refuse. A link back into the selection adds nothing, and is no miss. Ignore refuses the same archive, since the links were never in. A followed link onto another filesystem with that option off was left out, so it refuses too, without reading what's there; with it on, it passes. */
 static void
 check_verify_followed (const char *tmp,
 		       GtkWidget  *window)
@@ -790,7 +771,8 @@ check_verify_followed (const char *tmp,
 	char *outside = g_build_filename (dir, "outside", NULL);
 	char *out_link = g_build_filename (sel, "out", NULL);
 	char *file_link = g_build_filename (sel, "f", NULL);
-	char *target = g_build_filename (outside, "f.txt", NULL);
+	/* Never read.
+	char *target = g_build_filename (outside, "f.txt", NULL); */
 	char *path = g_build_filename (dir, "sel.zip", NULL);
 	char *dropped_path = g_build_filename (dir, "dropped.zip", NULL);
 	GFile *archive = g_file_new_for_path (path);
@@ -798,7 +780,6 @@ check_verify_followed (const char *tmp,
 	GList *sources;
 	NemoArchiveOptions options;
 	char **entries;
-	char *reason = NULL;
 
 	g_mkdir_with_parents (sel, 0700);
 	g_mkdir_with_parents (outside, 0700);
@@ -831,61 +812,34 @@ check_verify_followed (const char *tmp,
 	       holds_entry (entries, "sel/f") && holds_entry (entries, "sel/a.txt"));
 	check (entries != NULL && !holds_entry (entries, "sel/again/a.txt"));
 	g_strfreev (entries);
-	check (nemo_archive_verify (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				    NULL, &reason));
-	check (reason == NULL);
+	check (verifies (archive, sources, &options));
 
 	/* Changed after it went in, through either link. */
 	write_file (outside, "f.txt", "foxtrot, longer");
-	check_refused (archive, sources, &options, "a followed file changed");
+	check_refused (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a followed file changed");
 	write_file (outside, "f.txt", "foxtrot");
 
 	/* Added under the followed folder. */
 	write_file (outside, "h.txt", "hotel");
-	check_refused (archive, sources, &options, "a file added under a followed folder");
+	check_refused (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a file added under a followed folder");
 	{
 		char *added = g_build_filename (outside, "h.txt", NULL);
 
 		g_remove (added);
 		g_free (added);
 	}
-	check (nemo_archive_verify (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				    NULL, NULL));
+	check (verifies (archive, sources, &options));
 
 	/* Missing from the archive. */
 	check (rewrite_without (path, dropped_path, "sel/out/g.txt"));
-	check_refused (dropped, sources, &options, "a followed file missing from the archive");
+	check_refused (dropped, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "a followed file missing from the archive");
 
 	/* The same archive, as if the links had been ignored. */
 	options.links.symlinks = ARC_LINK_IGNORE;
-	check_refused (archive, sources, &options, "links ignored");
+	check_refused (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, "links ignored");
 	options.links.symlinks = ARC_LINK_FOLLOW;
 
-	/* The followed folder on another filesystem. */
-#ifndef G_OS_WIN32
-	{
-		char *real = realpath (outside, NULL);
-
-		other_fs = g_strdup (real);
-		free (real);
-	}
-#else
-	other_fs = g_strdup (outside);
-#endif
-	nemo_archive_set_mounts_for_test (other_fs_mounts);
-	options.links.follow_other = FALSE;
-	compress_to (sources, archive, &options, window);
-	entries = archive_entries (path);
-	check (entries != NULL && !holds_entry (entries, "sel/out/f.txt") && !holds_entry (entries, "sel/f"));
-	g_strfreev (entries);
-	check_refused (archive, sources, &options, "a followed folder on a filesystem not followed");
-
-	options.links.follow_other = TRUE;
-	compress_to (sources, archive, &options, window);
-	check (nemo_archive_verify (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				    NULL, NULL));
-	nemo_archive_set_mounts_for_test (NULL);
-	g_clear_pointer (&other_fs, g_free);
+	check_verify_crossing (outside, path, archive, sources, &options, window);
 
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
@@ -894,7 +848,7 @@ check_verify_followed (const char *tmp,
 	g_object_unref (archive);
 	g_free (dropped_path);
 	g_free (path);
-	g_free (target);
+	/* g_free (target); */
 	g_free (file_link);
 	g_free (out_link);
 	g_free (outside);
@@ -922,6 +876,26 @@ count_entries (const char *path)
 	}
 	g_object_unref (dir);
 
+	return n;
+}
+
+/* What a folder has, by the start of the name. */
+static guint
+count_named (const char *dir,
+	     const char *prefix)
+{
+	GDir *listing = g_dir_open (dir, 0, NULL);
+	const char *name;
+	guint n = 0;
+
+	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
+		if (g_str_has_prefix (name, prefix)) {
+			n++;
+		}
+	}
+	if (listing != NULL) {
+		g_dir_close (listing);
+	}
 	return n;
 }
 
@@ -1032,6 +1006,31 @@ count_glib_warning (const char     *domain,
 	g_log_default_handler (domain, level, message, data);
 }
 
+/* Runs one job and stops it once that many files in out_dir have something in them. What was there before is all that's left. */
+static void
+run_and_stop (GList                    *sources,
+	      GFile                    *destination,
+	      const NemoArchiveOptions *options,
+	      const char               *out_dir,
+	      guint                     files,
+	      GtkWidget                *window)
+{
+	guint before = count_named (out_dir, "");
+	CancelWatch watch = { nemo_progress_info_manager_new (), out_dir, files, FALSE };
+	guint watch_id = g_timeout_add (2, cancel_once_written, &watch);
+
+	check (!run_create (sources, destination, options, window));
+	if (!watch.cancelled) {
+		g_source_remove (watch_id);
+	}
+
+	/* Stopped while writing, or this proves nothing about what is left. */
+	check (watch.cancelled);
+	check (count_entries (out_dir) == before);
+	close_dialogs ();
+	g_object_unref (watch.manager);
+}
+
 /* With old, an archive is already under the name and Replace was picked. A stop leaves it as it was. */
 static void
 check_cancel (const char        *tmp,
@@ -1049,8 +1048,7 @@ check_cancel (const char        *tmp,
 	GFile *destination = g_file_new_for_path (path);
 	GList *sources;
 	NemoArchiveOptions options;
-	CancelWatch watch = { NULL, out_dir, 1, FALSE };
-	guint watch_id;
+	guint files = 1;
 
 	nemo_archive_options_init (&options);
 	options.format = format;
@@ -1070,39 +1068,21 @@ check_cancel (const char        *tmp,
 	g_mkdir_with_parents (out_dir, 0700);
 	sources = sources_in (source_dir, names);
 
-	/* Split, it stops a few volumes in, so the cleanup has more than the
-	   first volume to find. */
+	/* Split, it stops a few volumes in, so the cleanup has more than the first volume to find. */
 	if (split_size > 0) {
-		watch.files = 4;
+		files = 4;
 	}
 	if (old != NULL) {
 		check (g_file_set_contents (path, old, -1, NULL));
-		watch.files++;
+		files++;
 	}
 
-	watch.manager = nemo_progress_info_manager_new ();
-	watch_id = g_timeout_add (2, cancel_once_written, &watch);
-
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	if (!watch.cancelled) {
-		g_source_remove (watch_id);
-	}
-
-	/* Stopped while writing, or this proves nothing about what is left. */
-	check (watch.cancelled);
-	check (!job_succeeded);
-	check (count_entries (out_dir) == (old != NULL ? 1u : 0u));
+	run_and_stop (sources, destination, &options, out_dir, files, window);
 	if (old != NULL) {
+		check (count_named (out_dir, "") == 1);
 		check (holds_text (path, old));
 	}
-	close_dialogs ();
 
-	g_object_unref (watch.manager);
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
  out:
@@ -1137,8 +1117,7 @@ error_says (const char *words)
 	return found;
 }
 
-/* A password is a requirement, so a 7-Zip line edited past {{PASSWORD}} fails
-   the job and says why, rather than writing an archive anyone can open. */
+/* A password is a requirement, so a 7-Zip line edited past {{PASSWORD}} fails the job and says why, rather than writing an archive anyone can open. */
 static void
 check_edited_line (const char *tmp,
 		   const char *old,
@@ -1172,13 +1151,7 @@ check_edited_line (const char *tmp,
 		check (g_file_set_contents (path, old, -1, NULL));
 	}
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == (old != NULL ? 1u : 0u));
 	if (old != NULL) {
 		check (holds_text (path, old));
@@ -1226,13 +1199,7 @@ check_over_itself (const char        *tmp,
 	check (g_file_set_contents (path, "the only copy of an older archive", -1, NULL));
 	sources = sources_in (out_dir, names_here);
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 1);
 	check (holds_text (path, "the only copy of an older archive"));
 	check (error_says ("is being compressed"));
@@ -1332,13 +1299,7 @@ check_older_volumes (const char        *tmp,
 		g_free (volume);
 	}
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 3);
 	for (v = 0; v < 3; v++) {
 		char *base = g_path_get_basename (volumes[v]);
@@ -1363,8 +1324,7 @@ check_older_volumes (const char        *tmp,
 }
 
 #ifndef G_OS_WIN32
-/* A source that can't be read fails the job, and the failure takes what was
-   written so far with it. */
+/* A source that can't be read fails the job, and the failure takes what was written so far with it. */
 static void
 check_unreadable (const char *label,
 		  GList      *sources,
@@ -1380,13 +1340,7 @@ check_unreadable (const char *label,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 0);
 	close_dialogs ();
 
@@ -1463,9 +1417,7 @@ remove_file (const char *dir,
 	g_free (path);
 }
 
-/* A failed delete check says what didn't match: how many selected folders
-   and files aren't in the archive, how many in it weren't selected, and
-   when those match, the sizes. */
+/* A failed delete check says what didn't match: how many selected folders and files aren't in the archive, how many in it weren't selected, and when those match, the sizes. */
 static void
 check_reasons (const char *tmp,
 	       GtkWidget  *window)
@@ -1496,8 +1448,7 @@ check_reasons (const char *tmp,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 	compress_to (sources, archive, &options, window);
-	check (nemo_archive_verify (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				    NULL, NULL));
+	check (verifies (archive, sources, &options));
 
 	/* Not in the archive: a file, a folder, and both. */
 	check (rewrite_without (path, dropped_path, "a.txt"));
@@ -1531,8 +1482,7 @@ check_reasons (const char *tmp,
 		    "1 file in the archive wasn't selected.");
 	remove_file (deep, "c.txt");
 	write_file (deep, "b.txt", "bravo");
-	check (nemo_archive_verify (archive, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE,
-				    NULL, NULL));
+	check (verifies (archive, sources, &options));
 
 	/* Counts that match, and sizes that don't. */
 	write_file (dir, "a.txt", "alpha and then some");
@@ -1625,9 +1575,7 @@ watch_prescan (NemoProgressInfo *info)
 	prescan_seen.bytes = bytes;
 }
 
-/* The pre-scan reports what it has found, through the core's walk, before
-   the first file is written, and is over once the job is. Enough files that
-   the walk reports midway too. */
+/* The pre-scan reports what it has found, through the core's walk, before the first file is written, and is over once the job is. Enough files that the walk reports midway too. */
 static void
 check_prescan_reports (const char        *tmp,
 		       NemoArchiveFormat  format,
@@ -1692,28 +1640,18 @@ time_up (gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-/* Runs the main loop for a while. With since, says whether the pre-scan
-   bar ever showed sooner than half a second after it. */
-static gboolean
-run_for (guint       msec,
-	 GtkWidget  *bar,
-	 gint64      since)
+static void
+run_for (guint msec)
 {
 	gboolean done = FALSE;
-	gboolean early = FALSE;
 
 	g_timeout_add (msec, time_up, &done);
 	while (!done) {
 		g_main_context_iteration (NULL, TRUE);
-		if (since != 0 && gtk_widget_get_visible (bar) &&
-		    g_get_monotonic_time () - since < G_USEC_PER_SEC / 2) {
-			early = TRUE;
-		}
 	}
-	return early;
 }
 
-/* Runs the main loop until the bar is shown or hidden as wanted, or cap_ms pass. Same early flag as run_for. */
+/* Runs the main loop until the bar is shown or hidden as wanted, or cap_ms pass. With since, says whether the bar ever showed sooner than half a second after it. */
 static gboolean
 wait_bar (GtkWidget *bar,
 	  gboolean   want,
@@ -1758,8 +1696,7 @@ find_named (GtkWidget  *widget,
 	return found;
 }
 
-/* The second bar shows only once the pre-scan has run half a second, so
-   one that's over sooner never flashes it, and it goes when the walk ends. */
+/* The second bar shows only once the pre-scan has run half a second, so one that's over sooner never flashes it, and it goes when the walk ends. */
 static void
 check_prescan_bar (void)
 {
@@ -1784,7 +1721,7 @@ check_prescan_bar (void)
 	nemo_progress_info_start_prescan (info);
 	nemo_progress_info_set_prescan_found (info, 2, 10);
 	nemo_progress_info_end_prescan (info);
-	run_for (800, bar, 0);
+	run_for (800);
 	check (!gtk_widget_get_visible (bar));
 
 	/* Still going after half a second. */
@@ -1805,29 +1742,9 @@ check_prescan_bar (void)
 
  out:
 	nemo_progress_info_finish (info);
-	run_for (200, bar, 0);
+	run_for (200);
 	gtk_widget_destroy (window);
 	g_object_unref (info);
-}
-
-/* What a folder has, by the start of the name. */
-static guint
-count_named (const char *dir,
-	     const char *prefix)
-{
-	GDir *listing = g_dir_open (dir, 0, NULL);
-	const char *name;
-	guint n = 0;
-
-	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
-		if (g_str_has_prefix (name, prefix)) {
-			n++;
-		}
-	}
-	if (listing != NULL) {
-		g_dir_close (listing);
-	}
-	return n;
 }
 
 /* Past 999, 7-Zip's numbers get a fourth digit and rar's all have 4 from the start. Every volume gets its name, and a stop takes them all away. */
@@ -1851,8 +1768,6 @@ check_many_volumes (const char        *tmp,
 	GList *sources = sources_in (source_dir, names);
 	GList *more = sources_in (long_dir, names);
 	NemoArchiveOptions options;
-	CancelWatch watch = { NULL, stop_dir, 1050, FALSE };
-	guint watch_id;
 
 	nemo_archive_options_init (&options);
 	options.format = format;
@@ -1885,20 +1800,7 @@ check_many_volumes (const char        *tmp,
 		g_free (first);
 	}
 
-	watch.manager = nemo_progress_info_manager_new ();
-	watch_id = g_timeout_add (2, cancel_once_written, &watch);
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (more, stopped, &options, GTK_WINDOW (window), archive_done, NULL);
-	wait_for_end ();
-	if (!watch.cancelled) {
-		g_source_remove (watch_id);
-	}
-	check (watch.cancelled);
-	check (!job_succeeded);
-	check (count_named (stop_dir, "") == 0);
-	close_dialogs ();
-	g_object_unref (watch.manager);
+	run_and_stop (more, stopped, &options, stop_dir, 1050, window);
 
  out:
 	nemo_archive_options_clear (&options);
@@ -1968,18 +1870,6 @@ check_long_names (const char *tmp,
 }
 
 #endif
-
-static char *core_details;
-
-static void
-core_keep_error (G_GNUC_UNUSED gpointer data,
-		 G_GNUC_UNUSED const char *primary,
-		 const char *details)
-{
-	core_errors++;
-	g_free (core_details);
-	core_details = g_strdup (details);
-}
 
 /* One archive through the core, with no window. TRUE when it worked. */
 static gboolean

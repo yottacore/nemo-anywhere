@@ -68,6 +68,7 @@
 #include "nemo-template-config-widget.h"
 
 #include "test-scratch.h"
+#include "test-gui.h"
 #include "test-check.h"
 
 /* The same floor the dialog is written with, for a 96dpi screen. */
@@ -96,19 +97,6 @@ nemo_prefs_file_cache_setup (G_GNUC_UNUSED GtkBuilder *builder)
 void
 nemo_prefs_current_folder_setup (G_GNUC_UNUSED GtkBuilder *builder, G_GNUC_UNUSED GtkWidget *dialog, G_GNUC_UNUSED GtkWindow *parent)
 {
-}
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
 }
 
 static GtkWidget *
@@ -156,7 +144,7 @@ open_dialog (void)
 	GtkWidget *dialog = NULL;
 
 	nemo_file_management_properties_dialog_show (NULL, NULL);
-	settle ();
+	test_settle ();
 
 	windows = gtk_window_list_toplevels ();
 	for (l = windows; l != NULL; l = l->next) {
@@ -190,32 +178,6 @@ test_widgets (GtkWidget *dialog)
 
 /* With the keyboard in another window, GTK reports focus moves that didn't
  * happen, so the Tab walk below asks for it first and waits. */
-static gboolean
-take_keyboard (GtkWidget *window)
-{
-	/* A session that never gives it, such as another user's locked console, would otherwise cost 5 s a try. */
-	static gboolean ever_had, never_will;
-	int i;
-
-	gtk_window_present (GTK_WINDOW (window));
-	for (i = 0; i < 500 && !never_will && !gtk_window_has_toplevel_focus (GTK_WINDOW (window)); i++) {
-		if (i % 10 == 0 && gtk_widget_get_mapped (window)) {
-			gdk_window_focus (gtk_widget_get_window (window), GDK_CURRENT_TIME);
-		}
-		g_usleep (10000);
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-	}
-	if (gtk_window_has_toplevel_focus (GTK_WINDOW (window))) {
-		ever_had = TRUE;
-	} else if (!ever_had) {
-		never_will = TRUE;
-	}
-
-	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));
-}
-
 static void
 collect_rows (GtkWidget *widget, gpointer data)
 {
@@ -261,7 +223,7 @@ send_key (GtkWidget *dialog, guint keyval, GdkModifierType state)
 	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (gdk_display_get_default ())));
 	gtk_main_do_event (event);
 	gdk_event_free (event);
-	settle ();
+	test_settle ();
 
 	return coded;
 }
@@ -322,7 +284,7 @@ test_tabs_take_no_focus (GtkWidget *dialog)
 	}
 
 	/* Tab right round the dialog, twice, never stopping on a tab. */
-	if (take_keyboard (dialog)) {
+	if (test_take_keyboard (dialog)) {
 		gtk_window_set_focus (GTK_WINDOW (dialog), NULL);
 		for (i = 0; i < 400; i++) {
 			GtkWidget *focus;
@@ -479,7 +441,7 @@ click_row (GtkWidget *sidebar, const char *title)
 	check (row != NULL);
 	if (row != NULL) {
 		g_signal_emit_by_name (gtk_widget_get_parent (row), "row-activated", row);
-		settle ();
+		test_settle ();
 	}
 }
 
@@ -564,13 +526,13 @@ test_sub_tabs (GtkWidget *dialog)
 	/* A hidden page has no row and the keys pass it by. */
 	click_row (sidebar, "Toolbar");
 	gtk_widget_hide (find_named (dialog, "scrolledwindow5"));
-	settle ();
+	test_settle ();
 	check (row_titled (sidebar, "Preview") != NULL &&
 	       !gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 	send_key (dialog, GDK_KEY_Page_Up, GDK_CONTROL_MASK);
 	check_showing (stack, "list-columns/list-columns-search");
 	gtk_widget_show (find_named (dialog, "scrolledwindow5"));
-	settle ();
+	test_settle ();
 	check (gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 
 	/* Every page fits at the opening size, unless the screen kept the
@@ -599,7 +561,7 @@ test_sub_tabs (GtkWidget *dialog)
 				continue;
 			}
 			nemo_tab_list_show_page (NEMO_TAB_LIST (sidebar), page);
-			settle ();
+			test_settle ();
 			scrolled = GTK_IS_SCROLLED_WINDOW (page) ? page : gtk_widget_get_ancestor (page, GTK_TYPE_SCROLLED_WINDOW);
 			adj = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scrolled));
 			if (gtk_adjustment_get_upper (adj) > gtk_adjustment_get_page_size (adj) + 1) {
@@ -1042,7 +1004,7 @@ test_search (GtkWidget *dialog)
 	check (!gtk_widget_get_visible (results));
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	settle ();
+	test_settle ();
 	check (gtk_widget_get_visible (results));
 	check (!gtk_widget_get_visible (stack));
 	texts = match_rows (dialog);
@@ -1065,7 +1027,7 @@ test_search (GtkWidget *dialog)
 
 	/* Matched as typed, then loosely. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "rvrs srt");
-	settle ();
+	test_settle ();
 	texts = match_rows (dialog);
 	check (texts->len >= 1);
 	if (texts->len >= 1) {
@@ -1074,7 +1036,7 @@ test_search (GtkWidget *dialog)
 	g_ptr_array_free (texts, TRUE);
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "zqxjzqxj");
-	settle ();
+	test_settle ();
 	texts = match_rows (dialog);
 	check (texts->len == 0);
 	g_ptr_array_free (texts, TRUE);
@@ -1082,9 +1044,9 @@ test_search (GtkWidget *dialog)
 	/* Enter goes to the first match, and leaves the search. */
 	click_row (sidebar, "Advanced");
 	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	settle ();
+	test_settle ();
 	g_signal_emit_by_name (entry, "activate");
-	settle ();
+	test_settle ();
 	check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
 	check (gtk_widget_get_visible (stack));
 	check (!gtk_widget_get_visible (results));
@@ -1094,15 +1056,15 @@ test_search (GtkWidget *dialog)
 
 	/* Enter in the empty field goes nowhere. */
 	click_row (sidebar, "Advanced");
-	settle ();
+	test_settle ();
 	GtkWidget *before = gtk_stack_get_visible_child (GTK_STACK (stack));
 	g_signal_emit_by_name (entry, "activate");
-	settle ();
+	test_settle ();
 	check (gtk_stack_get_visible_child (GTK_STACK (stack)) == before);
 
 	/* A click on a match does the same. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	settle ();
+	test_settle ();
 	{
 		GtkWidget *box = find_named (dialog, "settings_search_results");
 		GtkListBoxRow *second = gtk_list_box_get_row_at_index (GTK_LIST_BOX (box), 1);
@@ -1110,7 +1072,7 @@ test_search (GtkWidget *dialog)
 		check (second != NULL);
 		if (second != NULL) {
 			g_signal_emit_by_name (box, "row-activated", second);
-			settle ();
+			test_settle ();
 			check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
 			check (!gtk_widget_get_visible (results));
 			check_showing (stack, "views/views-current");
@@ -1119,7 +1081,7 @@ test_search (GtkWidget *dialog)
 
 	/* Picking a tab leaves the search too. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "trash");
-	settle ();
+	test_settle ();
 	click_row (sidebar, "Behavior");
 	check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
 	check (gtk_widget_get_visible (stack));
@@ -1131,7 +1093,7 @@ test_search (GtkWidget *dialog)
 	/* The first Escape only empties the field. */
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 	gtk_entry_set_text (GTK_ENTRY (entry), "trash");
-	settle ();
+	test_settle ();
 	check (send_key (dialog, GDK_KEY_Escape, 0));
 	check (dialog != NULL);
 	if (dialog != NULL) {
@@ -1229,7 +1191,7 @@ test_search_aliases (GtkWidget *dialog)
 	g_ptr_array_free (entries, TRUE);
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "zebra stripes");
-	settle ();
+	test_settle ();
 	texts = match_rows (dialog);
 	check (texts->len >= 1);
 	if (texts->len >= 1) {
@@ -1244,7 +1206,7 @@ test_search_aliases (GtkWidget *dialog)
 		gboolean found = FALSE;
 
 		gtk_entry_set_text (GTK_ENTRY (entry), keyboard_words[i]);
-		settle ();
+		test_settle ();
 		texts = match_rows (dialog);
 		for (j = 0; j < texts->len; j++) {
 			const char *text = texts->pdata[j];
@@ -1259,7 +1221,7 @@ test_search_aliases (GtkWidget *dialog)
 	}
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "");
-	settle ();
+	test_settle ();
 }
 
 /* A settings change shows in the controls at once, so only queued events need to run. */
@@ -1561,7 +1523,7 @@ test_revert_arrows (GtkWidget *dialog)
 	check (tried > 50);
 
 	nemo_config_reset_all ();
-	settle ();
+	test_settle ();
 
 	g_hash_table_destroy (arrows);
 	g_hash_table_destroy (radio_groups);
@@ -1611,7 +1573,7 @@ test_revert_by_key (GtkWidget *dialog)
 
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (control), !was);
 	check (gtk_widget_get_sensitive (arrow));
-	if (!take_keyboard (dialog)) {
+	if (!test_take_keyboard (dialog)) {
 		g_print ("SKIP: Space on an arrow, since the dialog never got the keyboard\n");
 		nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
 		return;
@@ -1974,7 +1936,7 @@ test_grayed_rows (GtkWidget *dialog)
 	g_print ("grayed rows: %u looked at\n", grayed);
 	check (grayed >= 10);
 	nemo_config_reset_all ();
-	settle ();
+	test_settle ();
 }
 
 static gboolean
@@ -2075,8 +2037,8 @@ test_grayed_tip_shows (GtkWidget *dialog)
 		return;
 	}
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
-	take_keyboard (dialog);
-	settle ();
+	test_take_keyboard (dialog);
+	test_settle ();
 	check (!gtk_widget_is_sensitive (inherit));
 
 	for (tries = 0; tries < 3 && grayed == NULL; tries++) {
@@ -2191,7 +2153,7 @@ click_field (GtkWidget *dialog, GtkWidget *field, GtkWidget *elsewhere, ClickKin
 	int tries;
 
 	for (tries = 0; tries < 5; tries++) {
-		if (!take_keyboard (dialog)) {
+		if (!test_take_keyboard (dialog)) {
 			continue;
 		}
 		gtk_editable_set_position (GTK_EDITABLE (field), 0);
@@ -2238,7 +2200,7 @@ test_select_all_on_click (GtkWidget *dialog)
 
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "behavior");
 	gtk_stack_set_visible_child_name (GTK_STACK (find_named (dialog, "behavior_stack")), "behavior-programs");
-	settle ();
+	test_settle ();
 	gtk_entry_set_text (GTK_ENTRY (terminal), "xterm -e some-long-command --with-flags");
 
 	if (click_field (dialog, terminal, elsewhere, CLICK_IN)) {
@@ -2257,7 +2219,7 @@ test_select_all_on_click (GtkWidget *dialog)
 	nemo_config_reset (nemo_config_get_group ("terminal"), "exec");
 
 	nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")), spin);
-	settle ();
+	test_settle ();
 	fields[0] = spin;
 	fields[1] = search;
 	fields[2] = NULL;
@@ -2265,7 +2227,7 @@ test_select_all_on_click (GtkWidget *dialog)
 		if (fields[i] == search) {
 			/* Its matches take the pages' place. */
 			gtk_entry_set_text (GTK_ENTRY (search), "zqxjzqxj");
-			settle ();
+			test_settle ();
 		}
 		if (!click_field (dialog, fields[i], elsewhere, CLICK_IN)) {
 			continue;
@@ -2282,7 +2244,7 @@ test_select_all_on_click (GtkWidget *dialog)
 	}
 	gtk_entry_set_text (GTK_ENTRY (search), "");
 	gtk_widget_grab_focus (elsewhere);
-	settle ();
+	test_settle ();
 }
 
 static int scrolls_seen;
@@ -2355,7 +2317,7 @@ test_wheel_guard (GtkWidget *dialog)
 	}
 	g_signal_handlers_disconnect_by_func (page, count_scroll, NULL);
 	nemo_config_reset_all ();
-	settle ();
+	test_settle ();
 }
 
 static void
@@ -2477,7 +2439,7 @@ kb_edit (GtkWidget *dialog, GtkWidget *tree, GtkTreeModel *model, const char *na
 	gtk_tree_path_free (path);
 	send_key (dialog, GDK_KEY_Return, 0);
 	send_key (dialog, key, mods);
-	settle ();
+	test_settle ();
 }
 
 static void
@@ -2534,7 +2496,7 @@ test_keyboard (GtkWidget *dialog)
 		return;
 	}
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
-	settle ();
+	test_settle ();
 
 	model = gtk_tree_view_get_model (GTK_TREE_VIEW (tree));
 	g_print ("Keyboard tab: %d rows\n", gtk_tree_model_iter_n_children (model, NULL));
@@ -2551,7 +2513,7 @@ test_keyboard (GtkWidget *dialog)
 	check (kb_is (model, "Rename", GDK_KEY_F2, 0, FALSE));
 
 	gtk_widget_grab_focus (tree);
-	settle ();
+	test_settle ();
 	if (!gtk_widget_has_focus (tree)) {
 		g_print ("SKIP: changing keys, since the dialog never got the keyboard\n");
 		gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
@@ -2578,7 +2540,7 @@ test_keyboard (GtkWidget *dialog)
 	/* 2026112312181296: a taken key moves, from every row that had it. The
 	   file can give one key to 2 rows, as Bare's Ctrl+H stands in for. */
 	gtk_accel_map_change_entry ("<Actions>/TestActions/Bare", GDK_KEY_h, GDK_CONTROL_MASK, TRUE);
-	settle ();
+	test_settle ();
 	kb_edit (dialog, tree, model, "Cut", GDK_KEY_h, GDK_CONTROL_MASK);
 	g_print ("Taken: %s\n", gtk_label_get_text (GTK_LABEL (note)));
 	check (kb_is (model, "Cut", GDK_KEY_h, GDK_CONTROL_MASK, TRUE));
@@ -2589,7 +2551,7 @@ test_keyboard (GtkWidget *dialog)
 
 	/* The revert arrow takes it back the same way. */
 	kb_click_reset (tree, model, "Hidden");
-	settle ();
+	test_settle ();
 	g_print ("Taken back: %s\n", gtk_label_get_text (GTK_LABEL (note)));
 	check (kb_is (model, "Hidden", GDK_KEY_h, GDK_CONTROL_MASK, FALSE));
 	check (kb_is (model, "Cut", 0, 0, TRUE));
@@ -2625,7 +2587,7 @@ test_keyboard (GtkWidget *dialog)
 	check (kb_is (model, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
 
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
-	settle ();
+	test_settle ();
 }
 
 static void
@@ -2643,7 +2605,7 @@ test_escape_closes (GtkWidget *dialog)
 	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (gdk_display_get_default ())));
 	gtk_main_do_event (event);
 	gdk_event_free (event);
-	settle ();
+	test_settle ();
 
 	check (dialog == NULL);
 	if (dialog != NULL) {
@@ -2704,10 +2666,10 @@ test_enter_closes (void)
 	g_print ("Enter: %u fields\n", fields);
 	check (fields >= 8);
 
-	if (!take_keyboard (dialog)) {
+	if (!test_take_keyboard (dialog)) {
 		g_print ("SKIP: Enter in a field, since the dialog never got the keyboard\n");
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 		return;
 	}
 
@@ -2718,12 +2680,12 @@ test_enter_closes (void)
 	check (search != NULL && stack != NULL && tree != NULL);
 	if (search == NULL || stack == NULL || tree == NULL) {
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 		return;
 	}
 	gtk_widget_grab_focus (search);
 	gtk_entry_set_text (GTK_ENTRY (search), "reverse sort");
-	settle ();
+	test_settle ();
 	send_key (dialog, GDK_KEY_Return, 0);
 	wait_for_close (&dialog);
 	check (dialog != NULL);
@@ -2733,7 +2695,7 @@ test_enter_closes (void)
 	check_showing (stack, "views/views-default");
 
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
-	settle ();
+	test_settle ();
 	gtk_widget_grab_focus (tree);
 	{
 		GtkTreePath *first = gtk_tree_path_new_first ();
@@ -2741,7 +2703,7 @@ test_enter_closes (void)
 		gtk_tree_view_set_cursor (GTK_TREE_VIEW (tree), first, NULL, FALSE);
 		gtk_tree_path_free (first);
 	}
-	settle ();
+	test_settle ();
 	send_key (dialog, GDK_KEY_Return, 0);
 	send_key (dialog, GDK_KEY_Return, 0);
 	wait_for_close (&dialog);
@@ -2751,14 +2713,14 @@ test_enter_closes (void)
 	}
 	gtk_button_clicked (GTK_BUTTON (find_widget_named (dialog, "keyboard_reset_all")));
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
-	settle ();
+	test_settle ();
 
 	/* A number typed and not yet taken is taken, then the window closes. */
 	spin = find_named (dialog, "icon_view_size_spinbutton");
 	check (spin != NULL);
 	if (spin == NULL) {
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 		return;
 	}
 	gtk_widget_grab_focus (spin);
@@ -2773,7 +2735,7 @@ test_enter_closes (void)
 	if (dialog != NULL) {
 		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 	}
 
 	dialog = open_dialog ();
@@ -2784,16 +2746,16 @@ test_enter_closes (void)
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 	terminal = find_named (dialog, "terminal_exec_entry");
 	check (terminal != NULL);
-	if (terminal != NULL && !take_keyboard (dialog)) {
+	if (terminal != NULL && !test_take_keyboard (dialog)) {
 		g_print ("SKIP: Enter on the keypad, since the dialog never got the keyboard\n");
 		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 		return;
 	}
 	if (terminal != NULL) {
 		nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")), terminal);
-		settle ();
+		test_settle ();
 		gtk_widget_grab_focus (terminal);
 #ifdef G_OS_WIN32
 		/* GDK's win32 keymap turns VK_RETURN into Return only, so a made-up KP_Enter matches no binding. */
@@ -2808,7 +2770,7 @@ test_enter_closes (void)
 		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 		gtk_widget_destroy (dialog);
 	}
-	settle ();
+	test_settle ();
 }
 
 static gint64 fake_now;
@@ -2827,7 +2789,7 @@ open_short_dialog (void)
 
 	if (dialog != NULL) {
 		gtk_window_resize (GTK_WINDOW (dialog), 1000, 300);
-		settle ();
+		test_settle ();
 	}
 	return dialog;
 }
@@ -2861,7 +2823,7 @@ test_reopen (void)
 	}
 	nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")),
 				 find_named (dialog, "behavior_files_scrolledwindow"));
-	settle ();
+	test_settle ();
 	adj = files_scroll (dialog);
 	check (adj != NULL);
 	if (adj == NULL) {
@@ -2874,9 +2836,9 @@ test_reopen (void)
 	check (wanted >= 20);
 	gtk_adjustment_set_value (adj, wanted);
 	gtk_entry_set_text (GTK_ENTRY (find_named (dialog, "settings_search_entry")), "trash");
-	settle ();
+	test_settle ();
 	gtk_widget_destroy (dialog);
-	settle ();
+	test_settle ();
 
 	fake_now += 59 * G_USEC_PER_SEC;
 	dialog = open_short_dialog ();
@@ -2896,9 +2858,9 @@ test_reopen (void)
 	/* Another sub-tab, closed and opened past the minute. */
 	nemo_tab_list_show_page (NEMO_TAB_LIST (find_named (dialog, "page_sidebar")),
 				 find_named (dialog, "list_columns_search_scrolledwindow"));
-	settle ();
+	test_settle ();
 	gtk_widget_destroy (dialog);
-	settle ();
+	test_settle ();
 	fake_now += 61 * G_USEC_PER_SEC;
 	dialog = open_short_dialog ();
 	check (dialog != NULL);
@@ -2907,7 +2869,7 @@ test_reopen (void)
 		adj = files_scroll (dialog);
 		check (adj != NULL && gtk_adjustment_get_value (adj) == 0);
 		gtk_widget_destroy (dialog);
-		settle ();
+		test_settle ();
 	}
 
 	nemo_file_management_properties_set_clock_for_test (NULL);
@@ -2946,7 +2908,7 @@ test_size (int xft_dpi)
 	check (height >= floor_height);
 
 	gtk_widget_destroy (dialog);
-	settle ();
+	test_settle ();
 }
 
 int
