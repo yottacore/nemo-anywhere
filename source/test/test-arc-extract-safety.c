@@ -757,6 +757,8 @@ check_damaged_7z (void)
 	check (!ok);
 	check (errors_shown == 1);
 	check (lists ("dest14", ""));
+	/* A 7z that isn't a rar is no news. */
+	check (last_details != NULL && strstr (last_details, "not RAR archive") == NULL);
 
 	make_dir ("dest15");
 	put ("dest15/data.txt", old);
@@ -1140,6 +1142,8 @@ check_wrong_password_asked_again (void)
 	check (!ok);
 	check (passwords_asked == 3);
 	check (lists ("dest24", ""));
+	/* What it says is about the password, whatever else had a go at the archive. */
+	check (last_details != NULL && (strstr (last_details, "assphrase") != NULL || strstr (last_details, "assword") != NULL));
 	check (g_get_monotonic_time () - started < 2 * G_USEC_PER_SEC);
 
 	g_free (locked);
@@ -1438,6 +1442,57 @@ check_hole_at_end (void)
 	g_free (bytes);
 	g_free (path);
 	g_free (tar);
+}
+
+/* Some readers give an offset past the data at the end of a file: a warc's counts its separator, and a xar's every file so far. That isn't a hole. */
+static void
+check_no_hole_at_end (int       (*set_format) (struct archive *),
+		      const char *name)
+{
+	const char *files[] = { "first.txt", "second.txt" };
+	char *path = at (name);
+	char *dest = g_strconcat (name, "-dest", NULL);
+	struct archive *a = archive_write_new ();
+	guint i;
+
+	if (set_format (a) != ARCHIVE_OK) {
+		g_print ("# this libarchive can't write a %s, its case skipped\n", name);
+		archive_write_free (a);
+		g_free (dest);
+		g_free (path);
+		return;
+	}
+	check (archive_write_open_filename (a, path) == ARCHIVE_OK);
+	for (i = 0; i < G_N_ELEMENTS (files); i++) {
+		struct archive_entry *e = archive_entry_new ();
+
+		archive_entry_set_pathname (e, files[i]);
+		archive_entry_set_size (e, (la_int64_t) strlen (files[i]));
+		archive_entry_set_filetype (e, AE_IFREG);
+		archive_entry_set_perm (e, 0644);
+		check (archive_write_header (a, e) == ARCHIVE_OK);
+		check (archive_write_data (a, files[i], strlen (files[i])) == (la_ssize_t) strlen (files[i]));
+		archive_entry_free (e);
+	}
+	archive_done (a);
+
+	make_dir (dest);
+	check (run_extract (path, dest, NULL));
+	for (i = 0; i < G_N_ELEMENTS (files); i++) {
+		char *rel = g_build_filename (dest, files[i], NULL);
+		char *out = at (rel);
+		char *got = NULL;
+		gsize len = 0;
+
+		check (g_file_get_contents (out, &got, &len, NULL));
+		check (len == strlen (files[i]) && memcmp (got, files[i], len) == 0);
+		g_free (got);
+		g_free (out);
+		g_free (rel);
+	}
+
+	g_free (dest);
+	g_free (path);
 }
 
 #ifndef G_OS_WIN32
@@ -1877,6 +1932,8 @@ main (int    argc,
 	check_read_only_folder ();
 #endif
 	check_hole_at_end ();
+	check_no_hole_at_end (archive_write_set_format_xar, "sizes.xar");
+	check_no_hole_at_end (archive_write_set_format_warc, "sizes.warc");
 #ifndef G_OS_WIN32
 	check_cancel_in_a_read ();
 #endif
