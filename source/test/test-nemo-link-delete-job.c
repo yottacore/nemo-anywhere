@@ -370,48 +370,6 @@ test_metadata (const char *root)
 	return 0;
 }
 
-/* Somewhere on another file system than root, or NULL. */
-static char *
-other_volume (const char *root)
-{
-#ifdef G_OS_WIN32
-	wchar_t *wide_root;
-	DWORD drives, root_serial = 0;
-	char letter;
-
-	wide_root = g_utf8_to_utf16 (root, 3, NULL, NULL, NULL);
-	if (wide_root == NULL ||
-	    !GetVolumeInformationW (wide_root, NULL, 0, &root_serial, NULL, NULL, NULL, 0)) {
-		g_free (wide_root);
-		return NULL;
-	}
-	g_free (wide_root);
-
-	drives = GetLogicalDrives ();
-	for (letter = 'C'; letter <= 'Z'; letter++) {
-		wchar_t drive[] = { (wchar_t) letter, L':', L'\\', 0 };
-		DWORD serial = 0;
-
-		if (!(drives & (1u << (letter - 'A'))) || GetDriveTypeW (drive) != DRIVE_FIXED) {
-			continue;
-		}
-		if (GetVolumeInformationW (drive, NULL, 0, &serial, NULL, NULL, NULL, 0) &&
-		    serial != root_serial) {
-			return g_strdup_printf ("%c:\\", letter);
-		}
-	}
-	return NULL;
-#else
-	GStatBuf root_st, other_st;
-
-	if (g_stat (root, &root_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
-	    root_st.st_dev != other_st.st_dev) {
-		return g_strdup ("/dev/shm");
-	}
-	return NULL;
-#endif
-}
-
 /* A folder link moved to another file system, told to take what's in it. It
    goes as a link, and the folder it pointed at keeps its contents. */
 static int
@@ -423,7 +381,7 @@ test_move (const char *root, const char *outside, const char *precious, const ch
 	NemoLinkKind landed_kind;
 	char *base, *other, *link, *moved_link, *moved_file;
 
-	base = other_volume (root);
+	base = test_other_volume (root);
 	if (base == NULL) {
 		g_printerr ("SKIP: no second file system here\n");
 		return 77;

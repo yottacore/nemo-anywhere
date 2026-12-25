@@ -33,23 +33,17 @@ ready (G_GNUC_UNUSED NemoDirectory *directory, G_GNUC_UNUSED GList *files, G_GNU
 	done = TRUE;
 }
 
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	done = TRUE;
-	return G_SOURCE_REMOVE;
-}
-
 static void
 run_until_done (int seconds)
 {
-	guint timeout = g_timeout_add_seconds (seconds, give_up, NULL);
+	gint64 end = test_deadline (seconds);
 
 	done = FALSE;
-	while (!done) {
-		g_main_context_iteration (NULL, TRUE);
+	while (!done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (10000);
+		}
 	}
-	g_source_remove (timeout);
 }
 
 static gboolean
@@ -95,8 +89,6 @@ main (int argc, char **argv)
 	if (!make_link (link, dead)) {
 		g_print ("nemo-metadata-ready-win32: skipped, cannot create a link "
 			 "(needs Developer Mode or elevation)\n");
-		g_rmdir (sub);
-		g_rmdir (tmp);
 		g_free (link);
 		g_free (sub);
 		g_free (tmp);
@@ -136,11 +128,8 @@ main (int argc, char **argv)
 	nemo_directory_unref (directory);
 
 	g_free (uri);
-	g_rmdir (link);
 	g_free (link);
-	g_rmdir (sub);
 	g_free (sub);
-	g_rmdir (tmp);
 	g_free (tmp);
 
 	if (failures == 0)

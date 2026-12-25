@@ -54,16 +54,14 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
+#include "test-varied-files.h"
 #include "test-check.h"
 
 #define LEVELS 4
@@ -86,78 +84,44 @@
 #define BAR_MS  180.0
 
 #if defined (__linux__) || defined (__FreeBSD__)
-static gboolean
-alive (GPid pid)
-{
-	int status;
+/* The best of each kind, in milliseconds, and -1 until there is one. */
+typedef struct {
+	double levels_all;
+	double plain_all;
+	double slow_pictures_first;
+	double slow_plain_first;
+} Times;
 
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
+/* Makes top and all the folders in it, and adds their names to steps, for the probe. */
 static void
-stop (GPid pid)
+make_folders (const char *top, GString *steps)
 {
+	g_autofree char *loose = g_build_filename (top, "loose file.txt", NULL);
+	g_autofree char *slow_pictures = g_build_filename (top, "slow pictures", NULL);
+	g_autofree char *slow_plain = g_build_filename (top, "slow plain", NULL);
 	int i;
 
-	if (pid <= 0) {
-		return;
+	check (g_mkdir_with_parents (top, 0700) == 0);
+	check (g_file_set_contents (loose, "loose", -1, NULL));
+	for (i = 0; i < LEVELS; i++) {
+		g_autofree char *name = g_strdup_printf ("level %d", i);
+		g_autofree char *folder = g_build_filename (top, name, NULL);
+		g_autofree char *inner = g_build_filename (folder, "inner", NULL);
+
+		test_varied_files (folder, i, FILES - 1, TRUE);
+		test_varied_files (inner, i, INNER_FILES, FALSE);
+		g_string_append_printf (steps, "%s|", name);
 	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
+	for (i = 0; i < PLAIN; i++) {
+		g_autofree char *name = g_strdup_printf ("plain %d", i);
+		g_autofree char *folder = g_build_filename (top, name, NULL);
+
+		test_varied_files (folder, LEVELS + i, FILES, FALSE);
+		g_string_append_printf (steps, "%s|", name);
 	}
-	g_spawn_close_pid (pid);
-}
-
-/* One blue pixel. */
-static const guint8 pixel_png[] = {
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-	0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x90, 0xd3, 0x38, 0x01,
-	0x00, 0x01, 0x76, 0x01, 0x0f, 0xf2, 0x94, 0x99, 0xe3, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
-	0x44, 0xae, 0x42, 0x60, 0x82,
-};
-
-/* Names, sizes and dates that differ, so no 2 rows measure or sort alike.
-   With varied set, a few are pictures, which wait for a thumbnail lookup in a
-   folder's first load. */
-static void
-make_folder (const char *parent, const char *name, int number, int files, gboolean varied)
-{
-	static const char *stems[] = { "alpha", "Bravo", "charlie notes", "delta_7", "Echo", "foxtrot (2)" };
-	static const char *exts[] = { ".txt", ".c", ".md", ".log", "", ".csv", ".png" };
-	char *folder = g_build_filename (parent, name, NULL);
-	int i;
-
-	g_mkdir_with_parents (folder, 0700);
-	for (i = 0; i < files; i++) {
-		const char *stem = stems[(i + number) % G_N_ELEMENTS (stems)];
-		const char *ext = varied ? exts[i % G_N_ELEMENTS (exts)] : ".txt";
-		char *file = g_strdup_printf ("%s %d%s", stem, i, ext);
-		char *path = g_build_filename (folder, file, NULL);
-		char *text = g_strnfill ((gsize) (i * 37 + number) % 5000, 'x');
-		GFile *location = g_file_new_for_path (path);
-		guint64 when = 1600000000 + (guint64) (i * 86400 * 7 + number * 3600);
-
-		if (g_str_has_suffix (file, ".png")) {
-			check (g_file_set_contents (path, (const char *) pixel_png, sizeof pixel_png, NULL));
-		} else {
-			check (g_file_set_contents (path, text, -1, NULL));
-		}
-		g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED, when,
-					     G_FILE_QUERY_INFO_NONE, NULL, NULL);
-		g_object_unref (location);
-		g_free (text);
-		g_free (path);
-		g_free (file);
-	}
-	g_free (folder);
+	test_varied_files (slow_pictures, 10, FILES, TRUE);
+	test_varied_files (slow_plain, 11, FILES, FALSE);
+	g_string_append (steps, "slow pictures|slow plain");
 }
 
 /* Lowest of a kind so far, or -1. */
@@ -177,194 +141,154 @@ check_bar (const char *what, double value)
 		failures++;
 	}
 }
+
+static void
+cant_read (const char *line)
+{
+	g_printerr ("FAIL: can't read \"%s\"\n", line);
+	failures++;
+}
+
+/* "name|size text". FALSE when it isn't that. */
+static gboolean
+check_count (const char *line)
+{
+	g_auto (GStrv) fields = g_strsplit (line, "|", 2);
+	g_autofree char *want = NULL;
+
+	if (g_strv_length (fields) != 2) {
+		return FALSE;
+	}
+	want = g_strdup_printf ("%d items", strcmp (fields[0], "inner") == 0 ? INNER_FILES : FILES);
+	g_print ("%s: %s\n", fields[0], fields[1]);
+	if (strcmp (fields[1], want) != 0) {
+		g_printerr ("FAIL: %s shows \"%s\" for its size, expected \"%s\"\n", fields[0], fields[1], want);
+		failures++;
+	}
+
+	return TRUE;
+}
+
+/* "name|first ms|all ms". FALSE when it isn't that. */
+static gboolean
+read_opened (const char *line, Times *times)
+{
+	g_auto (GStrv) fields = g_strsplit (line, "|", 3);
+	double first, all;
+
+	if (g_strv_length (fields) != 3) {
+		return FALSE;
+	}
+	first = g_ascii_strtod (fields[1], NULL);
+	all = g_ascii_strtod (fields[2], NULL);
+	g_print ("%s: first row %.1f ms, all %.1f ms\n", fields[0], first, all);
+	if (g_str_has_prefix (fields[0], "slow ")) {
+		/* Else the hold never happened and the check proves nothing. */
+		check (all >= HOLD_MS);
+		keep_best (strcmp (fields[0], "slow plain") == 0 ? &times->slow_plain_first : &times->slow_pictures_first, first);
+	} else if (g_str_has_prefix (fields[0], "plain ")) {
+		keep_best (&times->plain_all, all);
+	} else {
+		keep_best (&times->levels_all, all);
+	}
+
+	return TRUE;
+}
+
+/* The probe's lines. How many there are of each kind is checked once it's done. */
+static void
+read_lines (const char *text, Times *times)
+{
+	g_auto (GStrv) lines = g_strsplit (text, "\n", -1);
+	int i, opened = 0, counts = 0;
+
+	for (i = 0; lines[i] != NULL; i++) {
+		if (g_str_has_prefix (lines[i], "FAIL ")) {
+			g_printerr ("%s\n", lines[i]);
+			failures++;
+		} else if (g_str_has_prefix (lines[i], "count ")) {
+			if (check_count (lines[i] + strlen ("count "))) {
+				counts++;
+			} else {
+				cant_read (lines[i]);
+			}
+		} else if (g_str_has_prefix (lines[i], "opened ")) {
+			if (read_opened (lines[i] + strlen ("opened "), times)) {
+				opened++;
+			} else {
+				cant_read (lines[i]);
+			}
+		}
+	}
+	if (strstr (text, "done\n") == NULL) {
+		return;
+	}
+	if (opened != LEVELS + PLAIN + 2) {
+		g_printerr ("FAIL: %d folders opened, expected %d\n", opened, LEVELS + PLAIN + 2);
+		failures++;
+	}
+	if (counts != 2 * LEVELS + PLAIN + 2) {
+		g_printerr ("FAIL: %d item counts read, expected %d\n", counts, 2 * LEVELS + PLAIN + 2);
+		failures++;
+	}
+}
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
-	char *root, *top, *out, *path, *wanted, *count_want;
-	char *text = NULL;
-	char **envp, **lines;
-	char *spawn_argv[4];
-	GString *steps;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	double levels_all = -1, plain_all = -1, slow_pictures_first = -1, slow_plain_first = -1;
-	int i, opened = 0, counts = 0;
+	g_autoptr (GString) steps = g_string_new (NULL);
+	g_autofree char *root = NULL;
+	g_autofree char *top = NULL;
+	g_autofree char *out = NULL;
+	g_autofree char *wanted = g_strdup_printf ("%d", FILES);
+	g_autofree char *text = NULL;
+	Times times = { -1, -1, -1, -1 };
+	char **envp;
+	GPid pid;
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");
 		return 77;
 	}
 
-	steps = g_string_new (NULL);
 	root = test_scratch_dir ("nemo-open-time-XXXXXX", NULL);
+	g_assert_nonnull (root);
 	top = g_build_filename (root, "top", NULL);
-	g_mkdir_with_parents (top, 0700);
-	path = g_build_filename (top, "loose file.txt", NULL);
-	check (g_file_set_contents (path, "loose", -1, NULL));
-	g_free (path);
-
-	for (i = 0; i < LEVELS; i++) {
-		char *name = g_strdup_printf ("level %d", i);
-		char *folder = g_build_filename (top, name, NULL);
-
-		make_folder (top, name, i, FILES - 1, TRUE);
-		make_folder (folder, "inner", i, INNER_FILES, FALSE);
-		g_string_append_printf (steps, "%s|", name);
-		g_free (folder);
-		g_free (name);
-	}
-	for (i = 0; i < PLAIN; i++) {
-		char *name = g_strdup_printf ("plain %d", i);
-
-		make_folder (top, name, LEVELS + i, FILES, FALSE);
-		g_string_append_printf (steps, "%s|", name);
-		g_free (name);
-	}
-	make_folder (top, "slow pictures", 10, FILES, TRUE);
-	make_folder (top, "slow plain", 11, FILES, FALSE);
-	g_string_append (steps, "slow pictures|slow plain");
-
 	out = g_build_filename (root, "open.txt", NULL);
-	wanted = g_strdup_printf ("%d", FILES);
+	make_folders (top, steps);
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = test_scratch_tmp_environ (envp, root);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "NEMO_OPEN_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_OPEN_FILES", wanted, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_OPEN_STEPS", steps->str, TRUE);
-
-	spawn_argv[0] = argv[1];
-	spawn_argv[1] = (char *) "--geometry=900x700";
-	spawn_argv[2] = top;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	pid = test_preload_start (argv[1], argv[2], "900x700", top, envp);
+	if (pid != 0) {
+		/* Ten seconds a folder at most, plus the start. */
+		text = test_preload_wait (pid, out, 100);
+		test_stop (pid);
 	}
-
-	/* Ten seconds a folder at most, plus the start. */
-	for (i = 0; i < 1000 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL: the probe never finished (%s)\n",
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
 	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s\n", lines[i]);
-				failures++;
-			} else if (g_str_has_prefix (lines[i], "count ")) {
-				char **fields = g_strsplit (lines[i] + 6, "|", 2);
-
-				if (g_strv_length (fields) != 2) {
-					g_printerr ("FAIL: can't read \"%s\"\n", lines[i]);
-					failures++;
-					g_strfreev (fields);
-					continue;
-				}
-				count_want = g_strdup_printf ("%d items",
-							      strcmp (fields[0], "inner") == 0 ? INNER_FILES : FILES);
-				g_print ("%s: %s\n", fields[0], fields[1]);
-				if (strcmp (fields[1], count_want) != 0) {
-					g_printerr ("FAIL: %s shows \"%s\" for its size, expected \"%s\"\n",
-						    fields[0], fields[1], count_want);
-					failures++;
-				}
-				counts++;
-				g_free (count_want);
-				g_strfreev (fields);
-			} else if (g_str_has_prefix (lines[i], "opened ")) {
-				char **fields = g_strsplit (lines[i] + 7, "|", 3);
-				double first, all;
-
-				if (g_strv_length (fields) != 3) {
-					g_printerr ("FAIL: can't read \"%s\"\n", lines[i]);
-					failures++;
-					g_strfreev (fields);
-					continue;
-				}
-				first = g_ascii_strtod (fields[1], NULL);
-				all = g_ascii_strtod (fields[2], NULL);
-				g_print ("%s: first row %.1f ms, all %.1f ms\n", fields[0], first, all);
-				if (g_str_has_prefix (fields[0], "slow ")) {
-					/* Else the hold never happened and the check
-					   proves nothing. */
-					check (all >= HOLD_MS);
-					keep_best (strcmp (fields[0], "slow plain") == 0
-						   ? &slow_plain_first : &slow_pictures_first, first);
-				} else if (g_str_has_prefix (fields[0], "plain ")) {
-					keep_best (&plain_all, all);
-				} else {
-					keep_best (&levels_all, all);
-				}
-				opened++;
-				g_strfreev (fields);
-			}
+		read_lines (text, &times);
+	}
+	if (text != NULL && strstr (text, "done\n") != NULL) {
+		if (!TEST_TIME_BARS_HOLD) {
+			g_print ("time bars not held in a sanitizer build\n");
+		} else {
+			check_bar ("the quickest of the varied folders to show all its rows", times.levels_all);
+			check_bar ("the quickest of the plain folders to show all its rows", times.plain_all);
+			check_bar ("the slow folder with pictures to show a row", times.slow_pictures_first);
+			check_bar ("the slow plain folder to show a row", times.slow_plain_first);
 		}
-		g_strfreev (lines);
 	}
-	if (done && opened != LEVELS + PLAIN + 2) {
-		g_printerr ("FAIL: %d folders opened, expected %d\n", opened, LEVELS + PLAIN + 2);
-		failures++;
-	}
-	if (done && counts != 2 * LEVELS + PLAIN + 2) {
-		g_printerr ("FAIL: %d item counts read, expected %d\n", counts, 2 * LEVELS + PLAIN + 2);
-		failures++;
-	}
-	if (done && !TEST_TIME_BARS_HOLD) {
-		g_print ("time bars not held in a sanitizer build\n");
-	} else if (done) {
-		check_bar ("the quickest of the varied folders to show all its rows", levels_all);
-		check_bar ("the quickest of the plain folders to show all its rows", plain_all);
-		check_bar ("the slow folder with pictures to show a row", slow_pictures_first);
-		check_bar ("the slow plain folder to show a row", slow_plain_first);
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_string_free (steps, TRUE);
-	g_free (text);
-	g_free (wanted);
-	g_free (out);
-	g_free (top);
-	g_free (root);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

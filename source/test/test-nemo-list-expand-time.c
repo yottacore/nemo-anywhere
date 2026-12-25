@@ -49,9 +49,9 @@
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
-#include "test-fake-png.h"
 #include "test-preload.h"
 #include "test-scratch.h"
+#include "test-varied-files.h"
 #include "test-check.h"
 
 #define FOLDERS 4
@@ -79,44 +79,18 @@ typedef struct {
 	double first_folder_all;
 } Times;
 
-/* Names, sizes and dates that differ, so no 2 rows measure or sort alike.
-   A few are pictures, which wait for a thumbnail in a folder's first load. */
+/* The last entry is a folder, so a row in there has an expander too. */
 static void
 make_folder (const char *root, const char *kind, int number)
 {
-	static const char *stems[] = { "alpha", "Bravo", "charlie notes", "delta_7", "Echo", "foxtrot (2)" };
-	static const char *exts[] = { ".txt", ".c", ".md", ".log", "", ".csv", ".png" };
-	char *name = g_strdup_printf ("%s %d", kind, number);
-	char *folder = g_build_filename (root, name, NULL);
-	int i;
+	g_autofree char *name = g_strdup_printf ("%s %d", kind, number);
+	g_autofree char *folder = g_build_filename (root, name, NULL);
+	g_autofree char *last = test_varied_name (number, FILES - 1, TRUE);
+	g_autofree char *inner = g_build_filename (folder, last, NULL);
 
-	g_mkdir_with_parents (folder, 0700);
-	for (i = 0; i < FILES; i++) {
-		const char *stem = stems[(i + number) % G_N_ELEMENTS (stems)];
-		const char *ext = exts[i % G_N_ELEMENTS (exts)];
-		char *file = g_strdup_printf ("%s %d%s", stem, i, ext);
-		char *path = g_build_filename (folder, file, NULL);
-		char *text = g_strnfill ((gsize) (i * 37 + number) % 5000, 'x');
-		GFile *location = g_file_new_for_path (path);
-		guint64 when = 1600000000 + (guint64) (i * 86400 * 7 + number * 3600);
-
-		/* One of them a folder, so a row in there has an expander too. */
-		if (i == FILES - 1) {
-			g_mkdir_with_parents (path, 0700);
-		} else if (g_str_has_suffix (file, ".png")) {
-			check (g_file_set_contents (path, (const char *) fake_png, sizeof fake_png, NULL));
-		} else {
-			check (g_file_set_contents (path, text, -1, NULL));
-		}
-		g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED, when,
-					     G_FILE_QUERY_INFO_NONE, NULL, NULL);
-		g_object_unref (location);
-		g_free (text);
-		g_free (path);
-		g_free (file);
-	}
-	g_free (folder);
-	g_free (name);
+	test_varied_files (folder, number, FILES - 1, TRUE);
+	check (g_mkdir (inner, 0700) == 0);
+	check (test_set_mtime (inner, test_varied_mtime (number, FILES - 1)));
 }
 
 /* The probe's lines. Returns how many folders it opened. */

@@ -40,12 +40,12 @@
 #define _GNU_SOURCE
 
 #include <dlfcn.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <gtk/gtk.h>
+
+#include "test-probe.h"
 
 typedef enum {
 	AT_TOP,		/* waiting to go into steps[step] */
@@ -135,48 +135,11 @@ g_file_enumerator_next_files_async (GFileEnumerator *enumerator, int num_files, 
 	real (enumerator, num_files, io_priority, cancellable, callback, user_data);
 }
 
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *inside, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (inside, &find);
-	return find.found;
-}
-
+/* Closes the file as well, since the stand-in for GIO's call looks at out. */
 static void
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	fclose (out);
 	out = NULL;
 }
@@ -289,6 +252,27 @@ deleted_cb (G_GNUC_UNUSED GtkTreeModel *m, G_GNUC_UNUSED GtkTreePath *path,
 	quiet_since = g_get_monotonic_time ();
 }
 
+/* The list the program starts in, once it's up. */
+static gboolean
+find_list (void)
+{
+	GtkWidget *window_now = test_probe_window ("NemoWindow");
+	GtkWidget *view = window_now != NULL ? test_probe_find (window_now, "NemoView", TRUE) : NULL;
+	GtkWidget *found = view != NULL ? test_probe_find (view, "GtkTreeView", TRUE) : NULL;
+
+	if (found == NULL || !test_probe_is_a (gtk_tree_view_get_model (GTK_TREE_VIEW (found)), "NemoListModel")) {
+		return FALSE;
+	}
+	window = window_now;
+	tree_view = GTK_TREE_VIEW (found);
+	model = gtk_tree_view_get_model (tree_view);
+	g_signal_connect (model, "row-inserted", G_CALLBACK (inserted_cb), NULL);
+	g_signal_connect (model, "row-changed", G_CALLBACK (changed_cb), NULL);
+	g_signal_connect (model, "row-deleted", G_CALLBACK (deleted_cb), NULL);
+	quiet_since = g_get_monotonic_time ();
+	return TRUE;
+}
+
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -299,37 +283,20 @@ tick (G_GNUC_UNUSED gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
-	if (window == NULL) {
-		GList *toplevels = gtk_window_list_toplevels (), *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		return G_SOURCE_CONTINUE;
-	}
-
 	if (tree_view == NULL) {
-		GtkWidget *view = find_widget (window, "NemoView");
-		GtkWidget *found = view != NULL ? find_widget (view, "GtkTreeView") : NULL;
-
-		if (found == NULL || !is_a (gtk_tree_view_get_model (GTK_TREE_VIEW (found)), "NemoListModel")) {
-			return G_SOURCE_CONTINUE;
+		if (find_list ()) {
+			step_ticks = 0;
+		} else if (++step_ticks > test_probe_limit (600)) {
+			test_probe_report (out, FALSE, "the list never showed");
+			finish ();
+			return G_SOURCE_REMOVE;
 		}
-		tree_view = GTK_TREE_VIEW (found);
-		model = gtk_tree_view_get_model (tree_view);
-		g_signal_connect (model, "row-inserted", G_CALLBACK (inserted_cb), NULL);
-		g_signal_connect (model, "row-changed", G_CALLBACK (changed_cb), NULL);
-		g_signal_connect (model, "row-deleted", G_CALLBACK (deleted_cb), NULL);
-		quiet_since = g_get_monotonic_time ();
 		return G_SOURCE_CONTINUE;
 	}
 
 	/* Ten seconds for a folder's rows is a hang rather than a slow box, held
 	 * batches and all. Twenty for anything else. */
-	if (++step_ticks > (stage == OPENING ? 200 : 400)) {
+	if (++step_ticks > test_probe_limit (stage == OPENING ? 200 : 400)) {
 		fprintf (out, "FAIL %s stuck at stage %d\n", steps[step] != NULL ? steps[step] : "the end",
 			 (int) stage);
 		finish ();
@@ -387,23 +354,17 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_OPEN_OUT");
 	const char *wanted = g_getenv ("NEMO_OPEN_FILES");
 	const char *list = g_getenv ("NEMO_OPEN_STEPS");
 
-	if (path == NULL || wanted == NULL || list == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
+	if (wanted == NULL || list == NULL) {
 		return;
 	}
 	files_wanted = atoi (wanted);
 	steps = g_strsplit (list, "|", -1);
-	/* Thumbnailers and helpers the program starts would open the file again
-	 * and wipe it. */
-	g_unsetenv ("NEMO_OPEN_OUT");
-	g_unsetenv ("LD_PRELOAD");
+	out = test_probe_open ("NEMO_OPEN_OUT");
+	if (out == NULL) {
+		return;
+	}
 	g_timeout_add (50, tick, NULL);
 }

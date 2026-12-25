@@ -4,7 +4,6 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -16,6 +15,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-lnk.h>
 
+#include "test-alarm.h"
 #include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
@@ -26,18 +26,6 @@ loaded (const char *dir, const char *name)
 	g_autofree char *path = g_build_filename (dir, name, NULL);
 
 	return test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO);
-}
-
-static void
-fifo_timed_out (int sig)
-{
-	static const char message[] = "FAIL: listing a FIFO named .lnk blocked\n";
-	ssize_t written;
-
-	(void) sig;
-	written = write (STDERR_FILENO, message, sizeof message - 1);
-	(void) written;
-	_exit (1);
 }
 
 static int
@@ -95,8 +83,7 @@ main (int argc, char **argv)
 	trap = g_build_filename (dir, "c trap.lnk", NULL);
 	check (mkfifo (trap, 0600) == 0);
 	f_trap = loaded (dir, "c trap.lnk");
-	signal (SIGALRM, fifo_timed_out);
-	alarm (10);
+	test_alarm_start ("listing a FIFO named .lnk");
 	check (by_name (f_folder, f_trap) < 0);
 	check (by_name (f_doc, f_trap) < 0);
 	icon = nemo_file_get_icon (f_trap, 48, 48, 1, 0);
@@ -104,8 +91,7 @@ main (int argc, char **argv)
 	if (icon != NULL) {
 		nemo_icon_info_unref (icon);
 	}
-	alarm (0);
-	signal (SIGALRM, SIG_DFL);
+	test_alarm_stop ();
 
 	test_file_release (f_folder);
 	test_file_release (f_doc);

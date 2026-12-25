@@ -38,15 +38,13 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -64,40 +62,22 @@ typedef struct {
 } Counts;
 
 static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-static gboolean
 read_counts (const char *path, Counts *counts)
 {
-	char *text = NULL;
-	char **lines;
-	int i;
+	const struct {
+		const char *name;
+		gint64     *field;
+	} names[] = {
+		{ "cells", &counts->cells },
+		{ "plain", &counts->plain },
+		{ "tinted", &counts->tinted },
+		{ "areas", &counts->areas },
+		{ "column_lists", &counts->column_lists },
+		{ "style_reads", &counts->style_reads },
+	};
+	g_autofree char *text = NULL;
+	g_auto (GStrv) lines = NULL;
+	guint i, j;
 
 	if (!g_file_get_contents (path, &text, NULL, NULL)) {
 		return FALSE;
@@ -106,115 +86,61 @@ read_counts (const char *path, Counts *counts)
 	memset (counts, 0, sizeof *counts);
 	lines = g_strsplit (text, "\n", -1);
 	for (i = 0; lines[i] != NULL; i++) {
-		char **pair = g_strsplit (lines[i], " ", 2);
+		g_auto (GStrv) pair = g_strsplit (lines[i], " ", 2);
 
-		if (pair[0] != NULL && pair[1] != NULL) {
-			gint64 value = g_ascii_strtoll (pair[1], NULL, 10);
-
-			if (strcmp (pair[0], "cells") == 0) counts->cells = value;
-			else if (strcmp (pair[0], "plain") == 0) counts->plain = value;
-			else if (strcmp (pair[0], "tinted") == 0) counts->tinted = value;
-			else if (strcmp (pair[0], "areas") == 0) counts->areas = value;
-			else if (strcmp (pair[0], "column_lists") == 0) counts->column_lists = value;
-			else if (strcmp (pair[0], "style_reads") == 0) counts->style_reads = value;
+		for (j = 0; g_strv_length (pair) == 2 && j < G_N_ELEMENTS (names); j++) {
+			if (strcmp (pair[0], names[j].name) == 0) {
+				*names[j].field = g_ascii_strtoll (pair[1], NULL, 10);
+			}
 		}
-		g_strfreev (pair);
 	}
-	g_strfreev (lines);
-	g_free (text);
 
 	return TRUE;
 }
 
-/* Opens the folder, waits for the measuring to finish, and reads the counts.
-   FALSE when the folder never finished loading. */
+/* Opens the folder, waits for the measuring to finish, and reads the counts. FALSE when the folder never finished loading. */
 static gboolean
-count_one_load (const char *exe,
-		const char *module,
-		gboolean    shading,
-		Counts     *counts)
+count_one_load (const char *exe, const char *module, gboolean shading, Counts *counts)
 {
-	char *root = test_scratch_dir ("nemo-list-work-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "folder", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "counts.txt", NULL);
-	char *path;
-	char *argv[] = { (char *) exe, "--geometry=800x600", folder, NULL };
-	char **envp = g_get_environ ();
-	GError *error = NULL;
-	GPid pid = 0;
-	gint64 last = -1;
+	g_autofree char *root = test_scratch_dir ("nemo-list-work-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "folder", NULL);
+	g_autofree char *out = g_build_filename (root, "counts.txt", NULL);
+	char **envp;
+	GPid pid;
+	gint64 end, last = -1;
 	int i, still = 0;
-	gboolean loaded = FALSE;
 
-	g_mkdir_with_parents (folder, 0700);
-	g_mkdir_with_parents (config, 0700);
+	check (g_mkdir_with_parents (folder, 0700) == 0);
 	for (i = 0; i < FILES; i++) {
-		char name[32];
+		g_autofree char *name = g_strdup_printf ("file-%04d.txt", i);
+		g_autofree char *path = g_build_filename (folder, name, NULL);
 
-		g_snprintf (name, sizeof name, "file-%04d.txt", i);
-		path = g_build_filename (folder, name, NULL);
 		check (g_file_set_contents (path, name, -1, NULL));
-		g_free (path);
 	}
-	check (g_file_set_contents (settings,
-				    shading ? "list-view.row-shading: true\n"
-					    : "list-view.row-shading: false\n",
-				    -1, NULL));
+	test_preload_settings (root, shading ? "list-view.row-shading: true\n" : "list-view.row-shading: false\n");
 
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", module, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_COUNTS_OUT", out, TRUE);
-
-	if (!g_spawn_async (NULL, argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	envp = g_environ_setenv (test_scratch_environ (root), "NEMO_COUNTS_OUT", out, TRUE);
+	pid = test_preload_start (exe, module, "800x600", folder, envp);
+	if (pid == 0) {
+		return FALSE;
 	}
 
-	/* Every row is measured at least once, so FILES cells is the least a
-	   finished load has done. After that, done is when nothing moves. */
-	for (i = 0; i < 600 && alive (pid) && still < 20; i++) {
+	/* Every row is measured at least once, so FILES cells is the least a finished load has done. After that, done is when nothing moves. */
+	end = test_deadline (60);
+	while (still < 20 && test_alive (pid) && g_get_monotonic_time () < end) {
 		g_usleep (100 * 1000);
 		if (!read_counts (out, counts)) {
 			continue;
 		}
-		if (counts->cells >= FILES && counts->cells == last) {
-			still++;
-		} else {
-			still = 0;
-		}
+		still = counts->cells >= FILES && counts->cells == last ? still + 1 : 0;
 		last = counts->cells;
 	}
-	loaded = still >= 20;
-	if (!loaded) {
-		g_printerr ("shading %s: the folder never finished loading (%" G_GINT64_FORMAT
-			    " cells measured)\n", shading ? "on" : "off", last);
+	if (still < 20) {
+		g_printerr ("shading %s: the folder never finished loading (%" G_GINT64_FORMAT " cells measured)\n", shading ? "on" : "off", last);
 	}
+	test_stop (pid);
 
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (folder);
-	g_free (root);
-
-	return loaded;
+	return still >= 20;
 }
 
 static void
@@ -229,11 +155,9 @@ print_counts (const char *label, const Counts *c)
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: counts through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
@@ -241,7 +165,7 @@ main (int argc, char *argv[])
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <counting module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");

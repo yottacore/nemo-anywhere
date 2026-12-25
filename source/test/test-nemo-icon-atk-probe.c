@@ -65,20 +65,6 @@ static int         removal_waited;
 static GLogFunc    old_handler;
 static gpointer    old_handler_data;
 
-static void
-screen_rect (GtkWidget *widget, GdkRectangle *rect)
-{
-	GtkWidget *toplevel = gtk_widget_get_toplevel (widget);
-	int x = 0, y = 0;
-
-	gdk_window_get_origin (gtk_widget_get_window (toplevel), &rect->x, &rect->y);
-	gtk_widget_translate_coordinates (widget, toplevel, 0, 0, &x, &y);
-	rect->x += x;
-	rect->y += y;
-	rect->width = gtk_widget_get_allocated_width (widget);
-	rect->height = gtk_widget_get_allocated_height (widget);
-}
-
 static gboolean
 near (int got, int expected)
 {
@@ -206,7 +192,7 @@ check_icons (void)
 	char *screen_bad = NULL, *window_bad = NULL, *image_bad = NULL, *line;
 	int i, checked = 0;
 
-	screen_rect (pane, &origin);
+	test_probe_screen_rect (pane, &origin);
 	gdk_window_get_origin (gtk_widget_get_window (gtk_widget_get_toplevel (pane)), &top_x, &top_y);
 
 	complaints = 0;

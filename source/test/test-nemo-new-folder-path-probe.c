@@ -31,14 +31,14 @@
  * No symbol of the program is used. Keys go through the window's own
  * shortcuts or as key events to the window. */
 
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE       *out;
-static const char *folder_path;
+static char       *folder_path;
 static GtkWidget  *window;
 static int         waited;
 static int         step;
@@ -47,52 +47,13 @@ static int         step_at;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
+	test_probe_report (out, passed, what);
 }
 
 static gboolean
 press (guint key, GdkModifierType mods)
 {
 	return gtk_accel_groups_activate (G_OBJECT (window), key, mods);
-}
-
-static void
-send_key (guint keyval)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	GdkEvent *event;
-
-	event = gdk_event_new (GDK_KEY_PRESS);
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval,
-					       &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
 }
 
 static gboolean
@@ -184,35 +145,26 @@ box_is_open (GtkWidget *focus)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	GList *toplevels, *l;
+	const int limit = test_probe_limit (100);
 	GtkWidget *focus;
-	const char *title;
-	char *base;
 	int since;
 
-	if (++waited > 600) {
+	if (++waited > test_probe_limit (600)) {
 		report (FALSE, "the steps finished in time");
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	if (step == 0) {
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		g_autofree char *base = g_path_get_basename (folder_path);
+		const char *title;
+
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		base = g_path_get_basename (folder_path);
-		if (title == NULL || !g_str_has_prefix (title, base)) {
-			g_free (base);
-			return G_SOURCE_CONTINUE;
+		if (title != NULL && g_str_has_prefix (title, base)) {
+			step = 1;
+			step_at = waited;
 		}
-		g_free (base);
-		step = 1;
-		step_at = waited;
 		return G_SOURCE_CONTINUE;
 	}
 
@@ -229,9 +181,9 @@ tick (G_GNUC_UNUSED gpointer data)
 		/* The rename box opens once the folder shows. */
 		focus = gtk_window_get_focus (GTK_WINDOW (window));
 		if (!box_is_open (focus)) {
-			if (since > 100) {
+			if (since > limit) {
 				report (FALSE, "a rename box opened on the new folder");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -243,10 +195,10 @@ tick (G_GNUC_UNUSED gpointer data)
 			gtk_editable_delete_text (GTK_EDITABLE (focus), 0, -1);
 			gtk_editable_insert_text (GTK_EDITABLE (focus), "alpha/beta/gamma", -1, &position);
 		}
-		send_key (GDK_KEY_Return);
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_Return, 0);
 		break;
 	case 3:
-		if (!is_dir ("alpha/beta/gamma") && since < 100) {
+		if (!is_dir ("alpha/beta/gamma") && since < limit) {
 			return G_SOURCE_CONTINUE;
 		}
 		/* A moment for the view to catch up with the selection. */
@@ -260,11 +212,11 @@ tick (G_GNUC_UNUSED gpointer data)
 		report (press (GDK_KEY_z, GDK_CONTROL_MASK), "Ctrl+Z is a shortcut in the window");
 		break;
 	case 4:
-		if (exists ("alpha") && since < 100) {
+		if (exists ("alpha") && since < limit) {
 			return G_SOURCE_CONTINUE;
 		}
 		report (!exists ("alpha"), "undo took all 3 away");
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -276,18 +228,11 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_NEST_OUT");
-
-	folder_path = g_strdup (g_getenv ("NEMO_NEST_FOLDER"));
-	if (path == NULL || folder_path == NULL) {
+	if (g_getenv ("NEMO_NEST_FOLDER") == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* Anything the program starts loads this too, and would empty the file
-	   again. */
-	g_unsetenv ("NEMO_NEST_OUT");
-	g_unsetenv ("NEMO_NEST_FOLDER");
+	folder_path = g_strdup (g_getenv ("NEMO_NEST_FOLDER"));
+	out = test_probe_open ("NEMO_NEST_OUT");
 	if (out == NULL) {
 		return;
 	}

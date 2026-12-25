@@ -98,6 +98,21 @@ test_probe_find (GtkWidget *within, const char *type_name, gboolean mapped)
 	return find.found;
 }
 
+/* A widget's place on screen. */
+static inline void
+test_probe_screen_rect (GtkWidget *widget, GdkRectangle *rect)
+{
+	GtkWidget *toplevel = gtk_widget_get_toplevel (widget);
+	int x = 0, y = 0;
+
+	gdk_window_get_origin (gtk_widget_get_window (toplevel), &rect->x, &rect->y);
+	gtk_widget_translate_coordinates (widget, toplevel, 0, 0, &x, &y);
+	rect->x += x;
+	rect->y += y;
+	rect->width = gtk_widget_get_allocated_width (widget);
+	rect->height = gtk_widget_get_allocated_height (widget);
+}
+
 typedef struct {
 	const char *text;
 	GtkWidget  *found;
