@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
+	- ID: 2026122416273484
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-162734
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The draw count is in the same row as the picture. Counts for 256 pictures of 40 KB put 10 MB in the journal on each of the first 2 rounds, then 1 MB. Moving the count to its own table changes the cache's format.
+
 - Undo of a trash gives criticals for an item with no known original place
 	- ID: 2026122415400147
 	- Type: Bug
