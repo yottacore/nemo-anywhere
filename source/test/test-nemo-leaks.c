@@ -61,6 +61,7 @@
 #include "nemo-bookmark-list.c"
 
 #include "test-heap.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -100,29 +101,13 @@ typedef struct {
 	GFile *dir_b;
 	GList *in_a;
 	GList *in_b;
-	gboolean done;
 } MoveCase;
 
 static void
-move_done (GHashTable *debuting_uris, gboolean success, gpointer data)
+move_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean success, G_GNUC_UNUSED gpointer data)
 {
-	MoveCase *move = data;
-
-	(void) debuting_uris;
 	check (success);
-	move->done = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (gpointer data)
-{
-	(void) data;
-	g_printerr ("FAIL: a job did not finish within %d seconds\n",
-		    JOB_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 /* Two files moved to the other folder and back, by rename, as on one disk. */
@@ -132,16 +117,10 @@ move_round (gpointer data)
 	MoveCase *move = data;
 	GList *swap_files;
 	GFile *swap_dir;
-	guint timeout_id;
 
-	move->done = FALSE;
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 	nemo_file_operations_move (move->in_a, NULL, move->dir_b,
-				   GTK_WINDOW (move->window), move_done, move);
-	gtk_main ();
-	if (move->done) {
-		g_source_remove (timeout_id);
-	}
+				   GTK_WINDOW (move->window), move_done, NULL);
+	test_main_until (JOB_TIMEOUT_SECONDS, "a move");
 	drain_main_loop ();
 
 	swap_files = move->in_a;
@@ -263,7 +242,6 @@ typedef struct {
 	GList *sources;
 	GFile *destination;
 	NemoArchiveOptions options;
-	gboolean done;
 	gboolean succeeded;
 	gboolean canceled;
 } ZipCase;
@@ -275,7 +253,6 @@ zip_done (GFile *result, gboolean success, gpointer data)
 
 	(void) result;
 	zip->succeeded = success;
-	zip->done = TRUE;
 	gtk_main_quit ();
 }
 
@@ -306,18 +283,12 @@ static void
 zip_cancel_round (gpointer data)
 {
 	ZipCase *zip = data;
-	guint timeout_id;
 
-	zip->done = FALSE;
 	zip->succeeded = FALSE;
 	zip->canceled = FALSE;
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 	nemo_archive_create (zip->sources, zip->destination, &zip->options,
 			     GTK_WINDOW (zip->window), zip_done, zip);
-	gtk_main ();
-	if (zip->done) {
-		g_source_remove (timeout_id);
-	}
+	test_main_until (JOB_TIMEOUT_SECONDS, "a stopped archive");
 	drain_main_loop ();
 
 	/* Stopped mid-entry every time, or the round proves nothing. */
@@ -368,7 +339,6 @@ typedef struct {
 	GList *archives;
 	GFile *destination;
 	char *unpacked;
-	gboolean done;
 	gboolean succeeded;
 } ExtractCase;
 
@@ -379,7 +349,6 @@ extract_done (GFile *destination_dir, gboolean success, gpointer data)
 
 	(void) destination_dir;
 	extract->succeeded = success;
-	extract->done = TRUE;
 	gtk_main_quit ();
 }
 
@@ -389,17 +358,11 @@ static void
 extract_round (gpointer data)
 {
 	ExtractCase *extract = data;
-	guint timeout_id;
 
-	extract->done = FALSE;
 	extract->succeeded = FALSE;
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 	nemo_extract_files (extract->archives, extract->destination, NEMO_EXTRACT_HERE,
 			    GTK_WINDOW (extract->window), extract_done, extract);
-	gtk_main ();
-	if (extract->done) {
-		g_source_remove (timeout_id);
-	}
+	test_main_until (JOB_TIMEOUT_SECONDS, "an unpack");
 	drain_main_loop ();
 
 	check (extract->succeeded);
@@ -413,9 +376,8 @@ setup_extract (ExtractCase *extract, const char *tmp)
 	char *source = g_build_filename (tmp, "packed.txt", NULL);
 	char *archive = g_build_filename (tmp, "packed.zip", NULL);
 	char *out = g_build_filename (tmp, "out", NULL);
-	/* static: a job that outlived give_up still calls back into it */
+	/* static: a job that outlived the wait still calls back into it */
 	static ZipCase zip;
-	guint timeout_id;
 
 	check (g_file_set_contents (source, "packed", -1, NULL));
 	check (g_mkdir_with_parents (out, 0700) == 0);
@@ -425,13 +387,9 @@ setup_extract (ExtractCase *extract, const char *tmp)
 	zip.destination = g_file_new_for_path (archive);
 	nemo_archive_options_init (&zip.options);
 	zip.options.format = NEMO_ARCHIVE_FORMAT_ZIP;
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 	nemo_archive_create (zip.sources, zip.destination, &zip.options,
 			     GTK_WINDOW (extract->window), zip_done, &zip);
-	gtk_main ();
-	if (zip.done) {
-		g_source_remove (timeout_id);
-	}
+	test_main_until (JOB_TIMEOUT_SECONDS, "an archive");
 	check (zip.succeeded);
 	nemo_archive_options_clear (&zip.options);
 	g_list_free_full (zip.sources, g_object_unref);
@@ -494,16 +452,17 @@ teardown_query (QueryCase *search)
 static void
 wait_for_bookmark_ops (NemoBookmarkList *bookmarks)
 {
-	gint64 give_up_at = g_get_monotonic_time () + JOB_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+	gint64 give_up_at = test_deadline (JOB_TIMEOUT_SECONDS);
 
 	while (!g_queue_is_empty (bookmarks->pending_ops)) {
 		if (g_get_monotonic_time () > give_up_at) {
-			g_printerr ("FAIL: a bookmarks load did not finish within %d seconds\n",
-				    JOB_TIMEOUT_SECONDS);
+			g_printerr ("FAIL: a bookmarks load did not finish in time\n");
 			failures++;
 			return;
 		}
-		g_main_context_iteration (NULL, TRUE);
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 }
 
@@ -522,12 +481,11 @@ bookmarks_round (gpointer data)
 static void
 wait_for_flag (const gboolean *flag, const char *what)
 {
-	gint64 give_up_at = g_get_monotonic_time () + JOB_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+	gint64 give_up_at = test_deadline (JOB_TIMEOUT_SECONDS);
 
 	while (!*flag) {
 		if (g_get_monotonic_time () > give_up_at) {
-			g_printerr ("FAIL: %s did not happen within %d seconds\n",
-				    what, JOB_TIMEOUT_SECONDS);
+			g_printerr ("FAIL: %s did not happen in time\n", what);
 			failures++;
 			return;
 		}
@@ -565,7 +523,7 @@ static void
 rename_probe_round (gpointer data)
 {
 	RenameProbe *probe = data;
-	gint64 give_up_at = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+	gint64 give_up_at = test_deadline (5);
 	guint before = probe->events;
 
 	check (g_rename (probe->here, probe->away) == 0);
@@ -1258,6 +1216,8 @@ main (int argc, char *argv[])
 	if (strcmp (which, "clipboard") == 0 || strcmp (which, "drag") == 0) {
 		test_own_display (argc, argv, NULL);
 	}
+	/* Measured before any round, so what it keeps isn't growth. */
+	test_slowness ();
 	tmp = test_scratch_config_home ("nemo-leaks-XXXXXX");
 
 	if (!gtk_init_check (&argc, &argv)) {

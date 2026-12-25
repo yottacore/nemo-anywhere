@@ -12,11 +12,10 @@
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
-#include <signal.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -54,28 +53,20 @@ run (const char *exe, const char *arg)
 	return WIFEXITED (status) ? WEXITSTATUS (status) : -1;
 }
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
 /* TRUE when the process went away inside the time. */
 static gboolean
 wait_gone (GPid pid, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10; i++) {
-		if (!alive (pid)) {
-			return TRUE;
+	while (test_alive (pid)) {
+		if (g_get_monotonic_time () > end) {
+			return FALSE;
 		}
 		g_usleep (100 * 1000);
 	}
 
-	return FALSE;
+	return TRUE;
 }
 
 /* Pid behind a unique bus name, or 0. */
@@ -128,16 +119,13 @@ name_owner (GDBusConnection *bus)
 static char *
 wait_owner_change (GDBusConnection *bus, const char *was, int seconds)
 {
-	char *owner = NULL;
-	int i;
+	gint64 end = test_deadline (seconds);
+	char *owner = name_owner (bus);
 
-	for (i = 0; i < seconds * 10; i++) {
+	while ((owner == NULL || g_strcmp0 (owner, was) == 0) && g_get_monotonic_time () < end) {
+		g_usleep (100 * 1000);
 		g_free (owner);
 		owner = name_owner (bus);
-		if (owner != NULL && g_strcmp0 (owner, was) != 0) {
-			return owner;
-		}
-		g_usleep (100 * 1000);
 	}
 
 	return owner;
@@ -268,6 +256,7 @@ main (int argc, char *argv[])
 	ensure_session_bus (argc, argv);
 
 	tmp = test_scratch_config_home ("nemo-instances-test-XXXXXX");
+	test_scratch_point_tmp_at (tmp);
 	settings = config_file (tmp, "nemo-anywhere", "settings.shcl");
 	bookmarks = config_file (tmp, "gtk-3.0", "bookmarks");
 	bookmark_metadata = config_file (tmp, "nemo-anywhere", "bookmark-metadata");
@@ -279,8 +268,8 @@ main (int argc, char *argv[])
 	/* A second copy that handed its arguments over would be gone well inside
 	 * this; both are meant to stay. */
 	g_usleep (4 * G_USEC_PER_SEC);
-	check (alive (first));
-	check (alive (second));
+	check (test_alive (first));
+	check (test_alive (second));
 
 	bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
 	if (bus == NULL) {
@@ -310,6 +299,10 @@ main (int argc, char *argv[])
 			check (xml == NULL || strstr (xml, "FileOperations") == NULL);
 			check (xml == NULL || strstr (xml, "EmptyTrash") == NULL);
 			check (xml == NULL || strstr (xml, "MoveURIs") == NULL);
+			/* Open is called on it next. */
+			if (g_str_equal (paths[i], "/org/NemoAnywhere")) {
+				check (xml != NULL);
+			}
 			g_free (xml);
 		}
 	}
@@ -324,7 +317,7 @@ main (int argc, char *argv[])
 		}
 		g_usleep (2 * G_USEC_PER_SEC);
 		check (holder == first || holder == second);
-		check (alive (holder));
+		check (test_alive (holder));
 	}
 
 	/* Refused, and says so, while a copy has the settings in memory. */
@@ -346,7 +339,7 @@ main (int argc, char *argv[])
 
 	/* Long enough for a sibling to have followed it down. */
 	g_usleep (5 * G_USEC_PER_SEC);
-	check (alive (survivor));
+	check (test_alive (survivor));
 
 	/* And the survivor picks up the name the dead one owned. */
 	owner = wait_owner_change (bus, held, 20);
@@ -356,11 +349,11 @@ main (int argc, char *argv[])
 	third = launch (exe, tmp);
 	check (third > 0);
 	g_usleep (4 * G_USEC_PER_SEC);
-	check (alive (third));
-	check (alive (survivor));
+	check (test_alive (third));
+	check (test_alive (survivor));
 
 	quitter = launch (exe, "--quit");
-	check (wait_gone (quitter, 20));
+	check (quitter > 0 && wait_gone (quitter, 20));
 	check (wait_gone (survivor, 20));
 	check (wait_gone (third, 20));
 
@@ -378,23 +371,9 @@ out:
 	g_free (held);
 	g_free (owner);
 
-	if (alive (first)) {
-		kill (first, SIGTERM);
-		wait_gone (first, 5);
-	}
-	if (alive (second)) {
-		kill (second, SIGTERM);
-		wait_gone (second, 5);
-	}
-	if (alive (third)) {
-		kill (third, SIGTERM);
-		wait_gone (third, 5);
-	}
-	g_spawn_close_pid (first);
-	g_spawn_close_pid (second);
-	if (third > 0) {
-		g_spawn_close_pid (third);
-	}
+	test_stop (first);
+	test_stop (second);
+	test_stop (third);
 
 	g_free (bookmark_metadata);
 	g_free (bookmarks);
