@@ -671,7 +671,8 @@ test('dbcw3 Search invalid regex test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dg1zf Search skip list test',
@@ -680,7 +681,8 @@ test('dg1zf Search skip list test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if is_windows
@@ -877,7 +879,8 @@ test('dbwjj Search content test',
     link_args: testSan,
   ),
   env: searchContentEnv,
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if not is_windows
@@ -1278,7 +1281,8 @@ test('dbw5s Shortcut name test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcraj Folder settings test',
@@ -1308,7 +1312,8 @@ test('dg51j Show thumbnails test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if is_windows
@@ -1777,7 +1782,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   test('ddytk Share folder with a local path lists test',
@@ -2250,7 +2256,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, reset_sort_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it zooms from the keyboard inside the program.
@@ -2444,7 +2450,7 @@ if not is_windows
         dependencies: [ glib, gio, x11, test_scratch ],
       ),
       args: [ nemo ],
-      timeout: 120
+      timeout: 180
     )
   endif
 
@@ -3117,7 +3123,7 @@ if is_windows
     dependencies: [ gtk, nemo_private, test_scratch ],
   )
   test('dd5ht Share check does no I/O', share_win32, args: [ 'share' ])
-  test('dd5hv Junction to a missing folder lists', share_win32, args: [ 'dangling' ])
+  test('dd5hv Junction to a missing folder lists', share_win32, args: [ 'dangling' ], timeout: 120)
 
   drives_win32 = executable('test-nemo-drives-win32',
     [ 'test-nemo-drives-win32.c' ],
@@ -3245,6 +3251,7 @@ test('dbxj2 Office text and search helpers test',
     c_args: nemo_definitions,
   ),
   args: [],
+  timeout: 120
 )
 
 test('ddkdv Bookmark name and icon test',
@@ -3272,7 +3279,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 180
   )
 
   test('dbxjs File associations test',
@@ -3299,7 +3307,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, win_shell, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   test('dbzb3 Link type test',

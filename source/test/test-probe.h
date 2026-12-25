@@ -184,6 +184,44 @@ test_probe_menu_item (const char *label)
 	return lookup.found;
 }
 
+/* Whether the menu's check or radio item with that label is on. */
+static inline gboolean
+test_probe_ticked (const char *label)
+{
+	GtkWidget *item = test_probe_menu_item (label);
+
+	return GTK_IS_CHECK_MENU_ITEM (item) && gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item));
+}
+
+/* Answers the delete question with its last button. FALSE when it isn't up. */
+static inline gboolean
+test_probe_answer_delete (void)
+{
+	GtkWidget *dialog = test_probe_window ("GtkMessageDialog");
+	GList *buttons;
+	char *text = NULL;
+	gboolean asked;
+
+	if (dialog == NULL) {
+		return FALSE;
+	}
+	g_object_get (dialog, "text", &text, NULL);
+	asked = text != NULL && g_str_has_prefix (text, "Are you sure you want to permanently delete");
+	g_free (text);
+	if (!asked) {
+		return FALSE;
+	}
+	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+	buttons = gtk_container_get_children (GTK_CONTAINER (gtk_dialog_get_action_area (GTK_DIALOG (dialog))));
+	G_GNUC_END_IGNORE_DEPRECATIONS
+	if (buttons != NULL) {
+		gtk_button_clicked (GTK_BUTTON (g_list_last (buttons)->data));
+	}
+	g_list_free (buttons);
+
+	return TRUE;
+}
+
 /* Whether any column of the row is exactly that text. By the value's own type, since a column can be declared string and have something else in it. */
 static inline gboolean
 test_probe_row_has_text (GtkTreeModel *model, GtkTreeIter *iter, const char *text)

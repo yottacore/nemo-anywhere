@@ -22,6 +22,29 @@ test_probe_icon_item (GtkWidget *view, int item)
 	return test_probe_is_a (object, "EelCanvasItem") ? (EelCanvasItem *) object : NULL;
 }
 
+/* The icons with a checkmark, as test_probe_selection puts them. Returns: (transfer full): free with g_free */
+static inline char *
+test_probe_marked_icons (GtkWidget *view)
+{
+	int n = atk_object_get_n_accessible_children (gtk_widget_get_accessible (view));
+	GString *list = g_string_new (NULL);
+	int i;
+
+	for (i = 0; i < n; i++) {
+		EelCanvasItem *item = test_probe_icon_item (view, i);
+		gboolean marked = FALSE;
+
+		if (item != NULL) {
+			g_object_get (item, "dim-checkmark", &marked, NULL);
+		}
+		if (marked) {
+			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
+		}
+	}
+
+	return g_string_free (list, FALSE);
+}
+
 /* The spot in sight nearest to (near_x, near_y) that no icon is within margin of. FALSE when there is none. */
 static inline gboolean
 test_probe_icon_blank (GtkWidget *view, int margin, double near_x, double near_y, double *x, double *y)

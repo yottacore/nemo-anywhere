@@ -27,17 +27,14 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
 #include <glib/gstdio.h>
 
 #include <libnemo-private/nemo-lnk.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -48,35 +45,6 @@ typedef enum {
 	VIA_DESKTOP_LINK,
 	VIA_DESKTOP_LINK_TO_LAUNCHER,
 } Via;
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
 
 static gboolean
 write_file (const char *path, const char *text, int mode)
@@ -90,143 +58,79 @@ write_file (const char *path, const char *text, int mode)
 	return TRUE;
 }
 
+/* A Type=Link file dressed as a PDF. */
+static gboolean
+write_link (const char *folder, const char *uri)
+{
+	g_autofree char *path = g_build_filename (folder, "Invoice.desktop", NULL);
+	g_autofree char *text = g_strdup_printf ("[Desktop Entry]\nType=Link\nName=Invoice.pdf\nIcon=application-pdf\nURL=%s\n", uri);
+
+	return write_file (path, text, 0644);
+}
+
+static gboolean
+write_lnk (const char *folder, const char *payload)
+{
+	g_autofree char *path = g_build_filename (folder, "Invoice.pdf.lnk", NULL);
+	GError *error = NULL;
+
+	if (!nemo_lnk_write (path, payload, FALSE, &error)) {
+		g_printerr ("FAIL: can't write %s: %s\n", path, error->message);
+		g_clear_error (&error);
+		failures++;
+		return FALSE;
+	}
+	g_chmod (path, 0644);
+	return TRUE;
+}
+
+static gboolean
+write_launcher (const char *path, const char *payload)
+{
+	g_autofree char *text = g_strdup_printf ("[Desktop Entry]\nType=Application\nName=App\nExec=%s\n", payload);
+
+	return write_file (path, text, 0755);
+}
+
 /* The folder has the hidden program and one shortcut to it, so select all takes only the shortcut. */
 static gboolean
 make_folder (const char *folder, const char *payload_src, Via via)
 {
-	char *payload = g_build_filename (folder, ".payload", NULL);
-	char *contents = NULL, *path, *uri, *text;
+	g_autofree char *payload = g_build_filename (folder, ".payload", NULL);
+	g_autofree char *launcher = g_build_filename (folder, ".app.desktop", NULL);
+	g_autofree char *payload_uri = g_filename_to_uri (payload, NULL, NULL);
+	g_autofree char *launcher_uri = g_filename_to_uri (launcher, NULL, NULL);
+	g_autofree char *contents = NULL;
 	gsize len = 0;
-	GError *error = NULL;
-	gboolean ok;
 
 	g_mkdir_with_parents (folder, 0700);
-	ok = g_file_get_contents (payload_src, &contents, &len, NULL) &&
-	     g_file_set_contents (payload, contents, (gssize) len, NULL) &&
-	     g_chmod (payload, 0755) == 0;
-	g_free (contents);
-	if (!ok) {
+	if (!g_file_get_contents (payload_src, &contents, &len, NULL) ||
+	    !g_file_set_contents (payload, contents, (gssize) len, NULL) ||
+	    g_chmod (payload, 0755) != 0) {
 		g_printerr ("FAIL: can't copy the program to %s\n", payload);
 		failures++;
-		g_free (payload);
 		return FALSE;
 	}
 
-	uri = g_filename_to_uri (payload, NULL, NULL);
 	switch (via) {
 	case VIA_LNK:
-		path = g_build_filename (folder, "Invoice.pdf.lnk", NULL);
-		ok = nemo_lnk_write (path, payload, FALSE, &error);
-		if (!ok) {
-			g_printerr ("FAIL: can't write %s: %s\n", path, error->message);
-			g_clear_error (&error);
-			failures++;
-		} else {
-			g_chmod (path, 0644);
-		}
-		break;
+		return write_lnk (folder, payload);
 	case VIA_DESKTOP_LINK:
-		path = g_build_filename (folder, "Invoice.desktop", NULL);
-		text = g_strdup_printf ("[Desktop Entry]\nType=Link\nName=Invoice.pdf\nIcon=application-pdf\nURL=%s\n", uri);
-		ok = write_file (path, text, 0644);
-		g_free (text);
-		break;
+		return write_link (folder, payload_uri);
 	case VIA_DESKTOP_LINK_TO_LAUNCHER:
 	default:
-		{
-			char *launcher = g_build_filename (folder, ".app.desktop", NULL);
-			char *launcher_uri = g_filename_to_uri (launcher, NULL, NULL);
-
-			text = g_strdup_printf ("[Desktop Entry]\nType=Application\nName=App\nExec=%s\n", payload);
-			ok = write_file (launcher, text, 0755);
-			g_free (text);
-			path = g_build_filename (folder, "Invoice.desktop", NULL);
-			text = g_strdup_printf ("[Desktop Entry]\nType=Link\nName=Invoice.pdf\nIcon=application-pdf\nURL=%s\n", launcher_uri);
-			ok = ok && write_file (path, text, 0644);
-			g_free (text);
-			g_free (launcher_uri);
-			g_free (launcher);
-		}
-		break;
+		return write_launcher (launcher, payload) && write_link (folder, launcher_uri);
 	}
-
-	g_free (path);
-	g_free (uri);
-	g_free (payload);
-	return ok;
 }
 
-static void
-run_case (const char *exe, const char *probe, const char *payload_src, Via via, const char *answer, gboolean want_ran)
+/* Whether the probe answered a question about the program. */
+static gboolean
+was_asked (const char *label, const char *text)
 {
-	static const char *const via_names[] = { ".lnk", "Type=Link", "Type=Link to a launcher" };
-	char *root = test_scratch_dir ("nemo-shortrun-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "start", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "shortrun.txt", NULL);
-	char *mark = g_build_filename (root, "RAN", NULL);
-	char *label = g_strdup_printf ("%s, %s", via_names[via], answer);
-	char *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE, asked = FALSE, ran;
+	g_auto (GStrv) lines = g_strsplit (text, "\n", -1);
+	gboolean asked = FALSE;
 	int i;
 
-	if (!make_folder (folder, payload_src, via)) {
-		goto out;
-	}
-	g_mkdir_with_parents (config, 0700);
-	check (g_file_set_contents (settings,
-				    "preferences.default-folder-viewer: icon-view\n"
-				    "preferences.always-use-browser: true\n", -1, NULL));
-
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_OUT", out, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_ANSWER", answer, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_MARK", mark, TRUE);
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=640x480";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, &error)) {
-		g_printerr ("%s: spawn: %s\n", label, error->message);
-		g_clear_error (&error);
-		failures++;
-		g_strfreev (envp);
-		goto out;
-	}
-	g_strfreev (envp);
-
-	/* The probe takes at most 10 seconds for the view, 10 for a question and 5 for the program. */
-	for (i = 0; i < 400 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL %s: the probe never finished (%s)\n", label, alive (pid) ? "still running" : "the program exited");
-		failures++;
-		goto out;
-	}
-
-	lines = g_strsplit (text, "\n", -1);
 	for (i = 0; lines[i] != NULL; i++) {
 		if (g_str_has_prefix (lines[i], "FAIL ")) {
 			g_printerr ("%s: %s\n", label, lines[i]);
@@ -236,8 +140,41 @@ run_case (const char *exe, const char *probe, const char *payload_src, Via via, 
 			asked = strstr (lines[i], "Run the program") != NULL;
 		}
 	}
-	g_strfreev (lines);
 
+	return asked;
+}
+
+static void
+run_case (const char *exe, const char *probe, const char *payload_src, Via via, const char *answer, gboolean want_ran)
+{
+	static const char *const via_names[] = { ".lnk", "Type=Link", "Type=Link to a launcher" };
+	g_autofree char *root = test_scratch_dir ("nemo-shortrun-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "start", NULL);
+	g_autofree char *out = g_build_filename (root, "shortrun.txt", NULL);
+	g_autofree char *mark = g_build_filename (root, "RAN", NULL);
+	g_autofree char *label = g_strdup_printf ("%s, %s", via_names[via], answer);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
+	gboolean asked, ran;
+
+	if (!make_folder (folder, payload_src, via)) {
+		return;
+	}
+	test_preload_settings (root, "preferences.default-folder-viewer: icon-view\npreferences.always-use-browser: true\n");
+
+	envp = test_scratch_environ (root);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_OUT", out, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_ANSWER", answer, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_MARK", mark, TRUE);
+	pid = test_preload_start (exe, probe, "640x480", folder, envp);
+	if (pid == 0) {
+		return;
+	}
+
+	/* The probe takes at most 20 seconds for the view, 10 for a question and 5 for the program. */
+	text = test_preload_wait (pid, out, 50);
+	asked = text != NULL && was_asked (label, text);
 	ran = g_file_test (mark, G_FILE_TEST_EXISTS);
 	if (!asked) {
 		g_printerr ("FAIL %s: no question before the program\n", label);
@@ -250,33 +187,21 @@ run_case (const char *exe, const char *probe, const char *payload_src, Via via, 
 	if (asked && ran == want_ran) {
 		g_print ("ok %s: asked, and the program %s\n", label, ran ? "ran" : "didn't run");
 	}
-
-out:
-	stop (pid);
-	g_free (text);
-	g_free (label);
-	g_free (mark);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (folder);
-	g_free (root);
+	test_stop (pid);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
 	if (argc < 4) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module> <payload program>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");

@@ -37,11 +37,11 @@
  *
  * No symbol of the program is used. */
 
-#include <stdio.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
 
+#include "test-probe-view.h"
 #include "test-probe.h"
 
 static FILE       *out;
@@ -51,109 +51,17 @@ static int         step;
 static int         waited;
 static int         settled;
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
+/* The list view, or NULL while the icons show. */
 static GtkWidget *
-find_widget (const char *type_name)
+list (void)
 {
-	Find find = { type_name, NULL };
-
-	find_cb (window, &find);
-	return find.found;
-}
-
-static GtkTreeView *
-tree_view (void)
-{
-	GtkWidget *view = find_widget ("NemoListView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	return GTK_IS_TREE_VIEW (child) ? GTK_TREE_VIEW (child) : NULL;
+	return test_probe_view (window, TRUE);
 }
 
 static gboolean
 showing_icons (void)
 {
-	return tree_view () == NULL && find_widget ("NemoIconView") != NULL;
-}
-
-static GtkTreeViewColumn *
-column_titled (const char *title)
-{
-	GtkTreeView *tree = tree_view ();
-	GtkTreeViewColumn *found = NULL;
-	GList *columns, *l;
-
-	if (tree == NULL) {
-		return NULL;
-	}
-	columns = gtk_tree_view_get_columns (tree);
-	for (l = columns; l != NULL && found == NULL; l = l->next) {
-		if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0) {
-			found = l->data;
-		}
-	}
-	g_list_free (columns);
-
-	return found;
-}
-
-/* The column showing the sort arrow, as a person sees it. */
-static gboolean
-list_sorted_by (const char *title, GtkSortType order)
-{
-	GtkTreeViewColumn *column = column_titled (title);
-
-	return column != NULL && gtk_tree_view_column_get_sort_indicator (column) &&
-	       gtk_tree_view_column_get_sort_order (column) == order;
-}
-
-static gboolean
-ticked (const char *label)
-{
-	GtkWidget *item = test_probe_menu_item (label);
-
-	return GTK_IS_CHECK_MENU_ITEM (item) && gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item));
+	return test_probe_view (window, FALSE) != NULL;
 }
 
 static gboolean
@@ -171,7 +79,7 @@ pick (const char *label)
 static gboolean
 icons_sorted_by (const char *label)
 {
-	return showing_icons () && ticked (label) && ticked ("Re_versed order");
+	return showing_icons () && test_probe_ticked (label) && test_probe_ticked ("Re_versed order");
 }
 
 static gboolean
@@ -194,12 +102,14 @@ holds (gboolean now)
 static gboolean
 open_first_row (void)
 {
-	GtkTreeView *tree = tree_view ();
+	GtkWidget *view = list ();
+	GtkTreeView *tree;
 	GtkTreePath *path;
 
-	if (tree == NULL) {
+	if (view == NULL) {
 		return FALSE;
 	}
+	tree = GTK_TREE_VIEW (view);
 	path = gtk_tree_path_new_first ();
 	gtk_tree_view_set_cursor (tree, path, NULL, FALSE);
 	gtk_tree_view_row_activated (tree, path, gtk_tree_view_get_column (tree, 0));
@@ -220,36 +130,27 @@ tick (G_GNUC_UNUSED gpointer data)
 	};
 	gboolean ready;
 
-	if (++waited > 100) {
-		report (FALSE, timeouts[step]);
-		finish ();
+	if (++waited > test_probe_limit (step == 0 ? 200 : 100)) {
+		test_probe_report (out, FALSE, timeouts[step]);
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL || !in_folder ("sortme") || column_titled ("Size") == NULL) {
+	case 0:
+		window = test_probe_window ("NemoWindow");
+		if (window == NULL || !in_folder ("sortme") || test_probe_column_titled (list (), "Size") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		/* The first click sorts smallest first, the second turns it. */
-		gtk_tree_view_column_clicked (column_titled ("Size"));
-		gtk_tree_view_column_clicked (column_titled ("Size"));
+		gtk_tree_view_column_clicked (test_probe_column_titled (list (), "Size"));
+		gtk_tree_view_column_clicked (test_probe_column_titled (list (), "Size"));
 		break;
-	}
 	case 1:
-		if (!holds (list_sorted_by ("Size", GTK_SORT_DESCENDING))) {
+		if (!holds (test_probe_sorted_by (list (), "Size", GTK_SORT_DESCENDING))) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, timeouts[step]);
+		test_probe_report (out, TRUE, timeouts[step]);
 		/* Folders come first, and there is one. */
 		open_first_row ();
 		break;
@@ -259,29 +160,29 @@ tick (G_GNUC_UNUSED gpointer data)
 			settled = 0;
 			return G_SOURCE_CONTINUE;
 		}
-		if (!holds (icons_sorted_by ("By _size")) && waited < 100) {
+		if (!holds (icons_sorted_by ("By _size")) && waited < test_probe_limit (100)) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (icons_sorted_by ("By _size"), timeouts[step]);
+		test_probe_report (out, icons_sorted_by ("By _size"), timeouts[step]);
 		pick ("By _type");
 		break;
 	case 3:
 		if (!holds (icons_sorted_by ("By _type"))) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, timeouts[step]);
+		test_probe_report (out, TRUE, timeouts[step]);
 		pick ("_Back");
 		break;
 	case 4:
-		ready = in_folder ("sortme") && tree_view () != NULL;
+		ready = in_folder ("sortme") && list () != NULL;
 		if (!ready) {
 			settled = 0;
 			return G_SOURCE_CONTINUE;
 		}
-		if (!holds (list_sorted_by (remember ? "Size" : "Type", GTK_SORT_DESCENDING)) && waited < 100) {
+		if (!holds (test_probe_sorted_by (list (), remember ? "Size" : "Type", GTK_SORT_DESCENDING)) && waited < test_probe_limit (100)) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (list_sorted_by (remember ? "Size" : "Type", GTK_SORT_DESCENDING),
+		test_probe_report (out, test_probe_sorted_by (list (), remember ? "Size" : "Type", GTK_SORT_DESCENDING),
 			remember ? "back in the list, the parent keeps Size, largest first" :
 				   "back in the list, the window's sort is Type, largest first");
 		pick ("Icon view");
@@ -291,11 +192,11 @@ tick (G_GNUC_UNUSED gpointer data)
 			settled = 0;
 			return G_SOURCE_CONTINUE;
 		}
-		if (!holds (icons_sorted_by (remember ? "By _size" : "By _type")) && waited < 100) {
+		if (!holds (icons_sorted_by (remember ? "By _size" : "By _type")) && waited < test_probe_limit (100)) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (icons_sorted_by (remember ? "By _size" : "By _type"), timeouts[step]);
-		finish ();
+		test_probe_report (out, icons_sorted_by (remember ? "By _size" : "By _type"), timeouts[step]);
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -308,15 +209,8 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_SORTSW_OUT");
-
-	if (path == NULL) {
-		return;
-	}
 	remember = g_strcmp0 (g_getenv ("NEMO_SORTSW_REMEMBER"), "true") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	g_unsetenv ("NEMO_SORTSW_OUT");
+	out = test_probe_open ("NEMO_SORTSW_OUT");
 	if (out == NULL) {
 		return;
 	}

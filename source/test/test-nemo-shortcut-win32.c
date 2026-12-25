@@ -87,32 +87,25 @@ long_path (const char *path)
 	return ret;
 }
 
-/* Read the target a .lnk points at, via the shell. That proves it's a loadable
- * shortcut rather than an arbitrary file we wrote. */
-static char *
-resolve_target (const char *lnk_path)
+/* Has the shell load a .lnk. Whether it worked, close_link has to follow. */
+static gboolean
+open_link (const char *lnk_path, IShellLinkW **link, IPersistFile **pf)
 {
-	IShellLinkW *link = NULL;
-	IPersistFile *pf = NULL;
-	gunichar2 *w_lnk;
-	wchar_t buf[MAX_PATH];
-	char *ret = NULL;
+	g_autofree gunichar2 *w_lnk = g_utf8_to_utf16 (lnk_path, -1, NULL, NULL, NULL);
 
-	w_lnk = g_utf8_to_utf16 (lnk_path, -1, NULL, NULL, NULL);
-	if (w_lnk == NULL) {
-		return NULL;
-	}
-
+	*link = NULL;
+	*pf = NULL;
 	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
 
-	if (SUCCEEDED (CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
-					 &IID_IShellLinkW, (void **) &link)) &&
-	    SUCCEEDED (IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf)) &&
-	    SUCCEEDED (IPersistFile_Load (pf, w_lnk, STGM_READ)) &&
-	    SUCCEEDED (IShellLinkW_GetPath (link, buf, MAX_PATH, NULL, 0))) {
-		ret = g_utf16_to_utf8 ((const gunichar2 *) buf, -1, NULL, NULL, NULL);
-	}
+	return w_lnk != NULL &&
+	       SUCCEEDED (CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **) link)) &&
+	       SUCCEEDED (IShellLinkW_QueryInterface (*link, &IID_IPersistFile, (void **) pf)) &&
+	       SUCCEEDED (IPersistFile_Load (*pf, (LPCOLESTR) w_lnk, STGM_READ));
+}
 
+static void
+close_link (IShellLinkW *link, IPersistFile *pf)
+{
 	if (pf != NULL) {
 		IPersistFile_Release (pf);
 	}
@@ -120,7 +113,23 @@ resolve_target (const char *lnk_path)
 		IShellLinkW_Release (link);
 	}
 	CoUninitialize ();
-	g_free (w_lnk);
+}
+
+/* Read the target a .lnk points at, via the shell. That proves it's a loadable
+ * shortcut rather than an arbitrary file we wrote. */
+static char *
+resolve_target (const char *lnk_path)
+{
+	IShellLinkW *link;
+	IPersistFile *pf;
+	wchar_t buf[MAX_PATH];
+	char *ret = NULL;
+
+	if (open_link (lnk_path, &link, &pf) && SUCCEEDED (IShellLinkW_GetPath (link, buf, MAX_PATH, NULL, 0))) {
+		ret = g_utf16_to_utf8 ((const gunichar2 *) buf, -1, NULL, NULL, NULL);
+	}
+	close_link (link, pf);
+
 	return ret;
 }
 
@@ -143,6 +152,49 @@ same_path (const char *a, const char *b)
 	g_free (long_a);
 	g_free (long_b);
 	return same;
+}
+
+/* Through the public read helper. */
+static gboolean
+target_is (const char *lnk_path, const char *want)
+{
+	g_autofree char *target = NULL;
+	g_autoptr (GError) error = NULL;
+
+	return nemo_shortcut_win32_read (lnk_path, &target, &error) && error == NULL && same_path (target, want);
+}
+
+/* Whether the call that gave ok failed, and said why. The caller reads error->message straight off the failure path. */
+static gboolean
+refused (gboolean ok, GError **error)
+{
+	return !ok && *error != NULL && (*error)->message != NULL;
+}
+
+/* Not g_file_test: its symlink test always returns FALSE on
+ * Windows. GIO reads the reparse point and doesn't. */
+static gboolean
+is_link (const char *path)
+{
+	g_autoptr (GFile) file = g_file_new_for_path (path);
+	g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+
+	return info != NULL && g_file_info_get_is_symlink (info);
+}
+
+/* NULL unsets it. Returns: (transfer full) (nullable): the old one */
+static char *
+set_local_app_data (const char *value)
+{
+	char *old = g_strdup (g_getenv ("LOCALAPPDATA"));
+
+	if (value != NULL) {
+		g_setenv ("LOCALAPPDATA", value, TRUE);
+	} else {
+		g_unsetenv ("LOCALAPPDATA");
+	}
+
+	return old;
 }
 
 /* Every field in a shortcut reads back as written, and an edit of the
@@ -193,8 +245,6 @@ test_info_round_trip (const char *dir, const char *target)
 	nemo_shortcut_info_clear (&info);
 
 	g_clear_error (&error);
-	g_remove (lnk);
-	g_remove (other);
 	g_free (other);
 	g_free (lnk);
 }
@@ -261,30 +311,20 @@ write_bin_lnk (const char *lnk_path)
 static gboolean
 points_at_bin (const char *lnk_path)
 {
-	gunichar2 *w_lnk = g_utf8_to_utf16 (lnk_path, -1, NULL, NULL, NULL);
-	IShellLinkW *link = NULL;
-	IPersistFile *pf = NULL;
+	IShellLinkW *link;
+	IPersistFile *pf;
 	PIDLIST_ABSOLUTE bin = NULL, got = NULL;
 	gboolean same = FALSE;
 
-	CoInitializeEx (NULL, COINIT_APARTMENTTHREADED);
-	if (SUCCEEDED (SHGetSpecialFolderLocation (NULL, CSIDL_BITBUCKET, &bin)) &&
-	    SUCCEEDED (CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **) &link)) &&
-	    SUCCEEDED (IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf)) &&
-	    SUCCEEDED (IPersistFile_Load (pf, (LPCOLESTR) w_lnk, STGM_READ)) &&
+	if (open_link (lnk_path, &link, &pf) &&
+	    SUCCEEDED (SHGetSpecialFolderLocation (NULL, CSIDL_BITBUCKET, &bin)) &&
 	    IShellLinkW_GetIDList (link, &got) == S_OK && got != NULL) {
 		same = ILIsEqual (bin, got);
 	}
 	CoTaskMemFree (got);
 	CoTaskMemFree (bin);
-	if (pf != NULL) {
-		IPersistFile_Release (pf);
-	}
-	if (link != NULL) {
-		IShellLinkW_Release (link);
-	}
-	CoUninitialize ();
-	g_free (w_lnk);
+	close_link (link, pf);
+
 	return same;
 }
 
@@ -307,16 +347,16 @@ edit_comment (const char *lnk, const char *comment)
 static void
 test_edit_keeps_target (const char *dir)
 {
-	char *bin_lnk = g_build_filename (dir, "bin.lnk", NULL);
-	char *env_lnk = g_build_filename (dir, "env.lnk", NULL);
-	char *doc = g_build_filename (dir, "keep.txt", NULL);
-	char *sub = g_build_filename (dir, "keep-sub", NULL);
-	char *moved = g_build_filename (sub, "moved.txt", NULL);
-	char *saved = g_strdup (g_getenv ("LOCALAPPDATA"));
+	g_autofree char *bin_lnk = g_build_filename (dir, "bin.lnk", NULL);
+	g_autofree char *foreign_lnk = g_build_filename (dir, "keep foreign.lnk", NULL);
+	g_autofree char *env_lnk = g_build_filename (dir, "env.lnk", NULL);
+	g_autofree char *doc = g_build_filename (dir, "keep.txt", NULL);
+	g_autofree char *sub = g_build_filename (dir, "keep-sub", NULL);
+	g_autofree char *moved = g_build_filename (sub, "moved.txt", NULL);
+	g_autofree char *saved = NULL;
+	g_autoptr (GError) error = NULL;
 	NemoShortcutInfo info;
 	NemoLnk lnk;
-	char *target = NULL;
-	GError *error = NULL;
 
 	check (g_file_set_contents (doc, "doc", -1, NULL));
 	g_mkdir_with_parents (sub, 0700);
@@ -334,21 +374,18 @@ test_edit_keeps_target (const char *dir)
 	nemo_shortcut_info_clear (&info);
 
 	/* One made off Windows, with only a relative path. */
-	g_unlink (bin_lnk);
-	write_foreign_lnk (bin_lnk, "keep.txt", FALSE);
-	edit_comment (bin_lnk, "foreign");
+	write_foreign_lnk (foreign_lnk, "keep.txt", FALSE);
+	edit_comment (foreign_lnk, "foreign");
 	/* Wine's shell writes the path it found in place of the relative one. */
 	if (!test_under_wine ()) {
-		check (nemo_lnk_read (bin_lnk, &lnk));
+		check (nemo_lnk_read (foreign_lnk, &lnk));
 		check (g_strcmp0 (lnk.relative_path, "keep.txt") == 0 || g_strcmp0 (lnk.relative_path, ".\\keep.txt") == 0);
 		nemo_lnk_clear (&lnk);
 	}
-	check (nemo_shortcut_win32_read (bin_lnk, &target, NULL));
-	check (target != NULL && same_path (target, doc));
-	g_clear_pointer (&target, g_free);
+	check (target_is (foreign_lnk, doc));
 
 	/* A variable stands for the folder, as in test_parts. Wine's shell writes no variable and no relative path. */
-	g_setenv ("LOCALAPPDATA", dir, TRUE);
+	saved = set_local_app_data (dir);
 	check (nemo_shortcut_win32_create_paths (doc, env_lnk, TRUE, NULL));
 	if (!test_under_wine ()) {
 		check (nemo_shortcut_win32_read_info (env_lnk, &info, &error));
@@ -365,32 +402,14 @@ test_edit_keeps_target (const char *dir)
 	info.target = g_strdup (moved);
 	check (nemo_shortcut_win32_update (env_lnk, &info, NEMO_SHORTCUT_FIELD_TARGET, &error));
 	nemo_shortcut_info_clear (&info);
-	check (nemo_shortcut_win32_read (env_lnk, &target, NULL));
-	check (target != NULL && same_path (target, moved));
-	g_clear_pointer (&target, g_free);
+	check (target_is (env_lnk, moved));
 	if (!test_under_wine ()) {
 		check (nemo_lnk_read (env_lnk, &lnk));
 		check (lnk.relative_path != NULL && strstr (lnk.relative_path, "moved.txt") != NULL);
 		nemo_lnk_clear (&lnk);
 	}
 
-	if (saved != NULL) {
-		g_setenv ("LOCALAPPDATA", saved, TRUE);
-	} else {
-		g_unsetenv ("LOCALAPPDATA");
-	}
-	g_clear_error (&error);
-	g_unlink (bin_lnk);
-	g_unlink (env_lnk);
-	g_unlink (moved);
-	g_rmdir (sub);
-	g_unlink (doc);
-	g_free (saved);
-	g_free (moved);
-	g_free (sub);
-	g_free (doc);
-	g_free (env_lnk);
-	g_free (bin_lnk);
+	g_free (set_local_app_data (saved));
 }
 
 /* The shell can't place one of those, so the target comes from the relative
@@ -420,9 +439,7 @@ test_foreign (const char *dir)
 	check (target != NULL && same_path (target, doc));
 	g_clear_pointer (&target, g_free);
 
-	check (nemo_shortcut_win32_read (dir_lnk, &target, NULL));
-	check (target != NULL && same_path (target, sub));
-	g_clear_pointer (&target, g_free);
+	check (target_is (dir_lnk, sub));
 	check (nemo_shortcut_win32_target_is_dir (dir_lnk, 1));
 	check (!nemo_shortcut_win32_target_is_dir (doc_lnk, 1));
 
@@ -438,12 +455,6 @@ test_foreign (const char *dir)
 	check (by_shell);
 	g_free (target);
 
-	g_unlink (doc_lnk);
-	g_unlink (dir_lnk);
-	g_unlink (dead_lnk);
-	g_unlink (doc);
-	g_rmdir (sub);
-	g_rmdir (links);
 	g_free (doc);
 	g_free (doc_lnk);
 	g_free (dir_lnk);
@@ -485,7 +496,7 @@ test_parts (const char *dir)
 	char *doc = g_build_filename (dir, "parts.txt", NULL);
 	char *lnk = g_build_filename (dir, "parts.lnk", NULL);
 	char *portable = nemo_lnk_portable_path (doc);
-	char *saved = g_strdup (g_getenv ("LOCALAPPDATA"));
+	g_autofree char *saved = NULL;
 	NemoLnk info;
 
 	check (g_file_set_contents (doc, "doc", -1, NULL));
@@ -507,7 +518,7 @@ test_parts (const char *dir)
 	*/
 
 	/* From here on a variable covers it, whatever the box. */
-	g_setenv ("LOCALAPPDATA", dir, TRUE);
+	saved = set_local_app_data (dir);
 	g_free (portable);
 	portable = nemo_lnk_portable_path (doc);
 	check (g_strcmp0 (portable, "%LOCALAPPDATA%\\parts.txt") == 0);
@@ -531,15 +542,8 @@ test_parts (const char *dir)
 		check (g_strcmp0 (info.env_path, portable) == 0);
 	}
 	nemo_lnk_clear (&info);
-	g_unlink (lnk);
 
-	if (saved != NULL) {
-		g_setenv ("LOCALAPPDATA", saved, TRUE);
-	} else {
-		g_unsetenv ("LOCALAPPDATA");
-	}
-	g_unlink (doc);
-	g_free (saved);
+	g_free (set_local_app_data (saved));
 	g_free (portable);
 	g_free (lnk);
 	g_free (doc);
@@ -562,20 +566,19 @@ open_action (const char *path, char **target)
 static void
 test_open_action (const char *dir)
 {
-	char *base = g_build_filename (dir, "open", NULL);
-	char *folder = g_build_filename (base, "folder", NULL);
-	char *doc = g_build_filename (base, "doc.txt", NULL);
-	char *gone = g_build_filename (base, "gone.txt", NULL);
-	char *folder_lnk = g_build_filename (base, "folder.lnk", NULL);
-	char *doc_lnk = g_build_filename (base, "doc.lnk", NULL);
-	char *gone_lnk = g_build_filename (base, "gone.lnk", NULL);
-	char *program_lnk = g_build_filename (base, "program.lnk", NULL);
-	char *chain_lnk = g_build_filename (base, "chain.lnk", NULL);
-	char *foreign_lnk = g_build_filename (base, "foreign.lnk", NULL);
-	char *loop_lnk = g_build_filename (base, "loop.lnk", NULL);
-	char *notepad = g_build_filename (g_getenv ("SystemRoot") != NULL ? g_getenv ("SystemRoot") : "C:\\Windows",
-					  "notepad.exe", NULL);
-	char *target = NULL;
+	g_autofree char *base = g_build_filename (dir, "open", NULL);
+	g_autofree char *folder = g_build_filename (base, "folder", NULL);
+	g_autofree char *doc = g_build_filename (base, "doc.txt", NULL);
+	g_autofree char *gone = g_build_filename (base, "gone.txt", NULL);
+	g_autofree char *folder_lnk = g_build_filename (base, "folder.lnk", NULL);
+	g_autofree char *doc_lnk = g_build_filename (base, "doc.lnk", NULL);
+	g_autofree char *gone_lnk = g_build_filename (base, "gone.lnk", NULL);
+	g_autofree char *program_lnk = g_build_filename (base, "program.lnk", NULL);
+	g_autofree char *chain_lnk = g_build_filename (base, "chain.lnk", NULL);
+	g_autofree char *foreign_lnk = g_build_filename (base, "foreign.lnk", NULL);
+	g_autofree char *loop_lnk = g_build_filename (base, "loop.lnk", NULL);
+	g_autofree char *notepad = g_build_filename (g_getenv ("SystemRoot") != NULL ? g_getenv ("SystemRoot") : "C:\\Windows", "notepad.exe", NULL);
+	g_autofree char *target = NULL;
 
 	g_mkdir_with_parents (folder, 0700);
 	check (g_file_set_contents (doc, "doc", -1, NULL));
@@ -623,42 +626,208 @@ test_open_action (const char *dir)
 	   opened again. */
 	check (open_action (loop_lnk, &target) == NEMO_SHORTCUT_OPEN_BY_SHELL);
 	check (target == NULL);
+}
 
-	g_free (target);
-	g_unlink (loop_lnk);
-	g_unlink (foreign_lnk);
-	g_unlink (chain_lnk);
-	g_unlink (program_lnk);
-	g_unlink (gone_lnk);
-	g_unlink (doc_lnk);
-	g_unlink (folder_lnk);
-	g_unlink (doc);
-	g_rmdir (folder);
-	g_rmdir (base);
-	g_free (notepad);
-	g_free (loop_lnk);
-	g_free (foreign_lnk);
-	g_free (chain_lnk);
-	g_free (program_lnk);
-	g_free (gone_lnk);
-	g_free (doc_lnk);
-	g_free (folder_lnk);
-	g_free (gone);
-	g_free (doc);
-	g_free (folder);
-	g_free (base);
+static void
+check_create (const char *dir, const char *target)
+{
+	g_autofree char *lnk = g_build_filename (dir, "shortcut.lnk", NULL);
+	g_autofree char *resolved = NULL;
+	g_autoptr (GError) error = NULL;
+
+	check (nemo_shortcut_win32_create (target, lnk, NULL, NULL, "test shortcut", &error));
+	check (error == NULL);
+	check (g_file_test (lnk, G_FILE_TEST_EXISTS));
+
+	resolved = resolve_target (lnk);
+	check (same_path (resolved, target));
+	check (target_is (lnk, target));
+}
+
+/* Creating over something that already exists must report the clash rather
+ * than overwrite it - the caller relies on G_IO_ERROR_EXISTS to retry under
+ * a free name, and anything already at that path must survive untouched. */
+static void
+check_name_taken (const char *dir, const char *target)
+{
+	g_autofree char *occupied = g_build_filename (dir, "occupied.lnk", NULL);
+	g_autofree char *contents = NULL;
+	g_autoptr (GError) error = NULL;
+
+	check (g_file_set_contents (occupied, "do not clobber", -1, NULL));
+
+	check (refused (nemo_shortcut_win32_create (target, occupied, NULL, NULL, NULL, &error), &error));
+	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
+
+	check (g_file_get_contents (occupied, &contents, NULL, NULL));
+	check (g_strcmp0 (contents, "do not clobber") == 0);
+}
+
+/* A target past MAX_PATH has to be refused, and refused with an error. The
+ * shell won't store one, since SetPath rejects it, so a create that ignores
+ * that result writes a .lnk pointing at nothing and reports success, which
+ * is a dead shortcut the user was never told about. Long paths are enabled
+ * on plenty of boxes, so the target itself is ordinary. */
+static void
+check_too_long (const char *dir)
+{
+	GString *deep = g_string_new (dir);
+	g_autofree char *long_target = NULL;
+	g_autofree char *lnk = g_build_filename (dir, "long.lnk", NULL);
+	g_autoptr (GError) error = NULL;
+	int i;
+
+	for (i = 0; i < 12; i++) {
+		g_string_append_printf (deep, "\\level-%02d-padded-out-to-length", i);
+	}
+	g_string_append (deep, "\\deep-target.txt");
+	long_target = g_string_free (deep, FALSE);
+	check (strlen (long_target) > MAX_PATH);
+
+	check (refused (nemo_shortcut_win32_create (long_target, lnk, NULL, NULL, NULL, &error), &error));
+
+	/* Nothing left behind to double-click. */
+	check (!g_file_test (lnk, G_FILE_TEST_EXISTS));
+}
+
+static void
+check_no_folder (const char *dir, const char *target)
+{
+	g_autofree char *nested = g_build_filename (dir, "no-such-dir", "x.lnk", NULL);
+	g_autoptr (GError) error = NULL;
+
+	check (refused (nemo_shortcut_win32_create (target, nested, NULL, NULL, NULL, &error), &error));
+}
+
+/* The point of handing the shortcut itself to the shell rather than its
+ * target: the arguments and the working directory come along. Both are
+ * checked at once by writing to a relative name - it can only be written in the
+ * shortcut's working directory. */
+static void
+check_launch (const char *dir)
+{
+	const char *shell = g_getenv ("COMSPEC");
+	g_autofree char *lnk = g_build_filename (dir, "run.lnk", NULL);
+	g_autofree char *stamp = g_build_filename (dir, "stamp.txt", NULL);
+	g_autoptr (GError) error = NULL;
+	gint64 until;
+
+	if (shell == NULL) {
+		shell = "C:\\windows\\system32\\cmd.exe";
+	}
+
+	check (nemo_shortcut_win32_create (shell, lnk, dir, "/c echo carried > stamp.txt", NULL, &error));
+	check (error == NULL);
+	g_clear_error (&error);
+	if (!g_file_test (lnk, G_FILE_TEST_EXISTS)) {
+		return;
+	}
+
+	check (nemo_shortcut_win32_launch (lnk, &error));
+	check (error == NULL);
+
+	/* The shell returns as soon as it has started the process. */
+	until = test_deadline (10);
+	while (!g_file_test (stamp, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < until) {
+		g_usleep (250000);
+	}
+	check (g_file_test (stamp, G_FILE_TEST_EXISTS));
+}
+
+/* Opening a shortcut that isn't there must fail with something to show,
+ * not report success into a void. Nothing is launched: the shell has
+ * nothing to open and returns before it starts anything. */
+static void
+check_launch_missing (const char *dir)
+{
+	g_autofree char *missing = g_build_filename (dir, "not-here.lnk", NULL);
+	g_autoptr (GError) error = NULL;
+
+	check (refused (nemo_shortcut_win32_launch (missing, &error), &error));
+}
+
+/* The other kind of link. Windows wants Developer Mode or an elevated run
+ * for this, so on a box that has neither there is nothing to check but the
+ * refusal itself. */
+static void
+check_symlink (const char *dir, const char *target)
+{
+	g_autofree char *sym = g_build_filename (dir, "symlink-to-target", NULL);
+	g_autofree char *back = NULL;
+	g_autoptr (GError) error = NULL;
+	gboolean made = nemo_win32_link_create_default (target, sym, &error);
+
+	check (made == nemo_win32_link_symlinks_allowed ());
+	if (!made) {
+		check (error != NULL);
+		g_print ("SKIP symlink contents (this box does not allow symlinks)\n");
+		return;
+	}
+
+	check (is_link (sym));
+	check (g_file_get_contents (sym, &back, NULL, NULL));
+	check (back != NULL);
+
+	/* A name already taken has to read as a clash, or the caller
+	 * can't uniquify it and gives up. */
+	g_clear_error (&error);
+	check (refused (nemo_win32_link_create_default (target, sym, &error), &error));
+	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
+}
+
+/* A link to a folder is a junction, which Windows allows with no privilege
+ * at all - so this one has to work whatever the box is set to. Wine has
+ * no junctions. */
+static void
+check_junction (const char *dir)
+{
+	g_autofree char *folder = g_build_filename (dir, "folder", NULL);
+	g_autofree char *inside = g_build_filename (folder, "inside.txt", NULL);
+	g_autofree char *link = g_build_filename (dir, "link-to-folder", NULL);
+	g_autofree char *through = g_build_filename (link, "inside.txt", NULL);
+	g_autofree char *back = NULL;
+	g_autoptr (GError) error = NULL;
+
+	if (test_under_wine ()) {
+		g_print ("SKIP junction (wine refuses one)\n");
+		return;
+	}
+
+	check (g_mkdir (folder, 0755) == 0);
+	check (g_file_set_contents (inside, "junction", -1, NULL));
+
+	check (nemo_win32_link_create_default (folder, link, &error));
+	check (error == NULL);
+
+	/* Reads through to the target, and is a reparse point rather than a
+	 * second copy of the folder. */
+	check (g_file_get_contents (through, &back, NULL, NULL));
+	check (g_strcmp0 (back, "junction") == 0);
+	check (is_link (link));
+
+	/* And a junction specifically, not a symlink. This box runs elevated,
+	 * so a symlink would have worked too and every other check here would
+	 * still pass - the tag is the only thing that tells them apart. */
+	check (reparse_tag_of (link) == IO_REPARSE_TAG_MOUNT_POINT);
+
+	/* A taken name still has to read as a clash so the caller can
+	 * uniquify it. */
+	g_clear_error (&error);
+	check (refused (nemo_win32_link_create_default (folder, link, &error), &error));
+	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
+
+	/* Removing the link must not take the target's contents with it. */
+	check (g_rmdir (link) == 0);
+	check (g_file_test (inside, G_FILE_TEST_EXISTS));
 }
 
 int
 main (void)
 {
-	char *dir, *target, *lnk;
-	GError *error = NULL;
-	gboolean ok;
+	g_autofree char *dir = test_scratch_dir ("nemo-lnk-XXXXXX", NULL);
+	g_autofree char *target = NULL;
 
-	dir = test_scratch_dir ("nemo-lnk-XXXXXX", NULL);
 	g_assert (dir != NULL);
-
 	target = g_build_filename (dir, "target.txt", NULL);
 	check (g_file_set_contents (target, "hello", -1, NULL));
 
@@ -667,269 +836,14 @@ main (void)
 	test_foreign (dir);
 	test_parts (dir);
 	test_open_action (dir);
-
-	lnk = g_build_filename (dir, "shortcut.lnk", NULL);
-
-	ok = nemo_shortcut_win32_create (target, lnk, NULL, NULL, "test shortcut", &error);
-	check (ok);
-	check (error == NULL);
-	check (g_file_test (lnk, G_FILE_TEST_EXISTS));
-
-	if (ok) {
-		char *want = long_path (target);
-		char *resolved = resolve_target (lnk);
-		char *got = resolved ? long_path (resolved) : NULL;
-
-		check (resolved != NULL);
-		/* Case-insensitive: the shell may normalize the drive/casing. */
-		check (got != NULL && g_ascii_strcasecmp (got, want) == 0);
-		g_free (resolved);
-		g_free (got);
-
-		/* Same round-trip through the public read helper (follow-on-open). */
-		char *readback = NULL;
-		GError *rerr = NULL;
-		check (nemo_shortcut_win32_read (lnk, &readback, &rerr));
-		check (rerr == NULL);
-		got = readback ? long_path (readback) : NULL;
-		check (got != NULL && g_ascii_strcasecmp (got, want) == 0);
-		g_clear_error (&rerr);
-		g_free (readback);
-		g_free (got);
-		g_free (want);
-	}
-
-	g_clear_error (&error);
-
-	/* Creating over something that already exists must report the clash rather
-	 * than overwrite it - the caller relies on G_IO_ERROR_EXISTS to retry under
-	 * a free name, and anything already at that path must survive untouched. */
-	{
-		char *occupied = g_build_filename (dir, "occupied.lnk", NULL);
-		char *contents = NULL;
-		GError *eerr = NULL;
-
-		check (g_file_set_contents (occupied, "do not clobber", -1, NULL));
-
-		check (!nemo_shortcut_win32_create (target, occupied, NULL, NULL, NULL, &eerr));
-		check (eerr != NULL);
-		check (eerr != NULL && g_error_matches (eerr, G_IO_ERROR, G_IO_ERROR_EXISTS));
-
-		check (g_file_get_contents (occupied, &contents, NULL, NULL));
-		check (contents != NULL && strcmp (contents, "do not clobber") == 0);
-
-		g_free (contents);
-		g_clear_error (&eerr);
-		g_unlink (occupied);
-		g_free (occupied);
-	}
-
-	/* A target past MAX_PATH has to be refused, and refused with an error. The
-	 * shell won't store one, since SetPath rejects it, so a create that ignores
-	 * that result writes a .lnk pointing at nothing and reports success, which
-	 * is a dead shortcut the user was never told about. Long paths are enabled
-	 * on plenty of boxes, so the target itself is ordinary. */
-	{
-		GString *deep = g_string_new (dir);
-		char *long_target, *long_lnk;
-		GError *lerr = NULL;
-		int i;
-
-		for (i = 0; i < 12; i++) {
-			g_string_append_printf (deep, "\\level-%02d-padded-out-to-length", i);
-		}
-		g_string_append (deep, "\\deep-target.txt");
-		long_target = g_string_free (deep, FALSE);
-		check (strlen (long_target) > MAX_PATH);
-
-		long_lnk = g_build_filename (dir, "long.lnk", NULL);
-		check (!nemo_shortcut_win32_create (long_target, long_lnk, NULL, NULL, NULL, &lerr));
-		check (lerr != NULL);
-		check (lerr == NULL || lerr->message != NULL);
-
-		/* Nothing left behind to double-click. */
-		check (!g_file_test (long_lnk, G_FILE_TEST_EXISTS));
-
-		g_clear_error (&lerr);
-		g_unlink (long_lnk);
-		g_free (long_lnk);
-		g_free (long_target);
-	}
-
-	/* A refused create must always leave an error behind: the file-operations
-	 * caller reads error->message straight off the failure path. */
-	{
-		char *nested = g_build_filename (dir, "no-such-dir", "x.lnk", NULL);
-		GError *eerr = NULL;
-
-		check (!nemo_shortcut_win32_create (target, nested, NULL, NULL, NULL, &eerr));
-		check (eerr != NULL);
-		check (eerr == NULL || eerr->message != NULL);
-
-		g_clear_error (&eerr);
-		g_free (nested);
-	}
-
-	/* The point of handing the shortcut itself to the shell rather than its
-	 * target: the arguments and the working directory come along. Both are
-	 * checked at once by writing to a relative name - it can only be written in the
-	 * shortcut's working directory. */
-	{
-		const char *shell = g_getenv ("COMSPEC");
-		char *run_lnk = g_build_filename (dir, "run.lnk", NULL);
-		char *stamp = g_build_filename (dir, "stamp.txt", NULL);
-		GError *rerr = NULL;
-		int waited;
-
-		if (shell == NULL) {
-			shell = "C:\\windows\\system32\\cmd.exe";
-		}
-
-		check (nemo_shortcut_win32_create (shell, run_lnk, dir,
-						   "/c echo carried > stamp.txt", NULL, &rerr));
-		check (rerr == NULL);
-		g_clear_error (&rerr);
-
-		if (g_file_test (run_lnk, G_FILE_TEST_EXISTS)) {
-			check (nemo_shortcut_win32_launch (run_lnk, &rerr));
-			check (rerr == NULL);
-			g_clear_error (&rerr);
-
-			/* The shell returns as soon as it has started the process. */
-			for (waited = 0; waited < 40 && !g_file_test (stamp, G_FILE_TEST_EXISTS); waited++) {
-				g_usleep (250000);
-			}
-			check (g_file_test (stamp, G_FILE_TEST_EXISTS));
-		}
-
-		g_unlink (stamp);
-		g_unlink (run_lnk);
-		g_free (stamp);
-		g_free (run_lnk);
-	}
-
-	/* Opening a shortcut that isn't there must fail with something to show,
-	 * not report success into a void. Nothing is launched: the shell has
-	 * nothing to open and returns before it starts anything. */
-	{
-		char *missing = g_build_filename (dir, "not-here.lnk", NULL);
-		GError *lerr = NULL;
-
-		check (!nemo_shortcut_win32_launch (missing, &lerr));
-		check (lerr != NULL);
-		check (lerr == NULL || lerr->message != NULL);
-
-		g_clear_error (&lerr);
-		g_free (missing);
-	}
-
-	/* The other kind of link. Windows wants Developer Mode or an elevated run
-	 * for this, so on a box that has neither there is nothing to check but the
-	 * refusal itself. */
-	{
-		char *sym = g_build_filename (dir, "symlink-to-target", NULL);
-		GError *serr = NULL;
-		gboolean made = nemo_win32_link_create_default (target, sym, &serr);
-
-		check (made == nemo_win32_link_symlinks_allowed ());
-
-		if (made) {
-			char *back = NULL;
-			GFile *f = g_file_new_for_path (sym);
-			GFileInfo *info;
-
-			/* Not g_file_test: its symlink test always returns FALSE on
-			 * Windows. GIO reads the reparse point and doesn't. */
-			info = g_file_query_info (f, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK,
-						  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-			check (info != NULL && g_file_info_get_is_symlink (info));
-			g_clear_object (&info);
-			g_object_unref (f);
-
-			check (g_file_get_contents (sym, &back, NULL, NULL));
-			check (back != NULL);
-			g_free (back);
-
-			/* A name already taken has to read as a clash, or the caller
-			 * can't uniquify it and gives up. */
-			g_clear_error (&serr);
-			check (!nemo_win32_link_create_default (target, sym, &serr));
-			check (serr != NULL && g_error_matches (serr, G_IO_ERROR, G_IO_ERROR_EXISTS));
-
-			g_unlink (sym);
-		} else {
-			check (serr != NULL);
-			g_print ("SKIP symlink contents (this box does not allow symlinks)\n");
-		}
-
-		g_clear_error (&serr);
-		g_free (sym);
-	}
-
-	/* A link to a folder is a junction, which Windows allows with no privilege
-	 * at all - so this one has to work whatever the box is set to. Wine has
-	 * no junctions. */
-	if (test_under_wine ()) {
-		g_print ("SKIP junction (wine refuses one)\n");
-	} else {
-		char *folder = g_build_filename (dir, "folder", NULL);
-		char *inside = g_build_filename (folder, "inside.txt", NULL);
-		char *link = g_build_filename (dir, "link-to-folder", NULL);
-		char *through = g_build_filename (link, "inside.txt", NULL);
-		char *back = NULL;
-		GError *jerr = NULL;
-		GFile *f;
-		GFileInfo *info;
-
-		check (g_mkdir (folder, 0755) == 0);
-		check (g_file_set_contents (inside, "junction", -1, NULL));
-
-		check (nemo_win32_link_create_default (folder, link, &jerr));
-		check (jerr == NULL);
-
-		/* Reads through to the target, and is a reparse point rather than a
-		 * second copy of the folder. */
-		check (g_file_get_contents (through, &back, NULL, NULL));
-		check (g_strcmp0 (back, "junction") == 0);
-		g_free (back);
-
-		f = g_file_new_for_path (link);
-		info = g_file_query_info (f, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK,
-					  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-		check (info != NULL && g_file_info_get_is_symlink (info));
-		g_clear_object (&info);
-		g_object_unref (f);
-
-		/* And a junction specifically, not a symlink. This box runs elevated,
-		 * so a symlink would have worked too and every other check here would
-		 * still pass - the tag is the only thing that tells them apart. */
-		check (reparse_tag_of (link) == IO_REPARSE_TAG_MOUNT_POINT);
-
-		/* A taken name still has to read as a clash so the caller can
-		 * uniquify it. */
-		g_clear_error (&jerr);
-		check (!nemo_win32_link_create_default (folder, link, &jerr));
-		check (jerr != NULL && g_error_matches (jerr, G_IO_ERROR, G_IO_ERROR_EXISTS));
-		g_clear_error (&jerr);
-
-		/* Removing the link must not take the target's contents with it. */
-		check (g_rmdir (link) == 0);
-		check (g_file_test (inside, G_FILE_TEST_EXISTS));
-
-		g_unlink (inside);
-		g_rmdir (folder);
-		g_free (through);
-		g_free (link);
-		g_free (inside);
-		g_free (folder);
-	}
-
-	g_unlink (lnk);
-	g_unlink (target);
-	g_rmdir (dir);
-	g_free (lnk);
-	g_free (target);
-	g_free (dir);
+	check_create (dir, target);
+	check_name_taken (dir, target);
+	check_too_long (dir);
+	check_no_folder (dir, target);
+	check_launch (dir);
+	check_launch_missing (dir);
+	check_symlink (dir, target);
+	check_junction (dir);
 
 	if (failures == 0) {
 		g_print ("shortcut-win32: all checks passed\n");

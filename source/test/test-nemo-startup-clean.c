@@ -26,76 +26,35 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
 #include <glib/gstdio.h>
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
 
-#include "test-scratch.h"
+#include "test-bus.h"
 #include "test-check.h"
+#include "test-preload.h"
+#include "test-scratch.h"
+#include "test-x11-window.h"
 
 #define SERVICE_NAME "org.NemoAnywhere.service"
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
+static Display *display;
 
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-/* Home and the XDG folders all inside root, so nothing real is read or written. */
+/* No bus, or this process's. */
 static char **
 child_environ (const char *root, gboolean with_bus)
 {
-	char **envp = g_get_environ ();
-	char *path;
+	char **envp = test_scratch_environ (root);
 
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
+	if (with_bus) {
+		const char *address = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
 
-	if (!with_bus) {
-		envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-		envp = g_environ_setenv (envp, "G_DEBUG", "fatal-criticals", TRUE);
+		return address != NULL ? g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", address, TRUE) : g_environ_unsetenv (envp, "DBUS_SESSION_BUS_ADDRESS");
 	}
 
-	return envp;
+	return g_environ_setenv (envp, "G_DEBUG", "fatal-criticals", TRUE);
 }
 
 /* Started on a folder of its own, stderr into a file. */
@@ -129,73 +88,13 @@ launch (const char *exe, const char *root, gboolean with_bus, const char *err_pa
 	return pid;
 }
 
-/* Other tests share the display, so a window from the list can be gone before
- * it is read. Xlib's default handler exits on that BadWindow; the read only
- * fails instead. */
-static int
-ignore_x_error (G_GNUC_UNUSED Display *display, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
 static gboolean
-window_of (Display *display, Window window, Atom pid_atom, GPid pid)
+wait_window (GPid pid, guint seconds)
 {
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
+	gint64 end = test_deadline (seconds);
 
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-/* A mapped top-level window that says it belongs to pid. */
-static gboolean
-has_window (GPid pid)
-{
-	Display *display = XOpenDisplay (NULL);
-	Window root, parent, *children = NULL;
-	unsigned int n = 0, i;
-	gboolean found = FALSE;
-
-	if (display == NULL) {
-		return FALSE;
-	}
-
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-
-		for (i = 0; i < n && !found; i++) {
-			found = window_of (display, children[i], pid_atom, pid);
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-	XCloseDisplay (display);
-
-	return found;
-}
-
-static gboolean
-wait_window (GPid pid, int seconds)
-{
-	int i;
-
-	for (i = 0; i < seconds * 10 && alive (pid); i++) {
-		if (has_window (pid)) {
+	while (test_alive (pid) && g_get_monotonic_time () < end) {
+		if (test_x11_window_of (display, pid) != None) {
 			return TRUE;
 		}
 		g_usleep (100 * 1000);
@@ -221,8 +120,8 @@ check_no_bus (const char *exe)
 
 	/* Criticals are fatal here, so one that comes late ends the process. */
 	g_usleep (3 * G_USEC_PER_SEC);
-	check (alive (pid));
-	stop (pid);
+	check (test_alive (pid));
+	test_stop (pid);
 
 	if (g_file_get_contents (err_path, &err, NULL, NULL)) {
 		check (strstr (err, "CRITICAL") == NULL);
@@ -257,12 +156,12 @@ wanted_service (const char *exe)
 }
 
 static gboolean
-wait_contents (const char *path, const char *want, int seconds)
+wait_contents (const char *path, const char *want, guint seconds)
 {
+	gint64 end = test_deadline (seconds);
 	char *got = NULL;
-	int i;
 
-	for (i = 0; i < seconds * 10; i++) {
+	while (g_get_monotonic_time () < end) {
 		g_clear_pointer (&got, g_free);
 		if (g_file_get_contents (path, &got, NULL, NULL) && g_strcmp0 (got, want) == 0) {
 			g_free (got);
@@ -296,7 +195,7 @@ check_activation_file (const char *exe)
 	pid = launch (exe, root, TRUE, err_path);
 	check (pid > 0);
 	check (wait_contents (path, want, 30));
-	stop (pid);
+	test_stop (pid);
 
 	/* One that already names this copy stays as it is. */
 	check (test_set_mtime (path, 978307200));	/* 2001-01-01 */
@@ -305,7 +204,7 @@ check_activation_file (const char *exe)
 	pid = launch (exe, root, TRUE, err_path);
 	check (pid > 0);
 	check (wait_window (pid, 30));
-	stop (pid);
+	test_stop (pid);
 
 	check (g_stat (path, &after) == 0);
 	check (after.st_mtime == before.st_mtime);
@@ -318,53 +217,14 @@ check_activation_file (const char *exe)
 	g_free (root);
 }
 
-/* Same as the instances test: meson turns the bus off for every test. */
-static gboolean
-ensure_session_bus (int argc, char *argv[])
-{
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
-	int i;
-
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
-		return TRUE;
-	}
-
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
-		return FALSE;
-	}
-
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return FALSE;
-	}
-
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
-	}
-
-	execv (dbus_run, relaunch);
-
-	g_free (relaunch);
-	g_free (dbus_run);
-
-	return FALSE;
-}
-
 int
 main (int argc, char *argv[])
 {
+	gboolean with_bus;
+
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	if (g_getenv ("DISPLAY") == NULL) {
@@ -372,15 +232,24 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	XSetErrorHandler (ignore_x_error);
+	/* It may start the test again, so it comes first. */
+	with_bus = test_session_bus (argc, argv);
 
-	if (ensure_session_bus (argc, argv)) {
+	XSetErrorHandler (test_x11_ignore_error);
+	display = XOpenDisplay (NULL);
+	if (display == NULL) {
+		g_printerr ("FAIL: can't open the display\n");
+		return EXIT_FAILURE;
+	}
+
+	if (with_bus) {
 		check_activation_file (argv[1]);
 	} else {
 		g_print ("no session bus: the activation file not checked\n");
 	}
 
 	check_no_bus (argv[1]);
+	XCloseDisplay (display);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

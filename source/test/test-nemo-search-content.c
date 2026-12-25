@@ -10,7 +10,6 @@
 
 #include <config.h>
 
-#include <string.h>
 #include <gtk/gtk.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
@@ -18,26 +17,9 @@
 
 #include <eel/eel-analyzer.h>
 
+#include "test-check.h"
 #include "test-scratch.h"
-
-static gboolean done;
-static GList *found;
-
-static void
-hits_added_cb (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	for (GList *l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-		found = g_list_prepend (found, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static void
-finished_cb (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	done = TRUE;
-}
+#include "test-search.h"
 
 static void
 write_file (const char *dir, const char *name, const char *contents, gssize len)
@@ -91,123 +73,89 @@ write_helpers (const char *data_home)
 }
 #endif
 
-static gboolean
-was_found (const char *name)
+/* One content search of dir. */
+static char **
+search (const char *dir, const char *pattern, gboolean regex, gboolean case_sensitive)
 {
-	for (GList *l = found; l != NULL; l = l->next) {
-		if (g_strcmp0 (l->data, name) == 0) {
-			return TRUE;
-		}
-	}
+	NemoQuery *query = test_search_query (dir);
 
-	return FALSE;
-}
-
-/* One content search of dir, with found reset first. FALSE when it never finished. */
-static gboolean
-run_search (const char *dir, const char *pattern, gboolean regex, gboolean case_sensitive)
-{
-	NemoSearchEngine *engine;
-	NemoQuery *query;
-	char *uri;
-	int spins = 0;
-
-	g_list_free_full (found, g_free);
-	found = NULL;
-	done = FALSE;
-
-	engine = nemo_search_engine_advanced_new ();
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
-
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
 	nemo_query_set_content_pattern (query, pattern);
 	nemo_query_set_use_content_regex (query, regex);
 	nemo_query_set_content_case_sensitive (query, case_sensitive);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
 
-	nemo_search_engine_start (engine);
+	return test_search_run (nemo_search_engine_advanced_new (), query, 20);
+}
 
-	while (!done && spins++ < 500 * test_slowness ()) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+static void
+check_plain_search (const char *dir)
+{
+	g_auto (GStrv) names = NULL;
 
-	g_object_unref (engine);
+	write_file (dir, "plain.txt", "the needle is here\n", -1);
+	write_file (dir, "notes.md", "# heading\n\nthe needle is here too\n", -1);
+	write_file (dir, "readme", "no extension, needle all the same\n", -1);
+	write_file (dir, "other.txt", "nothing of interest\n", -1);
+	/* A PNG header, then the word - binary, so it must not be read as text. */
+	WRITE_LITERAL (dir, "image.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dneedle");
+#ifndef G_OS_WIN32
+	/* Neither has the word; only a helper's output can. */
+	WRITE_LITERAL (dir, "picture.gif", "GIF89a\x01\x00\x01\x00\x00\x00\x00;");
+	WRITE_LITERAL (dir, "picture.bmp", "BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00");
+#endif
 
-	if (!done) {
-		g_printerr ("FAIL: search for '%s' never finished\n", pattern);
-	}
-
-	return done;
+	names = search (dir, "needle", FALSE, FALSE);
+	check (test_search_found (names, "plain.txt"));
+	check (test_search_found (names, "notes.md"));
+	check (test_search_found (names, "readme"));
+	check (!test_search_found (names, "other.txt"));
+	check (!test_search_found (names, "image.png"));
+#ifndef G_OS_WIN32
+	/* Through its second helper, and by one ranked below a helper that ran. */
+	check (test_search_found (names, "picture.gif"));
+	check (!test_search_found (names, "picture.bmp"));
+#endif
 }
 
 /* Text in either Unicode spelling of an accent is found by a pattern in either (2026112815520017). */
-static int
+static void
 check_accents (void)
 {
 	/* "le cafe noir" with the e accented: precomposed, then e plus a combining accent. */
 	static const char nfc[] = "le caf\xc3\xa9 noir\n";
 	static const char nfd[] = "le cafe\xcc\x81 noir\n";
 	static const char *patterns[] = { "caf\xc3\xa9", "cafe\xcc\x81", "CAF\xc3\x89" };
-	int failures = 0;
-	char *dir = test_scratch_dir ("nemo-search-accent-XXXXXX", NULL);
+	g_autofree char *dir = test_scratch_dir ("nemo-search-accent-XXXXXX", NULL);
 
 	write_file (dir, "nfc.txt", nfc, -1);
 	write_file (dir, "nfd.txt", nfd, -1);
 	write_file (dir, "plain.txt", "le cafe noir\n", -1);
 
 	for (gsize i = 0; i < G_N_ELEMENTS (patterns); i++) {
-		if (!run_search (dir, patterns[i], FALSE, FALSE)) {
-			failures++;
-			continue;
-		}
+		g_auto (GStrv) names = search (dir, patterns[i], FALSE, FALSE);
+		int before = failures;
 
-		if (!was_found ("nfc.txt")) {
-			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " missed the precomposed accent\n", i);
-			failures++;
-		}
-		if (!was_found ("nfd.txt")) {
-			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " missed the combining accent\n", i);
-			failures++;
-		}
-		if (was_found ("plain.txt")) {
-			g_printerr ("FAIL: pattern %" G_GSIZE_FORMAT " matched text with no accent\n", i);
-			failures++;
+		check (test_search_found (names, "nfc.txt"));
+		check (test_search_found (names, "nfd.txt"));
+		check (!test_search_found (names, "plain.txt"));
+		if (failures > before) {
+			g_printerr ("  for pattern %" G_GSIZE_FORMAT "\n", i);
 		}
 	}
-
-	g_free (dir);
-	return failures;
 }
 
 /* A regex that won't compile finds nothing, rather than every file (2026112815520112). */
-static int
+static void
 check_bad_regex (const char *dir)
 {
-	int failures = 0;
+	g_auto (GStrv) names = search (dir, "needle(", TRUE, FALSE);
 
-	if (!run_search (dir, "needle(", TRUE, FALSE)) {
-		return 1;
-	}
-
-	if (found != NULL) {
-		g_printerr ("FAIL: a content regex that doesn't compile found '%s'\n", (const char *) found->data);
-		failures++;
-	}
-
-	return failures;
+	check (test_search_count (names) == 0);
 }
 
 int
 main (int argc, char *argv[])
 {
 	char             *dir;
-	int               failures = 0;
 
 	char *scratch = test_scratch_config_home ("nemo-search-content-home-XXXXXX");
 #ifndef G_OS_WIN32
@@ -223,58 +171,10 @@ main (int argc, char *argv[])
 	nemo_global_preferences_init ();
 
 	dir = test_scratch_dir ("nemo-search-content-XXXXXX", NULL);
+	check_plain_search (dir);
+	check_accents ();
+	check_bad_regex (dir);
 
-	write_file (dir, "plain.txt", "the needle is here\n", -1);
-	write_file (dir, "notes.md", "# heading\n\nthe needle is here too\n", -1);
-	write_file (dir, "readme", "no extension, needle all the same\n", -1);
-	write_file (dir, "other.txt", "nothing of interest\n", -1);
-	/* A PNG header, then the word - binary, so it must not be read as text. */
-	WRITE_LITERAL (dir, "image.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dneedle");
-#ifndef G_OS_WIN32
-	/* Neither has the word; only a helper's output can. */
-	WRITE_LITERAL (dir, "picture.gif", "GIF89a\x01\x00\x01\x00\x00\x00\x00;");
-	WRITE_LITERAL (dir, "picture.bmp", "BM\x3a\x00\x00\x00\x00\x00\x00\x00\x36\x00\x00\x00");
-#endif
-
-	if (!run_search (dir, "needle", FALSE, FALSE)) {
-		return 1;
-	}
-
-	const char *expected[] = { "plain.txt", "notes.md", "readme" };
-
-	for (gsize i = 0; i < G_N_ELEMENTS (expected); i++) {
-		if (!was_found (expected[i])) {
-			g_printerr ("FAIL: '%s' contains the pattern and was not found\n", expected[i]);
-			failures++;
-		}
-	}
-
-	if (was_found ("other.txt")) {
-		g_printerr ("FAIL: 'other.txt' does not contain the pattern and was found\n");
-		failures++;
-	}
-
-	if (was_found ("image.png")) {
-		g_printerr ("FAIL: 'image.png' is binary and was searched anyway\n");
-		failures++;
-	}
-
-#ifndef G_OS_WIN32
-	if (!was_found ("picture.gif")) {
-		g_printerr ("FAIL: 'picture.gif' was not found through its second helper\n");
-		failures++;
-	}
-
-	if (was_found ("picture.bmp")) {
-		g_printerr ("FAIL: 'picture.bmp' was found by a helper ranked below one that ran\n");
-		failures++;
-	}
-#endif
-
-	failures += check_accents ();
-	failures += check_bad_regex (dir);
-
-	g_list_free_full (found, g_free);
 	g_free (dir);
 	g_free (scratch);
 

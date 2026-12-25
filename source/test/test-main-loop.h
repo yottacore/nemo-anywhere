@@ -37,6 +37,25 @@ test_main_until (guint seconds, const char *what)
 	return FALSE;
 }
 
+/* Runs the main context until *done is set. It isn't a gtk_main, so it needs no display. FALSE, and a failure, when that took more than that many seconds, or more on a slow box. */
+static inline gboolean
+test_main_wait (const gboolean *done, guint seconds, const char *what)
+{
+	gint64 end = test_deadline (seconds);
+
+	while (!*done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (!*done) {
+		g_printerr ("FAIL: %s did not finish within %.0f seconds\n", what, seconds * test_slowness ());
+		failures++;
+	}
+
+	return *done;
+}
+
 /* For a late event that should change nothing, which can't be waited for. */
 static inline void
 test_main_run_for (guint ms)

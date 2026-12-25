@@ -127,34 +127,6 @@ in_folder (const char *name)
 	return there;
 }
 
-/* The delete question, once asked, answered with its last button. */
-static gboolean
-answer_delete_question (void)
-{
-	GtkWidget *dialog = test_probe_window ("GtkMessageDialog");
-	GtkWidget *area;
-	GList *buttons;
-	char *text = NULL;
-	gboolean asked;
-
-	if (dialog == NULL) {
-		return FALSE;
-	}
-	g_object_get (dialog, "text", &text, NULL);
-	asked = text != NULL && g_str_has_prefix (text, "Are you sure you want to permanently delete");
-	g_free (text);
-	if (!asked) {
-		return FALSE;
-	}
-	area = gtk_dialog_get_action_area (GTK_DIALOG (dialog));
-	buttons = gtk_container_get_children (GTK_CONTAINER (area));
-	if (buttons != NULL) {
-		gtk_button_clicked (GTK_BUTTON (g_list_last (buttons)->data));
-	}
-	g_list_free (buttons);
-	return TRUE;
-}
-
 static gboolean
 only_selected (int item)
 {
@@ -208,7 +180,7 @@ delete_apart_step (void)
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		return NEXT;
 	case 4:
-		return answer_delete_question () ? NEXT : still_waiting (50, "Shift+Delete asks about both");
+		return test_probe_answer_delete () ? NEXT : still_waiting (50, "Shift+Delete asks about both");
 	default:
 		if (test_probe_item_count (pane) != 4) {
 			return still_waiting (100, "bx.txt and cx.txt left the view");
@@ -238,7 +210,7 @@ delete_one_step (void)
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		return NEXT;
 	case 8:
-		if (!answer_delete_question ()) {
+		if (!test_probe_answer_delete ()) {
 			return still_waiting (50, "Shift+Delete asks the delete question");
 		}
 		report (TRUE, "Shift+Delete asks the delete question");

@@ -71,6 +71,71 @@ test_probe_select_items (GtkWidget *view, const int *items)
 	}
 }
 
+/* The list view's column with that title, or NULL. view can be NULL. */
+static inline GtkTreeViewColumn *
+test_probe_column_titled (GtkWidget *view, const char *title)
+{
+	GtkTreeViewColumn *column;
+	int i;
+
+	for (i = 0; view != NULL && (column = gtk_tree_view_get_column (GTK_TREE_VIEW (view), i)) != NULL; i++) {
+		if (g_strcmp0 (gtk_tree_view_column_get_title (column), title) == 0) {
+			return column;
+		}
+	}
+
+	return NULL;
+}
+
+/* Whether that column shows the sort arrow, as a person sees it, and which way. */
+static inline gboolean
+test_probe_sorted_by (GtkWidget *view, const char *title, GtkSortType order)
+{
+	GtkTreeViewColumn *column = test_probe_column_titled (view, title);
+
+	return column != NULL && gtk_tree_view_column_get_sort_indicator (column) && gtk_tree_view_column_get_sort_order (column) == order;
+}
+
+/* Nemo Anywhere's checkmarks are the list view's first column, the one with no column-id. NULL when it isn't there. */
+static inline GtkTreeViewColumn *
+test_probe_checkmark_column (GtkWidget *view)
+{
+	GtkTreeViewColumn *first = gtk_tree_view_get_column (GTK_TREE_VIEW (view), 0);
+
+	return first != NULL && g_object_get_data (G_OBJECT (first), "column-id") == NULL ? first : NULL;
+}
+
+/* The list view's rows with a checkmark, as test_probe_selection puts them. Returns: (transfer full): free with g_free */
+static inline char *
+test_probe_marked_rows (GtkWidget *view)
+{
+	GtkTreeViewColumn *column = test_probe_checkmark_column (view);
+	GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
+	GString *list = g_string_new (NULL);
+	GtkTreeIter iter;
+	GList *cells;
+	int row = 0;
+
+	if (column == NULL || model == NULL || !gtk_tree_model_get_iter_first (model, &iter)) {
+		return g_string_free (list, FALSE);
+	}
+	cells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (column));
+	do {
+		char *text = NULL;
+
+		gtk_tree_view_column_cell_set_cell_data (column, model, &iter, FALSE, FALSE);
+		g_object_get (cells->data, "text", &text, NULL);
+		if (text != NULL && text[0] != '\0') {
+			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", row);
+		}
+		g_free (text);
+		row++;
+	} while (gtk_tree_model_iter_next (model, &iter));
+	g_list_free (cells);
+
+	return g_string_free (list, FALSE);
+}
+
 /* The menu that's up, or NULL. */
 static inline GtkWidget *
 test_probe_shown_menu (void)

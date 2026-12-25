@@ -71,11 +71,13 @@ poll_restored (G_GNUC_UNUSED gpointer data)
 }
 
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
 	GList *windows, *l;
 
-	g_printerr ("FAIL: nothing was restored within %d seconds\n", RESTORE_TIMEOUT_SECONDS);
+	/* main would remove it again, which is a critical, and those are counted. */
+	*(guint *) data = 0;
+	g_printerr ("FAIL: nothing was restored within %.0f seconds\n", RESTORE_TIMEOUT_SECONDS * test_slowness ());
 	windows = gtk_window_list_toplevels ();
 	for (l = windows; l != NULL; l = l->next) {
 		char *text = NULL;
@@ -148,9 +150,11 @@ main (int argc, char *argv[])
 	}
 
 	poll_id = g_timeout_add (100, poll_restored, NULL);
-	timeout_id = g_timeout_add_seconds (RESTORE_TIMEOUT_SECONDS, give_up, NULL);
+	timeout_id = g_timeout_add_seconds ((guint) (RESTORE_TIMEOUT_SECONDS * test_slowness ()), give_up, &timeout_id);
 	gtk_main ();
-	g_source_remove (timeout_id);
+	if (timeout_id != 0) {
+		g_source_remove (timeout_id);
+	}
 	if (settle < 5) {
 		g_source_remove (poll_id);
 	}

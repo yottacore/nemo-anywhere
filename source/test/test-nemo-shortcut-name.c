@@ -17,42 +17,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
-
-typedef struct {
-	GMainLoop *loop;
-	GError    *error;
-} RenameWait;
-
-static void
-rename_done (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFile *result, GError *error, gpointer data)
-{
-	RenameWait *wait = data;
-
-	if (error != NULL) {
-		wait->error = g_error_copy (error);
-	}
-	g_main_loop_quit (wait->loop);
-}
-
-/* Rename @file to @new_name and wait for the operation to finish. */
-static gboolean
-rename_and_wait (NemoFile *file, const char *new_name)
-{
-	RenameWait wait = { g_main_loop_new (NULL, FALSE), NULL };
-	gboolean ok;
-
-	nemo_file_rename (file, new_name, rename_done, &wait);
-	g_main_loop_run (wait.loop);
-
-	ok = wait.error == NULL;
-	if (!ok) {
-		g_printerr ("  rename to %s failed: %s\n", new_name, wait.error->message);
-		g_error_free (wait.error);
-	}
-	g_main_loop_unref (wait.loop);
-
-	return ok;
-}
+#include "test-file.h"
 
 static NemoFile *
 file_at (const char *path)
@@ -109,7 +74,7 @@ check_rename_keeps_extension (const char *dir, const char *path, const char *exp
 
 	set_show_extension (FALSE);
 
-	if (!rename_and_wait (file, "renamed")) {
+	if (!test_file_rename (file, "renamed")) {
 		failures++;
 		nemo_file_unref (file);
 		return;
