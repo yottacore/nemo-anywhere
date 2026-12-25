@@ -266,8 +266,9 @@ main (int argc, char **argv)
 	g_free (dir_a);
 	g_free (dir_b);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-memory: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

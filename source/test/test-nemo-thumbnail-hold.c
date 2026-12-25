@@ -399,8 +399,9 @@ main (int argc, char **argv)
 	}
 	test_directory_release (directory);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-hold: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

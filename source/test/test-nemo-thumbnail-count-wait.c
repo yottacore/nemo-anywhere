@@ -228,8 +228,9 @@ main (int argc, char **argv)
 	nemo_file_unref (slow);
 	test_directory_release (directory);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-count-wait: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

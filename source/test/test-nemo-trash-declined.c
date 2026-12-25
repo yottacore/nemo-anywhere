@@ -105,9 +105,11 @@ answer_dialogs (G_GNUC_UNUSED gpointer data)
 		buttons = gtk_container_get_children (GTK_CONTAINER (area));
 		pick = buttons != NULL ? g_list_last (buttons)->data : NULL;
 		if (text != NULL && g_str_has_prefix (text, "Can't move file to trash")) {
+			GtkWidget *all = button_labeled (buttons, _("Delete _all"));
+
 			delete_offers++;
-			if (button_labeled (buttons, _("Delete _all")) != NULL) {
-				pick = button_labeled (buttons, _("Delete _all"));
+			if (all != NULL) {
+				pick = all;
 			}
 		}
 		if (pick != NULL) {

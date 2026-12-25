@@ -160,7 +160,7 @@ check_windows_rules (void)
 	check (value_is ("C:\\Tools\\", "C:\\Tools\\"));
 	check (value_is ("tab\\there", "tab\\there"));
 	check (value_is ("plain", "plain"));
-	/* The one spelling both readings share. A share needs a name after it. */
+	/* The one form both readings share. A share needs a name after it. */
 	check (value_is ("\\\\box", "\\box"));
 
 	{

@@ -599,8 +599,9 @@ main (int argc, char **argv)
 
 	check_dropped_mid_read ();
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-stop: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }
