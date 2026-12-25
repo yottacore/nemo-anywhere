@@ -27,14 +27,12 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
-#ifdef G_OS_WIN32
-#include <windows.h>
-#endif
 
 #include <glib/gstdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-archive-tools.h"
 #include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
@@ -141,6 +139,43 @@ answer_conflict (GtkWidget *dialog)
 	gtk_dialog_response (GTK_DIALOG (dialog), next->response);
 }
 
+/* The delete guard's own question. Those about an overwrite are counted. */
+static void
+answer_guard (GtkWidget *dialog)
+{
+	GList *found = NULL;
+	gboolean overwrite = FALSE;
+
+	find_widgets (dialog, &found);
+	for (GList *l = found; l != NULL; l = l->next) {
+		overwrite = overwrite || (GTK_IS_LABEL (l->data) && strstr (gtk_label_get_text (l->data), "Overwrite") != NULL);
+	}
+	g_list_free (found);
+	overwrite_asks += overwrite;
+	g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
+	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+}
+
+/* A warning a case expects, or one that nothing should have shown. */
+static void
+answer_other (GtkWidget *dialog)
+{
+	g_autofree char *text = NULL;
+
+	if (GTK_IS_MESSAGE_DIALOG (dialog)) {
+		g_object_get (dialog, "text", &text, NULL);
+	}
+	g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
+	if (warning_expected != NULL && g_strcmp0 (text, warning_expected) == 0) {
+		warnings_seen++;
+		gtk_dialog_response (GTK_DIALOG (dialog), 2);	/* Skip */
+		return;
+	}
+	g_printerr ("FAIL %s: unexpected dialog: %s\n", case_name, text != NULL ? text : "(no text)");
+	failures++;
+	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_DELETE_EVENT);
+}
+
 static gboolean
 answer_dialogs (G_GNUC_UNUSED gpointer data)
 {
@@ -156,38 +191,10 @@ answer_dialogs (G_GNUC_UNUSED gpointer data)
 
 		if (NEMO_IS_FILE_CONFLICT_DIALOG (dialog)) {
 			answer_conflict (dialog);
-		} else if (guard_mode &&
-			   g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0) {
-			GList *found = NULL;
-			gboolean overwrite = FALSE;
-
-			find_widgets (dialog, &found);
-			for (GList *w = found; w != NULL; w = w->next) {
-				overwrite = overwrite || (GTK_IS_LABEL (w->data) &&
-							  strstr (gtk_label_get_text (w->data), "Overwrite") != NULL);
-			}
-			g_list_free (found);
-			overwrite_asks += overwrite;
-			g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
-			gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+		} else if (guard_mode && g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0) {
+			answer_guard (dialog);
 		} else {
-			char *text = NULL;
-
-			if (GTK_IS_MESSAGE_DIALOG (dialog)) {
-				g_object_get (dialog, "text", &text, NULL);
-			}
-			g_object_set_data (G_OBJECT (dialog), "answered", GINT_TO_POINTER (1));
-			if (warning_expected != NULL && g_strcmp0 (text, warning_expected) == 0) {
-				warnings_seen++;
-				g_free (text);
-				gtk_dialog_response (GTK_DIALOG (dialog), 2);	/* Skip */
-				continue;
-			}
-			g_printerr ("FAIL %s: unexpected dialog: %s\n", case_name,
-				    text != NULL ? text : "(no text)");
-			g_free (text);
-			failures++;
-			gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_DELETE_EVENT);
+			answer_other (dialog);
 		}
 	}
 	g_list_free (windows);
@@ -209,10 +216,8 @@ static gboolean
 holds (const char *dir, const char *name, const char *want)
 {
 	g_autofree char *path = g_build_filename (dir, name, NULL);
-	g_autofree char *contents = NULL;
 
-	return g_file_get_contents (path, &contents, NULL, NULL) &&
-	       g_strcmp0 (contents, want) == 0;
+	return test_reads_as (path, want);
 }
 
 static gboolean
@@ -222,22 +227,6 @@ there (const char *dir, const char *name)
 	GStatBuf st;
 
 	return g_lstat (path, &st) == 0;
-}
-
-static int
-count_entries (const char *dir)
-{
-	GDir *listing = g_dir_open (dir, 0, NULL);
-	int n = 0;
-
-	if (listing == NULL) {
-		return -1;
-	}
-	while (g_dir_read_name (listing) != NULL) {
-		n++;
-	}
-	g_dir_close (listing);
-	return n;
 }
 
 /* The one entry in dir other than skip, which contains want. */
@@ -341,6 +330,19 @@ check_source (const Run *run, const char *from, const char *name, const char *co
 	}
 }
 
+/* The job most cases are about: a.txt with "new" in it, onto an a.txt with "old a". label is for the output, and dir for its folders. */
+static void
+a_onto_a (const Run *run, const char *label, const char *dir, const Answer *answers, char **from, char **to)
+{
+	static const char * const names[] = { "a.txt", NULL };
+
+	begin (run, label);
+	case_dirs (run, dir, from, to);
+	put (*from, "a.txt", "new");
+	put (*to, "a.txt", "old a");
+	run_job (run->window, run->is_move, *from, names, *to, answers);
+}
+
 /* The case from the report: Rename to a name that's taken too, then Replace
    that one. */
 static void
@@ -364,7 +366,7 @@ case_rename_then_replace (const Run *run)
 
 	check (holds (to, "a.txt", "old a"));
 	check (holds (to, "b", "new"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check_source (run, from, "a.txt", "new");
 }
 
@@ -372,67 +374,49 @@ case_rename_then_replace (const Run *run)
 static void
 case_rename_free (const Run *run)
 {
-	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
 		{ "a.txt", CONFLICT_RESPONSE_RENAME, "c.txt", FALSE },
 		END
 	};
 	g_autofree char *from = NULL, *to = NULL;
 
-	begin (run, "rename to a free name");
-	case_dirs (run, "rf", &from, &to);
-	put (from, "a.txt", "new");
-	put (to, "a.txt", "old a");
-
-	run_job (run->window, run->is_move, from, names, to, answers);
+	a_onto_a (run, "rename to a free name", "rf", answers, &from, &to);
 
 	check (holds (to, "a.txt", "old a"));
 	check (holds (to, "c.txt", "new"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check_source (run, from, "a.txt", "new");
 }
 
 static void
 case_skip (const Run *run)
 {
-	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
 		{ "a.txt", CONFLICT_RESPONSE_SKIP, NULL, FALSE },
 		END
 	};
 	g_autofree char *from = NULL, *to = NULL;
 
-	begin (run, "skip");
-	case_dirs (run, "sk", &from, &to);
-	put (from, "a.txt", "new");
-	put (to, "a.txt", "old a");
-
-	run_job (run->window, run->is_move, from, names, to, answers);
+	a_onto_a (run, "skip", "sk", answers, &from, &to);
 
 	check (holds (to, "a.txt", "old a"));
-	check (count_entries (to) == 1);
+	check (test_count_entries (to) == 1);
 	check (holds (from, "a.txt", "new"));
 }
 
 static void
 case_replace (const Run *run)
 {
-	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
 		{ "a.txt", CONFLICT_RESPONSE_REPLACE, NULL, FALSE },
 		END
 	};
 	g_autofree char *from = NULL, *to = NULL;
 
-	begin (run, "replace");
-	case_dirs (run, "re", &from, &to);
-	put (from, "a.txt", "new");
-	put (to, "a.txt", "old a");
-
-	run_job (run->window, run->is_move, from, names, to, answers);
+	a_onto_a (run, "replace", "re", answers, &from, &to);
 
 	check (holds (to, "a.txt", "new"));
-	check (count_entries (to) == 1);
+	check (test_count_entries (to) == 1);
 	check_source (run, from, "a.txt", "new");
 }
 
@@ -458,7 +442,7 @@ case_replace_all (const Run *run)
 
 	check (holds (to, "a.txt", "new a"));
 	check (holds (to, "x.txt", "new x"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check_source (run, from, "a.txt", "new a");
 	check_source (run, from, "x.txt", "new x");
 }
@@ -467,23 +451,17 @@ case_replace_all (const Run *run)
 static void
 case_keep_both (const Run *run)
 {
-	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
 		{ "a.txt", CONFLICT_RESPONSE_AUTO_RENAME, NULL, FALSE },
 		END
 	};
 	g_autofree char *from = NULL, *to = NULL;
 
-	begin (run, "keep both");
-	case_dirs (run, "kb", &from, &to);
-	put (from, "a.txt", "new");
-	put (to, "a.txt", "old a");
-
-	run_job (run->window, run->is_move, from, names, to, answers);
+	a_onto_a (run, "keep both", "kb", answers, &from, &to);
 
 	check (holds (to, "a.txt", "old a"));
 	check (other_holds (to, "a.txt", "new"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check_source (run, from, "a.txt", "new");
 }
 
@@ -514,7 +492,7 @@ case_rename_then_merge (const Run *run)
 	check (holds (to_e, "keep.txt", "old e"));
 	check (holds (to_d, "other.txt", "old d"));
 	check (!there (to_d, "inner.txt"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	if (run->is_move) {
 		check (!there (from, "d"));
 	} else {
@@ -558,7 +536,7 @@ case_link_renamed (const Run *run)
 	check (nemo_link_kind (moved_link, NULL) == NEMO_LINK_FILE_SYMLINK);
 	check (holds (to, "m", "payload"));
 	check (holds (to, "l", "old l"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check (there (from, "l") == !run->is_move);
 }
 
@@ -588,7 +566,7 @@ case_rename_dot_names (const Run *run)
 	check (holds (up, "keep.txt", "keep"));
 	check (holds (to, "a.txt", "old a"));
 	check (holds (to, "b.txt", "old b"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 	check (holds (from, "a.txt", "new"));
 }
 
@@ -617,27 +595,21 @@ case_rename_onto_source_folder (const Run *run)
 	check (warnings_seen == 1);
 	check (holds (sub, "a.txt", "new"));
 	check (holds (to, "a.txt", "old a"));
-	check (count_entries (to) == 2);
+	check (test_count_entries (to) == 2);
 }
 
 /* Skip leaves nothing to undo, and the last undo stays as it was. */
 static void
 case_skip_undo (const Run *run)
 {
-	static const char * const names[] = { "a.txt", NULL };
 	static const Answer answers[] = {
 		{ "a.txt", CONFLICT_RESPONSE_SKIP, NULL, FALSE },
 		END
 	};
 	g_autofree char *from = NULL, *to = NULL;
 
-	begin (run, "skip leaves no undo");
-	case_dirs (run, "su", &from, &to);
-	put (from, "a.txt", "new");
-	put (to, "a.txt", "old a");
-
 	nemo_file_undo_manager_set_action (NULL);
-	run_job (run->window, run->is_move, from, names, to, answers);
+	a_onto_a (run, "skip leaves no undo", "su", answers, &from, &to);
 
 	if (nemo_file_undo_manager_get_state () != NEMO_FILE_UNDO_MANAGER_STATE_NONE) {
 		g_printerr ("FAIL %s: undo offered for a job that did nothing\n", case_name);
@@ -718,47 +690,38 @@ run_all (Run *run)
 	}
 }
 
-/* Somewhere on another file system than root, or NULL. Same search as the
-   link move test. */
-static char *
-other_volume (const char *root)
+/* The guard asks about the overwrite once, on 2 drives, where there are 2, and on one. */
+static void
+run_guard (Run *run, const char *here, const char *other)
 {
-#ifdef G_OS_WIN32
-	wchar_t *wide_root;
-	DWORD drives, root_serial = 0;
-	char letter;
-
-	wide_root = g_utf8_to_utf16 (root, 3, NULL, NULL, NULL);
-	if (wide_root == NULL ||
-	    !GetVolumeInformationW (wide_root, NULL, 0, &root_serial, NULL, NULL, NULL, 0)) {
-		g_free (wide_root);
-		return NULL;
-	}
-	g_free (wide_root);
-
-	drives = GetLogicalDrives ();
-	for (letter = 'C'; letter <= 'Z'; letter++) {
-		wchar_t drive[] = { (wchar_t) letter, L':', L'\\', 0 };
-		DWORD serial = 0;
-
-		if (!(drives & (1u << (letter - 'A'))) || GetDriveTypeW (drive) != DRIVE_FIXED) {
-			continue;
-		}
-		if (GetVolumeInformationW (drive, NULL, 0, &serial, NULL, NULL, NULL, 0) &&
-		    serial != root_serial) {
-			return g_strdup_printf ("%c:\\", letter);
+	run->is_move = TRUE;
+	run->from_base = here;
+	for (int i = other != NULL ? 0 : 1; i < 2; i++) {
+		run->to_base = i == 0 ? other : here;
+		run->where = i == 0 ? "2 drives" : "1 drive";
+		overwrite_asks = 0;
+		case_replace (run);
+		if (overwrite_asks != 1) {
+			g_printerr ("FAIL replace, %s: the guard was asked about the overwrite %d times\n", run->where, overwrite_asks);
+			failures++;
 		}
 	}
-	return NULL;
-#else
-	GStatBuf root_st, other_st;
+}
 
-	if (g_stat (root, &root_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
-	    root_st.st_dev != other_st.st_dev) {
-		return g_strdup ("/dev/shm");
+/* Every case, on 2 drives, where there are 2, and on one. */
+static void
+run_cases (Run *run, const char *here, const char *other)
+{
+	check_empty_records ();
+	run->from_base = here;
+	if (other != NULL) {
+		run->to_base = other;
+		run->where = "2 drives";
+		run_all (run);
 	}
-	return NULL;
-#endif
+	run->to_base = here;
+	run->where = "1 drive";
+	run_all (run);
 }
 
 int
@@ -788,7 +751,7 @@ main (int argc, char *argv[])
 	/* A share, say, in place of the second drive. */
 	base = g_strdup (g_getenv ("NEMO_TEST_OTHER_VOLUME"));
 	if (base == NULL) {
-		base = other_volume (tmp);
+		base = test_other_volume (tmp);
 	}
 	if (base != NULL) {
 		other = test_scratch_dir_in (base, "nemo-move-conflict-XXXXXX", NULL);
@@ -797,43 +760,12 @@ main (int argc, char *argv[])
 	run.window = test_window_new ("move conflict test", 5);
 	gtk_widget_show (run.window);
 
-	if (!guard_mode) {
-		check_empty_records ();
-	}
-
 	if (guard_mode) {
-		run.is_move = TRUE;
-		for (int i = 0; i < 2; i++) {
-			if (i == 0 && other == NULL) {
-				continue;
-			}
-			run.from_base = tmp;
-			run.to_base = i == 0 ? other : tmp;
-			run.where = i == 0 ? "2 drives" : "1 drive";
-			overwrite_asks = 0;
-			case_replace (&run);
-			if (overwrite_asks != 1) {
-				g_printerr ("FAIL replace, %s: the guard was asked about the overwrite %d times\n",
-					    run.where, overwrite_asks);
-				failures++;
-			}
-		}
-		goto done;
+		run_guard (&run, tmp, other);
+	} else {
+		run_cases (&run, tmp, other);
 	}
 
-	if (other != NULL) {
-		run.from_base = tmp;
-		run.to_base = other;
-		run.where = "2 drives";
-		run_all (&run);
-	}
-
-	run.from_base = tmp;
-	run.to_base = tmp;
-	run.where = "1 drive";
-	run_all (&run);
-
- done:
 	g_object_unref (manager);
 
 	if (failures > 0) {

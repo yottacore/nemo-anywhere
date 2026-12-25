@@ -85,6 +85,10 @@ gboolean test_pixbuf_writes (const char *name);
    daylight saving differs between then and now. */
 gboolean test_set_mtime (const char *path, gint64 secs);
 
+/* Somewhere on another file system than root, which can be a scratch dir's
+   base, or NULL. A second fixed drive on Windows, and /dev/shm elsewhere. */
+char *test_other_volume (const char *root);
+
 /* Whether a file has exactly that text. FALSE when it can't be read. */
 gboolean test_reads_as  (const char *path, const char *want);
 

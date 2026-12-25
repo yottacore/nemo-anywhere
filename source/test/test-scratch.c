@@ -22,6 +22,8 @@
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 #include <libnemo-private/nemo-cache-db.h>
@@ -623,6 +625,48 @@ test_set_mtime (const char *path, gint64 secs)
 
 	return g_file_set_attribute_uint64 (file, G_FILE_ATTRIBUTE_TIME_MODIFIED, (guint64) secs,
 					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+}
+
+/* Returns: (transfer full) (nullable): free with g_free */
+char *
+test_other_volume (const char *root)
+{
+#ifdef G_OS_WIN32
+	wchar_t *wide_root;
+	DWORD drives, root_serial = 0;
+	char letter;
+
+	wide_root = g_utf8_to_utf16 (root, 3, NULL, NULL, NULL);
+	if (wide_root == NULL ||
+	    !GetVolumeInformationW (wide_root, NULL, 0, &root_serial, NULL, NULL, NULL, 0)) {
+		g_free (wide_root);
+		return NULL;
+	}
+	g_free (wide_root);
+
+	drives = GetLogicalDrives ();
+	for (letter = 'C'; letter <= 'Z'; letter++) {
+		wchar_t drive[] = { (wchar_t) letter, L':', L'\\', 0 };
+		DWORD serial = 0;
+
+		if (!(drives & (1u << (letter - 'A'))) || GetDriveTypeW (drive) != DRIVE_FIXED) {
+			continue;
+		}
+		if (GetVolumeInformationW (drive, NULL, 0, &serial, NULL, NULL, NULL, 0) &&
+		    serial != root_serial) {
+			return g_strdup_printf ("%c:\\", letter);
+		}
+	}
+	return NULL;
+#else
+	GStatBuf root_st, other_st;
+
+	if (g_stat (root, &root_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
+	    root_st.st_dev != other_st.st_dev) {
+		return g_strdup ("/dev/shm");
+	}
+	return NULL;
+#endif
 }
 
 gboolean

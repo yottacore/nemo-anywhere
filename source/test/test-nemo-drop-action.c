@@ -64,14 +64,12 @@ static char *
 other_file_system (G_GNUC_UNUSED const char *here)
 {
 #ifndef G_OS_WIN32
-	GStatBuf here_st, other_st;
+	g_autofree char *base = test_other_volume (here);
 
-	if (g_stat (here, &here_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
-	    here_st.st_dev != other_st.st_dev) {
-		return test_scratch_dir_in ("/dev/shm", "nemo-drop-action-XXXXXX", NULL);
-	}
-#endif
+	return base != NULL ? test_scratch_dir_in (base, "nemo-drop-action-XXXXXX", NULL) : NULL;
+#else
 	return NULL;
+#endif
 }
 
 int
