@@ -194,162 +194,235 @@ check_ours (const char *out, const char *name, const char *prefix)
 	g_free (text);
 }
 
+/* What the copy works from, set at the top of routes. */
+static char *copy_exe;
+static char *copy_home;
+static char *copy_out;
+
+/* Open With, from a desktop file, on a file. */
+static void
+open_with (const char *desktop_file, const char *target)
+{
+	GDesktopAppInfo *app = g_desktop_app_info_new_from_filename (desktop_file);
+	char *uri = g_filename_to_uri (target, NULL, NULL);
+	GList *uris = g_list_append (NULL, uri);
+
+	g_assert_nonnull (app);
+	nemo_launch_application_by_uri (G_APP_INFO (app), uris, NULL);
+	g_list_free (uris);
+	g_free (uri);
+	g_object_unref (app);
+}
+
+/* Running a program or a script, and a terminal for one. */
+static void
+start_commands (GdkScreen *screen)
+{
+	char *cmd = g_strdup_printf ("%s --dump %s/command", copy_exe, copy_out);
+	char *cmd_term = g_strdup_printf ("%s --dump %s/terminal", copy_exe, copy_out);
+
+	nemo_launch_application_from_command (screen, cmd, FALSE, NULL);
+	nemo_launch_application_from_command (screen, cmd_term, TRUE, NULL);
+	g_free (cmd_term);
+	g_free (cmd);
+}
+
+/* A launcher in the file list. */
+static void
+start_launcher (GdkScreen *screen, GtkWindow *window)
+{
+	char *path = g_build_filename (copy_home, "desktop.desktop", NULL);
+	char *uri = g_filename_to_uri (path, NULL, NULL);
+
+	nemo_launch_desktop_file (screen, uri, NULL, window);
+	g_free (uri);
+	g_free (path);
+}
+
+/* What an action, the terminal here and an extension's settings use. */
+static void
+start_for_user (void)
+{
+	char *name = g_build_filename (copy_out, "spawn", NULL);
+	char *spawn_argv[] = { copy_exe, (char *) "--dump", name, NULL };
+	GError *error = NULL;
+
+	if (!nemo_spawn_for_user (NULL, spawn_argv, G_SPAWN_DEFAULT, NULL, &error)) {
+		g_printerr ("FAIL spawn: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
+	}
+	g_free (name);
+}
+
+/* A helper of ours keeps our own. */
+static void
+start_helper (void)
+{
+	char *name = g_build_filename (copy_out, "helper", NULL);
+	const char *helper_argv[] = { copy_exe, "--dump", name, NULL };
+	GError *error = NULL;
+	NemoToolRun *run = nemo_tool_run_start (helper_argv, NULL, G_SUBPROCESS_FLAGS_NONE, &error);
+
+	if (run == NULL) {
+		g_printerr ("FAIL helper: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
+	} else {
+		nemo_tool_run_wait (run);
+		nemo_tool_run_free (run);
+	}
+	g_free (name);
+}
+
+static void
+start_all (const char *share)
+{
+	char *open = g_build_filename (copy_home, "share", "applications", "open.desktop", NULL);
+	char *own = g_build_filename (share, "applications", NEMO_APP_SLUG ".desktop", NULL);
+	char *notes = g_build_filename (copy_home, "notes.txt", NULL);
+	GdkScreen *screen = gdk_screen_get_default ();
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GError *error = NULL;
+
+	open_with (open, notes);
+	/* The one the install has, which names the program bare. The user's PATH has some other one by that name. */
+	open_with (own, notes);
+	start_commands (screen);
+	start_launcher (screen, GTK_WINDOW (window));
+
+	/* Help and the About box's links. */
+	if (!nemo_show_uri (GTK_WINDOW (window), "nemolaunchtest:hello", &error)) {
+		g_printerr ("FAIL uri: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
+	}
+	start_for_user ();
+	start_helper ();
+
+	gtk_widget_destroy (window);
+	g_free (notes);
+	g_free (own);
+	g_free (open);
+}
+
 /* The copy's half, run from inside the prefix. */
 static int
 routes (const char *prefix, const char *home, int argc, char **argv)
 {
-	char *out = g_build_filename (home, "out", NULL);
-	char *apps = g_build_filename (home, "share", "applications", NULL);
-	char *exe = nemo_get_exe_path ();
-	const char *user_path = g_getenv ("PATH");
-	char *saved_path = g_strdup (user_path);
-	char *share = g_build_filename (prefix, "share", NULL);
-	GdkScreen *screen;
-	GtkWidget *window;
-	GError *error = NULL;
-	int rc = 1;
+	static const char *const users[] = { "open", "command", "terminal", "desktop", "uri", "spawn", "own" };
+	g_autofree char *saved_path = g_strdup (g_getenv ("PATH"));
+	g_autofree char *share = g_build_filename (prefix, "share", NULL);
+	g_autofree char *wrong = NULL;
+	guint i;
+
+	copy_home = g_strdup (home);
+	copy_out = g_build_filename (home, "out", NULL);
+	copy_exe = nemo_get_exe_path ();
 
 	nemo_setup_runtime_environment ();
 	/* Otherwise nothing below tests anything. */
-	if (!g_str_has_prefix (g_getenv ("XDG_DATA_DIRS"), share) ||
-	    g_getenv ("GSETTINGS_SCHEMA_DIR") == NULL) {
+	if (!g_str_has_prefix (g_getenv ("XDG_DATA_DIRS"), share) || g_getenv ("GSETTINGS_SCHEMA_DIR") == NULL) {
 		g_printerr ("FAIL the copy did not set up its own prefix\n");
-		goto out;
+		return 1;
 	}
 	if (!gtk_init_check (&argc, &argv)) {
-		rc = 77;
-		goto out;
+		return 77;
 	}
-	screen = gdk_screen_get_default ();
-	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 
-	/* Open With, and opening a file the usual way. */
+	start_all (share);
+
+	for (i = 0; i < G_N_ELEMENTS (users); i++) {
+		check_user (copy_out, users[i], saved_path);
+	}
+	wrong = g_build_filename (copy_out, "own.wrong", NULL);
+	check (!g_file_test (wrong, G_FILE_TEST_EXISTS));
+	check_ours (copy_out, "helper", prefix);
+
+	return failures == 0 ? 0 : 1;
+}
+
+/* A prefix of its own, with a copy of this program in it. Returns: (transfer full): the copy's path, free with g_free */
+static char *
+make_prefix (const char *prefix)
+{
+	char *bin = g_build_filename (prefix, "bin", NULL);
+	char *schemas = g_build_filename (prefix, "share", "glib-2.0", "schemas", NULL);
+	/* So the copy finds its data dir in the prefix too, and with it the desktop file there. */
+	char *data = g_build_filename (prefix, "share", NEMO_APP_SLUG, NULL);
+	char *exe = g_build_filename (bin, "probe", NULL);
+	char *self = nemo_get_exe_path ();
+	char *bytes = NULL;
+	gsize len = 0;
+
+	g_mkdir_with_parents (bin, 0755);
+	g_mkdir_with_parents (schemas, 0755);
+	g_mkdir_with_parents (data, 0755);
+
+	g_assert_nonnull (self);
+	g_assert_true (g_file_get_contents (self, &bytes, &len, NULL));
+	g_assert_true (g_file_set_contents (exe, bytes, len, NULL));
+	g_chmod (exe, 0755);
+
+	g_free (bytes);
+	g_free (self);
+	g_free (data);
+	g_free (schemas);
+	g_free (bin);
+
+	return exe;
+}
+
+static void
+make_user_programs (const char *userbin)
+{
+	char *term = g_build_filename (userbin, "alacritty", NULL);
+	char *other = g_build_filename (userbin, NEMO_APP_SLUG, NULL);
+
+	/* First of the terminals the launch looks for. It runs the command it is handed, each word an argument of its own. */
+	write_file (term, "#!/bin/sh\n[ \"$1\" = -e ] && shift\nexec \"$@\"\n");
+	g_chmod (term, 0755);
+	write_file (other, "#!/bin/sh\n: > \"$2.wrong\"\n");
+	g_chmod (other, 0755);
+
+	g_free (other);
+	g_free (term);
+}
+
+/* What the user had. The copy inherits it. */
+static void
+set_user_environment (const char *home, const char *userbin)
+{
+	char *path = g_strconcat (userbin, ":", g_getenv ("PATH") != NULL ? g_getenv ("PATH") : "/usr/bin:/bin", NULL);
+	char *data_home = g_build_filename (home, "share", NULL);
+	char *mimeapps = g_build_filename (home, "mimeapps.list", NULL);
+
+	g_setenv ("PATH", path, TRUE);
+	g_setenv ("XDG_DATA_DIRS", USER_DATA_DIRS, TRUE);
+	g_unsetenv ("GSETTINGS_SCHEMA_DIR");
+	test_scratch_point_config_at (home);
+	g_setenv ("XDG_DATA_HOME", data_home, TRUE);
+	write_file (mimeapps, "[Default Applications]\nx-scheme-handler/nemolaunchtest=uri.desktop\n");
+
+#ifdef TEST_EXTENSION_LIB_DIR
 	{
-		char *path = g_build_filename (apps, "open.desktop", NULL);
-		GDesktopAppInfo *app = g_desktop_app_info_new_from_filename (path);
-		char *target = g_build_filename (home, "notes.txt", NULL);
-		char *uri = g_filename_to_uri (target, NULL, NULL);
-		GList *uris = g_list_append (NULL, uri);
+		const char *old = g_getenv ("LD_LIBRARY_PATH");
+		char *lib_path = old != NULL && *old != '\0' ? g_strconcat (TEST_EXTENSION_LIB_DIR, ":", old, NULL) : g_strdup (TEST_EXTENSION_LIB_DIR);
 
-		g_assert_nonnull (app);
-		nemo_launch_application_by_uri (G_APP_INFO (app), uris, NULL);
-		g_list_free (uris);
-		g_free (uri);
-		g_free (target);
-		g_object_unref (app);
-		g_free (path);
+		g_setenv ("LD_LIBRARY_PATH", lib_path, TRUE);
+		g_free (lib_path);
 	}
+#endif
 
-	/* Open With on the desktop file the install has, which names the program
-	 * bare. The user's PATH has some other one by that name. */
-	{
-		char *path = g_build_filename (share, "applications", NEMO_APP_SLUG ".desktop", NULL);
-		char *target = g_build_filename (home, "notes.txt", NULL);
-		char *uri = g_filename_to_uri (target, NULL, NULL);
-		GList *uris = g_list_append (NULL, uri);
-		GDesktopAppInfo *app = g_desktop_app_info_new_from_filename (path);
-
-		g_assert_nonnull (app);
-		nemo_launch_application_by_uri (G_APP_INFO (app), uris, NULL);
-		g_list_free (uris);
-		g_free (uri);
-		g_free (target);
-		g_object_unref (app);
-		g_free (path);
-	}
-
-	/* Running a program or a script, and a terminal for one. */
-	{
-		char *cmd = g_strdup_printf ("%s --dump %s/command", exe, out);
-		char *cmd_term = g_strdup_printf ("%s --dump %s/terminal", exe, out);
-
-		nemo_launch_application_from_command (screen, cmd, FALSE, NULL);
-		nemo_launch_application_from_command (screen, cmd_term, TRUE, NULL);
-		g_free (cmd_term);
-		g_free (cmd);
-	}
-
-	/* A launcher in the file list. */
-	{
-		char *path = g_build_filename (home, "desktop.desktop", NULL);
-		char *uri = g_filename_to_uri (path, NULL, NULL);
-
-		nemo_launch_desktop_file (screen, uri, NULL, GTK_WINDOW (window));
-		g_free (uri);
-		g_free (path);
-	}
-
-	/* Help and the About box's links. */
-	{
-		if (!nemo_show_uri (GTK_WINDOW (window), "nemolaunchtest:hello", &error)) {
-			g_printerr ("FAIL uri: %s\n", error->message);
-			g_clear_error (&error);
-			failures++;
-		}
-	}
-
-	/* What an action, the terminal here and an extension's settings use. */
-	{
-		char *name = g_build_filename (out, "spawn", NULL);
-		char *spawn_argv[] = { exe, (char *) "--dump", name, NULL };
-
-		if (!nemo_spawn_for_user (NULL, spawn_argv, G_SPAWN_DEFAULT, NULL, &error)) {
-			g_printerr ("FAIL spawn: %s\n", error->message);
-			g_clear_error (&error);
-			failures++;
-		}
-		g_free (name);
-	}
-
-	/* A helper of ours keeps our own. */
-	{
-		char *name = g_build_filename (out, "helper", NULL);
-		const char *helper_argv[] = { exe, "--dump", name, NULL };
-		NemoToolRun *run = nemo_tool_run_start (helper_argv, NULL, G_SUBPROCESS_FLAGS_NONE, &error);
-
-		if (run == NULL) {
-			g_printerr ("FAIL helper: %s\n", error->message);
-			g_clear_error (&error);
-			failures++;
-		} else {
-			nemo_tool_run_wait (run);
-			nemo_tool_run_free (run);
-		}
-		g_free (name);
-	}
-
-	check_user (out, "open", saved_path);
-	check_user (out, "command", saved_path);
-	check_user (out, "terminal", saved_path);
-	check_user (out, "desktop", saved_path);
-	check_user (out, "uri", saved_path);
-	check_user (out, "spawn", saved_path);
-	check_user (out, "own", saved_path);
-	{
-		char *wrong = g_build_filename (out, "own.wrong", NULL);
-
-		check (!g_file_test (wrong, G_FILE_TEST_EXISTS));
-		g_free (wrong);
-	}
-	check_ours (out, "helper", prefix);
-
-	gtk_widget_destroy (window);
-	rc = failures == 0 ? 0 : 1;
-
- out:
-	g_free (share);
-	g_free (saved_path);
-	g_free (exe);
-	g_free (apps);
-	g_free (out);
-
-	return rc;
+	g_free (mimeapps);
+	g_free (data_home);
+	g_free (path);
 }
 
 int
 main (int argc, char *argv[])
 {
-	char *tmp, *bin, *schemas, *home, *userbin, *self, *exe, *user_path;
+	char *tmp, *home, *userbin, *exe;
 	char *child_argv[5];
 	int status = 0;
 	int rc = 1;
@@ -364,81 +437,13 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_dir ("nemo-launch-env-XXXXXX", NULL);
 	g_assert_nonnull (tmp);
-
-	bin = g_build_filename (tmp, "bin", NULL);
-	schemas = g_build_filename (tmp, "share", "glib-2.0", "schemas", NULL);
 	home = g_build_filename (tmp, "home", NULL);
 	userbin = g_build_filename (tmp, "userbin", NULL);
-	g_mkdir_with_parents (bin, 0755);
-	g_mkdir_with_parents (schemas, 0755);
 	g_mkdir_with_parents (home, 0755);
 
-	self = nemo_get_exe_path ();
-	g_assert_nonnull (self);
-	exe = g_build_filename (bin, "probe", NULL);
-	{
-		char *bytes = NULL;
-		gsize len = 0;
-
-		g_assert_true (g_file_get_contents (self, &bytes, &len, NULL));
-		g_assert_true (g_file_set_contents (exe, bytes, len, NULL));
-		g_free (bytes);
-	}
-	g_chmod (exe, 0755);
-
-	/* First of the terminals the launch looks for. It runs the command it
-	 * is handed, each word an argument of its own. */
-	{
-		char *term = g_build_filename (userbin, "alacritty", NULL);
-
-		write_file (term, "#!/bin/sh\n[ \"$1\" = -e ] && shift\nexec \"$@\"\n");
-		g_chmod (term, 0755);
-		g_free (term);
-	}
-	{
-		char *other = g_build_filename (userbin, NEMO_APP_SLUG, NULL);
-
-		write_file (other, "#!/bin/sh\n: > \"$2.wrong\"\n");
-		g_chmod (other, 0755);
-		g_free (other);
-	}
-	/* So the copy finds its data dir in the prefix too, and with it the
-	 * desktop file above. */
-	{
-		char *data = g_build_filename (tmp, "share", NEMO_APP_SLUG, NULL);
-
-		g_mkdir_with_parents (data, 0755);
-		g_free (data);
-	}
-
-#ifdef TEST_EXTENSION_LIB_DIR
-	{
-		const char *old = g_getenv ("LD_LIBRARY_PATH");
-		char *lib_path = old != NULL && *old != '\0'
-			? g_strconcat (TEST_EXTENSION_LIB_DIR, ":", old, NULL)
-			: g_strdup (TEST_EXTENSION_LIB_DIR);
-
-		g_setenv ("LD_LIBRARY_PATH", lib_path, TRUE);
-		g_free (lib_path);
-	}
-#endif
-
-	/* What the user had. The copy inherits it. */
-	user_path = g_strconcat (userbin, ":", g_getenv ("PATH") != NULL ? g_getenv ("PATH") : "/usr/bin:/bin", NULL);
-	g_setenv ("PATH", user_path, TRUE);
-	g_setenv ("XDG_DATA_DIRS", USER_DATA_DIRS, TRUE);
-	g_unsetenv ("GSETTINGS_SCHEMA_DIR");
-	test_scratch_point_config_at (home);
-	{
-		char *data_home = g_build_filename (home, "share", NULL);
-		char *mimeapps = g_build_filename (home, "mimeapps.list", NULL);
-
-		g_setenv ("XDG_DATA_HOME", data_home, TRUE);
-		write_file (mimeapps, "[Default Applications]\nx-scheme-handler/nemolaunchtest=uri.desktop\n");
-		g_free (mimeapps);
-		g_free (data_home);
-	}
-
+	exe = make_prefix (tmp);
+	make_user_programs (userbin);
+	set_user_environment (home, userbin);
 	write_fixtures (exe, tmp, home);
 
 	child_argv[0] = exe;
@@ -446,21 +451,18 @@ main (int argc, char *argv[])
 	child_argv[2] = tmp;
 	child_argv[3] = home;
 	child_argv[4] = NULL;
-	if (!g_spawn_sync (NULL, child_argv, NULL, G_SPAWN_CHILD_INHERITS_STDIN, NULL, NULL,
-			   NULL, NULL, &status, &error)) {
+	if (!g_spawn_sync (NULL, child_argv, NULL, G_SPAWN_CHILD_INHERITS_STDIN, NULL, NULL, NULL, NULL, &status, &error)) {
 		g_printerr ("spawn: %s\n", error->message);
 		g_clear_error (&error);
 	} else if (WIFEXITED (status)) {
 		rc = WEXITSTATUS (status);
+	} else if (WIFSIGNALED (status)) {
+		g_printerr ("FAIL the copy ended on signal %d\n", WTERMSIG (status));
 	}
 
-	g_free (user_path);
 	g_free (exe);
-	g_free (self);
 	g_free (userbin);
 	g_free (home);
-	g_free (schemas);
-	g_free (bin);
 	g_free (tmp);
 
 	return rc;
