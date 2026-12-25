@@ -1022,298 +1022,358 @@ list_tick (void)
 	return TRUE;
 }
 
-static gboolean
-icon_tick (void)
-{
-	GtkTreeView *tree = side_tree ();
-	static double x0, y0, x1, y1;
-	GdkRectangle area;
-	GtkTreePath *path;
+/* What the last drag from an icon or the background pressed, and where it went. */
+static struct {
+	double x, y;
+	guint  button, modifiers;
+} pulled;
 
-	switch (step) {
-	case 1:
-		test_probe_select_items (pane, none);
-		icon_center (2, &x0, &y0);
-		icon_center (5, &x1, &y1);
-		press_and_move (bin, 1, 0, x0, y0, x1, y1);
-		release (bin, 1, 0, x1, y1);
-		report (drags == 1, "a plain drag from an icon drags files");
-		check_selection ("2", "and the icon pressed is selected at once");
-		break;
-	case 2:
+static void
+pull_to_icon (double x, double y, int to, guint button, guint modifiers)
+{
+	icon_center (to, &pulled.x, &pulled.y);
+	pulled.button = button;
+	pulled.modifiers = modifiers;
+	press_and_move (bin, button, modifiers, x, y, pulled.x, pulled.y);
+}
+
+static void
+let_go (void)
+{
+	release (bin, pulled.button, pulled.modifiers, pulled.x, pulled.y);
+}
+
+static void
+drag_icon (int from, int to, guint button, guint modifiers)
+{
+	double x, y;
+
+	icon_center (from, &x, &y);
+	pull_to_icon (x, y, to, button, modifiers);
+}
+
+/* FALSE with nowhere to start from. */
+static gboolean
+band_from_blank (int near, int to, guint button, guint modifiers)
+{
+	double x, y;
+
+	icon_center (near, &x, &y);
+	if (!icon_blank (x, y, &x, &y)) {
+		report (FALSE, "there is a spot clear of the icons");
+		return FALSE;
+	}
+	pull_to_icon (x, y, to, button, modifiers);
+	return TRUE;
+}
+
+static void
+click_icon (int item, guint modifiers)
+{
+	double x, y;
+
+	icon_center (item, &x, &y);
+	press (bin, 1, x, y, modifiers);
+	release (bin, 1, modifiers, x, y);
+}
+
+static gboolean
+has (int item)
+{
+	return test_probe_is_selected (pane, item);
+}
+
+static gboolean
+icon_plain (void)
+{
+	test_probe_select_items (pane, none);
+	drag_icon (2, 5, 1, 0);
+	let_go ();
+	report (drags == 1, "a plain drag from an icon drags files");
+	check_selection ("2", "and the icon pressed is selected at once");
+	return TRUE;
+}
+
+/* The band follows the pointer on a timer, so here and below it gets a tick before the release. */
+static gboolean
+icon_shift (void)
+{
+	if (drag_part++ == 0) {
 		test_probe_select_items (pane, first);
-		icon_center (3, &x0, &y0);
-		icon_center (5, &x1, &y1);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, x0, y0, x1, y1);
-		break;
-	case 3:
-		/* The band follows the pointer on a timer, so it gets a tick. */
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		if (classic) {
-			report (drags == 1 && bands == 0, "Shift and a drag from an icon not selected drags files");
-			check_selection ("0,1,2,3", "after picking the run at once");
-		} else {
-			report (drags == 0 && bands == 1, "Shift and a drag from an icon not selected bands");
-			report (test_probe_is_selected (pane, 3) && test_probe_is_selected (pane, 5) && !test_probe_is_selected (pane, 0) && marks_follow (),
-				"and the band replaces the selection");
-		}
-		break;
-	case 4:
+		drag_icon (3, 5, 1, SHIFT);
+		return FALSE;
+	}
+	let_go ();
+	if (classic) {
+		report (drags == 1 && bands == 0, "Shift and a drag from an icon not selected drags files");
+		check_selection ("0,1,2,3", "after picking the run at once");
+	} else {
+		report (drags == 0 && bands == 1, "Shift and a drag from an icon not selected bands");
+		report (has (3) && has (5) && !has (0) && marks_follow (), "and the band replaces the selection");
+	}
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl (void)
+{
+	if (drag_part++ == 0) {
 		test_probe_select_items (pane, first);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
+		drag_icon (4, 6, 1, CTRL);
 		/* Held past the next tick, which is older than the band's timer
 		   and so goes first. The release then comes before the band has
 		   moved, as on a busy box (#2026102508301150). The other bands
 		   get their timer. */
 		g_usleep (150 * 1000);
-		break;
-	case 5:
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		if (classic) {
-			report (drags == 1 && bands == 0, "Ctrl and a drag from an icon not selected drags files");
-			check_selection ("0,4", "after adding the icon at once");
-		} else {
-			report (drags == 0 && bands == 1, "Ctrl and a drag from an icon not selected bands");
-			report (test_probe_is_selected (pane, 0) && test_probe_is_selected (pane, 4) && test_probe_is_selected (pane, 6) && marks_follow (),
-				"and the band adds to the selection");
-		}
-		break;
-	case 6:
-		test_probe_select_items (pane, first_and_fourth);
-		icon_center (3, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Ctrl and a drag from a selected icon drags files");
-		check_selection ("0,3", "and keeps the selection");
-		break;
-	case 7:
-		close_menu ();
-		test_probe_select_items (pane, second);
-		icon_center (6, &x0, &y0);
-		press (bin, 3, x0, y0, 0);
-		break;
-	case 8:
-		report ((test_probe_shown_menu () != NULL) == classic,
-			classic ? "a right press opens the menu at once" :
-				  "a right press opens no menu while the button is down");
-		check_selection ("6", "and selects the icon it is on");
-		send (bin, GDK_BUTTON_RELEASE, 3, x0, y0, GDK_BUTTON3_MASK);
-		break;
-	case 9:
-		if (test_probe_shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, classic ? "and it stays open when the button comes up" :
-				       "the menu opens when the button comes up");
-		close_menu ();
-		break;
-	case 10:
+		return FALSE;
+	}
+	let_go ();
+	if (classic) {
+		report (drags == 1 && bands == 0, "Ctrl and a drag from an icon not selected drags files");
+		check_selection ("0,4", "after adding the icon at once");
+	} else {
+		report (drags == 0 && bands == 1, "Ctrl and a drag from an icon not selected bands");
+		report (has (0) && has (4) && has (6) && marks_follow (), "and the band adds to the selection");
+	}
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl_selected (void)
+{
+	test_probe_select_items (pane, first_and_fourth);
+	drag_icon (3, 6, 1, CTRL);
+	let_go ();
+	report (drags == 1 && bands == 0, "Ctrl and a drag from a selected icon drags files");
+	check_selection ("0,3", "and keeps the selection");
+	return TRUE;
+}
+
+static gboolean
+icon_right_press (void)
+{
+	double x, y;
+
+	icon_center (6, &x, &y);
+	return right_press (x, y, "6", "and selects the icon it is on");
+}
+
+static gboolean
+icon_right_blank (void)
+{
+	switch (drag_part++) {
+	case 0:
 		test_probe_select_items (pane, first);
-		icon_center (7, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
-		}
-		press_and_move (bin, 3, 0, x0, y0, x1, y1);
-		break;
-	case 11:
-		release (bin, 3, 0, x1, y1);
-		break;
-	case 12:
-		if (classic) {
-			report (test_probe_shown_menu () != NULL && drags == 0 && bands == 0,
-				"a right drag from the background opens the menu and doesn't band");
-			check_selection ("", "and clears the selection");
-		} else {
-			report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1,
-				"a right drag from the background bands and opens no menu");
-			report (test_probe_is_selected (pane, 7) && !test_probe_is_selected (pane, 0), "and the band replaces the selection");
-		}
-		close_menu ();
-		break;
-	case 13:
-		if (tree == NULL) {
-			report (FALSE, "the tree pane is showing");
+		if (!band_from_blank (7, 7, 3, 0)) {
 			finish ();
-			return TRUE;
 		}
-		path = gtk_tree_path_new_from_indices (0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		press (gtk_tree_view_get_bin_window (tree), 3, 30, area.y + area.height / 2, 0);
+		return finished;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
 		break;
-	case 14:
-		report ((test_probe_shown_menu () != NULL) == classic,
+	}
+	if (classic) {
+		report (test_probe_shown_menu () != NULL && drags == 0 && bands == 0,
+			"a right drag from the background opens the menu and doesn't band");
+		check_selection ("", "and clears the selection");
+	} else {
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1,
+			"a right drag from the background bands and opens no menu");
+		report (has (7) && !has (0), "and the band replaces the selection");
+	}
+	close_menu ();
+	return TRUE;
+}
+
+static gboolean
+tree_menu (void)
+{
+	if (!side_menu ("the tree pane is showing", classic,
 			classic ? "a right press in the tree opens its menu at once" :
-				  "a right press in the tree opens no menu while the button is down");
-		path = gtk_tree_path_new_from_indices (0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		send (gtk_tree_view_get_bin_window (tree), GDK_BUTTON_RELEASE, 3, 30,
-		      area.y + area.height / 2, GDK_BUTTON3_MASK);
-		break;
-	case 15:
-		if (test_probe_shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, "and opens it when the button comes up");
-		close_menu ();
-		if (!anywhere) {
-			finish ();
-			return TRUE;
-		}
-		break;
-	/* A band leaves the focus and the anchor on the last icon it touched,
-	   the one under the pointer here. */
-	case 16:
+				  "a right press in the tree opens no menu while the button is down")) {
+		return FALSE;
+	}
+	if (!anywhere && !finished) {
+		finish ();
+	}
+	return TRUE;
+}
+
+/* A band leaves the focus and the anchor on the last icon it touched, the one under the pointer here. */
+static gboolean
+icon_band_anchor (void)
+{
+	char *got, *line;
+
+	if (drag_part++ == 0) {
 		test_probe_select_items (pane, none);
-		icon_center (0, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
+		if (!band_from_blank (0, 2, 1, 0)) {
+			finish ();
 		}
-		icon_center (2, &x1, &y1);
-		press_and_move (bin, 1, 0, x0, y0, x1, y1);
-		break;
-	case 17:
-		release (bin, 1, 0, x1, y1);
-		{
-			/* More than one, so the anchor isn't only the one icon picked. */
-			char *got = selected_list ();
-			char *line = g_strdup_printf ("a drag from the background to an icon bands over it and more (selected %s)",
-						      got);
+		return finished;
+	}
+	let_go ();
+	/* More than one, so the anchor isn't only the one icon picked. */
+	got = selected_list ();
+	line = g_strdup_printf ("a drag from the background to an icon bands over it and more (selected %s)", got);
+	report (drags == 0 && bands == 1 && has (2) && strchr (got, ',') != NULL && marks_follow (), line);
+	g_free (line);
+	g_free (got);
+	click_icon (5, SHIFT);
+	check_selection ("2,3,4,5", "Shift and a click then pick the run from the icon the band ended on");
+	return TRUE;
+}
 
-			report (drags == 0 && bands == 1 && test_probe_is_selected (pane, 2) && strchr (got, ',') != NULL &&
-				marks_follow (), line);
-			g_free (line);
-			g_free (got);
-		}
-		icon_center (5, &x0, &y0);
-		press (bin, 1, x0, y0, GDK_SHIFT_MASK);
-		release (bin, 1, GDK_SHIFT_MASK, x0, y0);
-		check_selection ("2,3,4,5", "Shift and a click then pick the run from the icon the band ended on");
-		break;
-	/* Every band with Ctrl held adds (#2026111707591589). */
-	case 18:
+/* Every band with Ctrl held adds (#2026111707591589). */
+static gboolean
+icon_ctrl_blank (void)
+{
+	if (drag_part++ == 0) {
 		test_probe_select_items (pane, first);
-		icon_center (3, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
+		if (!band_from_blank (3, 3, 1, CTRL)) {
+			finish ();
 		}
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 19:
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		report (drags == 0 && bands == 1 && test_probe_is_selected (pane, 0) && test_probe_is_selected (pane, 3) && marks_follow (),
-			"Ctrl and a drag from the background bands, adding to the selection");
-		break;
-	case 20:
-		/* #2026111021233343. The anchor goes to icon 0, and the press on
-		   icon 3 doesn't follow one on it. */
-		icon_center (3, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (0, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Ctrl+Shift and a drag from a selected icon drags files");
-		check_selection ("0,3", "and keeps the selection as it was");
-		break;
-	case 21:
-		/* #2026111913460865. As above, with Shift alone, and other icons
-		   so no press follows one on the same icon. */
-		icon_center (4, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (1, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Shift and a drag from a selected icon drags files");
-		check_selection ("1,4", "and keeps the selection as it was");
-		break;
-	case 22:
-		/* The anchor goes to icon 2. The run waits for the release. */
-		icon_center (1, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (5, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (2, &x0, &y0);
-		press (bin, 1, x0, y0, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x0, y0);
-		press (bin, 1, x1, y1, GDK_SHIFT_MASK);
-		check_selection ("1,2,5", "Shift and a press on a selected icon keep the selection");
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		check_selection ("2,3,4,5", "and the release picks the run from the anchor");
-		break;
-	case 23:
-		icon_center (0, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x0, y0, x1, y1);
-		break;
-	case 24:
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x1, y1);
-		{
-			char *got = selected_list ();
-			char *line = g_strdup_printf ("Ctrl+Shift and a drag from an icon not selected bands, adding only what it touches (selected %s)",
-						      got);
+		return finished;
+	}
+	let_go ();
+	report (drags == 0 && bands == 1 && has (0) && has (3) && marks_follow (),
+		"Ctrl and a drag from the background bands, adding to the selection");
+	return TRUE;
+}
 
-			report (drags == 0 && bands == 1 && test_probe_is_selected (pane, 0) && test_probe_is_selected (pane, 4) && test_probe_is_selected (pane, 6) &&
-				!test_probe_is_selected (pane, 1) && !test_probe_is_selected (pane, 2) && marks_follow (), line);
-			g_free (line);
-			g_free (got);
-		}
-		break;
-	case 25:
+/* #2026111021233343. The anchor goes to icon 0, and the press on icon 3 doesn't follow one on it. */
+static gboolean
+icon_ctrl_shift_selected (void)
+{
+	click_icon (3, 0);
+	click_icon (0, CTRL);
+	drag_icon (3, 6, 1, CTRL | SHIFT);
+	let_go ();
+	report (drags == 1 && bands == 0, "Ctrl+Shift and a drag from a selected icon drags files");
+	check_selection ("0,3", "and keeps the selection as it was");
+	return TRUE;
+}
+
+/* #2026111913460865. As above, with Shift alone, and other icons so no press follows one on the same icon. */
+static gboolean
+icon_shift_selected (void)
+{
+	click_icon (4, 0);
+	click_icon (1, CTRL);
+	drag_icon (4, 6, 1, SHIFT);
+	let_go ();
+	report (drags == 1 && bands == 0, "Shift and a drag from a selected icon drags files");
+	check_selection ("1,4", "and keeps the selection as it was");
+	return TRUE;
+}
+
+/* The anchor goes to icon 2. The run waits for the release. */
+static gboolean
+icon_shift_press (void)
+{
+	double x, y;
+
+	click_icon (1, 0);
+	click_icon (5, CTRL);
+	click_icon (2, CTRL);
+	icon_center (5, &x, &y);
+	press (bin, 1, x, y, SHIFT);
+	check_selection ("1,2,5", "Shift and a press on a selected icon keep the selection");
+	release (bin, 1, SHIFT, x, y);
+	check_selection ("2,3,4,5", "and the release picks the run from the anchor");
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl_shift (void)
+{
+	char *got, *line;
+
+	if (drag_part++ == 0) {
+		click_icon (0, 0);
+		drag_icon (4, 6, 1, CTRL | SHIFT);
+		return FALSE;
+	}
+	let_go ();
+	got = selected_list ();
+	line = g_strdup_printf ("Ctrl+Shift and a drag from an icon not selected bands, adding only what it touches (selected %s)", got);
+	report (drags == 0 && bands == 1 && has (0) && has (4) && has (6) && !has (1) && !has (2) && marks_follow (), line);
+	g_free (line);
+	g_free (got);
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl_right_blank (void)
+{
+	switch (drag_part++) {
+	case 0:
 		test_probe_select_items (pane, first);
-		icon_center (7, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
+		if (!band_from_blank (7, 7, 3, CTRL)) {
+			finish ();
 		}
-		press_and_move (bin, 3, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 26:
-		release (bin, 3, GDK_CONTROL_MASK, x1, y1);
-		break;
-	case 27:
-		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 &&
-			test_probe_is_selected (pane, 0) && test_probe_is_selected (pane, 7) && marks_follow (),
+		return finished;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (7) && marks_follow (),
 			"Ctrl and a right drag from the background bands, adding to the selection");
 		close_menu ();
-		break;
-	case 28:
-		test_probe_select_items (pane, first);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 3, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 29:
-		release (bin, 3, GDK_CONTROL_MASK, x1, y1);
-		break;
-	case 30:
-		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 &&
-			test_probe_is_selected (pane, 0) && test_probe_is_selected (pane, 4) && test_probe_is_selected (pane, 6) && marks_follow (),
-			"Ctrl and a right drag from an icon not selected bands, adding to the selection");
-		close_menu ();
-		finish ();
 		return TRUE;
 	}
+}
 
+static gboolean
+icon_ctrl_right (void)
+{
+	switch (drag_part++) {
+	case 0:
+		test_probe_select_items (pane, first);
+		drag_icon (4, 6, 3, CTRL);
+		return FALSE;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (4) && has (6) && marks_follow (),
+			"Ctrl and a right drag from an icon not selected bands, adding to the selection");
+		close_menu ();
+		return TRUE;
+	}
+}
+
+/* As in list_steps. */
+static gboolean (*const icon_steps[]) (void) = {
+	icon_plain,
+	icon_shift,
+	icon_ctrl,
+	icon_ctrl_selected,
+	icon_right_press,
+	icon_right_blank,
+	tree_menu,
+	/* The rest are Nemo Anywhere's only. */
+	icon_band_anchor,
+	icon_ctrl_blank,
+	icon_ctrl_shift_selected,
+	icon_shift_selected,
+	icon_shift_press,
+	icon_ctrl_shift,
+	icon_ctrl_right_blank,
+	icon_ctrl_right,
+};
+
+static gboolean
+icon_tick (void)
+{
+	if (!icon_steps[step - 1] ()) {
+		return FALSE;
+	}
+	if (step == (int) G_N_ELEMENTS (icon_steps) && !finished) {
+		finish ();
+	}
 	return TRUE;
 }
 
