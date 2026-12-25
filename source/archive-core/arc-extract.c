@@ -193,6 +193,15 @@ job_fail (ExtractJob *job,
 	job->error_details = g_strdup (details);
 }
 
+/* Takes the error. */
+static void
+job_fail_unpacking (ExtractJob *job,
+		    GError     *error)
+{
+	job_fail (job, _("The archive couldn't be unpacked."), error != NULL ? error->message : NULL);
+	g_clear_error (&error);
+}
+
 /*
  * Asking the user, from the job thread
  */
@@ -403,6 +412,7 @@ note_created (ExtractJob *job,
 
 static GFile *dir_for_rel (ExtractJob *job, const char *rel_dir);
 
+/* NULL with the archive still good is a skipped folder. One that can't be made fails it, since all that goes in it would be lost with no word said. */
 static GFile *
 make_child_dir (ExtractJob *job,
 		GFile      *parent,
@@ -420,7 +430,7 @@ make_child_dir (ExtractJob *job,
 
 	if (!g_file_make_directory (target, job->cancellable, &error)) {
 		if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
-			g_clear_error (&error);
+			job_fail_unpacking (job, error);
 			g_object_unref (target);
 			return NULL;
 		}
@@ -841,10 +851,11 @@ finish_output (ExtractJob *job,
 static gboolean
 copy_into_place (ExtractJob *job,
 		 GFile      *source,
-		 GFile      *target)
+		 GFile      *target,
+		 GError    **error)
 {
 	GFile *written = NULL;
-	GFileOutputStream *out = open_output (job, target, &written, NULL);
+	GFileOutputStream *out = open_output (job, target, &written, error);
 	gboolean ok;
 
 	if (out == NULL) {
@@ -854,8 +865,8 @@ copy_into_place (ExtractJob *job,
 	g_object_unref (out);
 
 	/* A link stays a link, as tar makes it, and never reads what it points at (2026112815520074). */
-	ok = g_file_copy (source, written != NULL ? written : target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, job->cancellable, NULL, NULL, NULL);
-	ok = finish_output (job, written, target, ok, NULL);
+	ok = g_file_copy (source, written != NULL ? written : target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, job->cancellable, NULL, NULL, error);
+	ok = finish_output (job, written, target, ok, ok ? error : NULL);
 
 	g_clear_object (&written);
 	return ok;
@@ -1241,10 +1252,15 @@ extract_with_libarchive (ExtractJob *job,
 			GFile *source = link_rel != NULL ? placed_file (job, link_rel) : NULL;
 
 			if (source != NULL) {
-				if (copy_into_place (job, source, target)) {
+				if (copy_into_place (job, source, target, &error)) {
 					note_created (job, target);
 					note_placed (job, rel, target);
 					job->placed++;
+				} else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
+					/* It names something the archive doesn't have, so it's left out. */
+					g_clear_error (&error);
+				} else {
+					job_fail_unpacking (job, g_steal_pointer (&error));
 				}
 				g_object_unref (source);
 			}
@@ -1253,8 +1269,7 @@ extract_with_libarchive (ExtractJob *job,
 			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
 				result = stopped_at_data (job, a, entry, rel);
 			} else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-				job_fail (job, _("The archive couldn't be unpacked."),
-					  error != NULL ? error->message : NULL);
+				job_fail_unpacking (job, g_steal_pointer (&error));
 				result = EXTRACT_FAILED;
 			}
 			g_clear_error (&error);
@@ -1307,6 +1322,7 @@ place_staged_tree (ExtractJob *job,
 		   const char *rel_prefix)
 {
 	GFileEnumerator *children;
+	GError *error = NULL;
 
 	children = arc_walk_children (&job->host, staging_dir,
 				      G_FILE_ATTRIBUTE_STANDARD_NAME ","
@@ -1315,8 +1331,9 @@ place_staged_tree (ExtractJob *job,
 				      G_FILE_ATTRIBUTE_TIME_MODIFIED ","
 				      G_FILE_ATTRIBUTE_UNIX_MODE,
 				      G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-				      job->cancellable, NULL);
+				      job->cancellable, &error);
 	if (children == NULL) {
+		job_fail_unpacking (job, error);
 		return;
 	}
 
@@ -1331,8 +1348,11 @@ place_staged_tree (ExtractJob *job,
 			break;
 		}
 
-		info = g_file_enumerator_next_file (children, job->cancellable, NULL);
+		info = g_file_enumerator_next_file (children, job->cancellable, &error);
 		if (info == NULL) {
+			if (error != NULL) {
+				job_fail_unpacking (job, g_steal_pointer (&error));
+			}
 			break;
 		}
 
@@ -1375,8 +1395,10 @@ place_staged_tree (ExtractJob *job,
 				if (g_file_move (child, target,
 						 G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS |
 						 G_FILE_COPY_ALL_METADATA,
-						 job->cancellable, NULL, NULL, NULL)) {
+						 job->cancellable, NULL, NULL, &error)) {
 					note_created (job, target);
+				} else {
+					job_fail_unpacking (job, g_steal_pointer (&error));
 				}
 				g_object_unref (target);
 			}
@@ -1736,7 +1758,7 @@ extract_one (ExtractJob *job,
 	job->current_base = NULL;
 	g_object_unref (base);
 
-	return result == EXTRACT_OK;
+	return result == EXTRACT_OK && !job->archive_failed;
 }
 
 /* Returns: (transfer full): free with arc_extract_free */

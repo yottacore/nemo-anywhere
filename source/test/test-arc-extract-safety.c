@@ -15,6 +15,7 @@
 #ifndef G_OS_WIN32
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #else
 #include <windows.h>
 #endif
@@ -49,6 +50,7 @@ static guint conflicts_asked;
 static guint errors_shown;
 static char *last_details;	/* of the last error shown */
 static guint renames_used;	/* a bit per script row */
+static gboolean removals_fail;
 
 static gboolean
 host_remove_tree (gpointer      data,
@@ -60,6 +62,9 @@ host_remove_tree (gpointer      data,
 	gboolean ok;
 
 	(void) data;
+	if (removals_fail) {
+		return FALSE;
+	}
 	info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, NULL);
 	dir = info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY;
 	g_clear_object (&info);
@@ -1290,6 +1295,95 @@ check_data_needs_program (void)
 	g_free (seven);
 }
 
+/* A folder that can't be made, or a file that can't be moved out of staging, fails the archive rather than passing as skipped. Both fail for root too, unlike a read-only folder. */
+static void
+check_folder_not_made (void)
+{
+	static const Answer replace[] = {
+		{ "in.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *tar = at ("long-folder.tar");
+	char *name = g_strnfill (300, 'n');	/* past what a file system takes */
+	char *entry = g_strconcat (name, "/f.txt", NULL);
+	char *seven = find_seven_zip ();
+	struct archive *a;
+
+	a = tar_open (tar);
+	add_file (a, entry, "inside");
+	archive_done (a);
+
+	make_dir ("not-made");
+	check (!run_extract (tar, "not-made", NULL));
+	check (errors_shown == 1);
+	check (lists ("not-made", ""));
+	check (!run_extract_as (tar, "not-made", NULL, ARC_EXTRACT_TO_SUBFOLDER));
+	check (errors_shown == 1);
+
+	/* Names locked too, so 7z unpacks it, onto a folder that Replace can't clear. */
+	if (seven != NULL) {
+		char *argv[] = { seven, (char *) "a", (char *) "-psecret", (char *) "-mhe=on", (char *) "h.7z", (char *) "in.txt", NULL };
+		char *locked = at ("hidden-src/h.7z");
+
+		make_dir ("hidden-src");
+		put ("hidden-src/in.txt", "locked text");
+		check (run_in ("hidden-src", argv));
+
+		make_dir ("not-moved/in.txt/kept");
+		password_given = "secret";
+		removals_fail = TRUE;
+		check (!run_extract (locked, "not-moved", replace));
+		removals_fail = FALSE;
+		password_given = NULL;
+		check (conflicts_asked == 1);
+		check (errors_shown == 1);
+		check (lists ("not-moved/in.txt", "kept"));
+		g_free (locked);
+	} else {
+		g_print ("# no 7z command here, a failed move out of staging isn't checked\n");
+	}
+
+	g_free (seven);
+	g_free (entry);
+	g_free (name);
+	g_free (tar);
+}
+
+#ifndef G_OS_WIN32
+
+static void
+check_read_only_folder (void)
+{
+	char *tar = at ("one-folder.tar");
+	char *ro = at ("read-only");
+	struct archive *a;
+
+	if (geteuid () == 0) {
+		g_print ("# root writes anywhere, a read-only folder isn't checked\n");
+		g_free (ro);
+		g_free (tar);
+		return;
+	}
+
+	a = tar_open (tar);
+	add_dir (a, "sub/");
+	archive_done (a);
+
+	make_dir ("read-only");
+	check (g_chmod (ro, 0555) == 0);
+	check (!run_extract (tar, "read-only", NULL));
+	check (errors_shown == 1);
+	check (!run_extract_as (tar, "read-only", NULL, ARC_EXTRACT_TO_SUBFOLDER));
+	check (errors_shown == 1);
+	check (lists ("read-only", ""));
+	check (g_chmod (ro, 0755) == 0);
+
+	g_free (ro);
+	g_free (tar);
+}
+
+#endif
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1433,6 +1527,10 @@ main (int    argc,
 #endif
 	check_wrong_password_asked_again ();
 	check_data_needs_program ();
+	check_folder_not_made ();
+#ifndef G_OS_WIN32
+	check_read_only_folder ();
+#endif
 
 	g_free (last_details);
 	g_free (root);
