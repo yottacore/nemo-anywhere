@@ -7,6 +7,21 @@
 
 #include <eel/eel-canvas.h>
 
+#include "test-probe.h"
+
+/* The canvas item of an icon, by its number in the view, or NULL. */
+static inline EelCanvasItem *
+test_probe_icon_item (GtkWidget *view, int item)
+{
+	AtkObject *accessible = gtk_widget_get_accessible (view);
+	AtkObject *child = item < atk_object_get_n_accessible_children (accessible) ? atk_object_ref_accessible_child (accessible, item) : NULL;
+	GObject *object = ATK_IS_GOBJECT_ACCESSIBLE (child) ? atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child)) : NULL;
+
+	g_clear_object (&child);
+
+	return test_probe_is_a (object, "EelCanvasItem") ? (EelCanvasItem *) object : NULL;
+}
+
 /* The spot in sight nearest to (near_x, near_y) that no icon is within margin of. FALSE when there is none. */
 static inline gboolean
 test_probe_icon_blank (GtkWidget *view, int margin, double near_x, double near_y, double *x, double *y)
