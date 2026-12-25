@@ -39,6 +39,7 @@
 
 #include <libnemo-private/nemo-delete-guard.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -68,19 +69,6 @@ press_delete (GtkWidget *window)
 	too_soon = FALSE;
 	gtk_main_do_event (event);
 	gdk_event_free (event);
-}
-
-static void
-pump (guint msec)
-{
-	gint64 until = g_get_monotonic_time () + (gint64) msec * 1000;
-
-	while (g_get_monotonic_time () < until) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration_do (FALSE);
-		}
-		g_usleep (10000);
-	}
 }
 
 static gboolean
@@ -242,7 +230,7 @@ main (int argc, char **argv)
 	/* A window just opened ignores it, and a second later doesn't. */
 	press_delete (window);
 	check (too_soon);
-	pump (1200);
+	test_main_run_for (1200);
 	press_delete (window);
 	check (!too_soon);
 
@@ -257,7 +245,7 @@ main (int argc, char **argv)
 	}
 
 	/* Past the second the focus-out itself would cover. */
-	pump (1200);
+	test_main_run_for (1200);
 	PostMessageW (sheet, WM_CLOSE, 0, 0);
 	g_thread_join (thread);
 
@@ -269,7 +257,7 @@ main (int argc, char **argv)
 	press_delete (window);
 	check (!too_soon);
 
-	pump (1200);
+	test_main_run_for (1200);
 	if (other_program_round (GTK_WINDOW (window))) {
 		press_delete (window);
 		check (too_soon);

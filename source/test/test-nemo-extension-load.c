@@ -10,6 +10,8 @@
 
 #include <libnemo-extension/nemo-menu-provider.h>
 
+#include "test-check.h"
+
 typedef void (*InitFunc) (GTypeModule *module);
 typedef void (*ListFunc) (const GType **types, int *num_types);
 
@@ -35,7 +37,6 @@ main (int argc, char *argv[])
 	GList *items;
 	char *first;
 	char *second;
-	int failures = 0;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <extension module>\n", argv[0]);

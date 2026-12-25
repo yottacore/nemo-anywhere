@@ -14,6 +14,7 @@
 
 #include <libnemo-private/nemo-entry.h>
 #include "test-check.h"
+#include "test-gui.h"
 #include "test-scratch.h"
 
 static struct {
@@ -50,9 +51,7 @@ wait_for_menu (void)
 		}
 	}
 
-	while (gtk_events_pending ()) {
-		gtk_main_iteration ();
-	}
+	test_pump ();
 
 	return popup.menu;
 }
@@ -64,9 +63,7 @@ dismiss_menu (GtkWidget *menu)
 		gtk_menu_popdown (GTK_MENU (menu));
 	}
 
-	while (gtk_events_pending ()) {
-		gtk_main_iteration ();
-	}
+	test_pump ();
 }
 
 /* Wine loads no keyboard layout, so the win32 keymap knows no menu key and the
@@ -237,9 +234,7 @@ main (int argc, char *argv[])
 
 	gtk_entry_set_text (GTK_ENTRY (entry), "/usr/share/icons");
 
-	while (gtk_events_pending ()) {
-		gtk_main_iteration ();
-	}
+	test_pump ();
 
 	/* Caret only, to tell a menu that never comes up at all from one that
 	   only stays away when something is selected. */

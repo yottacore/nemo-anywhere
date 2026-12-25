@@ -21,8 +21,6 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
-static gboolean skipped = FALSE;
-
 static const char *entry_names[] = { "alpha.txt", "beta.txt", "gamma.txt", "subdir" };
 
 /* Deepen root by fixed-length segments until it is past MAX_PATH, then fill the
@@ -84,6 +82,7 @@ drain (GFileEnumerator *enumerator)
 {
 	GPtrArray *names = g_ptr_array_new ();
 	GFileInfo *info;
+	char **out;
 
 	while ((info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
 		g_ptr_array_add (names, g_strdup (g_file_info_get_name (info)));
@@ -91,13 +90,10 @@ drain (GFileEnumerator *enumerator)
 	}
 	g_ptr_array_add (names, NULL);
 
-	{
-		char **out = (char **) g_ptr_array_free (names, FALSE);
+	out = (char **) g_ptr_array_free (names, FALSE);
+	g_qsort_with_data (out, g_strv_length (out), sizeof (char *), compare_names, NULL);
 
-		g_qsort_with_data (out, g_strv_length (out), sizeof (char *),
-				   compare_names, NULL);
-		return out;
-	}
+	return out;
 }
 
 static void
@@ -310,6 +306,7 @@ int
 main (void)
 {
 	char *root, *deep;
+	gboolean skipped = FALSE;
 
 	root = test_scratch_dir ("nemo-dir-enum-test-XXXXXX", NULL);
 	if (root == NULL) {

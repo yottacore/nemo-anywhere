@@ -43,6 +43,7 @@
 #include "nemo-desktop-item-properties.h"
 
 #include "test-file.h"
+#include "test-gui.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -95,26 +96,6 @@ loaded (const char *path)
 	return file;
 }
 
-static GtkWidget *
-find_named (GtkWidget *w, const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_widget_get_name (w), name) == 0) {
-		return w;
-	}
-	if (!GTK_IS_CONTAINER (w)) {
-		return NULL;
-	}
-	children = gtk_container_get_children (GTK_CONTAINER (w));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-	return found;
-}
-
 typedef struct {
 	NemoFile *file;
 	GtkWidget *window;
@@ -135,11 +116,11 @@ page_open (Page *page, const char *path)
 	gtk_container_add (GTK_CONTAINER (page->window), page->box);
 	gtk_widget_show_all (page->window);
 	end = test_deadline (4);
-	while (find_named (page->box, "Exec") == NULL && g_get_monotonic_time () < end) {
+	while (test_find_named (page->box, "Exec") == NULL && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
-	check (find_named (page->box, "Exec") != NULL);
+	check (test_find_named (page->box, "Exec") != NULL);
 }
 
 static void
@@ -153,7 +134,7 @@ page_close (Page *page)
 static GtkEntry *
 field (Page *page, const char *key)
 {
-	GtkWidget *w = find_named (page->box, key);
+	GtkWidget *w = test_find_named (page->box, key);
 
 	check (w != NULL && GTK_IS_ENTRY (w));
 	return GTK_ENTRY (w);
@@ -371,7 +352,7 @@ test_read_only (const char *dir)
 	} else {
 		check (!gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
 		check (!gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Exec"))));
-		check (find_named (page.box, "read-only-note") != NULL);
+		check (test_find_named (page.box, "read-only-note") != NULL);
 	}
 	page_close (&page);
 	check (g_chmod (path, 0644) == 0);
@@ -380,7 +361,7 @@ test_read_only (const char *dir)
 	page_open (&page, path);
 	check (nemo_file_can_write (page.file));
 	check (gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
-	check (find_named (page.box, "read-only-note") == NULL);
+	check (test_find_named (page.box, "read-only-note") == NULL);
 	page_close (&page);
 }
 

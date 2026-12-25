@@ -303,31 +303,9 @@ probe_dialog (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 }
 
 static GtkWidget *
-find_named (GtkWidget *widget, const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_widget_get_name (widget), name) == 0) {
-		return widget;
-	}
-	if (!GTK_IS_CONTAINER (widget)) {
-		return NULL;
-	}
-
-	children = gtk_container_get_children (GTK_CONTAINER (widget));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-
-	return found;
-}
-
-static GtkWidget *
 named (GtkWidget *dialog, const char *name)
 {
-	GtkWidget *widget = find_named (dialog, name);
+	GtkWidget *widget = test_find_named (dialog, name);
 
 	if (widget == NULL) {
 		g_printerr ("no widget named %s\n", name);
@@ -420,9 +398,9 @@ probe_groups (GtkWidget *dialog, Case *c)
 #ifdef G_OS_WIN32
 	check (group_shown (dialog, "junctions-follow") == c->links_or_folders);
 	check (tip_says (dialog, "junctions-follow", ".lnk"));
-	check (find_named (dialog, "follow-nested") == NULL);
+	check (test_find_named (dialog, "follow-nested") == NULL);
 #else
-	check (find_named (dialog, "junctions-follow") == NULL);
+	check (test_find_named (dialog, "junctions-follow") == NULL);
 	check (can_click (dialog, "follow-nested") == c->links_or_folders);
 	/* Commented out: grayed for the selection, it shows off since
 	   2026100516274646, as any box that can't apply does. */

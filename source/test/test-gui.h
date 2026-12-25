@@ -61,6 +61,28 @@ test_take_keyboard (GtkWidget *window)
 	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));
 }
 
+/* The first widget with that name at or below widget, or NULL. The name set with gtk_widget_set_name, not a builder id. */
+static inline GtkWidget *
+test_find_named (GtkWidget *widget, const char *name)
+{
+	GList *children, *l;
+	GtkWidget *found = NULL;
+
+	if (g_strcmp0 (gtk_widget_get_name (widget), name) == 0) {
+		return widget;
+	}
+	if (!GTK_IS_CONTAINER (widget)) {
+		return NULL;
+	}
+	children = gtk_container_get_children (GTK_CONTAINER (widget));
+	for (l = children; l != NULL && found == NULL; l = l->next) {
+		found = test_find_named (l->data, name);
+	}
+	g_list_free (children);
+
+	return found;
+}
+
 /* What the message dialogs left up said, closed as they are read. Returns: (transfer full): free with g_free */
 static inline char *
 test_take_messages (void)

@@ -31,6 +31,7 @@
 #include "test-fence.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-wine.h"
 
 static const char *self;
 static char *allowed;
@@ -98,14 +99,6 @@ recycle_and_clear (const char *path, const char *marker)
 	}
 	twin = twin_of (item);
 	return g_unlink (item) == 0 && g_unlink (twin) == 0 ? 0 : 4;
-}
-
-static gboolean
-under_wine (void)
-{
-	HMODULE ntdll = GetModuleHandleW (L"ntdll.dll");
-
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL;
 }
 
 static volatile LONG racing;
@@ -493,7 +486,7 @@ check_overlong (void)
 	HANDLE handle;
 	const size_t want = 4100;
 
-	if (under_wine ()) {
+	if (test_under_wine ()) {
 		g_print ("skipped the overlong path case: wine can't make one, so it needs real Windows\n");
 		return;
 	}
@@ -552,7 +545,7 @@ check_recycle_bin (void)
 	g_autofree char *item = NULL;
 	g_autofree char *twin = NULL;
 
-	if (under_wine ()) {
+	if (test_under_wine ()) {
 		g_print ("skipped the Recycle Bin cases: wine keeps its trash elsewhere\n");
 		return;
 	}

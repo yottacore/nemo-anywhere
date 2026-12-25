@@ -29,6 +29,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-gui.h"
 #include "test-main-loop.h"
 #include "nemo-progress-info-widget.h"
 
@@ -1675,27 +1676,6 @@ wait_bar (GtkWidget *bar,
 	return early;
 }
 
-static GtkWidget *
-find_named (GtkWidget  *widget,
-	    const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_widget_get_name (widget), name) == 0) {
-		return widget;
-	}
-	if (!GTK_IS_CONTAINER (widget)) {
-		return NULL;
-	}
-	children = gtk_container_get_children (GTK_CONTAINER (widget));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-	return found;
-}
-
 /* The second bar shows only once the pre-scan has run half a second, so one that's over sooner never flashes it, and it goes when the walk ends. */
 static void
 check_prescan_bar (void)
@@ -1703,8 +1683,8 @@ check_prescan_bar (void)
 	NemoProgressInfo *info = nemo_progress_info_new ();
 	GtkWidget *window = gtk_offscreen_window_new ();
 	GtkWidget *widget = nemo_progress_info_widget_new (info);
-	GtkWidget *bar = find_named (widget, "prescan");
-	GtkWidget *found = find_named (widget, "prescan-found");
+	GtkWidget *bar = test_find_named (widget, "prescan");
+	GtkWidget *found = test_find_named (widget, "prescan-found");
 	gint64 since = 0;
 	char *size, *words;
 

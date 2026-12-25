@@ -41,6 +41,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-wine.h"
 
 static void
 make_file (const char *path)
@@ -179,16 +180,6 @@ check_share_skipped (const char *dir)
 	g_free (text);
 }
 
-/* Wine hands every file a made-up descriptor with no inherited entries, so
-   there is nothing real to read there. */
-static gboolean
-under_wine (void)
-{
-	HMODULE ntdll = GetModuleHandleA ("ntdll.dll");
-
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL;
-}
-
 int
 main (int argc, char *argv[])
 {
@@ -204,7 +195,8 @@ main (int argc, char *argv[])
 
 	check_share_skipped (dir);
 
-	if (under_wine ()) {
+	/* Wine hands every file a made-up descriptor with no inherited entries, so there is nothing real to read there. */
+	if (test_under_wine ()) {
 		g_print ("SKIP: no real ACLs under wine for the rest\n");
 		g_free (dir);
 		return failures == 0 ? 77 : EXIT_FAILURE;

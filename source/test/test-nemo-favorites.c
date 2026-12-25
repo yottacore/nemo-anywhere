@@ -233,7 +233,7 @@ test_enumerator_skips_missing (void)
 }
 
 static void
-test_enumerate_children (G_GNUC_UNUSED NemoFavorites *favorites, const char *dir)
+test_enumerate_children (const char *dir)
 {
 	char *path, *uri, *entry;
 	const char *entries[2];
@@ -894,7 +894,7 @@ main (int argc, char *argv[])
 	if (want ("enumerator", argc, argv))
 		test_enumerator_skips_missing ();
 	if (want ("children", argc, argv))
-		test_enumerate_children (favorites, tmp);
+		test_enumerate_children (tmp);
 	if (want ("missing-target", argc, argv))
 		test_missing_target (favorites);
 	if (want ("forwarded", argc, argv))

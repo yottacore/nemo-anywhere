@@ -36,11 +36,11 @@
 #include <glib/gstdio.h>
 
 #include <libnemo-private/nemo-delete-testguard.h>
-#include <libnemo-private/nemo-dir-enum.h>
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
 
+#include "test-archive-tools.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -136,28 +136,6 @@ run_drop (const char *path, const char *folder, GdkDragAction action,
 	return result;
 }
 
-static guint
-count_entries (const char *path)
-{
-	GFile *dir = g_file_new_for_path (path);
-	GFileEnumerator *children;
-	GFileInfo *info;
-	guint n = 0;
-
-	children = nemo_enumerate_children (dir, G_FILE_ATTRIBUTE_STANDARD_NAME,
-					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-	if (children != NULL) {
-		while ((info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
-			n++;
-			g_object_unref (info);
-		}
-		g_object_unref (children);
-	}
-	g_object_unref (dir);
-
-	return n;
-}
-
 static void
 check_move (const char *tmp)
 {
@@ -176,7 +154,7 @@ check_move (const char *tmp)
 	check (drop.done);
 	check (!drop.success);
 	check (g_file_test (path, G_FILE_TEST_IS_REGULAR));
-	check (count_entries (to) == 0);
+	check (test_count_entries (to) == 0);
 
 	drop = run_drop (path, to, GDK_ACTION_MOVE, GUARD_TITLE, GTK_RESPONSE_OK);
 	check (drop.asked);
@@ -206,12 +184,12 @@ check_link (const char *tmp)
 	check (drop.asked);
 	check (drop.done);
 	check (!drop.success);
-	check (count_entries (to) == 0);
+	check (test_count_entries (to) == 0);
 
 	drop = run_drop (path, to, GDK_ACTION_LINK, LINK_TITLE, GTK_RESPONSE_OK);
 	check (drop.asked);
 	check (drop.done && drop.success);
-	check (count_entries (to) == 1);
+	check (test_count_entries (to) == 1);
 	check (g_file_test (path, G_FILE_TEST_IS_REGULAR));
 
 	g_free (path);
@@ -233,7 +211,7 @@ check_link_nowhere (const char *tmp)
 	check (!drop.asked);
 	check (drop.done);
 	check (!drop.success);
-	check (count_entries (from) == 1);
+	check (test_count_entries (from) == 1);
 
 	g_free (path);
 	g_free (from);

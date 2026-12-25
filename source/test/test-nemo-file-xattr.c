@@ -282,14 +282,9 @@ check_long_value_is_refused (const char *scratch)
 }
 
 int
-main (int argc, char *argv[])
+main (void)
 {
-	g_autofree char *scratch = NULL;
-
-	(void) argc;
-	(void) argv;
-
-	scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
+	g_autofree char *scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
 	if (scratch == NULL) {
 		g_printerr ("could not make a scratch dir\n");
 		return 1;
