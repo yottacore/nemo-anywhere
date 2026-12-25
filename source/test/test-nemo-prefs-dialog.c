@@ -100,6 +100,23 @@ nemo_prefs_current_folder_setup (G_GNUC_UNUSED GtkBuilder *builder, G_GNUC_UNUSE
 {
 }
 
+/* A widget by its id in the layout, or by the name code gave it. The layout is built into the test, so one that isn't there means a broken layout, and nothing after it can be trusted. */
+static GtkWidget *
+must_find (GtkWidget *dialog, const char *id)
+{
+	GtkWidget *found = test_find_built (dialog, id);
+
+	if (found == NULL) {
+		found = test_find_named (dialog, id);
+	}
+	if (found == NULL) {
+		g_printerr ("FAIL no widget named %s\n", id);
+		exit (EXIT_FAILURE);
+	}
+
+	return found;
+}
+
 static void
 count_overlay (GtkWidget *widget, gpointer data)
 {
@@ -147,12 +164,11 @@ test_widgets (GtkWidget *dialog)
 	check (counts[0] > 0);
 	check (counts[1] == 0);
 
-	close_button = test_find_built (dialog, "close_button");
-	close_bar = test_find_built (dialog, "close_bar");
-	check (close_button != NULL && close_bar != NULL);
-	check (close_button != NULL && gtk_widget_has_default (close_button));
-	check (close_bar != NULL && gtk_widget_get_ancestor (close_bar, GTK_TYPE_SCROLLED_WINDOW) == NULL);
-	check (close_bar != NULL && gtk_widget_is_ancestor (close_button, close_bar));
+	close_button = must_find (dialog, "close_button");
+	close_bar = must_find (dialog, "close_bar");
+	check (gtk_widget_has_default (close_button));
+	check (gtk_widget_get_ancestor (close_bar, GTK_TYPE_SCROLLED_WINDOW) == NULL);
+	check (gtk_widget_is_ancestor (close_button, close_bar));
 }
 
 /* With the keyboard in another window, GTK reports focus moves that didn't
@@ -212,14 +228,10 @@ send_key (GtkWidget *dialog, guint keyval, GdkModifierType state)
 static void
 test_per_folder_line (GtkWidget *dialog)
 {
-	GtkWidget *remember = test_find_built (dialog, "remember_folder_settings_checkbutton");
-	GtkWidget *line = test_find_built (dialog, "per_folder_separator");
-	GtkWidget *stack = test_find_built (dialog, "views_stack");
+	GtkWidget *remember = must_find (dialog, "remember_folder_settings_checkbutton");
+	GtkWidget *line = must_find (dialog, "per_folder_separator");
+	GtkWidget *stack = must_find (dialog, "views_stack");
 
-	check (remember != NULL && line != NULL && stack != NULL);
-	if (remember == NULL || line == NULL || stack == NULL) {
-		return;
-	}
 	check (GTK_IS_SEPARATOR (line));
 	check (gtk_widget_get_visible (line));
 	remember = nemo_settings_revert_placed (remember);
@@ -239,22 +251,16 @@ test_per_folder_line (GtkWidget *dialog)
 static void
 test_tabs_take_no_focus (GtkWidget *dialog)
 {
-	GtkWidget *sidebar = test_find_built (dialog, "page_sidebar");
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
 	/* Views had Default and Current as tabs on top until 2026101009150769
 	   moved them into the list as sub-tabs.
-	GtkWidget *notebook = test_find_built (dialog, "views_notebook"); */
-	GtkWidget *remember = test_find_built (dialog, "remember_folder_settings_checkbutton");
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
+	GtkWidget *notebook = must_find (dialog, "views_notebook"); */
+	GtkWidget *remember = must_find (dialog, "remember_folder_settings_checkbutton");
+	GtkWidget *stack = must_find (dialog, "page_stack");
 	GPtrArray *rows = g_ptr_array_new ();
 	GHashTable *seen = g_hash_table_new (NULL, NULL);
 	guint i;
 
-	check (sidebar != NULL && remember != NULL && stack != NULL);
-	if (sidebar == NULL || remember == NULL || stack == NULL) {
-		g_ptr_array_free (rows, TRUE);
-		g_hash_table_destroy (seen);
-		return;
-	}
 
 	collect_rows (sidebar, rows);
 	check (rows->len > 1);
@@ -431,19 +437,15 @@ click_row (GtkWidget *sidebar, const char *title)
 static void
 test_sub_tabs (GtkWidget *dialog)
 {
-	GtkWidget *sidebar = test_find_built (dialog, "page_sidebar");
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *behavior = test_find_built (dialog, "behavior_stack");
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *behavior = must_find (dialog, "behavior_stack");
 	GtkWidget *row, *sub, *focus;
 	GList *pages;
 	guint count;
 	int width = 0, height = 0;
 	GdkRectangle work;
 
-	check (sidebar != NULL && stack != NULL && behavior != NULL);
-	if (sidebar == NULL || stack == NULL || behavior == NULL) {
-		return;
-	}
 
 	pages = gtk_container_get_children (GTK_CONTAINER (behavior));
 	count = g_list_length (pages);
@@ -481,7 +483,7 @@ test_sub_tabs (GtkWidget *dialog)
 	/* Ctrl+Tab steps the tabs rather than the focus. Close sits outside the
 	   pages, so a page switch leaves it the focus. */
 	click_row (sidebar, "Default");
-	focus = test_find_built (dialog, "close_button");
+	focus = must_find (dialog, "close_button");
 	gtk_widget_grab_focus (focus);
 	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == focus);
 	send_key (dialog, GDK_KEY_Tab, GDK_CONTROL_MASK);
@@ -504,13 +506,13 @@ test_sub_tabs (GtkWidget *dialog)
 
 	/* A hidden page has no row and the keys pass it by. */
 	click_row (sidebar, "Toolbar");
-	gtk_widget_hide (test_find_built (dialog, "scrolledwindow5"));
+	gtk_widget_hide (must_find (dialog, "scrolledwindow5"));
 	test_settle ();
 	check (row_titled (sidebar, "Preview") != NULL &&
 	       !gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 	send_key (dialog, GDK_KEY_Page_Up, GDK_CONTROL_MASK);
 	check_showing (stack, "list-columns/list-columns-search");
-	gtk_widget_show (test_find_built (dialog, "scrolledwindow5"));
+	gtk_widget_show (must_find (dialog, "scrolledwindow5"));
 	test_settle ();
 	check (gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 
@@ -529,13 +531,12 @@ test_sub_tabs (GtkWidget *dialog)
 		int i;
 
 		for (i = 0; leaves[i] != NULL; i++) {
-			GtkWidget *page = test_find_built (dialog, leaves[i]);
+			GtkWidget *page = must_find (dialog, leaves[i]);
 			GtkWidget *scrolled;
 			GtkAdjustment *adj;
 
-			check (page != NULL);
 			/* Windows is a page on Windows only. */
-			if (page == NULL || !gtk_widget_get_visible (page)) {
+			if (!gtk_widget_get_visible (page)) {
 				continue;
 			}
 			nemo_tab_list_show_page (NEMO_TAB_LIST (sidebar), page);
@@ -590,16 +591,13 @@ test_list_columns_tabs (GtkWidget *dialog)
 	const char *const titles[] = { "Regular list view", "Search list view" };
 	const char *const paths[] = { "list-columns/list-columns-regular",
 				      "list-columns/list-columns-search" };
-	GtkWidget *sidebar = test_find_built (dialog, "page_sidebar");
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *sub = test_find_built (dialog, "list_columns_stack");
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *sub = must_find (dialog, "list_columns_stack");
 	GList *pages;
 	int i;
 
-	check (sidebar != NULL && stack != NULL && sub != NULL && GTK_IS_STACK (sub));
-	if (sidebar == NULL || stack == NULL || sub == NULL || !GTK_IS_STACK (sub)) {
-		return;
-	}
+	check (GTK_IS_STACK (sub));
 	check (gtk_widget_get_parent (sub) == stack);
 
 	pages = gtk_container_get_children (GTK_CONTAINER (sub));
@@ -645,16 +643,12 @@ test_list_columns_tabs (GtkWidget *dialog)
 static void
 test_bulk_rename (GtkWidget *dialog)
 {
-	GtkWidget *entry = test_find_built (dialog, "bulk_rename_entry");
-	GtkWidget *label = test_find_built (dialog, "command_label_0");
+	GtkWidget *entry = must_find (dialog, "bulk_rename_entry");
+	GtkWidget *label = must_find (dialog, "command_label_0");
 	char *found = nemo_bulk_rename_find_default ();
 	char *known = nemo_bulk_rename_known_commands ();
 	char *tip;
 
-	check (entry != NULL && label != NULL);
-	if (entry == NULL || label == NULL) {
-		goto out;
-	}
 	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), found) == 0);
 	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_BULK_RENAME_TOOL));
 
@@ -666,7 +660,6 @@ test_bulk_rename (GtkWidget *dialog)
 	check (tip != NULL && g_str_has_suffix (tip, known));
 	g_free (tip);
 
-out:
 	g_free (known);
 	g_free (found);
 }
@@ -677,14 +670,10 @@ out:
 static void
 test_selection_model (GtkWidget *dialog)
 {
-	GtkWidget *combo = test_find_built (dialog, "selection_model_combobox");
-	GtkWidget *page = test_find_built (dialog, "advanced_scrolledwindow");
+	GtkWidget *combo = must_find (dialog, "selection_model_combobox");
+	GtkWidget *page = must_find (dialog, "advanced_scrolledwindow");
 	char *text;
 
-	check (combo != NULL && page != NULL);
-	if (combo == NULL || page == NULL) {
-		return;
-	}
 	check (gtk_widget_is_ancestor (combo, page));
 	/* The design doc's order: Nemo Anywhere, Nemo Classic, Nemo Anywhere v1, with Nemo Anywhere the default. */
 	check (gtk_tree_model_iter_n_children (gtk_combo_box_get_model (GTK_COMBO_BOX (combo)), NULL) == 3);
@@ -730,19 +719,14 @@ static void
 test_checksum_section (GtkWidget *dialog)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
-	GtkWidget *full_reads = test_find_built (dialog, "file_cache_checksum_full_reads_checkbutton");
-	GtkWidget *save = test_find_built (dialog, "file_cache_save_checksum_checkbutton");
-	GtkWidget *page = test_find_built (dialog, "advanced_scrolledwindow");
-	GtkWidget *external = test_find_built (dialog, "file_cache_save_checksum_external_checkbutton");
-	GtkWidget *row = test_find_built (dialog, "file_cache_save_checksum_external_box");
-	GtkWidget *warning = test_find_built (dialog, "file_cache_save_checksum_external_warning");
+	GtkWidget *full_reads = must_find (dialog, "file_cache_checksum_full_reads_checkbutton");
+	GtkWidget *save = must_find (dialog, "file_cache_save_checksum_checkbutton");
+	GtkWidget *page = must_find (dialog, "advanced_scrolledwindow");
+	GtkWidget *external = must_find (dialog, "file_cache_save_checksum_external_checkbutton");
+	GtkWidget *row = must_find (dialog, "file_cache_save_checksum_external_box");
+	GtkWidget *warning = must_find (dialog, "file_cache_save_checksum_external_warning");
 	g_autofree char *tip = NULL;
 
-	check (full_reads != NULL && save != NULL && page != NULL);
-	check (external != NULL && row != NULL && warning != NULL);
-	if (full_reads == NULL || save == NULL || page == NULL || external == NULL || row == NULL || warning == NULL) {
-		return;
-	}
 	check (gtk_widget_is_ancestor (full_reads, page));
 	check (gtk_widget_is_ancestor (save, page));
 	check (gtk_widget_is_ancestor (external, row));
@@ -801,16 +785,12 @@ test_default_view (GtkWidget *dialog)
 		{ "Icon view", "icon-view" },
 		{ "Image thumbnail view", "image-view" },
 	};
-	GtkWidget *combo = test_find_built (dialog, "default_view_combobox");
+	GtkWidget *combo = must_find (dialog, "default_view_combobox");
 	GtkTreeModel *model;
 	GtkTreeIter iter;
 	char *text;
 	guint i;
 
-	check (combo != NULL);
-	if (combo == NULL) {
-		return;
-	}
 	model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
 	check (gtk_tree_model_iter_n_children (model, NULL) == (int) G_N_ELEMENTS (rows));
 	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER));
@@ -839,16 +819,12 @@ test_default_view (GtkWidget *dialog)
 static void
 test_paste_target (GtkWidget *dialog)
 {
-	GtkWidget *combo = test_find_built (dialog, "paste_target_combobox");
-	GtkWidget *above = test_find_built (dialog, "selection_model_combobox");
-	GtkWidget *page = test_find_built (dialog, "advanced_scrolledwindow");
+	GtkWidget *combo = must_find (dialog, "paste_target_combobox");
+	GtkWidget *above = must_find (dialog, "selection_model_combobox");
+	GtkWidget *page = must_find (dialog, "advanced_scrolledwindow");
 	GtkAllocation a, b;
 	char *text;
 
-	check (combo != NULL && above != NULL && page != NULL);
-	if (combo == NULL || above == NULL || page == NULL) {
-		return;
-	}
 	check (gtk_widget_is_ancestor (combo, page));
 	check (gtk_widget_get_parent (gtk_widget_get_parent (gtk_widget_get_parent (combo))) ==
 	       gtk_widget_get_parent (gtk_widget_get_parent (gtk_widget_get_parent (above))));
@@ -899,13 +875,9 @@ test_paste_target (GtkWidget *dialog)
 static void
 test_rename_boxes_by_model (GtkWidget *dialog)
 {
-	GtkWidget *check_button = test_find_built (dialog, "rename_selects_whole_name_checkbutton");
-	GtkWidget *swap = test_find_built (dialog, "rename_swap_keys_checkbutton");
+	GtkWidget *check_button = must_find (dialog, "rename_selects_whole_name_checkbutton");
+	GtkWidget *swap = must_find (dialog, "rename_swap_keys_checkbutton");
 
-	check (check_button != NULL && swap != NULL);
-	if (check_button == NULL || swap == NULL) {
-		return;
-	}
 	check (g_strcmp0 (gtk_button_get_label (GTK_BUTTON (swap)), "Swap behavior of F2 and Shift+F2") == 0);
 	check (gtk_widget_get_parent (nemo_settings_revert_placed (swap)) ==
 	       gtk_widget_get_parent (nemo_settings_revert_placed (check_button)));
@@ -940,7 +912,7 @@ match_rows (GtkWidget *dialog)
 	GPtrArray *texts = g_ptr_array_new_with_free_func (g_free);
 	guint i;
 
-	collect_rows (test_find_built (dialog, "settings_search_results"), rows);
+	collect_rows (must_find (dialog, "settings_search_results"), rows);
 	for (i = 0; i < rows->len; i++) {
 		GtkWidget *row = rows->pdata[i];
 
@@ -961,19 +933,15 @@ match_rows (GtkWidget *dialog)
 static gboolean
 test_search (GtkWidget *dialog)
 {
-	GtkWidget *entry = test_find_built (dialog, "settings_search_entry");
-	GtkWidget *results = test_find_built (dialog, "settings_search_scroll");
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *sidebar = test_find_built (dialog, "page_sidebar");
-	GtkWidget *reverse = test_find_built (dialog, "reverse_sort_checkbox");
+	GtkWidget *entry = must_find (dialog, "settings_search_entry");
+	GtkWidget *results = must_find (dialog, "settings_search_scroll");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
+	GtkWidget *reverse = must_find (dialog, "reverse_sort_checkbox");
 	GtkListBoxRow *first;
 	GPtrArray *texts;
 	GtkAllocation entry_at, stack_at;
 
-	check (entry != NULL && results != NULL && stack != NULL && reverse != NULL);
-	if (entry == NULL || results == NULL || stack == NULL || reverse == NULL) {
-		return TRUE;
-	}
 
 	check (gtk_widget_get_ancestor (entry, GTK_TYPE_SCROLLED_WINDOW) == NULL);
 	gtk_widget_get_allocation (entry, &entry_at);
@@ -994,7 +962,7 @@ test_search (GtkWidget *dialog)
 	}
 	g_ptr_array_free (texts, TRUE);
 
-	first = gtk_list_box_get_row_at_index (GTK_LIST_BOX (test_find_built (dialog, "settings_search_results")), 0);
+	first = gtk_list_box_get_row_at_index (GTK_LIST_BOX (must_find (dialog, "settings_search_results")), 0);
 	check (first != NULL);
 	if (first != NULL) {
 		const char *markup = gtk_label_get_label (GTK_LABEL (gtk_bin_get_child (GTK_BIN (first))));
@@ -1044,7 +1012,7 @@ test_search (GtkWidget *dialog)
 	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
 	test_settle ();
 	{
-		GtkWidget *box = test_find_built (dialog, "settings_search_results");
+		GtkWidget *box = must_find (dialog, "settings_search_results");
 		GtkListBoxRow *second = gtk_list_box_get_row_at_index (GTK_LIST_BOX (box), 1);
 
 		check (second != NULL);
@@ -1122,16 +1090,12 @@ shown_under (GtkWidget *widget, GtkWidget *top)
 static void
 test_search_aliases (GtkWidget *dialog)
 {
-	GtkWidget *entry = test_find_built (dialog, "settings_search_entry");
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
+	GtkWidget *entry = must_find (dialog, "settings_search_entry");
+	GtkWidget *stack = must_find (dialog, "page_stack");
 	const char *keyboard_words[] = { "keyboard", "shortcut", "hotkey", "key binding", "Keyboard shortcuts" };
 	GPtrArray *entries, *texts;
 	guint i, j;
 
-	check (entry != NULL && stack != NULL);
-	if (entry == NULL || stack == NULL) {
-		return;
-	}
 
 	entries = nemo_settings_search_collect (stack);
 	for (i = 0; settings_aliases[i].key != NULL; i++) {
@@ -1351,17 +1315,13 @@ key_is_default (GtkWidget *control)
 static void
 test_revert_arrows (GtkWidget *dialog)
 {
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
+	GtkWidget *stack = must_find (dialog, "page_stack");
 	GPtrArray *controls = g_ptr_array_new ();
 	GHashTable *radio_groups = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
 							  (GDestroyNotify) g_ptr_array_unref);
 	GHashTable *arrows = g_hash_table_new (NULL, NULL);
 	guint i, tried = 0, untried = 0;
 
-	check (stack != NULL);
-	if (stack == NULL) {
-		return;
-	}
 	collect_bound (stack, controls);
 	check (controls->len > 50);
 
@@ -1516,15 +1476,15 @@ wait_for_dim (GtkWidget *arrow)
 static void
 test_revert_by_key (GtkWidget *dialog)
 {
-	GtkWidget *control = test_find_built (dialog, "sort_folders_first_checkbutton");
-	GtkWidget *arrow = control != NULL ? nemo_settings_revert_arrow_for (control) : NULL;
+	GtkWidget *control = must_find (dialog, "sort_folders_first_checkbutton");
+	GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
 	AtkObject *accessible;
 	const char *icon = NULL;
 	GtkIconSize size = GTK_ICON_SIZE_INVALID;
 	char *tip;
 	gboolean was;
 
-	check (control != NULL && arrow != NULL);
+	check (arrow != NULL);
 	if (arrow == NULL) {
 		return;
 	}
@@ -1573,18 +1533,14 @@ test_revert_by_key (GtkWidget *dialog)
 static void
 test_revert_per_control (GtkWidget *dialog)
 {
-	GtkWidget *first = test_find_built (dialog, "captions_0_combobox");
-	GtkWidget *second = test_find_built (dialog, "captions_1_combobox");
-	GtkWidget *up = test_find_built (dialog, "show_up_icon_toolbar_togglebutton");
-	GtkWidget *reload = test_find_built (dialog, "show_reload_icon_toolbar_togglebutton");
+	GtkWidget *first = must_find (dialog, "captions_0_combobox");
+	GtkWidget *second = must_find (dialog, "captions_1_combobox");
+	GtkWidget *up = must_find (dialog, "show_up_icon_toolbar_togglebutton");
+	GtkWidget *reload = must_find (dialog, "show_reload_icon_toolbar_togglebutton");
 	GtkWidget *style;
 	int first_was, second_was;
 	char *tip;
 
-	check (first != NULL && second != NULL && up != NULL && reload != NULL);
-	if (first == NULL || second == NULL || up == NULL || reload == NULL) {
-		return;
-	}
 	check (nemo_settings_revert_arrow_for (first) != NULL);
 	check (nemo_settings_revert_arrow_for (first) != nemo_settings_revert_arrow_for (second));
 	check (nemo_settings_revert_arrow_for (up) != nemo_settings_revert_arrow_for (reload));
@@ -1610,9 +1566,9 @@ test_revert_per_control (GtkWidget *dialog)
 
 	/* The theme dropdowns write their key by hand. A theme this box doesn't
 	   have still differs from the default, which is the platform's own. */
-	style = test_find_built (dialog, "appearance_style_combobox");
-	check (style != NULL && nemo_settings_revert_arrow_for (style) != NULL);
-	if (style == NULL || nemo_settings_revert_arrow_for (style) == NULL) {
+	style = must_find (dialog, "appearance_style_combobox");
+	check (nemo_settings_revert_arrow_for (style) != NULL);
+	if (nemo_settings_revert_arrow_for (style) == NULL) {
 		return;
 	}
 	nemo_config_set_string (nemo_appearance_preferences, NEMO_PREFERENCES_APPEARANCE_GTK_THEME, "revert-test-theme");
@@ -1630,14 +1586,10 @@ test_revert_per_control (GtkWidget *dialog)
 static void
 test_revert_not_searched (GtkWidget *dialog)
 {
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
+	GtkWidget *stack = must_find (dialog, "page_stack");
 	GPtrArray *entries;
 	guint i;
 
-	check (stack != NULL);
-	if (stack == NULL) {
-		return;
-	}
 	entries = nemo_settings_search_collect (stack);
 	check (entries->len > 50);
 	for (i = 0; i < entries->len; i++) {
@@ -1659,18 +1611,13 @@ test_revert_not_searched (GtkWidget *dialog)
 static void
 test_revert_tooltips (GtkWidget *dialog)
 {
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *date = test_find_built (dialog, "date_format_combobox");
-	GtkWidget *terminal = test_find_built (dialog, "terminal_exec_entry");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *date = must_find (dialog, "date_format_combobox");
+	GtkWidget *terminal = must_find (dialog, "terminal_exec_entry");
 	GPtrArray *controls = g_ptr_array_new ();
 	char *tip;
 	guint i, bare = 0;
 
-	check (stack != NULL && date != NULL && terminal != NULL);
-	if (stack == NULL || date == NULL || terminal == NULL) {
-		g_ptr_array_free (controls, TRUE);
-		return;
-	}
 
 	tip = gtk_widget_get_tooltip_text (date);
 	check (nemo_config_get_summary (nemo_preferences, NEMO_PREFERENCES_DATE_FORMAT) != NULL);
@@ -1796,26 +1743,20 @@ test_grayed_rows (GtkWidget *dialog)
 #else
 	const char *persist_why = "Turn on Persist across hosts via xattrs to use this.";
 #endif
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *inherit = test_find_built (dialog, "inherit_view_checkbox");
-	GtkWidget *sort = test_find_built (dialog, "remember_folder_sort_checkbutton");
-	GtkWidget *file_type = test_find_built (dialog, "tt_show_file_type_checkbutton");
-	GtkWidget *rename = test_find_built (dialog, "quick_renames_with_pause_in_between");
-	GtkWidget *single = test_find_built (dialog, "single_click_radiobutton");
-	GtkWidget *checksum = test_find_built (dialog, "file_cache_save_checksum_checkbutton");
-	GtkWidget *external = test_find_built (dialog, "file_cache_save_checksum_external_checkbutton");
-	GtkWidget *warning = test_find_built (dialog, "file_cache_save_checksum_external_warning");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *inherit = must_find (dialog, "inherit_view_checkbox");
+	GtkWidget *sort = must_find (dialog, "remember_folder_sort_checkbutton");
+	GtkWidget *file_type = must_find (dialog, "tt_show_file_type_checkbutton");
+	GtkWidget *rename = must_find (dialog, "quick_renames_with_pause_in_between");
+	GtkWidget *single = must_find (dialog, "single_click_radiobutton");
+	GtkWidget *checksum = must_find (dialog, "file_cache_save_checksum_checkbutton");
+	GtkWidget *external = must_find (dialog, "file_cache_save_checksum_external_checkbutton");
+	GtkWidget *warning = must_find (dialog, "file_cache_save_checksum_external_warning");
 	NemoConfigGroup *cache = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
 	GtkWidget *arrow;
 	char *base;
 	guint grayed = 0;
 
-	check (stack != NULL && inherit != NULL && sort != NULL && file_type != NULL && rename != NULL &&
-	       single != NULL && checksum != NULL && external != NULL && warning != NULL);
-	if (stack == NULL || inherit == NULL || sort == NULL || file_type == NULL || rename == NULL ||
-	    single == NULL || checksum == NULL || external == NULL || warning == NULL) {
-		return;
-	}
 
 	/* Off by default, so Inherit is grayed. */
 	check (!gtk_widget_is_sensitive (inherit));
@@ -1995,17 +1936,13 @@ static void
 test_grayed_tip_shows (GtkWidget *dialog)
 {
 	const char *why = "Turn on Remember per-folder settings to use this.";
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *remember = test_find_built (dialog, "remember_folder_settings_checkbutton");
-	GtkWidget *inherit = test_find_built (dialog, "inherit_view_checkbox");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *remember = must_find (dialog, "remember_folder_settings_checkbutton");
+	GtkWidget *inherit = must_find (dialog, "inherit_view_checkbox");
 	char *grayed = NULL;
 	gboolean any_live = FALSE;
 	int tries;
 
-	check (stack != NULL && remember != NULL && inherit != NULL);
-	if (stack == NULL || remember == NULL || inherit == NULL) {
-		return;
-	}
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
 	test_take_keyboard (dialog);
 	test_settle ();
@@ -2154,22 +2091,18 @@ click_field (GtkWidget *dialog, GtkWidget *field, GtkWidget *elsewhere, ClickKin
 static void
 test_select_all_on_click (GtkWidget *dialog)
 {
-	GtkWidget *stack = test_find_built (dialog, "page_stack");
-	GtkWidget *terminal = test_find_built (dialog, "terminal_exec_entry");
-	GtkWidget *spin = test_find_built (dialog, "icon_view_size_spinbutton");
-	GtkWidget *search = test_find_built (dialog, "settings_search_entry");
-	GtkWidget *elsewhere = test_find_built (dialog, "close_button");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *terminal = must_find (dialog, "terminal_exec_entry");
+	GtkWidget *spin = must_find (dialog, "icon_view_size_spinbutton");
+	GtkWidget *search = must_find (dialog, "settings_search_entry");
+	GtkWidget *elsewhere = must_find (dialog, "close_button");
 	GtkWidget *fields[3];
 	gint start = -1, end = -1;
 	guint i;
 
-	check (stack != NULL && terminal != NULL && spin != NULL && search != NULL && elsewhere != NULL);
-	if (stack == NULL || terminal == NULL || spin == NULL || search == NULL || elsewhere == NULL) {
-		return;
-	}
 
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "behavior");
-	gtk_stack_set_visible_child_name (GTK_STACK (test_find_built (dialog, "behavior_stack")), "behavior-programs");
+	gtk_stack_set_visible_child_name (GTK_STACK (must_find (dialog, "behavior_stack")), "behavior-programs");
 	test_settle ();
 	gtk_entry_set_text (GTK_ENTRY (terminal), "xterm -e some-long-command --with-flags");
 
@@ -2188,7 +2121,7 @@ test_select_all_on_click (GtkWidget *dialog)
 	}
 	nemo_config_reset (nemo_config_get_group ("terminal"), "exec");
 
-	nemo_tab_list_show_page (NEMO_TAB_LIST (test_find_built (dialog, "page_sidebar")), spin);
+	nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")), spin);
 	test_settle ();
 	fields[0] = spin;
 	fields[1] = search;
@@ -2245,16 +2178,12 @@ wheel (GtkWidget *widget, GdkScrollDirection direction)
 static void
 test_wheel_guard (GtkWidget *dialog)
 {
-	GtkWidget *spin = test_find_built (dialog, "icon_view_size_spinbutton");
-	GtkWidget *combo = test_find_built (dialog, "default_view_combobox");
-	GtkWidget *page = test_find_built (dialog, "scrolledwindow2");
+	GtkWidget *spin = must_find (dialog, "icon_view_size_spinbutton");
+	GtkWidget *combo = must_find (dialog, "default_view_combobox");
+	GtkWidget *page = must_find (dialog, "scrolledwindow2");
 	GtkWidget *controls[3];
 	guint i, pass;
 
-	check (spin != NULL && combo != NULL && page != NULL);
-	if (spin == NULL || combo == NULL || page == NULL) {
-		return;
-	}
 	controls[0] = spin;
 	controls[1] = combo;
 	controls[2] = NULL;
@@ -2435,14 +2364,10 @@ test_keyboard (GtkWidget *dialog)
 	GtkTreeIter iter;
 	g_autofree char *first = NULL;
 
-	stack = test_find_built (dialog, "page_stack");
-	tree = test_find_named (dialog, "keyboard_tree");
-	note = test_find_named (dialog, "keyboard_note");
-	reset_all = test_find_named (dialog, "keyboard_reset_all");
-	check (stack != NULL && tree != NULL && note != NULL && reset_all != NULL);
-	if (stack == NULL || tree == NULL || note == NULL || reset_all == NULL) {
-		return;
-	}
+	stack = must_find (dialog, "page_stack");
+	tree = must_find (dialog, "keyboard_tree");
+	note = must_find (dialog, "keyboard_note");
+	reset_all = must_find (dialog, "keyboard_reset_all");
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
 	test_settle ();
 
@@ -2611,15 +2536,9 @@ test_enter_closes (void)
 	}
 
 	/* The search field and a waiting Keyboard tab row keep Enter. */
-	search = test_find_built (dialog, "settings_search_entry");
-	stack = test_find_built (dialog, "page_stack");
-	tree = test_find_named (dialog, "keyboard_tree");
-	check (search != NULL && stack != NULL && tree != NULL);
-	if (search == NULL || stack == NULL || tree == NULL) {
-		gtk_widget_destroy (dialog);
-		test_settle ();
-		return;
-	}
+	search = must_find (dialog, "settings_search_entry");
+	stack = must_find (dialog, "page_stack");
+	tree = must_find (dialog, "keyboard_tree");
 	gtk_widget_grab_focus (search);
 	gtk_entry_set_text (GTK_ENTRY (search), "reverse sort");
 	test_settle ();
@@ -2648,18 +2567,12 @@ test_enter_closes (void)
 	if (dialog == NULL) {
 		return;
 	}
-	gtk_button_clicked (GTK_BUTTON (test_find_named (dialog, "keyboard_reset_all")));
+	gtk_button_clicked (GTK_BUTTON (must_find (dialog, "keyboard_reset_all")));
 	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
 	test_settle ();
 
 	/* A number typed and not yet taken is taken, then the window closes. */
-	spin = test_find_built (dialog, "icon_view_size_spinbutton");
-	check (spin != NULL);
-	if (spin == NULL) {
-		gtk_widget_destroy (dialog);
-		test_settle ();
-		return;
-	}
+	spin = must_find (dialog, "icon_view_size_spinbutton");
 	gtk_widget_grab_focus (spin);
 	gtk_entry_set_text (GTK_ENTRY (spin), "150");
 	test_pump ();
@@ -2681,7 +2594,7 @@ test_enter_closes (void)
 		return;
 	}
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-	terminal = test_find_built (dialog, "terminal_exec_entry");
+	terminal = must_find (dialog, "terminal_exec_entry");
 	check (terminal != NULL);
 	if (terminal != NULL && !test_take_keyboard (dialog)) {
 		g_print ("SKIP: Enter on the keypad, since the dialog never got the keyboard\n");
@@ -2691,7 +2604,7 @@ test_enter_closes (void)
 		return;
 	}
 	if (terminal != NULL) {
-		nemo_tab_list_show_page (NEMO_TAB_LIST (test_find_built (dialog, "page_sidebar")), terminal);
+		nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")), terminal);
 		test_settle ();
 		gtk_widget_grab_focus (terminal);
 #ifdef G_OS_WIN32
@@ -2734,9 +2647,7 @@ open_short_dialog (void)
 static GtkAdjustment *
 files_scroll (GtkWidget *dialog)
 {
-	GtkWidget *page = test_find_built (dialog, "behavior_files_scrolledwindow");
-
-	return page != NULL ? gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (page)) : NULL;
+	return gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (must_find (dialog, "behavior_files_scrolledwindow")));
 }
 
 /* Within a minute of a close, the window opens on the same tab and sub-tab,
@@ -2758,21 +2669,15 @@ test_reopen (void)
 		nemo_file_management_properties_set_clock_for_test (NULL);
 		return;
 	}
-	nemo_tab_list_show_page (NEMO_TAB_LIST (test_find_built (dialog, "page_sidebar")),
-				 test_find_built (dialog, "behavior_files_scrolledwindow"));
+	nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")),
+				 must_find (dialog, "behavior_files_scrolledwindow"));
 	test_settle ();
 	adj = files_scroll (dialog);
-	check (adj != NULL);
-	if (adj == NULL) {
-		gtk_widget_destroy (dialog);
-		nemo_file_management_properties_set_clock_for_test (NULL);
-		return;
-	}
 	wanted = MIN (80, (gtk_adjustment_get_upper (adj) - gtk_adjustment_get_page_size (adj)) / 2);
 	g_print ("reopen: scrolled to %.0f of %.0f\n", wanted, gtk_adjustment_get_upper (adj));
 	check (wanted >= 20);
 	gtk_adjustment_set_value (adj, wanted);
-	gtk_entry_set_text (GTK_ENTRY (test_find_built (dialog, "settings_search_entry")), "trash");
+	gtk_entry_set_text (GTK_ENTRY (must_find (dialog, "settings_search_entry")), "trash");
 	test_settle ();
 	gtk_widget_destroy (dialog);
 	test_settle ();
@@ -2784,17 +2689,17 @@ test_reopen (void)
 		nemo_file_management_properties_set_clock_for_test (NULL);
 		return;
 	}
-	check_showing (test_find_built (dialog, "page_stack"), "behavior/behavior-files");
-	check_lit (test_find_built (dialog, "page_sidebar"), "Behavior|Files and Trash");
-	check (*gtk_entry_get_text (GTK_ENTRY (test_find_built (dialog, "settings_search_entry"))) == '\0');
-	check (gtk_widget_get_visible (test_find_built (dialog, "page_stack")));
+	check_showing (must_find (dialog, "page_stack"), "behavior/behavior-files");
+	check_lit (must_find (dialog, "page_sidebar"), "Behavior|Files and Trash");
+	check (*gtk_entry_get_text (GTK_ENTRY (must_find (dialog, "settings_search_entry"))) == '\0');
+	check (gtk_widget_get_visible (must_find (dialog, "page_stack")));
 	adj = files_scroll (dialog);
-	g_print ("reopen: back at %.0f\n", adj != NULL ? gtk_adjustment_get_value (adj) : -1);
-	check (adj != NULL && ABS (gtk_adjustment_get_value (adj) - wanted) < 0.5);
+	g_print ("reopen: back at %.0f\n", gtk_adjustment_get_value (adj));
+	check (ABS (gtk_adjustment_get_value (adj) - wanted) < 0.5);
 
 	/* Another sub-tab, closed and opened past the minute. */
-	nemo_tab_list_show_page (NEMO_TAB_LIST (test_find_built (dialog, "page_sidebar")),
-				 test_find_built (dialog, "list_columns_search_scrolledwindow"));
+	nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")),
+				 must_find (dialog, "list_columns_search_scrolledwindow"));
 	test_settle ();
 	gtk_widget_destroy (dialog);
 	test_settle ();
@@ -2802,9 +2707,9 @@ test_reopen (void)
 	dialog = open_short_dialog ();
 	check (dialog != NULL);
 	if (dialog != NULL) {
-		check_showing (test_find_built (dialog, "page_stack"), "views/views-default");
+		check_showing (must_find (dialog, "page_stack"), "views/views-default");
 		adj = files_scroll (dialog);
-		check (adj != NULL && gtk_adjustment_get_value (adj) == 0);
+		check (gtk_adjustment_get_value (adj) == 0);
 		gtk_widget_destroy (dialog);
 		test_settle ();
 	}
