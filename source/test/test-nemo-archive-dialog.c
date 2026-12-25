@@ -979,11 +979,31 @@ tree_mounts (void)
 	return table;
 }
 
+/* Runs the main loop until done says so, for up to 30 s, more on a slow box. Returns the last answer. */
+static gboolean
+wait_until (gboolean (*done) (gpointer data), gpointer data)
+{
+	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
+	gboolean is_done;
+
+	while (!(is_done = done (data)) && g_get_monotonic_time () < end) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+	}
+	return is_done;
+}
+
 static void
 saw_core (gpointer             data,
 	  const ArcScanReport *report)
 {
 	*(ArcScanReport *) data = *report;
+}
+
+static gboolean
+report_done (gpointer data)
+{
+	return ((ArcScanReport *) data)->done;
 }
 
 /* The core's own numbers for the selection, every mix walked. */
@@ -992,7 +1012,6 @@ core_report (ArcScanReport *report)
 {
 	char *sel = in_tree ("sel");
 	const char *paths[] = { sel, NULL };
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
 	ArcHost host;
 	ArcScan *scan;
 
@@ -1000,10 +1019,7 @@ core_report (ArcScanReport *report)
 	nemo_archive_host_init (&host);
 	scan = arc_scan_new (&host, tree, paths, ARC_FOLLOW_ALL, FALSE, tree_mounts ());
 	arc_scan_start (scan, saw_core, report);
-	while (!report->done && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
+	wait_until (report_done, report);
 	arc_scan_free (scan);
 	g_free (sel);
 
@@ -1058,30 +1074,32 @@ total_wanted (guint follow)
 	return text;
 }
 
+typedef struct {
+	GtkLabel *label;
+	char     *wanted;
+} Total;
+
+static gboolean
+total_there (gpointer data)
+{
+	const Total *total = data;
+	const char *text = gtk_label_get_text (total->label);
+	gsize length = strlen (total->wanted);
+
+	return g_str_has_prefix (text, total->wanted) && (text[length] == '\0' || text[length] == ',');
+}
+
 /* Until the total is the core's for the options as shown, and final. */
 static gboolean
-wait_for_total (GtkWidget *dialog,
-		guint      follow)
+wait_for_total (GtkWidget *dialog, guint follow)
 {
-	GtkLabel *label = GTK_LABEL (named (dialog, "total-size"));
-	char *wanted = total_wanted (follow);
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
-	gboolean there = FALSE;
+	Total total = { GTK_LABEL (named (dialog, "total-size")), total_wanted (follow) };
+	gboolean there = wait_until (total_there, &total);
 
-	while (!there && g_get_monotonic_time () < end) {
-		const char *text = gtk_label_get_text (label);
-
-		there = g_str_has_prefix (text, wanted) &&
-			(text[strlen (wanted)] == '\0' || text[strlen (wanted)] == ',');
-		if (!there) {
-			g_main_context_iteration (NULL, FALSE);
-			g_usleep (2000);
-		}
-	}
 	if (!there) {
-		g_printerr ("follow %u: \"%s\", wanted \"%s\"\n", follow, gtk_label_get_text (label), wanted);
+		g_printerr ("follow %u: \"%s\", wanted \"%s\"\n", follow, gtk_label_get_text (total.label), total.wanted);
 	}
-	g_free (wanted);
+	g_free (total.wanted);
 	return there;
 }
 
@@ -1134,19 +1152,22 @@ changes_shown (GtkWidget *dialog,
 	return all;
 }
 
-/* The total can match a stale report where 2 mixes come to the same, so
-   the changes are waited for too. */
+static gboolean
+changes_there (gpointer data)
+{
+	GtkWidget *dialog = data;
+
+	return changes_shown (dialog, follow_shown (dialog), FALSE);
+}
+
+/* The total can match a stale report where 2 mixes come to the same, so the changes are waited for too. */
 static void
 check_sizes (GtkWidget *dialog)
 {
 	guint follow = follow_shown (dialog);
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
 
 	check (wait_for_total (dialog, follow));
-	while (!changes_shown (dialog, follow, FALSE) && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
+	wait_until (changes_there, dialog);
 	if (!changes_shown (dialog, follow, TRUE)) {
 		failures++;
 	}
@@ -1294,25 +1315,24 @@ names_in (const char *path)
 	return names;
 }
 
+static gboolean
+jobs_over (gpointer data)
+{
+	return nemo_progress_info_manager_get_all_infos (data) == NULL;
+}
+
 static void
 check_reaches_job (GList *files, GFile *dir)
 {
 	NemoProgressInfoManager *manager = nemo_progress_info_manager_new ();
 	Case folder = { .links_or_folders = TRUE };
 	char *archive = in_tree ("sel.zip");
-	gint64 end;
 	GHashTable *names;
 
 	nemo_archive_set_mounts_for_test (tree_mounts);
 	run_case (probe_to_job, &folder, files, dir);
 
-	end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
-	while (nemo_progress_info_manager_get_all_infos (manager) != NULL &&
-	       g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_progress_info_manager_get_all_infos (manager) == NULL);
+	check (wait_until (jobs_over, manager));
 
 	names = names_in (archive);
 	check (g_hash_table_contains (names, "sel/a.bin"));
@@ -1337,6 +1357,20 @@ check_reaches_job (GList *files, GFile *dir)
 	g_object_unref (manager);
 }
 
+/* The dialog is gone by the time the call ends, and a destroy of it then is only seen as a critical from GTK. closer gets the window the dialog was opened from. */
+static void
+check_parent_closes (GSourceFunc closer, guint wait_ms, GList *files, GFile *dir)
+{
+	GtkWidget *parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+
+	gtk_widget_show (parent);
+	g_timeout_add (wait_ms, closer, parent);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK);
+	check (nemo_archive_dialog_scans_for_test () == 0);
+}
+
 static void
 check_scan_sizes (const char *scratch)
 {
@@ -1345,7 +1379,6 @@ check_scan_sizes (const char *scratch)
 	char *sel_path, *on_share_path;
 	GFile *dir, *sel, *on_share;
 	GList *files;
-	GtkWidget *parent;
 	Case folder = { .links_or_folders = TRUE };
 	Case plain = { .links_or_folders = FALSE };
 	guint mix;
@@ -1378,23 +1411,8 @@ check_scan_sizes (const char *scratch)
 	run_case (probe_plain_sizes, &plain, files, dir);
 	check (nemo_archive_dialog_scans_for_test () == 0);
 
-	/* The dialog is gone by the time the call ends, and a destroy of it
-	   then is only seen as a critical from GTK. */
-	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
-	gtk_widget_show (parent);
-	g_timeout_add (240, close_parent, parent);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
-	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK);
-	check (nemo_archive_dialog_scans_for_test () == 0);
-
-	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
-	gtk_widget_show (parent);
-	g_timeout_add (300, probe_close_at_question, parent);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
-	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK);
-	check (nemo_archive_dialog_scans_for_test () == 0);
+	check_parent_closes (close_parent, 240, files, dir);
+	check_parent_closes (probe_close_at_question, 300, files, dir);
 	g_list_free (files);
 
 	on_share_path = in_tree ("sel/share/e.bin");
