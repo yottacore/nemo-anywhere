@@ -41,6 +41,8 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE       *out;
 static const char *folder_path;
 static GtkWidget  *window;
@@ -53,28 +55,6 @@ static gint64      key_at;
 static int         waited;
 static int         step;
 static int         step_at;
-
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
 
 static void
 send_key (GtkWidget *toplevel, guint keyval, GdkModifierType state)
@@ -120,7 +100,7 @@ find_toplevel (const char *type_name, GtkWidget *not_this, GtkWidget *nor_this)
 	toplevels = gtk_window_list_toplevels ();
 	for (l = toplevels; l != NULL; l = l->next) {
 		if (l->data != not_this && l->data != nor_this &&
-		    is_a (l->data, type_name) && gtk_widget_get_mapped (l->data)) {
+		    test_probe_is_a (l->data, type_name) && gtk_widget_get_mapped (l->data)) {
 			found = l->data;
 		}
 	}
@@ -153,7 +133,7 @@ has_label_starting (GtkWidget *widget, const char *prefix)
 	return found;
 }
 
-/* Up to sixty seconds in all. */
+/* Up to sixty seconds in all, or more on a slow box. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -161,15 +141,15 @@ tick (G_GNUC_UNUSED gpointer data)
 	char *base, *what;
 	gboolean focused;
 
-	if (++waited > 600) {
-		report (FALSE, "the steps finished in time");
-		finish ();
+	if (++waited > test_probe_limit (600)) {
+		test_probe_report (out, FALSE, "the steps finished in time");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
 	case 0:
-		window = find_toplevel ("NemoWindow", NULL, NULL);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		base = g_path_get_basename (folder_path);
 		focused = title != NULL && g_str_has_prefix (title, base);
@@ -184,26 +164,24 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 20) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK),
-			"Ctrl+A selects the file");
+		test_probe_report (out, gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK), "Ctrl+A selects the file");
 		/* Ctrl+I is Properties only under Nemo Anywhere v1 and Nemo Classic. */
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_Return, GDK_MOD1_MASK),
-			"Alt+Enter opens Properties");
+		test_probe_report (out, gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_Return, GDK_MOD1_MASK), "Alt+Enter opens Properties");
 		break;
 	case 2:
-		props = find_toplevel ("NemoPropertiesWindow", NULL, NULL);
+		props = test_probe_window ("NemoPropertiesWindow");
 		if (props == NULL || !gtk_window_has_toplevel_focus (GTK_WINDOW (props))) {
 			if (props != NULL && (waited - step_at) % 10 == 5) {
 				gdk_window_focus (gtk_widget_get_window (props), GDK_CURRENT_TIME);
 			}
-			if (waited - step_at > 100) {
-				report (FALSE, "Properties opened with the focus");
-				finish ();
+			if (waited - step_at > test_probe_limit (100)) {
+				test_probe_report (out, FALSE, "Properties opened with the focus");
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "Properties opened with the focus");
+		test_probe_report (out, TRUE, "Properties opened with the focus");
 		props_alive = props;
 		g_object_add_weak_pointer (G_OBJECT (props), (gpointer *) &props_alive);
 		break;
@@ -221,37 +199,35 @@ tick (G_GNUC_UNUSED gpointer data)
 			if (waited - step_at == 10) {
 				gdk_window_focus (gtk_widget_get_window (window), GDK_CURRENT_TIME);
 			}
-			if (waited - step_at > 50) {
-				report (FALSE, "the window took the focus back");
-				finish ();
+			if (waited - step_at > test_probe_limit (50)) {
+				test_probe_report (out, FALSE, "the window took the focus back");
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (find_toplevel ("NemoPropertiesWindow", NULL, NULL) == NULL,
-			"Escape closed Properties");
+		test_probe_report (out, test_probe_window ("NemoPropertiesWindow") == NULL, "Escape closed Properties");
 		send_key (window, GDK_KEY_Delete, GDK_SHIFT_MASK);
 		key_at = g_get_monotonic_time ();
 		what = g_strdup_printf ("the key came %d ms after the focus did, inside the 1 s grace",
 					(int) ((key_at - focus_back_at) / 1000));
-		report (key_at - focus_back_at < G_USEC_PER_SEC, what);
+		test_probe_report (out, key_at - focus_back_at < G_USEC_PER_SEC, what);
 		g_free (what);
 		break;
 	case 5:
 		question = find_toplevel ("GtkDialog", window, props_alive);
 		if (question == NULL) {
-			if (waited - step_at > 30) {
-				report (FALSE, "the first Shift+Delete asks the delete question");
-				finish ();
+			if (waited - step_at > test_probe_limit (30)) {
+				test_probe_report (out, FALSE, "the first Shift+Delete asks the delete question");
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "the first Shift+Delete asks the delete question");
-		report (has_label_starting (question, "Delete"),
-			"Shift+Delete asks to delete for good, not to trash");
+		test_probe_report (out, TRUE, "the first Shift+Delete asks the delete question");
+		test_probe_report (out, has_label_starting (question, "Delete"), "Shift+Delete asks to delete for good, not to trash");
 		gtk_dialog_response (GTK_DIALOG (question), GTK_RESPONSE_CANCEL);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -263,17 +239,11 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_DELDLG_OUT");
-
 	folder_path = g_strdup (g_getenv ("NEMO_DELDLG_FOLDER"));
-	if (path == NULL || folder_path == NULL) {
+	if (folder_path == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* Anything the program starts loads this too, and would empty the file
-	   again. */
-	g_unsetenv ("NEMO_DELDLG_OUT");
+	out = test_probe_open ("NEMO_DELDLG_OUT");
 	g_unsetenv ("NEMO_DELDLG_FOLDER");
 	if (out == NULL) {
 		return;
