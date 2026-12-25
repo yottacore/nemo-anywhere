@@ -84,6 +84,24 @@ add_dir_entry (struct archive *a,
 	archive_entry_free (entry);
 }
 
+static void
+add_hard_link_entry (struct archive *a,
+		     const char     *path,
+		     const char     *target)
+{
+	struct archive_entry *entry = archive_entry_new ();
+
+	archive_entry_set_pathname (entry, path);
+	archive_entry_set_hardlink (entry, target);
+	archive_entry_set_filetype (entry, AE_IFREG);
+	archive_entry_set_perm (entry, 0644);
+	archive_entry_set_size (entry, 0);
+
+	check (archive_write_header (a, entry) == ARCHIVE_OK);
+
+	archive_entry_free (entry);
+}
+
 /* A folder with a file at its root and one a level down, plus an entry whose
    stored path climbs out of wherever it is unpacked. */
 static void
@@ -133,15 +151,6 @@ start_and_wait (GList             *archives,
 }
 
 static void
-run_job_on (GList             *archives,
-	    const char        *destination,
-	    NemoExtractLayout  layout,
-	    GtkWidget         *window)
-{
-	check (start_and_wait (archives, destination, layout, window));
-}
-
-static void
 run_job (const char        *archive_path,
 	 const char        *destination,
 	 NemoExtractLayout  layout,
@@ -149,7 +158,7 @@ run_job (const char        *archive_path,
 {
 	GList *archives = g_list_prepend (NULL, g_file_new_for_path (archive_path));
 
-	run_job_on (archives, destination, layout, window);
+	check (start_and_wait (archives, destination, layout, window));
 	g_list_free_full (archives, g_object_unref);
 }
 
@@ -257,20 +266,22 @@ check_subfolder_layout (const char *tmp,
 	g_free (dest);
 }
 
-/* Once from the first volume asks nothing. A second pass over the same volumes
-   would stop to ask about the folder the first one made, and with nobody to
-   answer, the run would sit there. */
+typedef struct {
+	int   response;
+	guint asked;
+} Answering;
+
 static gboolean
-refuse_dialogs (gpointer data)
+answer_dialogs (gpointer data)
 {
-	guint *asked = data;
+	Answering *answering = data;
 	GList *windows, *l;
 
 	windows = gtk_window_list_toplevels ();
 	for (l = windows; l != NULL; l = l->next) {
 		if (GTK_IS_DIALOG (l->data) && gtk_widget_get_mapped (l->data)) {
-			(*asked)++;
-			gtk_dialog_response (GTK_DIALOG (l->data), GTK_RESPONSE_DELETE_EVENT);
+			answering->asked++;
+			gtk_dialog_response (GTK_DIALOG (l->data), answering->response);
 		}
 	}
 	g_list_free (windows);
@@ -278,9 +289,27 @@ refuse_dialogs (gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+/* Runs a job that has to work, gives every dialog the same response, and returns how many there were. With nobody to answer, a job that asks would sit there. */
+static guint
+run_job_answering (GList             *archives,
+		   const char        *destination,
+		   NemoExtractLayout  layout,
+		   int                response,
+		   GtkWidget         *window)
+{
+	Answering answering = { response, 0 };
+	guint answer_id = g_timeout_add (100, answer_dialogs, &answering);
+
+	check (start_and_wait (archives, destination, layout, window));
+	g_source_remove (answer_id);
+
+	return answering.asked;
+}
+
 #define SPLIT_PART_BYTES (40 * 1024)
 #define SPLIT_PARTS 3
 
+/* Once from the first volume asks nothing. A second pass over the same volumes would stop to ask about the folder the first one made. */
 static void
 check_split_volumes (const char *tmp,
 		     GtkWidget  *window)
@@ -291,7 +320,6 @@ check_split_volumes (const char *tmp,
 			 (char *) "split.7z", (char *) "split", NULL };
 	char *contents[SPLIT_PARTS];
 	GList *selected = NULL;
-	guint asked = 0, refuse_id;
 	int i;
 
 	if (seven == NULL) {
@@ -330,10 +358,7 @@ check_split_volumes (const char *tmp,
 		g_free (name);
 	}
 
-	refuse_id = g_timeout_add (100, refuse_dialogs, &asked);
-	run_job_on (selected, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
-	g_source_remove (refuse_id);
-	check (asked == 0);
+	check (run_job_answering (selected, dest, NEMO_EXTRACT_TO_SUBFOLDER, GTK_RESPONSE_DELETE_EVENT, window) == 0);
 
 	/* Once: one folder, named for the archive, with every part whole. */
 	check (test_count_entries (dest) == 1);
@@ -394,7 +419,6 @@ check_rar_volumes (const char *tmp,
 		char *dest_name = g_strdup_printf ("unrared-%d", first);
 		char *dest = g_build_filename (tmp, dest_name, NULL);
 		GList *selected = NULL;
-		guint asked = 0, refuse_id;
 
 		g_mkdir_with_parents (dest, 0700);
 		for (i = first; i <= SPLIT_PARTS; i++) {
@@ -407,10 +431,7 @@ check_rar_volumes (const char *tmp,
 			g_free (name);
 		}
 
-		refuse_id = g_timeout_add (100, refuse_dialogs, &asked);
-		run_job_on (selected, dest, NEMO_EXTRACT_HERE, window);
-		g_source_remove (refuse_id);
-		check (asked == 0);
+		check (run_job_answering (selected, dest, NEMO_EXTRACT_HERE, GTK_RESPONSE_DELETE_EVENT, window) == 0);
 		check (test_count_entries (dest) == 2);
 		for (i = 0; i < 2; i++) {
 			char *path = g_build_filename (dest, files[i], NULL);
@@ -434,25 +455,6 @@ check_rar_volumes (const char *tmp,
 	g_free (rar);
 }
 
-/* Answers every conflict with Keep both. */
-static gboolean
-keep_both (gpointer data)
-{
-	guint *asked = data;
-	GList *windows, *l;
-
-	windows = gtk_window_list_toplevels ();
-	for (l = windows; l != NULL; l = l->next) {
-		if (GTK_IS_DIALOG (l->data) && gtk_widget_get_mapped (l->data)) {
-			(*asked)++;
-			gtk_dialog_response (GTK_DIALOG (l->data), CONFLICT_RESPONSE_AUTO_RENAME);
-		}
-	}
-	g_list_free (windows);
-
-	return G_SOURCE_CONTINUE;
-}
-
 /* A tar's hard link names a file it already unpacked, which gets copied. That
    file is no conflict, so nothing is asked. When the file went in under
    another name, the link is copied from that one. */
@@ -466,38 +468,20 @@ check_hard_links (const char *tmp,
 	char *taken = g_build_filename (tmp, "linked-taken", NULL);
 	char *path;
 	struct archive *a = archive_write_new ();
-	struct archive_entry *entry;
-	guint asked = 0, refuse_id;
+	GList *archives = g_list_prepend (NULL, g_file_new_for_path (archive));
 
 	check (archive_write_set_format_pax_restricted (a) == ARCHIVE_OK);
 	check (archive_write_open_filename (a, archive) == ARCHIVE_OK);
 	add_file_entry (a, "a.txt", "data");
-	entry = archive_entry_new ();
-	archive_entry_set_pathname (entry, "b.txt");
-	archive_entry_set_hardlink (entry, "a.txt");
-	archive_entry_set_filetype (entry, AE_IFREG);
-	archive_entry_set_perm (entry, 0644);
-	archive_entry_set_size (entry, 0);
-	check (archive_write_header (a, entry) == ARCHIVE_OK);
-	archive_entry_free (entry);
+	add_hard_link_entry (a, "b.txt", "a.txt");
 	add_dir_entry (a, "d/");
 	add_file_entry (a, "d/c.txt", "deeper");
-	entry = archive_entry_new ();
-	archive_entry_set_pathname (entry, "d/e.txt");
-	archive_entry_set_hardlink (entry, "d/c.txt");
-	archive_entry_set_filetype (entry, AE_IFREG);
-	archive_entry_set_perm (entry, 0644);
-	archive_entry_set_size (entry, 0);
-	check (archive_write_header (a, entry) == ARCHIVE_OK);
-	archive_entry_free (entry);
+	add_hard_link_entry (a, "d/e.txt", "d/c.txt");
 	check (archive_write_close (a) == ARCHIVE_OK);
 	archive_write_free (a);
 
 	g_mkdir_with_parents (dest, 0700);
-	refuse_id = g_timeout_add (100, refuse_dialogs, &asked);
-	run_job (archive, dest, NEMO_EXTRACT_HERE, window);
-	g_source_remove (refuse_id);
-	check (asked == 0);
+	check (run_job_answering (archives, dest, NEMO_EXTRACT_HERE, GTK_RESPONSE_DELETE_EVENT, window) == 0);
 	check_contents (copy, "data");
 	path = g_build_filename (dest, "d", "e.txt", NULL);
 	check_contents (path, "deeper");
@@ -513,10 +497,8 @@ check_hard_links (const char *tmp,
 	path = g_build_filename (taken, "d", "c.txt", NULL);
 	check (g_file_set_contents (path, "also here", -1, NULL));
 	g_free (path);
-	refuse_id = g_timeout_add (100, keep_both, &asked);
-	run_job (archive, taken, NEMO_EXTRACT_HERE, window);
-	g_source_remove (refuse_id);
-	check (asked == 2);
+	/* Keep both. */
+	check (run_job_answering (archives, taken, NEMO_EXTRACT_HERE, CONFLICT_RESPONSE_AUTO_RENAME, window) == 2);
 	{
 		static const char * const expect[][3] = {
 			{ "a.txt", NULL, "already here" },
@@ -538,6 +520,7 @@ check_hard_links (const char *tmp,
 	check (test_count_entries (path) == 3);
 	g_free (path);
 
+	g_list_free_full (archives, g_object_unref);
 	g_free (taken);
 	g_free (copy);
 	g_free (dest);
@@ -559,7 +542,6 @@ check_folder_fallback (const char *tmp,
 	};
 	char *work = g_build_filename (tmp, "unnamed", NULL);
 	char *above = g_build_filename (tmp, "photos", NULL);
-	guint asked = 0, refuse_id;
 
 	g_mkdir_with_parents (work, 0700);
 
@@ -570,9 +552,7 @@ check_folder_fallback (const char *tmp,
 
 		write_test_zip (archive);
 		archives = g_list_prepend (NULL, g_file_new_for_path (archive));
-		refuse_id = g_timeout_add (100, refuse_dialogs, &asked);
-		check (start_and_wait (archives, work, NEMO_EXTRACT_TO_SUBFOLDER, window));
-		g_source_remove (refuse_id);
+		check (run_job_answering (archives, work, NEMO_EXTRACT_TO_SUBFOLDER, GTK_RESPONSE_DELETE_EVENT, window) == 0);
 		check_contents (one, "first");
 		check (g_file_test (archive, G_FILE_TEST_IS_REGULAR));
 
@@ -581,7 +561,6 @@ check_folder_fallback (const char *tmp,
 		g_free (archive);
 	}
 
-	check (asked == 0);
 	/* Only the archives and their folders: nothing went in above. */
 	check (test_count_entries (work) == 2 * G_N_ELEMENTS (cases));
 	check (!g_file_test (above, G_FILE_TEST_EXISTS));
@@ -592,20 +571,6 @@ check_folder_fallback (const char *tmp,
 
 #ifndef G_OS_WIN32
 /* Names with * or ? can't be made on Windows. */
-static char *
-find_rar (void)
-{
-	static const char * const names[] = { "rar", NULL };
-	char *found = NULL;
-	int i;
-
-	for (i = 0; names[i] != NULL && found == NULL; i++) {
-		found = g_find_program_in_path (names[i]);
-	}
-
-	return found;
-}
-
 static void
 make_folder_with (const char *dir, const char *name)
 {
@@ -702,111 +667,107 @@ take_messages (void)
 	return g_string_free (said, FALSE);
 }
 
-/* An archive named with * or ? is one archive. Unpacked through a command, the
-   name must not be read as a pattern that takes in its neighbors too. */
+/* The folder in the archive that was picked, and not the one from its neighbor. */
+static void
+check_unpacked_alone (const char *dest,
+		      const char *folder,
+		      gboolean    unpacked)
+{
+	char *wanted = g_build_filename (dest, folder, "one", "one.txt", NULL);
+	char *stray = g_build_filename (dest, folder, "two", NULL);
+
+	check (g_file_test (wanted, G_FILE_TEST_IS_REGULAR) == unpacked);
+	check (!g_file_test (stray, G_FILE_TEST_EXISTS));
+	g_free (stray);
+	g_free (wanted);
+}
+
+/* rar has no way to take a name as it is, so it is passed over. 7z reads rar too, where it was built with the rar codec, and does the job; where not, nothing does, and that's the expected result. */
+static void
+check_pattern_names_rar (const char *work,
+			 const char *dest,
+			 GtkWidget  *window)
+{
+	char *rar = g_find_program_in_path ("rar");
+	char *first[] = { rar, (char *) "a", (char *) "-hpsecret", (char *) "rq.rar", (char *) "one", NULL };
+	char *second[] = { rar, (char *) "a", (char *) "rx.rar", (char *) "two", NULL };
+	char *path, *said;
+	GList *archives;
+	gboolean unpacked;
+
+	if (rar == NULL) {
+		g_printerr ("note: no rar command here, rar names with wildcards not checked\n");
+		return;
+	}
+
+	check (test_run_in (work, first));
+	check (test_run_in (work, second));
+	rename_in (work, "rq.rar", "r?.rar");
+
+	path = g_build_filename (work, "r?.rar", NULL);
+	archives = g_list_prepend (NULL, g_file_new_for_path (path));
+	unpacked = start_and_wait (archives, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
+	g_list_free_full (archives, g_object_unref);
+
+	said = take_messages ();
+	check_unpacked_alone (dest, "r?", unpacked);
+	check (unpacked || strstr (said, "wildcard") != NULL);
+	g_free (said);
+	g_free (path);
+	g_free (rar);
+}
+
+/* An archive named with * or ? is one archive. Unpacked through a command, the name must not be read as a pattern that takes in its neighbors too. */
 static void
 check_pattern_names (const char *tmp,
 		     GtkWidget  *window)
 {
+	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	char *seven = test_find_seven_zip ();
-	char *rar = find_rar ();
-	char *work, *dest, *path, *wanted, *stray;
+	char *first[] = { seven, (char *) "a", (char *) "-psecret", (char *) "-mhe=on", (char *) "sq.7z", (char *) "one", NULL };
+	char *second[] = { seven, (char *) "a", (char *) "sx.7z", (char *) "two", NULL };
+	char *work, *dest, *edited, *path;
 	guint other = 0, answer_id;
 
 	if (seven == NULL) {
 		g_printerr ("note: no 7z command here, names with wildcards not checked\n");
-		g_free (rar);
 		return;
 	}
 
 	work = g_build_filename (tmp, "patterns", NULL);
 	dest = g_build_filename (tmp, "unpatterned", NULL);
+	edited = g_build_filename (tmp, "unpatterned-edited", NULL);
 	g_mkdir_with_parents (work, 0700);
 	g_mkdir_with_parents (dest, 0700);
+	g_mkdir_with_parents (edited, 0700);
 	make_folder_with (work, "one");
 	make_folder_with (work, "two");
 
-	/* Encrypted names are something libarchive can't read, so these go to
-	   the commands, which then ask for the password. */
+	/* Encrypted names are something libarchive can't read, so these go to the commands, which then ask for the password. */
 	answer_id = g_timeout_add (100, answer_password, &other);
-	{
-		char *first[] = { seven, (char *) "a", (char *) "-psecret", (char *) "-mhe=on",
-				  (char *) "sq.7z", (char *) "one", NULL };
-		char *second[] = { seven, (char *) "a", (char *) "sx.7z", (char *) "two", NULL };
-
-		check (test_run_in (work, first));
-		check (test_run_in (work, second));
-		rename_in (work, "sq.7z", "s?.7z");
-	}
+	check (test_run_in (work, first));
+	check (test_run_in (work, second));
+	rename_in (work, "sq.7z", "s?.7z");
 
 	path = g_build_filename (work, "s?.7z", NULL);
 	run_job (path, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
-	wanted = g_build_filename (dest, "s?", "one", "one.txt", NULL);
-	stray = g_build_filename (dest, "s?", "two", NULL);
-	check (g_file_test (wanted, G_FILE_TEST_IS_REGULAR));
-	check (!g_file_test (stray, G_FILE_TEST_EXISTS));
-	g_free (stray);
-	g_free (wanted);
+	check_unpacked_alone (dest, "s?", TRUE);
 
-	/* Again with the 7-Zip line edited without -spd, which the app puts back
-	   at run time. */
-	{
-		NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
-		char *edited = g_build_filename (tmp, "unpatterned-edited", NULL);
+	/* Again with the 7-Zip line edited without -spd, which the app puts back at run time. */
+	nemo_config_set_string (group, NEMO_EXTRACT_COMMAND_KEY_7Z,
+				"{{PROGRAM}} x -y -bsp1 {{PASSWORD}} -o{{TARGET_FOLDER}} -- {{SOURCE_ARCHIVE}}");
+	run_job (path, edited, NEMO_EXTRACT_TO_SUBFOLDER, window);
+	nemo_config_reset (group, NEMO_EXTRACT_COMMAND_KEY_7Z);
+	check_unpacked_alone (edited, "s?", TRUE);
 
-		g_mkdir_with_parents (edited, 0700);
-		nemo_config_set_string (group, NEMO_EXTRACT_COMMAND_KEY_7Z,
-					"{{PROGRAM}} x -y -bsp1 {{PASSWORD}} -o{{TARGET_FOLDER}} -- {{SOURCE_ARCHIVE}}");
-		run_job (path, edited, NEMO_EXTRACT_TO_SUBFOLDER, window);
-		nemo_config_reset (group, NEMO_EXTRACT_COMMAND_KEY_7Z);
-		wanted = g_build_filename (edited, "s?", "one", "one.txt", NULL);
-		stray = g_build_filename (edited, "s?", "two", NULL);
-		check (g_file_test (wanted, G_FILE_TEST_IS_REGULAR));
-		check (!g_file_test (stray, G_FILE_TEST_EXISTS));
-		g_free (stray);
-		g_free (wanted);
-		g_free (edited);
-	}
-	g_free (path);
-
-	/* rar has no way to take a name as it is, so it is passed over. 7z reads
-	   rar too, where it was built with the rar codec, and does the job; where
-	   not, nothing does, and that's the expected result. */
-	if (rar == NULL) {
-		g_printerr ("note: no rar command here, rar names with wildcards not checked\n");
-	} else {
-		char *first[] = { rar, (char *) "a", (char *) "-hpsecret", (char *) "rq.rar", (char *) "one", NULL };
-		char *second[] = { rar, (char *) "a", (char *) "rx.rar", (char *) "two", NULL };
-		GList *archives;
-		gboolean unpacked;
-		char *said;
-
-		check (test_run_in (work, first));
-		check (test_run_in (work, second));
-		rename_in (work, "rq.rar", "r?.rar");
-
-		path = g_build_filename (work, "r?.rar", NULL);
-		archives = g_list_prepend (NULL, g_file_new_for_path (path));
-		unpacked = start_and_wait (archives, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
-		g_list_free_full (archives, g_object_unref);
-
-		wanted = g_build_filename (dest, "r?", "one", "one.txt", NULL);
-		stray = g_build_filename (dest, "r?", "two", NULL);
-		said = take_messages ();
-		check (g_file_test (wanted, G_FILE_TEST_IS_REGULAR) == unpacked);
-		check (!g_file_test (stray, G_FILE_TEST_EXISTS));
-		check (unpacked || strstr (said, "wildcard") != NULL);
-		g_free (said);
-		g_free (stray);
-		g_free (wanted);
-		g_free (path);
-	}
+	check_pattern_names_rar (work, dest, window);
 	g_source_remove (answer_id);
 	check (other == 0);
 
+	g_free (path);
+	g_free (edited);
 	g_free (dest);
 	g_free (work);
-	g_free (rar);
 	g_free (seven);
 }
 #endif
