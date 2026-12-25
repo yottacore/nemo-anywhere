@@ -85,6 +85,9 @@ gboolean test_pixbuf_writes (const char *name);
    daylight saving differs between then and now. */
 gboolean test_set_mtime (const char *path, gint64 secs);
 
+/* Whether a file has exactly that text. FALSE when it can't be read. */
+gboolean test_reads_as  (const char *path, const char *want);
+
 /* Removes every directory made so far. Runs on its own at exit. */
 void  test_scratch_cleanup (void);
 

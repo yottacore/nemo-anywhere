@@ -193,20 +193,96 @@ check_destination_support (const char *dir)
 	g_free (real_file);
 }
 
+/* The link text for target from a link in from. want is NULL for no way there. */
+static gboolean
+relative_is (const char *target, const char *from, const char *want)
+{
+	g_autofree char *text = nemo_link_relative_target (target, from);
+	gboolean same = g_strcmp0 (text, want) == 0;
+
+	if (!same) {
+		g_printerr ("  %s from %s: got %s, wanted %s\n", target, from, text ? text : "(none)", want ? want : "(none)");
+	}
+
+	return same;
+}
+
 /* Case is ignored the way NTFS ignores it, so "ss" and sharp s (U+00DF) are 2 folders. Text only, so it runs where symlinks can't be made. */
 static void
 check_relative_case (void)
 {
 #ifdef G_OS_WIN32
-	char *text = nemo_link_relative_target ("c:\\A\\b\\t.txt", "C:\\a\\B");
-
-	check (g_strcmp0 (text, "t.txt") == 0);
-	g_free (text);
-	text = nemo_link_relative_target ("C:\\a\\STRASSE\\t.txt", "C:\\a\\Stra\xc3\x9f" "e");
-	check (g_strcmp0 (text, "..\\STRASSE\\t.txt") == 0);
-	g_free (text);
+	check (relative_is ("c:\\A\\b\\t.txt", "C:\\a\\B", "t.txt"));
+	check (relative_is ("C:\\a\\STRASSE\\t.txt", "C:\\a\\Stra\xc3\x9f" "e", "..\\STRASSE\\t.txt"));
 #endif
 }
+
+#ifndef G_OS_WIN32
+/* Reached through a symlinked folder, the spelling is from where the link is on disk, or it would point somewhere else. */
+static void
+check_through_alias (const char *dir, const char *from, const char *target, const char *want)
+{
+	char *alias = g_build_filename (dir, "alias", NULL);
+	char *made = g_build_filename (alias, "made", NULL);
+	char *text;
+
+	check (symlink (from, alias) == 0);
+	text = nemo_link_relative_target (target, alias);
+	check (g_strcmp0 (text, want) == 0);
+	check (text != NULL && symlink (text, made) == 0);
+	check (test_reads_as (made, "t"));
+	g_free (text);
+	g_remove (made);
+	g_remove (alias);
+	g_free (made);
+	g_free (alias);
+}
+
+/* A symlinked folder below the link, going somewhere else entirely. The real paths share only the scratch folder, but the way in through the symlink is shorter and works. */
+static void
+check_through_near (const char *dir, const char *from, const char *target)
+{
+	char *far = g_build_filename (dir, "far", "deep", NULL);
+	char *far_file = g_build_filename (far, "t2.txt", NULL);
+	char *far_top = g_build_filename (dir, "far", NULL);
+	char *near = g_build_filename (from, "near", NULL);
+	char *near_deep = g_build_filename (near, "deep", NULL);
+	char *through = g_build_filename (near_deep, "t2.txt", NULL);
+	char *want_near = g_build_filename ("near", "deep", "t2.txt", NULL);
+	char *made = g_build_filename (from, "made2", NULL);
+	char *back_link = g_build_filename (far, "back", NULL);
+	char *text;
+
+	g_mkdir_with_parents (far, 0700);
+	check (g_file_set_contents (far_file, "u", 1, NULL));
+	check (symlink (far_top, near) == 0);
+
+	text = nemo_link_relative_target (through, from);
+	check (g_strcmp0 (text, want_near) == 0);
+	check (text != NULL && symlink (text, made) == 0);
+	check (test_reads_as (made, "u"));
+	g_free (text);
+
+	/* Back out the same way is wrong: ".." from the real folder goes under far, not back to a. So that one keeps the real path. */
+	text = nemo_link_relative_target (target, near_deep);
+	check (text != NULL && symlink (text, back_link) == 0);
+	check (test_reads_as (back_link, "t"));
+	g_free (text);
+
+	g_remove (back_link);
+	g_remove (made);
+	g_remove (near);
+	g_free (far);
+	g_free (far_file);
+	g_free (far_top);
+	g_free (near);
+	g_free (near_deep);
+	g_free (through);
+	g_free (want_near);
+	g_free (made);
+	g_free (back_link);
+}
+#endif
 
 /* How the Make link dialog writes a relative symlink. */
 static void
@@ -217,101 +293,22 @@ check_relative_spelling (const char *dir)
 	char *target = g_build_filename (deep, "t.txt", NULL);
 	char *beside = g_build_filename (from, "x.txt", NULL);
 	char *want = g_build_filename ("..", "b", "c", "t.txt", NULL);
-	char *text;
 
 	g_mkdir_with_parents (from, 0700);
 	g_mkdir_with_parents (deep, 0700);
 	check (g_file_set_contents (target, "t", 1, NULL));
 
-	text = nemo_link_relative_target (target, from);
-	check (g_strcmp0 (text, want) == 0);
-	g_free (text);
-
-	text = nemo_link_relative_target (beside, from);
-	check (g_strcmp0 (text, "x.txt") == 0);
-	g_free (text);
-
+	check (relative_is (target, from, want));
+	check (relative_is (beside, from, "x.txt"));
 	/* A link to the folder it's in. */
-	text = nemo_link_relative_target (from, from);
-	check (g_strcmp0 (text, ".") == 0);
-	g_free (text);
+	check (relative_is (from, from, "."));
 
 #ifdef G_OS_WIN32
 	/* No way from one drive to another. */
-	text = nemo_link_relative_target ("D:\\x\\t.txt", "C:\\y");
-	check (text == NULL);
-	g_free (text);
+	check (relative_is ("D:\\x\\t.txt", "C:\\y", NULL));
 #else
-	/* Reached through a symlinked folder, the spelling is from where the
-	   link is on disk, or it would point somewhere else. */
-	{
-		char *alias = g_build_filename (dir, "alias", NULL);
-		char *made = g_build_filename (alias, "made", NULL);
-		char *contents = NULL;
-
-		check (symlink (from, alias) == 0);
-		text = nemo_link_relative_target (target, alias);
-		check (g_strcmp0 (text, want) == 0);
-		check (text != NULL && symlink (text, made) == 0);
-		check (g_file_get_contents (made, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "t") == 0);
-		g_free (contents);
-		g_free (text);
-		g_remove (made);
-		g_remove (alias);
-		g_free (made);
-		g_free (alias);
-	}
-
-	/* A symlinked folder below the link, going somewhere else entirely. The
-	   real paths share only the scratch folder, but the way in through the
-	   symlink is shorter and works. */
-	{
-		char *far = g_build_filename (dir, "far", "deep", NULL);
-		char *far_file = g_build_filename (far, "t2.txt", NULL);
-		char *far_top = g_build_filename (dir, "far", NULL);
-		char *near = g_build_filename (from, "near", NULL);
-		char *near_deep = g_build_filename (near, "deep", NULL);
-		char *through = g_build_filename (near_deep, "t2.txt", NULL);
-		char *want_near = g_build_filename ("near", "deep", "t2.txt", NULL);
-		char *made = g_build_filename (from, "made2", NULL);
-		char *back_link = g_build_filename (far, "back", NULL);
-		char *contents = NULL;
-
-		g_mkdir_with_parents (far, 0700);
-		check (g_file_set_contents (far_file, "u", 1, NULL));
-		check (symlink (far_top, near) == 0);
-
-		text = nemo_link_relative_target (through, from);
-		check (g_strcmp0 (text, want_near) == 0);
-		check (text != NULL && symlink (text, made) == 0);
-		check (g_file_get_contents (made, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "u") == 0);
-		g_clear_pointer (&contents, g_free);
-		g_free (text);
-
-		/* Back out the same way is wrong: ".." from the real folder goes
-		   under far, not back to a. So that one keeps the real path. */
-		text = nemo_link_relative_target (target, near_deep);
-		check (text != NULL && symlink (text, back_link) == 0);
-		check (g_file_get_contents (back_link, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "t") == 0);
-		g_clear_pointer (&contents, g_free);
-		g_free (text);
-
-		g_remove (back_link);
-		g_remove (made);
-		g_remove (near);
-		g_free (far);
-		g_free (far_file);
-		g_free (far_top);
-		g_free (near);
-		g_free (near_deep);
-		g_free (through);
-		g_free (want_near);
-		g_free (made);
-		g_free (back_link);
-	}
+	check_through_alias (dir, from, target, want);
+	check_through_near (dir, from, target);
 #endif
 
 	g_free (want);
@@ -370,6 +367,20 @@ check_link_options (void)
 	check (!nemo_link_options_uses_path (&options, 1, 1));
 }
 
+/* In place, through whatever name is given. */
+static void
+append_text (const char *path, const char *text)
+{
+	// codeql[cpp/world-writable-file-creation] a test's own scratch file
+	FILE *fp = g_fopen (path, "ab");
+
+	check (fp != NULL);
+	if (fp != NULL) {
+		fputs (text, fp);
+		fclose (fp);
+	}
+}
+
 static void
 check_hardlink (const char *dir)
 {
@@ -377,25 +388,15 @@ check_hardlink (const char *dir)
 	char *second = g_build_filename (dir, "hard-2", NULL);
 	char *missing = g_build_filename (dir, "hard-missing", NULL);
 	char *third = g_build_filename (dir, "hard-3", NULL);
-	char *contents = NULL;
 	GError *error = NULL;
-	FILE *fp;
 
 	check (g_file_set_contents (first, "one", -1, NULL));
 	check (nemo_link_create_hard (first, second, &error));
 	g_clear_error (&error);
 
 	/* Written in place through one name, seen through the other. */
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	fp = g_fopen (second, "ab");
-	check (fp != NULL);
-	if (fp != NULL) {
-		fputs ("two", fp);
-		fclose (fp);
-	}
-	check (g_file_get_contents (first, &contents, NULL, NULL) &&
-	       g_strcmp0 (contents, "onetwo") == 0);
-	g_free (contents);
+	append_text (second, "two");
+	check (test_reads_as (first, "onetwo"));
 
 	/* A taken name comes back as EXISTS, which the job retries under
 	   another name. */
@@ -426,9 +427,7 @@ check_hardlink_of_symlink (const char *dir)
 	char *link = g_build_filename (near, "rel", NULL);
 	char *spelled = g_build_filename ("..", "hs-file.txt", NULL);
 	char *made = g_build_filename (far, "rel", NULL);
-	char *contents = NULL;
 	GError *error = NULL;
-	FILE *fp;
 
 	g_mkdir_with_parents (near, 0700);
 	g_mkdir_with_parents (far, 0700);
@@ -438,16 +437,8 @@ check_hardlink_of_symlink (const char *dir)
 	check (nemo_link_create_hard (link, made, &error));
 	g_clear_error (&error);
 	check (kind_of (made) == NEMO_LINK_NONE);
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	fp = g_fopen (made, "ab");
-	check (fp != NULL);
-	if (fp != NULL) {
-		fputs ("two", fp);
-		fclose (fp);
-	}
-	check (g_file_get_contents (file, &contents, NULL, NULL) &&
-	       g_strcmp0 (contents, "onetwo") == 0);
-	g_free (contents);
+	append_text (made, "two");
+	check (test_reads_as (file, "onetwo"));
 
 	g_remove (made);
 	g_remove (link);
@@ -466,31 +457,12 @@ check_hardlink_of_symlink (const char *dir)
 static void
 check_relative_across_shares (void)
 {
-	char *text;
-
-	text = nemo_link_relative_target ("\\\\srv\\b\\y.txt", "\\\\srv\\a\\x");
-	check (text == NULL);
-	g_free (text);
-
-	text = nemo_link_relative_target ("\\\\srv\\b\\y.txt", "\\\\srv\\a");
-	check (text == NULL);
-	g_free (text);
-
-	text = nemo_link_relative_target ("\\\\srv\\a\\y.txt", "\\\\other\\a\\x");
-	check (text == NULL);
-	g_free (text);
-
-	text = nemo_link_relative_target ("\\\\srv\\a\\y.txt", "\\\\srv\\a\\x");
-	check (g_strcmp0 (text, "..\\y.txt") == 0);
-	g_free (text);
-
-	text = nemo_link_relative_target ("\\\\?\\UNC\\srv\\b\\y.txt", "\\\\?\\UNC\\srv\\a\\x");
-	check (text == NULL);
-	g_free (text);
-
-	text = nemo_link_relative_target ("C:\\y.txt", "C:\\a");
-	check (g_strcmp0 (text, "..\\y.txt") == 0);
-	g_free (text);
+	check (relative_is ("\\\\srv\\b\\y.txt", "\\\\srv\\a\\x", NULL));
+	check (relative_is ("\\\\srv\\b\\y.txt", "\\\\srv\\a", NULL));
+	check (relative_is ("\\\\srv\\a\\y.txt", "\\\\other\\a\\x", NULL));
+	check (relative_is ("\\\\srv\\a\\y.txt", "\\\\srv\\a\\x", "..\\y.txt"));
+	check (relative_is ("\\\\?\\UNC\\srv\\b\\y.txt", "\\\\?\\UNC\\srv\\a\\x", NULL));
+	check (relative_is ("C:\\y.txt", "C:\\a", "..\\y.txt"));
 }
 #endif
 

@@ -51,15 +51,9 @@ kind_at (const char *dir, const char *name)
 static gboolean
 holds (const char *dir, const char *name, const char *want)
 {
-	char *path = g_build_filename (dir, name, NULL);
-	char *contents = NULL;
-	gboolean same;
+	g_autofree char *path = g_build_filename (dir, name, NULL);
 
-	same = g_file_get_contents (path, &contents, NULL, NULL) &&
-	       g_strcmp0 (contents, want) == 0;
-	g_free (contents);
-	g_free (path);
-	return same;
+	return test_reads_as (path, want);
 }
 
 static gboolean
