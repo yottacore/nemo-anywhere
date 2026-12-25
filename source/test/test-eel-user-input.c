@@ -129,11 +129,33 @@ test_expansion (const char *tmpdir)
 #endif
 }
 
+/* The path that what was typed stands for. Caller frees. */
+static char *
+resolved (const char *typed)
+{
+	GFile *location = eel_g_file_new_for_user_input (typed);
+	char *path = g_file_get_path (location);
+
+	g_object_unref (location);
+	return path;
+}
+
+static gboolean
+leads_to (const char *typed, const char *want)
+{
+	GFile *location = eel_g_file_new_for_user_input (typed);
+	GFile *wanted = g_file_new_for_path (want);
+	gboolean same = g_file_equal (location, wanted);
+
+	g_object_unref (wanted);
+	g_object_unref (location);
+	return same;
+}
+
 int
 main (void)
 {
-	char *tmpdir, *real_file, *typed, *resolved;
-	GFile *location;
+	char *tmpdir, *real_file, *typed, *path;
 
 	tmpdir = test_scratch_dir ("eel-input-test-XXXXXX", NULL);
 	g_assert (tmpdir != NULL);
@@ -146,57 +168,29 @@ main (void)
 
 	/* backslash-separated form of an existing path resolves to it */
 	typed = g_strdelimit (g_strdup (real_file), "/", '\\');
-	location = eel_g_file_new_for_user_input (typed);
-	resolved = g_file_get_path (location);
-	check (resolved != NULL && g_file_test (resolved, G_FILE_TEST_EXISTS));
-	g_free (resolved);
-	g_object_unref (location);
+	check (leads_to (typed, real_file));
 	g_free (typed);
 
-	/* a variable standing in for the folder gives the same file */
-	typed = g_strdup ("%NEMO_TEST_DIR%/plain.txt");
-	location = eel_g_file_new_for_user_input (typed);
-	resolved = g_file_get_path (location);
-	check (resolved != NULL && g_file_test (resolved, G_FILE_TEST_EXISTS));
-	g_free (resolved);
-	g_object_unref (location);
-	g_free (typed);
-
-	/* a Windows path behind a variable resolves too */
-	typed = g_strdup ("%NEMO_TEST_DIR%\\plain.txt");
-	location = eel_g_file_new_for_user_input (typed);
-	{
-		GFile *want = g_file_new_for_path (real_file);
-
-		check (g_file_equal (location, want));
-		g_object_unref (want);
-	}
-	g_object_unref (location);
-	g_free (typed);
+	/* a variable standing in for the folder gives the same file, and a Windows path behind one too */
+	check (leads_to ("%NEMO_TEST_DIR%/plain.txt", real_file));
+	check (leads_to ("%NEMO_TEST_DIR%\\plain.txt", real_file));
 
 	/* nonexistent input stays literal - no surprise rewriting */
 	typed = g_build_filename (tmpdir, "no-such\\thing", NULL);
-	location = eel_g_file_new_for_user_input (typed);
-	resolved = g_file_get_path (location);
-	check (resolved != NULL && strstr (resolved, "no-such") != NULL);
-	g_free (resolved);
-	g_object_unref (location);
+	path = resolved (typed);
+	check (path != NULL && strstr (path, "no-such") != NULL);
+	g_free (path);
 	g_free (typed);
 
 #ifndef G_OS_WIN32
 	/* a file literally named with a backslash keeps working on POSIX */
-	{
-		char *bs_file = g_build_filename (tmpdir, "a\\b.txt", NULL);
-		g_assert (g_file_set_contents (bs_file, "y", -1, NULL));
-
-		location = eel_g_file_new_for_user_input (bs_file);
-		resolved = g_file_get_path (location);
-		check (resolved != NULL && strcmp (resolved, bs_file) == 0);
-		g_free (resolved);
-		g_object_unref (location);
-		g_unlink (bs_file);
-		g_free (bs_file);
-	}
+	typed = g_build_filename (tmpdir, "a\\b.txt", NULL);
+	g_assert (g_file_set_contents (typed, "y", -1, NULL));
+	path = resolved (typed);
+	check (g_strcmp0 (path, typed) == 0);
+	g_free (path);
+	g_unlink (typed);
+	g_free (typed);
 #endif
 
 	g_unlink (real_file);
