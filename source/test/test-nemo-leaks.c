@@ -60,6 +60,7 @@
    by its file monitor, which is seconds slow, or at start. */
 #include "nemo-bookmark-list.c"
 
+#include "test-file.h"
 #include "test-heap.h"
 #include "test-main-loop.h"
 #include "test-scratch.h"
@@ -707,7 +708,6 @@ typedef struct {
 	GdkWindow *first_drag_window;
 	gboolean app_lets_go;
 	guint round;
-	int client;
 } DragCase;
 
 /* The list view's own drag handlers are static, so these do what they do:
@@ -896,29 +896,11 @@ drag_round (gpointer data)
 	drag->round++;
 }
 
-static gboolean
-drag_case_loaded (NemoDirectory *directory)
-{
-	gint64 give_up_at = g_get_monotonic_time () + JOB_TIMEOUT_SECONDS * G_USEC_PER_SEC;
-
-	while (!nemo_directory_are_all_files_seen (directory)) {
-		if (g_get_monotonic_time () > give_up_at) {
-			return FALSE;
-		}
-		if (!g_main_context_iteration (NULL, FALSE)) {
-			g_usleep (1000);
-		}
-	}
-
-	return TRUE;
-}
-
 static void
 setup_drag (DragCase *drag, const char *tmp)
 {
 	const char *names[] = { "one.txt", "two.txt", "three.txt" };
 	char *dir = g_build_filename (tmp, "rows", NULL);
-	char *uri;
 	GtkWidget *scrolled;
 	guint i;
 
@@ -927,11 +909,7 @@ setup_drag (DragCase *drag, const char *tmp)
 		g_free (make_file_uri (dir, names[i]));
 	}
 
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	drag->directory = nemo_directory_get_by_uri (uri);
-	nemo_directory_file_monitor_add (drag->directory, &drag->client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	check (drag_case_loaded (drag->directory));
+	drag->directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 
 	drag->model = g_object_new (NEMO_TYPE_LIST_MODEL, NULL);
 	/* The model borrows its columns. */
@@ -981,7 +959,6 @@ setup_drag (DragCase *drag, const char *tmp)
 	}
 	drain_main_loop ();
 
-	g_free (uri);
 	g_free (dir);
 }
 
@@ -1007,8 +984,7 @@ teardown_drag (DragCase *drag)
 	g_object_unref (drag->model);
 	g_object_unref (drag->column);
 	nemo_file_list_free (drag->files);
-	nemo_directory_file_monitor_remove (drag->directory, &drag->client);
-	nemo_directory_unref (drag->directory);
+	test_directory_release (drag->directory);
 }
 
 /* With what the thread itself takes, a little under what a leak of one block

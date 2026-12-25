@@ -1,10 +1,11 @@
-/* A NemoFile with its attributes read, for a test with no window to do it. */
+/* A NemoFile with its attributes read, or a folder with all its files in, for a test with no window to do it. */
 
 #ifndef TEST_FILE_H
 #define TEST_FILE_H
 
 #include <glib.h>
 
+#include <libnemo-private/nemo-directory.h>
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-file-attributes.h>
 
@@ -35,6 +36,33 @@ test_file_release (NemoFile *file)
 {
 	nemo_file_monitor_remove (file, file);
 	nemo_file_unref (file);
+}
+
+/* The same for a folder, until all its files are in. It keeps its file list only while something watches it, which in the program is the view. Returns: (transfer full): let go of with test_directory_release */
+static inline NemoDirectory *
+test_directory_loaded (const char *path, NemoFileAttributes attributes)
+{
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	NemoDirectory *directory = nemo_directory_get_by_uri (uri);
+	gint64 end = test_deadline (10);
+
+	g_assert_nonnull (directory);
+	nemo_directory_file_monitor_add (directory, directory, TRUE, attributes, NULL, NULL);
+	while (!nemo_directory_are_all_files_seen (directory) && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	check (nemo_directory_are_all_files_seen (directory));
+
+	return directory;
+}
+
+static inline void
+test_directory_release (NemoDirectory *directory)
+{
+	nemo_directory_file_monitor_remove (directory, directory);
+	nemo_directory_unref (directory);
 }
 
 #endif /* TEST_FILE_H */

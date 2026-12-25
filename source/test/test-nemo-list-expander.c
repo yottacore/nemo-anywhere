@@ -13,6 +13,7 @@
 
 #include "nemo-list-model.h"
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -54,24 +55,6 @@ wait_for_count (NemoFile *file, guint want)
 	return FALSE;
 }
 
-/* The model is fed from a loaded directory, and a NemoFile doesn't know anything
- * about itself, even that it's a folder, until that load has gotten to it. */
-static gboolean
-wait_for_directory (NemoDirectory *directory)
-{
-	int spins;
-
-	for (spins = 0; spins < 3000; spins++) {
-		if (nemo_directory_are_all_files_seen (directory)) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-
-	return FALSE;
-}
-
 static gboolean
 row_has_expander (NemoListModel *model, NemoFile *file, NemoDirectory *directory)
 {
@@ -91,8 +74,7 @@ main (int argc, char *argv[])
 	NemoColumn *column;
 	NemoDirectory *directory;
 	NemoFile *empty, *full;
-	char *tmp, *uri, *child;
-	int client;
+	char *tmp, *child;
 
 	tmp = test_scratch_config_home ("nemo-list-expander-test-XXXXXX");
 
@@ -110,16 +92,8 @@ main (int argc, char *argv[])
 		g_free (b);
 	}
 
-	uri = g_filename_to_uri (tmp, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	g_free (uri);
-
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO
-					 | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_COUNT,
-					 NULL, NULL);
-	check (wait_for_directory (directory));
+	/* The model is fed from a loaded directory, and a NemoFile doesn't know anything about itself, even that it's a folder, until that load has gotten to it. */
+	directory = test_directory_loaded (tmp, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_COUNT);
 
 	model = g_object_new (NEMO_TYPE_LIST_MODEL, NULL);
 	column = nemo_column_new ("name", "name", "Name", "");
@@ -164,12 +138,11 @@ main (int argc, char *argv[])
 	nemo_list_model_file_changed (model, empty, directory);
 	check (!row_has_expander (model, empty, directory));
 
-	nemo_directory_file_monitor_remove (directory, &client);
 	nemo_list_model_clear (model);
 
 	nemo_file_unref (empty);
 	nemo_file_unref (full);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 	g_object_unref (column);
 	g_object_unref (model);
 

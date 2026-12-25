@@ -21,27 +21,9 @@
 #include <libnemo-private/nemo-query.h>
 #include <libnemo-private/nemo-search-directory.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-/* The directory only keeps its file list while something is watching it, which
- * in the program is always the view. A plain call_when_ready hands the files to
- * the callback and lets go of them again. */
-static gboolean
-wait_for_directory (NemoDirectory *directory)
-{
-	int spins;
-
-	for (spins = 0; spins < 5000; spins++) {
-		if (nemo_directory_are_all_files_seen (directory)) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-
-	return FALSE;
-}
 
 static void
 write_image (const char *dir, int n)
@@ -82,9 +64,8 @@ mostly_images (const char *base, const char *name,
 	       int images, int texts, int folders)
 {
 	NemoDirectory *directory;
-	char *dir, *uri;
+	char *dir;
 	gboolean answer;
-	int client;
 	int i;
 
 	dir = g_build_filename (base, name, NULL);
@@ -100,19 +81,9 @@ mostly_images (const char *base, const char *name,
 		write_folder (dir, i);
 	}
 
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	check (wait_for_directory (directory));
-
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 	answer = nemo_directory_is_mostly_images (directory);
-
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
-	g_free (uri);
+	test_directory_release (directory);
 	g_free (dir);
 
 	return answer;
@@ -145,20 +116,10 @@ set_true (gpointer flag)
 static void
 look_ahead_at (const char *base, const char *name)
 {
-	NemoDirectory *directory;
-	char *dir, *uri;
+	char *dir = g_build_filename (base, name, NULL);
+	NemoDirectory *directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 	gboolean done = FALSE;
 	gint64 end;
-	int client;
-
-	dir = g_build_filename (base, name, NULL);
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	check (wait_for_directory (directory));
 
 	nemo_image_folders_look_ahead_full (directory, set_true, &done);
 	end = test_deadline (10);
@@ -168,9 +129,7 @@ look_ahead_at (const char *base, const char *name)
 	}
 	check (done);
 
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
-	g_free (uri);
+	test_directory_release (directory);
 	g_free (dir);
 }
 
@@ -179,27 +138,14 @@ look_ahead_at (const char *base, const char *name)
 static gboolean
 wants_icon_view (const char *base, const char *name, const char *saved_view)
 {
-	NemoDirectory *directory;
-	NemoFile *folder;
-	char *dir, *uri;
-	gboolean answer;
-	int client;
+	char *dir = g_build_filename (base, name, NULL);
+	char *uri = g_filename_to_uri (dir, NULL, NULL);
+	NemoFile *folder = nemo_file_get_by_uri (uri);
+	NemoDirectory *directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
+	gboolean answer = nemo_image_folders_wants_icon_view (folder, saved_view);
 
-	dir = g_build_filename (base, name, NULL);
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	folder = nemo_file_get_by_uri (uri);
-
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	check (wait_for_directory (directory));
-
-	answer = nemo_image_folders_wants_icon_view (folder, saved_view);
-
-	nemo_directory_file_monitor_remove (directory, &client);
+	test_directory_release (directory);
 	nemo_file_unref (folder);
-	nemo_directory_unref (directory);
 	g_free (uri);
 	g_free (dir);
 

@@ -13,33 +13,13 @@
 #include <libnemo-private/nemo-directory-notify.h>
 #include <libnemo-private/nemo-file.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 /* Each round sets its own old time and waits to see exactly that, so it knows
    the parent's monitor has caught up before the change it is testing. */
 #define OLD_TIME ((time_t) 1000000000)
-
-static int loads = 0;
-
-static void
-done_loading (G_GNUC_UNUSED NemoDirectory *directory, G_GNUC_UNUSED gpointer data)
-{
-	loads++;
-}
-
-static gboolean
-wait_for_load (void)
-{
-	gint64 deadline = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
-
-	while (loads < 1 && g_get_monotonic_time () < deadline) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-
-	return loads >= 1;
-}
 
 /* Waits for the folder's cached time to be old (want_old) or anything else.
    A short wait is enough to call a miss; the info fetch for one local folder
@@ -93,13 +73,12 @@ make_old (const char *path, time_t old)
 int
 main (int argc, char **argv)
 {
-	static int client;
 	NemoDirectory *directory;
 	NemoFile *box;
 	GList *pairs;
 	GFilePair pair;
 	GFile *box_file;
-	char *scratch, *tmp, *uri, *box_path, *other_path;
+	char *scratch, *tmp, *box_path, *other_path;
 	char *added, *moved_from, *moved_to;
 
 	scratch = test_scratch_config_home ("nemo-foldermtime-home-XXXXXX");
@@ -125,13 +104,7 @@ main (int argc, char **argv)
 	make_old (box_path, OLD_TIME);
 
 	/* The parent is what is open, as when the folder is a row in the list. */
-	uri = g_filename_to_uri (tmp, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	g_signal_connect (directory, "done-loading", G_CALLBACK (done_loading), NULL);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	check (wait_for_load ());
+	directory = test_directory_loaded (tmp, NEMO_FILE_ATTRIBUTE_INFO);
 
 	box_file = g_file_new_for_path (box_path);
 	box = nemo_file_get_existing (box_file);
@@ -175,8 +148,7 @@ main (int argc, char **argv)
 
 	nemo_file_unref (box);
 out:
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	g_unlink (moved_to);
 	g_unlink (moved_from);
@@ -190,7 +162,6 @@ out:
 	g_free (moved_to);
 	g_free (box_path);
 	g_free (other_path);
-	g_free (uri);
 	g_free (tmp);
 	g_free (scratch);
 
