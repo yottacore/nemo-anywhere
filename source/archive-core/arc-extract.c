@@ -1122,28 +1122,28 @@ long_link_text (ExtractJob *job,
 	return g_string_free (text, FALSE);
 }
 
-static ExtractResult
-extract_with_libarchive (ExtractJob *job,
-			 GFile      *archive)
+/* The reader, set up and opened. NULL when it won't open, and then result says whether a command may still have a go. The caller frees it, and src's stream and error either way. */
+static struct archive *
+open_archive (ExtractJob    *job,
+	      GFile         *archive,
+	      StreamSource  *src,
+	      ExtractResult *result)
 {
 	struct archive *a;
-	struct archive_entry *entry;
-	StreamSource src;
-	GFileInputStream *in;
 	GError *error = NULL;
-	ExtractResult result = EXTRACT_OK;
+	GFileInputStream *in = g_file_read (archive, job->cancellable, &error);
 
-	in = g_file_read (archive, job->cancellable, &error);
+	src->stream = in != NULL ? G_INPUT_STREAM (in) : NULL;
+	src->cancellable = job->cancellable;
+	src->error = NULL;
 	if (in == NULL) {
 		job_fail (job, _("The archive couldn't be opened."),
 			  error != NULL ? error->message : NULL);
 		g_clear_error (&error);
-		return EXTRACT_FAILED;
+		*result = EXTRACT_FAILED;
+		return NULL;
 	}
 
-	src.stream = G_INPUT_STREAM (in);
-	src.cancellable = job->cancellable;
-	src.error = NULL;
 	job->password_handed = FALSE;
 	job->password_misses = 0;
 
@@ -1158,210 +1158,301 @@ extract_with_libarchive (ExtractJob *job,
 		archive_read_set_seek_callback (a, source_seek);
 	}
 
-	if (archive_read_open2 (a, &src, NULL, source_read, NULL, source_close) != ARCHIVE_OK) {
+	if (archive_read_open2 (a, src, NULL, source_read, NULL, source_close) != ARCHIVE_OK) {
 		job->maybe_encrypted = looks_like_password_trouble (archive_error_string (a));
 		archive_read_free (a);
-		g_clear_error (&src.error);
-		g_object_unref (in);
+		*result = EXTRACT_UNSUPPORTED;
+		return NULL;
+	}
+
+	return a;
+}
+
+/* What a header the library can't read means for the archive. */
+static ExtractResult
+header_failed (ExtractJob     *job,
+	       struct archive *a)
+{
+	/* A refused password is the user's answer, not a fault. */
+	if (job->password_declined) {
+		g_cancellable_cancel (job->cancellable);
+		return EXTRACT_FAILED;
+	}
+
+	if (!job->wrote_anything) {
+		job->maybe_encrypted = looks_like_password_trouble (archive_error_string (a));
+		/* Nothing is written yet, so a command backend
+		   can still have a go - which is what covers
+		   rar, and anything else with a header
+		   libarchive can see but not read. */
 		return EXTRACT_UNSUPPORTED;
 	}
 
-	while (result == EXTRACT_OK) {
-		const char *path;
-		char *rel;
-		unsigned int filetype;
-		gint64 mtime;
-		guint64 size;
-		GFile *target;
-		DataBlock block = { 0 };
-		const char *linked;	/* the path a hard link names */
-		char *linked_rel;
-		gboolean has_data = TRUE;
-		int next;
+	job_fail (job, _("The archive couldn't be read."), archive_error_string (a));
+	return EXTRACT_FAILED;
+}
 
-		if (job_aborted (job)) {
-			break;
+static gint64
+entry_mtime (struct archive_entry *entry)
+{
+	return archive_entry_mtime_is_set (entry) ? (gint64) archive_entry_mtime (entry) : 0;
+}
+
+static guint64
+entry_size (struct archive_entry *entry)
+{
+	return archive_entry_size_is_set (entry) ? (guint64) archive_entry_size (entry) : 0;
+}
+
+/* The path a hard link names, NULL for anything else. */
+static const char *
+hard_link_path (struct archive_entry *entry)
+{
+	const char *linked = archive_entry_hardlink_utf8 (entry);
+
+	return linked != NULL ? linked : archive_entry_hardlink (entry);
+}
+
+/* The same, cleaned. NULL too when nothing usable is left. Returns: (transfer full) */
+static char *
+hard_link_rel (struct archive_entry *entry)
+{
+	const char *linked = hard_link_path (entry);
+
+	return linked != NULL ? arc_extract_sanitize_path (linked) : NULL;
+}
+
+static void
+count_placed (ExtractJob *job,
+	      const char *rel,
+	      GFile      *target)
+{
+	note_created (job, target);
+	note_placed (job, rel, target);
+	job->placed++;
+}
+
+static ExtractResult
+place_folder (ExtractJob           *job,
+	      struct archive_entry *entry,
+	      const char           *rel)
+{
+	GFile *target = target_for_entry (job, rel, ENTRY_DIR, 0, entry_mtime (entry));
+
+	if (target != NULL) {
+		note_dir_stamp (job, rel, entry_mtime (entry), archive_entry_perm (entry));
+		g_object_unref (target);
+	}
+	return EXTRACT_OK;
+}
+
+static ExtractResult
+place_link (ExtractJob           *job,
+	    struct archive_entry *entry,
+	    const char           *rel)
+{
+#ifdef G_OS_WIN32
+	/* No links on this platform; the rest of the archive is
+	   still worth having. */
+	(void) job;
+	(void) entry;
+	(void) rel;
+#else
+	const char *link_target = archive_entry_symlink_utf8 (entry);
+	GFile *target;
+
+	if (link_target == NULL) {
+		link_target = archive_entry_symlink (entry);
+	}
+
+	target = link_target != NULL ? target_for_entry (job, rel, ENTRY_OTHER, 0, entry_mtime (entry)) : NULL;
+	if (target != NULL) {
+		if (g_file_make_symbolic_link (target, link_target, job->cancellable, NULL)) {
+			count_placed (job, rel, target);
 		}
+		g_object_unref (target);
+	}
+#endif
+	return EXTRACT_OK;
+}
 
-		next = archive_read_next_header (a, &entry);
+/* A hard link no data came with. It names something else in the same archive, which is copied instead. */
+static ExtractResult
+place_hard_link (ExtractJob           *job,
+		 struct archive_entry *entry,
+		 const char           *rel)
+{
+	GFile *target = target_for_entry (job, rel, ENTRY_FILE, entry_size (entry), entry_mtime (entry));
+	char *linked_rel;
+	GFile *source;
+	GError *error = NULL;
+
+	if (target == NULL) {
+		return EXTRACT_OK;
+	}
+
+	linked_rel = hard_link_rel (entry);
+	source = linked_rel != NULL ? placed_file (job, linked_rel) : NULL;
+	if (source != NULL) {
+		if (copy_into_place (job, source, target, &error)) {
+			count_placed (job, rel, target);
+			if (archive_entry_nlink (entry) > 1) {
+				note_hollow (job, linked_rel, rel);
+			}
+		} else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
+			/* It names something the archive doesn't have, so it's left out. */
+			g_clear_error (&error);
+		} else {
+			job_fail_unpacking (job, error);
+		}
+		g_object_unref (source);
+	}
+
+	g_free (linked_rel);
+	g_object_unref (target);
+	return EXTRACT_OK;
+}
+
+/* The data's in, so what's left is what goes with it. */
+static void
+finish_data (ExtractJob           *job,
+	     struct archive_entry *entry,
+	     const char           *rel,
+	     GFile                *target)
+{
+	char *linked_rel = hard_link_rel (entry);
+	GError *error = NULL;
+
+	apply_entry_metadata (job, target, entry_mtime (entry), archive_entry_perm (entry));
+	count_placed (job, rel, target);
+
+	if (linked_rel != NULL) {
+		if (!fill_hollow (job, linked_rel, target, &error)) {
+			job_fail_unpacking (job, error);
+		}
+	} else if (entry_size (entry) == 0 && archive_entry_nlink (entry) > 1) {
+		note_hollow (job, rel, rel);
+	}
+	g_free (linked_rel);
+}
+
+static ExtractResult
+place_data (ExtractJob           *job,
+	    struct archive       *a,
+	    const StreamSource   *src,
+	    struct archive_entry *entry,
+	    const char           *rel)
+{
+	gboolean hard_link = hard_link_path (entry) != NULL;
+	ExtractResult result = EXTRACT_OK;
+	DataBlock block = { 0 };
+	GFile *target;
+	GError *error = NULL;
+
+	/* Before anything is asked about the name, since a program that takes over would ask again. */
+	block.still = !hard_link && is_rar_format (a) ? entry_size (entry) : 0;
+	read_block (a, &block);
+	if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
+		return stopped_at_data (job, a, entry, rel);
+	}
+	/* A size alone isn't data that came with it. */
+	if (hard_link && block.result == ARCHIVE_EOF) {
+		return place_hard_link (job, entry, rel);
+	}
+
+	target = target_for_entry (job, rel, ENTRY_FILE, entry_size (entry), entry_mtime (entry));
+	if (target == NULL) {
+		return EXTRACT_OK;
+	}
+
+	if (write_entry_data (job, a, &block, target, &error)) {
+		finish_data (job, entry, rel, target);
+	} else if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
+		result = stopped_at_data (job, a, entry, rel);
+	} else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		job_fail_unpacking (job, g_steal_pointer (&error));
+		result = EXTRACT_FAILED;
+	}
+
+	g_clear_error (&error);
+	g_object_unref (target);
+	return result;
+}
+
+static ExtractResult
+place_entry (ExtractJob           *job,
+	     struct archive       *a,
+	     const StreamSource   *src,
+	     struct archive_entry *entry)
+{
+	const char *path = archive_entry_pathname_utf8 (entry);
+	unsigned int filetype = archive_entry_filetype (entry);
+	ExtractResult result = EXTRACT_OK;
+	char *rel;
+
+	if (path == NULL) {
+		path = archive_entry_pathname (entry);
+	}
+	rel = path != NULL ? arc_extract_sanitize_path (path) : NULL;
+	if (rel == NULL) {
+		return EXTRACT_OK;
+	}
+
+	if (filetype != AE_IFDIR) {
+		/* cppcheck-suppress leakNoVarFunctionCall ; handled owns its keys and frees them */
+		g_hash_table_add (job->handled, g_strdup (rel));
+	}
+
+	arc_details (&job->host, rel);
+	if (job->total_bytes > 0) {
+		arc_fraction (&job->host,
+			      (double) (job->done_bytes + (guint64) archive_filter_bytes (a, -1)),
+			      (double) job->total_bytes);
+	} else {
+		arc_pulse (&job->host);
+	}
+
+	/* A tar's hard link comes back with no type at all. Devices, sockets
+	   and fifos have no place in a folder a person is unpacking into. */
+	if (filetype == AE_IFDIR) {
+		result = place_folder (job, entry, rel);
+	} else if (filetype == AE_IFLNK) {
+		result = place_link (job, entry, rel);
+	} else if (hard_link_path (entry) != NULL && entry_size (entry) == 0) {
+		result = place_hard_link (job, entry, rel);
+	} else if (filetype == AE_IFREG || hard_link_path (entry) != NULL) {
+		result = place_data (job, a, src, entry, rel);
+	}
+
+	g_free (rel);
+	return result;
+}
+
+static ExtractResult
+extract_with_libarchive (ExtractJob *job,
+			 GFile      *archive)
+{
+	struct archive *a;
+	struct archive_entry *entry;
+	StreamSource src;
+	ExtractResult result = EXTRACT_OK;
+
+	a = open_archive (job, archive, &src, &result);
+
+	while (a != NULL && result == EXTRACT_OK && !job_aborted (job)) {
+		int next = archive_read_next_header (a, &entry);
+
 		/* Also when the link comes back whole: the next header is
 		   then read from the wrong place (2026102307150011). */
 		if (!job->password_declined && arc_rar_stopped_at_long_target (a, entry)) {
 			result = stopped_at_long_link (job, entry);
+		} else if (next == ARCHIVE_EOF) {
 			break;
-		}
-		if (next == ARCHIVE_EOF) {
-			break;
-		}
-		if (next < ARCHIVE_WARN) {
-			/* A refused password is the user's answer, not a fault. */
-			if (job->password_declined) {
-				g_cancellable_cancel (job->cancellable);
-				result = EXTRACT_FAILED;
-			} else if (!job->wrote_anything) {
-				job->maybe_encrypted =
-					looks_like_password_trouble (archive_error_string (a));
-				/* Nothing is written yet, so a command backend
-				   can still have a go - which is what covers
-				   rar, and anything else with a header
-				   libarchive can see but not read. */
-				result = EXTRACT_UNSUPPORTED;
-			} else {
-				job_fail (job, _("The archive couldn't be read."),
-					  archive_error_string (a));
-				result = EXTRACT_FAILED;
-			}
-			break;
-		}
-
-		path = archive_entry_pathname_utf8 (entry);
-		if (path == NULL) {
-			path = archive_entry_pathname (entry);
-		}
-
-		rel = path != NULL ? arc_extract_sanitize_path (path) : NULL;
-		if (rel == NULL) {
-			continue;
-		}
-
-		filetype = archive_entry_filetype (entry);
-		if (filetype != AE_IFDIR) {
-			/* cppcheck-suppress leakNoVarFunctionCall ; handled owns its keys and frees them */
-			g_hash_table_add (job->handled, g_strdup (rel));
-		}
-		mtime = archive_entry_mtime_is_set (entry) ? (gint64) archive_entry_mtime (entry) : 0;
-		size = archive_entry_size_is_set (entry) ? (guint64) archive_entry_size (entry) : 0;
-
-		arc_details (&job->host, rel);
-		if (job->total_bytes > 0) {
-			arc_fraction (&job->host,
-				      (double) (job->done_bytes + (guint64) archive_filter_bytes (a, -1)),
-				      (double) job->total_bytes);
+		} else if (next < ARCHIVE_WARN) {
+			result = header_failed (job, a);
 		} else {
-			arc_pulse (&job->host);
+			result = place_entry (job, a, &src, entry);
 		}
-
-		if (filetype == AE_IFDIR) {
-			target = target_for_entry (job, rel, ENTRY_DIR, 0, mtime);
-			if (target != NULL) {
-				note_dir_stamp (job, rel, mtime, archive_entry_perm (entry));
-			}
-			g_clear_object (&target);
-			g_free (rel);
-			continue;
-		}
-
-		if (filetype == AE_IFLNK) {
-#ifdef G_OS_WIN32
-			/* No links on this platform; the rest of the archive is
-			   still worth having. */
-			g_free (rel);
-			continue;
-#else
-			const char *link_target = archive_entry_symlink_utf8 (entry);
-
-			if (link_target == NULL) {
-				link_target = archive_entry_symlink (entry);
-			}
-
-			target = link_target != NULL ? target_for_entry (job, rel, ENTRY_OTHER, 0, mtime) : NULL;
-			if (target != NULL) {
-				if (g_file_make_symbolic_link (target, link_target, job->cancellable, NULL)) {
-					note_created (job, target);
-					note_placed (job, rel, target);
-					job->placed++;
-				}
-				g_object_unref (target);
-			}
-			g_free (rel);
-			continue;
-#endif
-		}
-
-		/* A tar's hard link comes back with no type at all. */
-		if (filetype != AE_IFREG && archive_entry_hardlink (entry) == NULL) {
-			/* Devices, sockets and fifos have no place in a folder a
-			   person is unpacking into. */
-			g_free (rel);
-			continue;
-		}
-
-		linked = archive_entry_hardlink_utf8 (entry);
-		if (linked == NULL) {
-			linked = archive_entry_hardlink (entry);
-		}
-
-		/* Before anything is asked about the name, since a program that takes over would ask again. */
-		if (linked == NULL || size > 0) {
-			block.still = linked == NULL && is_rar_format (a) ? size : 0;
-			read_block (a, &block);
-			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
-				result = stopped_at_data (job, a, entry, rel);
-				g_free (rel);
-				break;
-			}
-		}
-		/* A size alone isn't data that came with it. */
-		if (linked != NULL) {
-			has_data = size > 0 && block.result != ARCHIVE_EOF;
-		}
-
-		target = target_for_entry (job, rel, ENTRY_FILE, size, mtime);
-		if (target == NULL) {
-			g_free (rel);
-			if (job_aborted (job)) {
-				break;
-			}
-			continue;
-		}
-
-		linked_rel = linked != NULL ? arc_extract_sanitize_path (linked) : NULL;
-		if (!has_data) {
-			/* No data came with this name; it names something else
-			   in the same archive, which is copied instead. */
-			GFile *source = linked_rel != NULL ? placed_file (job, linked_rel) : NULL;
-
-			if (source != NULL) {
-				if (copy_into_place (job, source, target, &error)) {
-					note_created (job, target);
-					note_placed (job, rel, target);
-					job->placed++;
-					if (archive_entry_nlink (entry) > 1) {
-						note_hollow (job, linked_rel, rel);
-					}
-				} else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
-					/* It names something the archive doesn't have, so it's left out. */
-					g_clear_error (&error);
-				} else {
-					job_fail_unpacking (job, g_steal_pointer (&error));
-				}
-				g_object_unref (source);
-			}
-		} else if (!write_entry_data (job, a, &block, target, &error)) {
-			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
-				result = stopped_at_data (job, a, entry, rel);
-			} else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-				job_fail_unpacking (job, g_steal_pointer (&error));
-				result = EXTRACT_FAILED;
-			}
-			g_clear_error (&error);
-		} else {
-			apply_entry_metadata (job, target, mtime, archive_entry_perm (entry));
-			note_created (job, target);
-			note_placed (job, rel, target);
-			job->placed++;
-			if (linked_rel != NULL) {
-				if (!fill_hollow (job, linked_rel, target, &error)) {
-					job_fail_unpacking (job, g_steal_pointer (&error));
-				}
-			} else if (size == 0 && archive_entry_nlink (entry) > 1) {
-				note_hollow (job, rel, rel);
-			}
-		}
-
-		g_free (linked_rel);
-		g_object_unref (target);
-		g_free (rel);
 	}
 
 	if (result == EXTRACT_OK && src.error != NULL) {
@@ -1377,8 +1468,10 @@ extract_with_libarchive (ExtractJob *job,
 	}
 
 	g_clear_error (&src.error);
-	archive_read_free (a);
-	g_object_unref (in);
+	if (a != NULL) {
+		archive_read_free (a);
+	}
+	g_clear_object (&src.stream);
 
 	return result;
 }
@@ -1532,6 +1625,28 @@ run_unpack_command (ExtractJob         *job,
 	return ran;
 }
 
+/* A command has no per-entry hook to hang the collision questions off,
+   so it unpacks somewhere of its own and what it produced is placed
+   afterwards - which is also what keeps a failed run from scattering.
+   Returns: (transfer full): NULL when it can't be made */
+static GFile *
+make_staging (ExtractJob *job)
+{
+	guint counter;
+
+	for (counter = 0; counter < 100; counter++) {
+		char *name = g_strdup_printf (".nemo-extract-%u", g_random_int ());
+		GFile *staging = g_file_get_child (job->current_base, name);
+
+		g_free (name);
+		if (g_file_make_directory (staging, job->cancellable, NULL)) {
+			return staging;
+		}
+		g_object_unref (staging);
+	}
+	return NULL;
+}
+
 /* One command's attempt. Failing isn't the archive's verdict - another command
    may still manage it - so what went wrong comes back in out_details for the
    caller to report once everything has been tried. */
@@ -1542,24 +1657,18 @@ extract_with_command (ExtractJob         *job,
 		      char              **out_details)
 {
 	const char *program = arc_extract_program (backend);
-	char *archive_path;
-	char *base_path;
+	char *archive_path = g_file_get_path (archive);
+	char *base_path = g_file_get_path (job->current_base);
 	char *staging_path = NULL;
 	GFile *staging = NULL;
 	char **argv = NULL;
 	char *said = NULL;
-	guint counter;
 	ExtractResult result = EXTRACT_FAILED;
-
-	archive_path = g_file_get_path (archive);
-	base_path = g_file_get_path (job->current_base);
 
 	if (program == NULL || archive_path == NULL || base_path == NULL) {
 		*out_details = g_strdup (_("This archive needs a program that isn't installed, "
 					   "or a folder on this computer."));
-		g_free (archive_path);
-		g_free (base_path);
-		return EXTRACT_FAILED;
+		goto out;
 	}
 
 	/* rar reads * and ? anywhere in the path as a wildcard and would unpack
@@ -1568,32 +1677,14 @@ extract_with_command (ExtractJob         *job,
 	if (backend == ARC_BACKEND_RAR && strpbrk (archive_path, "*?") != NULL) {
 		*out_details = g_strdup_printf (_("The path to \"%s\" has * or ? in it, which rar reads as a wildcard."),
 						job->current_name);
-		g_free (archive_path);
-		g_free (base_path);
-		return EXTRACT_UNSUPPORTED;
+		result = EXTRACT_UNSUPPORTED;
+		goto out;
 	}
 
-	/* A command has no per-entry hook to hang the collision questions off,
-	   so it unpacks somewhere of its own and what it produced is placed
-	   afterwards - which is also what keeps a failed run from scattering. */
-	for (counter = 0; counter < 100; counter++) {
-		char *name = g_strdup_printf (".nemo-extract-%u", g_random_int ());
-
-		staging = g_file_get_child (job->current_base, name);
-		g_free (name);
-
-		if (g_file_make_directory (staging, job->cancellable, NULL)) {
-			break;
-		}
-
-		g_clear_object (&staging);
-	}
-
+	staging = make_staging (job);
 	if (staging == NULL) {
 		*out_details = g_strdup (_("A temporary folder couldn't be created."));
-		g_free (archive_path);
-		g_free (base_path);
-		return EXTRACT_FAILED;
+		goto out;
 	}
 
 	staging_path = g_file_get_path (staging);
@@ -1654,8 +1745,6 @@ extract_with_command (ExtractJob         *job,
 		break;
 	}
 
-	g_free (said);
-
 	if (result == EXTRACT_OK && !job_aborted (job)) {
 		arc_status (&job->host, _("Moving the unpacked files into place"));
 		place_staged_tree (job, staging, "");
@@ -1664,8 +1753,10 @@ extract_with_command (ExtractJob         *job,
 	g_ptr_array_set_size (job->dir_stamps, 0);
 	arc_remove_tree (&job->host, staging, NULL);
 
+ out:
+	g_free (said);
 	g_strfreev (argv);
-	g_object_unref (staging);
+	g_clear_object (&staging);
 	g_free (staging_path);
 	g_free (archive_path);
 	g_free (base_path);
