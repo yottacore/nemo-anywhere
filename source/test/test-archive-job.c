@@ -1965,6 +1965,136 @@ check_long_names (const char *tmp,
 	g_free (source_dir);
 }
 
+static char *core_details;
+
+static void
+core_keep_error (G_GNUC_UNUSED gpointer data,
+		 G_GNUC_UNUSED const char *primary,
+		 const char *details)
+{
+	core_errors++;
+	g_free (core_details);
+	core_details = g_strdup (details);
+}
+
+/* One archive through the core, with no window. TRUE when it worked. */
+static gboolean
+core_compress (GList            *sources,
+	       GFile            *destination,
+	       const ArcOptions *options)
+{
+	ArcSettings settings = { { NULL }, 1 };
+	ArcHost host;
+	GFile *folder = g_file_get_parent (destination);
+	ArcCompress *job;
+	gboolean ok;
+
+	nemo_archive_host_init (&host);
+	host.deletes.trash_by_user = core_trash;
+	host.ask.error = core_keep_error;
+	core_trashed = 0;
+	core_errors = 0;
+	g_clear_pointer (&core_details, g_free);
+
+	job = arc_compress_new (&host, &settings, options, NULL, folder);
+	arc_compress_add (job, sources, destination);
+	check (arc_compress_can_start (job));
+	arc_compress_run (job);
+	ok = arc_compress_succeeded (job);
+	arc_compress_finish (job);
+	arc_compress_free (job);
+	g_object_unref (folder);
+
+	return ok;
+}
+
+#ifndef G_OS_WIN32
+
+static gboolean
+file_has_bytes (const char *path,
+		const char *bytes)
+{
+	char *contents = NULL;
+	gsize length = 0;
+	gsize want = strlen (bytes);
+	gsize i;
+	gboolean found = FALSE;
+
+	check (g_file_get_contents (path, &contents, &length, NULL));
+	for (i = 0; !found && i + want <= length; i++) {
+		found = memcmp (contents + i, bytes, want) == 0;
+	}
+	g_free (contents);
+	return found;
+}
+
+/* A name that isn't UTF-8 goes into a tar and a zip as the bytes it is. The 7z writer would change it, so there it fails, with a message a dialog can show. 2 of them, as that writer says nothing about the first. */
+static void
+check_name_not_utf8 (const char *tmp)
+{
+	static const char bad[] = "bad\xff.txt";
+	static const ArcFormat formats[] = { ARC_FORMAT_TAR, ARC_FORMAT_TAR_GZ, ARC_FORMAT_ZIP, ARC_FORMAT_7Z };
+	char *dir = g_build_filename (tmp, "not-utf8", NULL);
+	char *out = g_build_filename (tmp, "not-utf8-out", NULL);
+	char *file = g_build_filename (dir, bad, NULL);
+	char *second = g_build_filename (dir, "worse\xfe.txt", NULL);
+	guint i;
+
+	g_mkdir_with_parents (dir, 0700);
+	g_mkdir_with_parents (out, 0700);
+	if (!g_file_set_contents (file, "text", -1, NULL) || !g_file_set_contents (second, "more", -1, NULL)) {
+		g_printerr ("note: no names but UTF-8 here, one that isn't not checked\n");
+		goto out;
+	}
+
+	for (i = 0; i < G_N_ELEMENTS (formats); i++) {
+		GList *sources = g_list_prepend (NULL, g_file_new_for_path (dir));
+		char *name = g_strconcat ("x", arc_format_extension (formats[i]), NULL);
+		char *path = g_build_filename (out, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		ArcOptions options;
+		char **entries;
+
+		arc_options_init (&options);
+		options.format = formats[i];
+		options.delete_sources = TRUE;
+		if (formats[i] == ARC_FORMAT_7Z) {
+			arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+			check (!core_compress (sources, destination, &options));
+			arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+			check (core_errors == 1);
+			check (core_details != NULL && g_utf8_validate (core_details, -1, NULL));
+		} else if (formats[i] == ARC_FORMAT_ZIP) {
+			/* The library won't list these from a zip, so it's down to the bytes. */
+			check (core_compress (sources, destination, &options));
+			check (core_errors == 0);
+			check (file_has_bytes (path, "not-utf8/bad\xff.txt"));
+			check (file_has_bytes (path, "not-utf8/worse\xfe.txt"));
+		} else {
+			check (core_compress (sources, destination, &options));
+			check (core_errors == 0);
+			check (core_trashed == 1);
+			entries = archive_entries (path);
+			check (holds_entry (entries, "not-utf8/bad\xff.txt"));
+			check (holds_entry (entries, "not-utf8/worse\xfe.txt"));
+			g_strfreev (entries);
+		}
+
+		arc_options_clear (&options);
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+		g_list_free_full (sources, g_object_unref);
+	}
+ out:
+	g_free (second);
+	g_free (file);
+	g_free (out);
+	g_free (dir);
+}
+
+#endif
+
 int
 main (int argc, char *argv[])
 {
@@ -2041,8 +2171,12 @@ main (int argc, char *argv[])
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
 	check_long_names (tmp, window);
+#ifndef G_OS_WIN32
+	check_name_not_utf8 (tmp);
+#endif
 
 	nemo_config_shutdown ();
+	g_free (core_details);
 	g_free (each_dir);
 	g_free (one_dir);
 	g_free (sub_dir);

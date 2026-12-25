@@ -342,6 +342,14 @@ write_entry_data (ArcCompress    *job,
 	return ok;
 }
 
+/* A tar takes a name that isn't UTF-8 as the bytes it is, and only warns. The 7z writer warns after changing the name, so there it's a failure. */
+static gboolean
+header_written (ArcCompress *job,
+		int          result)
+{
+	return result == ARCHIVE_OK || (result == ARCHIVE_WARN && format_pads_entries (job->options.format));
+}
+
 static gboolean
 write_item (ArcCompress    *job,
 	    struct archive *a,
@@ -386,7 +394,7 @@ write_item (ArcCompress    *job,
 		archive_entry_set_mtime (ae, (time_t) item->mtime, 0);
 	}
 
-	if (archive_write_header (a, ae) != ARCHIVE_OK) {
+	if (!header_written (job, archive_write_header (a, ae))) {
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", archive_error_string (a));
 		ok = FALSE;
 	} else if (item->kind == ARC_ITEM_FILE) {
@@ -412,7 +420,8 @@ job_fail (ArcCompress *job,
 	}
 
 	job->error_message = g_strdup (message);
-	job->error_details = g_strdup (details);
+	/* It can quote a file name, and those aren't all UTF-8. */
+	job->error_details = details != NULL ? g_utf8_make_valid (details, -1) : NULL;
 }
 
 static void

@@ -193,7 +193,8 @@ job_fail (ExtractJob *job,
 	}
 
 	job->error_message = g_strdup (message);
-	job->error_details = g_strdup (details);
+	/* It can quote a file name, and those aren't all UTF-8. */
+	job->error_details = details != NULL ? g_utf8_make_valid (details, -1) : NULL;
 }
 
 /* Takes the error. */
