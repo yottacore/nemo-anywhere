@@ -75,21 +75,16 @@ test_probe_select_items (GtkWidget *view, const int *items)
 static inline GtkTreeViewColumn *
 test_probe_column_titled (GtkWidget *view, const char *title)
 {
-	GtkTreeViewColumn *found = NULL;
-	GList *columns, *l;
+	GtkTreeViewColumn *column;
+	int i;
 
-	if (view == NULL) {
-		return NULL;
-	}
-	columns = gtk_tree_view_get_columns (GTK_TREE_VIEW (view));
-	for (l = columns; l != NULL && found == NULL; l = l->next) {
-		if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0) {
-			found = l->data;
+	for (i = 0; view != NULL && (column = gtk_tree_view_get_column (GTK_TREE_VIEW (view), i)) != NULL; i++) {
+		if (g_strcmp0 (gtk_tree_view_column_get_title (column), title) == 0) {
+			return column;
 		}
 	}
-	g_list_free (columns);
 
-	return found;
+	return NULL;
 }
 
 /* Whether that column shows the sort arrow, as a person sees it, and which way. */
