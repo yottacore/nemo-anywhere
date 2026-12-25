@@ -1660,7 +1660,14 @@ extract_with_command (ExtractJob         *job,
 
 		g_strfreev (argv);
 		argv = arc_build_extract_command (&job->settings, &job->host, backend, program,
-						  archive_path, staging_path, job->password);
+						  archive_path, staging_path, job->password, &unfit);
+		if (argv == NULL) {
+			/* Kept beside what another program says, since it wasn't tried. */
+			*out_details = g_strdup (unfit->message);
+			g_error_free (unfit);
+			result = EXTRACT_UNSUPPORTED;
+			break;
+		}
 		g_string_truncate (tail, 0);
 
 		if (run_unpack_command (job, argv, base_path, backend, tail)) {

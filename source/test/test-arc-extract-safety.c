@@ -51,6 +51,8 @@ static guint errors_shown;
 static char *last_details;	/* of the last error shown */
 static guint renames_used;	/* a bit per script row */
 static gboolean removals_fail;
+static const char *line_7z;	/* in place of the default one */
+static guint programs_started;
 
 static gboolean
 host_remove_tree (gpointer      data,
@@ -150,6 +152,19 @@ host_error (gpointer    data,
 	errors_shown++;
 }
 
+static ArcRun *(*app_start) (gpointer, const char * const *, const char *, GSubprocessFlags, GError **);
+
+static ArcRun *
+host_start (gpointer            data,
+	    const char * const *argv,
+	    const char         *cwd,
+	    GSubprocessFlags    flags,
+	    GError            **error)
+{
+	programs_started++;
+	return app_start (data, argv, cwd, flags, error);
+}
+
 static void
 host_setup (ArcHost     *host,
 	    ArcSettings *settings)
@@ -160,9 +175,11 @@ host_setup (ArcHost     *host,
 	host->ask.conflict = host_conflict;
 	host->ask.password = host_password;
 	host->ask.error = host_error;
+	app_start = host->programs.start;
+	host->programs.start = host_start;
 
 	memset (settings, 0, sizeof *settings);
-	settings->lines[ARC_LINE_EXTRACT_7Z] = (char *) NEMO_EXTRACT_COMMAND_7Z_DEFAULT;
+	settings->lines[ARC_LINE_EXTRACT_7Z] = (char *) (line_7z != NULL ? line_7z : NEMO_EXTRACT_COMMAND_7Z_DEFAULT);
 	settings->lines[ARC_LINE_EXTRACT_RAR] = (char *) NEMO_EXTRACT_COMMAND_RAR_DEFAULT;
 	settings->threads = 1;
 }
@@ -1616,6 +1633,32 @@ check_cpio_hard_links (void)
 	}
 }
 
+/* An extract line from the settings that can't be run is said to be the trouble, and nothing is started. */
+static void
+check_line_that_cannot_run (void)
+{
+	char *path = at ("not-an-archive.7z");
+
+	/* Never started, so it needn't be there. */
+	arc_set_extract_program (ARC_BACKEND_7Z, "7z");
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+	put ("not-an-archive.7z", "no archive at all");
+
+	make_dir ("bad-line");
+	line_7z = "{{PROGRAM}} x \"-o{{TARGET_FOLDER}} {{SOURCE_ARCHIVE}}";	/* no closing quote */
+	programs_started = 0;
+	check (!run_extract (path, "bad-line", NULL));
+	line_7z = NULL;
+	check (programs_started == 0);
+	check (errors_shown == 1);
+	check (last_details != NULL && strstr (last_details, ARC_LINE_NAME_EXTRACT_7Z) != NULL);
+	check (lists ("bad-line", ""));
+
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	arc_set_extract_program (ARC_BACKEND_7Z, NULL);
+	g_free (path);
+}
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1771,6 +1814,7 @@ main (int    argc,
 #ifndef G_OS_WIN32
 	check_cpio_through_replaced_folder ();
 #endif
+	check_line_that_cannot_run ();
 
 	g_free (last_details);
 	g_free (root);

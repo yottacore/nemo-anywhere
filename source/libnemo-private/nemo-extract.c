@@ -56,7 +56,7 @@ nemo_extract_build_command (NemoExtractBackend  backend,
 	nemo_archive_settings_load (&settings);
 	nemo_archive_host_init (&host);
 	argv = arc_build_extract_command (&settings, &host, backend, program, archive_path,
-					  destination_path, password);
+					  destination_path, password, NULL);
 	arc_settings_clear (&settings);
 	return argv;
 }
