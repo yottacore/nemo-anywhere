@@ -15,8 +15,10 @@ test_varied_name (int number, int i, gboolean varied)
 {
 	static const char *stems[] = { "alpha", "Bravo", "charlie notes", "delta_7", "Echo", "foxtrot (2)" };
 	static const char *exts[] = { ".txt", ".c", ".md", ".log", "", ".csv", ".png" };
+	const char *stem = stems[(guint) (i + number) % G_N_ELEMENTS (stems)];
+	const char *ext = varied ? exts[(guint) i % G_N_ELEMENTS (exts)] : ".txt";
 
-	return g_strdup_printf ("%s %d%s", stems[(i + number) % (int) G_N_ELEMENTS (stems)], i, varied ? exts[i % (int) G_N_ELEMENTS (exts)] : ".txt");
+	return g_strdup_printf ("%s %d%s", stem, i, ext);
 }
 
 static inline gint64
