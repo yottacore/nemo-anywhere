@@ -430,38 +430,9 @@ click_row (GtkWidget *sidebar, const char *title)
 	}
 }
 
-/* 2026101009150767: Behavior is split into sub-tabs, and at the size it
-   opens no page needs a scrollbar. 2026101009150769: sub-tabs are rows in
-   the list, indented, and a parent and its showing sub-tab are both lit.
-   2026101009150770: the keys go through sub-tabs before the next page. */
 static void
-test_sub_tabs (GtkWidget *dialog)
+check_tab_clicks (GtkWidget *sidebar, GtkWidget *stack)
 {
-	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
-	GtkWidget *stack = must_find (dialog, "page_stack");
-	GtkWidget *behavior = must_find (dialog, "behavior_stack");
-	GtkWidget *row, *sub, *focus;
-	GList *pages;
-	guint count;
-	int width = 0, height = 0;
-	GdkRectangle work;
-
-
-	pages = gtk_container_get_children (GTK_CONTAINER (behavior));
-	count = g_list_length (pages);
-	g_list_free (pages);
-	g_print ("Behavior has %u sub-tabs\n", count);
-	check (count >= 2 && count <= 4);
-
-	/* Indented under the parent. */
-	row = row_titled (sidebar, "Behavior");
-	sub = row_titled (sidebar, "General");
-	check (row != NULL && sub != NULL);
-	if (row != NULL && sub != NULL) {
-		check (gtk_widget_get_margin_start (gtk_bin_get_child (GTK_BIN (sub))) >
-		       gtk_widget_get_margin_start (gtk_bin_get_child (GTK_BIN (row))));
-	}
-
 	check_showing (stack, "views/views-default");
 	check_lit (sidebar, "Views|Default");
 
@@ -479,11 +450,16 @@ test_sub_tabs (GtkWidget *dialog)
 	click_row (sidebar, "Current");
 	check_showing (stack, "views/views-current");
 	check_lit (sidebar, "Views|Current");
+}
+
+static void
+check_tab_keys (GtkWidget *dialog, GtkWidget *sidebar, GtkWidget *stack)
+{
+	GtkWidget *focus = must_find (dialog, "close_button");
 
 	/* Ctrl+Tab steps the tabs rather than the focus. Close sits outside the
 	   pages, so a page switch leaves it the focus. */
 	click_row (sidebar, "Default");
-	focus = must_find (dialog, "close_button");
 	gtk_widget_grab_focus (focus);
 	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == focus);
 	send_key (dialog, GDK_KEY_Tab, GDK_CONTROL_MASK);
@@ -503,56 +479,102 @@ test_sub_tabs (GtkWidget *dialog)
 	send_key (dialog, GDK_KEY_Tab, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
 	check_showing (stack, "views/views-current");
 	check_lit (sidebar, "Views|Current");
+}
 
-	/* A hidden page has no row and the keys pass it by. */
+/* A hidden page has no row and the keys pass it by. */
+static void
+check_hidden_page (GtkWidget *dialog, GtkWidget *sidebar, GtkWidget *stack)
+{
+	GtkWidget *preview = must_find (dialog, "scrolledwindow5");
+
 	click_row (sidebar, "Toolbar");
-	gtk_widget_hide (must_find (dialog, "scrolledwindow5"));
+	gtk_widget_hide (preview);
 	test_settle ();
 	check (row_titled (sidebar, "Preview") != NULL &&
 	       !gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 	send_key (dialog, GDK_KEY_Page_Up, GDK_CONTROL_MASK);
 	check_showing (stack, "list-columns/list-columns-search");
-	gtk_widget_show (must_find (dialog, "scrolledwindow5"));
+	gtk_widget_show (preview);
 	test_settle ();
 	check (gtk_widget_get_visible (row_titled (sidebar, "Preview")));
+}
 
-	/* Every page fits at the opening size, unless the screen kept the window back. The window grows with its tallest page, so on a display of the test's own, which is tall enough, being at the cap is no excuse. */
+/* Every page fits at the opening size, unless the screen kept the window back. The window grows with its tallest page, so on a display of the test's own, which is tall enough, being at the cap is no excuse. */
+static void
+check_pages_fit (GtkWidget *dialog, GtkWidget *sidebar)
+{
+	static const char *const leaves[] = {
+		"views_default_page", "views_current_page", "scrolledwindow1",
+		"behavior_files_scrolledwindow", "behavior_programs_scrolledwindow",
+		"scrolledwindow3", "windows_scrolledwindow", "scrolledwindow4", "list_columns_search_scrolledwindow",
+		"scrolledwindow5", "scrolledwindow6",
+		"scrolledwindow8", "templates_scrolledwindow", "scrolledwindow7",
+		"keyboard_scrolledwindow", NULL
+	};
+	int width = 0, height = 0;
+	GdkRectangle work;
+	int i;
+
 	gtk_window_get_size (GTK_WINDOW (dialog), &width, &height);
 	nemo_desktop_utils_get_monitor_work_rect (nemo_desktop_utils_get_primary_monitor (), &work);
-	if (height < work.height * 9 / 10 || (g_getenv ("NEMO_TEST_OWN_DISPLAY") != NULL && work.height >= 1200)) {
-		const char *const leaves[] = {
-			"views_default_page", "views_current_page", "scrolledwindow1",
-			"behavior_files_scrolledwindow", "behavior_programs_scrolledwindow",
-			"scrolledwindow3", "windows_scrolledwindow", "scrolledwindow4", "list_columns_search_scrolledwindow",
-			"scrolledwindow5", "scrolledwindow6",
-			"scrolledwindow8", "templates_scrolledwindow", "scrolledwindow7",
-			"keyboard_scrolledwindow", NULL
-		};
-		int i;
-
-		for (i = 0; leaves[i] != NULL; i++) {
-			GtkWidget *page = must_find (dialog, leaves[i]);
-			GtkWidget *scrolled;
-			GtkAdjustment *adj;
-
-			/* Windows is a page on Windows only. */
-			if (!gtk_widget_get_visible (page)) {
-				continue;
-			}
-			nemo_tab_list_show_page (NEMO_TAB_LIST (sidebar), page);
-			test_settle ();
-			scrolled = GTK_IS_SCROLLED_WINDOW (page) ? page : gtk_widget_get_ancestor (page, GTK_TYPE_SCROLLED_WINDOW);
-			adj = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scrolled));
-			if (gtk_adjustment_get_upper (adj) > gtk_adjustment_get_page_size (adj) + 1) {
-				g_print ("FAIL: %s needs %.0f of %.0f at %dx%d\n", leaves[i],
-					 gtk_adjustment_get_upper (adj), gtk_adjustment_get_page_size (adj),
-					 width, height);
-				failures++;
-			}
-		}
-	} else {
+	if (height >= work.height * 9 / 10 && (g_getenv ("NEMO_TEST_OWN_DISPLAY") == NULL || work.height < 1200)) {
 		g_print ("SKIP: the fit check, since the window is at the screen's cap\n");
+		return;
 	}
+
+	for (i = 0; leaves[i] != NULL; i++) {
+		GtkWidget *page = must_find (dialog, leaves[i]);
+		GtkWidget *scrolled;
+		GtkAdjustment *adj;
+
+		/* Windows is a page on Windows only. */
+		if (!gtk_widget_get_visible (page)) {
+			continue;
+		}
+		nemo_tab_list_show_page (NEMO_TAB_LIST (sidebar), page);
+		test_settle ();
+		scrolled = GTK_IS_SCROLLED_WINDOW (page) ? page : gtk_widget_get_ancestor (page, GTK_TYPE_SCROLLED_WINDOW);
+		adj = gtk_scrolled_window_get_vadjustment (GTK_SCROLLED_WINDOW (scrolled));
+		if (gtk_adjustment_get_upper (adj) > gtk_adjustment_get_page_size (adj) + 1) {
+			g_print ("FAIL: %s needs %.0f of %.0f at %dx%d\n", leaves[i], gtk_adjustment_get_upper (adj), gtk_adjustment_get_page_size (adj), width, height);
+			failures++;
+		}
+	}
+}
+
+/* 2026101009150767: Behavior is split into sub-tabs, and at the size it
+   opens no page needs a scrollbar. 2026101009150769: sub-tabs are rows in
+   the list, indented, and a parent and its showing sub-tab are both lit.
+   2026101009150770: the keys go through sub-tabs before the next page. */
+static void
+test_sub_tabs (GtkWidget *dialog)
+{
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *behavior = must_find (dialog, "behavior_stack");
+	GtkWidget *row, *sub;
+	GList *pages;
+	guint count;
+
+	pages = gtk_container_get_children (GTK_CONTAINER (behavior));
+	count = g_list_length (pages);
+	g_list_free (pages);
+	g_print ("Behavior has %u sub-tabs\n", count);
+	check (count >= 2 && count <= 4);
+
+	/* Indented under the parent. */
+	row = row_titled (sidebar, "Behavior");
+	sub = row_titled (sidebar, "General");
+	check (row != NULL && sub != NULL);
+	if (row != NULL && sub != NULL) {
+		check (gtk_widget_get_margin_start (gtk_bin_get_child (GTK_BIN (sub))) >
+		       gtk_widget_get_margin_start (gtk_bin_get_child (GTK_BIN (row))));
+	}
+
+	check_tab_clicks (sidebar, stack);
+	check_tab_keys (dialog, sidebar, stack);
+	check_hidden_page (dialog, sidebar, stack);
+	check_pages_fit (dialog, sidebar);
 
 	click_row (sidebar, "Default");
 }
@@ -935,34 +957,32 @@ match_rows (GtkWidget *dialog)
 	return texts;
 }
 
-/* 2026111912460963: a search field over the pages, outside the scrolling.
-   Matches as typed come first, each with its path and the matched letters
-   marked. Enter goes to the first, Escape empties the field before it closes
-   anything, Ctrl+F goes to the field, and picking a tab leaves the search. */
-/* FALSE when the dialog closed under it, so nothing after may touch it. */
-static gboolean
-test_search (GtkWidget *dialog)
+static void
+search_for (GtkWidget *dialog, const char *text)
 {
-	GtkWidget *entry = must_find (dialog, "settings_search_entry");
-	GtkWidget *results = must_find (dialog, "settings_search_scroll");
-	GtkWidget *stack = must_find (dialog, "page_stack");
-	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
-	GtkWidget *reverse = must_find (dialog, "reverse_sort_checkbox");
+	gtk_entry_set_text (GTK_ENTRY (must_find (dialog, "settings_search_entry")), text);
+	test_settle ();
+}
+
+/* The field is empty, and the pages are back in place of the matches. */
+static void
+check_search_over (GtkWidget *dialog)
+{
+	check (*gtk_entry_get_text (GTK_ENTRY (must_find (dialog, "settings_search_entry"))) == '\0');
+	check (gtk_widget_get_visible (must_find (dialog, "page_stack")));
+	check (!gtk_widget_get_visible (must_find (dialog, "settings_search_scroll")));
+}
+
+/* Matched as typed, then loosely, then not at all. */
+static void
+check_matches (GtkWidget *dialog)
+{
 	GtkListBoxRow *first;
 	GPtrArray *texts;
-	GtkAllocation entry_at, stack_at;
 
-
-	check (gtk_widget_get_ancestor (entry, GTK_TYPE_SCROLLED_WINDOW) == NULL);
-	gtk_widget_get_allocation (entry, &entry_at);
-	gtk_widget_get_allocation (stack, &stack_at);
-	check (entry_at.y + entry_at.height <= stack_at.y);
-	check (!gtk_widget_get_visible (results));
-
-	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	test_settle ();
-	check (gtk_widget_get_visible (results));
-	check (!gtk_widget_get_visible (stack));
+	search_for (dialog, "reverse sort");
+	check (gtk_widget_get_visible (must_find (dialog, "settings_search_scroll")));
+	check (!gtk_widget_get_visible (must_find (dialog, "page_stack")));
 	texts = match_rows (dialog);
 	check (texts->len >= 2);
 	if (texts->len >= 2) {
@@ -981,9 +1001,7 @@ test_search (GtkWidget *dialog)
 		check (strstr (markup, ">Reverse sort</span>") != NULL);
 	}
 
-	/* Matched as typed, then loosely. */
-	gtk_entry_set_text (GTK_ENTRY (entry), "rvrs srt");
-	test_settle ();
+	search_for (dialog, "rvrs srt");
 	texts = match_rows (dialog);
 	check (texts->len >= 1);
 	if (texts->len >= 1) {
@@ -991,74 +1009,102 @@ test_search (GtkWidget *dialog)
 	}
 	g_ptr_array_free (texts, TRUE);
 
-	gtk_entry_set_text (GTK_ENTRY (entry), "zqxjzqxj");
-	test_settle ();
+	search_for (dialog, "zqxjzqxj");
 	texts = match_rows (dialog);
 	check (texts->len == 0);
 	g_ptr_array_free (texts, TRUE);
+}
 
-	/* Enter goes to the first match, and leaves the search. */
+/* It goes to the first match and leaves the search. In the empty field it goes nowhere. */
+static void
+check_enter_in_search (GtkWidget *dialog)
+{
+	GtkWidget *entry = must_find (dialog, "settings_search_entry");
+	GtkWidget *stack = must_find (dialog, "page_stack");
+	GtkWidget *sidebar = must_find (dialog, "page_sidebar");
+	GtkWidget *reverse = must_find (dialog, "reverse_sort_checkbox");
+	GtkWidget *before;
+
 	click_row (sidebar, "Advanced");
-	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	test_settle ();
+	search_for (dialog, "reverse sort");
 	g_signal_emit_by_name (entry, "activate");
 	test_settle ();
-	check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
-	check (gtk_widget_get_visible (stack));
-	check (!gtk_widget_get_visible (results));
+	check_search_over (dialog);
 	check_showing (stack, "views/views-default");
 	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == reverse);
 	check (gtk_style_context_has_class (gtk_widget_get_style_context (reverse), "nemo-settings-found"));
 
-	/* Enter in the empty field goes nowhere. */
 	click_row (sidebar, "Advanced");
 	test_settle ();
-	GtkWidget *before = gtk_stack_get_visible_child (GTK_STACK (stack));
+	before = gtk_stack_get_visible_child (GTK_STACK (stack));
 	g_signal_emit_by_name (entry, "activate");
 	test_settle ();
 	check (gtk_stack_get_visible_child (GTK_STACK (stack)) == before);
+}
 
-	/* A click on a match does the same. */
-	gtk_entry_set_text (GTK_ENTRY (entry), "reverse sort");
-	test_settle ();
-	{
-		GtkWidget *box = must_find (dialog, "settings_search_results");
-		GtkListBoxRow *second = gtk_list_box_get_row_at_index (GTK_LIST_BOX (box), 1);
+static void
+check_click_on_match (GtkWidget *dialog)
+{
+	GtkWidget *box = must_find (dialog, "settings_search_results");
+	GtkListBoxRow *second;
 
-		check (second != NULL);
-		if (second != NULL) {
-			g_signal_emit_by_name (box, "row-activated", second);
-			test_settle ();
-			check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
-			check (!gtk_widget_get_visible (results));
-			check_showing (stack, "views/views-current");
-		}
+	search_for (dialog, "reverse sort");
+	second = gtk_list_box_get_row_at_index (GTK_LIST_BOX (box), 1);
+	check (second != NULL);
+	if (second != NULL) {
+		g_signal_emit_by_name (box, "row-activated", second);
+		test_settle ();
+		check_search_over (dialog);
+		check_showing (must_find (dialog, "page_stack"), "views/views-current");
 	}
+}
 
-	/* Picking a tab leaves the search too. */
-	gtk_entry_set_text (GTK_ENTRY (entry), "trash");
-	test_settle ();
-	click_row (sidebar, "Behavior");
-	check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
-	check (gtk_widget_get_visible (stack));
-	check (!gtk_widget_get_visible (results));
+/* By picking a tab, and by Escape, which only empties the field the first time. FALSE when the dialog closed. */
+static gboolean
+check_search_left (GtkWidget *dialog)
+{
+	search_for (dialog, "trash");
+	click_row (must_find (dialog, "page_sidebar"), "Behavior");
+	check_search_over (dialog);
 
 	send_key (dialog, GDK_KEY_f, GDK_CONTROL_MASK);
-	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == entry);
+	check (gtk_window_get_focus (GTK_WINDOW (dialog)) == must_find (dialog, "settings_search_entry"));
 
-	/* The first Escape only empties the field. */
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-	gtk_entry_set_text (GTK_ENTRY (entry), "trash");
-	test_settle ();
+	search_for (dialog, "trash");
 	check (send_key (dialog, GDK_KEY_Escape, 0));
 	check (dialog != NULL);
-	if (dialog != NULL) {
-		check (*gtk_entry_get_text (GTK_ENTRY (entry)) == '\0');
-		check (gtk_widget_get_visible (stack));
-		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
+	if (dialog == NULL) {
+		return FALSE;
 	}
+	check_search_over (dialog);
+	g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 
-	return dialog != NULL;
+	return TRUE;
+}
+
+/* 2026111912460963: a search field over the pages, outside the scrolling.
+   Matches as typed come first, each with its path and the matched letters
+   marked. Enter goes to the first, Escape empties the field before it closes
+   anything, Ctrl+F goes to the field, and picking a tab leaves the search. */
+/* FALSE when the dialog closed under it, so nothing after may touch it. */
+static gboolean
+test_search (GtkWidget *dialog)
+{
+	GtkWidget *entry = must_find (dialog, "settings_search_entry");
+	GtkAllocation entry_at, stack_at;
+
+	check (gtk_widget_get_ancestor (entry, GTK_TYPE_SCROLLED_WINDOW) == NULL);
+	gtk_widget_get_allocation (entry, &entry_at);
+	gtk_widget_get_allocation (must_find (dialog, "page_stack"), &stack_at);
+	check (entry_at.y + entry_at.height <= stack_at.y);
+	check (!gtk_widget_get_visible (must_find (dialog, "settings_search_scroll")));
+
+	check_matches (dialog);
+	check_enter_in_search (dialog);
+	check_click_on_match (dialog);
+
+	return check_search_left (dialog);
 }
 
 static GtkWidget *
@@ -1318,6 +1364,123 @@ key_is_default (GtkWidget *control)
 	return nemo_config_control_key (control, &group, &key) && nemo_config_is_default (group, key);
 }
 
+static const char *
+bound_key (GtkWidget *control)
+{
+	return g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
+}
+
+/* There, dim at the start, and right after its control. A radio button's is after the last of its group, which check_radio_arrows looks at. */
+static gboolean
+check_arrow_place (GtkWidget *control)
+{
+	GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
+
+	if (arrow == NULL) {
+		g_print ("FAIL: %s has no revert arrow\n", bound_key (control));
+		failures++;
+		return FALSE;
+	}
+	check (nemo_settings_revert_is_arrow (arrow));
+	check (key_is_default (control));
+	if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
+		g_print ("FAIL: %s's arrow is live at the start\n", bound_key (control));
+		failures++;
+	}
+	if (!GTK_IS_RADIO_BUTTON (control) && !arrow_right_after (control, arrow)) {
+		g_print ("FAIL: %s's arrow isn't right after it\n", bound_key (control));
+		failures++;
+	}
+
+	return TRUE;
+}
+
+/* One arrow a group, after the last button. */
+static void
+check_radio_arrows (GHashTable *radio_groups)
+{
+	GHashTableIter iter;
+	gpointer key, value;
+
+	g_hash_table_iter_init (&iter, radio_groups);
+	while (g_hash_table_iter_next (&iter, &key, &value)) {
+		GPtrArray *group = value;
+		GtkWidget *last = group->pdata[group->len - 1];
+		GtkWidget *arrow = nemo_settings_revert_arrow_for (last);
+		guint i;
+
+		for (i = 0; i < group->len; i++) {
+			check (nemo_settings_revert_arrow_for (group->pdata[i]) == arrow);
+		}
+		if (!arrow_right_after (last, arrow)) {
+			g_print ("FAIL: %s's arrow isn't right after its last button\n", (const char *) key);
+			failures++;
+		}
+	}
+}
+
+/* Changed, the control's arrow is live and its tooltip ends with the default, and a press on the arrow puts that back. radios is its group, for a radio button. FALSE when it has nothing else to show. */
+static gboolean
+check_revert (GtkWidget *control, GPtrArray *radios)
+{
+	GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
+	const char *key = bound_key (control);
+	char *was, *tip, *line, *escaped, *gap;
+
+	tip = nemo_settings_revert_tooltip (control);
+	check (tip == NULL || strstr (tip, "Default value:") == NULL);
+	g_free (tip);
+
+	was = shown_now (control, radios);
+	if (!change (control, radios)) {
+		g_print ("untried: %s has nothing else to show\n", key);
+		g_free (was);
+		return FALSE;
+	}
+	test_pump ();
+
+	if (key_is_default (control)) {
+		g_print ("FAIL: changing %s's control left the key at its default\n", key);
+		failures++;
+	}
+	/* Grayed or not, since a grayed control can still be put back. */
+	if (!gtk_widget_get_sensitive (arrow)) {
+		g_print ("FAIL: %s's arrow is dim after a change\n", key);
+		failures++;
+	}
+
+	line = g_strdup_printf ("Default value: %s", was != NULL ? was : "");
+	escaped = g_markup_escape_text (line, -1);
+	tip = nemo_settings_revert_tooltip (control);
+	gap = g_strconcat ("\n\n", escaped, NULL);
+	if (was == NULL || tip == NULL || !g_str_has_suffix (tip, escaped) ||
+	    (strcmp (tip, escaped) != 0 && !g_str_has_suffix (tip, gap))) {
+		g_print ("FAIL: %s's tooltip is \"%s\", which doesn't end with \"%s\" after a blank line\n",
+			 key, tip != NULL ? tip : "", escaped);
+		failures++;
+	}
+	g_free (gap);
+	g_free (tip);
+	g_free (line);
+	g_free (escaped);
+
+	gtk_button_clicked (GTK_BUTTON (arrow));
+	test_pump ();
+	if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
+		g_print ("FAIL: %s's arrow didn't put the default back\n", key);
+		failures++;
+	}
+	tip = shown_now (control, radios);
+	if (g_strcmp0 (tip, was) != 0) {
+		g_print ("FAIL: %s shows %s after a revert, not %s\n", key, tip, was);
+		failures++;
+	}
+	g_free (tip);
+	g_free (was);
+
+	return TRUE;
+}
+
 /* One arrow per control, or per radio group after its last button. Every
    arrow is dim at the default, live after a change, and a press puts the
    default back, which the control then shows. While it differs, the
@@ -1325,31 +1488,20 @@ key_is_default (GtkWidget *control)
 static void
 test_revert_arrows (GtkWidget *dialog)
 {
-	GtkWidget *stack = must_find (dialog, "page_stack");
 	GPtrArray *controls = g_ptr_array_new ();
-	GHashTable *radio_groups = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
-							  (GDestroyNotify) g_ptr_array_unref);
+	GHashTable *radio_groups = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, (GDestroyNotify) g_ptr_array_unref);
 	GHashTable *arrows = g_hash_table_new (NULL, NULL);
 	guint i, tried = 0, untried = 0;
 
-	collect_bound (stack, controls);
+	collect_bound (must_find (dialog, "page_stack"), controls);
 	check (controls->len > 50);
 
 	for (i = 0; i < controls->len; i++) {
 		GtkWidget *control = controls->pdata[i];
-		GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
-		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
+		const char *key = bound_key (control);
 
-		if (arrow == NULL) {
-			g_print ("FAIL: %s has no revert arrow\n", key);
-			failures++;
+		if (!check_arrow_place (control)) {
 			continue;
-		}
-		check (nemo_settings_revert_is_arrow (arrow));
-		check (key_is_default (control));
-		if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
-			g_print ("FAIL: %s's arrow is live at the start\n", key);
-			failures++;
 		}
 		if (GTK_IS_RADIO_BUTTON (control)) {
 			GPtrArray *group = g_hash_table_lookup (radio_groups, key);
@@ -1359,104 +1511,25 @@ test_revert_arrows (GtkWidget *dialog)
 				g_hash_table_insert (radio_groups, (gpointer) key, group);
 			}
 			g_ptr_array_add (group, control);
+		} else if (!g_hash_table_add (arrows, nemo_settings_revert_arrow_for (control))) {
+			g_print ("FAIL: %s shares its arrow\n", key);
+			failures++;
+		}
+	}
+	check_radio_arrows (radio_groups);
+
+	for (i = 0; i < controls->len; i++) {
+		GtkWidget *control = controls->pdata[i];
+		GPtrArray *radios = GTK_IS_RADIO_BUTTON (control) ? g_hash_table_lookup (radio_groups, bound_key (control)) : NULL;
+
+		if (nemo_settings_revert_arrow_for (control) == NULL || (radios != NULL && control != radios->pdata[0])) {
+			continue;
+		}
+		if (check_revert (control, radios)) {
+			tried++;
 		} else {
-			if (g_hash_table_contains (arrows, arrow)) {
-				g_print ("FAIL: %s shares its arrow\n", key);
-				failures++;
-			}
-			g_hash_table_add (arrows, arrow);
-			if (!arrow_right_after (control, arrow)) {
-				g_print ("FAIL: %s's arrow isn't right after it\n", key);
-				failures++;
-			}
-		}
-	}
-
-	/* Radio groups: one arrow, after the last button. */
-	for (i = 0; i < controls->len; i++) {
-		GtkWidget *control = controls->pdata[i];
-		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
-		GPtrArray *group = g_hash_table_lookup (radio_groups, key);
-		GtkWidget *last;
-		guint j;
-
-		if (group == NULL || g_hash_table_contains (arrows, nemo_settings_revert_arrow_for (control))) {
-			continue;
-		}
-		last = group->pdata[group->len - 1];
-		for (j = 0; j < group->len; j++) {
-			check (nemo_settings_revert_arrow_for (group->pdata[j]) == nemo_settings_revert_arrow_for (last));
-		}
-		g_hash_table_add (arrows, nemo_settings_revert_arrow_for (last));
-		if (!arrow_right_after (last, nemo_settings_revert_arrow_for (last))) {
-			g_print ("FAIL: %s's arrow isn't right after its last button\n", key);
-			failures++;
-		}
-	}
-
-	for (i = 0; i < controls->len; i++) {
-		GtkWidget *control = controls->pdata[i];
-		GtkWidget *arrow = nemo_settings_revert_arrow_for (control);
-		const char *key = g_object_get_data (G_OBJECT (control), NEMO_CONFIG_BOUND_KEY);
-		GPtrArray *radios = GTK_IS_RADIO_BUTTON (control) ? g_hash_table_lookup (radio_groups, key) : NULL;
-		char *was, *tip, *line, *escaped, *gap;
-
-		if (arrow == NULL || (radios != NULL && control != radios->pdata[0])) {
-			continue;
-		}
-
-		tip = nemo_settings_revert_tooltip (control);
-		check (tip == NULL || strstr (tip, "Default value:") == NULL);
-		g_free (tip);
-
-		was = shown_now (control, radios);
-		if (!change (control, radios)) {
-			g_print ("untried: %s has nothing else to show\n", key);
 			untried++;
-			g_free (was);
-			continue;
 		}
-		test_pump ();
-		tried++;
-
-		if (key_is_default (control)) {
-			g_print ("FAIL: changing %s's control left the key at its default\n", key);
-			failures++;
-		}
-		/* Grayed or not, since a grayed control can still be put back. */
-		if (!gtk_widget_get_sensitive (arrow)) {
-			g_print ("FAIL: %s's arrow is dim after a change\n", key);
-			failures++;
-		}
-
-		line = g_strdup_printf ("Default value: %s", was != NULL ? was : "");
-		escaped = g_markup_escape_text (line, -1);
-		tip = nemo_settings_revert_tooltip (control);
-		gap = g_strconcat ("\n\n", escaped, NULL);
-		if (was == NULL || tip == NULL || !g_str_has_suffix (tip, escaped) ||
-		    (strcmp (tip, escaped) != 0 && !g_str_has_suffix (tip, gap))) {
-			g_print ("FAIL: %s's tooltip is \"%s\", which doesn't end with \"%s\" after a blank line\n",
-				 key, tip != NULL ? tip : "", escaped);
-			failures++;
-		}
-		g_free (gap);
-		g_free (tip);
-		g_free (line);
-		g_free (escaped);
-
-		gtk_button_clicked (GTK_BUTTON (arrow));
-		test_pump ();
-		if (!key_is_default (control) || gtk_widget_get_sensitive (arrow)) {
-			g_print ("FAIL: %s's arrow didn't put the default back\n", key);
-			failures++;
-		}
-		tip = shown_now (control, radios);
-		if (g_strcmp0 (tip, was) != 0) {
-			g_print ("FAIL: %s shows %s after a revert, not %s\n", key, tip, was);
-			failures++;
-		}
-		g_free (tip);
-		g_free (was);
 	}
 	g_print ("revert arrows: %u tried, %u with nothing else to show\n", tried, untried);
 	check (tried > 50);
@@ -1735,40 +1808,23 @@ check_every_grayed_says_why (GtkWidget *widget, guint *grayed)
 	g_list_free (children);
 }
 
-/* A grayed row's tip starts with why, then a blank line, then the tip it has
-   otherwise, and goes back to that once the row is live. Its revert arrow
-   stays live while the value differs, and puts the default back with the row
-   still grayed. With every gate off, and then with Remember per-folder
-   settings on, nothing grayed is left without a reason. */
-static void
-test_grayed_rows (GtkWidget *dialog)
-{
-	const char *remember_why = "Turn on Remember per-folder settings to use this.";
-	const char *sort_why = "Turn off Remember per-folder settings to use this. That setting already keeps each folder's sort.";
-	const char *tips_why = "Turn on Show tooltips in icon and compact views or Show tooltips in list views to use this.";
-	const char *rename_why = "Pick Double click to open items to use this.";
-	const char *reads_why = "Turn on Cache whenever files require a full-read anyway to use this.";
+static const char remember_why[] = "Turn on Remember per-folder settings to use this.";
+static const char sort_why[] = "Turn off Remember per-folder settings to use this. That setting already keeps each folder's sort.";
+static const char tips_why[] = "Turn on Show tooltips in icon and compact views or Show tooltips in list views to use this.";
+static const char rename_why[] = "Pick Double click to open items to use this.";
+static const char reads_why[] = "Turn on Cache whenever files require a full-read anyway to use this.";
 #ifdef G_OS_WIN32
-	const char *persist_why = "Turn on Persist across hosts via alternate data streams to use this.";
+static const char persist_why[] = "Turn on Persist across hosts via alternate data streams to use this.";
 #else
-	const char *persist_why = "Turn on Persist across hosts via xattrs to use this.";
+static const char persist_why[] = "Turn on Persist across hosts via xattrs to use this.";
 #endif
-	GtkWidget *stack = must_find (dialog, "page_stack");
-	GtkWidget *inherit = must_find (dialog, "inherit_view_checkbox");
-	GtkWidget *sort = must_find (dialog, "remember_folder_sort_checkbutton");
-	GtkWidget *file_type = must_find (dialog, "tt_show_file_type_checkbutton");
-	GtkWidget *rename = must_find (dialog, "quick_renames_with_pause_in_between");
-	GtkWidget *single = must_find (dialog, "single_click_radiobutton");
-	GtkWidget *checksum = must_find (dialog, "file_cache_save_checksum_checkbutton");
-	GtkWidget *external = must_find (dialog, "file_cache_save_checksum_external_checkbutton");
-	GtkWidget *warning = must_find (dialog, "file_cache_save_checksum_external_warning");
-	NemoConfigGroup *cache = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
-	GtkWidget *arrow;
+
+/* Remembering is off by default, so Inherit is grayed. */
+static void
+check_remember_rows (GtkWidget *inherit, GtkWidget *sort)
+{
 	char *base;
-	guint grayed = 0;
 
-
-	/* Off by default, so Inherit is grayed. */
 	check (!gtk_widget_is_sensitive (inherit));
 	base = gtk_widget_get_tooltip_markup (inherit);
 	check (base != NULL && *base != '\0');
@@ -1787,25 +1843,35 @@ test_grayed_rows (GtkWidget *dialog)
 	g_free (base);
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS);
 	test_pump ();
+}
 
-	/* The arrow of a grayed control stays live, and putting the value back leaves it grayed. */
-	arrow = nemo_settings_revert_arrow_for (inherit);
+/* It stays live, and putting the value back leaves the row grayed. */
+static void
+check_arrow_while_grayed (GtkWidget *inherit)
+{
+	GtkWidget *arrow = nemo_settings_revert_arrow_for (inherit);
+
 	check (arrow != NULL);
-	if (arrow != NULL) {
-		nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS,
-					 !nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS));
-		test_pump ();
-		check (!gtk_widget_is_sensitive (inherit));
-		check (gtk_widget_is_sensitive (arrow));
-		check (tip_has_why (inherit, remember_why));
-		gtk_button_clicked (GTK_BUTTON (arrow));
-		test_pump ();
-		check (nemo_config_is_default (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS));
-		check (!gtk_widget_is_sensitive (inherit));
-		check (!gtk_widget_get_sensitive (arrow));
+	if (arrow == NULL) {
+		return;
 	}
+	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS,
+				 !nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS));
+	test_pump ();
+	check (!gtk_widget_is_sensitive (inherit));
+	check (gtk_widget_is_sensitive (arrow));
+	check (tip_has_why (inherit, remember_why));
+	gtk_button_clicked (GTK_BUTTON (arrow));
+	test_pump ();
+	check (nemo_config_is_default (nemo_preferences, NEMO_PREFERENCES_INHERIT_VIEW_SETTINGS));
+	check (!gtk_widget_is_sensitive (inherit));
+	check (!gtk_widget_get_sensitive (arrow));
+}
 
-	/* Tooltip parts, with both tooltip boxes off by default. */
+/* Both tooltip boxes are off by default. */
+static void
+check_tip_parts (GtkWidget *file_type)
+{
 	check (!gtk_widget_is_sensitive (file_type));
 	check (tip_has_why (file_type, tips_why));
 	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_TOOLTIPS_LIST_VIEW, TRUE);
@@ -1814,7 +1880,11 @@ test_grayed_rows (GtkWidget *dialog)
 	check (!tip_has_why (file_type, tips_why));
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_TOOLTIPS_LIST_VIEW);
 	test_pump ();
+}
 
+static void
+check_rename_row (GtkWidget *rename, GtkWidget *single)
+{
 	check (gtk_widget_is_sensitive (rename));
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (single), TRUE);
 	test_pump ();
@@ -1824,8 +1894,17 @@ test_grayed_rows (GtkWidget *dialog)
 	test_pump ();
 	check (gtk_widget_is_sensitive (rename));
 	check (!tip_has_why (rename, rename_why));
+}
 
-	/* The external drives row names the higher box that's off. */
+/* It names the higher box that's off. */
+static void
+check_external_row (GtkWidget *dialog)
+{
+	GtkWidget *checksum = must_find (dialog, "file_cache_save_checksum_checkbutton");
+	GtkWidget *external = must_find (dialog, "file_cache_save_checksum_external_checkbutton");
+	GtkWidget *warning = must_find (dialog, "file_cache_save_checksum_external_warning");
+	NemoConfigGroup *cache = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
+
 	check (gtk_widget_is_sensitive (checksum));
 	check (!gtk_widget_is_sensitive (external) && !gtk_widget_is_sensitive (warning));
 	check (tip_has_why (external, persist_why));
@@ -1843,10 +1922,16 @@ test_grayed_rows (GtkWidget *dialog)
 	check (!tip_has_why (external, persist_why) && !tip_has_why (warning, persist_why));
 	nemo_config_reset (cache, NEMO_FILE_CACHE_SAVE_CHECKSUM);
 	test_pump ();
+}
 
-	/* The whole class: every gate off, then the one that grays when on. */
+/* The whole class: every gate off, then the one that grays when on. */
+static void
+check_all_grayed (GtkWidget *stack, GtkWidget *single)
+{
+	guint grayed = 0;
+
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (single), TRUE);
-	nemo_config_set_boolean (cache, NEMO_FILE_CACHE_CHECKSUM_FULL_READS, FALSE);
+	nemo_config_set_boolean (nemo_config_get_group (NEMO_FILE_CACHE_GROUP), NEMO_FILE_CACHE_CHECKSUM_FULL_READS, FALSE);
 	test_pump ();
 	check_every_grayed_says_why (stack, &grayed);
 	nemo_config_reset_all ();
@@ -1857,6 +1942,25 @@ test_grayed_rows (GtkWidget *dialog)
 	check (grayed >= 10);
 	nemo_config_reset_all ();
 	test_settle ();
+}
+
+/* A grayed row's tip starts with why, then a blank line, then the tip it has
+   otherwise, and goes back to that once the row is live. Its revert arrow
+   stays live while the value differs, and puts the default back with the row
+   still grayed. With every gate off, and then with Remember per-folder
+   settings on, nothing grayed is left without a reason. */
+static void
+test_grayed_rows (GtkWidget *dialog)
+{
+	GtkWidget *inherit = must_find (dialog, "inherit_view_checkbox");
+	GtkWidget *single = must_find (dialog, "single_click_radiobutton");
+
+	check_remember_rows (inherit, must_find (dialog, "remember_folder_sort_checkbutton"));
+	check_arrow_while_grayed (inherit);
+	check_tip_parts (must_find (dialog, "tt_show_file_type_checkbutton"));
+	check_rename_row (must_find (dialog, "quick_renames_with_pause_in_between"), single);
+	check_external_row (dialog);
+	check_all_grayed (must_find (dialog, "page_stack"), single);
 }
 
 static gboolean
@@ -1945,7 +2049,6 @@ hover (GtkWidget *widget)
 static void
 test_grayed_tip_shows (GtkWidget *dialog)
 {
-	const char *why = "Turn on Remember per-folder settings to use this.";
 	GtkWidget *stack = must_find (dialog, "page_stack");
 	GtkWidget *remember = must_find (dialog, "remember_folder_settings_checkbutton");
 	GtkWidget *inherit = must_find (dialog, "inherit_view_checkbox");
@@ -1973,7 +2076,7 @@ test_grayed_tip_shows (GtkWidget *dialog)
 		return;
 	}
 	g_print ("tip on a grayed row: %s\n", grayed != NULL ? grayed : "(none)");
-	check (grayed != NULL && g_str_has_prefix (grayed, why) && strstr (grayed, "\n\n") != NULL);
+	check (grayed != NULL && g_str_has_prefix (grayed, remember_why) && strstr (grayed, "\n\n") != NULL);
 	g_free (grayed);
 }
 
@@ -2261,6 +2364,14 @@ add_test_shortcuts (void)
 	nemo_shortcuts_note_toggle_actions (kb_group, kb_toggles, G_N_ELEMENTS (kb_toggles));
 }
 
+typedef struct {
+	GtkWidget    *dialog;
+	GtkWidget    *stack;
+	GtkWidget    *tree;
+	GtkTreeModel *model;
+	GtkWidget    *note;
+} KeyboardTab;
+
 static char *
 kb_row (GtkTreeModel *model, const char *name, guint *key, GdkModifierType *mods, char **reset)
 {
@@ -2286,7 +2397,7 @@ kb_row (GtkTreeModel *model, const char *name, guint *key, GdkModifierType *mods
 }
 
 static gboolean
-kb_is (GtkTreeModel *model, const char *name, guint want_key, GdkModifierType want_mods, gboolean want_reset)
+kb_is (const KeyboardTab *tab, const char *name, guint want_key, GdkModifierType want_mods, gboolean want_reset)
 {
 	g_autofree char *accel_path = g_strconcat ("<Actions>/TestActions/", name, NULL);
 	g_autofree char *row = NULL;
@@ -2296,7 +2407,7 @@ kb_is (GtkTreeModel *model, const char *name, guint want_key, GdkModifierType wa
 	GdkModifierType mods = 0;
 	gboolean ok;
 
-	row = kb_row (model, name, &key, &mods, &reset);
+	row = kb_row (tab->model, name, &key, &mods, &reset);
 	gtk_accel_map_lookup_entry (accel_path, &current);
 	ok = row != NULL && key == want_key && mods == want_mods && (reset != NULL) == want_reset &&
 		current.accel_key == want_key && current.accel_mods == want_mods;
@@ -2310,32 +2421,32 @@ kb_is (GtkTreeModel *model, const char *name, guint want_key, GdkModifierType wa
 
 /* As a person does it: Enter on the row, then the keys. */
 static void
-kb_edit (GtkWidget *dialog, GtkWidget *tree, GtkTreeModel *model, const char *name, guint key, GdkModifierType mods)
+kb_edit (const KeyboardTab *tab, const char *name, guint key, GdkModifierType mods)
 {
 	g_autofree char *reset = NULL;
 	guint k;
 	GdkModifierType m;
-	g_autofree char *row = kb_row (model, name, &k, &m, &reset);
+	g_autofree char *row = kb_row (tab->model, name, &k, &m, &reset);
 	GtkTreePath *path;
 
 	if (row == NULL) {
 		return;
 	}
 	path = gtk_tree_path_new_from_string (row);
-	gtk_tree_view_set_cursor (GTK_TREE_VIEW (tree), path, NULL, FALSE);
+	gtk_tree_view_set_cursor (GTK_TREE_VIEW (tab->tree), path, NULL, FALSE);
 	gtk_tree_path_free (path);
-	send_key (dialog, GDK_KEY_Return, 0);
-	send_key (dialog, key, mods);
+	send_key (tab->dialog, GDK_KEY_Return, 0);
+	send_key (tab->dialog, key, mods);
 	test_settle ();
 }
 
 static void
-kb_click_reset (GtkWidget *tree, GtkTreeModel *model, const char *name)
+kb_click_reset (const KeyboardTab *tab, const char *name)
 {
 	g_autofree char *reset = NULL;
 	guint k;
 	GdkModifierType m;
-	g_autofree char *row = kb_row (model, name, &k, &m, &reset);
+	g_autofree char *row = kb_row (tab->model, name, &k, &m, &reset);
 	GtkTreePath *path;
 	GdkRectangle area;
 	GdkEvent *event;
@@ -2344,19 +2455,104 @@ kb_click_reset (GtkWidget *tree, GtkTreeModel *model, const char *name)
 		return;
 	}
 	path = gtk_tree_path_new_from_string (row);
-	gtk_tree_view_get_cell_area (GTK_TREE_VIEW (tree), path,
-				     gtk_tree_view_get_column (GTK_TREE_VIEW (tree), 2), &area);
+	gtk_tree_view_get_cell_area (GTK_TREE_VIEW (tab->tree), path,
+				     gtk_tree_view_get_column (GTK_TREE_VIEW (tab->tree), 2), &area);
 	gtk_tree_path_free (path);
 
 	event = gdk_event_new (GDK_BUTTON_PRESS);
-	event->button.window = g_object_ref (gtk_tree_view_get_bin_window (GTK_TREE_VIEW (tree)));
+	event->button.window = g_object_ref (gtk_tree_view_get_bin_window (GTK_TREE_VIEW (tab->tree)));
 	event->button.x = area.x + area.width / 2.0;
 	event->button.y = area.y + area.height / 2.0;
 	event->button.button = GDK_BUTTON_PRIMARY;
 	event->button.time = GDK_CURRENT_TIME;
 	gdk_event_set_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
-	gtk_widget_event (tree, event);
+	gtk_widget_event (tab->tree, event);
 	gdk_event_free (event);
+}
+
+static const char *
+noted (const KeyboardTab *tab)
+{
+	return gtk_label_get_text (GTK_LABEL (tab->note));
+}
+
+static void
+check_keys_taken (const KeyboardTab *tab)
+{
+	kb_edit (tab, "Cut", GDK_KEY_k, GDK_CONTROL_MASK);
+	check (kb_is (tab, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
+	check (*noted (tab) == '\0');
+
+	/* Taken by the next key, not by the dialog's own. */
+	kb_edit (tab, "Bare", GDK_KEY_Page_Down, GDK_CONTROL_MASK);
+	check (kb_is (tab, "Bare", GDK_KEY_Page_Down, GDK_CONTROL_MASK, TRUE));
+	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (tab->stack)), "keyboard") == 0);
+
+	kb_edit (tab, "Cut", GDK_KEY_Escape, 0);
+	check (kb_is (tab, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
+	check (gtk_widget_get_visible (tab->dialog));
+
+	kb_edit (tab, "Cut", GDK_KEY_q, 0);
+	check (kb_is (tab, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
+	check (strstr (noted (tab), "Ctrl or Alt") != NULL);
+}
+
+/* Goes on from the keys check_keys_taken left. */
+static void
+check_key_moves (const KeyboardTab *tab)
+{
+	/* 2026112312181296: a taken key moves, from every row that had it. The
+	   file can give one key to 2 rows, as Bare's Ctrl+H stands in for. */
+	gtk_accel_map_change_entry ("<Actions>/TestActions/Bare", GDK_KEY_h, GDK_CONTROL_MASK, TRUE);
+	test_settle ();
+	kb_edit (tab, "Cut", GDK_KEY_h, GDK_CONTROL_MASK);
+	g_print ("Taken: %s\n", noted (tab));
+	check (kb_is (tab, "Cut", GDK_KEY_h, GDK_CONTROL_MASK, TRUE));
+	check (kb_is (tab, "Hidden", 0, 0, TRUE));
+	check (kb_is (tab, "Bare", 0, 0, FALSE));
+	check (strstr (noted (tab), "Show Hidden Files") != NULL ||
+	       strstr (noted (tab), "Bare") != NULL);
+
+	/* The revert arrow takes it back the same way. */
+	kb_click_reset (tab, "Hidden");
+	test_settle ();
+	g_print ("Taken back: %s\n", noted (tab));
+	check (kb_is (tab, "Hidden", GDK_KEY_h, GDK_CONTROL_MASK, FALSE));
+	check (kb_is (tab, "Cut", 0, 0, TRUE));
+	check (strstr (noted (tab), "Cut") != NULL);
+
+	/* A row GTK won't change leaves the key where it was. */
+	gtk_accel_map_lock_path ("<Actions>/TestActions/Cut");
+	kb_edit (tab, "Cut", GDK_KEY_h, GDK_CONTROL_MASK);
+	gtk_accel_map_unlock_path ("<Actions>/TestActions/Cut");
+	check (kb_is (tab, "Hidden", GDK_KEY_h, GDK_CONTROL_MASK, FALSE));
+	check (kb_is (tab, "Cut", 0, 0, TRUE));
+	check (strstr (noted (tab), "couldn't") != NULL);
+
+	kb_click_reset (tab, "Cut");
+	check (kb_is (tab, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
+	check (*noted (tab) == '\0');
+
+	kb_edit (tab, "Cut", GDK_KEY_BackSpace, 0);
+	check (kb_is (tab, "Cut", 0, 0, TRUE));
+
+	kb_click_reset (tab, "Cut");
+	check (kb_is (tab, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
+}
+
+static void
+check_reset_all (const KeyboardTab *tab)
+{
+	/* Trash's Delete goes to Bare, and back by Reset all. */
+	kb_edit (tab, "Trash", GDK_KEY_d, GDK_CONTROL_MASK);
+	kb_edit (tab, "Bare", GDK_KEY_Delete, 0);
+	kb_edit (tab, "Cut", GDK_KEY_F7, 0);
+	check (kb_is (tab, "Bare", GDK_KEY_Delete, 0, TRUE));
+	check (kb_is (tab, "Cut", GDK_KEY_F7, 0, TRUE));
+	gtk_button_clicked (GTK_BUTTON (must_find (tab->dialog, "keyboard_reset_all")));
+	check (kb_is (tab, "Trash", GDK_KEY_Delete, 0, FALSE));
+	check (kb_is (tab, "Bare", 0, 0, FALSE));
+	check (kb_is (tab, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
 }
 
 /* The Keyboard tab lists every action with a name, with the key it has now,
@@ -2369,108 +2565,42 @@ kb_click_reset (GtkWidget *tree, GtkTreeModel *model, const char *name)
 static void
 test_keyboard (GtkWidget *dialog)
 {
-	GtkWidget *stack, *tree, *note, *reset_all;
-	GtkTreeModel *model;
+	GtkWidget *tree = must_find (dialog, "keyboard_tree");
+	const KeyboardTab keyboard = { dialog, must_find (dialog, "page_stack"), tree, gtk_tree_view_get_model (GTK_TREE_VIEW (tree)), must_find (dialog, "keyboard_note") };
+	const KeyboardTab *tab = &keyboard;
 	GtkTreeIter iter;
 	g_autofree char *first = NULL;
 
-	stack = must_find (dialog, "page_stack");
-	tree = must_find (dialog, "keyboard_tree");
-	note = must_find (dialog, "keyboard_note");
-	reset_all = must_find (dialog, "keyboard_reset_all");
-	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
+	gtk_stack_set_visible_child_name (GTK_STACK (tab->stack), "keyboard");
 	test_settle ();
 
-	model = gtk_tree_view_get_model (GTK_TREE_VIEW (tree));
-	g_print ("Keyboard tab: %d rows\n", gtk_tree_model_iter_n_children (model, NULL));
-	check (gtk_tree_model_iter_n_children (model, NULL) == 5);
-	check (gtk_tree_model_get_iter_first (model, &iter));
-	gtk_tree_model_get (model, &iter, NEMO_PREFS_KEYBOARD_COL_LABEL, &first, -1);
+	g_print ("Keyboard tab: %d rows\n", gtk_tree_model_iter_n_children (tab->model, NULL));
+	check (gtk_tree_model_iter_n_children (tab->model, NULL) == 5);
+	check (gtk_tree_model_get_iter_first (tab->model, &iter));
+	gtk_tree_model_get (tab->model, &iter, NEMO_PREFS_KEYBOARD_COL_LABEL, &first, -1);
 	check (g_strcmp0 (first, "Bare") == 0);
 
-	check (kb_is (model, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
-	check (kb_is (model, "Bare", 0, 0, FALSE));
-	check (kb_is (model, "Rename", GDK_KEY_F6, 0, TRUE));
+	check (kb_is (tab, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
+	check (kb_is (tab, "Bare", 0, 0, FALSE));
+	check (kb_is (tab, "Rename", GDK_KEY_F6, 0, TRUE));
 
-	kb_click_reset (tree, model, "Rename");
-	check (kb_is (model, "Rename", GDK_KEY_F2, 0, FALSE));
+	kb_click_reset (tab, "Rename");
+	check (kb_is (tab, "Rename", GDK_KEY_F2, 0, FALSE));
 
 	test_take_keyboard (dialog);
-	gtk_widget_grab_focus (tree);
+	gtk_widget_grab_focus (tab->tree);
 	test_settle ();
-	if (!gtk_widget_has_focus (tree)) {
+	if (!gtk_widget_has_focus (tab->tree)) {
 		g_print ("SKIP: changing keys, since the dialog never got the keyboard\n");
-		gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
+		gtk_stack_set_visible_child_name (GTK_STACK (tab->stack), "views");
 		return;
 	}
 
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_k, GDK_CONTROL_MASK);
-	check (kb_is (model, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
-	check (*gtk_label_get_text (GTK_LABEL (note)) == '\0');
+	check_keys_taken (tab);
+	check_key_moves (tab);
+	check_reset_all (tab);
 
-	/* Taken by the next key, not by the dialog's own. */
-	kb_edit (dialog, tree, model, "Bare", GDK_KEY_Page_Down, GDK_CONTROL_MASK);
-	check (kb_is (model, "Bare", GDK_KEY_Page_Down, GDK_CONTROL_MASK, TRUE));
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "keyboard") == 0);
-
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_Escape, 0);
-	check (kb_is (model, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
-	check (gtk_widget_get_visible (dialog));
-
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_q, 0);
-	check (kb_is (model, "Cut", GDK_KEY_k, GDK_CONTROL_MASK, TRUE));
-	check (strstr (gtk_label_get_text (GTK_LABEL (note)), "Ctrl or Alt") != NULL);
-
-	/* 2026112312181296: a taken key moves, from every row that had it. The
-	   file can give one key to 2 rows, as Bare's Ctrl+H stands in for. */
-	gtk_accel_map_change_entry ("<Actions>/TestActions/Bare", GDK_KEY_h, GDK_CONTROL_MASK, TRUE);
-	test_settle ();
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_h, GDK_CONTROL_MASK);
-	g_print ("Taken: %s\n", gtk_label_get_text (GTK_LABEL (note)));
-	check (kb_is (model, "Cut", GDK_KEY_h, GDK_CONTROL_MASK, TRUE));
-	check (kb_is (model, "Hidden", 0, 0, TRUE));
-	check (kb_is (model, "Bare", 0, 0, FALSE));
-	check (strstr (gtk_label_get_text (GTK_LABEL (note)), "Show Hidden Files") != NULL ||
-	       strstr (gtk_label_get_text (GTK_LABEL (note)), "Bare") != NULL);
-
-	/* The revert arrow takes it back the same way. */
-	kb_click_reset (tree, model, "Hidden");
-	test_settle ();
-	g_print ("Taken back: %s\n", gtk_label_get_text (GTK_LABEL (note)));
-	check (kb_is (model, "Hidden", GDK_KEY_h, GDK_CONTROL_MASK, FALSE));
-	check (kb_is (model, "Cut", 0, 0, TRUE));
-	check (strstr (gtk_label_get_text (GTK_LABEL (note)), "Cut") != NULL);
-
-	/* A row GTK won't change leaves the key where it was. */
-	gtk_accel_map_lock_path ("<Actions>/TestActions/Cut");
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_h, GDK_CONTROL_MASK);
-	gtk_accel_map_unlock_path ("<Actions>/TestActions/Cut");
-	check (kb_is (model, "Hidden", GDK_KEY_h, GDK_CONTROL_MASK, FALSE));
-	check (kb_is (model, "Cut", 0, 0, TRUE));
-	check (strstr (gtk_label_get_text (GTK_LABEL (note)), "couldn't") != NULL);
-
-	kb_click_reset (tree, model, "Cut");
-	check (kb_is (model, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
-	check (*gtk_label_get_text (GTK_LABEL (note)) == '\0');
-
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_BackSpace, 0);
-	check (kb_is (model, "Cut", 0, 0, TRUE));
-
-	kb_click_reset (tree, model, "Cut");
-	check (kb_is (model, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
-
-	/* Trash's Delete goes to Bare, and back by Reset all. */
-	kb_edit (dialog, tree, model, "Trash", GDK_KEY_d, GDK_CONTROL_MASK);
-	kb_edit (dialog, tree, model, "Bare", GDK_KEY_Delete, 0);
-	kb_edit (dialog, tree, model, "Cut", GDK_KEY_F7, 0);
-	check (kb_is (model, "Bare", GDK_KEY_Delete, 0, TRUE));
-	check (kb_is (model, "Cut", GDK_KEY_F7, 0, TRUE));
-	gtk_button_clicked (GTK_BUTTON (reset_all));
-	check (kb_is (model, "Trash", GDK_KEY_Delete, 0, FALSE));
-	check (kb_is (model, "Bare", 0, 0, FALSE));
-	check (kb_is (model, "Cut", GDK_KEY_x, GDK_CONTROL_MASK, FALSE));
-
-	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
+	gtk_stack_set_visible_child_name (GTK_STACK (tab->stack), "views");
 	test_settle ();
 }
 
@@ -2522,13 +2652,115 @@ check_enter_takes (GtkWidget *widget, gpointer data)
 	}
 }
 
+/* Destroys a dialog the caller has a weak pointer on, and takes that off, or it would be written to after the caller returned. */
+static void
+close_dialog (GtkWidget **dialog)
+{
+	GtkWidget *open = *dialog;
+
+	if (open == NULL) {
+		return;
+	}
+	g_object_remove_weak_pointer (G_OBJECT (open), (gpointer *) dialog);
+	*dialog = NULL;
+	gtk_widget_destroy (open);
+	test_settle ();
+}
+
+/* The search field and a waiting Keyboard tab row keep Enter. */
+static void
+check_enter_stays (GtkWidget **dialog)
+{
+	GtkWidget *search = must_find (*dialog, "settings_search_entry");
+	GtkWidget *stack = must_find (*dialog, "page_stack");
+	GtkWidget *tree = must_find (*dialog, "keyboard_tree");
+	GtkTreePath *first;
+
+	gtk_widget_grab_focus (search);
+	gtk_entry_set_text (GTK_ENTRY (search), "reverse sort");
+	test_settle ();
+	send_key (*dialog, GDK_KEY_Return, 0);
+	test_main_run_for (1000);
+	check (*dialog != NULL);
+	if (*dialog == NULL) {
+		return;
+	}
+	check_showing (stack, "views/views-default");
+
+	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
+	test_settle ();
+	gtk_widget_grab_focus (tree);
+	first = gtk_tree_path_new_first ();
+	gtk_tree_view_set_cursor (GTK_TREE_VIEW (tree), first, NULL, FALSE);
+	gtk_tree_path_free (first);
+	test_settle ();
+	send_key (*dialog, GDK_KEY_Return, 0);
+	send_key (*dialog, GDK_KEY_Return, 0);
+	test_main_run_for (1000);
+	check (*dialog != NULL);
+	if (*dialog == NULL) {
+		return;
+	}
+	gtk_button_clicked (GTK_BUTTON (must_find (*dialog, "keyboard_reset_all")));
+	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
+	test_settle ();
+}
+
+/* A number typed and not yet taken is taken, then the window closes. */
+static void
+check_enter_in_number (GtkWidget **dialog)
+{
+	GtkWidget *spin = must_find (*dialog, "icon_view_size_spinbutton");
+
+	gtk_widget_grab_focus (spin);
+	gtk_entry_set_text (GTK_ENTRY (spin), "150");
+	test_pump ();
+	check (nemo_config_is_default (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE));
+	send_key (*dialog, GDK_KEY_Return, 0);
+	wait_for_close (dialog);
+	check (*dialog == NULL);
+	check (!nemo_config_is_default (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE));
+	nemo_config_reset_all ();
+}
+
+static void
+check_enter_on_keypad (void)
+{
+	GtkWidget *dialog = open_dialog ();
+	GtkWidget *terminal;
+
+	check (dialog != NULL);
+	if (dialog == NULL) {
+		return;
+	}
+	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
+	if (!test_take_keyboard (dialog)) {
+		g_print ("SKIP: Enter on the keypad, since the dialog never got the keyboard\n");
+		close_dialog (&dialog);
+		return;
+	}
+	terminal = must_find (dialog, "terminal_exec_entry");
+	nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")), terminal);
+	test_settle ();
+	gtk_widget_grab_focus (terminal);
+#ifdef G_OS_WIN32
+	/* GDK's win32 keymap turns VK_RETURN into Return only, so a made-up KP_Enter matches no binding. */
+	send_key (dialog, GDK_KEY_Return, 0);
+#else
+	send_key (dialog, GDK_KEY_KP_Enter, 0);
+#endif
+	wait_for_close (&dialog);
+	check (dialog == NULL);
+	close_dialog (&dialog);
+	test_settle ();
+}
+
 static void
 test_enter_closes (void)
 {
-	GtkWidget *dialog, *spin, *terminal, *search, *stack, *tree;
+	GtkWidget *dialog = open_dialog ();
 	guint fields = 0;
 
-	dialog = open_dialog ();
 	check (dialog != NULL);
 	if (dialog == NULL) {
 		return;
@@ -2540,97 +2772,17 @@ test_enter_closes (void)
 
 	if (!test_take_keyboard (dialog)) {
 		g_print ("SKIP: Enter in a field, since the dialog never got the keyboard\n");
-		gtk_widget_destroy (dialog);
-		test_settle ();
+		close_dialog (&dialog);
 		return;
 	}
-
-	/* The search field and a waiting Keyboard tab row keep Enter. */
-	search = must_find (dialog, "settings_search_entry");
-	stack = must_find (dialog, "page_stack");
-	tree = must_find (dialog, "keyboard_tree");
-	gtk_widget_grab_focus (search);
-	gtk_entry_set_text (GTK_ENTRY (search), "reverse sort");
-	test_settle ();
-	send_key (dialog, GDK_KEY_Return, 0);
-	test_main_run_for (1000);
-	check (dialog != NULL);
+	check_enter_stays (&dialog);
 	if (dialog == NULL) {
 		return;
 	}
-	check_showing (stack, "views/views-default");
+	check_enter_in_number (&dialog);
+	close_dialog (&dialog);
 
-	gtk_stack_set_visible_child_name (GTK_STACK (stack), "keyboard");
-	test_settle ();
-	gtk_widget_grab_focus (tree);
-	{
-		GtkTreePath *first = gtk_tree_path_new_first ();
-
-		gtk_tree_view_set_cursor (GTK_TREE_VIEW (tree), first, NULL, FALSE);
-		gtk_tree_path_free (first);
-	}
-	test_settle ();
-	send_key (dialog, GDK_KEY_Return, 0);
-	send_key (dialog, GDK_KEY_Return, 0);
-	test_main_run_for (1000);
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return;
-	}
-	gtk_button_clicked (GTK_BUTTON (must_find (dialog, "keyboard_reset_all")));
-	gtk_stack_set_visible_child_name (GTK_STACK (stack), "views");
-	test_settle ();
-
-	/* A number typed and not yet taken is taken, then the window closes. */
-	spin = must_find (dialog, "icon_view_size_spinbutton");
-	gtk_widget_grab_focus (spin);
-	gtk_entry_set_text (GTK_ENTRY (spin), "150");
-	test_pump ();
-	check (nemo_config_is_default (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE));
-	send_key (dialog, GDK_KEY_Return, 0);
-	wait_for_close (&dialog);
-	check (dialog == NULL);
-	check (!nemo_config_is_default (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE));
-	nemo_config_reset_all ();
-	if (dialog != NULL) {
-		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-		gtk_widget_destroy (dialog);
-		test_settle ();
-	}
-
-	dialog = open_dialog ();
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return;
-	}
-	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-	terminal = must_find (dialog, "terminal_exec_entry");
-	check (terminal != NULL);
-	if (terminal != NULL && !test_take_keyboard (dialog)) {
-		g_print ("SKIP: Enter on the keypad, since the dialog never got the keyboard\n");
-		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-		gtk_widget_destroy (dialog);
-		test_settle ();
-		return;
-	}
-	if (terminal != NULL) {
-		nemo_tab_list_show_page (NEMO_TAB_LIST (must_find (dialog, "page_sidebar")), terminal);
-		test_settle ();
-		gtk_widget_grab_focus (terminal);
-#ifdef G_OS_WIN32
-		/* GDK's win32 keymap turns VK_RETURN into Return only, so a made-up KP_Enter matches no binding. */
-		send_key (dialog, GDK_KEY_Return, 0);
-#else
-		send_key (dialog, GDK_KEY_KP_Enter, 0);
-#endif
-		wait_for_close (&dialog);
-	}
-	check (dialog == NULL);
-	if (dialog != NULL) {
-		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-		gtk_widget_destroy (dialog);
-	}
-	test_settle ();
+	check_enter_on_keypad ();
 }
 
 static gint64 fake_now;
