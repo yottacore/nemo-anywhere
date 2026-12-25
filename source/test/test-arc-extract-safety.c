@@ -873,6 +873,7 @@ check_cancel_midway (const char *dest_rel,
 		/* else the cancel came after a stall, not midway */
 		check (feed.started);
 		check (g_cancellable_is_cancelled (job_cancellable));
+		check (errors_shown == 0);
 		g_clear_object (&job_cancellable);
 		g_list_free_full (list, g_object_unref);
 		g_object_unref (dest_file);
@@ -1421,6 +1422,90 @@ check_hole_at_end (void)
 	g_free (tar);
 }
 
+#ifndef G_OS_WIN32
+
+/* Canceled between 2 entries, with part of the next header still to come, so a read is what finds out. */
+static gpointer
+feed_header_thread (gpointer data)
+{
+	Feed *feed = data;
+	FILE *out = fopen (feed->fifo, "wb");
+	const gsize first = 512 + 4096;
+	gint64 until = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+
+	if (out == NULL) {
+		return NULL;
+	}
+	setvbuf (out, NULL, _IONBF, 0);
+	fwrite (feed->bytes, 1, first, out);
+	while (!(feed->started = written_yet (feed)) && g_get_monotonic_time () < until) {
+		g_usleep (10 * 1000);
+	}
+	/* Long enough for the job to get back to waiting. */
+	g_usleep (200 * 1000);
+	g_cancellable_cancel (job_cancellable);
+	fwrite (feed->bytes + first, 1, 100, out);
+	fclose (out);
+	return NULL;
+}
+
+static void
+check_cancel_in_a_read (void)
+{
+	char *tar = at ("in-a-read.tar");
+	char *text = g_strnfill (4096, 'z');
+	Feed feed = { 0 };
+	ArcHost host;
+	ArcSettings settings;
+	GList *list;
+	GFile *dest_file;
+	GThread *thread;
+	ArcExtract *job;
+	struct archive *a = archive_write_new ();
+
+	archive_write_set_format_ustar (a);
+	check (archive_write_open_filename (a, tar) == ARCHIVE_OK);
+	add_file (a, "one.txt", text);
+	add_file (a, "two.txt", text);
+	archive_done (a);
+
+	make_dir ("in-a-read");
+	feed.fifo = at ("in-a-read.fifo");
+	feed.watch_dir = at ("in-a-read");
+	check (mkfifo (feed.fifo, 0600) == 0);
+	check (g_file_get_contents (tar, &feed.bytes, &feed.len, NULL));
+
+	host_setup (&host, &settings);
+	answers = NULL;
+	errors_shown = 0;
+	job_cancellable = g_cancellable_new ();
+	list = g_list_prepend (NULL, g_file_new_for_path (feed.fifo));
+	dest_file = g_file_new_for_path (feed.watch_dir);
+
+	thread = g_thread_new ("feed", feed_header_thread, &feed);
+	job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
+	arc_extract_run (job);
+	arc_extract_finish (job);
+	check (!arc_extract_succeeded (job));
+	arc_extract_free (job);
+	g_thread_join (thread);
+
+	check (feed.started);
+	check (errors_shown == 0);
+
+	g_clear_object (&job_cancellable);
+	g_list_free_full (list, g_object_unref);
+	g_object_unref (dest_file);
+	g_unlink (feed.fifo);
+	g_free (feed.fifo);
+	g_free (feed.bytes);
+	g_free (feed.watch_dir);
+	g_free (text);
+	g_free (tar);
+}
+
+#endif
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1569,6 +1654,9 @@ main (int    argc,
 	check_read_only_folder ();
 #endif
 	check_hole_at_end ();
+#ifndef G_OS_WIN32
+	check_cancel_in_a_read ();
+#endif
 
 	g_free (last_details);
 	g_free (root);

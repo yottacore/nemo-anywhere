@@ -184,8 +184,9 @@ job_fail (ExtractJob *job,
 	job->archive_failed = TRUE;
 
 	/* The first thing that went wrong is the one worth reporting; what
-	   follows it is usually a consequence. */
-	if (job->error_message != NULL) {
+	   follows it is usually a consequence. After a cancel, everything is:
+	   the library gives a read the cancel stopped as an error of its own. */
+	if (job->error_message != NULL || job_cancelled (job)) {
 		return;
 	}
 
