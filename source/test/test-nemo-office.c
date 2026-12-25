@@ -375,7 +375,7 @@ main (int argc, char *argv[])
 		return status;
 	}
 
-	home = test_office_home ("nemo-office-test-XXXXXX", "epub+zip.xml");
+	home = test_office_home ("nemo-office-test-XXXXXX", "application/epub+zip.xml");
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");

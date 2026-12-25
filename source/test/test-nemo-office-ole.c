@@ -664,7 +664,7 @@ main (int argc, char *argv[])
 		return status;
 	}
 
-	home = test_office_home ("nemo-office-ole-test-XXXXXX", "msword.xml");
+	home = test_office_home ("nemo-office-ole-test-XXXXXX", "application/msword.xml");
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");

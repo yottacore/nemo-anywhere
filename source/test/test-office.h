@@ -12,6 +12,7 @@
 #include <libnemo-private/nemo-search-engine-advanced.h>
 
 #include "test-check.h"
+#include "test-mime.h"
 #include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-search.h"
@@ -35,42 +36,20 @@ test_office_stand_in (int argc, char *argv[], int *status)
 	return TRUE;
 }
 
-/* Typing by name needs the shared mime database, which is hidden along with the box's own thumbnailers. probe_xml is a file it has for one of the types. */
-static inline void
-test_office_link_mime_database (G_GNUC_UNUSED const char *home, G_GNUC_UNUSED const char *probe_xml)
-{
-#ifndef G_OS_WIN32
-	const char *const dirs[] = { "/usr/local/share", "/usr/share" };
-	g_autoptr (GFile) link = g_file_new_build_filename (home, "mime", NULL);
-	guint i;
-
-	for (i = 0; i < G_N_ELEMENTS (dirs); i++) {
-		g_autofree char *probe = g_build_filename (dirs[i], "mime", "application", probe_xml, NULL);
-		g_autofree char *from = g_build_filename (dirs[i], "mime", NULL);
-
-		if (g_file_test (probe, G_FILE_TEST_EXISTS) && g_file_make_symbolic_link (link, from, NULL, NULL)) {
-			return;
-		}
-	}
-
-	g_printerr ("no shared mime database found\n");
-#endif
-}
-
 static inline char *
 test_office_mark_path (void)
 {
 	return g_build_filename (files_dir, "..", "helper-ran", NULL);
 }
 
-/* Returns: (transfer full): free with g_free */
+/* probe is a file the shared mime database has for one of the types, see test_mime_link. Returns: (transfer full): free with g_free */
 static inline char *
-test_office_home (const char *tmpl, const char *probe_xml)
+test_office_home (const char *tmpl, const char *probe)
 {
 	char *home = test_scratch_config_home (tmpl);
 	g_autofree char *mark = NULL;
 
-	test_office_link_mime_database (home, probe_xml);
+	test_mime_link (home, probe);
 	g_setenv ("XDG_DATA_DIRS", home, TRUE);
 
 	files_dir = g_build_filename (home, "files", NULL);
