@@ -4,7 +4,9 @@
  *
  * Runs a real job through the job queue, finds the guard dialog when it comes
  * up, checks the pause and answers Cancel. Then again with the job already
- * paused, as by the user, which must still be paused after the answer.
+ * paused, as by the user, which must still be paused after the answer. Then
+ * with the job asking before the main loop runs, where the dialog still has to
+ * come up on the main thread.
  * Needs a display; exits 77 without. */
 
 #include <config.h>
@@ -34,8 +36,12 @@ typedef struct {
 	gboolean paused_after;
 	gboolean seen_dialog;
 	gboolean paused_while_asking;
+	gboolean on_main_thread;
+	gint asking;
 	gboolean done;
 } Run;
+
+static GThread *main_thread;
 
 static gboolean
 job_done (gpointer user_data)
@@ -62,6 +68,7 @@ guard_job (GIOSchedulerJob *io_job,
 		nemo_progress_info_pause (run->info);
 	}
 
+	g_atomic_int_set (&run->asking, 1);
 	run->go_ahead = nemo_delete_testguard_ask_one ("Delete", run->file);
 	run->paused_after = nemo_progress_info_get_is_paused (run->info);
 
@@ -106,6 +113,8 @@ answer_guard (gpointer user_data)
 	}
 
 	run->seen_dialog = TRUE;
+	/* The dialog's own loop runs this, on whichever thread the dialog is. */
+	run->on_main_thread = g_thread_self () == main_thread;
 	run->paused_while_asking = nemo_progress_info_get_is_paused (run->info);
 	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
 
@@ -113,7 +122,7 @@ answer_guard (gpointer user_data)
 }
 
 static void
-run_case (const char *path, gboolean user_paused)
+run_case (const char *path, gboolean user_paused, gboolean late_loop)
 {
 	Run *run = g_new0 (Run, 1);
 	guint poll_id;
@@ -126,6 +135,15 @@ run_case (const char *path, gboolean user_paused)
 
 	poll_id = g_timeout_add (50, answer_guard, run);
 	nemo_job_queue_add_new_job (nemo_job_queue_get (), guard_job, run, NULL, run->info, TRUE);
+	if (late_loop) {
+		gint64 end = test_deadline (20);
+
+		while (!g_atomic_int_get (&run->asking) && g_get_monotonic_time () < end) {
+			g_usleep (1000);
+		}
+		check (g_atomic_int_get (&run->asking));
+		g_usleep (300 * 1000);
+	}
 	test_main_until (20, "the job");
 	if (!run->seen_dialog) {
 		g_source_remove (poll_id);
@@ -134,6 +152,7 @@ run_case (const char *path, gboolean user_paused)
 	check (run->done);
 	check (run->own_info);
 	check (run->seen_dialog);
+	check (run->on_main_thread);
 	check (run->paused_while_asking);
 	check (!run->go_ahead);
 	/* The guard undoes its own pause and only that. */
@@ -181,6 +200,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
+	main_thread = g_thread_self ();
 	nemo_global_preferences_init ();
 
 	/* Keeps each progress alive until its "finished" idle has run, so the
@@ -192,8 +212,9 @@ main (int argc, char *argv[])
 	check (g_file_set_contents (path, "x", 1, NULL));
 
 	check_pause_says_who ();
-	run_case (path, FALSE);
-	run_case (path, TRUE);
+	run_case (path, FALSE, FALSE);
+	run_case (path, TRUE, FALSE);
+	run_case (path, FALSE, TRUE);
 
 	g_object_unref (manager);
 	g_free (path);
