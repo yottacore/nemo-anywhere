@@ -375,6 +375,11 @@ item_point (int item, double *x, double *y)
 		return;
 	}
 	canvas = test_probe_icon_item (pane, item);
+	if (canvas == NULL) {
+		report (FALSE, "the item is in the view");
+		*x = *y = 0;
+		return;
+	}
 	*x = (canvas->x1 + canvas->x2) / 2;
 	*y = (canvas->y1 + canvas->y2) / 2;
 }
@@ -403,12 +408,19 @@ next_item (int item, int dx, int dy)
 	}
 
 	from = test_probe_icon_item (pane, item);
+	if (from == NULL) {
+		return -1;
+	}
 	for (i = 0; i < test_probe_item_count (pane); i++) {
 		EelCanvasItem *other = test_probe_icon_item (pane, i);
-		double across = dy != 0 ? column_of (other) - column_of (from) : other->y1 - from->y1;
-		double along = dy != 0 ? (other->y1 - from->y1) * dy : (column_of (other) - column_of (from)) * dx;
+		double across, along;
 
-		if (i == item || ABS (across) > 4 || along < 4) {
+		if (i == item || other == NULL) {
+			continue;
+		}
+		across = dy != 0 ? column_of (other) - column_of (from) : other->y1 - from->y1;
+		along = dy != 0 ? (other->y1 - from->y1) * dy : (column_of (other) - column_of (from)) * dx;
+		if (ABS (across) > 4 || along < 4) {
 			continue;
 		}
 		if (best < 0 || along < best) {
@@ -1681,9 +1693,9 @@ check_all_marked (void)
 	char *all = run_of (0, last_item (), -1);
 	char *marked = marks ();
 	char *line = g_strdup_printf ("with the tree focused on the viewed folder, every item is marked "
-				      "(marked %s, want %s)", marked, all);
+				      "(marked %s, want %s)", marked != NULL ? marked : "none", all);
 
-	report (gtk_widget_has_focus (GTK_WIDGET (folder_tree ())) && strcmp (marked, all) == 0, line);
+	report (gtk_widget_has_focus (GTK_WIDGET (folder_tree ())) && g_strcmp0 (marked, all) == 0, line);
 	g_free (line);
 	g_free (marked);
 	g_free (all);

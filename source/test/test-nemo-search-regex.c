@@ -45,6 +45,7 @@ check_broken_pattern (const char *dir)
 	nemo_query_set_use_file_regex (query, TRUE);
 	nemo_query_set_file_pattern (query, "[");
 	names = test_search_run (nemo_search_engine_advanced_new (), query, 20);
+	check (names != NULL);
 }
 
 /* A name that isn't UTF-8 matches nothing, in either mode, rather than
@@ -69,7 +70,7 @@ bad_name_matches (gboolean regex)
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *home = NULL;
+	char *home;
 	g_autofree char *dir = NULL;
 
 	/* Without the settings store the pattern is compiled with no format and the walk has no skip list, which the program never does. */
@@ -88,6 +89,7 @@ main (int argc, char *argv[])
 	check (!bad_name_matches (FALSE));
 	check (!bad_name_matches (TRUE));
 	check (g_atomic_int_get (&criticals) == 0);
+	g_free (home);
 
 	if (failures > 0) {
 		return 1;

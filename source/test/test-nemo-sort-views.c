@@ -49,11 +49,13 @@
 static void
 fill (const char *folder, const char *name, const void *head, gsize head_size, gsize size)
 {
-	g_autofree char *path = g_build_filename (folder, name, NULL);
-	g_autofree guchar *bytes = g_malloc0 (size);
+	char *path = g_build_filename (folder, name, NULL);
+	guchar *bytes = g_malloc0 (size);
 
 	memcpy (bytes, head, MIN (head_size, size));
 	check (g_file_set_contents (path, (const char *) bytes, (gssize) size, NULL));
+	g_free (bytes);
+	g_free (path);
 }
 
 /* Size order isn't name order or type order, so each sort shows. The pictures are real, so their folder counts as mostly images, and readers ignore what's after the end chunk, which gives each one its own size. */
