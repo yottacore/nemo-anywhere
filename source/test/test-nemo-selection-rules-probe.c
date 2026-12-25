@@ -56,7 +56,6 @@ static GdkWindow *bin;
 static int        step;
 static int        waited;
 static guint32    stamp;
-static gboolean   finished;
 static char      *title_before;
 static int        tabs_before;
 static int        last_clicked = -1;
@@ -80,13 +79,6 @@ count_glib_critical (const gchar *domain, GLogLevelFlags level, const gchar *mes
 {
 	glib_criticals++;
 	g_log_default_handler (domain, level, message, data);
-}
-
-static void
-finish (void)
-{
-	test_probe_finish (out);
-	finished = TRUE;
 }
 
 /* The menu bar entry labeled `wanted`, mnemonic left out, or NULL. */
@@ -220,6 +212,16 @@ key (guint keyval, GdkModifierType state)
 {
 	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
 	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
+}
+
+/* Notes whether the menu came with the press. */
+static void
+right_click (GdkWindow *window_for, double x, double y)
+{
+	stamp += 1000;
+	press (window_for, 3, x, y, 0);
+	menu_on_press = test_probe_shown_menu () != NULL;
+	send (window_for, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
 }
 
 static int
@@ -565,20 +567,27 @@ want_tree (GtkTreeView *tree, const char *wanted, const char *what)
 }
 
 static void
-click_tree_row (GtkTreeView *tree, const char *row, guint modifiers)
+tree_row_point (GtkTreeView *tree, const char *row, double *x, double *y)
 {
 	GtkTreePath *path = gtk_tree_path_new_from_string (row);
 	GdkRectangle area;
 
 	gtk_tree_view_get_cell_area (tree, path, gtk_tree_view_get_expander_column (tree), &area);
 	gtk_tree_path_free (path);
-	stamp += 1000;
-	press_release (gtk_tree_view_get_bin_window (tree), 1, area.x + 30, area.y + area.height / 2,
-		       modifiers);
+	*x = area.x + 30;
+	*y = area.y + area.height / 2;
 }
 
-/* The title can change more than once on the way to a folder, and a key in
-   the tree opens its row a moment later, so it has to sit still a while. */
+static void
+click_tree_row (GtkTreeView *tree, const char *row, guint modifiers)
+{
+	double x, y;
+
+	tree_row_point (tree, row, &x, &y);
+	stamp += 1000;
+	press_release (gtk_tree_view_get_bin_window (tree), 1, x, y, modifiers);
+}
+
 static int
 tab_count (void)
 {
@@ -587,6 +596,8 @@ tab_count (void)
 	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : -1;
 }
 
+/* The title can change more than once on the way to a folder, and a key in
+   the tree opens its row a moment later, so it has to sit still a while. */
 static gboolean
 title_changed (void)
 {
@@ -611,9 +622,6 @@ note_title (void)
 	title_before = g_strdup (gtk_window_get_title (GTK_WINDOW (window)));
 }
 
-static const char *const typed = "file-07";
-
-/* Each step waits on what the one before set going, up to 10 seconds. */
 /* The list hides its cursor's outline with these, and an icon says whether
    it draws one. */
 static gboolean
@@ -1000,619 +1008,933 @@ anywhere_list_keys (void)
 	report (!typeahead_shown (), "and starts no type-ahead");
 }
 
-static gboolean
-rules_tick (void)
+static int
+last_item (void)
 {
-	GtkTreeView *tree = folder_tree ();
-	int last = test_probe_item_count (pane) - 1;
-	double x, y;
-	int i;
+	return test_probe_item_count (pane) - 1;
+}
 
-	switch (step) {
-	/* Mouse. */
-	case 1:
-		if (list_mode) {
-			GtkTreeViewColumn *column = test_probe_checkmark_column (pane);
-			int width = column != NULL ? gtk_tree_view_column_get_width (column) : 0;
-			char *line = g_strdup_printf ("%s (%d px)",
-				anywhere ? "the checkmark column is first and thin, with no expanders in it" :
-				"there is no checkmark column", width);
+/* What a step came to. WAIT has it called again on the next tick. */
+typedef enum { WAIT, NEXT, END } Outcome;
 
-			report ((column != NULL) == anywhere &&
-				(column == NULL ||
-				 (gtk_tree_view_get_expander_column (GTK_TREE_VIEW (pane)) != column &&
-				  width > 0 && width < 40)),
-				line);
-			g_free (line);
-		}
-		click (1, 0);
-		want (items (1, -1), "a click selects the item alone");
-		break;
-	case 2:
-		click (3, GDK_CONTROL_MASK);
-		want (items (1, 3, -1), "Ctrl+click adds the item");
-		break;
-	case 3:
-		click (1, GDK_CONTROL_MASK);
-		want (items (3, -1), "Ctrl+click on a selected item takes it out");
-		break;
-	case 4:
-		click (2, 0);
-		click (5, GDK_SHIFT_MASK);
-		want (run_of (2, 5, -1), "Shift+click selects the run from the last click, in place of the selection");
-		break;
-	case 5:
+/* The mouse. */
+
+static void
+check_checkmark_column (void)
+{
+	GtkTreeViewColumn *column = test_probe_checkmark_column (pane);
+	int width = column != NULL ? gtk_tree_view_column_get_width (column) : 0;
+	gboolean thin = column == NULL || (gtk_tree_view_get_expander_column (GTK_TREE_VIEW (pane)) != column && width > 0 && width < 40);
+	char *line = g_strdup_printf ("%s (%d px)",
+		anywhere ? "the checkmark column is first and thin, with no expanders in it" :
+		"there is no checkmark column", width);
+
+	report ((column != NULL) == anywhere && thin, line);
+	g_free (line);
+}
+
+static Outcome
+plain_click (void)
+{
+	if (list_mode) {
+		check_checkmark_column ();
+	}
+	click (1, 0);
+	want (items (1, -1), "a click selects the item alone");
+	return NEXT;
+}
+
+static Outcome
+ctrl_click_adds (void)
+{
+	click (3, GDK_CONTROL_MASK);
+	want (items (1, 3, -1), "Ctrl+click adds the item");
+	return NEXT;
+}
+
+static Outcome
+ctrl_click_takes_out (void)
+{
+	click (1, GDK_CONTROL_MASK);
+	want (items (3, -1), "Ctrl+click on a selected item takes it out");
+	return NEXT;
+}
+
+static Outcome
+shift_click (void)
+{
+	click (2, 0);
+	click (5, GDK_SHIFT_MASK);
+	want (run_of (2, 5, -1), "Shift+click selects the run from the last click, in place of the selection");
+	return NEXT;
+}
+
+static Outcome
+second_shift_click (void)
+{
+	click (0, GDK_SHIFT_MASK);
+	want (run_of (0, 2, -1), "a second Shift+click runs from the same item");
+	return NEXT;
+}
+
+static Outcome
+ctrl_shift_click (void)
+{
+	click (6, 0);
+	click (2, GDK_CONTROL_MASK);
+	click (4, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	want (items (2, 3, 4, 6, -1), "Ctrl+Shift+click adds the run from the last Ctrl+click");
+	if (anywhere) {
+		/* #2026111012335173 */
 		click (0, GDK_SHIFT_MASK);
-		want (run_of (0, 2, -1), "a second Shift+click runs from the same item");
-		break;
-	case 6:
+		want (run_of (0, 2, -1), "and a Shift+click then runs from the same item");
 		click (6, 0);
 		click (2, GDK_CONTROL_MASK);
-		click (4, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
-		want (items (2, 3, 4, 6, -1), "Ctrl+Shift+click adds the run from the last Ctrl+click");
-		if (anywhere) {
-			/* #2026111012335173 */
-			click (0, GDK_SHIFT_MASK);
-			want (run_of (0, 2, -1), "and a Shift+click then runs from the same item");
-			click (6, 0);
-			click (2, GDK_CONTROL_MASK);
-			click (4, GDK_SHIFT_MASK);
-			want (run_of (2, 4, -1), "a Shift+click after a Ctrl+click runs from the Ctrl+clicked item");
-			/* #2026111019540326 */
-			click (2, 0);
-			click (4, GDK_CONTROL_MASK);
-			click (2, GDK_CONTROL_MASK);
-			click (5, GDK_SHIFT_MASK);
-			want (run_of (2, 5, -1), "a Shift+click after a Ctrl+click took an item out runs from that item");
-			/* #2026111019540307 */
-			click (2, 0);
-			click (6, GDK_CONTROL_MASK);
-			click (3, GDK_CONTROL_MASK);
-			click (6, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
-			want (run_of (2, 6, -1), "a Ctrl+Shift+click on a selected item adds the run from the anchor");
-			click (0, GDK_SHIFT_MASK);
-			want (run_of (0, 3, -1), "and the anchor stays");
-		}
-		break;
-	case 7:
-		if (!click_blank (0)) {
-			report (FALSE, "there is a spot clear of the items");
-			break;
-		}
-		want (g_strdup (""), "a click on empty space clears the selection");
-		/* Upstream's list clears it even with Ctrl, and its icon views keep
-		   it with Shift too. */
-		click (1, 0);
-		click_blank (GDK_CONTROL_MASK);
-		if (list_mode && classic) {
-			want (g_strdup (""), "and so does a Ctrl+click there");
-		} else {
-			want (items (1, -1), "a Ctrl+click there keeps it");
-		}
-		click (1, 0);
-		click_blank (GDK_SHIFT_MASK);
-		if (!list_mode && classic) {
-			want (items (1, -1), "a Shift+click there keeps it");
-		} else {
-			want (g_strdup (""), "a Shift+click there clears it");
-		}
-		break;
-	case 8:
-		test_probe_close_menu ();
-		click (1, 0);
+		click (4, GDK_SHIFT_MASK);
+		want (run_of (2, 4, -1), "a Shift+click after a Ctrl+click runs from the Ctrl+clicked item");
+		/* #2026111019540326 */
+		click (2, 0);
+		click (4, GDK_CONTROL_MASK);
 		click (2, GDK_CONTROL_MASK);
-		item_point (2, &x, &y);
-		stamp += 1000;
-		press (bin, 3, x, y, 0);
-		menu_on_press = test_probe_shown_menu () != NULL;
-		send (bin, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
-		break;
-	case 9:
-		if (test_probe_shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, "a right-click on a selected item opens the menu");
-		report (menu_on_press == classic, classic ? "on the press" : "on the release");
-		want (items (1, 2, -1), "and keeps the selection");
-		test_probe_close_menu ();
-		break;
-	case 10:
-		item_point (4, &x, &y);
-		stamp += 1000;
-		press (bin, 3, x, y, 0);
-		send (bin, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
-		break;
-	case 11:
-		if (test_probe_shown_menu () == NULL) {
-			return FALSE;
-		}
-		want (items (4, -1), "a right-click on an item not selected selects it alone first");
-		test_probe_close_menu ();
-		break;
-
-	/* Keys. */
-	case 12:
+		click (5, GDK_SHIFT_MASK);
+		want (run_of (2, 5, -1), "a Shift+click after a Ctrl+click took an item out runs from that item");
+		/* #2026111019540307 */
 		click (2, 0);
-		key (GDK_KEY_Down, 0);
-		want (items (next_item (2, 0, 1), -1), "Down selects the next item down alone");
-		break;
-	case 13:
-		key (GDK_KEY_Up, 0);
-		want (items (2, -1), "Up selects the next item up alone");
-		break;
-	case 14:
-		key (GDK_KEY_Right, 0);
-		want (items (list_mode ? 2 : next_item (2, 1, 0), -1),
-		      list_mode ? "Right on a file row changes nothing" : "Right selects the next item over alone");
-		break;
-	case 15:
-		key (GDK_KEY_Left, 0);
-		want (items (2, -1), list_mode ? "nor does Left" : "Left selects the next item back alone");
-		break;
-	case 16:
-		key (GDK_KEY_End, 0);
-		want (items (last, -1), "End selects the last item alone");
-		break;
-	case 17:
-		key (GDK_KEY_Home, 0);
-		want (items (0, -1), "Home selects the first item alone");
-		break;
-	case 18:
-		click (2, 0);
-		key (GDK_KEY_Down, GDK_SHIFT_MASK);
-		key (GDK_KEY_Down, GDK_SHIFT_MASK);
-		want (run_of (2, next_item (next_item (2, 0, 1), 0, 1), -1),
-		      "Shift+Down twice selects the run from the clicked item");
-		break;
-	case 19:
-		key (GDK_KEY_Up, GDK_SHIFT_MASK);
-		want (run_of (2, next_item (2, 0, 1), -1), "Shift+Up takes the run back one");
-		break;
-	case 20:
-		click (5, 0);
-		key (GDK_KEY_Down, GDK_CONTROL_MASK);
-		want (items (5, -1), "Ctrl+Down leaves the selection alone");
-		break;
-	case 21:
-		key (GDK_KEY_space, GDK_CONTROL_MASK);
-		want (items (5, next_item (5, 0, 1), -1), "Ctrl+Space then adds the item Ctrl+Down went to");
-		break;
-	case 22:
-		key (GDK_KEY_space, GDK_CONTROL_MASK);
-		want (items (5, -1), "and a second Ctrl+Space takes it out");
-		break;
-	case 23:
-		click (1, 0);
-		key (GDK_KEY_Down, GDK_SHIFT_MASK);
-		key (GDK_KEY_Down, GDK_SHIFT_MASK);
-		click (1, 0);
-		want (items (1, -1), "a click on one item of a selection selects it alone");
-		key (GDK_KEY_Down, 0);
-		/* v1's list keeps its keyboard cursor on the row Shift+Down reached.
-		   Nemo Anywhere counts from the selection. */
-		want (items (list_mode && !anywhere ? 4 : next_item (1, 0, 1), -1),
-		      list_mode && !anywhere ? "and Down then counts from where Shift+Down left the cursor" :
-					       "and Down then counts from the clicked item");
-		break;
-	case 24:
-		key (GDK_KEY_a, GDK_CONTROL_MASK);
-		want (run_of (0, last, -1), "Ctrl+A selects everything");
-		if (!anywhere) {
-			report (menu_entry_shown ("Select all") && menu_entry_shown ("Invert selection") &&
-				!menu_entry_shown ("Select none"),
-				"the Edit menu has Select all and Invert selection, and no Select none");
-			break;
-		}
-		report (menu_entry_shown ("Select all") && menu_entry_shown ("Select none") &&
-			menu_entry_shown ("Invert selection"),
-			"the Edit menu has Select all, Select none and Invert selection");
-		if (menu_entry ("Select none") != NULL) {
-			gtk_menu_item_activate (GTK_MENU_ITEM (menu_entry ("Select none")));
-		}
-		want (g_strdup (""), "Select none clears the selection");
-		key (GDK_KEY_a, GDK_CONTROL_MASK);
-		want (run_of (0, last, -1), "and Ctrl+A then selects everything again");
-		break;
-	case 25:
-		if (!primary_i_sent) {
-			/* Every item is selected here, since step 24. The line is
-			   written at idle, so it may not be there yet. */
-			gboolean selected = strstr (status_text (), " selected") != NULL;
-			gboolean acts_on = g_str_has_prefix (status_text (), "Ready to act on ") &&
-					   strstr (status_text (), ";  Free space: ") != NULL;
-			char *line;
-
-			if ((!selected || acts_on != anywhere) && waited < test_probe_limit (20)) {
-				return FALSE;
-			}
-			line = g_strdup_printf ("%s (\"%s\")",
-				anywhere ? "the status bar says what a command would act on" :
-					   "the status bar gives the selected count without \"Ready to act on\"",
-				status_text ());
-			report (selected && acts_on == anywhere, line);
-			g_free (line);
-			click (2, 0);
-			key (GDK_KEY_I, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
-			want (run_of (0, last, 2), "Ctrl+Shift+I inverts the selection");
-			key (GDK_KEY_i, GDK_CONTROL_MASK);
-			primary_i_sent = TRUE;
-		}
-		if (anywhere) {
-			want (items (2, -1), "Ctrl+I inverts it too");
-			key (GDK_KEY_i, GDK_CONTROL_MASK);
-			want (run_of (0, last, 2), "and a second Ctrl+I inverts it back");
-			break;
-		}
-		/* Nemo Anywhere v1 and Nemo Classic keep Ctrl+I for Properties. */
-		if (test_probe_window ("NemoPropertiesWindow") == NULL && waited < test_probe_limit (50)) {
-			return FALSE;
-		}
-		report (test_probe_window ("NemoPropertiesWindow") != NULL, "Ctrl+I opens Properties");
-		if (test_probe_window ("NemoPropertiesWindow") != NULL) {
-			gtk_widget_destroy (test_probe_window ("NemoPropertiesWindow"));
-		}
-		want (run_of (0, last, 2), "and leaves the selection alone");
-		break;
-	case 26:
-		key (GDK_KEY_Escape, 0);
-		if (classic) {
-			want (run_of (0, last, 2), "Escape leaves the selection alone");
-		} else {
-			want (g_strdup (""), "Escape clears the selection");
-		}
-		click (0, 0);
-		key (GDK_KEY_End, GDK_SHIFT_MASK);
-		want (run_of (0, last, -1), "Shift+End selects the run to the last item");
-		key (GDK_KEY_Home, GDK_SHIFT_MASK);
-		want (items (0, -1), "and Shift+Home takes it back to the first");
-		click (3, 0);
-		key (GDK_KEY_End, GDK_CONTROL_MASK);
-		if (anywhere) {
-			want (items (last, -1), "Ctrl+End selects the last item alone, as End does");
-			key (GDK_KEY_space, GDK_CONTROL_MASK);
-			want (g_strdup (""), "and Ctrl+Space then takes it out");
-		} else {
-			want (items (3, -1), "Ctrl+End leaves the selection alone");
-			key (GDK_KEY_space, GDK_CONTROL_MASK);
-			want (items (3, last, -1), "and Ctrl+Space then adds the last item");
-		}
-		click (1, 0);
-		key (GDK_KEY_Down, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
-		/* Upstream's keyboard band flips what it crosses against what
-		   was selected when the last mouse band began, item 1 here
-		   (step 7). */
-		if (list_mode && !anywhere) {
-			want (items (1, -1), "Ctrl+Shift+Down leaves the list's selection alone");
-		} else if (classic) {
-			want (items (next_item (1, 0, 1), -1),
-			      "Ctrl+Shift+Down flips the clicked item out and the next one down in");
-		} else if (anywhere) {
-			want (run_of (1, next_item (1, 0, 1), -1), "Ctrl+Shift+Down adds the run to the next item down");
-		} else {
-			want (items (1, next_item (1, 0, 1), -1), "Ctrl+Shift+Down adds the next item down");
-		}
-		click (0, 0);
-		key (GDK_KEY_Page_Down, 0);
-		/* Every row is in sight, and v1's icon views don't take the key. */
-		if (list_mode) {
-			want (items (last, -1), "Page Down selects the last row in sight alone");
-		} else if (anywhere) {
-			want (items (page_end (0, 1), -1), "Page Down selects the farthest item a page on alone");
-		} else {
-			want (items (0, -1), "Page Down leaves the selection alone");
-		}
-		click (3, 0);
-		key (GDK_KEY_Home, GDK_CONTROL_MASK);
-		if (anywhere) {
-			want (items (0, -1), "Ctrl+Home selects the first item alone, as Home does");
-			key (GDK_KEY_space, GDK_CONTROL_MASK);
-			want (g_strdup (""), "and Ctrl+Space then takes it out");
-		} else {
-			want (items (3, -1), "Ctrl+Home leaves the selection alone");
-			key (GDK_KEY_space, GDK_CONTROL_MASK);
-			want (items (0, 3, -1), "and Ctrl+Space then adds the first item");
-		}
-		if (!list_mode) {
-			click (2, 0);
-			key (GDK_KEY_Right, GDK_CONTROL_MASK);
-			want (items (2, -1), "Ctrl+Right leaves the selection alone");
-			key (GDK_KEY_space, GDK_CONTROL_MASK);
-			want (items (2, next_item (2, 1, 0), -1), "and Ctrl+Space then adds the next item over");
-		}
-		click (last, 0);
-		key (GDK_KEY_Page_Up, 0);
-		if (list_mode) {
-			want (items (0, -1), "Page Up selects the first row in sight alone");
-		} else if (anywhere) {
-			want (items (page_end (last, -1), -1), "Page Up selects the farthest item a page back alone");
-		} else {
-			want (items (last, -1), "Page Up leaves the selection alone");
-		}
-		click (2, 0);
-		key (GDK_KEY_Tab, 0);
-		want (items (2, -1), "Tab leaves the selection alone");
-		/* Upstream's Tab leaves the focus in the view, since its tab
-		   notebook's Ctrl+Tab handler takes every focus move. Ours lets it
-		   through in every model (#2026102016594200). */
-		report (!gtk_widget_has_focus (pane), "and takes the keyboard focus out of the view");
-		gtk_widget_grab_focus (pane);
-		if (!list_mode) {
-			click (2, 0);
-			key (GDK_KEY_Right, GDK_SHIFT_MASK);
-			want (run_of (2, next_item (2, 1, 0), -1), "Shift+Right selects the run to the next item over");
-			key (GDK_KEY_Left, GDK_SHIFT_MASK);
-			want (items (2, -1), "and Shift+Left takes it back");
-		}
-		if (anywhere && list_mode) {
-			anywhere_list_keys ();
-		} else if (anywhere && compact_mode) {
-			anywhere_compact_keys ();
-		} else if (anywhere) {
-			anywhere_icon_keys ();
-		}
-		break;
-	case 27:
-		click (0, 0);
-		for (i = 0; typed[i] != '\0'; i++) {
-			key (gdk_unicode_to_keyval ((guint32) typed[i]), 0);
-		}
-		break;
-	case 28:
-		if (!test_probe_is_selected (pane, 7) && waited < test_probe_limit (20)) {
-			return FALSE;
-		}
-		want (items (7, -1), "typing a name selects the first item it matches alone");
-		key (GDK_KEY_Escape, 0);
-		break;
-
-	/* Focus, then the folder tree. */
-	case 29:
-		if (tree == NULL) {
-			report (FALSE, "the folder tree is showing");
-			finish ();
-			return TRUE;
-		}
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		click (1, 0);
-		report (gtk_widget_has_focus (pane), "a click in the view takes the keyboard focus from the tree");
-		want (items (1, -1), "and selects as usual");
-		break;
-	case 30:
-		glib_handler = g_log_set_handler ("GLib", G_LOG_LEVEL_CRITICAL, count_glib_critical, NULL);
-		note_title ();
-		click_tree_row (tree, "0", 0);
-		report (gtk_widget_has_focus (GTK_WIDGET (tree)), "a click in the tree takes the keyboard focus");
-		want_tree (tree, "0", "and selects the row");
-		break;
-	case 31:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (TRUE, "and opens its folder");
-		note_title ();
-		key (GDK_KEY_Down, 0);
-		want_tree (tree, "0:0", "Down in the tree selects the next row");
-		break;
-	case 32:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (TRUE, "and opens its folder");
-		note_title ();
-		key (GDK_KEY_Up, 0);
-		want_tree (tree, "0", "Up in the tree selects the row above");
-		break;
-	case 33:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (TRUE, "and opens its folder");
-		note_title ();
-		key (GDK_KEY_Down, GDK_SHIFT_MASK);
-		want_tree (tree, "0:0", "Shift+Down in the tree moves the one selected row");
-		break;
-	case 34:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (TRUE, "and opens its folder");
-		click_tree_row (tree, "0:0", GDK_CONTROL_MASK);
-		want_tree (tree, "", "Ctrl+click on the selected tree row unselects it");
-		break;
-	case 35:
-		note_title ();
-		click_tree_row (tree, "0", 0);
-		break;
-	case 36: {
-		/* The tree has one column, so Left and Right have nowhere to go,
-		   but Nemo Anywhere's close and open the row (#2026102018234900). */
-		GtkTreePath *home = gtk_tree_path_new_from_string ("0");
-
-		if (!title_changed ()) {
-			gtk_tree_path_free (home);
-			return FALSE;
-		}
-		key (GDK_KEY_Left, 0);
-		want_tree (tree, "0", anywhere ? "Left in the tree keeps the row selected" :
-			   "Left in the tree changes nothing");
-		report (gtk_tree_view_row_expanded (tree, home) != anywhere,
-			anywhere ? "and closes it" : "and leaves the row open");
-		key (GDK_KEY_Right, 0);
-		want_tree (tree, "0", anywhere ? "and Right opens it again" : "nor does Right");
-		key (GDK_KEY_Escape, 0);
-		want_tree (tree, "0", "nor Escape");
-		report (gtk_tree_view_row_expanded (tree, home), "and the row is still open");
-		gtk_tree_path_free (home);
-		{
-			GtkTreePath *row = gtk_tree_path_new_from_string ("0");
-			GdkWindow *tree_bin = gtk_tree_view_get_bin_window (tree);
-			GdkRectangle area;
-
-			gtk_tree_view_get_cell_area (tree, row, gtk_tree_view_get_expander_column (tree), &area);
-			gtk_tree_path_free (row);
-			stamp += 1000;
-			press (tree_bin, 3, area.x + 30, area.y + area.height / 2, 0);
-			menu_on_press = test_probe_shown_menu () != NULL;
-			send (tree_bin, GDK_BUTTON_RELEASE, 3, area.x + 30, area.y + area.height / 2,
-			      GDK_BUTTON3_MASK);
-			report (test_probe_shown_menu () != NULL, "a right-click in the tree opens its menu");
-			report (menu_on_press == classic, classic ? "on the press" : "on the release");
-			test_probe_close_menu ();
-			want_tree (tree, "0", "and leaves the row selected");
-		}
-		g_log_remove_handler ("GLib", glib_handler);
-		/* Upstream's do, the timer bug Nemo Classic doesn't keep. */
-		report (glib_criticals == 0, "the tree steps log no GLib criticals");
-		break;
+		click (6, GDK_CONTROL_MASK);
+		click (3, GDK_CONTROL_MASK);
+		click (6, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+		want (run_of (2, 6, -1), "a Ctrl+Shift+click on a selected item adds the run from the anchor");
+		click (0, GDK_SHIFT_MASK);
+		want (run_of (0, 3, -1), "and the anchor stays");
 	}
-
-	/* Opening, in the home folder: the config, data and cache folders the
-	   test makes, the test folder, whatever else the box adds, then the
-	   probe's own output file. A new folder can mean a new view. */
-	case 37:
-		pane = NULL;
-		if (!find_pane () || item_named ("data") < 0 || item_named (folder_name) < 0) {
-			return FALSE;
-		}
-		if (anywhere) {
-			/* The tree still has the focus, on the viewed folder, so every
-			   item takes the mark (#2026111013031729). */
-			char *all = run_of (0, test_probe_item_count (pane) - 1, -1);
-			char *marked = marks ();
-			char *line = g_strdup_printf ("with the tree focused on the viewed folder, every item is marked "
-						      "(marked %s, want %s)", marked, all);
-
-			report (gtk_widget_has_focus (GTK_WIDGET (tree)) && strcmp (marked, all) == 0, line);
-			g_free (line);
-			g_free (marked);
-			g_free (all);
-		}
-		note_title ();
-		click (item_named ("data"), 0);
-		if (anywhere) {
-			want (items (item_named ("data"), -1), "a click in the view takes the marks back to its selection");
-		}
-		gtk_widget_grab_focus (pane);
-		key (GDK_KEY_Return, 0);
-		break;
-	case 38:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "data"),
-			"Enter opens the selected folder");
-		note_title ();
-		/* Nemo Anywhere's tree leaves nothing selected (#2026102018234901),
-		   so there the way back is Up. */
-		if (anywhere) {
-			key (GDK_KEY_Up, GDK_MOD1_MASK);
-		} else {
-			click_tree_row (tree, "0", 0);
-		}
-		break;
-	case 39:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		pane = NULL;
-		if (!find_pane () || (home_item = item_named ("data")) < 0) {
-			return FALSE;
-		}
-		if (!test_probe_is_selected (pane, home_item) && waited < test_probe_limit (30)) {
-			return FALSE;
-		}
-		want (items (home_item, -1), "coming back selects the folder just left");
-		tabs_before = tab_count ();
-		item_point (home_item, &x, &y);
-		stamp += 1000;
-		press_release (bin, 2, x, y, 0);
-		break;
-	case 40:
-		/* Nothing may come, so give it time to. */
-		if (waited < 15) {
-			return FALSE;
-		}
-		report (tab_count () == tabs_before + (list_mode ? 0 : 1),
-			list_mode ? "a middle click on a folder opens no tab, that takes two" :
-				    "a middle click on a folder opens it in a new tab");
-		want (items (home_item, -1), "and leaves it selected");
-		click (item_named ("config"), 0);
-		tabs_before = tab_count ();
-		key (GDK_KEY_Return, GDK_SHIFT_MASK);
-		break;
-	case 41:
-		if (tab_count () != tabs_before + 1) {
-			return FALSE;
-		}
-		report (TRUE, "Shift+Enter opens the selected folder in a new tab");
-		click (0, 0);
-		key (GDK_KEY_space, 0);
-		want (items (0, -1), "Space leaves the selection alone");
-		tabs_before = tab_count ();
-		key (GDK_KEY_space, GDK_SHIFT_MASK);
-		break;
-	case 42:
-		if (tab_count () != tabs_before + 1) {
-			return FALSE;
-		}
-		report (TRUE, "Shift+Space opens it in a new tab too");
-		report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "Home"),
-			"and new tabs open behind this one");
-		note_title ();
-		item_point (item_named (folder_name), &x, &y);
-		stamp += 1000;
-		press_release (bin, 1, x, y, 0);
-		press_release (bin, 1, x, y, 0);
-		break;
-	case 43:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), folder_name),
-			"a double-click opens the folder");
-		finish ();
-		return TRUE;
-	}
-
-	return TRUE;
+	return NEXT;
 }
+
+static Outcome
+blank_clicks (void)
+{
+	if (!click_blank (0)) {
+		report (FALSE, "there is a spot clear of the items");
+		return NEXT;
+	}
+	want (g_strdup (""), "a click on empty space clears the selection");
+	/* Upstream's list clears it even with Ctrl, and its icon views keep
+	   it with Shift too. */
+	click (1, 0);
+	click_blank (GDK_CONTROL_MASK);
+	if (list_mode && classic) {
+		want (g_strdup (""), "and so does a Ctrl+click there");
+	} else {
+		want (items (1, -1), "a Ctrl+click there keeps it");
+	}
+	click (1, 0);
+	click_blank (GDK_SHIFT_MASK);
+	if (!list_mode && classic) {
+		want (items (1, -1), "a Shift+click there keeps it");
+	} else {
+		want (g_strdup (""), "a Shift+click there clears it");
+	}
+	return NEXT;
+}
+
+static Outcome
+right_click_selected (void)
+{
+	double x, y;
+
+	test_probe_close_menu ();
+	click (1, 0);
+	click (2, GDK_CONTROL_MASK);
+	item_point (2, &x, &y);
+	right_click (bin, x, y);
+	return NEXT;
+}
+
+static Outcome
+selected_item_menu (void)
+{
+	if (test_probe_shown_menu () == NULL) {
+		return WAIT;
+	}
+	report (TRUE, "a right-click on a selected item opens the menu");
+	report (menu_on_press == classic, classic ? "on the press" : "on the release");
+	want (items (1, 2, -1), "and keeps the selection");
+	test_probe_close_menu ();
+	return NEXT;
+}
+
+static Outcome
+right_click_unselected (void)
+{
+	double x, y;
+
+	item_point (4, &x, &y);
+	right_click (bin, x, y);
+	return NEXT;
+}
+
+static Outcome
+unselected_item_menu (void)
+{
+	if (test_probe_shown_menu () == NULL) {
+		return WAIT;
+	}
+	want (items (4, -1), "a right-click on an item not selected selects it alone first");
+	test_probe_close_menu ();
+	return NEXT;
+}
+
+/* The keys. */
+
+static Outcome
+key_down (void)
+{
+	click (2, 0);
+	key (GDK_KEY_Down, 0);
+	want (items (next_item (2, 0, 1), -1), "Down selects the next item down alone");
+	return NEXT;
+}
+
+static Outcome
+key_up (void)
+{
+	key (GDK_KEY_Up, 0);
+	want (items (2, -1), "Up selects the next item up alone");
+	return NEXT;
+}
+
+static Outcome
+key_right (void)
+{
+	key (GDK_KEY_Right, 0);
+	want (items (list_mode ? 2 : next_item (2, 1, 0), -1),
+	      list_mode ? "Right on a file row changes nothing" : "Right selects the next item over alone");
+	return NEXT;
+}
+
+static Outcome
+key_left (void)
+{
+	key (GDK_KEY_Left, 0);
+	want (items (2, -1), list_mode ? "nor does Left" : "Left selects the next item back alone");
+	return NEXT;
+}
+
+static Outcome
+key_end (void)
+{
+	key (GDK_KEY_End, 0);
+	want (items (last_item (), -1), "End selects the last item alone");
+	return NEXT;
+}
+
+static Outcome
+key_home (void)
+{
+	key (GDK_KEY_Home, 0);
+	want (items (0, -1), "Home selects the first item alone");
+	return NEXT;
+}
+
+static Outcome
+shift_down (void)
+{
+	click (2, 0);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want (run_of (2, next_item (next_item (2, 0, 1), 0, 1), -1),
+	      "Shift+Down twice selects the run from the clicked item");
+	return NEXT;
+}
+
+static Outcome
+shift_up (void)
+{
+	key (GDK_KEY_Up, GDK_SHIFT_MASK);
+	want (run_of (2, next_item (2, 0, 1), -1), "Shift+Up takes the run back one");
+	return NEXT;
+}
+
+static Outcome
+ctrl_down (void)
+{
+	click (5, 0);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK);
+	want (items (5, -1), "Ctrl+Down leaves the selection alone");
+	return NEXT;
+}
+
+static Outcome
+ctrl_space_adds (void)
+{
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (items (5, next_item (5, 0, 1), -1), "Ctrl+Space then adds the item Ctrl+Down went to");
+	return NEXT;
+}
+
+static Outcome
+ctrl_space_takes_out (void)
+{
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (items (5, -1), "and a second Ctrl+Space takes it out");
+	return NEXT;
+}
+
+static Outcome
+click_in_run (void)
+{
+	click (1, 0);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	click (1, 0);
+	want (items (1, -1), "a click on one item of a selection selects it alone");
+	key (GDK_KEY_Down, 0);
+	/* v1's list keeps its keyboard cursor on the row Shift+Down reached.
+	   Nemo Anywhere counts from the selection. */
+	want (items (list_mode && !anywhere ? 4 : next_item (1, 0, 1), -1),
+	      list_mode && !anywhere ? "and Down then counts from where Shift+Down left the cursor" :
+				       "and Down then counts from the clicked item");
+	return NEXT;
+}
+
+static Outcome
+select_all (void)
+{
+	key (GDK_KEY_a, GDK_CONTROL_MASK);
+	want (run_of (0, last_item (), -1), "Ctrl+A selects everything");
+	if (!anywhere) {
+		report (menu_entry_shown ("Select all") && menu_entry_shown ("Invert selection") &&
+			!menu_entry_shown ("Select none"),
+			"the Edit menu has Select all and Invert selection, and no Select none");
+		return NEXT;
+	}
+	report (menu_entry_shown ("Select all") && menu_entry_shown ("Select none") &&
+		menu_entry_shown ("Invert selection"),
+		"the Edit menu has Select all, Select none and Invert selection");
+	if (menu_entry ("Select none") != NULL) {
+		gtk_menu_item_activate (GTK_MENU_ITEM (menu_entry ("Select none")));
+	}
+	want (g_strdup (""), "Select none clears the selection");
+	key (GDK_KEY_a, GDK_CONTROL_MASK);
+	want (run_of (0, last_item (), -1), "and Ctrl+A then selects everything again");
+	return NEXT;
+}
+
+/* With everything selected, since Ctrl+A. The line is written at idle, so it may not be there yet. */
+static Outcome
+status_line (void)
+{
+	gboolean selected = strstr (status_text (), " selected") != NULL;
+	gboolean acts_on = g_str_has_prefix (status_text (), "Ready to act on ") &&
+			   strstr (status_text (), ";  Free space: ") != NULL;
+	char *line;
+
+	if ((!selected || acts_on != anywhere) && waited < test_probe_limit (20)) {
+		return WAIT;
+	}
+	line = g_strdup_printf ("%s (\"%s\")",
+		anywhere ? "the status bar says what a command would act on" :
+			   "the status bar gives the selected count without \"Ready to act on\"",
+		status_text ());
+	report (selected && acts_on == anywhere, line);
+	g_free (line);
+	return NEXT;
+}
+
+static void
+invert (void)
+{
+	click (2, 0);
+	key (GDK_KEY_I, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	want (run_of (0, last_item (), 2), "Ctrl+Shift+I inverts the selection");
+	key (GDK_KEY_i, GDK_CONTROL_MASK);
+}
+
+/* Nemo Anywhere v1 and Nemo Classic keep Ctrl+I for Properties. */
+static Outcome
+status_line_and_ctrl_i (void)
+{
+	GtkWidget *properties;
+
+	if (!primary_i_sent) {
+		if (status_line () == WAIT) {
+			return WAIT;
+		}
+		invert ();
+		primary_i_sent = TRUE;
+	}
+	if (anywhere) {
+		want (items (2, -1), "Ctrl+I inverts it too");
+		key (GDK_KEY_i, GDK_CONTROL_MASK);
+		want (run_of (0, last_item (), 2), "and a second Ctrl+I inverts it back");
+		return NEXT;
+	}
+	properties = test_probe_window ("NemoPropertiesWindow");
+	if (properties == NULL && waited < test_probe_limit (50)) {
+		return WAIT;
+	}
+	report (properties != NULL, "Ctrl+I opens Properties");
+	if (properties != NULL) {
+		gtk_widget_destroy (properties);
+	}
+	want (run_of (0, last_item (), 2), "and leaves the selection alone");
+	return NEXT;
+}
+
+static void
+escape_and_ends (void)
+{
+	key (GDK_KEY_Escape, 0);
+	if (classic) {
+		want (run_of (0, last_item (), 2), "Escape leaves the selection alone");
+	} else {
+		want (g_strdup (""), "Escape clears the selection");
+	}
+	click (0, 0);
+	key (GDK_KEY_End, GDK_SHIFT_MASK);
+	want (run_of (0, last_item (), -1), "Shift+End selects the run to the last item");
+	key (GDK_KEY_Home, GDK_SHIFT_MASK);
+	want (items (0, -1), "and Shift+Home takes it back to the first");
+}
+
+static void
+ctrl_end (void)
+{
+	click (3, 0);
+	key (GDK_KEY_End, GDK_CONTROL_MASK);
+	if (anywhere) {
+		want (items (last_item (), -1), "Ctrl+End selects the last item alone, as End does");
+		key (GDK_KEY_space, GDK_CONTROL_MASK);
+		want (g_strdup (""), "and Ctrl+Space then takes it out");
+	} else {
+		want (items (3, -1), "Ctrl+End leaves the selection alone");
+		key (GDK_KEY_space, GDK_CONTROL_MASK);
+		want (items (3, last_item (), -1), "and Ctrl+Space then adds the last item");
+	}
+}
+
+static void
+ctrl_shift_down (void)
+{
+	click (1, 0);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	/* Upstream's keyboard band flips what it crosses against what
+	   was selected when the last mouse band began, item 1 here
+	   (the Shift+click on empty space). */
+	if (list_mode && !anywhere) {
+		want (items (1, -1), "Ctrl+Shift+Down leaves the list's selection alone");
+	} else if (classic) {
+		want (items (next_item (1, 0, 1), -1),
+		      "Ctrl+Shift+Down flips the clicked item out and the next one down in");
+	} else if (anywhere) {
+		want (run_of (1, next_item (1, 0, 1), -1), "Ctrl+Shift+Down adds the run to the next item down");
+	} else {
+		want (items (1, next_item (1, 0, 1), -1), "Ctrl+Shift+Down adds the next item down");
+	}
+}
+
+/* Every row is in sight, and v1's icon views don't take the key. */
+static void
+page_down (void)
+{
+	click (0, 0);
+	key (GDK_KEY_Page_Down, 0);
+	if (list_mode) {
+		want (items (last_item (), -1), "Page Down selects the last row in sight alone");
+	} else if (anywhere) {
+		want (items (page_end (0, 1), -1), "Page Down selects the farthest item a page on alone");
+	} else {
+		want (items (0, -1), "Page Down leaves the selection alone");
+	}
+}
+
+static void
+ctrl_home (void)
+{
+	click (3, 0);
+	key (GDK_KEY_Home, GDK_CONTROL_MASK);
+	if (anywhere) {
+		want (items (0, -1), "Ctrl+Home selects the first item alone, as Home does");
+		key (GDK_KEY_space, GDK_CONTROL_MASK);
+		want (g_strdup (""), "and Ctrl+Space then takes it out");
+	} else {
+		want (items (3, -1), "Ctrl+Home leaves the selection alone");
+		key (GDK_KEY_space, GDK_CONTROL_MASK);
+		want (items (0, 3, -1), "and Ctrl+Space then adds the first item");
+	}
+}
+
+static void
+ctrl_right (void)
+{
+	click (2, 0);
+	key (GDK_KEY_Right, GDK_CONTROL_MASK);
+	want (items (2, -1), "Ctrl+Right leaves the selection alone");
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (items (2, next_item (2, 1, 0), -1), "and Ctrl+Space then adds the next item over");
+}
+
+static void
+page_up (void)
+{
+	int last = last_item ();
+
+	click (last, 0);
+	key (GDK_KEY_Page_Up, 0);
+	if (list_mode) {
+		want (items (0, -1), "Page Up selects the first row in sight alone");
+	} else if (anywhere) {
+		want (items (page_end (last, -1), -1), "Page Up selects the farthest item a page back alone");
+	} else {
+		want (items (last, -1), "Page Up leaves the selection alone");
+	}
+}
+
+static void
+tab_out (void)
+{
+	click (2, 0);
+	key (GDK_KEY_Tab, 0);
+	want (items (2, -1), "Tab leaves the selection alone");
+	/* Upstream's Tab leaves the focus in the view, since its tab
+	   notebook's Ctrl+Tab handler takes every focus move. Ours lets it
+	   through in every model (#2026102016594200). */
+	report (!gtk_widget_has_focus (pane), "and takes the keyboard focus out of the view");
+	gtk_widget_grab_focus (pane);
+}
+
+static void
+shift_sideways (void)
+{
+	click (2, 0);
+	key (GDK_KEY_Right, GDK_SHIFT_MASK);
+	want (run_of (2, next_item (2, 1, 0), -1), "Shift+Right selects the run to the next item over");
+	key (GDK_KEY_Left, GDK_SHIFT_MASK);
+	want (items (2, -1), "and Shift+Left takes it back");
+}
+
+/* All in one tick, so nothing of the program's runs in between. */
+static Outcome
+more_keys (void)
+{
+	escape_and_ends ();
+	ctrl_end ();
+	ctrl_shift_down ();
+	page_down ();
+	ctrl_home ();
+	if (!list_mode) {
+		ctrl_right ();
+	}
+	page_up ();
+	tab_out ();
+	if (!list_mode) {
+		shift_sideways ();
+	}
+	if (anywhere && list_mode) {
+		anywhere_list_keys ();
+	} else if (anywhere && compact_mode) {
+		anywhere_compact_keys ();
+	} else if (anywhere) {
+		anywhere_icon_keys ();
+	}
+	return NEXT;
+}
+
+static Outcome
+type_a_name (void)
+{
+	static const char typed[] = "file-07";
+	int i;
+
+	click (0, 0);
+	for (i = 0; typed[i] != '\0'; i++) {
+		key (gdk_unicode_to_keyval ((guint32) typed[i]), 0);
+	}
+	return NEXT;
+}
+
+static Outcome
+typed_name_selected (void)
+{
+	if (!test_probe_is_selected (pane, 7) && waited < test_probe_limit (20)) {
+		return WAIT;
+	}
+	want (items (7, -1), "typing a name selects the first item it matches alone");
+	key (GDK_KEY_Escape, 0);
+	return NEXT;
+}
+
+/* Focus, then the folder tree. */
+
+static Outcome
+focus_from_tree (void)
+{
+	GtkTreeView *tree = folder_tree ();
+
+	if (tree == NULL) {
+		report (FALSE, "the folder tree is showing");
+		return END;
+	}
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	click (1, 0);
+	report (gtk_widget_has_focus (pane), "a click in the view takes the keyboard focus from the tree");
+	want (items (1, -1), "and selects as usual");
+	return NEXT;
+}
+
+static Outcome
+tree_click (void)
+{
+	GtkTreeView *tree = folder_tree ();
+
+	glib_handler = g_log_set_handler ("GLib", G_LOG_LEVEL_CRITICAL, count_glib_critical, NULL);
+	note_title ();
+	click_tree_row (tree, "0", 0);
+	report (gtk_widget_has_focus (GTK_WIDGET (tree)), "a click in the tree takes the keyboard focus");
+	want_tree (tree, "0", "and selects the row");
+	return NEXT;
+}
+
+static Outcome
+tree_down (void)
+{
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (TRUE, "and opens its folder");
+	note_title ();
+	key (GDK_KEY_Down, 0);
+	want_tree (folder_tree (), "0:0", "Down in the tree selects the next row");
+	return NEXT;
+}
+
+static Outcome
+tree_up (void)
+{
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (TRUE, "and opens its folder");
+	note_title ();
+	key (GDK_KEY_Up, 0);
+	want_tree (folder_tree (), "0", "Up in the tree selects the row above");
+	return NEXT;
+}
+
+static Outcome
+tree_shift_down (void)
+{
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (TRUE, "and opens its folder");
+	note_title ();
+	key (GDK_KEY_Down, GDK_SHIFT_MASK);
+	want_tree (folder_tree (), "0:0", "Shift+Down in the tree moves the one selected row");
+	return NEXT;
+}
+
+static Outcome
+tree_ctrl_click (void)
+{
+	GtkTreeView *tree = folder_tree ();
+
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (TRUE, "and opens its folder");
+	click_tree_row (tree, "0:0", GDK_CONTROL_MASK);
+	want_tree (tree, "", "Ctrl+click on the selected tree row unselects it");
+	return NEXT;
+}
+
+static Outcome
+back_to_home (void)
+{
+	note_title ();
+	click_tree_row (folder_tree (), "0", 0);
+	return NEXT;
+}
+
+static void
+tree_menu (GtkTreeView *tree)
+{
+	double x, y;
+
+	tree_row_point (tree, "0", &x, &y);
+	right_click (gtk_tree_view_get_bin_window (tree), x, y);
+	report (test_probe_shown_menu () != NULL, "a right-click in the tree opens its menu");
+	report (menu_on_press == classic, classic ? "on the press" : "on the release");
+	test_probe_close_menu ();
+	want_tree (tree, "0", "and leaves the row selected");
+}
+
+/* The tree has one column, so Left and Right have nowhere to go,
+   but Nemo Anywhere's close and open the row (#2026102018234900). */
+static Outcome
+tree_sideways_and_menu (void)
+{
+	GtkTreeView *tree = folder_tree ();
+	GtkTreePath *home;
+
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	home = gtk_tree_path_new_from_string ("0");
+	key (GDK_KEY_Left, 0);
+	want_tree (tree, "0", anywhere ? "Left in the tree keeps the row selected" :
+		   "Left in the tree changes nothing");
+	report (gtk_tree_view_row_expanded (tree, home) != anywhere,
+		anywhere ? "and closes it" : "and leaves the row open");
+	key (GDK_KEY_Right, 0);
+	want_tree (tree, "0", anywhere ? "and Right opens it again" : "nor does Right");
+	key (GDK_KEY_Escape, 0);
+	want_tree (tree, "0", "nor Escape");
+	report (gtk_tree_view_row_expanded (tree, home), "and the row is still open");
+	gtk_tree_path_free (home);
+	tree_menu (tree);
+	g_log_remove_handler ("GLib", glib_handler);
+	/* Upstream's do, the timer bug Nemo Classic doesn't keep. */
+	report (glib_criticals == 0, "the tree steps log no GLib criticals");
+	return NEXT;
+}
+
+/* Opening, in the home folder: the config, data and cache folders the
+   test makes, the test folder, whatever else the box adds, then the
+   probe's own output file. A new folder can mean a new view, so pane is
+   the old one until find_pane has found it. */
+
+/* The tree still has the focus, on the viewed folder, so every
+   item takes the mark (#2026111013031729). */
+static void
+check_all_marked (void)
+{
+	char *all = run_of (0, last_item (), -1);
+	char *marked = marks ();
+	char *line = g_strdup_printf ("with the tree focused on the viewed folder, every item is marked "
+				      "(marked %s, want %s)", marked, all);
+
+	report (gtk_widget_has_focus (GTK_WIDGET (folder_tree ())) && strcmp (marked, all) == 0, line);
+	g_free (line);
+	g_free (marked);
+	g_free (all);
+}
+
+static Outcome
+enter_on_folder (void)
+{
+	if (!find_pane () || item_named ("data") < 0 || item_named (folder_name) < 0) {
+		return WAIT;
+	}
+	if (anywhere) {
+		check_all_marked ();
+	}
+	note_title ();
+	click (item_named ("data"), 0);
+	if (anywhere) {
+		want (items (item_named ("data"), -1), "a click in the view takes the marks back to its selection");
+	}
+	gtk_widget_grab_focus (pane);
+	key (GDK_KEY_Return, 0);
+	return NEXT;
+}
+
+static Outcome
+go_back (void)
+{
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "data"),
+		"Enter opens the selected folder");
+	note_title ();
+	/* Nemo Anywhere's tree leaves nothing selected (#2026102018234901),
+	   so there the way back is Up. */
+	if (anywhere) {
+		key (GDK_KEY_Up, GDK_MOD1_MASK);
+	} else {
+		click_tree_row (folder_tree (), "0", 0);
+	}
+	return NEXT;
+}
+
+static Outcome
+middle_click_folder (void)
+{
+	double x, y;
+
+	if (!title_changed () || !find_pane () || (home_item = item_named ("data")) < 0) {
+		return WAIT;
+	}
+	if (!test_probe_is_selected (pane, home_item) && waited < test_probe_limit (30)) {
+		return WAIT;
+	}
+	want (items (home_item, -1), "coming back selects the folder just left");
+	tabs_before = tab_count ();
+	item_point (home_item, &x, &y);
+	stamp += 1000;
+	press_release (bin, 2, x, y, 0);
+	return NEXT;
+}
+
+static Outcome
+shift_enter_on_folder (void)
+{
+	/* Nothing may come, so give it time to. */
+	if (waited < 15) {
+		return WAIT;
+	}
+	report (tab_count () == tabs_before + (list_mode ? 0 : 1),
+		list_mode ? "a middle click on a folder opens no tab, that takes two" :
+			    "a middle click on a folder opens it in a new tab");
+	want (items (home_item, -1), "and leaves it selected");
+	click (item_named ("config"), 0);
+	tabs_before = tab_count ();
+	key (GDK_KEY_Return, GDK_SHIFT_MASK);
+	return NEXT;
+}
+
+static Outcome
+shift_space_on_folder (void)
+{
+	if (tab_count () != tabs_before + 1) {
+		return WAIT;
+	}
+	report (TRUE, "Shift+Enter opens the selected folder in a new tab");
+	click (0, 0);
+	key (GDK_KEY_space, 0);
+	want (items (0, -1), "Space leaves the selection alone");
+	tabs_before = tab_count ();
+	key (GDK_KEY_space, GDK_SHIFT_MASK);
+	return NEXT;
+}
+
+static Outcome
+double_click_folder (void)
+{
+	double x, y;
+
+	if (tab_count () != tabs_before + 1) {
+		return WAIT;
+	}
+	report (TRUE, "Shift+Space opens it in a new tab too");
+	report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "Home"),
+		"and new tabs open behind this one");
+	note_title ();
+	item_point (item_named (folder_name), &x, &y);
+	stamp += 1000;
+	press_release (bin, 1, x, y, 0);
+	press_release (bin, 1, x, y, 0);
+	return NEXT;
+}
+
+static Outcome
+double_click_opened (void)
+{
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), folder_name),
+		"a double-click opens the folder");
+	return END;
+}
+
+/* Icons are placed a moment after they are listed, so give it a second. */
+static Outcome
+folder_shown (void)
+{
+	const char *title;
+
+	window = test_probe_window ("NemoWindow");
+	title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
+	if (title == NULL || !g_str_has_prefix (title, folder_name)) {
+		return WAIT;
+	}
+	if (!find_pane () || test_probe_item_count (pane) < 8 || waited < 10) {
+		return WAIT;
+	}
+	gtk_widget_grab_focus (pane);
+	return NEXT;
+}
+
+/* Each step waits on what the one before set going, up to 10 seconds, and 20 for the program to start. The name is for one that times out. */
+static const struct {
+	const char *name;
+	Outcome   (*run) (void);
+} steps[] = {
+	{ "the folder showing", folder_shown },
+
+	{ "a click", plain_click },
+	{ "Ctrl+click", ctrl_click_adds },
+	{ "Ctrl+click on a selected item", ctrl_click_takes_out },
+	{ "Shift+click", shift_click },
+	{ "a second Shift+click", second_shift_click },
+	{ "Ctrl+Shift+click", ctrl_shift_click },
+	{ "clicks on empty space", blank_clicks },
+	{ "a right-click on a selected item", right_click_selected },
+	{ "the menu of a selected item", selected_item_menu },
+	{ "a right-click on an item not selected", right_click_unselected },
+	{ "the menu of an item not selected", unselected_item_menu },
+
+	{ "Down", key_down },
+	{ "Up", key_up },
+	{ "Right", key_right },
+	{ "Left", key_left },
+	{ "End", key_end },
+	{ "Home", key_home },
+	{ "Shift+Down", shift_down },
+	{ "Shift+Up", shift_up },
+	{ "Ctrl+Down", ctrl_down },
+	{ "Ctrl+Space", ctrl_space_adds },
+	{ "a second Ctrl+Space", ctrl_space_takes_out },
+	{ "a click in a run", click_in_run },
+	{ "Ctrl+A", select_all },
+	{ "the status bar and Ctrl+I", status_line_and_ctrl_i },
+	{ "the rest of the keys", more_keys },
+	{ "typing a name", type_a_name },
+	{ "the typed name selected", typed_name_selected },
+
+	{ "the focus from the tree", focus_from_tree },
+	{ "a click in the tree", tree_click },
+	{ "Down in the tree", tree_down },
+	{ "Up in the tree", tree_up },
+	{ "Shift+Down in the tree", tree_shift_down },
+	{ "Ctrl+click in the tree", tree_ctrl_click },
+	{ "back to the home folder", back_to_home },
+	{ "Left, Right and the menu in the tree", tree_sideways_and_menu },
+
+	{ "Enter on a folder", enter_on_folder },
+	{ "the way back", go_back },
+	{ "a middle click on a folder", middle_click_folder },
+	{ "Shift+Enter on a folder", shift_enter_on_folder },
+	{ "Shift+Space on a folder", shift_space_on_folder },
+	{ "a double-click on a folder", double_click_folder },
+	{ "the double-clicked folder open", double_click_opened },
+};
 
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (finished) {
-		return G_SOURCE_REMOVE;
-	}
+	Outcome outcome;
+
 	if (++waited > test_probe_limit (step == 0 ? 200 : 100)) {
-		char *line = g_strdup_printf ("timed out at step %d", step);
+		g_autofree char *line = g_strdup_printf ("timed out at %s", steps[step].name);
 
 		report (FALSE, line);
-		g_free (line);
 		test_probe_close_menu ();
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
-
-	if (step == 0) {
-		const char *title;
-
-		window = test_probe_window ("NemoWindow");
-		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		if (title == NULL || !g_str_has_prefix (title, folder_name)) {
-			return G_SOURCE_CONTINUE;
-		}
-		/* Icons are placed a moment after they are listed, so give it a second. */
-		if ((pane == NULL && !find_pane ()) || test_probe_item_count (pane) < 8 || waited < 10) {
-			return G_SOURCE_CONTINUE;
-		}
-		gtk_widget_grab_focus (pane);
-	} else if (test_probe_shown_menu () == NULL && test_probe_grab_held (window, FALSE)) {
-		return G_SOURCE_CONTINUE;
-	} else if (!rules_tick ()) {
+	if (step > 0 && test_probe_shown_menu () == NULL && test_probe_grab_held (window, FALSE)) {
 		return G_SOURCE_CONTINUE;
 	}
 
-	if (finished) {
+	outcome = steps[step].run ();
+	if (outcome == WAIT) {
+		return G_SOURCE_CONTINUE;
+	}
+	if (outcome == END) {
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	step++;
