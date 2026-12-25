@@ -27,6 +27,16 @@
 #include "test-bytes.h"
 #include "test-ole2-writer.h"
 
+typedef struct {
+	gsize       ss;		/* the sector size */
+	GByteArray *body;	/* the sectors, up to the FAT's own */
+	GByteArray *mini;	/* the mini stream */
+	GArray     *fat, *minifat;
+	guint32     minifat_start, n_minifat;
+	guint32     dir_start, dir_sectors;
+	guint32     first_fat, n_fat, n_difat;
+} Writer;
+
 static guint32
 put_chain (GByteArray *body, GArray *table, gsize unit, const guint8 *data, gsize len)
 {
@@ -78,48 +88,52 @@ put_dir_entry (GByteArray *dir, const char *name, guint8 type, guint32 right, gu
 	test_put32 (dir, (guint32) (size >> 32));
 }
 
-/* Returns: (transfer full): unref with g_bytes_unref */
-GBytes *
-test_ole2_write (const OleEntry *entries, guint n_entries, OleLayout *lay)
+/* Small streams go in the mini stream. */
+static void
+put_streams (Writer *w, const OleEntry *entries, guint n_entries, guint32 *starts)
 {
-	gsize ss = (gsize) 1 << lay->shift, per = ss / 4;
-	g_autoptr (GByteArray) body = g_byte_array_new ();
-	g_autoptr (GByteArray) mini = g_byte_array_new ();
-	g_autoptr (GByteArray) minifat_bytes = g_byte_array_new ();
-	g_autoptr (GByteArray) dir = g_byte_array_new ();
-	g_autoptr (GByteArray) out = g_byte_array_new ();
-	g_autoptr (GArray) fat = g_array_new (FALSE, FALSE, sizeof (guint32));
-	g_autoptr (GArray) minifat = g_array_new (FALSE, FALSE, sizeof (guint32));
-	guint32 mini_start, minifat_start, n_minifat, n_fat, n_difat, first_fat, i, j;
-	guint32 first_child[MAX_ENTRIES + 1], next_sibling[MAX_ENTRIES + 1];
-
-	g_assert (n_entries <= MAX_ENTRIES);
+	guint i;
 
 	for (i = 0; i < n_entries; i++) {
 		gsize len = 0;
 		const guint8 *data;
 
 		if (entries[i].data == NULL) {
-			lay->start[i] = ENDOFCHAIN;
+			starts[i] = ENDOFCHAIN;
 			continue;
 		}
 		data = g_bytes_get_data (entries[i].data, &len);
 		if (len < 4096) {
-			lay->start[i] = put_chain (mini, minifat, 64, data, len);
+			starts[i] = put_chain (w->mini, w->minifat, 64, data, len);
 		} else {
-			lay->start[i] = put_chain (body, fat, ss, data, len);
+			starts[i] = put_chain (w->body, w->fat, w->ss, data, len);
 		}
 	}
+}
 
-	mini_start = put_chain (body, fat, ss, mini->data, mini->len);
-	for (i = 0; i < minifat->len; i++) {
-		test_put32 (minifat_bytes, g_array_index (minifat, guint32, i));
+/* The mini stream and its table, in sectors like any other. Returns where the mini stream starts. */
+static guint32
+put_mini_stream (Writer *w)
+{
+	g_autoptr (GByteArray) table = g_byte_array_new ();
+	guint32 start = put_chain (w->body, w->fat, w->ss, w->mini->data, w->mini->len);
+	guint i;
+
+	for (i = 0; i < w->minifat->len; i++) {
+		test_put32 (table, g_array_index (w->minifat, guint32, i));
 	}
-	n_minifat = (guint32) ((minifat_bytes->len + ss - 1) / ss);
-	minifat_start = put_chain (body, fat, ss, minifat_bytes->data, minifat_bytes->len);
+	w->n_minifat = (guint32) ((table->len + w->ss - 1) / w->ss);
+	w->minifat_start = put_chain (w->body, w->fat, w->ss, table->data, table->len);
 
-	/* Each storage's children as a chain through their right links. Index
-	   0 is the top storage, entry i is i + 1. */
+	return start;
+}
+
+/* Each storage's children as a chain through their right links. Index 0 is the top storage, entry i is i + 1. */
+static void
+link_children (const OleEntry *entries, guint n_entries, guint32 *first_child, guint32 *next_sibling)
+{
+	guint i;
+
 	for (i = 0; i <= n_entries; i++) {
 		first_child[i] = FREESECT;
 		next_sibling[i] = FREESECT;
@@ -130,85 +144,136 @@ test_ole2_write (const OleEntry *entries, guint n_entries, OleLayout *lay)
 		next_sibling[i + 1] = first_child[parent];
 		first_child[parent] = i + 1;
 	}
+}
 
-	put_dir_entry (dir, "Root Entry", 5, FREESECT, first_child[0], mini->len > 0 ? mini_start : ENDOFCHAIN, mini->len);
+static void
+put_directory (Writer *w, const OleEntry *entries, guint n_entries, const guint32 *starts, guint32 mini_start)
+{
+	g_autoptr (GByteArray) dir = g_byte_array_new ();
+	guint32 first_child[MAX_ENTRIES + 1], next_sibling[MAX_ENTRIES + 1];
+	guint i;
+
+	link_children (entries, n_entries, first_child, next_sibling);
+	put_dir_entry (dir, "Root Entry", 5, FREESECT, first_child[0], mini_start, w->mini->len);
 	for (i = 0; i < n_entries; i++) {
 		gsize len = entries[i].data != NULL ? g_bytes_get_size (entries[i].data) : 0;
 
-		put_dir_entry (dir, entries[i].name, entries[i].data != NULL ? 2 : 1, next_sibling[i + 1],
-			       first_child[i + 1], lay->start[i], len);
+		put_dir_entry (dir, entries[i].name, entries[i].data != NULL ? 2 : 1, next_sibling[i + 1], first_child[i + 1], starts[i], len);
 	}
-	while (dir->len % ss != 0) {
+	while (dir->len % w->ss != 0) {
 		put_dir_entry (dir, NULL, 0, FREESECT, FREESECT, 0, 0);
 	}
-	lay->dir_start = put_chain (body, fat, ss, dir->data, dir->len);
+	w->dir_sectors = (guint32) (dir->len / w->ss);
+	w->dir_start = put_chain (w->body, w->fat, w->ss, dir->data, dir->len);
+}
 
-	/* Enough FAT sectors to list every sector, themselves and the DIFAT's
-	   included. */
-	n_fat = 1;
+static void
+put_marks (GArray *table, guint32 mark, gsize n)
+{
+	gsize i;
+
+	for (i = 0; i < n; i++) {
+		g_array_append_val (table, mark);
+	}
+}
+
+/* The FAT's own entries, and how many sectors it takes. */
+static void
+put_fat (Writer *w)
+{
+	gsize per = w->ss / 4;
+
+	/* Enough FAT sectors to list every sector, themselves and the DIFAT's included. */
+	w->n_fat = 1;
 	for (;;) {
-		n_difat = n_fat > 109 ? (guint32) ((n_fat - 109 + per - 2) / (per - 1)) : 0;
-		if (fat->len + n_fat + n_difat <= n_fat * per) {
+		w->n_difat = w->n_fat > 109 ? (guint32) ((w->n_fat - 109 + per - 2) / (per - 1)) : 0;
+		if (w->fat->len + w->n_fat + w->n_difat <= w->n_fat * per) {
 			break;
 		}
-		n_fat++;
-	}
-	g_assert (n_fat <= G_N_ELEMENTS (lay->fat_sector));
-
-	first_fat = fat->len;
-	for (i = 0; i < n_fat; i++) {
-		guint32 mark = FATSECT;
-
-		lay->fat_sector[i] = first_fat + i;
-		g_array_append_val (fat, mark);
-	}
-	for (i = 0; i < n_difat; i++) {
-		guint32 mark = DIFSECT;
-
-		g_array_append_val (fat, mark);
-	}
-	lay->n_fat = n_fat;
-	while (fat->len < n_fat * per) {
-		guint32 free_one = FREESECT;
-
-		g_array_append_val (fat, free_one);
+		w->n_fat++;
 	}
 
-	/* The header. */
+	w->first_fat = w->fat->len;
+	put_marks (w->fat, FATSECT, w->n_fat);
+	put_marks (w->fat, DIFSECT, w->n_difat);
+	put_marks (w->fat, FREESECT, w->n_fat * per - w->fat->len);
+}
+
+static void
+put_header (GByteArray *out, const Writer *w, guint shift)
+{
+	guint32 i;
+
 	g_byte_array_append (out, (const guint8 *) "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8);
 	test_put_zeros (out, 16);
 	test_put16 (out, 0x3e);
-	test_put16 (out, lay->shift == 12 ? 4 : 3);
+	test_put16 (out, shift == 12 ? 4 : 3);
 	test_put16 (out, 0xfffe);
-	test_put16 (out, (guint16) lay->shift);
+	test_put16 (out, shift);
 	test_put16 (out, 6);
 	test_put_zeros (out, 6);
-	test_put32 (out, lay->shift == 12 ? (guint32) (dir->len / ss) : 0);
-	test_put32 (out, n_fat);
-	test_put32 (out, lay->dir_start);
+	test_put32 (out, shift == 12 ? w->dir_sectors : 0);
+	test_put32 (out, w->n_fat);
+	test_put32 (out, w->dir_start);
 	test_put32 (out, 0);
 	test_put32 (out, 4096);
-	test_put32 (out, minifat->len > 0 ? minifat_start : ENDOFCHAIN);
-	test_put32 (out, n_minifat);
-	test_put32 (out, n_difat > 0 ? first_fat + n_fat : ENDOFCHAIN);
-	test_put32 (out, n_difat);
+	test_put32 (out, w->minifat->len > 0 ? w->minifat_start : ENDOFCHAIN);
+	test_put32 (out, w->n_minifat);
+	test_put32 (out, w->n_difat > 0 ? w->first_fat + w->n_fat : ENDOFCHAIN);
+	test_put32 (out, w->n_difat);
 	for (i = 0; i < 109; i++) {
-		test_put32 (out, i < n_fat ? first_fat + i : FREESECT);
+		test_put32 (out, i < w->n_fat ? w->first_fat + i : FREESECT);
 	}
-	test_put_zeros (out, ss - out->len);
+	test_put_zeros (out, w->ss - out->len);
+}
 
-	g_byte_array_append (out, body->data, body->len);
-	for (i = 0; i < n_fat * per; i++) {
-		test_put32 (out, g_array_index (fat, guint32, i));
+/* The FAT, then the DIFAT, which lists the FAT sectors the header has no room for. */
+static void
+put_tables (GByteArray *out, const Writer *w)
+{
+	guint32 per = (guint32) (w->ss / 4), i, j;
+
+	for (i = 0; i < w->fat->len; i++) {
+		test_put32 (out, g_array_index (w->fat, guint32, i));
 	}
-	for (i = 0; i < n_difat; i++) {
+	for (i = 0; i < w->n_difat; i++) {
 		for (j = 0; j + 1 < per; j++) {
-			guint32 k = 109 + i * (guint32) (per - 1) + j;
+			guint32 k = 109 + i * (per - 1) + j;
 
-			test_put32 (out, k < n_fat ? first_fat + k : FREESECT);
+			test_put32 (out, k < w->n_fat ? w->first_fat + k : FREESECT);
 		}
-		test_put32 (out, i + 1 < n_difat ? first_fat + n_fat + i + 1 : ENDOFCHAIN);
+		test_put32 (out, i + 1 < w->n_difat ? w->first_fat + w->n_fat + i + 1 : ENDOFCHAIN);
 	}
+}
+
+/* Returns: (transfer full): unref with g_bytes_unref */
+GBytes *
+test_ole2_write (const OleEntry *entries, guint n_entries, OleLayout *lay)
+{
+	g_autoptr (GByteArray) body = g_byte_array_new ();
+	g_autoptr (GByteArray) mini = g_byte_array_new ();
+	g_autoptr (GByteArray) out = g_byte_array_new ();
+	g_autoptr (GArray) fat = g_array_new (FALSE, FALSE, sizeof (guint32));
+	g_autoptr (GArray) minifat = g_array_new (FALSE, FALSE, sizeof (guint32));
+	Writer w = { .ss = (gsize) 1 << lay->shift, .body = body, .mini = mini, .fat = fat, .minifat = minifat };
+	guint i;
+
+	g_assert (n_entries <= MAX_ENTRIES);
+
+	put_streams (&w, entries, n_entries, lay->start);
+	put_directory (&w, entries, n_entries, lay->start, put_mini_stream (&w));
+	put_fat (&w);
+
+	g_assert (w.n_fat <= G_N_ELEMENTS (lay->fat_sector));
+	for (i = 0; i < w.n_fat; i++) {
+		lay->fat_sector[i] = w.first_fat + i;
+	}
+	lay->n_fat = w.n_fat;
+	lay->dir_start = w.dir_start;
+
+	put_header (out, &w, lay->shift);
+	g_byte_array_append (out, body->data, body->len);
+	put_tables (out, &w);
 
 	return g_byte_array_free_to_bytes (g_steal_pointer (&out));
 }
