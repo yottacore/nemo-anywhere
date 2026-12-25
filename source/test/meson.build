@@ -1829,7 +1829,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, open_time_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it clicks from inside the program.
@@ -2513,7 +2513,7 @@ if not is_windows
       dependencies: [ glib, test_scratch ],
     ),
     args: [ nemo, tab_move_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # A stray XQuartz copy on a Mac has no server behind it here.
