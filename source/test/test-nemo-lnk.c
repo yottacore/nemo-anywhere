@@ -410,7 +410,8 @@ test_damaged (void)
 		if (nemo_lnk_parse (copy != NULL ? copy : (const guint8 *) "", cut, &lnk)) {
 			nemo_lnk_clear (&lnk);
 		}
-		}
+		g_free (copy);
+	}
 	check (!nemo_lnk_parse (bytes->data, 0x4b, &lnk));
 
 	for (round = 0; round < 4000; round++) {
@@ -424,7 +425,8 @@ test_damaged (void)
 		if (nemo_lnk_parse (copy, bytes->len, &lnk)) {
 			nemo_lnk_clear (&lnk);
 		}
-		}
+		g_free (copy);
+	}
 
 	bytes->data[4] ^= 1;
 	check (!nemo_lnk_parse (bytes->data, bytes->len, &lnk));
