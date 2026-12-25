@@ -354,7 +354,6 @@ test_edit_keeps_target (const char *dir)
 	g_autofree char *sub = g_build_filename (dir, "keep-sub", NULL);
 	g_autofree char *moved = g_build_filename (sub, "moved.txt", NULL);
 	g_autofree char *saved = NULL;
-	g_autofree char *ours = NULL;
 	g_autoptr (GError) error = NULL;
 	NemoShortcutInfo info;
 	NemoLnk lnk;
@@ -410,7 +409,7 @@ test_edit_keeps_target (const char *dir)
 		nemo_lnk_clear (&lnk);
 	}
 
-	ours = set_local_app_data (saved);
+	g_free (set_local_app_data (saved));
 }
 
 /* The shell can't place one of those, so the target comes from the relative
@@ -498,7 +497,6 @@ test_parts (const char *dir)
 	char *lnk = g_build_filename (dir, "parts.lnk", NULL);
 	char *portable = nemo_lnk_portable_path (doc);
 	g_autofree char *saved = NULL;
-	g_autofree char *ours = NULL;
 	NemoLnk info;
 
 	check (g_file_set_contents (doc, "doc", -1, NULL));
@@ -545,7 +543,7 @@ test_parts (const char *dir)
 	}
 	nemo_lnk_clear (&info);
 
-	ours = set_local_app_data (saved);
+	g_free (set_local_app_data (saved));
 	g_free (portable);
 	g_free (lnk);
 	g_free (doc);
