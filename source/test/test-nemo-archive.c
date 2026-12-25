@@ -1312,45 +1312,81 @@ touch (const char *dir, const char *name)
 	g_free (path);
 }
 
+/* Frees found. */
 static gboolean
-found_in (const char *dir, const char *name)
+found_as (char *found, const char *want)
 {
-	static const char * const names[] = { "rar", NULL };
-	char *want = g_build_filename (dir, name, NULL);
-	char *found = nemo_archive_find_command (names, "WinRAR");
 	gboolean same = found != NULL && g_ascii_strcasecmp (found, want) == 0;
 
 	if (!same) {
 		g_printerr ("found %s, wanted %s\n", found != NULL ? found : "nothing", want);
 	}
 	g_free (found);
-	g_free (want);
 	return same;
 }
 
-/* The program itself before a script of the same name, since cmd ends a .cmd
-   on its own last line's status, which loses rar's: on PATH, then where its
-   installer puts it, then a script on PATH. */
+static gboolean
+found_in (const char *dir, const char *name)
+{
+	static const char * const names[] = { "rar", NULL };
+	g_autofree char *want = g_build_filename (dir, name, NULL);
+
+	return found_as (nemo_archive_find_command (names, "WinRAR"), want);
+}
+
+static const char * const program_roots[] = { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" };
+
+/* PATH and where Windows keeps programs, as they were. */
+typedef struct {
+	char *path;
+	char *roots[G_N_ELEMENTS (program_roots)];
+} Programs;
+
+/* Takes the program folders away. PATH is the caller's to set after. */
+static void
+hide_programs (Programs *saved)
+{
+	guint i;
+
+	saved->path = g_strdup (g_getenv ("PATH"));
+	for (i = 0; i < G_N_ELEMENTS (program_roots); i++) {
+		saved->roots[i] = g_strdup (g_getenv (program_roots[i]));
+		g_unsetenv (program_roots[i]);
+	}
+}
+
+static void
+restore_programs (Programs *saved)
+{
+	guint i;
+
+	g_setenv ("PATH", saved->path, TRUE);
+	g_free (saved->path);
+	for (i = 0; i < G_N_ELEMENTS (program_roots); i++) {
+		if (saved->roots[i] != NULL) {
+			g_setenv (program_roots[i], saved->roots[i], TRUE);
+		} else {
+			g_unsetenv (program_roots[i]);
+		}
+		g_free (saved->roots[i]);
+	}
+}
+
+/* The program itself before a script of the same name, since cmd ends a .cmd on its own last line's status, which loses rar's: on PATH, then where its installer puts it, then a script on PATH. */
 static void
 check_find_command (const char *scratch)
 {
-	static const char * const roots[] = { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" };
 	char *scripts = g_build_filename (scratch, "scripts", NULL);
 	char *exes = g_build_filename (scratch, "exes", NULL);
 	char *programs = g_build_filename (scratch, "programs", NULL);
 	char *installed = g_build_filename (programs, "WinRAR", NULL);
-	char *saved_path = g_strdup (g_getenv ("PATH"));
-	char *saved[G_N_ELEMENTS (roots)];
+	Programs saved;
 	char *path, *gone;
-	guint i;
 
 	touch (scripts, "rar.cmd");
 	touch (exes, "rar.exe");
 	touch (installed, "rar.exe");
-	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
-		saved[i] = g_strdup (g_getenv (roots[i]));
-		g_unsetenv (roots[i]);
-	}
+	hide_programs (&saved);
 	g_setenv ("ProgramW6432", programs, TRUE);
 
 	path = g_strconcat (scripts, ";", exes, NULL);
@@ -1366,16 +1402,7 @@ check_find_command (const char *scratch)
 	check (found_in (scripts, "rar.cmd"));
 	g_free (gone);
 
-	g_setenv ("PATH", saved_path, TRUE);
-	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
-		if (saved[i] != NULL) {
-			g_setenv (roots[i], saved[i], TRUE);
-		} else {
-			g_unsetenv (roots[i]);
-		}
-		g_free (saved[i]);
-	}
-	g_free (saved_path);
+	restore_programs (&saved);
 	g_free (installed);
 	g_free (programs);
 	g_free (exes);
@@ -1392,23 +1419,10 @@ check_not_found (const char *name, char *found)
 	g_free (found);
 }
 
-static gboolean
-found_as (char *found, const char *want)
-{
-	gboolean same = found != NULL && g_ascii_strcasecmp (found, want) == 0;
-
-	if (!same) {
-		g_printerr ("found %s, wanted %s\n", found != NULL ? found : "nothing", want);
-	}
-	g_free (found);
-	return same;
-}
-
 /* A program in the current folder, such as one dropped in Downloads while it's being browsed, is never the one found or run: not an archive tool, a search helper, an action's condition, or any other name looked up. GLib's lookup on Windows checks there right after the exe's own folder. */
 static void
 check_no_current_folder (const char *scratch)
 {
-	static const char * const roots[] = { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" };
 	static const char * const rar_names[] = { "rar", NULL };
 	static const char * const seven_names[] = { "7z", NULL };
 	const char * const condition[] = { "nemo-planted-cond", NULL };
@@ -1416,20 +1430,15 @@ check_no_current_folder (const char *scratch)
 	char *empty = g_build_filename (scratch, "empty", NULL);
 	char *bat = g_build_filename (planted, "nemo-planted-cond.bat", NULL);
 	char *helper = g_build_filename (planted, "nemo-planted-to-txt.bat", NULL);
-	char *saved_path = g_strdup (g_getenv ("PATH"));
-	char *saved[G_N_ELEMENTS (roots)];
+	Programs saved;
 	char *cwd = g_get_current_dir ();
-	guint i;
 
 	touch (planted, "rar.exe");
 	touch (planted, "7z.exe");
 	touch (planted, "nemo-planted-to-txt.bat");
 	check (g_file_set_contents (bat, "@exit /b 0\r\n", -1, NULL));
 	g_mkdir_with_parents (empty, 0700);
-	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
-		saved[i] = g_strdup (g_getenv (roots[i]));
-		g_unsetenv (roots[i]);
-	}
+	hide_programs (&saved);
 	g_setenv ("PATH", empty, TRUE);
 	check (g_chdir (planted) == 0);
 
@@ -1451,16 +1460,7 @@ check_no_current_folder (const char *scratch)
 	check (nemo_launch_win32_pipe (condition, NULL, 30, NULL, NULL, NULL));
 
 	check (g_chdir (cwd) == 0);
-	g_setenv ("PATH", saved_path, TRUE);
-	for (i = 0; i < G_N_ELEMENTS (roots); i++) {
-		if (saved[i] != NULL) {
-			g_setenv (roots[i], saved[i], TRUE);
-		} else {
-			g_unsetenv (roots[i]);
-		}
-		g_free (saved[i]);
-	}
-	g_free (saved_path);
+	restore_programs (&saved);
 	g_free (cwd);
 	g_free (helper);
 	g_free (bat);
