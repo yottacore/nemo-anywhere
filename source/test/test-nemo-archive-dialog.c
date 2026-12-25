@@ -64,11 +64,8 @@
 #include "test-check.h"
 
 typedef struct {
-	GtkWidget *dialog;
-	GtkWidget *expander;
 	int closed_height;
 	int natural;
-	gboolean ran;
 } Probe;
 
 static GtkWidget *
@@ -144,7 +141,7 @@ start_window_manager (void)
 	GdkDisplay *display = gdk_display_get_default ();
 	char *argv[] = { (char *) "openbox", NULL };
 	Display *xdisplay;
-	int i;
+	int i, limit = (int) (100 * test_slowness ());
 
 	if (g_getenv ("NEMO_TEST_OWN_DISPLAY") == NULL || !GDK_IS_X11_DISPLAY (display)) {
 		return 0;
@@ -159,12 +156,83 @@ start_window_manager (void)
 		g_print ("no openbox; the dialog has no frame here\n");
 		return 0;
 	}
-	for (i = 0; i < 100 && !has_window_manager (xdisplay); i++) {
+	for (i = 0; i < limit && !has_window_manager (xdisplay); i++) {
 		g_usleep (50000);
 	}
 	check (has_window_manager (xdisplay));
 #endif
 	return pid;
+}
+
+/* pid is what start_window_manager returned, 0 when it started none. */
+static void
+stop_window_manager (GPid pid)
+{
+	if (pid == 0) {
+		return;
+	}
+#ifdef GDK_WINDOWING_X11
+	kill (pid, SIGTERM);
+	g_spawn_close_pid (pid);
+#endif
+}
+
+typedef struct Case Case;
+
+/* What a case does with the dialog once it's up. The dialog is canceled after it, unless it gave an answer of its own. */
+typedef void (*Look) (GtkWidget *dialog, Case *c);
+
+struct Case {
+	gboolean    links_or_folders;
+	const char *volume_size;	/* what the size entry should start with */
+	Look        look;
+	gboolean    answered;
+	gboolean    ran;
+};
+
+static gboolean
+on_dialog (gpointer data)
+{
+	Case *c = data;
+	GtkWidget *dialog = find_dialog ();
+
+	c->ran = TRUE;
+	c->answered = FALSE;
+	check (dialog != NULL);
+	if (dialog == NULL) {
+		return G_SOURCE_REMOVE;
+	}
+	c->look (dialog, c);
+	if (!c->answered) {
+		gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
+	}
+
+	return G_SOURCE_REMOVE;
+}
+
+/* For a look whose own answer should leave the dialog up. */
+static void
+look_again (Case *c, Look look)
+{
+	c->look = look;
+	c->ran = FALSE;
+	g_timeout_add (300, on_dialog, c);
+}
+
+/* Set after the answer, since the next look can run inside it. */
+static void
+answer_ok (GtkWidget *dialog, Case *c)
+{
+	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
+	c->answered = TRUE;
+}
+
+static void
+run_case (Look look, Case *c, GList *files, GFile *dir)
+{
+	look_again (c, look);
+	nemo_archive_dialog_show (NULL, files, dir, FALSE, c->links_or_folders);
+	check (c->ran);
 }
 
 static void
@@ -184,64 +252,54 @@ check_screen (const Probe *probe, int work_height)
 	}
 }
 
-static gboolean
-probe_dialog (gpointer data)
+static void
+probe_dialog (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Probe *probe = data;
+	static Probe probe;
+	GtkWidget *expander;
 	GtkScrolledWindow *scroll;
 	GdkRectangle work, frame;
 	int room;
 
-	probe->ran = TRUE;
-	probe->dialog = find_dialog ();
-	check (probe->dialog != NULL);
-	if (probe->dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
-
 	test_settle ();
 	/* The outer height, since the title bar and borders take screen too. Only
 	   a session with no window manager has none. */
-	gdk_window_get_frame_extents (gtk_widget_get_window (probe->dialog), &frame);
-	probe->closed_height = frame.height;
-	probe->expander = find_type (probe->dialog, GTK_TYPE_EXPANDER);
-	check (probe->expander != NULL);
-	if (probe->expander == NULL) {
-		gtk_dialog_response (GTK_DIALOG (probe->dialog), GTK_RESPONSE_CANCEL);
-		return G_SOURCE_REMOVE;
+	gdk_window_get_frame_extents (gtk_widget_get_window (dialog), &frame);
+	probe.closed_height = frame.height;
+	expander = find_type (dialog, GTK_TYPE_EXPANDER);
+	check (expander != NULL);
+	if (expander == NULL) {
+		return;
 	}
 
-	scroll = GTK_SCROLLED_WINDOW (gtk_bin_get_child (GTK_BIN (probe->expander)));
-	gtk_widget_get_preferred_height (gtk_bin_get_child (GTK_BIN (scroll)), NULL, &probe->natural);
+	scroll = GTK_SCROLLED_WINDOW (gtk_bin_get_child (GTK_BIN (expander)));
+	gtk_widget_get_preferred_height (gtk_bin_get_child (GTK_BIN (scroll)), NULL, &probe.natural);
 
 	/* The fixture only means something if the options wouldn't fit whole on
 	   the short screen. */
-	check (probe->closed_height + probe->natural > 540);
+	check (probe.closed_height + probe.natural > 540);
 
-	check_screen (probe, 540);
-	check_screen (probe, 768);
-	check_screen (probe, 1080);
+	check_screen (&probe, 540);
+	check_screen (&probe, 768);
+	check_screen (&probe, 1080);
 
 	/* Opened for real, on a screen tall enough to fit everything. */
-	gdk_monitor_get_workarea (gdk_display_get_monitor_at_window (gtk_widget_get_display (probe->dialog),
-								     gtk_widget_get_window (probe->dialog)),
+	gdk_monitor_get_workarea (gdk_display_get_monitor_at_window (gtk_widget_get_display (dialog),
+								     gtk_widget_get_window (dialog)),
 				  &work);
-	gtk_expander_set_expanded (GTK_EXPANDER (probe->expander), TRUE);
+	gtk_expander_set_expanded (GTK_EXPANDER (expander), TRUE);
 	test_settle ();
-	room = nemo_archive_options_room (work.height, probe->closed_height);
+	room = nemo_archive_options_room (work.height, probe.closed_height);
 	g_print ("opened on %d px: scroll %d to %d, options want %d\n", work.height,
 		 gtk_scrolled_window_get_min_content_height (scroll),
-		 gtk_scrolled_window_get_max_content_height (scroll), probe->natural);
+		 gtk_scrolled_window_get_max_content_height (scroll), probe.natural);
 	check (gtk_scrolled_window_get_max_content_height (scroll) == room);
-	check (gtk_scrolled_window_get_min_content_height (scroll) == MIN (probe->natural, room));
+	check (gtk_scrolled_window_get_min_content_height (scroll) == MIN (probe.natural, room));
 
-	gdk_window_get_frame_extents (gtk_widget_get_window (probe->dialog), &frame);
+	gdk_window_get_frame_extents (gtk_widget_get_window (dialog), &frame);
 	g_print ("frame %d px tall at %d, work area %d to %d\n", frame.height, frame.y,
 		 work.y, work.y + work.height);
 	check (frame.y >= work.y && frame.y + frame.height <= work.y + work.height);
-
-	gtk_dialog_response (GTK_DIALOG (probe->dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 static GtkWidget *
@@ -265,12 +323,6 @@ find_named (GtkWidget *widget, const char *name)
 
 	return found;
 }
-
-typedef struct {
-	gboolean    links_or_folders;
-	const char *volume_size;	/* what the size entry should start with */
-	gboolean    ran;
-} Case;
 
 static GtkWidget *
 named (GtkWidget *dialog, const char *name)
@@ -321,6 +373,23 @@ click (GtkWidget *dialog, const char *name)
 }
 
 static void
+tick_box (GtkWidget *dialog, const char *name, gboolean on)
+{
+	GtkWidget *widget = named (dialog, name);
+
+	if (widget != NULL) {
+		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (widget), on);
+	}
+}
+
+/* Returns: (transfer none): the volume size as it reads now */
+static const char *
+volume_text (GtkWidget *dialog)
+{
+	return gtk_entry_get_text (GTK_ENTRY (gtk_bin_get_child (GTK_BIN (named (dialog, "volume-size")))));
+}
+
+static void
 set_format (GtkWidget *dialog, const char *id)
 {
 	check (gtk_combo_box_set_active_id (GTK_COMBO_BOX (named (dialog, "format")), id));
@@ -340,17 +409,9 @@ tip_says (GtkWidget *dialog, const char *name, const char *words)
 
 /* The groups show only where there's a link or a folder, and the filesystem
    options are there either way but do nothing for plain files. */
-static gboolean
-probe_groups (gpointer data)
+static void
+probe_groups (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
-
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 
 	check (group_shown (dialog, "symlinks-follow") == c->links_or_folders);
 	check (can_click (dialog, "follow-other") == c->links_or_folders);
@@ -369,28 +430,18 @@ probe_groups (gpointer data)
 	check (is_on (dialog, "follow-nested") == c->links_or_folders);
 #endif
 	check (is_on (dialog, "symlinks-ignore"));
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* A 7z with a password keeps a link's target where the password locks it,
    and the check can't list past it, so with links kept the delete box is
    grayed. Plain files have no link to keep. Store is remembered. The box's
    own name is checked here too. */
-static gboolean
-probe_locked_links (gpointer data)
+static void
+probe_locked_links (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *password;
 	gboolean locks;
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	password = named (dialog, "password");
 	locks = c->links_or_folders && nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) &&
 		(nemo_archive_backend_caps (NEMO_ARCHIVE_FORMAT_7Z, NEMO_ARCHIVE_BACKEND_7Z) &
@@ -410,28 +461,52 @@ probe_locked_links (gpointer data)
 	}
 	gtk_entry_set_text (GTK_ENTRY (password), "");
 	check (can_click (dialog, "delete-originals"));
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
+
+#ifdef G_OS_WIN32
+/* Junctions takes its default from Symlinks by the table, here the library's: a junction as a symlink. */
+static void
+check_junction_stores (GtkWidget *dialog, GtkWidget *password, gboolean seven)
+{
+	set_format (dialog, "zip");
+	click (dialog, "symlinks-store");
+	check (is_on (dialog, "junctions-store-symlink"));
+	check (!can_click (dialog, "junctions-store-junction"));
+	click (dialog, "symlinks-follow");
+	check (is_on (dialog, "junctions-follow"));
+	click (dialog, "symlinks-ignore");
+	check (is_on (dialog, "junctions-ignore"));
+
+	/* A hand change sticks. */
+	click (dialog, "junctions-follow");
+	click (dialog, "symlinks-store");
+	check (is_on (dialog, "junctions-follow"));
+	click (dialog, "symlinks-ignore");
+	check (is_on (dialog, "junctions-follow"));
+
+	click (dialog, "junctions-store-symlink");
+	set_format (dialog, "7z");
+	if (seven) {
+		check (tip_says (dialog, "junctions-store-symlink", "one thread"));
+		gtk_entry_set_text (GTK_ENTRY (password), "secret");
+		check (!can_click (dialog, "junctions-store-symlink"));
+		check (is_on (dialog, "junctions-ignore"));
+		gtk_entry_set_text (GTK_ENTRY (password), "");
+	}
+	check (is_on (dialog, "junctions-store-symlink"));
+}
+#endif
 
 /* A store choice the format and its options can't do is grayed and shows as
    Ignore, and the choice comes back with options that can. 7-Zip plays its
    Windows self here, keeping no links, so a 7z with a password or volumes has
    no store choice left. */
-static gboolean
-probe_stores (gpointer data)
+static void
+probe_stores (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *password;
 	gboolean seven = nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z);
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	password = named (dialog, "password");
 
 	set_format (dialog, "tar");
@@ -460,10 +535,10 @@ probe_stores (gpointer data)
 		check (can_click (dialog, "symlinks-store"));
 		check (is_on (dialog, "symlinks-store"));
 
-		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "split")), TRUE);
+		tick_box (dialog, "split", TRUE);
 		check (!can_click (dialog, "symlinks-store"));
 		check (is_on (dialog, "symlinks-ignore"));
-		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "split")), FALSE);
+		tick_box (dialog, "split", FALSE);
 		check (is_on (dialog, "symlinks-store"));
 	} else {
 		g_printerr ("note: no 7z command here, a 7z with a password not checked\n");
@@ -485,57 +560,20 @@ probe_stores (gpointer data)
 	gtk_entry_set_text (GTK_ENTRY (password), "");
 
 #ifdef G_OS_WIN32
-	/* Junctions takes its default from Symlinks by the table, here the
-	   library's: a junction as a symlink. */
-	set_format (dialog, "zip");
-	click (dialog, "symlinks-store");
-	check (is_on (dialog, "junctions-store-symlink"));
-	check (!can_click (dialog, "junctions-store-junction"));
-	click (dialog, "symlinks-follow");
-	check (is_on (dialog, "junctions-follow"));
-	click (dialog, "symlinks-ignore");
-	check (is_on (dialog, "junctions-ignore"));
-
-	/* A hand change sticks. */
-	click (dialog, "junctions-follow");
-	click (dialog, "symlinks-store");
-	check (is_on (dialog, "junctions-follow"));
-	click (dialog, "symlinks-ignore");
-	check (is_on (dialog, "junctions-follow"));
-
-	click (dialog, "junctions-store-symlink");
-	set_format (dialog, "7z");
-	if (seven) {
-		check (tip_says (dialog, "junctions-store-symlink", "one thread"));
-		gtk_entry_set_text (GTK_ENTRY (password), "secret");
-		check (!can_click (dialog, "junctions-store-symlink"));
-		check (is_on (dialog, "junctions-ignore"));
-		gtk_entry_set_text (GTK_ENTRY (password), "");
-	}
-	check (is_on (dialog, "junctions-store-symlink"));
+	check_junction_stores (dialog, password, seven);
 #endif
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* The decided list, each with its note, the 2 GiB one picked to start with,
    and a remembered size shown as its preset or as it was typed. */
-static gboolean
-probe_volumes (gpointer data)
+static void
+probe_volumes (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *combo;
 	GtkTreeModel *model;
 	GtkTreeIter iter;
 	guint i = 0;
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	combo = named (dialog, "volume-size");
 	model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
 
@@ -554,11 +592,7 @@ probe_volumes (gpointer data)
 	check (i == 8);
 	check (nemo_archive_volume_preset (i, NULL) == NULL);
 
-	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (gtk_bin_get_child (GTK_BIN (combo)))),
-			  c->volume_size) == 0);
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
+	check (g_strcmp0 (volume_text (dialog), c->volume_size) == 0);
 }
 
 /* The first format that can or can't do what's asked, or NULL. */
@@ -590,45 +624,28 @@ marked (GtkWidget *widget)
 					    GTK_STYLE_CLASS_ERROR);
 }
 
-static gboolean
-still_up (gpointer data)
+/* Nothing more to look at, since on_dialog finding the dialog is the check. */
+static void
+still_up (G_GNUC_UNUSED GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
-
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog != NULL) {
-		gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	}
-
-	return G_SOURCE_REMOVE;
 }
 
 /* Splitting is a requirement, so a volume size that can't be read keeps
    Compress grayed and the size marked, rather than writing one file. */
-static gboolean
-probe_unreadable_size (gpointer data)
+static void
+probe_unreadable_size (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *entry;
 	const char *id = format_that (NEMO_ARCHIVE_CAP_SPLIT, TRUE);
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	if (id == NULL) {
 		g_printerr ("note: nothing here splits, volume sizes not checked\n");
-		gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-		return G_SOURCE_REMOVE;
+		return;
 	}
 
 	entry = gtk_bin_get_child (GTK_BIN (named (dialog, "volume-size")));
 	set_format (dialog, id);
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "split")), TRUE);
+	tick_box (dialog, "split", TRUE);
 	check (gtk_widget_get_sensitive (compress_button (dialog)));
 	check (!marked (entry));
 
@@ -643,12 +660,12 @@ probe_unreadable_size (gpointer data)
 
 	/* Not splitting, the size doesn't matter. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "lots");
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "split")), FALSE);
+	tick_box (dialog, "split", FALSE);
 	check (gtk_widget_get_sensitive (compress_button (dialog)));
 	check (!marked (entry));
 
 	/* Nor with a format that can't split. */
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "split")), TRUE);
+	tick_box (dialog, "split", TRUE);
 	check (!gtk_widget_get_sensitive (compress_button (dialog)));
 	if (format_that (NEMO_ARCHIVE_CAP_SPLIT, FALSE) != NULL) {
 		set_format (dialog, format_that (NEMO_ARCHIVE_CAP_SPLIT, FALSE));
@@ -658,11 +675,8 @@ probe_unreadable_size (gpointer data)
 
 	/* Enter or a response from elsewhere doesn't get past it either. */
 	check (!gtk_widget_get_sensitive (compress_button (dialog)));
-	g_timeout_add (300, still_up, c);
-	c->ran = FALSE;
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-
-	return G_SOURCE_REMOVE;
+	look_again (c, still_up);
+	answer_ok (dialog, c);
 }
 
 static gboolean
@@ -719,19 +733,12 @@ check_reset_baseline (GtkWidget *dialog)
 
 /* Everything at its default: Options closed and Reset grayed. A change makes
    Reset do something, and Reset puts it back, password and all. */
-static gboolean
-probe_reset (gpointer data)
+static void
+probe_reset (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *password;
 	const char *id = format_that (NEMO_ARCHIVE_CAP_SOLID | NEMO_ARCHIVE_CAP_PASSWORD, TRUE);
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	password = named (dialog, "password");
 
 	check (!options_open (dialog));
@@ -770,34 +777,23 @@ probe_reset (gpointer data)
 		gtk_entry_set_text (GTK_ENTRY (password), "");
 		check (!can_click (dialog, "reset-options"));
 	}
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* Remembered choices that aren't the defaults open Options by itself, as a
    click would, and Reset drops them from the settings file. */
-static gboolean
-probe_opens_by_itself (gpointer data)
+static void
+probe_opens_by_itself (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	GtkScrolledWindow *scroll;
 	GdkRectangle work, frame;
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 
 	test_settle ();
 	check (options_open (dialog));
 	check (can_click (dialog, "reset-options"));
 	check (is_on (dialog, "symlinks-follow"));
-	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (gtk_bin_get_child (GTK_BIN (
-		named (dialog, "volume-size"))))), "4,095 MiB (max FAT32 size)") == 0);
+	check (g_strcmp0 (volume_text (dialog), "4,095 MiB (max FAT32 size)") == 0);
 
 	/* Opened the way a click opens it: the options scroll in the room the
 	   screen has, and the buttons stay on it. */
@@ -813,33 +809,22 @@ probe_opens_by_itself (gpointer data)
 	test_settle ();
 	check (!options_open (dialog));
 	check (is_on (dialog, "symlinks-ignore"));
-	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (gtk_bin_get_child (GTK_BIN (
-		named (dialog, "volume-size"))))), "2 GiB (old 32-bit tools)") == 0);
+	check (g_strcmp0 (volume_text (dialog), "2 GiB (old 32-bit tools)") == 0);
 	check (!nemo_config_is_set (group, NEMO_ARCHIVE_STATE_KEY_SYMLINKS));
 	check (!nemo_config_is_set (group, NEMO_ARCHIVE_STATE_KEY_SPLIT_SIZE));
 	check (!nemo_config_is_set (group, NEMO_ARCHIVE_STATE_KEY_LOCK));
 	check (!nemo_config_is_set (group, NEMO_ARCHIVE_STATE_KEY_RECOVERY));
 	/* Not under Options. */
 	check (nemo_config_is_set (group, NEMO_ARCHIVE_STATE_KEY_FORMAT));
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* A remembered choice the format turns off still opens Options. It shows off
    and grayed, and comes back with a format that can do it. */
-static gboolean
-probe_forced_off (gpointer data)
+static void
+probe_forced_off (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	const char *can = format_that (NEMO_ARCHIVE_CAP_LOCK, TRUE);
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 
 	test_settle ();
 	check (options_open (dialog));
@@ -856,12 +841,7 @@ probe_forced_off (gpointer data)
 	} else {
 		g_printerr ("note: nothing here locks an archive, switching back not checked\n");
 	}
-
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
-
-static void run_case (GSourceFunc probe, Case *c, GList *files, GFile *dir);
 
 /* The size totals, on a tree with made-up mounts around it: nest and nest2
    in the tree's pool, other on a disk of its own, and share a share. Byte
@@ -999,11 +979,31 @@ tree_mounts (void)
 	return table;
 }
 
+/* Runs the main loop until done says so, for up to 30 s, more on a slow box. Returns the last answer. */
+static gboolean
+wait_until (gboolean (*done) (gpointer data), gpointer data)
+{
+	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
+	gboolean is_done;
+
+	while (!(is_done = done (data)) && g_get_monotonic_time () < end) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+	}
+	return is_done;
+}
+
 static void
 saw_core (gpointer             data,
 	  const ArcScanReport *report)
 {
 	*(ArcScanReport *) data = *report;
+}
+
+static gboolean
+report_done (gpointer data)
+{
+	return ((ArcScanReport *) data)->done;
 }
 
 /* The core's own numbers for the selection, every mix walked. */
@@ -1012,7 +1012,6 @@ core_report (ArcScanReport *report)
 {
 	char *sel = in_tree ("sel");
 	const char *paths[] = { sel, NULL };
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
 	ArcHost host;
 	ArcScan *scan;
 
@@ -1020,10 +1019,7 @@ core_report (ArcScanReport *report)
 	nemo_archive_host_init (&host);
 	scan = arc_scan_new (&host, tree, paths, ARC_FOLLOW_ALL, FALSE, tree_mounts ());
 	arc_scan_start (scan, saw_core, report);
-	while (!report->done && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
+	wait_until (report_done, report);
 	arc_scan_free (scan);
 	g_free (sel);
 
@@ -1078,30 +1074,32 @@ total_wanted (guint follow)
 	return text;
 }
 
+typedef struct {
+	GtkLabel *label;
+	char     *wanted;
+} Total;
+
+static gboolean
+total_there (gpointer data)
+{
+	const Total *total = data;
+	const char *text = gtk_label_get_text (total->label);
+	gsize length = strlen (total->wanted);
+
+	return g_str_has_prefix (text, total->wanted) && (text[length] == '\0' || text[length] == ',');
+}
+
 /* Until the total is the core's for the options as shown, and final. */
 static gboolean
-wait_for_total (GtkWidget *dialog,
-		guint      follow)
+wait_for_total (GtkWidget *dialog, guint follow)
 {
-	GtkLabel *label = GTK_LABEL (named (dialog, "total-size"));
-	char *wanted = total_wanted (follow);
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
-	gboolean there = FALSE;
+	Total total = { GTK_LABEL (named (dialog, "total-size")), total_wanted (follow) };
+	gboolean there = wait_until (total_there, &total);
 
-	while (!there && g_get_monotonic_time () < end) {
-		const char *text = gtk_label_get_text (label);
-
-		there = g_str_has_prefix (text, wanted) &&
-			(text[strlen (wanted)] == '\0' || text[strlen (wanted)] == ',');
-		if (!there) {
-			g_main_context_iteration (NULL, FALSE);
-			g_usleep (2000);
-		}
-	}
 	if (!there) {
-		g_printerr ("follow %u: \"%s\", wanted \"%s\"\n", follow, gtk_label_get_text (label), wanted);
+		g_printerr ("follow %u: \"%s\", wanted \"%s\"\n", follow, gtk_label_get_text (total.label), total.wanted);
 	}
-	g_free (wanted);
+	g_free (total.wanted);
 	return there;
 }
 
@@ -1154,19 +1152,22 @@ changes_shown (GtkWidget *dialog,
 	return all;
 }
 
-/* The total can match a stale report where 2 mixes come to the same, so
-   the changes are waited for too. */
+static gboolean
+changes_there (gpointer data)
+{
+	GtkWidget *dialog = data;
+
+	return changes_shown (dialog, follow_shown (dialog), FALSE);
+}
+
+/* The total can match a stale report where 2 mixes come to the same, so the changes are waited for too. */
 static void
 check_sizes (GtkWidget *dialog)
 {
 	guint follow = follow_shown (dialog);
-	gint64 end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
 
 	check (wait_for_total (dialog, follow));
-	while (!changes_shown (dialog, follow, FALSE) && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
+	wait_until (changes_there, dialog);
 	if (!changes_shown (dialog, follow, TRUE)) {
 		failures++;
 	}
@@ -1174,27 +1175,19 @@ check_sizes (GtkWidget *dialog)
 	check (wait_for_total (dialog, follow));
 }
 
-static gboolean
-still_counting (gpointer data)
+static void
+still_counting (G_GNUC_UNUSED GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
 	check (nemo_archive_dialog_scans_for_test () == 1);
-	return still_up (data);
 }
 
-static gboolean
-probe_sizes (gpointer data)
+static void
+probe_sizes (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
 	GtkWidget *name;
 	const char *label;
 	char *shares;
 
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	check (nemo_archive_dialog_scans_for_test () == 1);
 
 	/* The defaults: nested on, the rest off. */
@@ -1203,7 +1196,7 @@ probe_sizes (gpointer data)
 	/* Wider, then wider again with a format change in the middle. */
 	click (dialog, "symlinks-follow");
 	check_sizes (dialog);
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-other")), TRUE);
+	tick_box (dialog, "follow-other", TRUE);
 	set_format (dialog, "tar");
 	check_sizes (dialog);
 	check (follow_shown (dialog) == (ARC_FOLLOW_ALL));
@@ -1217,9 +1210,9 @@ probe_sizes (gpointer data)
 
 	/* Narrower. */
 #ifdef G_OS_WIN32
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "junctions-ignore")), TRUE);
+	tick_box (dialog, "junctions-ignore", TRUE);
 #else
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-nested")), FALSE);
+	tick_box (dialog, "follow-nested", FALSE);
 #endif
 	check_sizes (dialog);
 
@@ -1227,55 +1220,32 @@ probe_sizes (gpointer data)
 	click (dialog, "symlinks-store");
 	check (is_on (dialog, "symlinks-store"));
 	check_sizes (dialog);
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-other")), FALSE);
+	tick_box (dialog, "follow-other", FALSE);
 	check_sizes (dialog);
 
 	/* Compress that goes back to the dialog keeps counting. */
 	name = named (dialog, "name");
 	gtk_entry_set_text (GTK_ENTRY (name), "");
-	g_timeout_add (300, still_counting, c);
-	c->ran = FALSE;
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-
-	return G_SOURCE_REMOVE;
+	look_again (c, still_counting);
+	answer_ok (dialog, c);
 }
 
 /* Plain files have nothing to follow. */
-static gboolean
-probe_plain_sizes (gpointer data)
+static void
+probe_plain_sizes (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
-
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 
 	check (wait_for_total (dialog, 0));
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* Nothing on a share is walked before Compress. */
-static gboolean
-probe_on_share (gpointer data)
+static void
+probe_on_share (GtkWidget *dialog, G_GNUC_UNUSED Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
-
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 
 	check (nemo_archive_dialog_scans_for_test () == 0);
 	check (g_strcmp0 (gtk_label_get_text (GTK_LABEL (named (dialog, "total-size"))),
 			  "Total size to include: not counted on a share") == 0);
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
-	return G_SOURCE_REMOVE;
 }
 
 /* The window it was opened from closes under it, with a report due. */
@@ -1312,28 +1282,18 @@ probe_close_at_question (gpointer data)
 
 /* Compress with the filesystem options changed from their defaults: what
    the job wrote follows them, not the defaults or Symlinks alone. */
-static gboolean
-probe_to_job (gpointer data)
+static void
+probe_to_job (GtkWidget *dialog, Case *c)
 {
-	Case *c = data;
-	GtkWidget *dialog = find_dialog ();
-
-	c->ran = TRUE;
-	check (dialog != NULL);
-	if (dialog == NULL) {
-		return G_SOURCE_REMOVE;
-	}
 	set_format (dialog, "zip");
 	click (dialog, "symlinks-follow");
 #ifdef G_OS_WIN32
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-other")), FALSE);
+	tick_box (dialog, "follow-other", FALSE);
 #else
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-nested")), FALSE);
-	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (named (dialog, "follow-other")), TRUE);
+	tick_box (dialog, "follow-nested", FALSE);
+	tick_box (dialog, "follow-other", TRUE);
 #endif
-	gtk_dialog_response (GTK_DIALOG (dialog), GTK_RESPONSE_OK);
-
-	return G_SOURCE_REMOVE;
+	answer_ok (dialog, c);
 }
 
 /* Returns: (transfer full) */
@@ -1355,25 +1315,24 @@ names_in (const char *path)
 	return names;
 }
 
+static gboolean
+jobs_over (gpointer data)
+{
+	return nemo_progress_info_manager_get_all_infos (data) == NULL;
+}
+
 static void
 check_reaches_job (GList *files, GFile *dir)
 {
 	NemoProgressInfoManager *manager = nemo_progress_info_manager_new ();
-	Case folder = { TRUE, NULL, FALSE };
+	Case folder = { .links_or_folders = TRUE };
 	char *archive = in_tree ("sel.zip");
-	gint64 end;
 	GHashTable *names;
 
 	nemo_archive_set_mounts_for_test (tree_mounts);
 	run_case (probe_to_job, &folder, files, dir);
 
-	end = g_get_monotonic_time () + (gint64) (30 * test_slowness () * G_USEC_PER_SEC);
-	while (nemo_progress_info_manager_get_all_infos (manager) != NULL &&
-	       g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_progress_info_manager_get_all_infos (manager) == NULL);
+	check (wait_until (jobs_over, manager));
 
 	names = names_in (archive);
 	check (g_hash_table_contains (names, "sel/a.bin"));
@@ -1398,6 +1357,20 @@ check_reaches_job (GList *files, GFile *dir)
 	g_object_unref (manager);
 }
 
+/* The dialog is gone by the time the call ends, and a destroy of it then is only seen as a critical from GTK. closer gets the window the dialog was opened from. */
+static void
+check_parent_closes (GSourceFunc closer, guint wait_ms, GList *files, GFile *dir)
+{
+	GtkWidget *parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+
+	gtk_widget_show (parent);
+	g_timeout_add (wait_ms, closer, parent);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
+	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
+	g_log_set_always_fatal (G_LOG_FATAL_MASK);
+	check (nemo_archive_dialog_scans_for_test () == 0);
+}
+
 static void
 check_scan_sizes (const char *scratch)
 {
@@ -1406,9 +1379,8 @@ check_scan_sizes (const char *scratch)
 	char *sel_path, *on_share_path;
 	GFile *dir, *sel, *on_share;
 	GList *files;
-	GtkWidget *parent;
-	Case folder = { TRUE, NULL, FALSE };
-	Case plain = { FALSE, NULL, FALSE };
+	Case folder = { .links_or_folders = TRUE };
+	Case plain = { .links_or_folders = FALSE };
 	guint mix;
 
 	check (make_tree (scratch));
@@ -1433,32 +1405,14 @@ check_scan_sizes (const char *scratch)
 	sel = g_file_new_for_path (sel_path);
 	files = g_list_prepend (NULL, sel);
 
-	folder.ran = FALSE;
-	g_timeout_add (300, probe_sizes, &folder);
-	nemo_archive_dialog_show (NULL, files, dir, FALSE, TRUE);
-	check (folder.ran);
+	run_case (probe_sizes, &folder, files, dir);
 	check (nemo_archive_dialog_scans_for_test () == 0);
 
 	run_case (probe_plain_sizes, &plain, files, dir);
 	check (nemo_archive_dialog_scans_for_test () == 0);
 
-	/* The dialog is gone by the time the call ends, and a destroy of it
-	   then is only seen as a critical from GTK. */
-	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
-	gtk_widget_show (parent);
-	g_timeout_add (240, close_parent, parent);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
-	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK);
-	check (nemo_archive_dialog_scans_for_test () == 0);
-
-	parent = gtk_window_new (GTK_WINDOW_TOPLEVEL);
-	gtk_widget_show (parent);
-	g_timeout_add (300, probe_close_at_question, parent);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL);
-	nemo_archive_dialog_show (GTK_WINDOW (parent), files, dir, FALSE, TRUE);
-	g_log_set_always_fatal (G_LOG_FATAL_MASK);
-	check (nemo_archive_dialog_scans_for_test () == 0);
+	check_parent_closes (close_parent, 240, files, dir);
+	check_parent_closes (probe_close_at_question, 300, files, dir);
 	g_list_free (files);
 
 	on_share_path = in_tree ("sel/share/e.bin");
@@ -1481,24 +1435,14 @@ check_scan_sizes (const char *scratch)
 	g_free (share);
 }
 
-static void
-run_case (GSourceFunc probe, Case *c, GList *files, GFile *dir)
-{
-	c->ran = FALSE;
-	g_timeout_add (300, probe, c);
-	nemo_archive_dialog_show (NULL, files, dir, FALSE, c->links_or_folders);
-	check (c->ran);
-}
-
 int
 main (int argc, char *argv[])
 {
 	g_autofree char *path = NULL;
 	GFile *dir, *file;
 	GList *files;
-	Probe probe = { 0 };
-	Case plain = { FALSE, "2 GiB (old 32-bit tools)", FALSE };
-	Case folder = { TRUE, "2 GiB (old 32-bit tools)", FALSE };
+	Case plain = { .links_or_folders = FALSE, .volume_size = "2 GiB (old 32-bit tools)" };
+	Case folder = { .links_or_folders = TRUE, .volume_size = "2 GiB (old 32-bit tools)" };
 	NemoConfigGroup *group;
 	GPid window_manager;
 	char *tmp;
@@ -1529,9 +1473,7 @@ main (int argc, char *argv[])
 	files = g_list_prepend (NULL, file);
 
 	/* With the link choices showing, which is the taller dialog. */
-	g_timeout_add (300, probe_dialog, &probe);
-	nemo_archive_dialog_show (NULL, files, dir, FALSE, TRUE);
-	check (probe.ran);
+	run_case (probe_dialog, &folder, files, dir);
 
 	run_case (probe_groups, &plain, files, dir);
 	run_case (probe_groups, &folder, files, dir);
@@ -1585,14 +1527,7 @@ main (int argc, char *argv[])
 	g_object_unref (dir);
 	g_free (tmp);
 	g_free (tree);
-#ifdef GDK_WINDOWING_X11
-	if (window_manager != 0) {
-		kill (window_manager, SIGTERM);
-		g_spawn_close_pid (window_manager);
-	}
-#else
-	(void) window_manager;
-#endif
+	stop_window_manager (window_manager);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

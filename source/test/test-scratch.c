@@ -475,6 +475,28 @@ test_scratch_point_tmp_at (const char *root)
 	}
 }
 
+/* Returns: (transfer full): free with g_strfreev */
+char **
+test_scratch_environ (const char *root)
+{
+	static const char *const dirs[][2] = {
+		{ "XDG_CONFIG_HOME", "config" }, { "XDG_DATA_HOME", "data" }, { "XDG_CACHE_HOME", "cache" }, { "XDG_STATE_HOME", "state" },
+	};
+	char slowness[G_ASCII_DTOSTR_BUF_SIZE];
+	char **envp = g_environ_setenv (g_get_environ (), "HOME", root, TRUE);
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (dirs); i++) {
+		g_autofree char *dir = g_build_filename (root, dirs[i][1], NULL);
+
+		envp = g_environ_setenv (envp, dirs[i][0], dir, TRUE);
+	}
+	envp = test_scratch_tmp_environ (envp, root);
+	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+
+	return g_environ_setenv (envp, "NEMO_TEST_SLOWNESS", g_ascii_dtostr (slowness, sizeof slowness, test_slowness ()), TRUE);
+}
+
 /* Small seeks and reads through GIO are what the timed tests mostly wait on,
    and they are what an emulated box is slowest at: 50 to 100 times slower on
    an emulated arm64 box, where plain arithmetic is only 3 times slower. So

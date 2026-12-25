@@ -36,16 +36,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-archive-tools.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
+/* Times how slow the box is. One xz case at the top level takes half a minute on an emulated arm64 box with nothing beside it. */
 #define JOB_TIMEOUT_SECONDS 60
 #define SPLIT_BYTES         65536
 #define PASSWORD            "secret"
-
-/* JOB_TIMEOUT_SECONDS times how slow the box is. One xz case at the top
-   level takes half a minute on an emulated arm64 box with nothing beside it. */
-static guint job_timeout;
 
 typedef enum {
 	P_LEVEL,
@@ -95,8 +94,8 @@ typedef struct {
 	int v[N_PARAMS];
 } Row;
 
-static gboolean job_finished;
 static gboolean job_succeeded;
+static guint runs;	/* jobs started */
 static gboolean with_links;
 static gboolean with_junctions;
 
@@ -106,21 +105,18 @@ static gboolean with_junctions;
 static char *mount_scratch;
 static char *mount_linked;
 static char *mount_sub;
+
+/* What every job here is run from, and the folder the links in a selection lead to. */
+static GtkWidget *window;
+static NemoProgressInfoManager *manager;
+static char *outside;
 static GHashTable *contents;	/* archive path -> GBytes, what's in each file */
 
 static void
 archive_done (G_GNUC_UNUSED GFile *result, gboolean success, G_GNUC_UNUSED gpointer data)
 {
 	job_succeeded = success;
-	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 /* How many values each option takes for this format. One means it isn't
@@ -310,22 +306,6 @@ write_bytes (const char *dir, const char *name, const char *bytes, gsize length)
 	g_free (path);
 }
 
-/* Random so no format can squeeze it below a volume, and the same bytes every
-   run. */
-static char *
-noise (guint32 seed, gsize length)
-{
-	GRand *rand = g_rand_new_with_seed (seed);
-	char *bytes = g_malloc (length);
-	gsize i;
-
-	for (i = 0; i < length; i++) {
-		bytes[i] = (char) g_rand_int_range (rand, 0, 256);
-	}
-	g_rand_free (rand);
-	return bytes;
-}
-
 static const char * const item_names[] = {
 	"a.txt", "sub", "twin1.bin", "twin2.bin", "big.bin", "file-link", "dir-link", "jlink", NULL
 };
@@ -336,35 +316,50 @@ know (const char *name, const char *bytes, gsize length)
 	g_hash_table_insert (contents, (gpointer) name, g_bytes_new (bytes, length));
 }
 
-/* The twins are over rar's 64 KiB floor for storing a copy once. */
+/* The twins are over rar's 64 KiB floor for storing a copy once. The noise is random so no format can squeeze it below a volume, and the same bytes every run. */
+static void
+make_contents (void)
+{
+	char *twin = test_noise (80 * 1024, 7);
+	char *big = test_noise (200 * 1024, 11);
+
+	contents = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, (GDestroyNotify) g_bytes_unref);
+	know ("a.txt", "alpha", 5);
+	know ("sub/b.txt", "bravo", 5);
+	know ("twin1.bin", twin, 80 * 1024);
+	know ("twin2.bin", twin, 80 * 1024);
+	know ("big.bin", big, 200 * 1024);
+	know ("file-link", "target", 6);
+	know ("dir-link/c.txt", "charlie", 7);
+	know ("jlink/d.txt", "delta", 5);
+	g_free (big);
+	g_free (twin);
+}
+
+/* The known contents of name, in dir under its last part. */
+static void
+write_known (const char *dir, const char *name)
+{
+	GBytes *known = g_hash_table_lookup (contents, name);
+	char *base = g_path_get_basename (name);
+
+	write_bytes (dir, base, g_bytes_get_data (known, NULL), g_bytes_get_size (known));
+	g_free (base);
+}
+
 static GList *
-make_items (const char *items, const char *outside)
+make_items (const char *items)
 {
 	char *sub = g_build_filename (items, "sub", NULL);
-	char *twin = noise (7, 80 * 1024);
-	char *big = noise (11, 200 * 1024);
-
-	if (contents == NULL) {
-		contents = g_hash_table_new_full (g_str_hash, g_str_equal, NULL,
-						  (GDestroyNotify) g_bytes_unref);
-		know ("a.txt", "alpha", 5);
-		know ("sub/b.txt", "bravo", 5);
-		know ("twin1.bin", twin, 80 * 1024);
-		know ("twin2.bin", twin, 80 * 1024);
-		know ("big.bin", big, 200 * 1024);
-		know ("file-link", "target", 6);
-		know ("dir-link/c.txt", "charlie", 7);
-		know ("jlink/d.txt", "delta", 5);
-	}
 	GList *sources = NULL;
 	int i;
 
 	g_mkdir_with_parents (sub, 0700);
-	write_bytes (items, "a.txt", "alpha", 5);
-	write_bytes (sub, "b.txt", "bravo", 5);
-	write_bytes (items, "twin1.bin", twin, 80 * 1024);
-	write_bytes (items, "twin2.bin", twin, 80 * 1024);
-	write_bytes (items, "big.bin", big, 200 * 1024);
+	write_known (items, "a.txt");
+	write_known (sub, "sub/b.txt");
+	write_known (items, "twin1.bin");
+	write_known (items, "twin2.bin");
+	write_known (items, "big.bin");
 
 	if (with_links) {
 		/* Relative, so a long temp folder makes no long target. rar keeps
@@ -400,8 +395,6 @@ make_items (const char *items, const char *outside)
 		g_free (path);
 	}
 
-	g_free (big);
-	g_free (twin);
 	g_free (sub);
 	return sources;
 }
@@ -421,6 +414,13 @@ typedef struct {
 	gboolean      links_unlisted;
 	/* rar kept jlink, and libarchive can't list it, see check_long_target. */
 	gboolean      jlink_unlisted;
+
+	/* The rest is for one row, see expect_row. */
+	gboolean      each;		/* one archive per item */
+	gboolean      walk_whole;	/* every item goes in and checks out */
+	gboolean      lost;		/* a split set leaves links out */
+	gboolean      hidden_names;
+	gboolean      verifiable;	/* the job can check it, so the originals may go */
 } Rules;
 
 /* libarchive 3.8.9 and older reads a rar link's target length as one byte,
@@ -695,22 +695,6 @@ dump_entries (const char *label, GHashTable *entries)
 	g_printerr ("\n");
 }
 
-static int
-count_files (const char *dir)
-{
-	GDir *listing = g_dir_open (dir, 0, NULL);
-	int count = 0;
-
-	if (listing == NULL) {
-		return 0;
-	}
-	while (g_dir_read_name (listing) != NULL) {
-		count++;
-	}
-	g_dir_close (listing);
-	return count;
-}
-
 static int questions_answered;
 
 /* A job waiting on a question has it up modal, in a loop of its own, so this
@@ -756,16 +740,16 @@ answer_questions (G_GNUC_UNUSED gpointer data)
    started from the archive job is over before anything is looked at.
    Returns how many times the trash asked. */
 static int
-wait_for_jobs (NemoProgressInfoManager *manager)
+wait_for_jobs (void)
 {
-	gint64 give_up_at = g_get_monotonic_time () + (gint64) job_timeout * G_USEC_PER_SEC;
+	guint limit = (guint) (JOB_TIMEOUT_SECONDS * test_slowness ());
+	gint64 give_up_at = g_get_monotonic_time () + (gint64) limit * G_USEC_PER_SEC;
 	guint answer_id = g_timeout_add (20, answer_questions, NULL);
 
 	questions_answered = 0;
 	while (nemo_progress_info_manager_get_all_infos (manager) != NULL) {
 		if (g_get_monotonic_time () > give_up_at) {
-			g_printerr ("FAIL: a job did not finish within %u seconds\n",
-				    job_timeout);
+			g_printerr ("FAIL: a job did not finish within %u seconds\n", limit);
 			failures++;
 			break;
 		}
@@ -778,16 +762,36 @@ wait_for_jobs (NemoProgressInfoManager *manager)
 	return questions_answered;
 }
 
-/* The message dialogs the job left up, closed as they are read. What they
-   said goes in said, for when a check fails. */
+/* What a job put up: how many of each message, how many times the trash asked, and the text of them all, for when a check fails. */
+typedef struct {
+	int      warnings;
+	int      errors;
+	int      asked;
+	GString *text;
+} Told;
+
 static void
-take_dialogs (int *warnings, int *errors, GString *said)
+told_clear (Told *told)
+{
+	if (told->text != NULL) {
+		g_string_free (told->text, TRUE);
+		told->text = NULL;
+	}
+}
+
+static gboolean
+told_says (const Told *told, const char *words)
+{
+	return strstr (told->text->str, words) != NULL;
+}
+
+/* The message dialogs the job left up, closed as they are read. */
+static void
+take_dialogs (Told *told)
 {
 	GList *windows = gtk_window_list_toplevels ();
 	GList *l;
 
-	*warnings = 0;
-	*errors = 0;
 	for (l = windows; l != NULL; l = l->next) {
 		GtkMessageType type;
 
@@ -799,18 +803,42 @@ take_dialogs (int *warnings, int *errors, GString *said)
 
 			g_object_get (l->data, "message-type", &type, "text", &text,
 				      "secondary-text", &secondary, NULL);
-			g_string_append_printf (said, "  said: %s / %s\n", text, secondary);
+			g_string_append_printf (told->text, "  said: %s / %s\n", text, secondary);
 			g_free (secondary);
 			g_free (text);
 		}
 		if (type == GTK_MESSAGE_WARNING) {
-			(*warnings)++;
+			told->warnings++;
 		} else if (type == GTK_MESSAGE_ERROR) {
-			(*errors)++;
+			told->errors++;
 		}
 		gtk_widget_destroy (GTK_WIDGET (l->data));
 	}
 	g_list_free (windows);
+}
+
+/* Compresses sources and waits until all of it is over. dest_path is the archive, or with each the folder one per item goes in. told is what it put up, cleared first. Returns whether the job said it succeeded. */
+static gboolean
+run_job (GList *sources, const char *dest_path, const NemoArchiveOptions *options, gboolean each, Told *told)
+{
+	GFile *dest = g_file_new_for_path (dest_path);
+
+	runs++;
+	told_clear (told);
+	*told = (Told) { .text = g_string_new (NULL) };
+	job_succeeded = FALSE;
+	if (each) {
+		nemo_archive_create_each (sources, dest, options, GTK_WINDOW (window), archive_done, NULL);
+	} else {
+		nemo_archive_create (sources, dest, options, GTK_WINDOW (window), archive_done, NULL);
+	}
+	g_object_unref (dest);
+
+	test_main_until (JOB_TIMEOUT_SECONDS, "compressing");
+	told->asked = wait_for_jobs ();
+	take_dialogs (told);
+
+	return job_succeeded;
 }
 
 static gboolean
@@ -857,190 +885,136 @@ describe (NemoArchiveFormat format, const Row *row)
 	g_printerr ("\n");
 }
 
+/* What should come out of a row, worked out the way the dialog's promise reads: each link by its choice where the writer can, what's on a filesystem not followed left out, and a delete only where the archive checks out. */
 static void
-run_row (const char *tmp, const char *outside, int number,
-	 NemoArchiveFormat format, const Row *row, GtkWidget *window,
-	 NemoProgressInfoManager *manager)
+expect_row (NemoArchiveFormat format, NemoArchiveBackend backend, const NemoArchiveOptions *options, gboolean each, GList *sources, Rules *rules)
 {
-	char *name = g_strdup_printf ("case-%03d", number);
-	char *root = g_build_filename (tmp, name, NULL);
-	char *items = g_build_filename (root, "items", NULL);
-	char *out = g_build_filename (root, "out", NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	Rules rules;
-	gboolean each = row->v[P_EACH];
-	gboolean verifiable, walk_whole, hidden_names, has_password, lost;
-	GList *sources, *l;
-	int before = failures;
-	int warnings, errors, asked;
-	GString *said = g_string_new (NULL);
-	guint timeout_id;
+	GList *l;
 
-	g_mkdir_with_parents (items, 0700);
-	g_mkdir_with_parents (out, 0700);
-	options_from_row (format, row, &options);
-
-	backend = nemo_archive_pick_backend (format, &options);
-	check (backend != NEMO_ARCHIVE_BACKEND_NONE);
-	sources = make_items (items, outside);
-	g_free (mount_sub);
-	mount_sub = g_build_filename (items, "sub", NULL);
-
-	/* What should come out, worked out the way the dialog's promise reads:
-	   each link by its choice where the writer can, what's on a filesystem
-	   not followed left out, and a delete only where the archive checks
-	   out. */
-	rules_for (format, backend, &options, &rules);
-	rules.links_unlisted = rules.links_unlisted && with_links;
+	rules_for (format, backend, options, rules);
+	rules->each = each;
+	rules->links_unlisted = rules->links_unlisted && with_links;
 	if (with_junctions && format == NEMO_ARCHIVE_FORMAT_RAR &&
-	    (rules.junctions == ARC_LINK_STORE_JUNCTION || rules.junctions == ARC_LINK_STORE_SYMLINK)) {
+	    (rules->junctions == ARC_LINK_STORE_JUNCTION || rules->junctions == ARC_LINK_STORE_SYMLINK)) {
 		char *jdir = g_build_filename (outside, "jdir", NULL);
 
 		/* rar keeps a junction's target as \??\C:\... */
-		rules.jlink_unlisted = long_targets_unlisted () && strlen (jdir) + 4 >= 128;
+		rules->jlink_unlisted = long_targets_unlisted () && strlen (jdir) + 4 >= 128;
 		g_free (jdir);
 	}
-	walk_whole = TRUE;
-	lost = !each && links_lost (&rules, NULL);
+	rules->walk_whole = TRUE;
+	rules->lost = !each && links_lost (rules, NULL);
 	for (l = sources; l != NULL; l = l->next) {
 		char *item = g_file_get_basename (G_FILE (l->data));
 
-		walk_whole = walk_whole && item_whole (&rules, item, each);
-		lost = lost || (each && links_lost (&rules, item));
+		rules->walk_whole = rules->walk_whole && item_whole (rules, item, each);
+		rules->lost = rules->lost || (each && links_lost (rules, item));
 		g_free (item);
 	}
-	has_password = options.password != NULL;
-	hidden_names = has_password && options.encrypt_names;
-	/* The job checks each archive for what went in. A 7z that keeps links
-	   under a password is links_unlisted, and the dialog grays the box for
-	   it up front. */
-	verifiable = !options.split_size && !hidden_names;
+	rules->hidden_names = options->password != NULL && options->encrypt_names;
+	/* The job checks each archive for what went in. A 7z that keeps links under a password is links_unlisted, and the dialog grays the box for it up front. */
+	rules->verifiable = !options->split_size && !rules->hidden_names;
+}
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	if (each) {
-		GFile *dest = g_file_new_for_path (out);
+/* One archive in out, against what should be in it. only is the one item it was made from, or NULL. */
+static void
+check_archive (const char *out, const char *archive_name, const char *only, NemoArchiveBackend backend, const NemoArchiveOptions *options, const Rules *rules)
+{
+	char *path = g_build_filename (out, archive_name, NULL);
+	GHashTable *want = expected_entries (rules, only);
+	GHashTable *found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	ReadResult result = read_back (path, found);
 
-		nemo_archive_create_each (sources, dest, &options, GTK_WINDOW (window),
-					  archive_done, NULL);
-		g_object_unref (dest);
+	if (g_hash_table_size (want) == 0) {
+		/* A link or a mounted folder alone, left out: nothing went in, and the archive may or may not have been written. */
+	} else if (rules->hidden_names) {
+		check (result == READ_NO_NAMES);
+	} else if (rules->links_unlisted) {
+		check (result != READ_OK);
 	} else {
-		char *base = g_strconcat ("all", nemo_archive_format_extension (format), NULL);
-		char *path = g_build_filename (out, base, NULL);
-		GFile *dest = g_file_new_for_path (path);
-
-		nemo_archive_create (sources, dest, &options, GTK_WINDOW (window),
-				     archive_done, NULL);
-		g_object_unref (dest);
-		g_free (path);
-		g_free (base);
-	}
-	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
-	gtk_main ();
-	if (job_finished) {
-		g_source_remove (timeout_id);
-	} else {
-		g_printerr ("FAIL: compressing did not finish within %u seconds\n",
-			    job_timeout);
-		failures++;
-	}
-	asked = wait_for_jobs (manager);
-	take_dialogs (&warnings, &errors, said);
-
-	check (job_succeeded);
-	check (errors == 0);
-
-	/* Read back what can be read without the tools that wrote it. */
-	if (!options.split_size) {
-		for (l = sources; l != NULL; l = l->next) {
-			char *item = g_file_get_basename (G_FILE (l->data));
-			char *archive_name;
-			char *archive_path;
-			GHashTable *want, *found;
-			ReadResult result;
-
-			if (each) {
-				archive_name = nemo_archive_each_name (item, format);
-			} else if (l == sources) {
-				archive_name = g_strconcat ("all", nemo_archive_format_extension (format), NULL);
-			} else {
-				g_free (item);
-				break;
+		check (same_entries (want, found));
+		check (result == (options->password != NULL && holds_data (want) ? READ_NO_DATA : READ_OK));
+		if (!same_entries (want, found)) {
+			g_printerr ("  in %s\n", archive_name);
+			dump_entries ("wanted", want);
+			dump_entries ("found", found);
+			if (backend == NEMO_ARCHIVE_BACKEND_RAR) {
+				rar_lists (path, options->password);
 			}
-			archive_path = g_build_filename (out, archive_name, NULL);
-
-			want = expected_entries (&rules, each ? item : NULL);
-			found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-			result = read_back (archive_path, found);
-
-			if (g_hash_table_size (want) == 0) {
-				/* A link or a mounted folder alone, left out: nothing went
-				   in, and the archive may or may not have been written. */
-			} else if (hidden_names) {
-				check (result == READ_NO_NAMES);
-			} else if (rules.links_unlisted) {
-				check (result != READ_OK);
-			} else {
-				check (same_entries (want, found));
-				check (result == (has_password && holds_data (want) ? READ_NO_DATA : READ_OK));
-				if (!same_entries (want, found)) {
-					g_printerr ("  in %s\n", archive_name);
-					dump_entries ("wanted", want);
-					dump_entries ("found", found);
-					if (backend == NEMO_ARCHIVE_BACKEND_RAR) {
-						rar_lists (archive_path, options.password);
-					}
-				}
-			}
-
-			g_hash_table_destroy (found);
-			g_hash_table_destroy (want);
-			g_free (archive_path);
-			g_free (archive_name);
-			g_free (item);
 		}
-		if (!each && walk_whole) {
-			check (count_files (out) == 1);
-		}
-	} else {
-		/* Nothing squeezes the noise below a volume, so its archive has
-		   more than one piece, and every item has its own at least. */
-		check (count_files (out) > (each ? (int) g_list_length (sources) - 1 : 1));
 	}
 
-	/* The originals go only where every one of them checked out, and the
-	   warning says so where they stay. */
-	if (!options.delete_sources) {
+	g_hash_table_destroy (found);
+	g_hash_table_destroy (want);
+	g_free (path);
+}
+
+/* Reads back what can be read without the tools that wrote it. */
+static void
+check_contents (const char *out, GList *sources, NemoArchiveBackend backend, const NemoArchiveOptions *options, const Rules *rules)
+{
+	GList *l;
+
+	if (options->split_size) {
+		/* Nothing squeezes the noise below a volume, so its archive has more than one piece, and every item has its own at least. */
+		check (test_count_entries (out) > (rules->each ? g_list_length (sources) - 1 : 1));
+		return;
+	}
+	if (!rules->each) {
+		char *name = g_strconcat ("all", nemo_archive_format_extension (options->format), NULL);
+
+		check_archive (out, name, NULL, backend, options, rules);
+		if (rules->walk_whole) {
+			check (test_count_entries (out) == 1);
+		}
+		g_free (name);
+		return;
+	}
+	for (l = sources; l != NULL; l = l->next) {
+		char *item = g_file_get_basename (G_FILE (l->data));
+		char *name = nemo_archive_each_name (item, options->format);
+
+		check_archive (out, name, item, backend, options, rules);
+		g_free (name);
+		g_free (item);
+	}
+}
+
+/* The originals go only where every one of them checked out, and the warning says so where they stay. */
+static void
+check_originals (const char *items, GList *sources, const NemoArchiveOptions *options, const Rules *rules, const Told *told)
+{
+	GList *l;
+
+	if (!options->delete_sources) {
 		/* Links a split set couldn't keep are named. */
 		check (exists (items, "a.txt"));
-		check (warnings == (lost ? 1 : 0));
-		check (asked == 0);
-	} else if (!verifiable) {
+		check (told->warnings == (rules->lost ? 1 : 0));
+		check (told->asked == 0);
+	} else if (!rules->verifiable) {
 		check (exists (items, "a.txt") && exists (items, "sub"));
-		check (warnings == 1);
-		check (asked == 0);
-	} else if (each) {
-		/* Each item that went in whole goes, and the rest stay with one
-		   warning. */
-		check (asked == 1);
+		check (told->warnings == 1);
+		check (told->asked == 0);
+	} else if (rules->each) {
+		/* Each item that went in whole goes, and the rest stay with one warning. */
+		check (told->asked == 1);
 		for (l = sources; l != NULL; l = l->next) {
 			char *item = g_file_get_basename (G_FILE (l->data));
 
-			if (exists (items, item) == item_whole (&rules, item, TRUE)) {
-				g_printerr ("FAIL: %s %s\n", item, item_whole (&rules, item, TRUE) ? "kept" : "deleted");
+			if (exists (items, item) == item_whole (rules, item, TRUE)) {
+				g_printerr ("FAIL: %s %s\n", item, item_whole (rules, item, TRUE) ? "kept" : "deleted");
 				failures++;
 			}
 			g_free (item);
 		}
-		check (warnings == (walk_whole ? 0 : 1));
+		check (told->warnings == (rules->walk_whole ? 0 : 1));
 		/* Only the first reason is shown. */
 		for (l = sources; l != NULL; l = l->next) {
 			char *item = g_file_get_basename (G_FILE (l->data));
-			gboolean kept = !item_whole (&rules, item, TRUE);
+			gboolean kept = !item_whole (rules, item, TRUE);
 
-			if (kept && rules.jlink_unlisted && strcmp (item, "jlink") == 0) {
-				check (strstr (said->str, "too long to read back") != NULL);
+			if (kept && rules->jlink_unlisted && strcmp (item, "jlink") == 0) {
+				check (told_says (told, "too long to read back"));
 			}
 			g_free (item);
 			if (kept) {
@@ -1048,71 +1022,94 @@ run_row (const char *tmp, const char *outside, int number,
 			}
 		}
 	} else {
-		check (!rules.jlink_unlisted || strstr (said->str, "too long to read back") != NULL);
-		check (exists (items, "a.txt") == !walk_whole);
-		check (exists (items, "sub") == !walk_whole);
-		check (warnings == (walk_whole ? 0 : 1));
-		check (asked == (walk_whole ? 1 : 0));
+		check (!rules->jlink_unlisted || told_says (told, "too long to read back"));
+		check (exists (items, "a.txt") == !rules->walk_whole);
+		check (exists (items, "sub") == !rules->walk_whole);
+		check (told->warnings == (rules->walk_whole ? 0 : 1));
+		check (told->asked == (rules->walk_whole ? 1 : 0));
 		/* Said up front, not as a link missing. */
-		check (!rules.links_unlisted || strstr (said->str, "keeps links as links") != NULL);
+		check (!rules->links_unlisted || told_says (told, "keeps links as links"));
 	}
+}
 
-	/* A delete takes the links, never what they point at. */
-	{
-		char *linked = g_build_filename (outside, "linked", NULL);
-		char *jdir = g_build_filename (outside, "jdir", NULL);
+/* A delete takes the links, never what they point at. */
+static void
+check_outside (void)
+{
+	char *linked = g_build_filename (outside, "linked", NULL);
+	char *jdir = g_build_filename (outside, "jdir", NULL);
 
-		check (exists (outside, "target.txt"));
-		check (exists (linked, "c.txt"));
-		check (exists (jdir, "d.txt"));
-		g_free (jdir);
-		g_free (linked);
-	}
+	check (exists (outside, "target.txt"));
+	check (exists (linked, "c.txt"));
+	check (exists (jdir, "d.txt"));
+	g_free (jdir);
+	g_free (linked);
+}
+
+static void
+run_row (const char *tmp, NemoArchiveFormat format, const Row *row)
+{
+	static int number = 0;
+	char *name = g_strdup_printf ("case-%03d", number++);
+	char *root = g_build_filename (tmp, name, NULL);
+	char *items = g_build_filename (root, "items", NULL);
+	char *out = g_build_filename (root, "out", NULL);
+	char *base = g_strconcat ("all", nemo_archive_format_extension (format), NULL);
+	char *whole = g_build_filename (out, base, NULL);
+	gboolean each = row->v[P_EACH];
+	NemoArchiveOptions options;
+	NemoArchiveBackend backend;
+	Rules rules;
+	Told told = { 0 };
+	GList *sources;
+	int before = failures;
+
+	g_mkdir_with_parents (items, 0700);
+	g_mkdir_with_parents (out, 0700);
+	options_from_row (format, row, &options);
+	backend = nemo_archive_pick_backend (format, &options);
+	check (backend != NEMO_ARCHIVE_BACKEND_NONE);
+	sources = make_items (items);
+	g_free (mount_sub);
+	mount_sub = g_build_filename (items, "sub", NULL);
+	expect_row (format, backend, &options, each, sources, &rules);
+
+	check (run_job (sources, each ? out : whole, &options, each, &told));
+	check (told.errors == 0);
+	check_contents (out, sources, backend, &options, &rules);
+	check_originals (items, sources, &options, &rules, &told);
+	check_outside ();
 	g_clear_pointer (&mount_sub, g_free);
 
 	if (failures > before) {
 		describe (format, row);
-		g_printerr ("%s", said->str);
+		g_printerr ("%s", told.text->str);
 	}
-	g_string_free (said, TRUE);
 
+	told_clear (&told);
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
+	g_free (whole);
+	g_free (base);
 	g_free (out);
 	g_free (items);
 	g_free (root);
 	g_free (name);
 }
 
-/* One compress of sources into dest, for the rows below the crossed ones.
-   Returns whether the job said it succeeded. */
-static gboolean
-run_single (GList *sources, const char *dest_path, const NemoArchiveOptions *options,
-	    GtkWidget *window, NemoProgressInfoManager *manager,
-	    int *warnings, int *errors, int *asked, GString *said)
-{
-	GFile *dest = g_file_new_for_path (dest_path);
-	guint timeout_id;
-
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, dest, options, GTK_WINDOW (window), archive_done, NULL);
-	g_object_unref (dest);
-
-	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
-	gtk_main ();
-	if (job_finished) {
-		g_source_remove (timeout_id);
-	} else {
-		g_printerr ("FAIL: compressing did not finish within %u seconds\n",
-			    job_timeout);
-		failures++;
-	}
-	*asked = wait_for_jobs (manager);
-	take_dialogs (warnings, errors, said);
-
-	return job_succeeded;
-}
+/* One made-up selection and what came of compressing it, for the rows below the crossed ones. */
+typedef struct {
+	char              *label;
+	char              *root;
+	NemoArchiveOptions options;
+	NemoArchiveBackend backend;	/* what wrote it, once run */
+	GList             *sources;
+	Told               told;
+	char              *archive;
+	GHashTable        *found;	/* what's in the archive, as read_back has it. Empty when there's none */
+	ReadResult         read;
+	int                before;
+} Scene;
 
 /* Some writers claim 7z for themselves only with an option libarchive lacks. */
 static void
@@ -1124,991 +1121,671 @@ options_for (NemoArchiveFormat format, NemoArchiveOptions *options)
 	options->solid = format == NEMO_ARCHIVE_FORMAT_7Z;
 }
 
+/* Takes label, which names the scene's folder too. */
+static void
+scene_begin (Scene *scene, const char *tmp, NemoArchiveFormat format, char *label)
+{
+	char *base = g_strconcat ("out", nemo_archive_format_extension (format), NULL);
+
+	*scene = (Scene) { .label = label, .before = failures };
+	scene->root = g_build_filename (tmp, label, NULL);
+	scene->archive = g_build_filename (scene->root, base, NULL);
+	scene->found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	options_for (format, &scene->options);
+	check (g_mkdir_with_parents (scene->root, 0700) == 0);
+	g_free (base);
+}
+
+/* path is from the scene's folder, with /. Returns: (transfer full): free with g_free */
+static char *
+scene_path (const Scene *scene, const char *path)
+{
+	char *whole = g_build_filename (scene->root, path, NULL);
+
+	return g_strdelimit (whole, "/", G_DIR_SEPARATOR);
+}
+
+/* A file, and the folders it's in. */
+static void
+scene_file (const Scene *scene, const char *path, const char *text)
+{
+	char *whole = scene_path (scene, path);
+	char *dir = g_path_get_dirname (whole);
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_file_set_contents (whole, text, -1, NULL));
+	g_free (dir);
+	g_free (whole);
+}
+
+static void
+scene_link (const Scene *scene, const char *path, const char *target, NemoLinkKind kind)
+{
+	char *whole = scene_path (scene, path);
+
+	check (nemo_link_create (target, whole, NULL, kind, NULL));
+	g_free (whole);
+}
+
+static gboolean
+scene_has (const Scene *scene, const char *path)
+{
+	char *whole = scene_path (scene, path);
+	gboolean there = g_file_test (whole, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK);
+
+	g_free (whole);
+	return there;
+}
+
+static void
+scene_pick (Scene *scene, const char *path)
+{
+	char *whole = scene_path (scene, path);
+
+	scene->sources = g_list_append (scene->sources, g_file_new_for_path (whole));
+	g_free (whole);
+}
+
+/* Says what went on since the last call, when a check failed in it. */
+static void
+scene_report (Scene *scene)
+{
+	if (failures > scene->before) {
+		dump_entries (scene->label, scene->found);
+		g_printerr ("  in %s (backend %d)\n%s", scene->label, scene->backend, scene->told.text != NULL ? scene->told.text->str : "");
+	}
+	scene->before = failures;
+}
+
+/* Compresses what was picked, and reads the archive back when there is one. Run again, the last archive goes first. Returns whether the job said it succeeded. */
+static gboolean
+scene_run (Scene *scene)
+{
+	gboolean ok;
+
+	scene_report (scene);
+	g_hash_table_remove_all (scene->found);
+	if (g_file_test (scene->archive, G_FILE_TEST_EXISTS)) {
+		check (g_unlink (scene->archive) == 0);
+	}
+	scene->backend = nemo_archive_pick_backend (scene->options.format, &scene->options);
+	ok = run_job (scene->sources, scene->archive, &scene->options, FALSE, &scene->told);
+	scene->read = g_file_test (scene->archive, G_FILE_TEST_EXISTS) ? read_back (scene->archive, scene->found) : READ_NO_NAMES;
+
+	return ok;
+}
+
+static void
+scene_end (Scene *scene)
+{
+	scene_report (scene);
+	told_clear (&scene->told);
+	g_hash_table_destroy (scene->found);
+	nemo_archive_options_clear (&scene->options);
+	g_list_free_full (scene->sources, g_object_unref);
+	g_free (scene->archive);
+	g_free (scene->root);
+	g_free (scene->label);
+}
+
+/* Whether the writer of the scene can keep links at all. */
+static gboolean
+scene_keeps_links (const Scene *scene)
+{
+	return (nemo_archive_backend_caps (scene->options.format, scene->backend) & NEMO_ARCHIVE_CAP_STORE_LINKS) != 0;
+}
+
+typedef enum {
+	ENTRY_ABSENT,
+	ENTRY_FILE,
+	ENTRY_LINK
+} EntryKind;
+
+static gboolean
+entry_is (GHashTable *found, const char *name, EntryKind kind)
+{
+	static const char *const kinds[] = { "absent", "a file", "a link" };
+	gpointer is_link = NULL;
+	EntryKind got = ENTRY_ABSENT;
+
+	if (g_hash_table_lookup_extended (found, name, NULL, &is_link)) {
+		got = GPOINTER_TO_INT (is_link) ? ENTRY_LINK : ENTRY_FILE;
+	}
+	if (got != kind) {
+		g_printerr ("  %s is %s, wanted %s\n", name, kinds[got], kinds[kind]);
+	}
+
+	return got == kind;
+}
+
 /* "g", o with diaeresis, "n", a with macron. */
 #define WIDE_NAME "g\xc3\xb6n\xc4\x81"
 
-/* Whether a link that leads nowhere goes in as a link under Follow, beside
-   links followed. The library writes one in every format it has. 7z and rar
-   keep links only all or none, so theirs go in by a run of their own, which
-   a split set can't be added to. There 7-Zip won't go through a linked
-   folder, and rar has no way to take * or ? in a name literally. Ignore
-   leaves it out everywhere, see check_link_choice. */
+/* Whether a link that leads nowhere goes in as a link under Follow, beside links followed. The library writes one in every format it has. 7z and rar keep links only all or none, so theirs go in by a run of their own, which a split set can't be added to. There 7-Zip won't go through a linked folder, and rar has no way to take * or ? in a name literally. Ignore leaves it out everywhere, see check_link_choice. */
 static gboolean
-dangling_kept (NemoArchiveFormat format, NemoArchiveBackend backend,
-	       const NemoArchiveOptions *options, const char *name, gboolean through_link)
+dangling_kept (const Scene *scene, const char *name, gboolean through_link)
 {
-	if (backend == NEMO_ARCHIVE_BACKEND_LIBARCHIVE) {
+	if (scene->backend == NEMO_ARCHIVE_BACKEND_LIBARCHIVE) {
 		return TRUE;
 	}
-	if ((nemo_archive_backend_caps (format, backend) & NEMO_ARCHIVE_CAP_STORE_LINKS) == 0 ||
-	    options->split_size > 0) {
+	if (!scene_keeps_links (scene) || scene->options.split_size > 0) {
 		return FALSE;
 	}
-	if (backend == NEMO_ARCHIVE_BACKEND_7Z) {
+	if (scene->backend == NEMO_ARCHIVE_BACKEND_7Z) {
 		return !through_link;
 	}
 	return strpbrk (name, "*?") == NULL;
 }
 
-/* A link that leads nowhere goes in as a link wherever the writer can, under
-   Follow or a store, and under Follow the good link beside it is followed.
-   Where it can't, it is passed over with a warning that names it, and the
-   rest of the archive stands. 7z and rar end such a run with a warning
-   status, which isn't a failed archive. library picks the library's 7z
-   writer, with 7-Zip hidden. */
+/* A link that leads nowhere goes in as a link wherever the writer can, under Follow or a store, and under Follow the good link beside it is followed. Where it can't, it is passed over with a warning that names it, and the rest of the archive stands. 7z and rar end such a run with a warning status, which isn't a failed archive. library picks the library's 7z writer, with 7-Zip hidden. */
 static void
-check_dangling (const char *tmp, NemoArchiveFormat format, gboolean store, gboolean delete_sources,
-		gboolean split, gboolean library, GtkWidget *window, NemoProgressInfoManager *manager)
+check_dangling (const char *tmp, NemoArchiveFormat format, gboolean store, gboolean delete_sources, gboolean split, gboolean library)
 {
-	char *label = g_strdup_printf ("dangling-%s-%d%d%d%d", nemo_archive_format_id (format),
-				       store, delete_sources, split, library);
-	char *root = g_build_filename (tmp, label, NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *gone = g_build_filename (held, "gone", NULL);
-	char *good = g_build_filename (held, "good", NULL);
-	char *base = g_strconcat ("held", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	gboolean stored, kept, odd_kept, ok;
-	int warnings, errors, asked;
-	int before = failures;
+	Scene scene;
+	gboolean stored, kept, odd_kept = TRUE;
 
-	g_mkdir_with_parents (held, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	write_bytes (root, "target.txt", "target", 6);
-	check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
+	scene_begin (&scene, tmp, format, g_strdup_printf ("dangling-%s-%d%d%d%d", nemo_archive_format_id (format), store, delete_sources, split, library));
+	scene_file (&scene, "held/a.txt", "alpha");
+	scene_file (&scene, "target.txt", "target");
+	scene_link (&scene, "held/gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
 	/* Windows doesn't follow a link spelled with / at all. */
-	check (nemo_link_create (".." G_DIR_SEPARATOR_S "target.txt", good, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	{
-		/* On Windows a folder link reads as a folder, wherever it leads. */
-		char *gone_dir = g_build_filename (held, "gonedir", NULL);
-
-		check (nemo_link_create ("nowhere", gone_dir, NULL, NEMO_LINK_DIR_SYMLINK, NULL));
-		g_free (gone_dir);
-	}
+	scene_link (&scene, "held/good", ".." G_DIR_SEPARATOR_S "target.txt", NEMO_LINK_FILE_SYMLINK);
+	/* On Windows a folder link reads as a folder, wherever it leads. */
+	scene_link (&scene, "held/gonedir", "nowhere", NEMO_LINK_DIR_SYMLINK);
 #ifndef G_OS_WIN32
-	{
-		/* rar would read this name as a pattern, so it stays out there. */
-		char *odd = g_build_filename (held, "g?ne", NULL);
-
-		check (nemo_link_create ("nowhere", odd, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-		g_free (odd);
-	}
+	/* rar would read this name as a pattern, so it stays out there. */
+	scene_link (&scene, "held/g?ne", "nowhere", NEMO_LINK_FILE_SYMLINK);
 #else
-	{
-		/* Both tools print names in the console code page unless told
-		   otherwise, and that one has no a with a macron. */
-		char *wide = g_build_filename (held, WIDE_NAME, NULL);
-
-		check (nemo_link_create ("nowhere", wide, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-		g_free (wide);
-	}
+	/* Both tools print names in the console code page unless told otherwise, and that one has no a with a macron. */
+	scene_link (&scene, "held/" WIDE_NAME, "nowhere", NEMO_LINK_FILE_SYMLINK);
 #endif
-	sources = g_list_append (NULL, g_file_new_for_path (held));
+	scene_pick (&scene, "held");
 
-	options_for (format, &options);
-	options.links.symlinks = store ? ARC_LINK_STORE_SYMLINK : ARC_LINK_FOLLOW;
-	options.delete_sources = delete_sources;
+	scene.options.links.symlinks = store ? ARC_LINK_STORE_SYMLINK : ARC_LINK_FOLLOW;
+	scene.options.delete_sources = delete_sources;
 	if (library) {
-		options.solid = FALSE;
+		scene.options.solid = FALSE;
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, TRUE);
 	}
 	/* One volume, renamed back to the name asked for, so it reads back. */
-	options.split_size = split ? SPLIT_BYTES : 0;
-	backend = nemo_archive_pick_backend (format, &options);
-	if (library) {
-		check (backend == NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
-	}
-	stored = store && (nemo_archive_backend_caps (format, backend) & NEMO_ARCHIVE_CAP_STORE_LINKS) != 0;
-	kept = stored || (!store && dangling_kept (format, backend, &options, "held/gone", FALSE));
-#ifndef G_OS_WIN32
-	odd_kept = stored || (!store && dangling_kept (format, backend, &options, "held/g?ne", FALSE));
-#else
-	odd_kept = TRUE;
-#endif
-
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	scene.options.split_size = split ? SPLIT_BYTES : 0;
+	check (scene_run (&scene));
 	nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
-	check (ok);
-	check (errors == 0);
+	check (scene.told.errors == 0);
+	if (library) {
+		check (scene.backend == NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
+	}
+	stored = store && scene_keeps_links (&scene);
+	kept = stored || (!store && dangling_kept (&scene, "held/gone", FALSE));
 
-	/* The value is whether the entry is a link. */
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	read_back (dest, found);
-	check (g_hash_table_contains (found, "held/a.txt"));
-	check (g_hash_table_contains (found, "held/good"));
-	check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/good")) == stored);
-	check (g_hash_table_contains (found, "held/gone") == kept);
-	if (kept) {
-		check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/gone")));
-	}
-	check (g_hash_table_contains (found, "held/gonedir") == kept);
-	if (kept) {
-		check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/gonedir")));
-	}
+	check (entry_is (scene.found, "held/a.txt", ENTRY_FILE));
+	check (entry_is (scene.found, "held/good", stored ? ENTRY_LINK : ENTRY_FILE));
+	check (entry_is (scene.found, "held/gone", kept ? ENTRY_LINK : ENTRY_ABSENT));
+	check (entry_is (scene.found, "held/gonedir", kept ? ENTRY_LINK : ENTRY_ABSENT));
 #ifndef G_OS_WIN32
-	check (g_hash_table_contains (found, "held/g?ne") == odd_kept);
-	if (odd_kept) {
-		check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/g?ne")));
-	}
+	odd_kept = stored || (!store && dangling_kept (&scene, "held/g?ne", FALSE));
+	check (entry_is (scene.found, "held/g?ne", odd_kept ? ENTRY_LINK : ENTRY_ABSENT));
 #else
-	check (g_hash_table_contains (found, "held/" WIDE_NAME) == kept);
-	if (kept) {
-		check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/" WIDE_NAME)));
-	}
+	check (entry_is (scene.found, "held/" WIDE_NAME, kept ? ENTRY_LINK : ENTRY_ABSENT));
 #endif
-	g_hash_table_destroy (found);
 
 	if (kept && odd_kept) {
 		/* In as links, so nothing was left out. */
-		check (warnings == 0);
-		check (asked == (delete_sources ? 1 : 0));
+		check (scene.told.warnings == 0);
+		check (scene.told.asked == (delete_sources ? 1 : 0));
 	} else {
 		/* One warning either way, and the originals stay. */
-		check (warnings == 1);
-		check (kept || strstr (said->str, "gone") != NULL);
-		check (kept || strstr (said->str, "gonedir") != NULL);
-		check (odd_kept || strstr (said->str, "g?ne") != NULL);
+		check (scene.told.warnings == 1);
+		check (kept || told_says (&scene.told, "gone"));
+		check (kept || told_says (&scene.told, "gonedir"));
+		check (odd_kept || told_says (&scene.told, "g?ne"));
 #ifdef G_OS_WIN32
-		check (kept || strstr (said->str, WIDE_NAME) != NULL);
+		check (kept || told_says (&scene.told, WIDE_NAME));
 #endif
-		check (asked == 0);
-		check (exists (held, "a.txt"));
+		check (scene.told.asked == 0);
+		check (scene_has (&scene, "held/a.txt"));
 	}
 
-	if (failures > before) {
-		g_printerr ("  in %s (backend %d)\n%s", label, backend, said->str);
-	}
-
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (good);
-	g_free (gone);
-	g_free (held);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
-/* Each Symlinks choice, for every writer: a link to a file, one to a folder,
-   and 2 that lead nowhere. Ignore leaves every link out, and so the
-   originals stay. Follow puts in what the first 2 lead to, under their own
-   names, and the 2 that lead nowhere as links where the writer can keep one.
-   Store puts all 4 in as links, and falls back to Ignore where the writer
-   can't. A delete takes the selection, never what a followed link led to.
-   alone picks only a link that leads nowhere, which under Ignore leaves
-   nothing to write. */
+/* Each Symlinks choice, for every writer: a link to a file, one to a folder, and 2 that lead nowhere. Ignore leaves every link out, and so the originals stay. Follow puts in what the first 2 lead to, under their own names, and the 2 that lead nowhere as links where the writer can keep one. Store puts all 4 in as links, and falls back to Ignore where the writer can't. A delete takes the selection, never what a followed link led to. alone picks only a link that leads nowhere, which under Ignore leaves nothing to write. */
 static void
-check_link_choice (const char *tmp, NemoArchiveFormat format, ArcLinkChoice choice,
-		   gboolean delete_sources, gboolean alone,
-		   GtkWidget *window, NemoProgressInfoManager *manager)
+check_link_choice (const char *tmp, NemoArchiveFormat format, ArcLinkChoice choice, gboolean delete_sources, gboolean alone)
 {
-	/* The second go at 7z, with 7-Zip hidden, has labels of its own. */
-	char *label = g_strdup_printf ("choice-%s%s-%d%d%d", nemo_archive_format_id (format),
-				       nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) ? "" : "-lib",
-				       choice, delete_sources, alone);
-	char *root = g_build_filename (tmp, label, NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *outer = g_build_filename (root, "outer", NULL);
-	char *base = g_strconcat ("held", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	static const char * const names[] = { "good", "gone", "gonedir", "linkdir", NULL };
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
+	Scene scene;
 	ArcLinkChoice choice_done;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	gboolean ok, stored, followed, keeps, whole;
-	int warnings, errors, asked;
-	int before = failures;
-	int i;
+	gboolean ok, stored, followed, whole;
 
-	g_mkdir_with_parents (held, 0700);
-	g_mkdir_with_parents (outer, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	write_bytes (root, "target.txt", "target", 6);
-	write_bytes (outer, "c.txt", "charlie", 7);
-	for (i = 0; names[i] != NULL; i++) {
-		char *path = g_build_filename (held, names[i], NULL);
-		const char *target = i == 0 ? ".." G_DIR_SEPARATOR_S "target.txt"
-			: i == 3 ? ".." G_DIR_SEPARATOR_S "outer" : "nowhere";
-
-		check (nemo_link_create (target, path, NULL,
-					 i == 0 || i == 1 ? NEMO_LINK_FILE_SYMLINK : NEMO_LINK_DIR_SYMLINK,
-					 NULL));
-		g_free (path);
-	}
+	/* The second go at 7z, with 7-Zip hidden, has labels of its own. */
+	scene_begin (&scene, tmp, format, g_strdup_printf ("choice-%s%s-%d%d%d", nemo_archive_format_id (format), nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) ? "" : "-lib", choice, delete_sources, alone));
+	scene_file (&scene, "held/a.txt", "alpha");
+	scene_file (&scene, "target.txt", "target");
+	scene_file (&scene, "outer/c.txt", "charlie");
+	scene_link (&scene, "held/good", ".." G_DIR_SEPARATOR_S "target.txt", NEMO_LINK_FILE_SYMLINK);
+	scene_link (&scene, "held/gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_link (&scene, "held/gonedir", "nowhere", NEMO_LINK_DIR_SYMLINK);
+	scene_link (&scene, "held/linkdir", ".." G_DIR_SEPARATOR_S "outer", NEMO_LINK_DIR_SYMLINK);
 	know ("held/a.txt", "alpha", 5);
 	know ("held/good", "target", 6);
 	know ("held/linkdir/c.txt", "charlie", 7);
+	scene_pick (&scene, alone ? "held/gone" : "held");
 
-	if (alone) {
-		char *gone = g_build_filename (held, "gone", NULL);
+	scene.options.solid = FALSE;
+	scene.options.links.symlinks = choice;
+	scene.options.delete_sources = delete_sources;
+	ok = scene_run (&scene);
 
-		sources = g_list_append (NULL, g_file_new_for_path (gone));
-		g_free (gone);
-	} else {
-		sources = g_list_append (NULL, g_file_new_for_path (held));
-	}
-
-	options_for (format, &options);
-	options.solid = FALSE;
-	options.links.symlinks = choice;
-	options.delete_sources = delete_sources;
-	backend = nemo_archive_pick_backend (format, &options);
-	choice_done = arc_link_options_symlinks (&options.links,
-						 nemo_archive_backend_link_stores (format, backend));
-	keeps = (nemo_archive_backend_caps (format, backend) & NEMO_ARCHIVE_CAP_STORE_LINKS) != 0;
+	choice_done = arc_link_options_symlinks (&scene.options.links, nemo_archive_backend_link_stores (format, scene.backend));
 	stored = choice_done == ARC_LINK_STORE_SYMLINK;
 	followed = choice_done == ARC_LINK_FOLLOW;
-	whole = stored || (followed && keeps);
-
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	whole = stored || (followed && scene_keeps_links (&scene));
 	if (alone) {
 		check (ok == whole);
-		check (errors == (ok ? 0 : 1));
-		check (warnings == 0);
+		check (scene.told.errors == (ok ? 0 : 1));
+		check (scene.told.warnings == 0);
 		if (ok) {
-			check (read_back (dest, found) == READ_OK);
-			check (g_hash_table_size (found) == 1);
-			check (GPOINTER_TO_INT (g_hash_table_lookup (found, "gone")));
+			check (scene.read == READ_OK);
+			check (g_hash_table_size (scene.found) == 1);
+			check (entry_is (scene.found, "gone", ENTRY_LINK));
 		} else {
-			check (!g_file_test (dest, G_FILE_TEST_EXISTS));
+			check (!g_file_test (scene.archive, G_FILE_TEST_EXISTS));
 		}
-		check (asked == (ok && delete_sources ? 1 : 0));
-		check (exists (held, "gone") == !(ok && delete_sources));
-		check (exists (held, "a.txt"));
+		check (scene.told.asked == (ok && delete_sources ? 1 : 0));
+		check (scene_has (&scene, "held/gone") == !(ok && delete_sources));
+		check (scene_has (&scene, "held/a.txt"));
 	} else {
 		check (ok);
-		check (errors == 0);
-		check (read_back (dest, found) == READ_OK);
-		check (g_hash_table_contains (found, "held/a.txt"));
+		check (scene.told.errors == 0);
+		check (scene.read == READ_OK);
+		check (entry_is (scene.found, "held/a.txt", ENTRY_FILE));
 		if (choice_done == ARC_LINK_IGNORE) {
-			check (g_hash_table_size (found) == 1);
+			check (g_hash_table_size (scene.found) == 1);
 		} else {
-			check (g_hash_table_contains (found, "held/good"));
-			check (GPOINTER_TO_INT (g_hash_table_lookup (found, "held/good")) == stored);
-			check (g_hash_table_contains (found, "held/gone") == whole);
-			check (!whole || GPOINTER_TO_INT (g_hash_table_lookup (found, "held/gone")));
-			check (g_hash_table_contains (found, "held/gonedir") == whole);
-			check (!whole || GPOINTER_TO_INT (g_hash_table_lookup (found, "held/gonedir")));
-			check (g_hash_table_contains (found, "held/linkdir") == stored);
-			check (g_hash_table_contains (found, "held/linkdir/c.txt") == followed);
-			check (g_hash_table_size (found) == (whole ? 5 : 3));
+			check (entry_is (scene.found, "held/good", stored ? ENTRY_LINK : ENTRY_FILE));
+			check (entry_is (scene.found, "held/gone", whole ? ENTRY_LINK : ENTRY_ABSENT));
+			check (entry_is (scene.found, "held/gonedir", whole ? ENTRY_LINK : ENTRY_ABSENT));
+			check (g_hash_table_contains (scene.found, "held/linkdir") == stored);
+			check (g_hash_table_contains (scene.found, "held/linkdir/c.txt") == followed);
+			check (g_hash_table_size (scene.found) == (whole ? 5 : 3));
 		}
-		/* Links left out by choice are no warning; the originals kept
-		   for them are, and so are links a writer couldn't keep. */
-		check (warnings == ((delete_sources && !whole) || (!delete_sources && followed && !whole) ? 1 : 0));
-		check (asked == (delete_sources && whole ? 1 : 0));
-		check (exists (root, "held") == !(delete_sources && whole));
+		/* Links left out by choice are no warning; the originals kept for them are, and so are links a writer couldn't keep. */
+		check (scene.told.warnings == ((delete_sources && !whole) || (!delete_sources && followed && !whole) ? 1 : 0));
+		check (scene.told.asked == (delete_sources && whole ? 1 : 0));
+		check (scene_has (&scene, "held") == !(delete_sources && whole));
 	}
 	/* What a followed link led to was never selected. */
-	check (exists (root, "target.txt"));
-	check (exists (outer, "c.txt"));
+	check (scene_has (&scene, "target.txt"));
+	check (scene_has (&scene, "outer/c.txt"));
 
-	if (failures > before) {
-		dump_entries (label, found);
-		g_printerr ("  in %s\n%s", label, said->str);
-	}
-
-	g_hash_table_destroy (found);
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (outer);
-	g_free (held);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
-/* The whole selection is one link that leads nowhere. Where it can go in as a
-   link that is the archive; where it can't there is nothing to write. */
 static void
-check_dangling_alone (const char *tmp, NemoArchiveFormat format,
-		      GtkWidget *window, NemoProgressInfoManager *manager)
+check_link_choices (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("dangling-alone-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *gone = g_build_filename (root, "gone", NULL);
-	char *base = g_strconcat ("gone", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
+	int choice, del;
+
+	for (choice = ARC_LINK_IGNORE; choice <= ARC_LINK_STORE_SYMLINK; choice++) {
+		for (del = 0; del < 2; del++) {
+			check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE);
+			check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE);
+		}
+	}
+}
+
+/* The whole selection is one link that leads nowhere. Where it can go in as a link that is the archive; where it can't there is nothing to write. */
+static void
+check_dangling_alone (const char *tmp, NemoArchiveFormat format)
+{
+	Scene scene;
 	gboolean kept, ok;
-	int warnings, errors, asked;
-	int before = failures;
 
-	g_mkdir_with_parents (root, 0700);
-	check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	sources = g_list_append (NULL, g_file_new_for_path (gone));
+	scene_begin (&scene, tmp, format, g_strdup_printf ("dangling-alone-%s", nemo_archive_format_id (format)));
+	scene_link (&scene, "gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_pick (&scene, "gone");
+	scene.options.links.symlinks = ARC_LINK_FOLLOW;
 
-	options_for (format, &options);
-	options.links.symlinks = ARC_LINK_FOLLOW;
-	backend = nemo_archive_pick_backend (format, &options);
-	kept = dangling_kept (format, backend, &options, "gone", FALSE);
-
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
+	ok = scene_run (&scene);
+	kept = dangling_kept (&scene, "gone", FALSE);
 	check (ok == kept);
 	if (kept) {
-		check (errors == 0);
-		check (warnings == 0);
-		found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-		read_back (dest, found);
-		check (g_hash_table_size (found) == 1);
-		check (GPOINTER_TO_INT (g_hash_table_lookup (found, "gone")));
-		g_hash_table_destroy (found);
+		check (scene.told.errors == 0);
+		check (scene.told.warnings == 0);
+		check (g_hash_table_size (scene.found) == 1);
+		check (entry_is (scene.found, "gone", ENTRY_LINK));
 	} else {
-		check (errors == 1);
-		check (!g_file_test (dest, G_FILE_TEST_EXISTS));
+		check (scene.told.errors == 1);
+		check (!g_file_test (scene.archive, G_FILE_TEST_EXISTS));
 	}
 
-	if (failures > before) {
-		g_printerr ("  in %s (backend %d)\n%s", label, backend, said->str);
-	}
-
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (gone);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
-/* A 7z with a password and Store chosen, of plain files and a folder with
-   no link in it: there's no link to lock, so it checks out and the
-   originals go. */
+/* A 7z with a password and Store chosen, of plain files and a folder with no link in it: there's no link to lock, so it checks out and the originals go. */
 static void
-check_locked_plain (const char *tmp, GtkWidget *window, NemoProgressInfoManager *manager)
+check_locked_plain (const char *tmp)
 {
-	char *root = g_build_filename (tmp, "locked-plain", NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *plain = g_build_filename (root, "a.txt", NULL);
-	char *dest = g_build_filename (root, "out.7z", NULL);
-	NemoArchiveOptions options;
-	GString *said = g_string_new (NULL);
-	GList *sources = NULL;
-	int warnings, errors, asked;
-	int before = failures;
+	Scene scene;
 
-	g_mkdir_with_parents (held, 0700);
-	write_bytes (root, "a.txt", "alpha", 5);
-	write_bytes (held, "b.txt", "bravo", 5);
-	sources = g_list_append (sources, g_file_new_for_path (plain));
-	sources = g_list_append (sources, g_file_new_for_path (held));
+	scene_begin (&scene, tmp, NEMO_ARCHIVE_FORMAT_7Z, g_strdup ("locked-plain"));
+	scene_file (&scene, "a.txt", "alpha");
+	scene_file (&scene, "held/b.txt", "bravo");
+	scene_pick (&scene, "a.txt");
+	scene_pick (&scene, "held");
+	scene.options.password = g_strdup (PASSWORD);
+	scene.options.links.symlinks = ARC_LINK_STORE_SYMLINK;
+	scene.options.delete_sources = TRUE;
 
-	options_for (NEMO_ARCHIVE_FORMAT_7Z, &options);
-	options.password = g_strdup (PASSWORD);
-	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
-	options.delete_sources = TRUE;
-	check (nemo_archive_pick_backend (NEMO_ARCHIVE_FORMAT_7Z, &options) == NEMO_ARCHIVE_BACKEND_7Z);
+	check (scene_run (&scene));
+	check (scene.backend == NEMO_ARCHIVE_BACKEND_7Z);
+	check (scene.told.errors == 0);
+	check (scene.told.warnings == 0);
+	check (scene.told.asked == 1);
+	check (!scene_has (&scene, "a.txt"));
+	check (!scene_has (&scene, "held"));
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
-	check (errors == 0);
-	check (warnings == 0);
-	check (asked == 1);
-	check (!exists (root, "a.txt"));
-	check (!exists (root, "held"));
-
-	if (failures > before) {
-		g_printerr ("  in locked-plain\n%s", said->str);
-	}
-
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (plain);
-	g_free (held);
-	g_free (root);
+	scene_end (&scene);
 }
 
-/* A followed link back up to a folder already in. The job's list stops
-   there, and a program walking for itself is told to leave it out, or it
-   would walk the loop. The check counts it as no miss. */
+/* A followed link back up to a folder already in. The job's list stops there, and a program walking for itself is told to leave it out, or it would walk the loop. The check counts it as no miss. */
 static void
-check_loop (const char *tmp, NemoArchiveFormat format,
-	    GtkWidget *window, NemoProgressInfoManager *manager)
+check_loop (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("loop-%s%s", nemo_archive_format_id (format),
-				       nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) ? "" : "-lib");
-	char *root = g_build_filename (tmp, label, NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *sub = g_build_filename (held, "sub", NULL);
-	char *back = g_build_filename (sub, "back", NULL);
-	char *base = g_strconcat ("out", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	int warnings, errors, asked;
-	int before = failures;
+	Scene scene;
 
-	g_mkdir_with_parents (sub, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	write_bytes (sub, "b.txt", "bravo", 5);
-	check (nemo_link_create ("..", back, NULL, NEMO_LINK_DIR_SYMLINK, NULL));
-	sources = g_list_append (NULL, g_file_new_for_path (held));
+	scene_begin (&scene, tmp, format, g_strdup_printf ("loop-%s%s", nemo_archive_format_id (format), nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) ? "" : "-lib"));
+	scene_file (&scene, "held/a.txt", "alpha");
+	scene_file (&scene, "held/sub/b.txt", "bravo");
+	scene_link (&scene, "held/sub/back", "..", NEMO_LINK_DIR_SYMLINK);
+	scene_pick (&scene, "held");
+	scene.options.links.symlinks = ARC_LINK_FOLLOW;
+	scene.options.delete_sources = TRUE;
 
-	options_for (format, &options);
-	options.links.symlinks = ARC_LINK_FOLLOW;
-	options.delete_sources = TRUE;
+	check (scene_run (&scene));
+	check (scene.told.errors == 0);
+	check (scene.told.warnings == 0);
+	check (entry_is (scene.found, "held/a.txt", ENTRY_FILE));
+	check (entry_is (scene.found, "held/sub/b.txt", ENTRY_FILE));
+	check (g_hash_table_size (scene.found) == 2);
+	check (scene.told.asked == 1);
+	check (!scene_has (&scene, "held"));
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
-	check (errors == 0);
-	check (warnings == 0);
-
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	read_back (dest, found);
-	check (g_hash_table_contains (found, "held/a.txt"));
-	check (g_hash_table_contains (found, "held/sub/b.txt"));
-	check (g_hash_table_size (found) == 2);
-	check (asked == 1);
-	check (!exists (root, "held"));
-
-	if (failures > before) {
-		dump_entries (label, found);
-		g_printerr ("  in %s\n%s", label, said->str);
-	}
-
-	g_hash_table_destroy (found);
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (back);
-	g_free (sub);
-	g_free (held);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
-/* rar keeps a link's target in the entry's header, and libarchive 3.8.9 and
-   older misreads one of 128 bytes or more and ends the listing there. What
-   the check can't list is a miss, so the originals stay, and the warning
-   says why. With junction, the link is a junction to a folder with a long
-   path, which rar keeps as \??\ and the whole path. */
+/* rar keeps a link's target in the entry's header, and libarchive 3.8.9 and older misreads one of 128 bytes or more and ends the listing there. What the check can't list is a miss, so the originals stay, and the warning says why. With junction, the link is a junction to a folder with a long path, which rar keeps as \??\ and the whole path. */
 static void
-check_long_target (const char *tmp, gboolean junction, GtkWidget *window,
-		   NemoProgressInfoManager *manager)
+check_long_target (const char *tmp, gboolean junction)
 {
-	char *root = g_build_filename (tmp, junction ? "long-junction" : "long-target", NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *longer = g_build_filename (held, "far", NULL);
-	char *dest = g_build_filename (root, "held.rar", NULL);
+	Scene scene;
 	char *target;
-	NemoArchiveOptions options;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	gboolean unlisted = long_targets_unlisted ();
-	int warnings, errors, asked;
-	int before = failures;
 
-	g_mkdir_with_parents (held, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	options_for (NEMO_ARCHIVE_FORMAT_RAR, &options);
-	options.delete_sources = TRUE;
+	scene_begin (&scene, tmp, NEMO_ARCHIVE_FORMAT_RAR, g_strdup (junction ? "long-junction" : "long-target"));
+	scene_file (&scene, "held/a.txt", "alpha");
+	scene_pick (&scene, "held");
+	scene.options.delete_sources = TRUE;
 	if (junction) {
-		gsize room = strlen (root) + 1;
+		gsize room = strlen (scene.root) + 1;
 		char *pad = g_strnfill (room < 120 ? 128 - room : 8, 'x');
 
-		target = g_build_filename (root, pad, NULL);
+		target = g_build_filename (scene.root, pad, NULL);
 		g_mkdir_with_parents (target, 0700);
 		write_bytes (target, "d.txt", "delta", 5);
-		check (nemo_link_create (target, longer, NULL, NEMO_LINK_JUNCTION, NULL));
-		arc_link_options_set_junctions (&options.links, ARC_LINK_STORE_JUNCTION);
+		scene_link (&scene, "held/far", target, NEMO_LINK_JUNCTION);
+		arc_link_options_set_junctions (&scene.options.links, ARC_LINK_STORE_JUNCTION);
 		g_free (pad);
 	} else {
 		target = g_strnfill (140, 'x');
-		check (nemo_link_create (target, longer, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-		options.links.symlinks = ARC_LINK_STORE_SYMLINK;
+		scene_link (&scene, "held/far", target, NEMO_LINK_FILE_SYMLINK);
+		scene.options.links.symlinks = ARC_LINK_STORE_SYMLINK;
 	}
-	sources = g_list_append (NULL, g_file_new_for_path (held));
 
-	check (run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said));
-	check (errors == 0);
-
-	if (unlisted) {
-		check (asked == 0);
-		check (warnings == 1);
-		check (strstr (said->str, "too long to read back") != NULL);
-		check (exists (held, "a.txt"));
-		check (exists (held, "far"));
+	check (scene_run (&scene));
+	check (scene.told.errors == 0);
+	if (long_targets_unlisted ()) {
+		check (scene.told.asked == 0);
+		check (scene.told.warnings == 1);
+		check (told_says (&scene.told, "too long to read back"));
+		check (scene_has (&scene, "held/a.txt"));
+		check (scene_has (&scene, "held/far"));
 	} else {
-		check (asked == 1);
-		check (!exists (root, "held"));
+		check (scene.told.asked == 1);
+		check (!scene_has (&scene, "held"));
 	}
 	if (junction) {
 		check (exists (target, "d.txt"));
 	}
-
-	if (failures > before) {
-		g_printerr ("  in %s (%s)\n%s", junction ? "long-junction" : "long-target",
-			    archive_version_string (), said->str);
+	if (failures > scene.before) {
+		g_printerr ("  with %s\n", archive_version_string ());
 	}
 
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
 	g_free (target);
-	g_free (dest);
-	g_free (longer);
-	g_free (held);
-	g_free (root);
+	scene_end (&scene);
 }
 
-/* A link that leads nowhere inside a linked folder that is followed. 7-Zip
-   won't keep a link on a path through a linked folder, so under 7z it is
-   left out and named, and the link beside the folder still goes in. */
+/* A link that leads nowhere inside a linked folder that is followed. 7-Zip won't keep a link on a path through a linked folder, so under 7z it is left out and named, and the link beside the folder still goes in. */
 static void
-check_dangling_deep (const char *tmp, NemoArchiveFormat format,
-		     GtkWidget *window, NemoProgressInfoManager *manager)
+check_dangling_deep (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("dangling-deep-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *outer = g_build_filename (root, "outer", NULL);
-	char *deep = g_build_filename (outer, "deep", NULL);
-	char *gone = g_build_filename (held, "gone", NULL);
-	char *linked = g_build_filename (held, "linked", NULL);
-	char *base = g_strconcat ("held", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	gboolean kept, deep_kept, ok;
-	int warnings, errors, asked;
-	int before = failures;
+	Scene scene;
+	gboolean kept, deep_kept;
 
-	g_mkdir_with_parents (held, 0700);
-	g_mkdir_with_parents (outer, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	check (nemo_link_create ("nowhere", deep, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	check (nemo_link_create (".." G_DIR_SEPARATOR_S "outer", linked, NULL, NEMO_LINK_DIR_SYMLINK, NULL));
-	sources = g_list_append (NULL, g_file_new_for_path (held));
+	scene_begin (&scene, tmp, format, g_strdup_printf ("dangling-deep-%s", nemo_archive_format_id (format)));
+	scene_file (&scene, "held/a.txt", "alpha");
+	/* For the folder alone, since the link has to be all that's in it. */
+	{
+		char *outer = scene_path (&scene, "outer");
 
-	options_for (format, &options);
-	options.links.symlinks = ARC_LINK_FOLLOW;
-	backend = nemo_archive_pick_backend (format, &options);
-	kept = dangling_kept (format, backend, &options, "held/gone", FALSE);
-	deep_kept = dangling_kept (format, backend, &options, "held/linked/deep", TRUE);
-
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-	check (ok);
-	check (errors == 0);
-
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	read_back (dest, found);
-	check (g_hash_table_contains (found, "held/a.txt"));
-	check (g_hash_table_contains (found, "held/gone") == kept);
-	check (!kept || GPOINTER_TO_INT (g_hash_table_lookup (found, "held/gone")));
-	check (g_hash_table_contains (found, "held/linked/deep") == deep_kept);
-	check (!deep_kept || GPOINTER_TO_INT (g_hash_table_lookup (found, "held/linked/deep")));
-	g_hash_table_destroy (found);
-
-	check (warnings == ((kept && deep_kept) ? 0 : 1));
-	check (deep_kept || strstr (said->str, "held/linked/deep") != NULL);
-	check (kept || strstr (said->str, "held/gone") != NULL);
-
-	if (failures > before) {
-		g_printerr ("  in %s (backend %d)\n%s", label, backend, said->str);
+		check (g_mkdir_with_parents (outer, 0700) == 0);
+		g_free (outer);
 	}
+	scene_link (&scene, "held/gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_link (&scene, "outer/deep", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_link (&scene, "held/linked", ".." G_DIR_SEPARATOR_S "outer", NEMO_LINK_DIR_SYMLINK);
+	scene_pick (&scene, "held");
+	scene.options.links.symlinks = ARC_LINK_FOLLOW;
 
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (linked);
-	g_free (gone);
-	g_free (deep);
-	g_free (outer);
-	g_free (held);
-	g_free (root);
-	g_free (label);
+	check (scene_run (&scene));
+	check (scene.told.errors == 0);
+	kept = dangling_kept (&scene, "held/gone", FALSE);
+	deep_kept = dangling_kept (&scene, "held/linked/deep", TRUE);
+
+	check (entry_is (scene.found, "held/a.txt", ENTRY_FILE));
+	check (entry_is (scene.found, "held/gone", kept ? ENTRY_LINK : ENTRY_ABSENT));
+	check (entry_is (scene.found, "held/linked/deep", deep_kept ? ENTRY_LINK : ENTRY_ABSENT));
+	check (scene.told.warnings == ((kept && deep_kept) ? 0 : 1));
+	check (deep_kept || told_says (&scene.told, "held/linked/deep"));
+	check (kept || told_says (&scene.told, "held/gone"));
+
+	scene_end (&scene);
 }
 
-/* Selected names that start with @, which rar reads as a list file. The
-   linked folder is on another filesystem, so it stays out, and the link that
-   leads nowhere goes in as a link where it can. */
+/* Selected names that start with @, which rar reads as a list file. The linked folder is on another filesystem, so it stays out, and the link that leads nowhere goes in as a link where it can. */
 static void
-check_at_names (const char *tmp, const char *outside, NemoArchiveFormat format,
-		GtkWidget *window, NemoProgressInfoManager *manager)
+check_at_names (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("at-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *at_dir = g_build_filename (root, "@x", NULL);
-	char *at_gone = g_build_filename (root, "@gone", NULL);
-	char *plain = g_build_filename (root, "a.txt", NULL);
+	Scene scene;
 	char *linked = g_build_filename (outside, "linked", NULL);
-	char *base = g_strconcat ("at", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources = NULL;
-	gboolean kept, ok;
-	int warnings, errors, asked;
-	int before = failures;
+	gboolean kept;
 
-	g_mkdir_with_parents (root, 0700);
-	write_bytes (root, "a.txt", "alpha", 5);
-	check (nemo_link_create (linked, at_dir, NULL, NEMO_LINK_DIR_SYMLINK, NULL));
-	sources = g_list_append (sources, g_file_new_for_path (plain));
-	sources = g_list_append (sources, g_file_new_for_path (at_dir));
-
-	options_for (format, &options);
-	options.links.symlinks = ARC_LINK_FOLLOW;
-	backend = nemo_archive_pick_backend (format, &options);
-	kept = dangling_kept (format, backend, &options, "@gone", FALSE);
+	scene_begin (&scene, tmp, format, g_strdup_printf ("at-%s", nemo_archive_format_id (format)));
+	scene_file (&scene, "a.txt", "alpha");
+	scene_link (&scene, "@x", linked, NEMO_LINK_DIR_SYMLINK);
+	scene_pick (&scene, "a.txt");
+	scene_pick (&scene, "@x");
+	scene.options.links.symlinks = ARC_LINK_FOLLOW;
 
 	/* The linked folder on its own first. */
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-	check (ok);
-	check (errors == 0);
-	check (warnings == 0);
+	check (scene_run (&scene));
+	check (scene.told.errors == 0);
+	check (scene.told.warnings == 0);
+	check (entry_is (scene.found, "a.txt", ENTRY_FILE));
+	check (entry_is (scene.found, "@x/c.txt", ENTRY_ABSENT));
 
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	read_back (dest, found);
-	check (g_hash_table_contains (found, "a.txt"));
-	check (!g_hash_table_contains (found, "@x/c.txt"));
-	g_hash_table_destroy (found);
-	g_unlink (dest);
-	if (failures > before) {
-		g_printerr ("  in %s, the folder alone (backend %d)\n%s", label, backend, said->str);
-		before = failures;
-	}
-	g_string_truncate (said, 0);
+	/* Made only now, since rar with -r, as on a line edited in the settings, tries every name beside the selection, picked or not. */
+	scene_link (&scene, "@gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_pick (&scene, "@gone");
+	check (scene_run (&scene));
+	check (scene.told.errors == 0);
+	kept = dangling_kept (&scene, "@gone", FALSE);
+	check (entry_is (scene.found, "a.txt", ENTRY_FILE));
+	check (entry_is (scene.found, "@x/c.txt", ENTRY_ABSENT));
+	check (entry_is (scene.found, "@gone", kept ? ENTRY_LINK : ENTRY_ABSENT));
+	check (scene.told.warnings == (kept ? 0 : 1));
+	check (kept || told_says (&scene.told, "@gone"));
 
-	/* Made only now, since rar with -r, as on a line edited in the
-	   settings, tries every name beside the selection, picked or not. */
-	check (nemo_link_create ("nowhere", at_gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	sources = g_list_append (sources, g_file_new_for_path (at_gone));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-	check (ok);
-	check (errors == 0);
-
-	found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	read_back (dest, found);
-	check (g_hash_table_contains (found, "a.txt"));
-	check (!g_hash_table_contains (found, "@x/c.txt"));
-	check (g_hash_table_contains (found, "@gone") == kept);
-	check (!kept || GPOINTER_TO_INT (g_hash_table_lookup (found, "@gone")));
-	g_hash_table_destroy (found);
-
-	check (warnings == (kept ? 0 : 1));
-	check (kept || strstr (said->str, "@gone") != NULL);
-
-	if (failures > before) {
-		g_printerr ("  in %s (backend %d)\n%s", label, backend, said->str);
-	}
-
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
+	scene_end (&scene);
 	g_free (linked);
-	g_free (plain);
-	g_free (at_gone);
-	g_free (at_dir);
-	g_free (root);
-	g_free (label);
 }
 
-/* What is beside the selection or below it plays no part: a file picked by
-   name doesn't bring the same name from a folder below, and a link that
-   leads nowhere, not picked, isn't looked at. */
+/* What is beside the selection or below it plays no part: a file picked by name doesn't bring the same name from a folder below, and a link that leads nowhere, not picked, isn't looked at. */
 static void
-check_beside (const char *tmp, NemoArchiveFormat format,
-	      GtkWidget *window, NemoProgressInfoManager *manager)
+check_beside (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("beside-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *plain = g_build_filename (root, "a.txt", NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *sub = g_build_filename (root, "sub", NULL);
-	char *below = g_build_filename (sub, "held", NULL);
-	char *gone = g_build_filename (root, "gone", NULL);
-	char *base = g_strconcat ("beside", nemo_archive_format_extension (format), NULL);
-	char *dest = g_build_filename (root, base, NULL);
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources = NULL;
-	gboolean ok;
-	int warnings, errors, asked;
-	int before = failures;
+	Scene scene;
 	int pass;
 
-	g_mkdir_with_parents (held, 0700);
-	g_mkdir_with_parents (below, 0700);
-	write_bytes (root, "a.txt", "alpha", 5);
-	write_bytes (held, "b.txt", "bravo", 5);
-	write_bytes (sub, "a.txt", "under", 5);
-	write_bytes (below, "b.txt", "under", 5);
-	sources = g_list_append (sources, g_file_new_for_path (plain));
-	sources = g_list_append (sources, g_file_new_for_path (held));
+	scene_begin (&scene, tmp, format, g_strdup_printf ("beside-%s", nemo_archive_format_id (format)));
+	scene_file (&scene, "a.txt", "alpha");
+	scene_file (&scene, "held/b.txt", "bravo");
+	scene_file (&scene, "sub/a.txt", "under");
+	scene_file (&scene, "sub/held/b.txt", "under");
+	scene_pick (&scene, "a.txt");
+	scene_pick (&scene, "held");
 
-	options_for (format, &options);
-	backend = nemo_archive_pick_backend (format, &options);
-
-	/* Then again with the link beside it, made only now so each half fails
-	   on its own. */
+	/* Then again with the link beside it, made only now so each half fails on its own. */
 	for (pass = 0; pass < (with_links ? 2 : 1); pass++) {
 		if (pass == 1) {
-			g_unlink (dest);
-			check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
+			scene_link (&scene, "gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
 		}
-		ok = run_single (sources, dest, &options, window, manager,
-				 &warnings, &errors, &asked, said);
-		check (ok);
-		check (errors == 0);
-		check (warnings == 0);
-
-		found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-		read_back (dest, found);
-		check (g_hash_table_contains (found, "a.txt"));
-		check (g_hash_table_contains (found, "held/b.txt"));
-		check (g_hash_table_size (found) == 2);
-		if (failures > before) {
-			dump_entries (label, found);
-			g_printerr ("  in %s, pass %d (backend %d)\n%s", label, pass, backend, said->str);
-			before = failures;
-		}
-		g_hash_table_destroy (found);
-		g_string_truncate (said, 0);
+		check (scene_run (&scene));
+		check (scene.told.errors == 0);
+		check (scene.told.warnings == 0);
+		check (entry_is (scene.found, "a.txt", ENTRY_FILE));
+		check (entry_is (scene.found, "held/b.txt", ENTRY_FILE));
+		check (g_hash_table_size (scene.found) == 2);
 	}
 
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	g_free (gone);
-	g_free (below);
-	g_free (sub);
-	g_free (held);
-	g_free (plain);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
 #ifndef G_OS_WIN32
-/* Names with * or ? in them are names, not patterns. A linked folder "a*" that
-   is left out must not take "abc" or "apple.txt" with it, and a folder "a?c"
-   picked on its own must not bring "abc" along. rar has no way to say that,
-   so it refuses rather than writing the wrong archive. */
+/* Names with * or ? in them are names, not patterns. A linked folder "a*" that is left out must not take "abc" or "apple.txt" with it, and a folder "a?c" picked on its own must not bring "abc" along. rar has no way to say that, so it refuses rather than writing the wrong archive. */
 static void
-check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
-		GtkWidget *window, NemoProgressInfoManager *manager)
+check_patterns (const char *tmp, NemoArchiveFormat format)
 {
-	char *label = g_strdup_printf ("patterns-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *wild = g_build_filename (root, "wild", NULL);
-	char *abc = g_build_filename (wild, "abc", NULL);
-	char *qmark = g_build_filename (wild, "a?c", NULL);
-	char *star = g_build_filename (wild, "a*", NULL);
+	Scene scene;
 	char *linked = g_build_filename (outside, "linked", NULL);
-	char *base, *dest;
-	gboolean refuses;
-	NemoArchiveOptions options;
-	NemoArchiveBackend backend;
-	GHashTable *found;
-	GString *said = g_string_new (NULL);
-	GList *sources;
 	gboolean ok;
-	int warnings, errors, asked;
-	int before = failures;
 
-	g_mkdir_with_parents (abc, 0700);
-	g_mkdir_with_parents (qmark, 0700);
-	write_bytes (abc, "x.txt", "xray", 4);
-	write_bytes (qmark, "q.txt", "quebec", 6);
-	write_bytes (wild, "apple.txt", "apple", 5);
-	check (nemo_link_create (linked, star, NULL, NEMO_LINK_DIR_SYMLINK, NULL));
-
-	options_for (format, &options);
-	backend = nemo_archive_pick_backend (format, &options);
-	refuses = backend == NEMO_ARCHIVE_BACKEND_RAR;
+	scene_begin (&scene, tmp, format, g_strdup_printf ("patterns-%s", nemo_archive_format_id (format)));
+	scene_file (&scene, "wild/abc/x.txt", "xray");
+	scene_file (&scene, "wild/a?c/q.txt", "quebec");
+	scene_file (&scene, "wild/apple.txt", "apple");
+	scene_link (&scene, "wild/a*", linked, NEMO_LINK_DIR_SYMLINK);
 
 	/* The linked folder, left out by name. */
-	base = g_strconcat ("wild", nemo_archive_format_extension (format), NULL);
-	dest = g_build_filename (root, base, NULL);
-	sources = g_list_append (NULL, g_file_new_for_path (wild));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-	if (refuses) {
+	scene_pick (&scene, "wild");
+	ok = scene_run (&scene);
+	if (scene.backend == NEMO_ARCHIVE_BACKEND_RAR) {
 		check (!ok);
-		check (errors == 1);
-		check (strstr (said->str, "a*") != NULL);
-		check (!g_file_test (dest, G_FILE_TEST_EXISTS));
+		check (scene.told.errors == 1);
+		check (told_says (&scene.told, "a*"));
+		check (!g_file_test (scene.archive, G_FILE_TEST_EXISTS));
 	} else {
 		check (ok);
-		check (errors == 0);
-		found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-		read_back (dest, found);
-		check (g_hash_table_contains (found, "wild/abc/x.txt"));
-		check (g_hash_table_contains (found, "wild/apple.txt"));
-		check (g_hash_table_contains (found, "wild/a?c/q.txt"));
-		check (!g_hash_table_contains (found, "wild/a*/c.txt"));
-		g_hash_table_destroy (found);
+		check (scene.told.errors == 0);
+		check (entry_is (scene.found, "wild/abc/x.txt", ENTRY_FILE));
+		check (entry_is (scene.found, "wild/apple.txt", ENTRY_FILE));
+		check (entry_is (scene.found, "wild/a?c/q.txt", ENTRY_FILE));
+		check (entry_is (scene.found, "wild/a*/c.txt", ENTRY_ABSENT));
 	}
-	g_list_free_full (sources, g_object_unref);
-	g_free (dest);
-	g_free (base);
-	if (failures > before) {
-		g_printerr ("  in %s, left out (backend %d)\n%s", label, backend, said->str);
-		before = failures;
-	}
-	g_string_truncate (said, 0);
 
 	/* A selected folder whose name reads as a pattern for its sibling. */
-	base = g_strconcat ("qmark", nemo_archive_format_extension (format), NULL);
-	dest = g_build_filename (root, base, NULL);
-	sources = g_list_append (NULL, g_file_new_for_path (qmark));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-	if (refuses) {
+	g_list_free_full (g_steal_pointer (&scene.sources), g_object_unref);
+	scene_pick (&scene, "wild/a?c");
+	ok = scene_run (&scene);
+	if (scene.backend == NEMO_ARCHIVE_BACKEND_RAR) {
 		check (!ok);
-		check (errors == 1);
-		check (strstr (said->str, "a?c") != NULL);
+		check (scene.told.errors == 1);
+		check (told_says (&scene.told, "a?c"));
+		check (!g_file_test (scene.archive, G_FILE_TEST_EXISTS));
 	} else {
 		check (ok);
-		found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-		read_back (dest, found);
-		check (g_hash_table_contains (found, "a?c/q.txt"));
-		check (!g_hash_table_contains (found, "abc/x.txt"));
-		g_hash_table_destroy (found);
-	}
-	g_list_free_full (sources, g_object_unref);
-
-	if (failures > before) {
-		g_printerr ("  in %s (backend %d)\n%s", label, backend, said->str);
+		check (scene.told.errors == 0);
+		check (entry_is (scene.found, "a?c/q.txt", ENTRY_FILE));
+		check (entry_is (scene.found, "abc/x.txt", ENTRY_ABSENT));
 	}
 
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_free (dest);
-	g_free (base);
+	scene_end (&scene);
 	g_free (linked);
-	g_free (star);
-	g_free (qmark);
-	g_free (abc);
-	g_free (wild);
-	g_free (root);
-	g_free (label);
 }
 #endif
 
 #ifndef G_OS_WIN32
-/* rar failing the run that puts the links in first fails the job, with what
-   it said. It used to drop the links as if the options couldn't keep them
-   (2026101913111713). A script ahead of rar on the line fails that run only. */
-static int
-check_links_run_fails (const char *tmp, GtkWidget *window, NemoProgressInfoManager *manager)
+/* rar failing the run that puts the links in first fails the job, with what it said. It used to drop the links as if the options couldn't keep them (2026101913111713). A script ahead of rar on the line fails that run only. */
+static void
+check_links_run_fails (const char *tmp)
 {
-	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
-	char *root = g_build_filename (tmp, "links-run-fails", NULL);
-	char *held = g_build_filename (root, "held", NULL);
-	char *good = g_build_filename (held, "good", NULL);
-	char *gone = g_build_filename (held, "gone", NULL);
-	char *dest = g_build_filename (root, "held.rar", NULL);
-	char *script = g_build_filename (root, "balk.sh", NULL);
-	char *quoted = g_shell_quote (script);
-	char *edited = g_strconcat (quoted, " ", NEMO_ARCHIVE_COMMAND_RAR_DEFAULT, NULL);
 	static const char balk[] =
 		"#!/bin/sh\n"
 		"echo \"$@\" >> \"$0.log\"\n"
 		"for a in \"$@\"; do [ \"$a\" = \"-r-\" ] && { echo 'balked at the links' >&2; exit 2; }; done\n"
 		"exec \"$@\"\n";
-	NemoArchiveOptions options;
-	GString *said = g_string_new (NULL);
-	GList *sources;
-	gboolean ok;
-	int warnings, errors, asked;
-	int before = failures;
+	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
+	Scene scene;
+	char *script, *quoted, *edited;
 
-	g_mkdir_with_parents (held, 0700);
-	write_bytes (held, "a.txt", "alpha", 5);
-	write_bytes (root, "balk.sh", balk, sizeof (balk) - 1);
+	scene_begin (&scene, tmp, NEMO_ARCHIVE_FORMAT_RAR, g_strdup ("links-run-fails"));
+	scene_file (&scene, "held/a.txt", "alpha");
+	scene_file (&scene, "balk.sh", balk);
+	scene_file (&scene, "target.txt", "target");
+	scene_link (&scene, "held/good", ".." G_DIR_SEPARATOR_S "target.txt", NEMO_LINK_FILE_SYMLINK);
+	scene_link (&scene, "held/gone", "nowhere", NEMO_LINK_FILE_SYMLINK);
+	scene_pick (&scene, "held");
+	script = scene_path (&scene, "balk.sh");
+	quoted = g_shell_quote (script);
+	edited = g_strconcat (quoted, " ", NEMO_ARCHIVE_COMMAND_RAR_DEFAULT, NULL);
 	check (g_chmod (script, 0700) == 0);
-	write_bytes (root, "target.txt", "target", 6);
-	check (nemo_link_create (".." G_DIR_SEPARATOR_S "target.txt", good, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
-	check (nemo_link_create ("nowhere", gone, NULL, NEMO_LINK_FILE_SYMLINK, NULL));
 	nemo_config_set_string (group, NEMO_ARCHIVE_COMMAND_KEY_RAR, edited);
 
-	/* Under Follow, the link that leads nowhere goes in first, as a link,
-	   and good is followed by the real run. */
-	options_for (NEMO_ARCHIVE_FORMAT_RAR, &options);
-	options.links.symlinks = ARC_LINK_FOLLOW;
-	sources = g_list_append (NULL, g_file_new_for_path (held));
-	ok = run_single (sources, dest, &options, window, manager, &warnings, &errors, &asked, said);
-
-	check (!ok);
-	check (errors == 1);
-	check (warnings == 0);
-	check (strstr (said->str, "balked at the links") != NULL);
-	check (!g_file_test (dest, G_FILE_TEST_EXISTS));
-	check (exists (held, "gone"));
-	if (failures > before) {
+	/* Under Follow, the link that leads nowhere goes in first, as a link, and good is followed by the real run. */
+	scene.options.links.symlinks = ARC_LINK_FOLLOW;
+	check (!scene_run (&scene));
+	check (scene.told.errors == 1);
+	check (scene.told.warnings == 0);
+	check (told_says (&scene.told, "balked at the links"));
+	check (!g_file_test (scene.archive, G_FILE_TEST_EXISTS));
+	check (scene_has (&scene, "held/gone"));
+	if (failures > scene.before) {
 		char *log_path = g_strconcat (script, ".log", NULL);
 		char *ran = NULL;
 
-		if (!g_file_get_contents (log_path, &ran, NULL, NULL))
+		if (!g_file_get_contents (log_path, &ran, NULL, NULL)) {
 			ran = g_strdup ("nothing");
-		g_printerr ("  in links-run-fails\n%s  ran: %s\n", said->str, ran);
+		}
+		g_printerr ("  ran: %s\n", ran);
 		g_free (ran);
 		g_free (log_path);
 	}
 
 	nemo_config_reset (group, NEMO_ARCHIVE_COMMAND_KEY_RAR);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_string_free (said, TRUE);
 	g_free (edited);
 	g_free (quoted);
 	g_free (script);
-	g_free (dest);
-	g_free (gone);
-	g_free (good);
-	g_free (held);
-	g_free (root);
-
-	return 1;
+	scene_end (&scene);
 }
 #endif
 
 /* The same cases with the lines in the settings edited the way that once let
    a pattern through: 7-Zip without -spd, and rar with -r. The app adds what
    the line needs at run time. */
-static int
-check_edited_lines (const char *tmp, const char *outside,
-		    GtkWidget *window, NemoProgressInfoManager *manager)
+static void
+check_edited_lines (const char *tmp)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	char *edited = g_build_filename (tmp, "edited", NULL);
-	int runs = 0;
 
 	g_mkdir_with_parents (edited, 0700);
 	nemo_config_set_string (group, NEMO_ARCHIVE_COMMAND_KEY_7Z,
@@ -2121,17 +1798,13 @@ check_edited_lines (const char *tmp, const char *outside,
 
 #ifndef G_OS_WIN32
 	if (with_links && nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
-		check_patterns (edited, outside, NEMO_ARCHIVE_FORMAT_7Z, window, manager);
-		runs += 2;
+		check_patterns (edited, NEMO_ARCHIVE_FORMAT_7Z);
 	} else {
 		g_printerr ("note: no 7z command or no links here, edited 7-Zip line not checked\n");
 	}
-#else
-	(void) outside;
 #endif
 	if (nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_RAR)) {
-		check_beside (edited, NEMO_ARCHIVE_FORMAT_RAR, window, manager);
-		runs++;
+		check_beside (edited, NEMO_ARCHIVE_FORMAT_RAR);
 	} else {
 		g_printerr ("note: no rar command here, edited rar line not checked\n");
 	}
@@ -2139,15 +1812,11 @@ check_edited_lines (const char *tmp, const char *outside,
 	nemo_config_reset (group, NEMO_ARCHIVE_COMMAND_KEY_7Z);
 	nemo_config_reset (group, NEMO_ARCHIVE_COMMAND_KEY_RAR);
 	g_free (edited);
-
-	return runs;
 }
 
-/* On Windows the delete goes to the real Recycle Bin, not the scratch trash, and
-   every run used to leave some hundreds of items there. Take back out whatever
-   came from under this run's home. */
+/* On Windows the delete goes to the real Recycle Bin, not the scratch trash, and every run used to leave some hundreds of items there. Take back out whatever came from under this run's home. */
 static void
-purge_recycled (const char *home)
+purge_recycled (G_GNUC_UNUSED const char *home)
 {
 #ifdef G_OS_WIN32
 	GFile *root;
@@ -2197,8 +1866,6 @@ purge_recycled (const char *home)
 	g_free (prefix);
 	g_object_unref (children);
 	g_object_unref (root);
-#else
-	(void) home;
 #endif
 }
 
@@ -2234,117 +1901,70 @@ only_file_text (const char *path, char **name_out)
 
 /* Item 4, Code review 20261128: compressed separately with the originals deleted, 2 items of one name from 2 folders, as search results can show them, and 2 that differ only in case from one folder. Each gets an archive of its own with it inside, so every original that goes is in one. */
 static void
-check_same_names (const char *tmp, NemoArchiveFormat format,
-		  GtkWidget *window, NemoProgressInfoManager *manager)
+check_same_names (const char *tmp, NemoArchiveFormat format)
 {
 	static const struct {
-		const char *dir;
-		const char *name;
+		const char *path;
 		const char *text;
 		const char *archive;
 	} items[] = {
-		{ "a", "report.txt", "from folder a", "report.txt" },
-		{ "b", "report.txt", "from folder b", "report.txt (1)" },
-		{ "c", "Report.txt", "upper case, folder c", "Report.txt (2)" },
-		{ "c", "report.txt", "lower case, folder c", "report.txt (3)" },
+		{ "a/report.txt", "from folder a", "report.txt" },
+		{ "b/report.txt", "from folder b", "report.txt (1)" },
+		{ "c/Report.txt", "upper case, folder c", "Report.txt (2)" },
+		{ "c/report.txt", "lower case, folder c", "report.txt (3)" },
 	};
-	char *label = g_strdup_printf ("same-names-%s", nemo_archive_format_id (format));
-	char *root = g_build_filename (tmp, label, NULL);
-	char *out = g_build_filename (root, "out", NULL);
-	GFile *out_file = g_file_new_for_path (out);
-	NemoArchiveOptions options;
-	GString *said = g_string_new (NULL);
-	GList *sources = NULL;
-	gboolean case_pair;
-	int warnings, errors, asked;
-	int before = failures;
-	guint count, i;
-	guint timeout_id;
+	Scene scene;
+	char *out, *twin, *twin_text = NULL;
+	guint count = 2;
+	guint i;
 
-	g_mkdir_with_parents (out, 0700);
+	scene_begin (&scene, tmp, format, g_strdup_printf ("same-names-%s", nemo_archive_format_id (format)));
+	out = scene_path (&scene, "out");
+	check (g_mkdir_with_parents (out, 0700) == 0);
 	for (i = 0; i < G_N_ELEMENTS (items); i++) {
-		char *dir = g_build_filename (root, items[i].dir, NULL);
-
-		g_mkdir_with_parents (dir, 0700);
-		write_bytes (dir, items[i].name, items[i].text, strlen (items[i].text));
-		g_free (dir);
+		scene_file (&scene, items[i].path, items[i].text);
 	}
 	/* A drive that folds case made one file of the last 2. */
-	{
-		char *path = g_build_filename (root, "c", "Report.txt", NULL);
-		char *text = NULL;
-
-		case_pair = g_file_get_contents (path, &text, NULL, NULL) && g_strcmp0 (text, items[2].text) == 0;
-		g_free (text);
-		g_free (path);
+	twin = scene_path (&scene, items[2].path);
+	if (g_file_get_contents (twin, &twin_text, NULL, NULL) && g_strcmp0 (twin_text, items[2].text) == 0) {
+		count = G_N_ELEMENTS (items);
 	}
-	count = case_pair ? G_N_ELEMENTS (items) : 2;
 	for (i = 0; i < count; i++) {
-		char *path = g_build_filename (root, items[i].dir, items[i].name, NULL);
-
-		sources = g_list_append (sources, g_file_new_for_path (path));
-		g_free (path);
+		scene_pick (&scene, items[i].path);
 	}
+	scene.options.delete_sources = TRUE;
 
-	options_for (format, &options);
-	options.delete_sources = TRUE;
-
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create_each (sources, out_file, &options, GTK_WINDOW (window), archive_done, NULL);
-	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
-	gtk_main ();
-	if (job_finished) {
-		g_source_remove (timeout_id);
-	} else {
-		g_printerr ("FAIL: compressing didn't finish within %u seconds\n", job_timeout);
-		failures++;
-	}
-	asked = wait_for_jobs (manager);
-	take_dialogs (&warnings, &errors, said);
-
-	check (job_succeeded);
-	check (errors == 0);
-	check (warnings == 0);
-	check (asked == 1);
-	check (count_files (out) == (int) count);
+	check (run_job (scene.sources, out, &scene.options, TRUE, &scene.told));
+	check (scene.told.errors == 0);
+	check (scene.told.warnings == 0);
+	check (scene.told.asked == 1);
+	check (test_count_entries (out) == count);
 	for (i = 0; i < count; i++) {
-		char *dir = g_build_filename (root, items[i].dir, NULL);
 		char *base = g_strconcat (items[i].archive, nemo_archive_format_extension (format), NULL);
 		char *path = g_build_filename (out, base, NULL);
 		char *entry = NULL;
 		char *text = only_file_text (path, &entry);
 
 		check (g_strcmp0 (text, items[i].text) == 0);
-		check (g_strcmp0 (entry, items[i].name) == 0);
-		check (!exists (dir, items[i].name));
+		check (g_strcmp0 (entry, items[i].path + strlen ("a/")) == 0);
+		check (!scene_has (&scene, items[i].path));
 		g_free (entry);
 		g_free (text);
 		g_free (path);
 		g_free (base);
-		g_free (dir);
 	}
 
-	if (failures > before) {
-		g_printerr ("  in %s\n%s", label, said->str);
-	}
-
-	g_string_free (said, TRUE);
-	nemo_archive_options_clear (&options);
-	g_list_free_full (sources, g_object_unref);
-	g_object_unref (out_file);
+	g_free (twin_text);
+	g_free (twin);
 	g_free (out);
-	g_free (root);
-	g_free (label);
+	scene_end (&scene);
 }
 
 /* Every row for one format, then the rows for links. again is a second go
    at a format with 7-Zip hidden, which takes only what the library does
-   differently: the crossed rows and each link choice. Returns the next case
-   number. */
-static int
-run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboolean again,
-	    int number, GtkWidget *window, NemoProgressInfoManager *manager)
+   differently: the crossed rows and each link choice. */
+static void
+run_format (const char *tmp, NemoArchiveFormat format, gboolean again)
 {
 	NemoArchiveOptions options;
 	int counts[N_PARAMS];
@@ -2359,95 +1979,59 @@ run_format (const char *tmp, const char *outside, NemoArchiveFormat format, gboo
 	value_counts (format, counts);
 	rows = plan_rows (counts);
 	for (k = 0; k < rows->len; k++) {
-		run_row (tmp, outside, number++, format,
-			 &g_array_index (rows, Row, k), window, manager);
+		run_row (tmp, format, &g_array_index (rows, Row, k));
 	}
 	g_print ("%s: %u combinations\n", nemo_archive_format_id (format), rows->len);
 	g_array_free (rows, TRUE);
 
 	if (again) {
-		int del, choice;
-
 		if (with_links) {
-			check_loop (tmp, format, window, manager);
-			number++;
+			check_loop (tmp, format);
+			check_link_choices (tmp, format);
 		}
-		for (choice = ARC_LINK_IGNORE; with_links && choice <= ARC_LINK_STORE_SYMLINK; choice++) {
-			for (del = 0; del < 2; del++) {
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE,
-						   window, manager);
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE,
-						   window, manager);
-				number += 2;
-			}
-		}
-		return number;
+		return;
 	}
 
 	if (with_links) {
-		int store, del, choice;
+		int store, del;
 
 		/* Links not stored are followed here: under Ignore a link that
 		   leads nowhere is left out like any other, see check_link_choice. */
 		for (store = 0; store < 2; store++) {
 			for (del = 0; del < 2; del++) {
-				check_dangling (tmp, format, store, del, FALSE, FALSE,
-						window, manager);
-				number++;
+				check_dangling (tmp, format, store, del, FALSE, FALSE);
 			}
 		}
 		if (nemo_archive_format_caps (format) & NEMO_ARCHIVE_CAP_SPLIT) {
-			check_dangling (tmp, format, FALSE, FALSE, TRUE, FALSE, window, manager);
-			number++;
+			check_dangling (tmp, format, FALSE, FALSE, TRUE, FALSE);
 		}
-		check_loop (tmp, format, window, manager);
-		number++;
+		check_loop (tmp, format);
 		if (format == NEMO_ARCHIVE_FORMAT_RAR) {
-			check_long_target (tmp, FALSE, window, manager);
-			number++;
+			check_long_target (tmp, FALSE);
 		}
 		if (format == NEMO_ARCHIVE_FORMAT_7Z && !by_library) {
-			check_locked_plain (tmp, window, manager);
-			number++;
+			check_locked_plain (tmp);
 			for (del = 0; del < 2; del++) {
-				check_dangling (tmp, format, FALSE, del, FALSE, TRUE,
-						window, manager);
-				number++;
+				check_dangling (tmp, format, FALSE, del, FALSE, TRUE);
 			}
-			check_dangling (tmp, format, TRUE, FALSE, FALSE, TRUE, window, manager);
-			number++;
+			check_dangling (tmp, format, TRUE, FALSE, FALSE, TRUE);
 		}
-		for (choice = ARC_LINK_IGNORE; choice <= ARC_LINK_STORE_SYMLINK; choice++) {
-			for (del = 0; del < 2; del++) {
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, FALSE,
-						   window, manager);
-				check_link_choice (tmp, format, (ArcLinkChoice) choice, del, TRUE,
-						   window, manager);
-				number += 2;
-			}
-		}
+		check_link_choices (tmp, format);
 		if (!by_library) {
 			/* A link that leads nowhere picked alone, and @gone beside an @
 			   folder, both about how a name is handed to a program. */
-			check_dangling_alone (tmp, format, window, manager);
-			check_at_names (tmp, outside, format, window, manager);
-			number += 2;
+			check_dangling_alone (tmp, format);
+			check_at_names (tmp, format);
 		}
-		check_dangling_deep (tmp, format, window, manager);
-		number++;
+		check_dangling_deep (tmp, format);
 #ifndef G_OS_WIN32
-		check_patterns (tmp, outside, format, window, manager);
-		number += 2;
+		check_patterns (tmp, format);
 #endif
 	}
 	if (with_junctions && format == NEMO_ARCHIVE_FORMAT_RAR) {
-		check_long_target (tmp, TRUE, window, manager);
-		number++;
+		check_long_target (tmp, TRUE);
 	}
-	check_beside (tmp, format, window, manager);
-	number++;
-
-	return number;
+	check_beside (tmp, format);
 }
 
 /* Returns: (transfer full): free with arc_mount_table_free */
@@ -2476,15 +2060,11 @@ made_up_mounts (void)
 int
 main (int argc, char *argv[])
 {
-	NemoProgressInfoManager *manager;
-	GtkWidget *window;
-	char *home, *data_home, *tmp, *outside, *linked, *jdir;
+	char *home, *data_home, *tmp, *linked, *jdir;
 	int format;
-	int number = 0;
 
 	/* Short, since a junction's target can only be the whole path. */
 	home = test_scratch_config_home ("ac-home-XXXXXX");
-	job_timeout = (guint) (JOB_TIMEOUT_SECONDS * test_slowness ());
 	/* The trash the delete uses. */
 	data_home = g_build_filename (home, "data", NULL);
 	g_setenv ("XDG_DATA_HOME", data_home, TRUE);
@@ -2546,31 +2126,30 @@ main (int argc, char *argv[])
 	window = test_window_new ("archive combinations test", 5);
 	gtk_widget_show (window);
 
+	make_contents ();
 	for (format = 0; format < NEMO_ARCHIVE_N_FORMATS; format++) {
 		if (!nemo_archive_format_available (format)) {
 			g_printerr ("note: nothing here writes %s, skipped\n",
 				    nemo_archive_format_id (format));
 			continue;
 		}
-		number = run_format (tmp, outside, format, FALSE, number, window, manager);
+		run_format (tmp, format, FALSE);
 	}
 	/* The library's own 7z writer, which 7-Zip gets ahead of. */
 	if (nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
 		g_print ("7z with 7-Zip hidden:\n");
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, TRUE);
-		number = run_format (tmp, outside, NEMO_ARCHIVE_FORMAT_7Z, TRUE, number, window, manager);
+		run_format (tmp, NEMO_ARCHIVE_FORMAT_7Z, TRUE);
 		nemo_archive_hide_backend (NEMO_ARCHIVE_BACKEND_7Z, FALSE);
 	}
-	number += check_edited_lines (tmp, outside, window, manager);
-	check_same_names (tmp, NEMO_ARCHIVE_FORMAT_ZIP, window, manager);
-	number++;
+	check_edited_lines (tmp);
+	check_same_names (tmp, NEMO_ARCHIVE_FORMAT_ZIP);
 	if (nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_7Z)) {
-		check_same_names (tmp, NEMO_ARCHIVE_FORMAT_7Z, window, manager);
-		number++;
+		check_same_names (tmp, NEMO_ARCHIVE_FORMAT_7Z);
 	}
 #ifndef G_OS_WIN32
 	if (with_links && nemo_archive_format_available (NEMO_ARCHIVE_FORMAT_RAR)) {
-		number += check_links_run_fails (tmp, window, manager);
+		check_links_run_fails (tmp);
 	}
 #endif
 
@@ -2592,6 +2171,6 @@ main (int argc, char *argv[])
 		return EXIT_FAILURE;
 	}
 
-	g_print ("archive combinations: %d runs, all checks passed\n", number);
+	g_print ("archive combinations: %u runs, all checks passed\n", runs);
 	return EXIT_SUCCESS;
 }

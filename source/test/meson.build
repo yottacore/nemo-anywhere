@@ -498,17 +498,17 @@ bookmarkMetadataTest = executable('test-nemo-bookmark-metadata',
   c_args: nemo_definitions,
 )
 test('dftxy Damaged bookmark metadata set aside test', bookmarkMetadataTest,
-  args: [ 'aside' ])
+  args: [ 'aside' ], timeout: 120)
 test('dftxz Damaged bookmark metadata kept when it cannot be moved aside test',
-  bookmarkMetadataTest, args: [ 'aside-fails' ])
+  bookmarkMetadataTest, args: [ 'aside-fails' ], timeout: 120)
 test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest,
-  args: [ 'unreadable' ])
+  args: [ 'unreadable' ], timeout: 120)
 test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
-  args: [ 'snapshot' ])
+  args: [ 'snapshot' ], timeout: 120)
 test('dg3kd Bookmarks saved from 2 windows keep both test', bookmarkMetadataTest,
-  args: [ 'windows' ])
+  args: [ 'windows' ], timeout: 120)
 test('dg3ke Bookmark added while a load reads is kept test', bookmarkMetadataTest,
-  args: [ 'inflight' ])
+  args: [ 'inflight' ], timeout: 120)
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',

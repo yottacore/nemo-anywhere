@@ -39,11 +39,11 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
-/* Up to 10 s for the name to read as wanted. */
+/* Up to 10 s for the name to read as wanted, more on a slow box. */
 static gboolean
 name_becomes (NemoBookmark *bookmark, const char *want)
 {
-	gint64 deadline = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	gint64 deadline = g_get_monotonic_time () + (gint64) (10 * test_slowness () * G_USEC_PER_SEC);
 
 	while (g_get_monotonic_time () < deadline) {
 		if (g_strcmp0 (nemo_bookmark_get_name (bookmark), want) == 0) {

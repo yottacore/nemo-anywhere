@@ -43,6 +43,9 @@ char *test_scratch_config_home    (const char *tmpl);
 char **test_scratch_tmp_environ  (char **envp, const char *root);
 void   test_scratch_point_tmp_at (const char *root);
 
+/* The whole environment for a started program: this process's, with home at root, a config, data, cache, state and tmp folder in it, no session bus, and this process's slowness reading. Returns: (transfer full): free with g_strfreev */
+char **test_scratch_environ      (const char *root);
+
 /* The suite shares one display, so a test whose result depends on what else
    is on screen or what has the pointer grabbed runs itself again under an X server
    of its own. screen is xvfb-run's -screen value, or NULL for its default.

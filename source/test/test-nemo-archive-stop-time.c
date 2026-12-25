@@ -53,17 +53,16 @@
 #include <libnemo-private/nemo-progress-info.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #define GIB ((gint64) 1024 * 1024 * 1024)
+/* Both times how slow the box is. An emulated arm64 box takes about a minute for the tar.xz stop, against under 3 s on a normal one. */
 #define SLACK_SECONDS 3.0
 #define JOB_TIMEOUT_SECONDS 100
 
-/* Both times how slow the box is. An emulated arm64 box takes about a minute
-   for the tar.xz stop, against under 3 s on a normal one. */
 static double slack;
-static guint job_timeout;
 
 typedef struct {
 	NemoProgressInfo *info;
@@ -86,13 +85,10 @@ stop_once_writing (NemoProgressInfo *info, gpointer data)
 }
 
 static void
-watch_new_progress (NemoProgressInfoManager *manager,
-		    NemoProgressInfo        *info,
-		    gpointer                 data)
+watch_new_progress (G_GNUC_UNUSED NemoProgressInfoManager *manager, NemoProgressInfo *info, gpointer data)
 {
 	StopCase *stop = data;
 
-	(void) manager;
 	if (stop->info == NULL) {
 		stop->info = g_object_ref (info);
 		g_signal_connect (info, "progress-changed", G_CALLBACK (stop_once_writing), stop);
@@ -100,25 +96,14 @@ watch_new_progress (NemoProgressInfoManager *manager,
 }
 
 static void
-compress_done (GFile *result, gboolean success, gpointer data)
+compress_done (G_GNUC_UNUSED GFile *result, gboolean success, gpointer data)
 {
 	StopCase *stop = data;
 
-	(void) result;
 	stop->done_at = g_get_monotonic_time ();
 	stop->succeeded = success;
 	stop->done = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (gpointer data)
-{
-	(void) data;
-	g_printerr ("FAIL: the job did not end within %u seconds\n", job_timeout);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 /* Seconds from the stop to the end, or -1 where the job didn't stop. */
@@ -137,7 +122,6 @@ time_stop (NemoProgressInfoManager *manager,
 	/* On the heap, so a job that ends after the time limit writes into something still there. */
 	StopCase *stop = g_new0 (StopCase, 1);
 	gulong watch_id;
-	guint timeout_id;
 	double seconds = -1;
 
 	nemo_archive_options_init (&options);
@@ -145,15 +129,9 @@ time_stop (NemoProgressInfoManager *manager,
 	options.links.symlinks = ARC_LINK_IGNORE;
 	check (nemo_archive_pick_backend (format, &options) == NEMO_ARCHIVE_BACKEND_LIBARCHIVE);
 
-	watch_id = g_signal_connect (manager, "new-progress-info",
-				     G_CALLBACK (watch_new_progress), stop);
-	timeout_id = g_timeout_add_seconds (job_timeout, give_up, NULL);
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     compress_done, stop);
-	gtk_main ();
-	if (stop->done) {
-		g_source_remove (timeout_id);
-	}
+	watch_id = g_signal_connect (manager, "new-progress-info", G_CALLBACK (watch_new_progress), stop);
+	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window), compress_done, stop);
+	test_main_until (JOB_TIMEOUT_SECONDS, name);
 	g_signal_handler_disconnect (manager, watch_id);
 
 	/* A job that ends quickly can still have a progress report queued, and the next case's StopCase may sit at this one's address. */
@@ -228,7 +206,6 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-stop-time-XXXXXX");
 	slack = SLACK_SECONDS * test_slowness ();
-	job_timeout = (guint) (JOB_TIMEOUT_SECONDS * test_slowness ());
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");

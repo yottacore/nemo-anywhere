@@ -27,47 +27,18 @@
  * Then the window has to show the one folder there, $NEMO_ALTOPEN_NAME. One
  * "ok" or "FAIL" line goes to $NEMO_ALTOPEN_OUT, and "done" at the end. */
 
-#include <stdio.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 
-static FILE       *out;
-static const char *name;
-static GtkWidget  *window;
-static int         step;
-static int         waited;
+#include "test-probe.h"
 
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-static void
-find_container_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (is_a (widget, "NemoIconContainer") && gtk_widget_get_mapped (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_container_cb, data);
-	}
-}
-
-static void
-finish (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\ndone\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
+static FILE      *out;
+static char      *name;
+static GtkWidget *window;
+static int        step;
+static int        waited;
 
 static void
 shift_return (GtkWidget *container)
@@ -90,26 +61,17 @@ tick (G_GNUC_UNUSED gpointer data)
 	const char *title;
 
 	waited++;
-	if (waited > 100) {
-		finish (FALSE, step == 0 ? "timed out waiting for the icon view" : "the folder never opened");
+	if (waited > test_probe_limit (100)) {
+		test_probe_report (out, FALSE, step == 0 ? "timed out waiting for the icon view" : "the folder never opened");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	if (step == 0) {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-		GtkWidget *container = NULL;
+		GtkWidget *container;
 
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL) {
-			return G_SOURCE_CONTINUE;
-		}
-		find_container_cb (window, &container);
+		window = test_probe_window ("NemoWindow");
+		container = window != NULL ? test_probe_find (window, "NemoIconContainer", TRUE) : NULL;
 		/* Let the first layout settle. */
 		if (container == NULL || waited < 20) {
 			return G_SOURCE_CONTINUE;
@@ -125,21 +87,16 @@ tick (G_GNUC_UNUSED gpointer data)
 	if (title == NULL || strstr (title, name) == NULL) {
 		return G_SOURCE_CONTINUE;
 	}
-	finish (TRUE, "Shift+Return with no current event opens the folder");
+	test_probe_report (out, TRUE, "Shift+Return with no current event opens the folder");
+	test_probe_finish (out);
 	return G_SOURCE_REMOVE;
 }
 
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ALTOPEN_OUT");
-
-	name = g_getenv ("NEMO_ALTOPEN_NAME");
-	if (path == NULL || name == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	name = g_strdup (g_getenv ("NEMO_ALTOPEN_NAME"));
+	out = name != NULL ? test_probe_open ("NEMO_ALTOPEN_OUT") : NULL;
 	if (out == NULL) {
 		return;
 	}
