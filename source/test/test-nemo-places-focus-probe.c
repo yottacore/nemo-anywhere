@@ -248,43 +248,16 @@ title_starts (const char *name)
 	return title != NULL && g_str_has_prefix (title, name);
 }
 
-typedef struct {
-	const char  *uri;
-	GtkTreePath *path;
-} RowSearch;
-
-static gboolean
-row_cb (GtkTreeModel *model, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
-{
-	RowSearch *search = data;
-
-	if (!test_probe_row_has_text (model, iter, search->uri)) {
-		return FALSE;
-	}
-	search->path = gtk_tree_path_copy (path);
-
-	return TRUE;
-}
-
 /* FALSE when the place isn't listed. */
 static gboolean
 click_place (guint button)
 {
-	RowSearch    search = { place_uri, NULL };
-	GdkWindow   *bin = gtk_tree_view_get_bin_window (GTK_TREE_VIEW (places));
-	GdkRectangle area;
-	int          x, y;
+	GdkWindow *bin = gtk_tree_view_get_bin_window (GTK_TREE_VIEW (places));
+	int        x, y;
 
-	gtk_tree_model_foreach (gtk_tree_view_get_model (GTK_TREE_VIEW (places)), row_cb, &search);
-	if (search.path == NULL) {
+	if (!test_probe_place_point (places, place_uri, &x, &y)) {
 		return FALSE;
 	}
-	gtk_tree_view_get_cell_area (GTK_TREE_VIEW (places), search.path, NULL, &area);
-	gtk_tree_path_free (search.path);
-
-	/* Mid-row, clear of the eject column at the right edge. */
-	x = gtk_widget_get_allocated_width (places) / 3;
-	y = area.y + area.height / 2;
 	test_probe_click (bin, GDK_BUTTON_PRESS, button, x, y);
 	if (button == 1) {
 		test_probe_click (bin, GDK_BUTTON_RELEASE, button, x, y);
