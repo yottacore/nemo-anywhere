@@ -156,6 +156,46 @@ test_link_file (const char *path)
 	return file;
 }
 
+/* The info a listing hands over, with no trip to the disk or to where a link points. target can be NULL. Returns: (transfer full): unref with nemo_file_unref */
+static inline NemoFile *
+test_file_listed (const char *dir, const char *name, GFileType type, const char *target, gboolean mountpoint)
+{
+	g_autofree char *path = g_build_filename (dir, name, NULL);
+	g_autoptr (GFile) location = g_file_new_for_path (path);
+	g_autoptr (GFileInfo) info = g_file_info_new ();
+	g_autoptr (GIcon) icon = g_themed_icon_new (type == G_FILE_TYPE_DIRECTORY ? "folder" : "text-x-generic");
+	NemoFile *file = nemo_file_get (location);
+
+	g_file_info_set_name (info, name);
+	g_file_info_set_display_name (info, name);
+	g_file_info_set_icon (info, icon);
+	g_file_info_set_file_type (info, type);
+	g_file_info_set_content_type (info, type == G_FILE_TYPE_DIRECTORY ? "inode/directory" : "text/plain");
+	if (target != NULL) {
+		g_file_info_set_is_symlink (info, TRUE);
+		g_file_info_set_symlink_target (info, target);
+	}
+	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_UNIX_IS_MOUNTPOINT, mountpoint);
+	nemo_file_update_info (file, info);
+
+	return file;
+}
+
+/* The one with that name in a list of files, or NULL. */
+static inline NemoFile *
+test_file_named (GList *files, const char *name)
+{
+	GList *l;
+
+	for (l = files; l != NULL; l = l->next) {
+		if (g_strcmp0 (nemo_file_peek_name (l->data), name) == 0) {
+			return l->data;
+		}
+	}
+
+	return NULL;
+}
+
 /* The same as test_file_loaded for a folder, until all its files are in. It keeps its file list only while something watches it, which in the program is the view. Returns: (transfer full): let go of with test_directory_release */
 static inline NemoDirectory *
 test_directory_loaded (const char *path, NemoFileAttributes attributes)

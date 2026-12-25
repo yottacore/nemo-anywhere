@@ -49,8 +49,10 @@
 #include <libnemo-private/nemo-metadata.h>
 #include <libnemo-private/nemo-share.h>
 
-#include "test-scratch.h"
 #include "test-check.h"
+#include "test-file.h"
+#include "test-main-loop.h"
+#include "test-scratch.h"
 
 static char *scratch;
 static char *local;
@@ -64,36 +66,10 @@ use_share (const char *root)
 	nemo_share_set_roots_for_test (root != NULL ? roots : NULL);
 }
 
-/* The info a listing hands over, with no trip to where a link points. */
-static NemoFile *
-listed_full (const char *dir, const char *name, GFileType type, const char *target,
-	     gboolean mountpoint)
-{
-	g_autofree char *path = g_build_filename (dir, name, NULL);
-	g_autoptr (GFile) location = g_file_new_for_path (path);
-	g_autoptr (GFileInfo) info = g_file_info_new ();
-	g_autoptr (GIcon) icon = g_themed_icon_new (type == G_FILE_TYPE_DIRECTORY ? "folder" : "text-x-generic");
-	NemoFile *file = nemo_file_get (location);
-
-	g_file_info_set_name (info, name);
-	g_file_info_set_display_name (info, name);
-	g_file_info_set_icon (info, icon);
-	g_file_info_set_file_type (info, type);
-	g_file_info_set_content_type (info, type == G_FILE_TYPE_DIRECTORY ? "inode/directory" : "text/plain");
-	if (target != NULL) {
-		g_file_info_set_is_symlink (info, TRUE);
-		g_file_info_set_symlink_target (info, target);
-	}
-	g_file_info_set_attribute_boolean (info, G_FILE_ATTRIBUTE_UNIX_IS_MOUNTPOINT, mountpoint);
-	nemo_file_update_info (file, info);
-
-	return file;
-}
-
 static NemoFile *
 listed (const char *dir, const char *name, GFileType type, const char *target)
 {
-	return listed_full (dir, name, type, target, FALSE);
+	return test_file_listed (dir, name, type, target, FALSE);
 }
 
 static gboolean
@@ -196,8 +172,8 @@ check_folders (void)
 	NemoFile *picture = listed (nas, "pic.txt", G_FILE_TYPE_REGULAR, NULL);
 	NemoFile *home_picture = listed (local, "pic.txt", G_FILE_TYPE_REGULAR, NULL);
 	NemoFile *home_folder = listed (local, "sub", G_FILE_TYPE_DIRECTORY, NULL);
-	NemoFile *mount = listed_full (scratch, "nas", G_FILE_TYPE_DIRECTORY, NULL, TRUE);
-	NemoFile *local_mount = listed_full (scratch, "local", G_FILE_TYPE_DIRECTORY, NULL, TRUE);
+	NemoFile *mount = test_file_listed (scratch, "nas", G_FILE_TYPE_DIRECTORY, NULL, TRUE);
+	NemoFile *local_mount = test_file_listed (scratch, "local", G_FILE_TYPE_DIRECTORY, NULL, TRUE);
 	NemoFile *via = listed (local, "via", G_FILE_TYPE_DIRECTORY, far);
 	NemoFile *through = listed (via_path, "deep", G_FILE_TYPE_DIRECTORY, NULL);
 
@@ -234,51 +210,6 @@ check_folders (void)
 	nemo_file_unref (through);
 }
 
-static gboolean loaded;
-
-static void
-ready (G_GNUC_UNUSED NemoDirectory *directory, G_GNUC_UNUSED GList *files, G_GNUC_UNUSED gpointer data)
-{
-	loaded = TRUE;
-}
-
-static void
-file_ready (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
-{
-	loaded = TRUE;
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	loaded = TRUE;
-	return G_SOURCE_CONTINUE;
-}
-
-static void
-wait_loaded (void)
-{
-	guint timeout = g_timeout_add_seconds (20, give_up, NULL);
-
-	while (!loaded) {
-		g_main_context_iteration (NULL, TRUE);
-	}
-	g_source_remove (timeout);
-}
-
-static NemoFile *
-find_named (GList *files, const char *name)
-{
-	GList *l;
-
-	for (l = files; l != NULL; l = l->next) {
-		if (g_strcmp0 (nemo_file_peek_name (l->data), name) == 0) {
-			return l->data;
-		}
-	}
-	return NULL;
-}
-
 static gboolean
 reads_as_plain_link (NemoFile *file)
 {
@@ -306,13 +237,11 @@ check_listing (void)
 	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
 	g_autofree char *to_nas_rel = g_build_filename (dir, "to-nas-rel", NULL);
 	g_autofree char *to_near = g_build_filename (dir, "to-near", NULL);
-	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
 	g_autoptr (GFile) to_nas_file = g_file_new_for_path (to_nas);
 	GFileInfo *info;
 	NemoDirectory *directory;
 	NemoFile *file;
 	GList *files;
-	static int client;
 
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_mkdir_with_parents (pics, 0700) == 0);
@@ -331,43 +260,35 @@ check_listing (void)
 	       !g_file_info_get_attribute_boolean (info, NEMO_FILE_ATTRIBUTE_LINK_UNFOLLOWED));
 	g_clear_object (&info);
 
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	loaded = FALSE;
-	nemo_directory_call_when_ready (directory, NEMO_FILE_ATTRIBUTE_INFO, TRUE, ready, NULL);
-	wait_loaded ();
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 
 	files = nemo_directory_get_file_list (directory);
-	check (reads_as_plain_link (find_named (files, "to-nas")));
-	check (reads_as_plain_link (find_named (files, "to-nas-rel")));
+	check (reads_as_plain_link (test_file_named (files, "to-nas")));
+	check (reads_as_plain_link (test_file_named (files, "to-nas-rel")));
 
-	file = find_named (files, "to-near");
+	file = test_file_named (files, "to-near");
 	check (file != NULL && nemo_file_is_directory (file) && !nemo_file_link_is_unfollowed (file));
 
 	/* Opened: from now on it is what it points at. */
-	file = find_named (files, "to-nas");
+	file = test_file_named (files, "to-nas");
 	if (file != NULL) {
 		nemo_file_look_at_link (file);
-		loaded = FALSE;
-		nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, file_ready, NULL);
-		wait_loaded ();
+		test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
 		check (nemo_file_is_directory (file) && !nemo_file_link_is_unfollowed (file));
 	}
 	nemo_file_list_free (files);
 
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 }
 
 static GFileEnumerator *opened_listing;
+static gboolean         opened;
 
 static void
 listing_opened (GObject *source, GAsyncResult *result, G_GNUC_UNUSED gpointer data)
 {
 	opened_listing = nemo_enumerate_children_finish (G_FILE (source), result, NULL);
-	loaded = TRUE;
+	opened = TRUE;
 }
 
 static void
@@ -389,9 +310,9 @@ check_listing_names (const char *dir)
 	int named = 0;
 
 	opened_listing = NULL;
-	loaded = FALSE;
+	opened = FALSE;
 	nemo_enumerate_listing_async (folder, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE, G_PRIORITY_DEFAULT, NULL, listing_opened, NULL);
-	wait_loaded ();
+	test_main_wait (&opened, 20, "opening the listing");
 	check (opened_listing != NULL);
 	if (opened_listing == NULL) {
 		return;
@@ -438,6 +359,7 @@ check_type_list (void)
 	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
 	NemoFile *file;
 	GList *types = NULL;
+	int before;
 
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_mkdir_with_parents (pics, 0700) == 0);
@@ -447,16 +369,16 @@ check_type_list (void)
 	check_listing_names (dir);
 
 	file = nemo_file_get_by_uri (uri);
-	loaded = FALSE;
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_MIME_TYPES, file_ready, NULL);
-	wait_loaded ();
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_MIME_TYPES);
 
+	before = failures;
 	check (nemo_file_get_directory_item_mime_types (file, &types));
 	check (has_type (types, "inode/symlink"));
 	check (!has_type (types, "inode/directory"));
 	check (has_type (types, "text/plain"));
-	if (failures > 0) {
+	if (failures > before) {
 		GList *l;
+
 		for (l = types; l != NULL; l = l->next) {
 			g_printerr ("type list: %s\n", (const char *) l->data);
 		}
@@ -492,27 +414,6 @@ check_bookmarks (void)
 	g_object_unref (at_home);
 }
 
-static gboolean changed;
-
-static void
-changed_done (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFile *result_location, GError *error, G_GNUC_UNUSED gpointer data)
-{
-	check (error == NULL);
-	changed = TRUE;
-}
-
-static void
-wait_changed (void)
-{
-	int spins = 0;
-
-	while (!changed && spins++ < 2000) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-	check (changed);
-}
-
 /* A rename or an attribute change reads the link again, the way the listing
    does, so it stays a plain link (2026112815520042). */
 static void
@@ -521,47 +422,34 @@ check_changed_link (void)
 	g_autofree char *dir = g_build_filename (scratch, "changed", NULL);
 	g_autofree char *pics = g_build_filename (nas, "pics", NULL);
 	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
-	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
 	g_autoptr (GFileInfo) mode = g_file_info_new ();
 	NemoDirectory *directory;
 	NemoFile *file;
 	GList *files;
-	static int client;
 
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_mkdir_with_parents (pics, 0700) == 0);
 	check (symlink (pics, to_nas) == 0);
 
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	loaded = FALSE;
-	nemo_directory_call_when_ready (directory, NEMO_FILE_ATTRIBUTE_INFO, TRUE, ready, NULL);
-	wait_loaded ();
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 
 	files = nemo_directory_get_file_list (directory);
-	file = nemo_file_ref (find_named (files, "to-nas"));
+	file = nemo_file_ref (test_file_named (files, "to-nas"));
 	nemo_file_list_free (files);
 	check (reads_as_plain_link (file));
 
 	if (file != NULL) {
-		changed = FALSE;
-		nemo_file_rename (file, "to-nas-2", changed_done, NULL);
-		wait_changed ();
+		check (test_file_rename (file, "to-nas-2"));
 		check (g_strcmp0 (nemo_file_peek_name (file), "to-nas-2") == 0);
 		check (reads_as_plain_link (file));
 
 		g_file_info_set_attribute_uint32 (mode, G_FILE_ATTRIBUTE_UNIX_MODE, 0700);
-		changed = FALSE;
-		nemo_file_set_attributes (file, mode, changed_done, NULL);
-		wait_changed ();
+		check (test_file_set_attributes (file, mode));
 		check (reads_as_plain_link (file));
 	}
 	nemo_file_unref (file);
 
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 }
 
 static NemoAction *
