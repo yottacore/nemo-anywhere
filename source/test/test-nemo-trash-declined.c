@@ -58,9 +58,10 @@ delete_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean user_cancel, G_GN
 }
 
 static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
+give_up (gpointer data)
 {
-	g_printerr ("FAIL: the job didn't finish within %d seconds\n", JOB_TIMEOUT_SECONDS);
+	*(guint *) data = 0;
+	g_printerr ("FAIL: the job didn't finish within %.0f seconds\n", JOB_TIMEOUT_SECONDS * test_slowness ());
 	failures++;
 	gtk_main_quit ();
 	return G_SOURCE_REMOVE;
@@ -130,12 +131,14 @@ run_trash (GList *sources)
 	gtk_widget_show (window);
 
 	answer_id = g_timeout_add (100, answer_dialogs, NULL);
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
+	timeout_id = g_timeout_add_seconds ((guint) (JOB_TIMEOUT_SECONDS * test_slowness ()), give_up, &timeout_id);
 
 	nemo_file_operations_trash_or_delete (sources, GTK_WINDOW (window), delete_done, NULL);
 
 	gtk_main ();
-	g_source_remove (timeout_id);
+	if (timeout_id != 0) {
+		g_source_remove (timeout_id);
+	}
 	g_source_remove (answer_id);
 	gtk_widget_destroy (window);
 

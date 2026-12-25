@@ -180,11 +180,6 @@ main (int argc, char **argv)
 	/* Set before any glib call that would cache the real ones, so only the
 	   gated thumbnailer below is seen. */
 	tmp = test_scratch_config_home ("nemo-thumbnail-zoom-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
-	g_setenv ("XDG_DATA_HOME", tmp, TRUE);
 
 	gate_dir = g_build_filename (tmp, "gate", NULL);
 	thumbnailers = g_build_filename (tmp, "thumbnailers", NULL);

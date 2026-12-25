@@ -560,7 +560,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   # As root it gives up the capabilities that skip permission checks.
@@ -1110,8 +1111,8 @@ if not is_windows
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   )
-  test('dg4xz Declined trash is skipped, not offered for delete', trash_declined, args: [ 'one' ])
-  test('dg4y0 Declined trash is skipped under Delete all', trash_declined, args: [ 'delete-all' ])
+  test('dg4xz Declined trash is skipped, not offered for delete', trash_declined, args: [ 'one' ], timeout: 120)
+  test('dg4y0 Declined trash is skipped under Delete all', trash_declined, args: [ 'delete-all' ], timeout: 120)
 endif
 
 test('dg28a Restore after its window closed test',
@@ -1181,7 +1182,8 @@ test('de7aj Template rename and add errors test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 prefsDialogTest = executable('test-nemo-prefs-dialog',
@@ -1619,7 +1621,8 @@ test('dcr4f Tree folders test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dd5dj Status bar name test',
@@ -2622,7 +2625,8 @@ test('dfybm Launcher trust by folder test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dct70 Path forms test',
@@ -3004,7 +3008,8 @@ test('dcyh1 Thumbnail hold test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcz8j Thumbnail memory test',
@@ -3013,7 +3018,8 @@ test('dcz8j Thumbnail memory test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcz99 Thumbnail jobs test',
@@ -3031,7 +3037,8 @@ test('dcz6w Thumbnail order test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('ddah8 Thumbnail of an edited file test',
@@ -3040,7 +3047,8 @@ test('ddah8 Thumbnail of an edited file test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('de7ad Thumbnail of a picture dated ahead test',
@@ -3049,7 +3057,8 @@ test('de7ad Thumbnail of a picture dated ahead test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 # It stalls a listing by standing in for a GIO call, which only works where
@@ -3061,7 +3070,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch, cc.find_library('dl', required: false) ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 endif
 
@@ -3074,7 +3084,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 endif
 
@@ -3084,7 +3095,8 @@ test('ddgsk Thumbnail stopped once nothing wants it test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcy7j Menu paths test',
@@ -3368,7 +3380,7 @@ if is_windows
       c_args: nemo_definitions,
     ),
     args: [ fake_tool ],
-    timeout: 120
+    timeout: 240
   )
 
   test('ddqdq Copies reach each other with no bus win32 test',

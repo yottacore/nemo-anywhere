@@ -389,10 +389,6 @@ int
 main (int argc, char *argv[])
 {
 	scratch = test_scratch_config_home ("nemo-user-text-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("FAIL: no scratch folder\n");
-		return 1;
-	}
 
 	check_windows_rules ();
 	check_key_files ();

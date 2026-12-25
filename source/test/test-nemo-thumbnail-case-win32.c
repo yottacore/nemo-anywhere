@@ -114,7 +114,6 @@ main (int argc, char *argv[])
 
 	home = test_scratch_config_home ("nemo-thumbcase-XXXXXX");
 	g_assert (home != NULL);
-	g_setenv ("XDG_DATA_HOME", home, TRUE);
 	g_setenv ("XDG_DATA_DIRS", home, TRUE);
 
 	gtk_init_check (&argc, &argv);

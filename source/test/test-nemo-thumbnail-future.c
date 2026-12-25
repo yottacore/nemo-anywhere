@@ -104,10 +104,6 @@ main (int argc, char **argv)
 	int client, i;
 
 	tmp = test_scratch_config_home ("nemo-thumbnail-future-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
 
 	gtk_init_check (&argc, &argv);
 	nemo_global_preferences_init ();

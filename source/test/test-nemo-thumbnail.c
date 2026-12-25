@@ -174,7 +174,7 @@ test_thumbnailer_reload (void)
 	 * node is freed underneath the walk that found it. */
 	write_thumbnailer ("reload.thumbnailer", "not a key file at all\n");
 
-	deadline = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	deadline = test_deadline (10);
 	while (g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);
 
@@ -334,12 +334,10 @@ main (int argc, char *argv[])
 
 	/* Set before any glib call that would cache the real ones. */
 	tmp = test_scratch_config_home ("nemo-thumbnail-test-XXXXXX");
-	g_setenv ("XDG_DATA_HOME", tmp, TRUE);
 #ifndef G_OS_WIN32
 	link_mime_database (tmp);
 #endif
 	g_setenv ("XDG_DATA_DIRS", tmp, TRUE);
-	g_setenv ("XDG_CACHE_HOME", tmp, TRUE);
 
 	thumbnailers_dir = g_build_filename (tmp, "thumbnailers", NULL);
 	work_dir = g_build_filename (tmp, "files", NULL);

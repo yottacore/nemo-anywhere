@@ -173,12 +173,7 @@ main (int argc, char *argv[])
 	}
 
 	scratch = test_scratch_config_home ("nemo-thumbnailer-type-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("FAIL: no scratch folder\n");
-		return 1;
-	}
 	/* Only the stand-in, none of the box's own. */
-	g_setenv ("XDG_DATA_HOME", scratch, TRUE);
 	g_setenv ("XDG_DATA_DIRS", scratch, TRUE);
 	install_thumbnailer (scratch, argv[0]);
 

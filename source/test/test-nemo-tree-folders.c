@@ -23,6 +23,7 @@
 #include <unistd.h>
 #endif
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -164,23 +165,12 @@ expand (const char *relative, gboolean open)
 	gtk_tree_path_free (path);
 }
 
-static void
-pump_for (int ms)
-{
-	gint64 end = g_get_monotonic_time () + ms * 1000;
-
-	while (g_get_monotonic_time () < end) {
-		while (g_main_context_iteration (NULL, FALSE));
-		g_usleep (2000);
-	}
-}
-
 typedef gboolean (*Condition) (void);
 
 static gboolean
 wait_for (Condition condition)
 {
-	gint64 end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (10);
 
 	while (g_get_monotonic_time () < end) {
 		while (g_main_context_iteration (NULL, FALSE));
@@ -324,7 +314,7 @@ main (int argc, char *argv[])
 	   doesn't show, so it never goes to the share. A link to a local folder
 	   is followed and counts. */
 	check (wait_for (linker_settled));
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("local-link"));
 #endif
 
@@ -342,7 +332,7 @@ main (int argc, char *argv[])
 
 	/* Closing a folder unloads it. It must keep its expander. */
 	expand ("parent", FALSE);
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("parent"));
 	check (n_children ("parent") == 1);
 	expand ("parent", TRUE);
@@ -383,7 +373,7 @@ main (int argc, char *argv[])
 	/* Showing hidden files brings back an expander hidden folders earn. */
 	fm_tree_model_set_show_hidden_files (model, TRUE);
 	check (wait_for (hidden_back));
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("hidden-only"));
 
 	/* And takes it away again with the folder open. The folder closes when
@@ -392,7 +382,7 @@ main (int argc, char *argv[])
 	check (wait_for (secret_listed));
 	fm_tree_model_set_show_hidden_files (model, FALSE);
 	check (wait_for (hidden_only_settled));
-	pump_for (200);
+	test_main_run_for (200);
 	check (n_children ("hidden-only") == 0);
 
 	{

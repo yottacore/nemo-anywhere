@@ -116,7 +116,7 @@ main (int argc, char **argv)
 	NemoFile *file;
 	gid_t gid;
 
-	if (home == NULL || root == NULL) {
+	if (root == NULL) {
 		g_printerr ("FAIL: could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}

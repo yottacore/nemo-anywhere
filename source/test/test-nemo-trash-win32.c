@@ -603,12 +603,7 @@ test_outside_bin_refused (void)
 		}
 
 		/* Take the bait back out of the bin, every match of it. */
-		while ((uri = find_item_uri (bait_name)) != NULL) {
-			item = g_file_new_for_uri (uri);
-			g_file_delete (item, NULL, NULL);
-			g_object_unref (item);
-			g_free (uri);
-		}
+		remove_items_named (bait_name);
 	} else {
 		g_printerr ("SKIP traversal case: could not recycle %s\n", bait);
 	}

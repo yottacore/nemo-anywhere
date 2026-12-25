@@ -194,10 +194,6 @@ main (int argc, char **argv)
 	NemoProgressInfoManager *manager;
 
 	tmp = test_scratch_config_home ("nemo-template-errors-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
 		return 77;

@@ -536,7 +536,7 @@ main (int argc, char *argv[])
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere> [probe module]\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	exe = argv[1];
 

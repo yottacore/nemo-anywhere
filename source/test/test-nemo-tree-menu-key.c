@@ -341,7 +341,7 @@ main (int argc, char *argv[])
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 
 	test_own_display (argc, argv, "1280x900x24");

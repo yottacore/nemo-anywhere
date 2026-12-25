@@ -586,11 +586,6 @@ main (int argc, char **argv)
 
 	/* Set before any glib call that would cache the real ones. */
 	tmp_dir = test_scratch_config_home ("nemo-thumbnail-stop-XXXXXX");
-	if (tmp_dir == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
-	g_setenv ("XDG_DATA_HOME", tmp_dir, TRUE);
 
 	/* A stand-in ImageMagick that never finishes, found before any real one. */
 	self = g_canonicalize_filename (argv[0], NULL);
