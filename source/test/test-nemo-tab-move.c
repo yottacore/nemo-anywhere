@@ -147,16 +147,18 @@ queued (void)
 static char *
 name_of (GPid pid)
 {
-	g_auto (GStrv) names = queued ();
+	char **names = queued ();
+	char *found = NULL;
 	int i;
 
-	for (i = 0; names[i] != NULL; i++) {
+	for (i = 0; names[i] != NULL && found == NULL; i++) {
 		if (test_bus_pid (bus, names[i]) == pid) {
-			return g_strdup (names[i]);
+			found = g_strdup (names[i]);
 		}
 	}
+	g_strfreev (names);
 
-	return NULL;
+	return found;
 }
 
 /* Waits for the copy's name on the bus. */
@@ -259,20 +261,24 @@ static char *
 wait_new_copy (const char * const *known, int seconds)
 {
 	gint64 end = test_deadline (seconds);
+	char *found = NULL;
 	int i;
 
-	while (g_get_monotonic_time () < end) {
-		g_auto (GStrv) names = queued ();
+	while (found == NULL && g_get_monotonic_time () < end) {
+		char **names = queued ();
 
-		for (i = 0; names[i] != NULL; i++) {
+		for (i = 0; names[i] != NULL && found == NULL; i++) {
 			if (!g_strv_contains (known, names[i])) {
-				return g_strdup (names[i]);
+				found = g_strdup (names[i]);
 			}
 		}
-		g_usleep (100 * 1000);
+		g_strfreev (names);
+		if (found == NULL) {
+			g_usleep (100 * 1000);
+		}
 	}
 
-	return NULL;
+	return found;
 }
 
 static guint
@@ -634,7 +640,6 @@ clear_tabs (Tabs *tabs)
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *home = NULL;
 	g_autofree char *tmp = NULL;
 	Tabs tabs = { 0 };
 	gboolean named;
@@ -658,7 +663,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	home = test_scratch_config_home ("nemo-tabmove-home-XXXXXX");
+	g_free (test_scratch_config_home ("nemo-tabmove-home-XXXXXX"));
 	tmp = test_scratch_dir ("nemo-tabmove-XXXXXX", NULL);
 	g_assert_nonnull (tmp);
 	/* The copies get this process's environment, and are killed. */
