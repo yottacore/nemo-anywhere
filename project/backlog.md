@@ -35,6 +35,62 @@ Round target: rc.1
 
 ## Issues
 
+- A wrong password on a 7z with encrypted names ends in rar's message
+	- ID: 2026122418313397
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183133
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- With both 7-Zip and rar installed, it says it isn't a RAR archive. It was so before the 20261224 fixup.
+
+- The delete check can't list a zip with a name that isn't UTF-8
+	- ID: 2026122418313263
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183132
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The originals are kept, but the reason it gives is wrong.
+
+- A 7z made by the library changes a name that isn't UTF-8 without saying so
+	- ID: 2026122418313128
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183131
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Only the first such name in the archive.
+
+- A rar that stores identical files as references extracts the second one empty
+	- ID: 2026122418312995
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261224-183129
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- rar a -oi makes such files, and so does the Compress dialog's duplicates option. The job reports success.
+
+- Extract gives a file the archive's exact mode, setuid included
+	- ID: 2026122418312860
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261224-183128
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An entry with mode 6777 comes out 6777, where GNU tar gives a normal user 775.
+		- Drop setuid, setgid and sticky, and apply the umask, for files that 7-Zip or rar extracted too.
+
 - A split rar's own folder is named x.part1
 	- ID: 2026122417193218
 	- Type: Enhancement
