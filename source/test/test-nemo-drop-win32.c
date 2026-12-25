@@ -272,6 +272,7 @@ hdrop_only (const char *path)
 
 /* The widget's side, decided as the folder views decide. */
 
+static GtkWidget *window;
 static char *folder_uri;
 static gboolean dropping;
 static char *dropped;
@@ -368,43 +369,18 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
 	}
 }
 
-int
-main (int argc, char *argv[])
+/* The window over folder dir, and its middle on screen in pt. NULL, and a failure, when it has no drop target of ours. */
+static IDropTarget *
+build_target (const char *dir, POINTL *pt)
 {
-	g_autofree char *dir = NULL, *file = NULL, *file_uri = NULL;
-	GtkWidget *window, *box;
+	GtkWidget *box = gtk_event_box_new ();
 	IDropTarget *target;
-	IDataObject *data;
-	NemoFile *folder;
-	DWORD entered, done;
 	RECT client;
 	POINT at;
-	POINTL pt;
-	static const char words[] = "some words";
 
-	dir = test_scratch_config_home ("nemo-drop-win32-XXXXXX");
-	nemo_dnd_win32_prepare ();
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		return 77;
-	}
-	/* A service session on Windows has no monitor, and then the toolkit
-	   can't find the widget under a drop's screen point. */
-	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
-		g_print ("SKIP: no monitor\n");
-		return 77;
-	}
-	nemo_global_preferences_init ();
-
-	file = g_build_filename (dir, "dragged in.txt", NULL);
-	check (g_file_set_contents (file, "x", -1, NULL));
-	file_uri = g_filename_to_uri (file, NULL, NULL);
 	folder_uri = g_filename_to_uri (dir, NULL, NULL);
-	folder = test_file_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
-
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	gtk_window_set_default_size (GTK_WINDOW (window), 300, 200);
-	box = gtk_event_box_new ();
 	gtk_container_add (GTK_CONTAINER (window), box);
 	gtk_drag_dest_set (box, 0, NULL, 0, GDK_ACTION_COPY | GDK_ACTION_MOVE | GDK_ACTION_LINK);
 	gtk_drag_dest_add_uri_targets (box);
@@ -416,22 +392,27 @@ main (int argc, char *argv[])
 
 	target = nemo_drop_win32_target (gtk_widget_get_window (window));
 	check (target != NULL);
-	if (target == NULL) {
-		g_printerr ("no drop target of ours on the window\n");
-		return EXIT_FAILURE;
-	}
 
 	GetClientRect (GDK_WINDOW_HWND (gtk_widget_get_window (window)), &client);
 	at.x = client.right / 2;
 	at.y = client.bottom / 2;
 	ClientToScreen (GDK_WINDOW_HWND (gtk_widget_get_window (window)), &at);
-	pt.x = at.x;
-	pt.y = at.y;
+	pt->x = at.x;
+	pt->y = at.y;
+
+	return target;
+}
+
+static void
+check_files (IDropTarget *target, POINTL pt, const char *file)
+{
+	g_autofree char *file_uri = g_filename_to_uri (file, NULL, NULL);
+	IDataObject *data = hdrop_only (file);
+	DWORD entered, done;
 
 	/* CF_HDROP alone, everything allowed: a move, as within one folder. The
 	   move job runs after the drop returns, so the program is told it was
 	   moved here (None, and Performed DropEffect None), never to delete. */
-	data = hdrop_only (file);
 	drag (target, data, ALL, pt, &entered, &done);
 	check (entered == DROPEFFECT_MOVE);
 	check (done == DROPEFFECT_NONE);
@@ -457,13 +438,55 @@ main (int argc, char *argv[])
 	check (!((Plain *) data)->performed_said);
 	check (g_strcmp0 (dropped, file_uri) == 0);
 	IDataObject_Release (data);
+}
 
-	/* Text is no file, and is still refused. */
-	data = plain_new (CF_TEXT, words, sizeof (words));
+/* Text is no file, and is still refused. */
+static void
+check_text (IDropTarget *target, POINTL pt)
+{
+	static const char words[] = "some words";
+	IDataObject *data = plain_new (CF_TEXT, words, sizeof (words));
+	DWORD entered, done;
+
 	drag (target, data, ALL, pt, &entered, &done);
 	check (entered == DROPEFFECT_NONE);
 	check (dropped == NULL);
 	IDataObject_Release (data);
+}
+
+int
+main (int argc, char *argv[])
+{
+	g_autofree char *dir = NULL, *file = NULL;
+	IDropTarget *target;
+	NemoFile *folder;
+	POINTL pt;
+
+	dir = test_scratch_config_home ("nemo-drop-win32-XXXXXX");
+	nemo_dnd_win32_prepare ();
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
+	/* A service session on Windows has no monitor, and then the toolkit
+	   can't find the widget under a drop's screen point. */
+	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
+		g_print ("SKIP: no monitor\n");
+		return 77;
+	}
+	nemo_global_preferences_init ();
+
+	file = g_build_filename (dir, "dragged in.txt", NULL);
+	check (g_file_set_contents (file, "x", -1, NULL));
+	folder = test_file_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
+
+	target = build_target (dir, &pt);
+	if (target == NULL) {
+		g_printerr ("no drop target of ours on the window\n");
+		return EXIT_FAILURE;
+	}
+	check_files (target, pt, file);
+	check_text (target, pt);
 
 	/* The program it came from still has its file. Nothing here moves it;
 	   the effect only tells the program what to do. */
