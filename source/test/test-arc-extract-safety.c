@@ -1506,6 +1506,116 @@ check_cancel_in_a_read (void)
 
 #endif
 
+static void
+add_linked (struct archive *a,
+	    const char     *path,
+	    const char     *contents)
+{
+	struct archive_entry *e = archive_entry_new ();
+
+	archive_entry_set_pathname (e, path);
+	archive_entry_set_size (e, (la_int64_t) strlen (contents));
+	archive_entry_set_filetype (e, AE_IFREG);
+	archive_entry_set_perm (e, 0644);
+	archive_entry_set_mtime (e, 1000000000, 0);
+	archive_entry_set_nlink (e, 3);
+	archive_entry_set_dev (e, 1);
+	archive_entry_set_ino (e, 42);
+	check (archive_write_header (a, e) == ARCHIVE_OK);
+	archive_write_data (a, contents, strlen (contents));
+	archive_entry_free (e);
+}
+
+#ifndef G_OS_WIN32
+
+/* The data that comes late goes to the names before it by their path, so a link put where their folder was doesn't lead it outside. */
+static void
+check_cpio_through_replaced_folder (void)
+{
+	static const Answer script[] = {
+		{ "a", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *outside = at ("outside5");
+	char *path = at ("through.cpio");
+	struct archive *a = archive_write_new ();
+
+	make_dir ("outside5");
+	make_dir ("newc-through");
+	put ("outside5/x", "secret outside data");
+
+	archive_write_set_format_cpio_newc (a);
+	check (archive_write_open_filename (a, path) == ARCHIVE_OK);
+	add_linked (a, "a/x", "");
+	add_link (a, "a", outside);
+	add_linked (a, "y", "hello");
+	archive_done (a);
+
+	run_extract (path, "newc-through", script);
+
+	check (holds ("outside5/x", "secret outside data"));
+	check (lists ("outside5", "x"));
+	check (holds ("newc-through/y", "hello"));
+	check (is_real_dir ("newc-through/a"));
+
+	g_free (path);
+	g_free (outside);
+}
+
+#endif
+
+/* 3 names for one file in a cpio. newc has the data with the last name only, odc with each. */
+static void
+check_cpio_hard_links (void)
+{
+	static const Answer skip_first[] = {
+		{ "a.txt", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	guint i;
+
+	for (i = 0; i < 2; i++) {
+		char *path = at (i == 0 ? "newc.cpio" : "odc.cpio");
+		const char *early = i == 0 ? "" : "hello";
+		const char *dest = i == 0 ? "newc-dest" : "odc-dest";
+		char *names[3] = { g_strconcat (dest, "/a.txt", NULL), g_strconcat (dest, "/b.txt", NULL), g_strconcat (dest, "/c.txt", NULL) };
+		struct archive *a = archive_write_new ();
+		guint n;
+
+		if (i == 0) {
+			archive_write_set_format_cpio_newc (a);
+		} else {
+			archive_write_set_format_cpio_odc (a);
+		}
+		check (archive_write_open_filename (a, path) == ARCHIVE_OK);
+		add_linked (a, "a.txt", early);
+		add_linked (a, "b.txt", early);
+		add_linked (a, "c.txt", "hello");
+		archive_done (a);
+
+		make_dir (dest);
+		check (run_extract (path, dest, NULL));
+		for (n = 0; n < 3; n++) {
+			check (holds (names[n], "hello"));
+		}
+		check (lists (dest, "a.txt b.txt c.txt"));
+
+		/* A name that was skipped stays as it was, empty or not. */
+		if (i == 0) {
+			make_dir ("newc-skip");
+			put ("newc-skip/a.txt", "");
+			check (run_extract (path, "newc-skip", skip_first));
+			check (holds ("newc-skip/a.txt", ""));
+			check (holds ("newc-skip/b.txt", "hello"));
+			check (holds ("newc-skip/c.txt", "hello"));
+		}
+		for (n = 0; n < 3; n++) {
+			g_free (names[n]);
+		}
+		g_free (path);
+	}
+}
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1656,6 +1766,10 @@ main (int    argc,
 	check_hole_at_end ();
 #ifndef G_OS_WIN32
 	check_cancel_in_a_read ();
+#endif
+	check_cpio_hard_links ();
+#ifndef G_OS_WIN32
+	check_cpio_through_replaced_folder ();
 #endif
 
 	g_free (last_details);

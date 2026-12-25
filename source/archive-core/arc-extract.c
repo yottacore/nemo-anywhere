@@ -83,6 +83,8 @@ struct _ArcExtract {
 	GHashTable         *dir_map;		/* char * -> MadeDir * */
 	/* Files that went in under another name than their own, by their path in the archive, for a hard link to find. */
 	GHashTable         *file_map;		/* char * -> char *, the name it went in under */
+	/* A cpio in newc form has a hard-linked file's data with its last name only. The names placed empty before that, by the path they're linked to, for the data to go to once it comes. */
+	GHashTable         *hollow;		/* char * -> GPtrArray of char *, both paths in the archive */
 	/* Counts every Replace that cleared a place, the only way a folder in dir_map can stop being one. dir_for_rel checks a folder again once this has moved on since it last did (2026112815520001). */
 	guint               removals;
 	char               *current_name;	/* the archive being read */
@@ -589,6 +591,21 @@ note_placed (ExtractJob *job,
 	}
 }
 
+/* A name of a hard-linked file that went in with no data. Only a cpio says how many names there are, so nothing else gets here. */
+static void
+note_hollow (ExtractJob *job,
+	     const char *linked_rel,
+	     const char *rel)
+{
+	GPtrArray *names = g_hash_table_lookup (job->hollow, linked_rel);
+
+	if (names == NULL) {
+		names = g_ptr_array_new_with_free_func (g_free);
+		g_hash_table_insert (job->hollow, g_strdup (linked_rel), names);
+	}
+	g_ptr_array_add (names, g_strdup (rel));
+}
+
 /* Where an entry already unpacked went. Not through resolve_target, which would ask about it as if it were in the way. One that wasn't written, such as a skipped one, is looked for under its own name. It goes by the name it went in under, in the folder dir_for_rel gives now, so a folder replaced since is checked again (2026112815520001). */
 static GFile *
 placed_file (ExtractJob *job,
@@ -873,6 +890,29 @@ copy_into_place (ExtractJob *job,
 	return ok;
 }
 
+/* The data came with the last name, so it goes to the ones before it too. Each is found again by its path, since the archive may have put a link where its folder was. */
+static gboolean
+fill_hollow (ExtractJob *job,
+	     const char *linked_rel,
+	     GFile      *whole,
+	     GError    **error)
+{
+	GPtrArray *names = g_hash_table_lookup (job->hollow, linked_rel);
+	guint i;
+
+	for (i = 0; names != NULL && i < names->len; i++) {
+		GFile *hollow = placed_file (job, g_ptr_array_index (names, i));
+		gboolean ok = hollow == NULL || copy_into_place (job, whole, hollow, error);
+
+		g_clear_object (&hollow);
+		if (!ok) {
+			return FALSE;
+		}
+	}
+	g_hash_table_remove (job->hollow, linked_rel);
+	return TRUE;
+}
+
 /* A block of an entry's data, as the library gave it. */
 typedef struct {
 	int         result;
@@ -1133,6 +1173,9 @@ extract_with_libarchive (ExtractJob *job,
 		guint64 size;
 		GFile *target;
 		DataBlock block = { 0 };
+		const char *linked;	/* the path a hard link names */
+		char *linked_rel;
+		gboolean has_data = TRUE;
 		int next;
 
 		if (job_aborted (job)) {
@@ -1242,15 +1285,24 @@ extract_with_libarchive (ExtractJob *job,
 			continue;
 		}
 
+		linked = archive_entry_hardlink_utf8 (entry);
+		if (linked == NULL) {
+			linked = archive_entry_hardlink (entry);
+		}
+
 		/* Before anything is asked about the name, since a program that takes over would ask again. */
-		if (archive_entry_hardlink (entry) == NULL) {
-			block.still = is_rar_format (a) ? size : 0;
+		if (linked == NULL || size > 0) {
+			block.still = linked == NULL && is_rar_format (a) ? size : 0;
 			read_block (a, &block);
 			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
 				result = stopped_at_data (job, a, entry, rel);
 				g_free (rel);
 				break;
 			}
+		}
+		/* A size alone isn't data that came with it. */
+		if (linked != NULL) {
+			has_data = size > 0 && block.result != ARCHIVE_EOF;
 		}
 
 		target = target_for_entry (job, rel, ENTRY_FILE, size, mtime);
@@ -1262,18 +1314,20 @@ extract_with_libarchive (ExtractJob *job,
 			continue;
 		}
 
-		if (archive_entry_hardlink (entry) != NULL) {
-			/* No data follows a hard link; it names something else
+		linked_rel = linked != NULL ? arc_extract_sanitize_path (linked) : NULL;
+		if (!has_data) {
+			/* No data came with this name; it names something else
 			   in the same archive, which is copied instead. */
-			const char *other = archive_entry_hardlink_utf8 (entry);
-			char *link_rel = arc_extract_sanitize_path (other != NULL ? other : archive_entry_hardlink (entry));
-			GFile *source = link_rel != NULL ? placed_file (job, link_rel) : NULL;
+			GFile *source = linked_rel != NULL ? placed_file (job, linked_rel) : NULL;
 
 			if (source != NULL) {
 				if (copy_into_place (job, source, target, &error)) {
 					note_created (job, target);
 					note_placed (job, rel, target);
 					job->placed++;
+					if (archive_entry_nlink (entry) > 1) {
+						note_hollow (job, linked_rel, rel);
+					}
 				} else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
 					/* It names something the archive doesn't have, so it's left out. */
 					g_clear_error (&error);
@@ -1282,7 +1336,6 @@ extract_with_libarchive (ExtractJob *job,
 				}
 				g_object_unref (source);
 			}
-			g_free (link_rel);
 		} else if (!write_entry_data (job, a, &block, target, &error)) {
 			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
 				result = stopped_at_data (job, a, entry, rel);
@@ -1296,8 +1349,16 @@ extract_with_libarchive (ExtractJob *job,
 			note_created (job, target);
 			note_placed (job, rel, target);
 			job->placed++;
+			if (linked_rel != NULL) {
+				if (!fill_hollow (job, linked_rel, target, &error)) {
+					job_fail_unpacking (job, g_steal_pointer (&error));
+				}
+			} else if (size == 0 && archive_entry_nlink (entry) > 1) {
+				note_hollow (job, rel, rel);
+			}
 		}
 
+		g_free (linked_rel);
 		g_object_unref (target);
 		g_free (rel);
 	}
@@ -1676,6 +1737,7 @@ extract_one (ExtractJob *job,
 
 	g_hash_table_remove_all (job->dir_map);
 	g_hash_table_remove_all (job->file_map);
+	g_hash_table_remove_all (job->hollow);
 	job->archive_failed = FALSE;
 	job->wrote_anything = FALSE;
 	job->maybe_encrypted = FALSE;
@@ -1829,6 +1891,7 @@ arc_extract_new (const ArcHost     *host,
 	job->layout = layout;
 	job->dir_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, made_dir_free);
 	job->file_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+	job->hollow = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_ptr_array_unref);
 	job->handled = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	job->dir_stamps = g_ptr_array_new_with_free_func (dir_stamp_free);
 
@@ -1847,6 +1910,7 @@ arc_extract_free (ArcExtract *job)
 	g_clear_object (&job->cancellable);
 	g_clear_pointer (&job->dir_map, g_hash_table_destroy);
 	g_clear_pointer (&job->file_map, g_hash_table_destroy);
+	g_clear_pointer (&job->hollow, g_hash_table_destroy);
 	g_clear_pointer (&job->handled, g_hash_table_destroy);
 	g_clear_pointer (&job->dir_stamps, g_ptr_array_unref);
 	g_free (job->stopped_at);
