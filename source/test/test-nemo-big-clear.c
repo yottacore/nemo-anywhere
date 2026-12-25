@@ -136,19 +136,7 @@ main (int argc, char *argv[])
 	}
 	check (g_file_set_contents (settings, "preferences.default-folder-viewer: list-view\n", -1, NULL));
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = test_scratch_tmp_environ (envp, root);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
 	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_FOLDER", folder, TRUE);

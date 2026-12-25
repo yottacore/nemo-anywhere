@@ -95,18 +95,7 @@ run_alt_open (const char *exe, const char *probe)
 	check (g_file_set_contents (settings, body, -1, NULL));
 	g_free (body);
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ALTOPEN_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ALTOPEN_NAME", "inner-folder", TRUE);
