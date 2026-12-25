@@ -1086,6 +1086,52 @@ check_digest_lookup_reads (NemoCacheDb *db)
 	sqlite3_close (other);
 }
 
+/* A read left open by any of the calls before it would stop the VACUUM in the first, and the journal's fold in the second, and neither says so. Last, since no writer starts after the quit. */
+static void
+check_nothing_left_open (void)
+{
+	guint8 digest[NEMO_CACHE_DIGEST_LEN];
+	guint8 back[NEMO_CACHE_DIGEST_LEN];
+	NemoCacheDb *db = nemo_cache_db_get ();
+	NemoFileId plain = id_for (6161, SOURCE_MTIME, NULL);
+	NemoFileId with_digest;
+	NemoThumbnailRecord in = record_for (256);
+	NemoThumbnailRecord out = { 0 };
+	g_autoptr (GBytes) image = fake_image ('z', 512 * 1024);
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *wal = g_strconcat (path, "-wal", NULL);
+	const char *uri = "file:///open/a.jpg";
+	const char *borrower = "file:///open/b.jpg";
+	GStatBuf info;
+	int round;
+
+	memset (digest, 0x61, sizeof (digest));
+	with_digest = id_for (6161, SOURCE_MTIME, digest);
+	check (db != NULL);
+
+	for (round = 0; round < 2; round++) {
+		check (nemo_cache_db_thumbnail_store (db, uri, &plain, &in, image));
+		check (nemo_cache_db_thumbnail_lookup (db, uri, &plain, &out, NULL));
+		check (nemo_cache_db_thumbnail_lookup (db, borrower, &plain, &out, NULL));
+		check (nemo_cache_db_thumbnail_forget (db, borrower));
+		check (nemo_cache_db_set_digest (db, uri, &with_digest));
+		check (nemo_cache_db_lookup_digest (db, uri, 6161, SOURCE_MTIME, back));
+		check (nemo_cache_db_thumbnail_lookup (db, uri, &with_digest, &out, NULL));
+		nemo_cache_db_note_render (db, uri);
+		nemo_cache_db_flush (db);
+		check (nemo_cache_db_thumbnail_stats (db, uri, NULL, NULL));
+
+		check (nemo_cache_db_empty (db));
+		check (on_disk () < 200 * 1024);
+	}
+
+	check (nemo_cache_db_thumbnail_store (db, uri, &plain, &in, image));
+	check (nemo_cache_db_thumbnail_lookup (db, uri, &plain, &out, NULL));
+	check (g_stat (wal, &info) == 0 && info.st_size > 0);
+	nemo_cache_db_quit ();
+	check (g_stat (wal, &info) == 0 && info.st_size == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1129,6 +1175,7 @@ main (int argc, char *argv[])
 	check_wrong_version_is_rebuilt ();
 	check_second_process_sees_writes ();
 	check_unread_version_keeps_file ();
+	check_nothing_left_open ();
 
 	nemo_cache_db_close ();
 
