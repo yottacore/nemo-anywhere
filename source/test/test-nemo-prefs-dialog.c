@@ -2604,16 +2604,28 @@ test_keyboard (GtkWidget *dialog)
 	test_settle ();
 }
 
+/* Destroys a dialog the caller has a weak pointer on, and takes that off, or it would be written to after the caller returned. */
+static void
+close_dialog (GtkWidget **dialog)
+{
+	GtkWidget *open = *dialog;
+
+	if (open == NULL) {
+		return;
+	}
+	g_object_remove_weak_pointer (G_OBJECT (open), (gpointer *) dialog);
+	*dialog = NULL;
+	gtk_widget_destroy (open);
+	test_settle ();
+}
+
 static void
 test_escape_closes (GtkWidget *dialog)
 {
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 	send_key (dialog, GDK_KEY_Escape, 0);
 	check (dialog == NULL);
-	if (dialog != NULL) {
-		g_object_remove_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
-		gtk_widget_destroy (dialog);
-	}
+	close_dialog (&dialog);
 }
 
 /* A button pressed by Enter clicks a moment later. */
@@ -2650,21 +2662,6 @@ check_enter_takes (GtkWidget *widget, gpointer data)
 	if (GTK_IS_CONTAINER (widget)) {
 		gtk_container_foreach (GTK_CONTAINER (widget), check_enter_takes, data);
 	}
-}
-
-/* Destroys a dialog the caller has a weak pointer on, and takes that off, or it would be written to after the caller returned. */
-static void
-close_dialog (GtkWidget **dialog)
-{
-	GtkWidget *open = *dialog;
-
-	if (open == NULL) {
-		return;
-	}
-	g_object_remove_weak_pointer (G_OBJECT (open), (gpointer *) dialog);
-	*dialog = NULL;
-	gtk_widget_destroy (open);
-	test_settle ();
 }
 
 /* The search field and a waiting Keyboard tab row keep Enter. */
@@ -2915,50 +2912,24 @@ test_size (int xft_dpi)
 	test_settle ();
 }
 
-int
-main (int argc, char *argv[])
+static void
+run_tip_on_screen (void)
 {
-	GtkWidget *dialog;
-	char *tmp;
+	GtkWidget *dialog = open_dialog ();
 
-	/* On a shorter screen the window opens at its cap, and then no page can be asked to fit. */
-	test_own_display (argc, argv, "1920x1200x24");
-
-	tmp = test_scratch_config_home ("nemo-prefs-dialog-test-XXXXXX");
-
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		g_free (tmp);
-		return 77;
+	check (dialog != NULL);
+	if (dialog != NULL) {
+		test_grayed_tip_shows (dialog);
+		gtk_widget_destroy (dialog);
 	}
-	/* A session with no monitor, such as a service session on Windows, has
-	   nothing to place a menu or size a dialog against. */
-	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
-		g_print ("SKIP: no monitor\n");
-		g_free (tmp);
-		return 77;
-	}
+}
 
-	nemo_global_preferences_init ();
-	add_test_shortcuts ();
+/* In this order, since some go by the page the last one left. */
+static void
+run_all (void)
+{
+	GtkWidget *dialog = open_dialog ();
 
-	if (argc > 1 && strcmp (argv[1], "--tip-on-screen") == 0) {
-		dialog = open_dialog ();
-		check (dialog != NULL);
-		if (dialog != NULL) {
-			test_grayed_tip_shows (dialog);
-			gtk_widget_destroy (dialog);
-		}
-		g_free (tmp);
-		if (failures > 0) {
-			g_printerr ("%d check(s) failed\n", failures);
-			return EXIT_FAILURE;
-		}
-		g_print ("PASS\n");
-		return EXIT_SUCCESS;
-	}
-
-	dialog = open_dialog ();
 	check (dialog != NULL);
 	if (dialog != NULL) {
 		test_widgets (dialog);
@@ -2993,6 +2964,39 @@ main (int argc, char *argv[])
 	test_size (96 * 1024);
 	test_size (110 * 1024);
 	test_size (192 * 1024);
+}
+
+int
+main (int argc, char *argv[])
+{
+	char *tmp;
+
+	/* On a shorter screen the window opens at its cap, and then no page can be asked to fit. */
+	test_own_display (argc, argv, "1920x1200x24");
+
+	tmp = test_scratch_config_home ("nemo-prefs-dialog-test-XXXXXX");
+
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
+	/* A session with no monitor, such as a service session on Windows, has
+	   nothing to place a menu or size a dialog against. */
+	if (gdk_display_get_n_monitors (gdk_display_get_default ()) == 0) {
+		g_print ("SKIP: no monitor\n");
+		g_free (tmp);
+		return 77;
+	}
+
+	nemo_global_preferences_init ();
+	add_test_shortcuts ();
+
+	if (argc > 1 && strcmp (argv[1], "--tip-on-screen") == 0) {
+		run_tip_on_screen ();
+	} else {
+		run_all ();
+	}
 
 	g_free (tmp);
 
