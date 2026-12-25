@@ -26,7 +26,6 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -38,6 +37,7 @@
 
 #include <libnemo-private/nemo-lnk.h>
 
+#include "test-alarm.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -1391,18 +1391,6 @@ test_share (void)
 	g_unsetenv ("NEMO_TEST_SHARE");
 }
 
-static void
-fifo_timed_out (int sig)
-{
-	static const char message[] = "FAIL: reading a FIFO named .lnk blocked\n";
-	ssize_t written;
-
-	(void) sig;
-	written = write (STDERR_FILENO, message, sizeof message - 1);
-	(void) written;
-	_exit (1);
-}
-
 /* A FIFO with nobody writing blocks the open and the read for good. Listing
    the folder it's in asks for its icon and sort place, so only a regular
    file may be read. */
@@ -1421,8 +1409,7 @@ test_fifo (void)
 	path = g_build_filename (machine.root, "trap.lnk", NULL);
 	check (mkfifo (path, 0600) == 0);
 
-	signal (SIGALRM, fifo_timed_out);
-	alarm (10);
+	test_alarm_start ("reading a FIFO named .lnk");
 
 	check (!nemo_lnk_read (path, &lnk));
 	icon = nemo_lnk_icon_for_path (path, 1);
@@ -1434,8 +1421,7 @@ test_fifo (void)
 	g_free (uri);
 	nemo_lnk_clear (&followed);
 
-	alarm (0);
-	signal (SIGALRM, SIG_DFL);
+	test_alarm_stop ();
 
 	g_free (path);
 	machine_clear (&machine);
