@@ -668,26 +668,19 @@ pass_on (int sig)
 	}
 }
 
-/* No xvfb-run, which is Debian's and not on the BSDs. Xvfb picks a free number
-   itself through -displayfd, and this process stays behind as its keeper while
-   a forked copy runs the test. Returns in that copy, or here on any failure. */
-static void
-own_display_by_hand (const char *screen)
+/* Xvfb picks a free number itself through -displayfd. Returns the end of the pipe it writes that to, or -1 when it didn't start. */
+static int
+start_xvfb (const char *screen, pid_t *server)
 {
-	char *xvfb = g_find_program_in_path ("Xvfb");
-	char number[32];
-	size_t got = 0;
-	ssize_t n;
-	int fds[2], status;
-	pid_t server, child, waited;
+	g_autofree char *xvfb = g_find_program_in_path ("Xvfb");
+	int fds[2];
 
 	if (xvfb == NULL || pipe (fds) != 0) {
-		g_free (xvfb);
-		return;
+		return -1;
 	}
 
-	server = fork ();
-	if (server == 0) {
+	*server = fork ();
+	if (*server == 0) {
 		char fd_text[16];
 		int null_fd = open ("/dev/null", O_WRONLY);
 
@@ -697,21 +690,33 @@ own_display_by_hand (const char *screen)
 			dup2 (null_fd, STDERR_FILENO);
 		}
 		snprintf (fd_text, sizeof fd_text, "%d", fds[1]);
-		execl (xvfb, "Xvfb", "-displayfd", fd_text, "-nolisten", "tcp",
-		       "-screen", "0", screen != NULL ? screen : "1280x1024x24", (char *) NULL);
+		execl (xvfb, "Xvfb", "-displayfd", fd_text, "-nolisten", "tcp", "-screen", "0", screen != NULL ? screen : "1280x1024x24", (char *) NULL);
 		_exit (127);
 	}
-	g_free (xvfb);
 	close (fds[1]);
-	if (server < 0) {
+	if (*server < 0) {
 		close (fds[0]);
-		return;
+		return -1;
 	}
 
-	/* The number and a newline, written once the server is listening. */
-	while (got < sizeof number - 1 &&
-	       ((n = read (fds[0], number + got, sizeof number - 1 - got)) > 0 ||
-	        (n < 0 && errno == EINTR))) {
+	return fds[0];
+}
+
+static void
+stop_server (pid_t server)
+{
+	kill (server, SIGTERM);
+	waitpid (server, NULL, 0);
+}
+
+/* The number and a newline, written once the server is listening. FALSE when it never came. */
+static gboolean
+read_display_number (int fd, char *number, size_t size)
+{
+	size_t got = 0;
+	ssize_t n;
+
+	while (got < size - 1 && ((n = read (fd, number + got, size - 1 - got)) > 0 || (n < 0 && errno == EINTR))) {
 		if (n > 0) {
 			got += (size_t) n;
 			if (memchr (number, '\n', got) != NULL) {
@@ -719,30 +724,21 @@ own_display_by_hand (const char *screen)
 			}
 		}
 	}
-	close (fds[0]);
 	number[got] = '\0';
 	if (got == 0 || number[0] < '0' || number[0] > '9') {
-		kill (server, SIGTERM);
-		waitpid (server, NULL, 0);
-		return;
+		return FALSE;
 	}
 	number[strcspn (number, "\n")] = '\0';
 
-	child = fork ();
-	if (child < 0) {
-		kill (server, SIGTERM);
-		waitpid (server, NULL, 0);
-		return;
-	}
-	if (child == 0) {
-		char *display = g_strconcat (":", number, NULL);
+	return TRUE;
+}
 
-		/* The keeper _exits, so dirs made before the fork are this copy's. */
-		made_by = getpid ();
-		g_setenv ("DISPLAY", display, TRUE);
-		g_free (display);
-		return;
-	}
+/* The keeper's part: waits for the test, takes the server down and ends the way the test did. */
+G_GNUC_NORETURN static void
+keep_until_done (pid_t child, pid_t server)
+{
+	int status;
+	pid_t waited;
 
 	kept_child = child;
 	signal (SIGTERM, pass_on);
@@ -750,19 +746,47 @@ own_display_by_hand (const char *screen)
 	signal (SIGHUP, pass_on);
 	while ((waited = waitpid (child, &status, 0)) < 0 && errno == EINTR) {
 	}
-	kill (server, SIGTERM);
-	waitpid (server, NULL, 0);
+	stop_server (server);
 	if (waited < 0) {
 		_exit (1);
 	}
 
-	/* Die the way the test did, so a crash still reads as one. _exit, since
-	   the scratch dirs and the rest are the child's to clean up. */
+	/* Die the way the test did, so a crash still reads as one. _exit, since the scratch dirs and the rest are the child's to clean up. */
 	if (WIFSIGNALED (status)) {
 		signal (WTERMSIG (status), SIG_DFL);
 		raise (WTERMSIG (status));
 	}
 	_exit (WIFEXITED (status) ? WEXITSTATUS (status) : 1);
+}
+
+/* No xvfb-run, which is Debian's and not on the BSDs. This process stays behind as the server's keeper while a forked copy runs the test. Returns in that copy, or here on any failure. */
+static void
+own_display_by_hand (const char *screen)
+{
+	char number[32];
+	g_autofree char *display = NULL;
+	gboolean listening;
+	pid_t server = -1, child;
+	int fd = start_xvfb (screen, &server);
+
+	if (fd < 0) {
+		return;
+	}
+	listening = read_display_number (fd, number, sizeof number);
+	close (fd);
+	child = listening ? fork () : -1;
+	if (child < 0) {
+		stop_server (server);
+		return;
+	}
+	if (child > 0) {
+		keep_until_done (child, server);
+	}
+
+	/* The keeper _exits, so dirs made before the fork are this copy's. */
+	made_by = getpid ();
+	display = g_strconcat (":", number, NULL);
+	g_setenv ("DISPLAY", display, TRUE);
 }
 #endif
 
