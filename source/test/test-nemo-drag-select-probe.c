@@ -32,8 +32,6 @@
  * "done" at the end. Every file drag is canceled, so nothing moves. */
 
 #include <dlfcn.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
@@ -42,10 +40,12 @@
 #endif
 #include <eel/eel-canvas.h>
 
+#include "test-probe.h"
+
 #define BUTTON_MASK(b) (GDK_BUTTON1_MASK << ((b) - 1))
 
 static FILE           *out;
-static const char     *folder_name;
+static char           *folder_name;
 static gboolean        list_mode;
 static gboolean        classic;
 static gboolean        anywhere;
@@ -55,6 +55,7 @@ static GtkWidget      *pane;
 static GdkWindow      *bin;
 static int             step;
 static int             waited;
+static int             ticks;
 static int             drags;
 static gboolean        dragging;
 static int             bands;
@@ -71,53 +72,14 @@ static gboolean        finished;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 static void
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	finished = TRUE;
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
 }
 
 static GtkWidget *
@@ -608,13 +570,13 @@ icon_blank (double near_x, double near_y, double *x, double *y)
 static gboolean
 find_pane (void)
 {
-	GtkWidget *view = find_widget (window, "NemoView");
+	GtkWidget *view = test_probe_find (window, "NemoView", TRUE);
 	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
 
 	if (child == NULL || !gtk_widget_get_mapped (child)) {
 		return FALSE;
 	}
-	if (list_mode ? !GTK_IS_TREE_VIEW (child) : !is_a (child, "NemoIconContainer")) {
+	if (list_mode ? !GTK_IS_TREE_VIEW (child) : !test_probe_is_a (child, "NemoIconContainer")) {
 		return FALSE;
 	}
 	pane = child;
@@ -633,8 +595,8 @@ find_pane (void)
 static GtkTreeView *
 side_tree (void)
 {
-	GtkWidget *side = find_widget (window, list_mode ? "NemoPlacesSidebar" : "FMTreeView");
-	GtkWidget *tree = side != NULL ? find_widget (side, "GtkTreeView") : NULL;
+	GtkWidget *side = test_probe_find (window, list_mode ? "NemoPlacesSidebar" : "FMTreeView", TRUE);
+	GtkWidget *tree = side != NULL ? test_probe_find (side, "GtkTreeView", TRUE) : NULL;
 
 	return GTK_IS_TREE_VIEW (tree) ? GTK_TREE_VIEW (tree) : NULL;
 }
@@ -666,7 +628,7 @@ find_action_cb (GtkWidget *widget, gpointer data)
 static void
 find_lists_cb (GtkWidget *widget, gpointer data)
 {
-	if (is_a (widget, "NemoView") && gtk_widget_get_mapped (widget) &&
+	if (test_probe_is_a (widget, "NemoView") && gtk_widget_get_mapped (widget) &&
 	    GTK_IS_TREE_VIEW (gtk_bin_get_child (GTK_BIN (widget)))) {
 		*(GList **) data = g_list_append (*(GList **) data, gtk_bin_get_child (GTK_BIN (widget)));
 	} else if (GTK_IS_CONTAINER (widget)) {
@@ -1470,13 +1432,14 @@ icon_tick (void)
 	return TRUE;
 }
 
+/* A view takes about 6 seconds, and has 150 in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
 	if (finished) {
 		return G_SOURCE_REMOVE;
 	}
-	if (++waited > 100) {
+	if (++waited > test_probe_limit (100) || ++ticks > test_probe_limit (1500)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
@@ -1487,16 +1450,9 @@ tick (G_GNUC_UNUSED gpointer data)
 	}
 
 	if (step == 0) {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
 		const char *title;
 
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		if (title == NULL || !g_str_has_prefix (title, folder_name)) {
 			return G_SOURCE_CONTINUE;
@@ -1525,18 +1481,16 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_DRAG_OUT");
 	const char *view = g_getenv ("NEMO_DRAG_VIEW");
 
-	classic = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-classic") == 0;
-	anywhere = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-anywhere") == 0;
-	folder_name = g_getenv ("NEMO_DRAG_FOLDER");
-	if (path == NULL || view == NULL || folder_name == NULL) {
+	if (view == NULL || g_getenv ("NEMO_DRAG_FOLDER") == NULL) {
 		return;
 	}
 	list_mode = g_strcmp0 (view, "list-view") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	classic = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-classic") == 0;
+	anywhere = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-anywhere") == 0;
+	folder_name = g_strdup (g_getenv ("NEMO_DRAG_FOLDER"));
+	out = test_probe_open ("NEMO_DRAG_OUT");
 	if (out == NULL) {
 		return;
 	}
