@@ -37,6 +37,7 @@
 #include "nemo-query-editor.h"
 
 #include "test-check.h"
+#include "test-gui.h"
 #include "test-main-loop.h"
 #include "test-scratch.h"
 
@@ -44,28 +45,6 @@ typedef struct {
 	int count;
 	char *pattern;
 } Seen;
-
-static GtkWidget *
-find_named (GtkWidget *widget, const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_buildable_get_name (GTK_BUILDABLE (widget)), name) == 0) {
-		return widget;
-	}
-	if (!GTK_IS_CONTAINER (widget)) {
-		return NULL;
-	}
-
-	children = gtk_container_get_children (GTK_CONTAINER (widget));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-
-	return found;
-}
 
 static void
 changed_cb (G_GNUC_UNUSED NemoQueryEditor *editor, NemoQuery *query, G_GNUC_UNUSED gboolean reload, Seen *seen)
@@ -105,7 +84,7 @@ main (int argc, char *argv[])
 	g_signal_connect (editor, "changed", G_CALLBACK (changed_cb), &seen);
 	gtk_widget_show_all (window);
 
-	entry = find_named (editor, "file_search_entry");
+	entry = test_find_built (editor, "file_search_entry");
 	check (entry != NULL);
 	if (entry == NULL) {
 		return EXIT_FAILURE;
