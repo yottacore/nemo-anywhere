@@ -332,7 +332,7 @@ test_share (const char *dir)
 static gboolean
 wait_for (int *counter, int want)
 {
-	gint64 deadline = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (30);
 
 	while (*counter < want && g_get_monotonic_time () < deadline) {
 		if (!g_main_context_iteration (NULL, FALSE)) {

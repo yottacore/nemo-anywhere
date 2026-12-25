@@ -28,7 +28,7 @@ done_loading (G_GNUC_UNUSED NemoDirectory *directory, G_GNUC_UNUSED gpointer dat
 static gboolean
 wait_for_load (int want)
 {
-	gint64 deadline = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (30);
 
 	while (loads < want && g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);

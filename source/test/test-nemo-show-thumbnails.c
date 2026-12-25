@@ -14,27 +14,15 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
-
-static gboolean ready_flag;
-
-static void
-ready_cb (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
-{
-	ready_flag = TRUE;
-}
+#include "test-file.h"
 
 static NemoFile *
 get_ready (const char *path)
 {
-	char *uri = g_filename_to_uri (path, NULL, NULL);
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
 	NemoFile *file = nemo_file_get_by_uri (uri);
 
-	ready_flag = FALSE;
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, ready_cb, NULL);
-	while (!ready_flag) {
-		g_main_context_iteration (NULL, TRUE);
-	}
-	g_free (uri);
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
 	return file;
 }
 

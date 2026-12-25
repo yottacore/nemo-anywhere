@@ -79,7 +79,7 @@ static gboolean
 reads_within (const char *file, guint seconds, char **out)
 {
 	BoundedRead *run = g_new0 (BoundedRead, 1);
-	gint64 deadline = g_get_monotonic_time () + (gint64) seconds * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (seconds);
 	GThread *thread;
 
 	run->file = g_strdup (file);

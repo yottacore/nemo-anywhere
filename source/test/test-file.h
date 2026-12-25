@@ -11,6 +11,7 @@
 #include <libnemo-private/nemo-file-attributes.h>
 
 #include "test-check.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 
 /* Waits for the attributes, up to 10 seconds, or more on a slow box, and it's a failure when they don't come. Returns: (transfer full): let go of with test_file_release */
@@ -67,6 +68,67 @@ test_file_wait_ready (NemoFile *file, NemoFileAttributes attributes)
 	}
 
 	return ready;
+}
+
+typedef struct {
+	gboolean  done;
+	gboolean  given_up;
+	GError   *error;
+} TestFileChange;
+
+/* Cancelling only asks, so this can still be called after the wait gave up. Then it's what frees the struct. */
+static inline void
+test_file_change_cb (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFile *result, GError *error, gpointer data)
+{
+	TestFileChange *change = data;
+
+	if (change->given_up) {
+		g_free (change);
+		return;
+	}
+	change->error = error != NULL ? g_error_copy (error) : NULL;
+	change->done = TRUE;
+}
+
+static inline gboolean
+test_file_change_wait (NemoFile *file, TestFileChange *change, const char *what)
+{
+	gboolean ok;
+
+	if (!test_main_wait (&change->done, 20, what)) {
+		change->given_up = TRUE;
+		nemo_file_cancel (file, test_file_change_cb, change);
+		return FALSE;
+	}
+	ok = change->error == NULL;
+	if (!ok) {
+		g_printerr ("  %s failed: %s\n", what, change->error->message);
+		g_error_free (change->error);
+	}
+	g_free (change);
+
+	return ok;
+}
+
+/* Renames it and waits, up to 20 seconds, or more on a slow box. Whether it worked. */
+static inline gboolean
+test_file_rename (NemoFile *file, const char *name)
+{
+	TestFileChange *change = g_new0 (TestFileChange, 1);
+	g_autofree char *what = g_strdup_printf ("rename to %s", name);
+
+	nemo_file_rename (file, name, test_file_change_cb, change);
+	return test_file_change_wait (file, change, what);
+}
+
+/* The same for attributes. */
+static inline gboolean
+test_file_set_attributes (NemoFile *file, GFileInfo *info)
+{
+	TestFileChange *change = g_new0 (TestFileChange, 1);
+
+	nemo_file_set_attributes (file, info, test_file_change_cb, change);
+	return test_file_change_wait (file, change, "setting the attributes");
 }
 
 /* What the file list asks for: about the link itself, never its target. Returns: (transfer full) (nullable) */

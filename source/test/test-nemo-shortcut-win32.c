@@ -779,7 +779,7 @@ main (void)
 		char *run_lnk = g_build_filename (dir, "run.lnk", NULL);
 		char *stamp = g_build_filename (dir, "stamp.txt", NULL);
 		GError *rerr = NULL;
-		int waited;
+		gint64 until;
 
 		if (shell == NULL) {
 			shell = "C:\\windows\\system32\\cmd.exe";
@@ -796,7 +796,8 @@ main (void)
 			g_clear_error (&rerr);
 
 			/* The shell returns as soon as it has started the process. */
-			for (waited = 0; waited < 40 && !g_file_test (stamp, G_FILE_TEST_EXISTS); waited++) {
+			until = test_deadline (10);
+			while (!g_file_test (stamp, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < until) {
 				g_usleep (250000);
 			}
 			check (g_file_test (stamp, G_FILE_TEST_EXISTS));

@@ -15,6 +15,7 @@
 #include <libnemo-private/nemo-shortcuts.h>
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 
 #define PATH_A "<Actions>/TestActions/Alpha"
 #define PATH_B "<Actions>/TestActions/Bravo"
@@ -57,7 +58,7 @@ other_window_writes (guint a, guint b, guint c)
 static gboolean
 wait_for (const char *path, guint key)
 {
-	gint64 until = g_get_monotonic_time () + (gint64) (5 * G_USEC_PER_SEC * test_slowness ());
+	gint64 until = test_deadline (5);
 
 	while (g_get_monotonic_time () < until) {
 		while (g_main_context_iteration (NULL, FALSE)) {
@@ -69,18 +70,6 @@ wait_for (const char *path, guint key)
 	}
 
 	return FALSE;
-}
-
-static void
-settle (void)
-{
-	gint64 until = g_get_monotonic_time () + G_USEC_PER_SEC / 2;
-
-	while (g_get_monotonic_time () < until) {
-		while (g_main_context_iteration (NULL, FALSE)) {
-		}
-		g_usleep (20000);
-	}
 }
 
 static gboolean
@@ -162,7 +151,7 @@ main (int argc, char **argv)
 
 	/* Its own save changes nothing here. */
 	before = unsaved_changes;
-	settle ();
+	test_main_run_for (500);
 	check (unsaved_changes == before);
 	check (key_of (PATH_A) == GDK_KEY_F9 && key_of (PATH_B) == GDK_KEY_F7 && key_of (PATH_C) == GDK_KEY_F8);
 
@@ -197,7 +186,7 @@ main (int argc, char **argv)
 		check (g_strcmp0 (was, now) == 0);
 		g_free (was);
 		g_free (now);
-		settle ();
+		test_main_run_for (500);
 	}
 
 	/* A shortcut file that is a link into a dotfiles folder stays one, and what it leads to is what changes. */
