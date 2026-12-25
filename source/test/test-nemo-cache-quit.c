@@ -51,6 +51,7 @@
 
 #include <libnemo-private/nemo-cache-db.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -73,14 +74,6 @@ wait_for_draws (void)
 /* A quit isn't timed here, and a loaded box folding the journal back in has
    gone past 20 s (2026101513290717). */
 #define EXIT_SECS 60
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
 
 /* What a copy that won't quit is doing, so a failure says where it hangs
    (2026102411433800): each thread's name, state and CPU time, then every
@@ -153,6 +146,11 @@ wait_exit (GPid pid, int seconds)
 	int i, status = 0;
 	int tenths = (int) (seconds * 10 * test_slowness ());
 
+	/* It never started. waitpid and kill take 0 for this whole process group. */
+	if (pid <= 0) {
+		return FALSE;
+	}
+
 	for (i = 0; i < tenths; i++) {
 		pid_t got = waitpid (pid, &status, WNOHANG);
 
@@ -172,20 +170,6 @@ wait_exit (GPid pid, int seconds)
 	waitpid (pid, &status, 0);
 
 	return FALSE;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0 || !alive (pid)) {
-		return;
-	}
-	kill (pid, SIGTERM);
-	for (i = 0; i < 50 && alive (pid); i++) {
-		g_usleep (100 * 1000);
-	}
 }
 
 static GPid
@@ -263,7 +247,7 @@ wait_window (Display *display, GPid pid, int seconds)
 {
 	gint64 end = test_deadline (seconds);
 
-	while (alive (pid) && g_get_monotonic_time () < end) {
+	while (test_alive (pid) && g_get_monotonic_time () < end) {
 		if (find_window (display, pid) != None) {
 			return TRUE;
 		}
@@ -588,7 +572,7 @@ main (int argc, char *argv[])
 	check (all_went_up (drawn, quit));
 
 out:
-	stop (pid);
+	test_stop (pid);
 	XCloseDisplay (display);
 	g_strfreev (uris);
 	g_strfreev (busy_uris);

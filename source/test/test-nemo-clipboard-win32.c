@@ -274,7 +274,8 @@ main (int argc, char *argv[])
 		g_rmdir (dir);
 		g_free (dir);
 	} else {
-		g_printerr ("SKIP files: no temp directory\n");
+		g_printerr ("FAIL no scratch folder\n");
+		failures++;
 	}
 
 	gtk_widget_destroy (window);

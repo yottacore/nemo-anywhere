@@ -488,8 +488,8 @@ test_unreadable_file_kept (NemoConfigGroup *prefs)
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
 
-	g_remove (path);
-	g_mkdir (path, 0700);
+	check (g_remove (path) == 0);
+	check (g_mkdir (path, 0700) == 0);
 
 	/* let the monitor's DELETED/CREATED events come through */
 	test_main_run_for (1000);
