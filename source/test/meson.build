@@ -992,7 +992,7 @@ if is_windows
     executable('test-nemo-trash-win32',
       [ 'test-nemo-trash-win32.c' ],
       include_directories: [ rootInclude, ],
-      dependencies: [ gtk, nemo_private, test_fence ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [],
     timeout: 600,
