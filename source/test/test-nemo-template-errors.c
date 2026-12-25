@@ -41,6 +41,7 @@
 #include "nemo-application.h"
 #include "nemo-template-config-widget.h"
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -103,18 +104,37 @@ answer_dialogs (G_GNUC_UNUSED gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+/* Runs the main loop until done says so, or limit_ms is up.
+   Returns: whether it did */
+static gboolean
+run_until (gboolean (*done) (gconstpointer data), gconstpointer data, int limit_ms)
+{
+	gint64 end = test_deadline (limit_ms / 1000.0);
+
+	while (!done (data)) {
+		if (g_get_monotonic_time () >= end) {
+			return FALSE;
+		}
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (5000);
+	}
+
+	return TRUE;
+}
+
+static gboolean
+was_said (G_GNUC_UNUSED gconstpointer data)
+{
+	return said_text != NULL;
+}
+
 /* The text of the first message dialog up within limit_ms, closed as it's
    read, or NULL for none.
    Returns: (transfer full) */
 static char *
 wait_for_message (int limit_ms)
 {
-	gint64 end = g_get_monotonic_time () + (gint64) (limit_ms * 1000 * test_slowness ());
-
-	while (said_text == NULL && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	}
+	run_until (was_said, NULL, limit_ms);
 
 	return g_steal_pointer (&said_text);
 }
@@ -122,21 +142,34 @@ wait_for_message (int limit_ms)
 #ifndef G_OS_WIN32
 /* The cases that use these touch the templates folder, which on Windows is the profile's real one. */
 
+static gboolean
+was_asked (gconstpointer data)
+{
+	return conflicts_asked > *(const int *) data;
+}
+
 /* Answers the next conflict question up within limit_ms with response.
    Returns: whether one came up */
 static gboolean
 answer_conflict (int limit_ms, int response)
 {
-	gint64 end = g_get_monotonic_time () + (gint64) (limit_ms * 1000 * test_slowness ());
 	int before = conflicts_asked;
 
 	conflict_response = response;
-	while (conflicts_asked == before && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	}
+	return run_until (was_asked, &before, limit_ms);
+}
 
-	return conflicts_asked > before;
+typedef struct {
+	const char *path;
+	const char *text;
+} Wanted;
+
+static gboolean
+has_text (gconstpointer data)
+{
+	const Wanted *wanted = data;
+
+	return test_reads_as (wanted->path, wanted->text);
 }
 
 /* Runs the main loop until path has text in it, or limit_ms is up.
@@ -144,31 +177,9 @@ answer_conflict (int limit_ms, int response)
 static gboolean
 wait_for_text (const char *path, const char *text, int limit_ms)
 {
-	gint64 end = g_get_monotonic_time () + (gint64) (limit_ms * 1000 * test_slowness ());
+	Wanted wanted = { path, text };
 
-	do {
-		g_autofree char *got = NULL;
-
-		if (g_file_get_contents (path, &got, NULL, NULL) && g_strcmp0 (got, text) == 0) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	} while (g_get_monotonic_time () < end);
-
-	return FALSE;
-}
-
-/* Runs the main loop for ms, so a job that isn't waiting on a question can finish. */
-static void
-spin (int ms)
-{
-	gint64 end = g_get_monotonic_time () + (gint64) ms * 1000;
-
-	while (g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	}
+	return run_until (has_text, &wanted, limit_ms);
 }
 
 #endif
@@ -179,17 +190,103 @@ write_text (const char *path, const char *text)
 	check (g_file_set_contents (path, text, -1, NULL));
 }
 
+/* dir is where the files picked in the dialogs are. */
+static void
+check_rename (NemoTemplateConfigWidget *widget, const char *dir)
+{
+	g_autofree char *taken_from = g_build_filename (dir, "letter.odt", NULL);
+	g_autofree char *taken_to = g_build_filename (dir, "memo.odt", NULL);
+	g_autofree char *free_from = g_build_filename (dir, "sheet.ods", NULL);
+	g_autofree char *free_to = g_build_filename (dir, "budget.ods", NULL);
+	char *said;
+
+	write_text (taken_from, "letter");
+	write_text (taken_to, "memo");
+	write_text (free_from, "sheet");
+
+	/* Onto a name that's taken, which fails the same as root or not. */
+	nemo_template_config_widget_rename (widget, taken_from, "memo.odt");
+	said = wait_for_message (5000);
+	check (said != NULL && strstr (said, "The item couldn't be renamed.") != NULL &&
+	       strstr (said, "\"memo.odt\" is already used") != NULL);
+	if (said == NULL) {
+		g_printerr ("a failed rename said nothing\n");
+	}
+	g_free (said);
+	check (g_file_test (taken_from, G_FILE_TEST_EXISTS));
+
+	nemo_template_config_widget_rename (widget, free_from, "budget.ods");
+	said = wait_for_message (1000);
+	check (said == NULL);
+	g_free (said);
+	check (g_file_test (free_to, G_FILE_TEST_EXISTS));
+}
+
+#ifndef G_OS_WIN32
+static void
+check_add (NemoTemplateConfigWidget *widget, const char *dir)
+{
+	g_autofree char *missing = g_build_filename (dir, "not there.odt", NULL);
+	g_autofree char *memo = g_build_filename (dir, "memo.odt", NULL);
+	g_autofree char *added = g_build_filename (g_get_home_dir (), "Templates", "memo.odt", NULL);
+	char *said;
+
+	nemo_template_config_widget_import (widget, missing);
+	said = wait_for_message (5000);
+	/* An add goes through the copy job since 2026112815520029, so the error is the job's own. */
+	check (said != NULL && strstr (said, "Error while copying.") != NULL && strstr (said, "not there.odt") != NULL);
+	if (said == NULL) {
+		g_printerr ("a failed add said nothing\n");
+	}
+	g_free (said);
+
+	nemo_template_config_widget_import (widget, memo);
+	said = wait_for_message (1000);
+	check (said == NULL);
+	g_free (said);
+	check (wait_for_text (added, "memo", 5000));
+	check (g_file_test (added, G_FILE_TEST_EXISTS));
+}
+
+/* An add whose name is already a template asks first. */
+static void
+check_add_over (NemoTemplateConfigWidget *widget, const char *dir)
+{
+	g_autofree char *picked = g_build_filename (dir, "Report.txt", NULL);
+	g_autofree char *kept = g_build_filename (g_get_home_dir (), "Templates", "Report.txt", NULL);
+	char *said;
+
+	write_text (kept, "old");
+	write_text (picked, "new");
+
+	/* Skip keeps the template that was there. */
+	nemo_template_config_widget_import (widget, picked);
+	if (!answer_conflict (5000, CONFLICT_RESPONSE_SKIP)) {
+		g_printerr ("an add over a template's name asked nothing\n");
+		check (FALSE);
+	}
+	/* A job that isn't waiting on a question gets to finish. */
+	test_main_run_for (500);
+	check (wait_for_text (kept, "old", 100));
+	said = wait_for_message (200);
+	check (said == NULL);
+	g_free (said);
+
+	/* Replace, asked for, does. */
+	nemo_template_config_widget_import (widget, picked);
+	check (answer_conflict (5000, CONFLICT_RESPONSE_REPLACE));
+	check (wait_for_text (kept, "new", 5000));
+	said = wait_for_message (200);
+	check (said == NULL);
+	g_free (said);
+}
+#endif
+
 int
 main (int argc, char **argv)
 {
 	g_autofree char *tmp = NULL;
 	g_autofree char *dir = NULL;
-	g_autofree char *taken_from = NULL;
-	g_autofree char *taken_to = NULL;
-	g_autofree char *free_from = NULL;
-	g_autofree char *free_to = NULL;
-	g_autofree char *missing = NULL;
-	char *said;
 	GtkWidget *window, *widget;
 	NemoProgressInfoManager *manager;
 
@@ -214,81 +311,11 @@ main (int argc, char **argv)
 
 	dir = g_build_filename (tmp, "picked", NULL);
 	check (g_mkdir (dir, 0700) == 0);
-	taken_from = g_build_filename (dir, "letter.odt", NULL);
-	taken_to = g_build_filename (dir, "memo.odt", NULL);
-	free_from = g_build_filename (dir, "sheet.ods", NULL);
-	free_to = g_build_filename (dir, "budget.ods", NULL);
-	write_text (taken_from, "letter");
-	write_text (taken_to, "memo");
-	write_text (free_from, "sheet");
 
-	/* Onto a name that's taken, which fails the same as root or not. */
-	nemo_template_config_widget_rename (NEMO_TEMPLATE_CONFIG_WIDGET (widget), taken_from, "memo.odt");
-	said = wait_for_message (5000);
-	check (said != NULL && strstr (said, "The item couldn't be renamed.") != NULL &&
-	       strstr (said, "\"memo.odt\" is already used") != NULL);
-	if (said == NULL) {
-		g_printerr ("a failed rename said nothing\n");
-	}
-	g_free (said);
-	check (g_file_test (taken_from, G_FILE_TEST_EXISTS));
-
-	nemo_template_config_widget_rename (NEMO_TEMPLATE_CONFIG_WIDGET (widget), free_from, "budget.ods");
-	said = wait_for_message (1000);
-	check (said == NULL);
-	g_free (said);
-	check (g_file_test (free_to, G_FILE_TEST_EXISTS));
-
+	check_rename (NEMO_TEMPLATE_CONFIG_WIDGET (widget), dir);
 #ifndef G_OS_WIN32
-	/* On Windows the templates folder is the profile's real one. */
-	missing = g_build_filename (dir, "not there.odt", NULL);
-	nemo_template_config_widget_import (NEMO_TEMPLATE_CONFIG_WIDGET (widget), missing);
-	said = wait_for_message (5000);
-	/* An add goes through the copy job since 2026112815520029, so the error is the job's own. */
-	check (said != NULL && strstr (said, "Error while copying.") != NULL && strstr (said, "not there.odt") != NULL);
-	if (said == NULL) {
-		g_printerr ("a failed add said nothing\n");
-	}
-	g_free (said);
-
-	{
-		g_autofree char *added = g_build_filename (g_get_home_dir (), "Templates", "memo.odt", NULL);
-
-		nemo_template_config_widget_import (NEMO_TEMPLATE_CONFIG_WIDGET (widget), taken_to);
-		said = wait_for_message (1000);
-		check (said == NULL);
-		g_free (said);
-		check (wait_for_text (added, "memo", 5000));
-		check (g_file_test (added, G_FILE_TEST_EXISTS));
-	}
-
-	{
-		g_autofree char *picked = g_build_filename (dir, "Report.txt", NULL);
-		g_autofree char *kept = g_build_filename (g_get_home_dir (), "Templates", "Report.txt", NULL);
-
-		write_text (kept, "old");
-		write_text (picked, "new");
-
-		/* Skip keeps the template that was there. */
-		nemo_template_config_widget_import (NEMO_TEMPLATE_CONFIG_WIDGET (widget), picked);
-		if (!answer_conflict (5000, CONFLICT_RESPONSE_SKIP)) {
-			g_printerr ("an add over a template's name asked nothing\n");
-			check (FALSE);
-		}
-		spin (500);
-		check (wait_for_text (kept, "old", 100));
-		said = wait_for_message (200);
-		check (said == NULL);
-		g_free (said);
-
-		/* Replace, asked for, does. */
-		nemo_template_config_widget_import (NEMO_TEMPLATE_CONFIG_WIDGET (widget), picked);
-		check (answer_conflict (5000, CONFLICT_RESPONSE_REPLACE));
-		check (wait_for_text (kept, "new", 5000));
-		said = wait_for_message (200);
-		check (said == NULL);
-		g_free (said);
-	}
+	check_add (NEMO_TEMPLATE_CONFIG_WIDGET (widget), dir);
+	check_add_over (NEMO_TEMPLATE_CONFIG_WIDGET (widget), dir);
 #endif
 
 	gtk_widget_destroy (window);
