@@ -1,4 +1,4 @@
-/* A session bus for a test that needs one, since meson hands every test a bus address that goes nowhere. */
+/* A session bus for a test that needs one, since meson hands every test a bus address that goes nowhere, and who is on it. */
 
 #ifndef TEST_BUS_H
 #define TEST_BUS_H
@@ -45,6 +45,28 @@ test_session_bus (int argc, char *argv[])
 	g_free (dbus_run);
 
 	return FALSE;
+}
+
+/* Asks the bus itself. Returns: (transfer full) (nullable): unref with g_variant_unref */
+static inline GVariant *
+test_bus_ask (GDBusConnection *bus, const char *method, const char *argument, const char *reply_type)
+{
+	return g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, g_variant_new ("(s)", argument), G_VARIANT_TYPE (reply_type), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+}
+
+/* Pid behind a unique bus name, or 0. */
+static inline GPid
+test_bus_pid (GDBusConnection *bus, const char *unique)
+{
+	GVariant *reply = test_bus_ask (bus, "GetConnectionUnixProcessID", unique, "(u)");
+	guint32 pid = 0;
+
+	if (reply != NULL) {
+		g_variant_get (reply, "(u)", &pid);
+		g_variant_unref (reply);
+	}
+
+	return (GPid) pid;
 }
 
 #endif /* TEST_BUS_H */
