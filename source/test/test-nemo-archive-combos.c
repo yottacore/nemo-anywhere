@@ -1993,8 +1993,10 @@ check_patterns (const char *tmp, const char *outside, NemoArchiveFormat format,
 		check (!ok);
 		check (errors == 1);
 		check (strstr (said->str, "a?c") != NULL);
+		check (!g_file_test (dest, G_FILE_TEST_EXISTS));
 	} else {
 		check (ok);
+		check (errors == 0);
 		found = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 		read_back (dest, found);
 		check (g_hash_table_contains (found, "a?c/q.txt"));

@@ -522,14 +522,12 @@ check_volume_collapse (const char *scratch)
 		GFile *written;
 		char *name;
 
-		g_file_replace_contents (first, "x", 1, NULL, FALSE, G_FILE_CREATE_NONE,
-					 NULL, NULL, NULL);
+		check (g_file_replace_contents (first, "x", 1, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL, NULL));
 
 		if (cases[i].second != NULL) {
 			GFile *second = g_file_get_child (dir, cases[i].second);
 
-			g_file_replace_contents (second, "x", 1, NULL, FALSE,
-						 G_FILE_CREATE_NONE, NULL, NULL, NULL);
+			check (g_file_replace_contents (second, "x", 1, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL, NULL));
 			g_object_unref (second);
 		}
 

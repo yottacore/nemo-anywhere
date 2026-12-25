@@ -360,6 +360,8 @@ child_add (const char *name, const char *loaded, const char *go)
 	while (!g_file_test (go, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
 		g_usleep (2000);
 	}
+	/* Added any sooner, it isn't the late window's bookmark. */
+	check (g_file_test (go, G_FILE_TEST_EXISTS));
 	append_bookmark (bookmarks, name);
 
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
