@@ -169,23 +169,10 @@ wants_icon_view_unopened (const char *base, const char *name)
 	return answer;
 }
 
-/* The switch to icon view: on for a folder of pictures, off with the setting
-   off, never over a view the folder saved for itself, never for a search, and
-   before a folder is read only on what is remembered about it. */
+/* Makes both folders, with 3 pictures in one and 3 texts in the other. */
 static void
-test_wants_icon_view (const char *base)
+write_mixed (const char *pics, const char *docs)
 {
-	char *pics = g_build_filename (base, "switch-pics", NULL);
-	char *docs = g_build_filename (base, "switch-docs", NULL);
-	char *noted, *search_uri, *pics_uri;
-	NemoDirectory *search;
-	NemoQuery *query;
-	gboolean searched = FALSE;
-	GList *hits, *l;
-	int client;
-	NemoFile *search_file;
-	GFile *location;
-	gint64 end;
 	int i;
 
 	check (g_mkdir (pics, 0755) == 0);
@@ -194,45 +181,48 @@ test_wants_icon_view (const char *base)
 		write_image (pics, i);
 		write_text (docs, i);
 	}
+}
 
-	check (wants_icon_view (base, "switch-pics", NULL));
-	check (!wants_icon_view (base, "switch-docs", NULL));
-	check (!wants_icon_view (base, "switch-pics", NEMO_LIST_VIEW_IID));
+/* Remembers base/name as a folder of pictures, with nothing there. */
+static void
+note_folder (const char *base, const char *name)
+{
+	char *path = g_build_filename (base, name, NULL);
+	GFile *location = g_file_new_for_path (path);
 
-	nemo_config_set_boolean (nemo_icon_view_preferences,
-				 NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH, FALSE);
-	check (!wants_icon_view (base, "switch-pics", NULL));
-	nemo_config_set_boolean (nemo_icon_view_preferences,
-				 NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH, TRUE);
-
-	noted = g_build_filename (base, "switch-noted", NULL);
-	location = g_file_new_for_path (noted);
 	nemo_image_folders_note (location, TRUE);
-	check (wants_icon_view_unopened (base, "switch-noted"));
-	check (!wants_icon_view_unopened (base, "switch-never-seen"));
 	g_object_unref (location);
+	g_free (path);
+}
 
-	/* A search stays as it is, even when every hit is a picture. */
-	pics_uri = g_filename_to_uri (pics, NULL, NULL);
-	query = nemo_query_new ();
+/* A search stays as it is, even when every hit is a picture. */
+static void
+check_search_stays (const char *pics)
+{
+	char *pics_uri = g_filename_to_uri (pics, NULL, NULL);
+	char *search_uri = nemo_search_directory_generate_new_uri ();
+	NemoQuery *query = nemo_query_new ();
+	NemoDirectory *search = nemo_directory_get_by_uri (search_uri);
+	NemoFile *search_file;
+	gboolean searched = FALSE;
+	GList *hits, *l;
+	gint64 end;
+	int client;
+
 	nemo_query_set_location (query, pics_uri);
 	nemo_query_set_file_pattern (query, "shot");
-	search_uri = nemo_search_directory_generate_new_uri ();
-	search = nemo_directory_get_by_uri (search_uri);
 	g_assert_nonnull (search);
 	check (NEMO_IS_SEARCH_DIRECTORY (search));
 	nemo_search_directory_set_query (NEMO_SEARCH_DIRECTORY (search), query);
 	g_signal_connect_swapped (search, "done-loading", G_CALLBACK (set_true), &searched);
-	nemo_directory_file_monitor_add (search, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
+	nemo_directory_file_monitor_add (search, &client, TRUE, NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
 	end = test_deadline (10);
 	while (!searched && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
 	check (searched);
-	/* Hits come in with only what the search itself read. The type is
-	   read the way the view reads it. */
+	/* Hits come in with only what the search itself read. The type is read the way the view reads it. */
 	hits = nemo_directory_get_file_list (search);
 	for (l = hits; l != NULL; l = l->next) {
 		nemo_file_invalidate_attributes (l->data, NEMO_FILE_ATTRIBUTE_INFO);
@@ -246,6 +236,7 @@ test_wants_icon_view (const char *base)
 	check (nemo_directory_is_mostly_images (search));
 	search_file = nemo_directory_get_corresponding_file (search);
 	check (!nemo_image_folders_wants_icon_view (search_file, NULL));
+
 	for (l = hits; l != NULL; l = l->next) {
 		nemo_file_monitor_remove (l->data, &client);
 	}
@@ -256,10 +247,136 @@ test_wants_icon_view (const char *base)
 	g_object_unref (query);
 	g_free (search_uri);
 	g_free (pics_uri);
+}
 
-	g_free (noted);
+/* The switch to icon view: on for a folder of pictures, off with the setting off, never over a view the folder saved for itself, never for a search, and before a folder is read only on what is remembered about it. */
+static void
+test_wants_icon_view (const char *base)
+{
+	char *pics = g_build_filename (base, "switch-pics", NULL);
+	char *docs = g_build_filename (base, "switch-docs", NULL);
+
+	write_mixed (pics, docs);
+
+	check (wants_icon_view (base, "switch-pics", NULL));
+	check (!wants_icon_view (base, "switch-docs", NULL));
+	check (!wants_icon_view (base, "switch-pics", NEMO_LIST_VIEW_IID));
+
+	nemo_config_set_boolean (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH, FALSE);
+	check (!wants_icon_view (base, "switch-pics", NULL));
+	nemo_config_set_boolean (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_SWITCH, TRUE);
+
+	note_folder (base, "switch-noted");
+	check (wants_icon_view_unopened (base, "switch-noted"));
+	check (!wants_icon_view_unopened (base, "switch-never-seen"));
+
+	check_search_stays (pics);
+
 	g_free (docs);
 	g_free (pics);
+}
+
+/* On Windows a content type is an extension, which a plain g_content_type_is_a never finds to be an image. */
+static void
+check_type_helper (void)
+{
+	g_autofree char *png = g_content_type_guess ("shot.png", NULL, 0, NULL);
+
+	check (nemo_content_type_is_a (png, "image/*"));
+	check (nemo_content_type_is_a (png, "image/png"));
+	check (!nemo_content_type_is_a (png, "text/*"));
+	check (!nemo_content_type_is_a (NULL, "image/*"));
+}
+
+static void
+check_what_counts (const char *tmp)
+{
+	check (!mostly_images (tmp, "empty", 0, 0, 0));
+
+	/* One picture in a folder isn't a gallery, whatever share it is of the files there. */
+	check (!mostly_images (tmp, "one-image", 1, 0, 0));
+	check (!mostly_images (tmp, "one-of-two", 1, 1, 0));
+
+	check (mostly_images (tmp, "two-images", 2, 0, 0));
+	check (mostly_images (tmp, "half-images", 2, 2, 0));
+	check (!mostly_images (tmp, "outnumbered", 2, 3, 0));
+	check (mostly_images (tmp, "gallery", 6, 2, 0));
+
+	/* Folders aren't counted, so a set of pictures filed into sub-folders still reads as a folder of pictures. */
+	check (mostly_images (tmp, "with-folders", 2, 0, 5));
+	check (!mostly_images (tmp, "folders-and-text", 2, 3, 5));
+}
+
+/* A whole count is kept, so the folder can open in the right view next time before anything has been read. */
+static void
+check_remembered (const char *tmp)
+{
+	check (remembered (tmp, "gallery") == 1);
+	check (remembered (tmp, "outnumbered") == 0);
+	check (remembered (tmp, "never-seen") == -1);
+}
+
+/* Counted ahead from the folder above, before either is opened. A link is left alone, since it may lead anywhere. */
+static void
+check_look_ahead (const char *tmp)
+{
+	char *ahead = g_build_filename (tmp, "ahead", NULL);
+	char *pics = g_build_filename (ahead, "pics", NULL);
+	char *docs = g_build_filename (ahead, "docs", NULL);
+
+	check (g_mkdir (ahead, 0755) == 0);
+	write_mixed (pics, docs);
+#ifndef G_OS_WIN32
+	{
+		char *link = g_build_filename (ahead, "link-pics", NULL);
+
+		check (symlink (pics, link) == 0);
+		g_free (link);
+	}
+#endif
+	look_ahead_at (tmp, "ahead");
+
+	check (remembered (ahead, "pics") == 1);
+	check (remembered (ahead, "docs") == 0);
+#ifndef G_OS_WIN32
+	check (remembered (ahead, "link-pics") == -1);
+#endif
+	g_free (docs);
+	g_free (pics);
+	g_free (ahead);
+}
+
+static void
+check_limits (const char *tmp)
+{
+	nemo_config_set_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_IMAGES, 3);
+	check (!mostly_images (tmp, "two-of-three", 2, 0, 0));
+	check (mostly_images (tmp, "three-of-three", 3, 0, 0));
+
+	nemo_config_set_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_PERCENT, 75);
+	check (!mostly_images (tmp, "two-thirds", 4, 2, 0));
+	check (mostly_images (tmp, "three-quarters", 3, 1, 0));
+
+	/* Nothing below one picture, whatever the setting says. */
+	nemo_config_set_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_IMAGES, 0);
+	nemo_config_set_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_PERCENT, 0);
+	check (!mostly_images (tmp, "text-only", 0, 3, 0));
+}
+
+/* The oldest results go once the list is full, the newest stay. */
+static void
+check_oldest_go (const char *tmp)
+{
+	int i;
+
+	for (i = 0; i < 600; i++) {
+		char *name = g_strdup_printf ("filler-%d", i);
+
+		note_folder (tmp, name);
+		g_free (name);
+	}
+	check (remembered (tmp, "gallery") == -1);
+	check (remembered (tmp, "filler-599") == 1);
 }
 
 int
@@ -271,111 +388,13 @@ main (int argc, char **argv)
 
 	nemo_global_preferences_init ();
 
-	/* On Windows a content type is an extension, which a plain
-	   g_content_type_is_a never finds to be an image. */
-	{
-		g_autofree char *png = g_content_type_guess ("shot.png", NULL, 0, NULL);
-
-		check (nemo_content_type_is_a (png, "image/*"));
-		check (nemo_content_type_is_a (png, "image/png"));
-		check (!nemo_content_type_is_a (png, "text/*"));
-		check (!nemo_content_type_is_a (NULL, "image/*"));
-	}
-
-	check (!mostly_images (tmp, "empty", 0, 0, 0));
-
-	/* One picture in a folder isn't a gallery, whatever share it is of the
-	   files there. */
-	check (!mostly_images (tmp, "one-image", 1, 0, 0));
-	check (!mostly_images (tmp, "one-of-two", 1, 1, 0));
-
-	check (mostly_images (tmp, "two-images", 2, 0, 0));
-	check (mostly_images (tmp, "half-images", 2, 2, 0));
-	check (!mostly_images (tmp, "outnumbered", 2, 3, 0));
-	check (mostly_images (tmp, "gallery", 6, 2, 0));
-
-	/* Folders aren't counted, so a set of pictures filed into sub-folders
-	   still reads as a folder of pictures. */
-	check (mostly_images (tmp, "with-folders", 2, 0, 5));
-	check (!mostly_images (tmp, "folders-and-text", 2, 3, 5));
-
-	/* A whole count is kept, so the folder can open in the right view next
-	   time before anything has been read. */
-	check (remembered (tmp, "gallery") == 1);
-	check (remembered (tmp, "outnumbered") == 0);
-	check (remembered (tmp, "never-seen") == -1);
-
-	/* Counted ahead from the folder above, before either is opened. A link is
-	   left alone, since it may lead anywhere. */
-	{
-		char *ahead = g_build_filename (tmp, "ahead", NULL);
-		char *pics = g_build_filename (ahead, "pics", NULL);
-		char *docs = g_build_filename (ahead, "docs", NULL);
-		int i;
-
-		check (g_mkdir (ahead, 0755) == 0);
-		check (g_mkdir (pics, 0755) == 0);
-		check (g_mkdir (docs, 0755) == 0);
-		for (i = 0; i < 3; i++) {
-			write_image (pics, i);
-			write_text (docs, i);
-		}
-#ifndef G_OS_WIN32
-		{
-			char *link = g_build_filename (ahead, "link-pics", NULL);
-
-			check (symlink (pics, link) == 0);
-			g_free (link);
-		}
-#endif
-		look_ahead_at (tmp, "ahead");
-
-		check (remembered (ahead, "pics") == 1);
-		check (remembered (ahead, "docs") == 0);
-#ifndef G_OS_WIN32
-		check (remembered (ahead, "link-pics") == -1);
-#endif
-		g_free (docs);
-		g_free (pics);
-		g_free (ahead);
-	}
-
+	check_type_helper ();
+	check_what_counts (tmp);
+	check_remembered (tmp);
+	check_look_ahead (tmp);
 	test_wants_icon_view (tmp);
-
-	nemo_config_set_int (nemo_icon_view_preferences,
-			     NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_IMAGES, 3);
-	check (!mostly_images (tmp, "two-of-three", 2, 0, 0));
-	check (mostly_images (tmp, "three-of-three", 3, 0, 0));
-
-	nemo_config_set_int (nemo_icon_view_preferences,
-			     NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_PERCENT, 75);
-	check (!mostly_images (tmp, "two-thirds", 4, 2, 0));
-	check (mostly_images (tmp, "three-quarters", 3, 1, 0));
-
-	/* Nothing below one picture, whatever the setting says. */
-	nemo_config_set_int (nemo_icon_view_preferences,
-			     NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_IMAGES, 0);
-	nemo_config_set_int (nemo_icon_view_preferences,
-			     NEMO_PREFERENCES_ICON_VIEW_IMAGE_FOLDER_MIN_PERCENT, 0);
-	check (!mostly_images (tmp, "text-only", 0, 3, 0));
-
-	/* The oldest results go once the list is full, the newest stay. */
-	{
-		int i;
-
-		for (i = 0; i < 600; i++) {
-			char *name = g_strdup_printf ("filler-%d", i);
-			char *path = g_build_filename (tmp, name, NULL);
-			GFile *location = g_file_new_for_path (path);
-
-			nemo_image_folders_note (location, TRUE);
-			g_object_unref (location);
-			g_free (path);
-			g_free (name);
-		}
-		check (remembered (tmp, "gallery") == -1);
-		check (remembered (tmp, "filler-599") == 1);
-	}
+	check_limits (tmp);
+	check_oldest_go (tmp);
 
 	g_free (tmp);
 
