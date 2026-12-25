@@ -90,8 +90,8 @@ typedef enum {
 	NEMO_CONFIG_BIND_DEFAULT        = 0,
 	NEMO_CONFIG_BIND_GET            = 1 << 0,
 	NEMO_CONFIG_BIND_SET            = 1 << 1,
-	NEMO_CONFIG_BIND_INVERT_BOOLEAN = 1 << 2,
-	NEMO_CONFIG_BIND_NO_SENSITIVITY = 1 << 3  /* accepted, ignored - we never desensitized */
+	NEMO_CONFIG_BIND_INVERT_BOOLEAN = 1 << 2
+	/* NEMO_CONFIG_BIND_NO_SENSITIVITY = 1 << 3, never passed, and a bind here never desensitized anyway */
 } NemoConfigBindFlags;
 
 typedef gboolean (*NemoConfigGetMapping) (GValue                *value,
@@ -114,6 +114,8 @@ NemoConfigGroup *nemo_config_get_group       (const char *group);
 /* Whether nemo_config_init() has run - callers reached from local_command_line
  * can run before it and must not cache what they read. */
 gboolean         nemo_config_is_ready        (void);
+/* Whether this is the thread that called nemo_config_init(), which is the one GTK runs on. TRUE before that. */
+gboolean         nemo_config_on_main_thread  (void);
 /* Absolute path of the settings file, for diagnostics. Free with g_free. */
 char            *nemo_config_get_path        (void);
 
@@ -154,8 +156,6 @@ void       nemo_config_reset_all   (void);
 /* Drop stored values naming a POSIX absolute path. Windows only, and only for
    the first run, where such a value can only have come from another machine. */
 void       nemo_config_drop_foreign_paths (void);
-/* Every key declared for this group, NULL-terminated. Free with g_strfreev. */
-char     **nemo_config_list_keys   (NemoConfigGroup *group);
 
 /* Changes made here, for the other running copies, so they don't have to wait for
  * the save and the file watch. Called on the main thread, a moment after the

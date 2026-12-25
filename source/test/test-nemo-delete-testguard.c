@@ -77,16 +77,14 @@ spawn_child (const char *self, const char *mode, const char *env_value)
 		g_unsetenv (NEMO_TESTGUARD_ENV_VAR);
 	}
 
-	if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT,
-			   NULL, NULL, NULL, NULL, &status, &error)) {
+	if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, &error)) {
 		g_printerr ("could not run %s %s: %s\n", self, mode, error->message);
 		g_error_free (error);
 		return -1;
 	}
 
-	/* A non-zero exit is the result here, not a failure, and this is the
-	   portable way back to the number the child returned. */
-	if (!g_spawn_check_exit_status (status, &error)) {
+	/* A non-zero exit is the result here, not a failure, and this is the portable way back to the number the child returned. */
+	if (!g_spawn_check_wait_status (status, &error)) {
 		int code = error->domain == G_SPAWN_EXIT_ERROR ? error->code : -1;
 
 		g_error_free (error);

@@ -439,7 +439,7 @@ close_window (Shown *shown)
 static void
 wait_until_freed (Shown *shown)
 {
-	gint64 end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (10);
 
 	while ((!shown->page_freed || !stream_freed) && g_get_monotonic_time () < end) {
 		spin (1);
@@ -500,6 +500,17 @@ test_close_during_read (void)
 	check (logged == 0);
 }
 
+/* With nothing out, a close frees the page and the stream. */
+static void
+close_and_check (Shown *shown)
+{
+	gtk_widget_destroy (shown->window);
+	wait_until_freed (shown);
+	check (shown->page_freed);
+	check (stream_freed);
+	g_object_unref (shown->grid);
+}
+
 /* The stand-in drives the real load: a picture fed through it fills the tab. A PNG whose type says it is a JPEG is read by its bytes. */
 static void
 test_load_fills_tab (const char *mime)
@@ -537,11 +548,7 @@ test_load_fills_tab (const char *mime)
 	check (!grid_has_label (&shown, "Loading..."));
 	check (logged == 0);
 
-	gtk_widget_destroy (shown.window);
-	wait_until_freed (&shown);
-	check (shown.page_freed);
-	check (stream_freed);
-	g_object_unref (shown.grid);
+	close_and_check (&shown);
 	g_free (png);
 	fake_mime = "image/png";
 }
@@ -567,11 +574,7 @@ test_read_error (void)
 	check (logged == 1);
 	check (logged_naming_uri == 1);
 
-	gtk_widget_destroy (shown.window);
-	wait_until_freed (&shown);
-	check (shown.page_freed);
-	check (stream_freed);
-	g_object_unref (shown.grid);
+	close_and_check (&shown);
 }
 
 int

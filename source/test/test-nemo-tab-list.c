@@ -134,6 +134,16 @@ row_for (GtkWidget *list, const char *title)
 	return found;
 }
 
+/* The label in that row. NULL, and a failure, when there's no such row. */
+static GtkWidget *
+label_of (GtkWidget *list, const char *title)
+{
+	GtkWidget *row = row_for (list, title);
+
+	check (row != NULL);
+	return row != NULL ? gtk_bin_get_child (GTK_BIN (row)) : NULL;
+}
+
 static void
 click (GtkWidget *list, const char *title)
 {
@@ -145,183 +155,291 @@ click (GtkWidget *list, const char *title)
 	}
 }
 
+/* A new list often gets the address of the one before it, and has to watch the stack all the same. */
+static void
+test_list_replaced (void)
+{
+	GtkWidget *stack = g_object_ref_sink (gtk_stack_new ());
+	int i;
+
+	page (stack, "A");
+	for (i = 0; i < 20; i++) {
+		GtkWidget *list = g_object_ref_sink (nemo_tab_list_new ());
+		GtkWidget *added;
+
+		nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (stack));
+		EXPECT (list, "*A:0");
+		added = page (stack, "B");
+		EXPECT (list, "*A:0 B:0");
+		gtk_widget_destroy (added);
+		EXPECT (list, "*A:0");
+
+		gtk_widget_destroy (list);
+		g_object_unref (list);
+	}
+	gtk_widget_destroy (stack);
+	g_object_unref (stack);
+}
+
+static int warned = 0;
+
+static GLogWriterOutput
+counting_writer (GLogLevelFlags level, const GLogField *fields, gsize n_fields, gpointer data)
+{
+	if (level & (G_LOG_LEVEL_WARNING | G_LOG_LEVEL_CRITICAL)) {
+		warned++;
+	}
+	return g_log_writer_default (level, fields, n_fields, data);
+}
+
+/* The stack shows another page before the one going is off it. */
+static void
+test_showing_page_removed (void)
+{
+	GtkWidget *root = g_object_ref_sink (gtk_stack_new ());
+	GtkWidget *list = g_object_ref_sink (nemo_tab_list_new ());
+	GtkWidget *a, *b, *b1;
+	int before;
+
+	a = page (root, "A");
+	b = sub_stack (root, "B");
+	b1 = page (b, "B1");
+	page (b, "B2");
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (root));
+	EXPECT (list, "*A:0 B:0 B1:1 B2:1");
+
+	before = warned;
+	gtk_widget_destroy (a);
+	EXPECT (list, "*B:0 *B1:1 B2:1");
+	gtk_widget_destroy (b1);
+	EXPECT (list, "*B:0 *B2:1");
+	check (warned == before);
+
+	gtk_widget_destroy (list);
+	g_object_unref (list);
+	gtk_widget_destroy (root);
+	g_object_unref (root);
+}
+
+/* A, B with B1 and B2 in it, B2 with B2a and B2b, and C, in a window beside their list. */
+typedef struct {
+	GtkWidget *window, *root, *list;
+	GtkWidget *b, *b1, *b2, *b2a, *c;
+	GtkWidget *inner;	/* what's inside B2a */
+} Pages;
+
+static void
+check_clicks_and_steps (Pages *pages)
+{
+	/* Indent: 0, 1 or 2 steps. */
+	EXPECT (pages->list, "*A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 C:0");
+
+	/* A parent and its showing sub-tab are lit, at every depth. */
+	click (pages->list, "B2b");
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
+	check (gtk_stack_get_visible_child (GTK_STACK (pages->root)) == pages->b);
+
+	/* A parent opens on the sub-tab it last showed. */
+	click (pages->list, "C");
+	EXPECT (pages->list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
+	click (pages->list, "B");
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
+
+	/* A change made to a stack from outside is shown too. */
+	gtk_stack_set_visible_child (GTK_STACK (pages->b), pages->b1);
+	EXPECT (pages->list, "A:0 *B:0 *B1:1 B2:1 B2a:2 B2b:2 C:0");
+
+	/* Stepping walks the pages with nothing under them, and wraps. */
+	check (nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1));
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	EXPECT (pages->list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	EXPECT (pages->list, "*A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), -1);
+	EXPECT (pages->list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), -1);
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
+}
+
+/* A hidden page loses its row, and its sub-tabs theirs, and stepping
+   passes it by. */
+static void
+check_hidden_pages (Pages *pages)
+{
+	gtk_widget_hide (pages->b1);
+	gtk_widget_hide (pages->b2);
+	EXPECT (pages->list, "A:0 *B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	EXPECT (pages->list, "A:0 B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 *C:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	nemo_tab_list_step (NEMO_TAB_LIST (pages->list), 1);
+	EXPECT (pages->list, "A:0 *B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 C:0");
+	gtk_widget_show (pages->b1);
+	gtk_widget_show (pages->b2);
+	click (pages->list, "B2a");
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 C:0");
+}
+
+static void
+check_labels (Pages *pages)
+{
+	/* The label for a widget is its innermost page's. */
+	check (nemo_tab_list_get_label (NEMO_TAB_LIST (pages->list), pages->inner) == label_of (pages->list, "B2a"));
+	check (nemo_tab_list_get_label (NEMO_TAB_LIST (pages->list), pages->c) == label_of (pages->list, "C"));
+	check (nemo_tab_list_get_label (NEMO_TAB_LIST (pages->list), pages->window) == NULL);
+
+	/* The page showing is the innermost one, sub-tabs followed down. */
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (pages->list)) == pages->b2a);
+	click (pages->list, "C");
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (pages->list)) == pages->c);
+	click (pages->list, "B");
+	check (nemo_tab_list_get_page (NEMO_TAB_LIST (pages->list)) == pages->b2a);
+}
+
+/* Retitled, added and removed later. */
+static void
+check_changed_later (Pages *pages)
+{
+	GtkWidget *added;
+
+	gtk_container_child_set (GTK_CONTAINER (pages->root), pages->c, "title", "See", NULL);
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 See:0");
+	added = page (pages->b, "B3");
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 B3:1 See:0");
+	gtk_widget_destroy (added);
+	EXPECT (pages->list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 See:0");
+}
+
+/* Sub-tabs under a switch they share, from a stack marked as sub-tabs.
+   A stack inside a page that isn't marked is the page's own. */
+static void
+check_shared_switch (void)
+{
+	GtkWidget *root = gtk_stack_new ();
+	GtkWidget *list = nemo_tab_list_new ();
+	GtkWidget *y = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *shared = gtk_check_button_new_with_label ("shared");
+	GtkWidget *marked = gtk_stack_new ();
+	GtkWidget *z = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	GtkWidget *unmarked = gtk_stack_new ();
+	GtkWidget *y2;
+
+	g_object_ref_sink (list);
+	g_object_ref_sink (root);
+	page (root, "X");
+	gtk_style_context_add_class (gtk_widget_get_style_context (marked), NEMO_TAB_LIST_SUB_TABS);
+	page (marked, "Y1");
+	y2 = page (marked, "Y2");
+	gtk_container_add (GTK_CONTAINER (y), shared);
+	gtk_container_add (GTK_CONTAINER (y), marked);
+	gtk_widget_show_all (y);
+	gtk_stack_add_titled (GTK_STACK (root), y, "Y", "Y");
+	page (unmarked, "Z1");
+	page (unmarked, "Z2");
+	gtk_container_add (GTK_CONTAINER (z), unmarked);
+	gtk_widget_show_all (z);
+	gtk_stack_add_titled (GTK_STACK (root), z, "Z", "Z");
+
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (root));
+	EXPECT (list, "*X:0 Y:0 Y1:1 Y2:1 Z:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
+	EXPECT (list, "X:0 *Y:0 *Y1:1 Y2:1 Z:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
+	EXPECT (list, "X:0 *Y:0 Y1:1 *Y2:1 Z:0");
+	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
+	EXPECT (list, "X:0 Y:0 Y1:1 Y2:1 *Z:0");
+	click (list, "Y");
+	EXPECT (list, "X:0 *Y:0 Y1:1 *Y2:1 Z:0");
+	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), shared) == label_of (list, "Y"));
+	gtk_widget_hide (y2);
+	EXPECT (list, "X:0 *Y:0 *Y1:1 -Y2:1 Z:0");
+
+	gtk_widget_destroy (list);
+	g_object_unref (list);
+	gtk_widget_destroy (root);
+	g_object_unref (root);
+}
+
+/* Nowhere to go with a single page. */
+static void
+check_single_page (void)
+{
+	GtkWidget *stack = gtk_stack_new ();
+	GtkWidget *list = nemo_tab_list_new ();
+
+	page (stack, "Only");
+	g_object_ref_sink (list);
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (stack));
+	check (!nemo_tab_list_step (NEMO_TAB_LIST (list), 1));
+
+	/* The stack goes first, then the list. */
+	g_object_ref_sink (stack);
+	gtk_widget_destroy (stack);
+	g_object_unref (stack);
+	check (nemo_tab_list_get_stack (NEMO_TAB_LIST (list)) == NULL);
+	check (!nemo_tab_list_step (NEMO_TAB_LIST (list), 1));
+	gtk_widget_destroy (list);
+	g_object_unref (list);
+}
+
 int
 main (int argc, char *argv[])
 {
-	GtkWidget *window, *box, *root, *list, *b, *b2, *b1, *b2a, *c, *inner, *d;
-	GtkWidget *second, *second_list;
+	GtkWidget *box;
+	Pages pages;
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
 		return 77;
 	}
 
-	root = gtk_stack_new ();
-	page (root, "A");
-	b = sub_stack (root, "B");
-	b1 = page (b, "B1");
-	b2 = sub_stack (b, "B2");
-	inner = gtk_button_new_with_label ("inside B2a");
-	b2a = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-	gtk_container_add (GTK_CONTAINER (b2a), inner);
-	gtk_widget_show_all (b2a);
-	gtk_stack_add_titled (GTK_STACK (b2), b2a, "B2a", "B2a");
-	page (b2, "B2b");
-	c = page (root, "C");
+	g_log_set_writer_func (counting_writer, NULL, NULL);
 
-	list = nemo_tab_list_new ();
-	nemo_tab_list_set_stack (NEMO_TAB_LIST (list), GTK_STACK (root));
-	check (nemo_tab_list_get_stack (NEMO_TAB_LIST (list)) == GTK_STACK (root));
+	pages.root = gtk_stack_new ();
+	page (pages.root, "A");
+	pages.b = sub_stack (pages.root, "B");
+	pages.b1 = page (pages.b, "B1");
+	pages.b2 = sub_stack (pages.b, "B2");
+	pages.inner = gtk_button_new_with_label ("inside B2a");
+	pages.b2a = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+	gtk_container_add (GTK_CONTAINER (pages.b2a), pages.inner);
+	gtk_widget_show_all (pages.b2a);
+	gtk_stack_add_titled (GTK_STACK (pages.b2), pages.b2a, "B2a", "B2a");
+	page (pages.b2, "B2b");
+	pages.c = page (pages.root, "C");
+
+	pages.list = nemo_tab_list_new ();
+	nemo_tab_list_set_stack (NEMO_TAB_LIST (pages.list), GTK_STACK (pages.root));
+	check (nemo_tab_list_get_stack (NEMO_TAB_LIST (pages.list)) == GTK_STACK (pages.root));
 
 	box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-	gtk_container_add (GTK_CONTAINER (box), list);
-	gtk_container_add (GTK_CONTAINER (box), root);
-	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
-	gtk_container_add (GTK_CONTAINER (window), box);
-	gtk_widget_show_all (window);
+	gtk_container_add (GTK_CONTAINER (box), pages.list);
+	gtk_container_add (GTK_CONTAINER (box), pages.root);
+	pages.window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	gtk_container_add (GTK_CONTAINER (pages.window), box);
+	gtk_widget_show_all (pages.window);
 
 	/* The theme draws it as GtkStackSidebar. */
-	check (g_strcmp0 (gtk_widget_class_get_css_name (GTK_WIDGET_GET_CLASS (list)), "stacksidebar") == 0);
+	check (g_strcmp0 (gtk_widget_class_get_css_name (GTK_WIDGET_GET_CLASS (pages.list)), "stacksidebar") == 0);
 
-	/* Indent: 0, 1 or 2 steps. */
-	EXPECT (list, "*A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 C:0");
+	check_clicks_and_steps (&pages);
+	check_hidden_pages (&pages);
+	check_labels (&pages);
+	check_changed_later (&pages);
+	check_shared_switch ();
+	check_single_page ();
 
-	/* A parent and its showing sub-tab are lit, at every depth. */
-	click (list, "B2b");
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
-	check (gtk_stack_get_visible_child (GTK_STACK (root)) == b);
+	/* And here the list goes first, then the stack. */
+	gtk_widget_destroy (pages.list);
+	gtk_stack_set_visible_child (GTK_STACK (pages.root), pages.c);
+	gtk_widget_hide (pages.b);
+	page (pages.root, "D");
+	gtk_widget_destroy (pages.window);
 
-	/* A parent opens on the sub-tab it last showed. */
-	click (list, "C");
-	EXPECT (list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
-	click (list, "B");
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
-
-	/* A change made to a stack from outside is shown too. */
-	gtk_stack_set_visible_child (GTK_STACK (b), b1);
-	EXPECT (list, "A:0 *B:0 *B1:1 B2:1 B2a:2 B2b:2 C:0");
-
-	/* Stepping walks the pages with nothing under them, and wraps. */
-	check (nemo_tab_list_step (NEMO_TAB_LIST (list), 1));
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	EXPECT (list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	EXPECT (list, "*A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), -1);
-	EXPECT (list, "A:0 B:0 B1:1 B2:1 B2a:2 B2b:2 *C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), -1);
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 B2a:2 *B2b:2 C:0");
-
-	/* A hidden page loses its row, and its sub-tabs theirs, and stepping
-	   passes it by. */
-	gtk_widget_hide (b1);
-	gtk_widget_hide (b2);
-	EXPECT (list, "A:0 *B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	EXPECT (list, "A:0 B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 *C:0");
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	nemo_tab_list_step (NEMO_TAB_LIST (list), 1);
-	EXPECT (list, "A:0 *B:0 -B1:1 -B2:1 -B2a:2 -B2b:2 C:0");
-	gtk_widget_show (b1);
-	gtk_widget_show (b2);
-	click (list, "B2a");
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 C:0");
-
-	/* The label for a widget is its innermost page's. */
-	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), inner) ==
-	       gtk_bin_get_child (GTK_BIN (row_for (list, "B2a"))));
-	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), c) ==
-	       gtk_bin_get_child (GTK_BIN (row_for (list, "C"))));
-	check (nemo_tab_list_get_label (NEMO_TAB_LIST (list), window) == NULL);
-
-	/* The page showing is the innermost one, sub-tabs followed down. */
-	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == b2a);
-	click (list, "C");
-	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == c);
-	click (list, "B");
-	check (nemo_tab_list_get_page (NEMO_TAB_LIST (list)) == b2a);
-
-	/* Retitled, added and removed later. */
-	gtk_container_child_set (GTK_CONTAINER (root), c, "title", "See", NULL);
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 See:0");
-	d = page (b, "B3");
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 B3:1 See:0");
-	gtk_widget_destroy (d);
-	EXPECT (list, "A:0 *B:0 B1:1 *B2:1 *B2a:2 B2b:2 See:0");
-
-	/* Sub-tabs under a switch they share, from a stack marked as sub-tabs.
-	   A stack inside a page that isn't marked is the page's own. */
-	{
-		GtkWidget *root3 = gtk_stack_new ();
-		GtkWidget *list3 = nemo_tab_list_new ();
-		GtkWidget *y = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-		GtkWidget *shared = gtk_check_button_new_with_label ("shared");
-		GtkWidget *marked = gtk_stack_new ();
-		GtkWidget *z = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-		GtkWidget *unmarked = gtk_stack_new ();
-		GtkWidget *y2;
-
-		g_object_ref_sink (list3);
-		g_object_ref_sink (root3);
-		page (root3, "X");
-		gtk_style_context_add_class (gtk_widget_get_style_context (marked), NEMO_TAB_LIST_SUB_TABS);
-		page (marked, "Y1");
-		y2 = page (marked, "Y2");
-		gtk_container_add (GTK_CONTAINER (y), shared);
-		gtk_container_add (GTK_CONTAINER (y), marked);
-		gtk_widget_show_all (y);
-		gtk_stack_add_titled (GTK_STACK (root3), y, "Y", "Y");
-		page (unmarked, "Z1");
-		page (unmarked, "Z2");
-		gtk_container_add (GTK_CONTAINER (z), unmarked);
-		gtk_widget_show_all (z);
-		gtk_stack_add_titled (GTK_STACK (root3), z, "Z", "Z");
-
-		nemo_tab_list_set_stack (NEMO_TAB_LIST (list3), GTK_STACK (root3));
-		EXPECT (list3, "*X:0 Y:0 Y1:1 Y2:1 Z:0");
-		nemo_tab_list_step (NEMO_TAB_LIST (list3), 1);
-		EXPECT (list3, "X:0 *Y:0 *Y1:1 Y2:1 Z:0");
-		nemo_tab_list_step (NEMO_TAB_LIST (list3), 1);
-		EXPECT (list3, "X:0 *Y:0 Y1:1 *Y2:1 Z:0");
-		nemo_tab_list_step (NEMO_TAB_LIST (list3), 1);
-		EXPECT (list3, "X:0 Y:0 Y1:1 Y2:1 *Z:0");
-		click (list3, "Y");
-		EXPECT (list3, "X:0 *Y:0 Y1:1 *Y2:1 Z:0");
-		check (nemo_tab_list_get_label (NEMO_TAB_LIST (list3), shared) ==
-		       gtk_bin_get_child (GTK_BIN (row_for (list3, "Y"))));
-		gtk_widget_hide (y2);
-		EXPECT (list3, "X:0 *Y:0 *Y1:1 -Y2:1 Z:0");
-
-		gtk_widget_destroy (list3);
-		g_object_unref (list3);
-		gtk_widget_destroy (root3);
-		g_object_unref (root3);
-	}
-
-	/* Nowhere to go with a single page. */
-	second = gtk_stack_new ();
-	page (second, "Only");
-	second_list = nemo_tab_list_new ();
-	g_object_ref_sink (second_list);
-	nemo_tab_list_set_stack (NEMO_TAB_LIST (second_list), GTK_STACK (second));
-	check (!nemo_tab_list_step (NEMO_TAB_LIST (second_list), 1));
-
-	/* The stack goes first, then the list, and the other way round. */
-	g_object_ref_sink (second);
-	gtk_widget_destroy (second);
-	g_object_unref (second);
-	check (nemo_tab_list_get_stack (NEMO_TAB_LIST (second_list)) == NULL);
-	check (!nemo_tab_list_step (NEMO_TAB_LIST (second_list), 1));
-	gtk_widget_destroy (second_list);
-	g_object_unref (second_list);
-
-	gtk_widget_destroy (list);
-	gtk_stack_set_visible_child (GTK_STACK (root), c);
-	gtk_widget_hide (b);
-	page (root, "D");
-	gtk_widget_destroy (window);
+	test_list_replaced ();
+	test_showing_page_removed ();
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

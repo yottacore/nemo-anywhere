@@ -2557,7 +2557,7 @@ trash_files (CommonJob *job, GList *files, guint *files_skipped)
 
                 GList *to_remove, *infos, *iter;
 
-                infos = nemo_favorites_get_favorites (favorites, NULL);
+                infos = nemo_favorites_get_favorites (favorites);
                 to_remove = NULL;
 
                 for (iter = infos; iter != NULL; iter = iter->next) {

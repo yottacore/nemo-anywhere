@@ -209,39 +209,36 @@ nemo_magick_type_ok (const char *uri)
 	       nemo_magick_coder (uri) != NULL && nemo_magick_program () != NULL;
 }
 
+static void
+add_words (GPtrArray *argv, const char * const *words)
+{
+	for (; *words != NULL; words++) {
+		g_ptr_array_add (argv, g_strdup (*words));
+	}
+}
+
 /* Returns: (transfer full): free with g_strfreev */
 gchar **
 nemo_magick_argv (const char *program, const char *coder, int size)
 {
+	/* One huge or hostile file gives up rather than taking the machine with it. The time limit ends it before the thumbnailer's own timeout does. */
+	static const char * const limits[] = {
+		"-limit", "memory", "256MiB",
+		"-limit", "map", "512MiB",
+		"-limit", "disk", "1GiB",
+		"-limit", "time", "25",
+		NULL,
+	};
+	static const char * const shrink[] = { "-auto-orient", "-strip", "-thumbnail", NULL };
 	GPtrArray *argv = g_ptr_array_new ();
 
 	g_ptr_array_add (argv, g_strdup (program));
+	add_words (argv, limits);
 
-	/* One huge or hostile file gives up rather than taking the machine with
-	 * it. The time limit ends it before the thumbnailer's own timeout does. */
-	g_ptr_array_add (argv, g_strdup ("-limit"));
-	g_ptr_array_add (argv, g_strdup ("memory"));
-	g_ptr_array_add (argv, g_strdup ("256MiB"));
-	g_ptr_array_add (argv, g_strdup ("-limit"));
-	g_ptr_array_add (argv, g_strdup ("map"));
-	g_ptr_array_add (argv, g_strdup ("512MiB"));
-	g_ptr_array_add (argv, g_strdup ("-limit"));
-	g_ptr_array_add (argv, g_strdup ("disk"));
-	g_ptr_array_add (argv, g_strdup ("1GiB"));
-	g_ptr_array_add (argv, g_strdup ("-limit"));
-	g_ptr_array_add (argv, g_strdup ("time"));
-	g_ptr_array_add (argv, g_strdup ("25"));
-
-	/* The file comes in on stdin and the PNG goes out on stdout. A file name
-	 * is never seen, since ImageMagick reads things into one: a prefix as a
-	 * format, and %d as a frame number, which 6 and 7 even escape
-	 * differently. The format is named rather than guessed, and only the
-	 * first frame of a file of many is read. */
+	/* The file comes in on stdin and the PNG goes out on stdout. A file name is never seen, since ImageMagick reads things into one: a prefix as a format, and %d as a frame number, which 6 and 7 even escape differently. The format is named rather than guessed, and only the first frame of a file of many is read. */
 	g_ptr_array_add (argv, g_strdup_printf ("%s:-[0]", coder));
 
-	g_ptr_array_add (argv, g_strdup ("-auto-orient"));
-	g_ptr_array_add (argv, g_strdup ("-strip"));
-	g_ptr_array_add (argv, g_strdup ("-thumbnail"));
+	add_words (argv, shrink);
 	g_ptr_array_add (argv, g_strdup_printf ("%dx%d>", size, size));
 	g_ptr_array_add (argv, g_strdup ("png:-"));
 	g_ptr_array_add (argv, NULL);

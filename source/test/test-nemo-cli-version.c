@@ -44,9 +44,7 @@ decode_build (const char *text)
 	return minutes;
 }
 
-/* The first line is "nemo-anywhere v<version> build <number> (<date>)". The number
-   moves with every commit, so only its format and the time it names are checked. */
-/* tz is the TZ the program ran under, NULL for this process's own. */
+/* The first line is "nemo-anywhere v<version> build <number> (<date>)". The number moves with every commit, so only its format and the time it names are checked. tz is the TZ the program ran under, NULL for this process's own. */
 static void
 check_version_line (const char *out, const char *version, const char *tz)
 {

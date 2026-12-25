@@ -31,6 +31,8 @@
 #define SETTINGS_DELIMITER "::"
 #define MAX_DISPLAY_URI_LENGTH 20
 
+static NemoFavorites *global_favorites;
+
 G_DEFINE_BOXED_TYPE (NemoFavoriteInfo, nemo_favorite_info, nemo_favorite_info_copy, nemo_favorite_info_free);
 
 /**
@@ -43,9 +45,6 @@ G_DEFINE_BOXED_TYPE (NemoFavoriteInfo, nemo_favorite_info, nemo_favorite_info_co
  *
  * Since 2.0
  */
-NemoFavorites *global_favorites;
-
-/* Returns: (transfer full): free with nemo_favorite_info_free */
 NemoFavoriteInfo *
 nemo_favorite_info_copy (const NemoFavoriteInfo *info)
 {
@@ -173,6 +172,13 @@ parse_favorite_entry (const gchar  *entry,
     }
 
     return TRUE;
+}
+
+/* A favorite of a favorite. Its file asks for this list, which is still being made at the first load, and that made another without end. */
+static gboolean
+points_at_favorite (const gchar *uri)
+{
+    return g_str_has_prefix (uri, ROOT_URI) && uri[strlen (ROOT_URI)] != '\0';
 }
 
 static gchar *
@@ -372,7 +378,14 @@ load_favorites (NemoFavorites *favorites,
             continue;
         }
 
-        finish_add_favorite (favorites, uri, mimetype, TRUE);
+        if (points_at_favorite (uri))
+        {
+            g_debug ("NemoFavorites: dropping favorites entry '%s', which is a favorite itself", raw_list[i]);
+        }
+        else
+        {
+            finish_add_favorite (favorites, uri, mimetype, TRUE);
+        }
 
         g_free (uri);
         g_free (mimetype);
@@ -420,9 +433,11 @@ rename_favorite (NemoFavorites *favorites,
             real_file = g_file_new_for_uri (info->uri);
             parent = g_file_get_parent (real_file);
 
-            renamed_file = g_file_get_child_for_display_name (parent,
-                                                              new_display_name,
-                                                              NULL);
+            /* The top of a drive or share has no folder to be renamed in. */
+            renamed_file = parent != NULL ? g_file_get_child_for_display_name (parent,
+                                                                               new_display_name,
+                                                                               NULL)
+                                          : NULL;
 
             if (renamed_file != NULL)
             {
@@ -430,7 +445,7 @@ rename_favorite (NemoFavorites *favorites,
             }
 
             g_object_unref (real_file);
-            g_object_unref (parent);
+            g_clear_object (&parent);
             g_clear_object (&renamed_file);
         }
     }
@@ -483,7 +498,12 @@ remove_favorite (NemoFavorites *favorites,
         real_uri = g_strdup (uri);
     }
 
-    g_return_if_fail (real_uri != NULL);
+    if (real_uri == NULL)
+    {
+        /* Another window can take it away first. */
+        g_debug ("NemoFavorites: remove_favorite: '%s' is already gone", uri);
+        return;
+    }
 
     g_debug ("NemoFavorites: remove favorite: %s", real_uri);
 
@@ -513,14 +533,19 @@ remove_favorite (NemoFavorites *favorites,
 
 /* A short label for a favorite's parent dir, used to tell apart favorites that
  * share a basename. Home-relative when possible, the native path otherwise,
- * ellipsized in the middle when long. */
+ * ellipsized in the middle when long. The top of a share or drive has no
+ * parent (NULL) and gets its own uri. */
 static gchar *
 favorite_parent_label (GFile *parent_file, const gchar *fallback_uri)
 {
     GFile *home_file = g_file_new_for_path (g_get_home_dir ());
     gchar *label = NULL;
 
-    if (g_file_equal (parent_file, home_file))
+    if (parent_file == NULL)
+    {
+        label = g_strdup (fallback_uri);
+    }
+    else if (g_file_equal (parent_file, home_file))
     {
         label = g_strdup ("~");
     }
@@ -558,122 +583,109 @@ favorite_parent_label (GFile *parent_file, const gchar *fallback_uri)
     return label;
 }
 
+/* Basename to the uris that have it, in the order the table gives them. The uris are the table's own keys.
+ * Returns: (transfer full): unref with g_hash_table_unref */
+static GHashTable *
+group_by_basename (GHashTable *infos)
+{
+    GHashTable *groups = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                                g_free, (GDestroyNotify) g_ptr_array_unref);
+    GList *fav_uris, *ptr;
+
+    fav_uris = g_hash_table_get_keys (infos);
+
+    for (ptr = fav_uris; ptr != NULL; ptr = ptr->next)
+    {
+        gchar *basename = g_path_get_basename ((const gchar *) ptr->data);
+        GPtrArray *uris = g_hash_table_lookup (groups, basename);
+
+        if (uris == NULL)
+        {
+            uris = g_ptr_array_new ();
+            g_hash_table_insert (groups, g_strdup (basename), uris);
+        }
+
+        g_ptr_array_add (uris, ptr->data);
+        g_free (basename);
+    }
+
+    g_list_free (fav_uris);
+
+    return groups;
+}
+
+/* Puts a part of the uri after the name these favorites share. The display
+ * name is the favorites:/// identity, so within the group it must come out
+ * unique. */
+static void
+tell_apart (GHashTable  *infos,
+            const gchar *name,
+            GPtrArray   *uris)
+{
+    gchar *common_display_name = g_uri_unescape_string (name, NULL);
+    /* Borrowed set of the names already handed out, which live on in
+     * info->display_name. */
+    GHashTable *taken = g_hash_table_new (g_str_hash, g_str_equal);
+    guint i;
+
+    for (i = 0; i < uris->len; i++)
+    {
+        const gchar *uri = g_ptr_array_index (uris, i);
+        NemoFavoriteInfo *info = g_hash_table_lookup (infos, uri);
+        GFile *uri_file = g_file_new_for_uri (uri);
+        GFile *parent_file = g_file_get_parent (uri_file);
+        gchar *parent_label = favorite_parent_label (parent_file, uri);
+        GString *new_display_string = g_string_new (common_display_name);
+
+        g_string_append_printf (new_display_string, "  (%s)", parent_label);
+
+        /* Same basename and same parent label still collides - keep the
+         * label but append a counter until it is unique. */
+        if (g_hash_table_contains (taken, new_display_string->str))
+        {
+            guint n = 2;
+            gsize base_len = new_display_string->len;
+
+            do {
+                g_string_truncate (new_display_string, base_len);
+                g_string_append_printf (new_display_string, " %u", n++);
+            } while (g_hash_table_contains (taken, new_display_string->str));
+        }
+
+        g_free (parent_label);
+        g_object_unref (uri_file);
+        g_clear_object (&parent_file);
+
+        g_free (info->display_name);
+        info->display_name = g_string_free (new_display_string, FALSE);
+        g_hash_table_add (taken, info->display_name);
+    }
+
+    g_hash_table_destroy (taken);
+    g_free (common_display_name);
+}
+
 /* Callers hold infos_lock - this walks the table and rewrites display names in
  * place. */
 static void
 deduplicate_display_names (G_GNUC_UNUSED NemoFavorites *favorites,
                            GHashTable    *infos)
 {
-    GList *fav_uris, *ptr;
-    GHashTable *lists_of_keys_by_basename = g_hash_table_new_full (g_str_hash, g_str_equal,
-                                                                   g_free, NULL);
+    GHashTable *groups = group_by_basename (infos);
     GHashTableIter iter;
+    gpointer name, uris;
 
-    fav_uris = g_hash_table_get_keys (infos);
+    g_hash_table_iter_init (&iter, groups);
 
-    for (ptr = fav_uris; ptr != NULL; ptr = ptr->next)
+    while (g_hash_table_iter_next (&iter, &name, &uris))
     {
-        GList *uris;
-        gboolean first;
-        const gchar *uri = (gchar *) ptr->data;
-        gchar *original_display_name = g_path_get_basename (uri);
-
-        // A list in the table is never empty, so no list means a new name.
-        uris = g_hash_table_lookup (lists_of_keys_by_basename, original_display_name);
-        first = (uris == NULL);
-
-        // this could be prepend, but then the value in the table would have to be replaced
-        uris = g_list_append (uris, g_strdup (uri));
-        if (first)
+        if (((GPtrArray *) uris)->len > 1)
         {
-            g_hash_table_insert (lists_of_keys_by_basename,
-                                 g_strdup (original_display_name),
-                                 uris);
+            tell_apart (infos, name, uris);
         }
-
-        g_free (original_display_name);
     }
 
-    g_list_free (fav_uris);
-
-    gpointer key, value;
-
-    g_hash_table_iter_init (&iter, lists_of_keys_by_basename);
-
-    while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-        GList *same_names_list, *uri_ptr;
-        gchar *common_display_name = NULL;
-
-        if (((GList *) value)->next == NULL)
-        {
-            // Single member of current common name list;
-            g_list_free_full ((GList *) value, g_free);
-            continue;
-        }
-        // Now we know we have a list of uris that would have identical display names
-        // Add a part of the uri after each to distinguish them.
-        common_display_name = g_uri_unescape_string ((const gchar *) key, NULL);
-        same_names_list = (GList *) value;
-
-        /* The display name is the favorites:/// identity, so within a colliding
-         * group it must come out unique. Borrowed set of the names already
-         * handed out this pass (values live on in info->display_name). */
-        GHashTable *taken = g_hash_table_new (g_str_hash, g_str_equal);
-
-        for (uri_ptr = same_names_list; uri_ptr != NULL; uri_ptr = uri_ptr->next)
-        {
-            NemoFavoriteInfo *info;
-            GFile *uri_file, *parent_file;
-            GString *new_display_string;
-            const gchar *current_uri;
-            gchar *parent_label;
-
-            current_uri = (const gchar *) uri_ptr->data;
-
-            uri_file = g_file_new_for_uri (current_uri);
-            parent_file = g_file_get_parent (uri_file);
-
-            new_display_string = g_string_new (common_display_name);
-            g_string_append (new_display_string, "  (");
-            parent_label = favorite_parent_label (parent_file, current_uri);
-            g_string_append (new_display_string, parent_label);
-            g_string_append_c (new_display_string, ')');
-            g_free (parent_label);
-
-            /* Same basename and same parent label still collides - keep the
-             * label but append a counter until it is unique. */
-            if (g_hash_table_contains (taken, new_display_string->str))
-            {
-                guint n = 2;
-                gsize base_len = new_display_string->len;
-
-                do {
-                    g_string_truncate (new_display_string, base_len);
-                    g_string_append_printf (new_display_string, " %u", n++);
-                } while (g_hash_table_contains (taken, new_display_string->str));
-            }
-
-            g_object_unref (uri_file);
-            g_object_unref (parent_file);
-
-            // Look up the info from our master table
-            info = g_hash_table_lookup (infos, current_uri);
-            g_free (info->display_name);
-
-            info->display_name = g_string_free (new_display_string, FALSE);
-            g_hash_table_add (taken, info->display_name);
-        }
-
-        g_hash_table_destroy (taken);
-
-        g_free (common_display_name);
-        g_list_free_full (same_names_list, g_free);
-    }
-
-    // We freed the individual lists just above, only the keys will need
-    // freed here.
-    g_hash_table_destroy (lists_of_keys_by_basename);
+    g_hash_table_unref (groups);
 }
 
 static void
@@ -684,7 +696,6 @@ on_display_name_received (GObject      *source,
     GFile *file;
     GFileInfo *file_info;
     GError *error;
-    gchar *display_name;
     g_autofree gchar *uri = NULL;
 
     file = G_FILE (source);
@@ -705,8 +716,6 @@ on_display_name_received (GObject      *source,
 
     NemoFavorites *favorites = NEMO_FAVORITES (user_data);
     NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
-
-    display_name = NULL;
 
     if (file_info)
     {
@@ -734,7 +743,6 @@ on_display_name_received (GObject      *source,
         }
     }
 
-    g_free (display_name);
     g_clear_object (&file_info);
 }
 
@@ -869,6 +877,12 @@ add_favorite (NemoFavorites *favorites,
     GFile *file;
     gboolean known;
 
+    if (points_at_favorite (uri))
+    {
+        g_debug ("NemoFavorites: '%s' is a favorite itself, ignoring", uri);
+        return;
+    }
+
     g_rec_mutex_lock (&infos_lock);
     known = g_hash_table_contains (priv->infos, uri);
     g_rec_mutex_unlock (&infos_lock);
@@ -950,20 +964,11 @@ nemo_favorites_dispose (GObject *object)
 }
 
 static void
-nemo_favorites_finalize (GObject *object)
-{
-    g_debug ("NemoFavorites finalize (%p)", object);
-
-    G_OBJECT_CLASS (nemo_favorites_parent_class)->finalize (object);
-}
-
-static void
 nemo_favorites_class_init (NemoFavoritesClass *klass)
 {
     GObjectClass *gobject_class = G_OBJECT_CLASS (klass);
 
     gobject_class->dispose = nemo_favorites_dispose;
-    gobject_class->finalize = nemo_favorites_finalize;
 
     /**
      * NemoFavorites::changed:
@@ -1000,44 +1005,11 @@ nemo_favorites_get_default (void)
     return global_favorites;
 }
 
-typedef struct {
-    GList *items;
-    const gchar **mimetypes;
-} MatchData;
-
-static void
-match_mimetypes (G_GNUC_UNUSED gpointer key,
-                 gpointer value,
-                 gpointer user_data)
-{
-    MatchData *data = (MatchData *) user_data;
-    const NemoFavoriteInfo *info = (NemoFavoriteInfo *) value;
-
-    if (data->mimetypes == NULL)
-    {
-        data->items = g_list_prepend (data->items, nemo_favorite_info_copy (info));
-        return;
-    }
-
-    guint i;
-
-    for (i = 0; data->mimetypes[i] != NULL; i++)
-    {
-        if (g_content_type_is_mime_type (info->cached_mimetype, data->mimetypes[i]))
-        {
-            data->items = g_list_prepend (data->items, nemo_favorite_info_copy (info));
-            return;
-        }
-    }
-}
-
 /**
  * nemo_favorites_get_favorites:
  * @favorites: The #NemoFavorites
- * @mimetypes: (nullable) (array zero-terminated=1): The mimetypes to filter by for results
  *
- * Gets a list of all favorites.  If mimetype isn't %NULL, the list will
- * contain only favorites with that mimetype.
+ * Gets a list of all favorites.
  *
  * Returns: (element-type NemoFavoriteInfo) (transfer full): a list of #NemoFavoriteInfos.
             Free the list with #g_list_free, free elements with #nemo_favorite_info_free.
@@ -1045,29 +1017,28 @@ match_mimetypes (G_GNUC_UNUSED gpointer key,
  * Since: 2.0
  */
 GList *
-nemo_favorites_get_favorites (NemoFavorites       *favorites,
-                              const gchar * const *mimetypes)
+nemo_favorites_get_favorites (NemoFavorites *favorites)
 {
     g_return_val_if_fail (NEMO_IS_FAVORITES (favorites), NULL);
     NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
+    GHashTableIter iter;
+    gpointer info;
     GList *ret = NULL;
-    MatchData data;
-
-    data.items = NULL;
-    data.mimetypes = (const gchar **) mimetypes;
 
     g_rec_mutex_lock (&infos_lock);
-    g_hash_table_foreach (priv->infos,
-                          (GHFunc) match_mimetypes,
-                          &data);
+
+    g_hash_table_iter_init (&iter, priv->infos);
+
+    while (g_hash_table_iter_next (&iter, NULL, &info))
+    {
+        ret = g_list_prepend (ret, nemo_favorite_info_copy (info));
+    }
+
     g_rec_mutex_unlock (&infos_lock);
 
-    ret = g_list_reverse (data.items);
+    ret = g_list_reverse (ret);
 
-    gchar *typestring = mimetypes ? g_strjoinv (", ", (gchar **) mimetypes) : NULL;
-    g_debug ("NemoFavorites: get_favorites returning list for mimetype '%s' (%d items)",
-             typestring != NULL ? typestring : "any", g_list_length (ret));
-    g_free (typestring);
+    g_debug ("NemoFavorites: get_favorites returning %d items", g_list_length (ret));
 
     return ret;
 }
@@ -1103,12 +1074,18 @@ lookup_display_name (G_GNUC_UNUSED gpointer key,
 {
     NemoFavoriteInfo *info = (NemoFavoriteInfo *) value;
 
-    if (g_strcmp0 (info->display_name, (const gchar *) user_data) == 0)
-    {
-        return TRUE;
-    }
+    return g_strcmp0 (info->display_name, (const gchar *) user_data) == 0;
+}
 
-    return FALSE;
+/* Callers hold infos_lock.
+ * Returns: (transfer none) (nullable) */
+static NemoFavoriteInfo *
+find_by_name_locked (NemoFavoritesPrivate *priv,
+                     const gchar          *display_name)
+{
+    return g_hash_table_find (priv->infos,
+                              (GHRFunc) lookup_display_name,
+                              (gpointer) display_name);
 }
 
 /**
@@ -1136,39 +1113,16 @@ nemo_favorites_find_by_display_name (NemoFavorites *favorites,
 
     g_rec_mutex_lock (&infos_lock);
 
-    info = g_hash_table_find (priv->infos,
-                              (GHRFunc) lookup_display_name,
-                              (gpointer) display_name);
+    info = find_by_name_locked (priv, display_name);
 
     g_rec_mutex_unlock (&infos_lock);
 
     return info;
 }
 
-/* The two below exist so the vfs, which runs on GIO worker threads, never holds
- * a borrowed pointer into a table the main thread may replace. */
-gboolean
-_nemo_favorites_has_display_name (NemoFavorites *favorites,
-                                  const gchar   *display_name)
-{
-    g_return_val_if_fail (NEMO_IS_FAVORITES (favorites), FALSE);
-    g_return_val_if_fail (display_name != NULL, FALSE);
-
-    NemoFavoritesPrivate *priv = nemo_favorites_get_instance_private (favorites);
-    gboolean found;
-
-    g_rec_mutex_lock (&infos_lock);
-
-    found = g_hash_table_find (priv->infos,
-                               (GHRFunc) lookup_display_name,
-                               (gpointer) display_name) != NULL;
-
-    g_rec_mutex_unlock (&infos_lock);
-
-    return found;
-}
-
-/* Returns: (transfer full): free with nemo_favorite_info_free */
+/* For the vfs, which runs on GIO worker threads, so it never holds a borrowed
+ * pointer into a table the main thread may replace.
+ * Returns: (transfer full): free with nemo_favorite_info_free */
 NemoFavoriteInfo *
 _nemo_favorites_dup_by_display_name (NemoFavorites *favorites,
                                      const gchar   *display_name)
@@ -1181,9 +1135,7 @@ _nemo_favorites_dup_by_display_name (NemoFavorites *favorites,
 
     g_rec_mutex_lock (&infos_lock);
 
-    info = g_hash_table_find (priv->infos,
-                              (GHRFunc) lookup_display_name,
-                              (gpointer) display_name);
+    info = find_by_name_locked (priv, display_name);
 
     copy = info != NULL ? nemo_favorite_info_copy (info) : NULL;
 

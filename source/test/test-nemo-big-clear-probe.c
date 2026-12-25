@@ -23,12 +23,12 @@
 
 /* Preloaded into the program, which opens a folder of NEMO_BIGCLEAR_ROWS rows in the list view, the first a sub-folder of NEMO_BIGCLEAR_KIDS files. With the cursor on the first row, Ctrl+R reloads it. Emptying the view must not walk the cursor down the rows, and must stay under NEMO_BIGCLEAR_CPU_MS of CPU, where it took 2.6 s at 30,000 rows (2026112815520020). The view must keep its model and search column, and the rows must come back. Then the sub-folder is opened, the cursor put on its first file, and the sub-folder moved away by another program, with the same limits on its rows going. Writes "ok"/"FAIL" lines and "done" to NEMO_BIGCLEAR_OUT. */
 
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <time.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
+
+#include "test-probe.h"
 
 /* The old code moved the cursor once per row. Setting the model back and placing the cursor after a reload take only a few moves. */
 #define MAX_CURSOR_MOVES 10
@@ -38,7 +38,7 @@ static int           rows;
 static int           kids;
 static int           deleting;
 static gboolean      kids_only;
-static const char   *folder_path;
+static char         *folder_path;
 static int           max_clear_cpu_ms;
 static GtkWidget    *window;
 static GtkTreeView  *tree_view;
@@ -52,20 +52,6 @@ static int           deleted;
 static gint64        clear_cpu_start;
 static gint64        clear_cpu_end;
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
 static gint64
 thread_cpu_us (void)
 {
@@ -75,90 +61,11 @@ thread_cpu_us (void)
 	return (gint64) ts.tv_sec * G_USEC_PER_SEC + ts.tv_nsec / 1000;
 }
 
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkWidget *
-find_toplevel (const char *type_name)
-{
-	GList *toplevels, *l;
-	GtkWidget *found = NULL;
-
-	toplevels = gtk_window_list_toplevels ();
-	for (l = toplevels; l != NULL; l = l->next) {
-		if (is_a (l->data, type_name) && gtk_widget_get_mapped (l->data)) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-static void
-send_key_event (GdkEventType type, guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	GdkEvent *event;
-
-	event = gdk_event_new (type);
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval,
-					       &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = (guint16) keys[0].keycode;
-		event->key.group = (guint8) keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
 static void
 key (guint keyval, GdkModifierType state)
 {
-	send_key_event (GDK_KEY_PRESS, keyval, state);
-	send_key_event (GDK_KEY_RELEASE, keyval, state);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
 }
 
 static int
@@ -214,12 +121,12 @@ report_cost (const char *what_went)
 
 	what = g_strdup_printf ("the cursor moved %d times while %s went (at most %d)",
 				cursor_moves, what_went, MAX_CURSOR_MOVES);
-	report (cursor_moves <= MAX_CURSOR_MOVES, what);
+	test_probe_report (out, cursor_moves <= MAX_CURSOR_MOVES, what);
 	g_free (what);
 
 	what = g_strdup_printf ("removing %s took %d ms of CPU (under %d)",
 				what_went, (int) ((clear_cpu_end - clear_cpu_start) / 1000), max_clear_cpu_ms);
-	report (clear_cpu_end > 0 && (clear_cpu_end - clear_cpu_start) / 1000 < max_clear_cpu_ms, what);
+	test_probe_report (out, clear_cpu_end > 0 && (clear_cpu_end - clear_cpu_start) / 1000 < max_clear_cpu_ms, what);
 	g_free (what);
 }
 
@@ -236,12 +143,12 @@ kid_count (void)
 static gboolean
 give_up (int limit, const char *what)
 {
-	if (waited - step_at <= limit) {
-		return FALSE;
+	if (waited - step_at <= test_probe_limit (limit)) {
+		return G_SOURCE_CONTINUE;
 	}
-	report (FALSE, what);
-	finish ();
-	return TRUE;
+	test_probe_report (out, FALSE, what);
+	test_probe_finish (out);
+	return G_SOURCE_REMOVE;
 }
 
 static gboolean
@@ -254,13 +161,13 @@ tick (G_GNUC_UNUSED gpointer data)
 	waited++;
 	switch (step) {
 	case 0:
-		window = find_toplevel ("NemoWindow");
-		list = window != NULL ? find_widget (window, "NemoListView") : NULL;
+		window = test_probe_window ("NemoWindow");
+		list = window != NULL ? test_probe_find (window, "NemoListView", TRUE) : NULL;
 		if (list != NULL) {
-			tree_view = GTK_TREE_VIEW (find_widget (list, "GtkTreeView"));
+			tree_view = GTK_TREE_VIEW (test_probe_find (list, "GtkTreeView", TRUE));
 		}
 		if (tree_view == NULL || row_count () != rows) {
-			return give_up (1200, "the list view showed the folder") ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+			return give_up (1200, "the list view showed the folder");
 		}
 		break;
 	case 1:
@@ -278,15 +185,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 2:
 		if (deleted < rows || row_count () != rows) {
-			return give_up (1200, "the reload ended") ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+			return give_up (1200, "the reload ended");
 		}
 		what = g_strdup_printf ("%d rows", rows);
 		report_cost (what);
 		g_free (what);
-		report (gtk_tree_view_get_model (tree_view) == model, "the view kept its model");
-		report (gtk_tree_view_get_search_column (tree_view) == search_column,
-			"the view kept its search column");
-		report (row_count () == rows, "the rows came back");
+		test_probe_report (out, gtk_tree_view_get_model (tree_view) == model, "the view kept its model");
+		test_probe_report (out, gtk_tree_view_get_search_column (tree_view) == search_column, "the view kept its search column");
+		test_probe_report (out, row_count () == rows, "the rows came back");
 
 		/* The sub-folder sorts first. */
 		path = gtk_tree_path_new_first ();
@@ -295,7 +201,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 3:
 		if (kid_count () != kids) {
-			return give_up (1200, "the sub-folder opened") ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+			return give_up (1200, "the sub-folder opened");
 		}
 		break;
 	case 4:
@@ -310,8 +216,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		from = g_build_filename (folder_path, "aaa_sub", NULL);
 		to = g_strconcat (folder_path, "-sub-gone", NULL);
 		if (g_rename (from, to) != 0) {
-			report (FALSE, "the sub-folder was moved away");
-			finish ();
+			test_probe_report (out, FALSE, "the sub-folder was moved away");
+			test_probe_finish (out);
 			g_free (from);
 			g_free (to);
 			return G_SOURCE_REMOVE;
@@ -321,13 +227,13 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 5:
 		if (deleted < 1) {
-			return give_up (1200, "the sub-folder left the view") ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+			return give_up (1200, "the sub-folder left the view");
 		}
 		what = g_strdup_printf ("an open folder of %d files", kids);
 		report_cost (what);
 		g_free (what);
-		report (row_count () == rows - 1, "the rest of the folder stayed");
-		finish ();
+		test_probe_report (out, row_count () == rows - 1, "the rest of the folder stayed");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -339,22 +245,18 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 start (void)
 {
-	const char *path = g_getenv ("NEMO_BIGCLEAR_OUT");
 	const char *count = g_getenv ("NEMO_BIGCLEAR_ROWS");
 	const char *limit = g_getenv ("NEMO_BIGCLEAR_CPU_MS");
 	const char *kid_number = g_getenv ("NEMO_BIGCLEAR_KIDS");
 
-	folder_path = g_getenv ("NEMO_BIGCLEAR_FOLDER");
-	if (path == NULL || count == NULL || limit == NULL || kid_number == NULL || folder_path == NULL) {
+	folder_path = g_strdup (g_getenv ("NEMO_BIGCLEAR_FOLDER"));
+	if (count == NULL || limit == NULL || kid_number == NULL || folder_path == NULL) {
 		return;
 	}
 	rows = atoi (count);
 	kids = atoi (kid_number);
 	max_clear_cpu_ms = atoi (limit);
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* Thumbnailers inherit LD_PRELOAD, and their copy would truncate the file. */
-	g_unsetenv ("NEMO_BIGCLEAR_OUT");
+	out = test_probe_open ("NEMO_BIGCLEAR_OUT");
 	if (out == NULL) {
 		return;
 	}

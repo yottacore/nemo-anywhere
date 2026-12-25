@@ -13,6 +13,7 @@
 
 #include <config.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <glib.h>
@@ -35,21 +36,35 @@ write_file (const char *scratch, const char *name, const char *text)
 	return g_file_new_for_path (path);
 }
 
+/* Straight to the file system, without the code under test and past the limit nemo_file_xattr_set has. */
+static gboolean
+put_by_hand (GFile *file, const char *name, const char *value)
+{
+#ifdef G_OS_WIN32
+	g_autofree char *stream = g_strconcat (g_file_peek_path (file), ":", name, NULL);
+	FILE *out = g_fopen (stream, "wb");
+	gboolean ok;
+
+	if (out == NULL)
+		return FALSE;
+	ok = fwrite (value, 1, strlen (value), out) == strlen (value);
+	return fclose (out) == 0 && ok;
+#else
+	g_autofree char *attribute = g_strconcat ("xattr::", name, NULL);
+
+	return g_file_set_attribute_string (file, attribute, value, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+#endif
+}
+
+/* Not asked through nemo_file_xattr_set, or the test would skip everywhere when that breaks. */
 static gboolean
 supported_here (const char *scratch)
 {
 	g_autoptr (GFile) file = write_file (scratch, "probe", "x");
-	g_autofree char *back = NULL;
 
-	if (file == NULL)
-		return FALSE;
+	check (file != NULL);
 
-	if (!nemo_file_xattr_set (file, "blake3.probe", "1"))
-		return FALSE;
-
-	back = nemo_file_xattr_get (file, "blake3.probe");
-
-	return back != NULL && g_str_equal (back, "1");
+	return file != NULL && put_by_hand (file, "blake3.probe", "1");
 }
 
 /* A value written comes back, a name nobody wrote doesn't, and a second write
@@ -180,6 +195,36 @@ check_torn_write_is_refused (const char *scratch)
 	check (memcmp (back, second, sizeof (second)) == 0);
 }
 
+/* A file that has the checksum already isn't written again. The time is stored with a 0 in front, which reads the same, and a write would take it off. */
+static void
+check_update_leaves_same (const char *scratch)
+{
+	g_autoptr (GFile) file = write_file (scratch, "update", "hello");
+	g_autofree char *kept = NULL;
+	g_autofree char *written = NULL;
+	const gint64 mtime = G_GINT64_CONSTANT (1700000000000000);
+	guint8 digest[NEMO_CACHE_DIGEST_LEN], back[NEMO_CACHE_DIGEST_LEN];
+
+	check (file != NULL);
+	if (file == NULL)
+		return;
+
+	nemo_file_digest_bytes ("hello", 5, digest);
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	check (nemo_file_digest_read_attr (file, 5, mtime, back) && memcmp (back, digest, sizeof (digest)) == 0);
+
+	check (nemo_file_xattr_set (file, "blake3.mtime", "01700000000000000"));
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	kept = nemo_file_xattr_get (file, "blake3.mtime");
+	check (g_strcmp0 (kept, "01700000000000000") == 0);
+
+	nemo_file_digest_bytes ("world", 5, digest);
+	check (nemo_file_digest_update_attr (file, 5, mtime, digest));
+	written = nemo_file_xattr_get (file, "blake3.mtime");
+	check (g_strcmp0 (written, "1700000000000000") == 0);
+	check (nemo_file_digest_read_attr (file, 5, mtime, back) && memcmp (back, digest, sizeof (digest)) == 0);
+}
+
 /* A checksum half written by something else, or an attribute that isn't one at
  * all, isn't a checksum. */
 static void
@@ -204,21 +249,51 @@ check_junk_is_refused (const char *scratch)
 	check (!nemo_file_digest_read_attr (file, 2, mtime, back));
 }
 
-int
-main (int argc, char *argv[])
+/* A file deleted before its checksum was written came back empty on Windows, made by the write. */
+static void
+check_missing_file_stays_missing (const char *scratch)
 {
-	g_autofree char *scratch = NULL;
+	g_autofree char *path = g_build_filename (scratch, "gone", NULL);
+	g_autoptr (GFile) file = g_file_new_for_path (path);
 
-	(void) argc;
-	(void) argv;
+	check (!nemo_file_xattr_set (file, "blake3.b64u", "1"));
+	check (!g_file_query_exists (file, NULL));
+}
 
-	scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
+/* One too long to be ours is no value, rather than the start of one. */
+static void
+check_long_value_is_refused (const char *scratch)
+{
+	g_autoptr (GFile) file = write_file (scratch, "long", "x");
+	g_autofree char *longest = g_strnfill (NEMO_FILE_XATTR_MAX - 1, 'a');
+	g_autofree char *over = g_strnfill (300, 'a');
+	g_autofree char *back = NULL;
+
+	check (file != NULL);
+	if (file == NULL)
+		return;
+
+	check (nemo_file_xattr_set (file, "blake3.b64u", longest));
+	back = nemo_file_xattr_get (file, "blake3.b64u");
+	check (g_strcmp0 (back, longest) == 0);
+
+	check (put_by_hand (file, "blake3.b64u", over));
+	check (nemo_file_xattr_get (file, "blake3.b64u") == NULL);
+}
+
+int
+main (void)
+{
+	g_autofree char *scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
 	if (scratch == NULL) {
 		g_printerr ("could not make a scratch dir\n");
-		return 77;
+		return 1;
 	}
 
 	if (!supported_here (scratch)) {
+		if (failures > 0) {
+			return 1;
+		}
 		g_print ("no extended attributes on %s, skipping\n", scratch);
 		return 77;
 	}
@@ -227,7 +302,10 @@ main (int argc, char *argv[])
 	check_stale_attribute_is_refused (scratch);
 	check_write_keeps_file_time (scratch);
 	check_torn_write_is_refused (scratch);
+	check_update_leaves_same (scratch);
 	check_junk_is_refused (scratch);
+	check_missing_file_stays_missing (scratch);
+	check_long_value_is_refused (scratch);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

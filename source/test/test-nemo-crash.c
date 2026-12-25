@@ -22,6 +22,7 @@
 #include "test-scratch.h"
 #include <eel/eel-analyzer.h>
 #include "test-check.h"
+#include "test-wine.h"
 
 static volatile int *null_pointer = NULL;
 static void (*volatile null_function) (void) = NULL;
@@ -103,14 +104,6 @@ run_generated (const unsigned char *body, gsize body_len,
 
 	entry = (void (*) (void)) base;
 	entry ();
-}
-
-static gboolean
-under_wine (void)
-{
-	HMODULE ntdll = GetModuleHandleA ("ntdll.dll");
-
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL;
 }
 
 #endif
@@ -198,13 +191,11 @@ run_child (const char *how)
    still dies the way it would have without one. Reporting and then exiting
    normally would pass a plain "did not exit zero" check. */
 static void
-check_died_of (int status, int expect_signal, unsigned long expect_code)
+check_died_of (int status, G_GNUC_UNUSED int expect_signal, G_GNUC_UNUSED unsigned long expect_code)
 {
 #ifdef G_OS_WIN32
-	(void) expect_signal;
 	check ((unsigned long) status == expect_code);
 #else
-	(void) expect_code;
 	check (WIFSIGNALED (status));
 	if (WIFSIGNALED (status)) {
 		check (WTERMSIG (status) == expect_signal);
@@ -466,208 +457,211 @@ check_sweep (const char *self)
 #ifdef G_OS_WIN32
 #define FAULT_CAUSE "access violation"
 #define ABORT_CAUSE "aborted"
+#define OVERFLOW_CAUSE "stack overflow"
 #else
 #define FAULT_CAUSE "SIGSEGV"
 #define ABORT_CAUSE "SIGABRT"
+#define OVERFLOW_CAUSE "SIGSEGV"
 #endif
 
-int
-main (int argc, char *argv[])
+/* Runs a child that has to die that way and say where its report is. FALSE when there's no report to look at, which is a failure. Clear result either way. */
+static gboolean
+crash_child (const char *self, const char *root, const char *how, int expect_signal, unsigned long expect_code, ChildResult *result)
 {
-	g_autofree char *config_root = NULL;
-	g_autofree char *crash_dir = NULL;
-	g_autoptr (GError) error = NULL;
+	*result = run_crashing_child (self, root, how, TRUE);
+	if (!result->spawned) {
+		return FALSE;
+	}
+
+	check_died_of (result->status, expect_signal, expect_code);
+	if (result->report_path[0] == '\0' || strcmp (result->report_path, "none") == 0) {
+		g_printerr ("FAIL %s: the child named no report\n", how);
+		failures++;
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* The same, for a case that needs only the report. Returns: (transfer full) (nullable): its text, free with g_free */
+static char *
+crash_report (const char *self, const char *root, const char *how, int expect_signal, unsigned long expect_code, const char *expect_cause)
+{
 	ChildResult result;
-	guint before = 0;
+	char *text = NULL;
 
-	if (argc == 2) {
-		return run_child (argv[1]);
+	if (crash_child (self, root, how, expect_signal, expect_code, &result)) {
+		text = check_report (result.report_path, expect_cause);
 	}
+	child_result_clear (&result);
 
-	config_root = test_scratch_dir ("nemo-crash-XXXXXX", &error);
-	if (config_root == NULL) {
-		g_printerr ("FAIL could not make a config root: %s\n", error->message);
-		return 1;
-	}
+	return text;
+}
 
-	/* A real fault: the unhandled-exception filter on Windows, SIGSEGV
-	   everywhere else. */
-	result = run_crashing_child (argv[0], config_root, "fault", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGSEGV, 0xc0000005UL);
-		check (result.report_path[0] != '\0');
-		check (strcmp (result.report_path, "none") != 0);
+/* A real fault: the unhandled-exception filter on Windows, SIGSEGV everywhere else. Returns: (transfer full) (nullable): the folder reports go in, learned from the child, so the test can't disagree with the code about it. Free with g_free */
+static char *
+check_fault (const char *self, const char *root)
+{
+	ChildResult result;
+	char *dir = NULL;
 
-		if (result.report_path[0] != '\0') {
-			g_free (check_report (result.report_path, FAULT_CAUSE));
-		}
+	if (crash_child (self, root, "fault", SIGSEGV, 0xc0000005UL, &result)) {
+		g_free (check_report (result.report_path, FAULT_CAUSE));
 
-		/* The same report goes to stderr, which is where a launcher log
-		   picks it up. */
+		/* The same report goes to stderr, which is where a launcher log picks it up. */
 		check (strstr (result.stderr_text, "nemo-anywhere v") != NULL);
 		check (strstr (result.stderr_text, result.report_path) != NULL);
+		dir = g_path_get_dirname (result.report_path);
 	}
-
-	/* Learned from the child rather than rebuilt here, so the test can't
-	   disagree with the code about where reports go. */
-	if (result.report_path != NULL && result.report_path[0] != '\0') {
-		crash_dir = g_path_get_dirname (result.report_path);
-	}
-
 	child_result_clear (&result);
 
-	/* An assertion failure, which never calls a fault handler on Windows. */
-	result = run_crashing_child (argv[0], config_root, "abort", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGABRT, 0x40000015UL);
-		check (result.report_path[0] != '\0');
-		check (strcmp (result.report_path, "none") != 0);
+	return dir;
+}
 
-		if (result.report_path[0] != '\0') {
-			g_free (check_report (result.report_path, ABORT_CAUSE));
+/* Crashes with nothing to look at past the report itself. */
+static void
+check_plain_crashes (const char *self, const char *root)
+{
+	static const struct {
+		const char   *how;
+		int           signal;
+		unsigned long code;
+		const char   *cause;
+	} crashes[] = {
+		/* An assertion failure, which never calls a fault handler on Windows. */
+		{ "abort", SIGABRT, 0x40000015UL, ABORT_CAUSE },
+		/* Running out of stack, which leaves the handler very little to run on. */
+		{ "overflow", SIGSEGV, 0xc00000fdUL, OVERFLOW_CAUSE },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (crashes); i++) {
+		/* The emulator doesn't reserve the stack the handler needs, so there an overflow proves nothing either way. */
+		if (strcmp (crashes[i].how, "overflow") == 0 && test_under_wine ()) {
+			continue;
 		}
+		g_free (crash_report (self, root, crashes[i].how, crashes[i].signal, crashes[i].code, crashes[i].cause));
 	}
-	child_result_clear (&result);
+}
 
-	/* A jump to nowhere. The stack has to be recovered from the return
-	   address, since there is no function at the address that faulted. The
-	   frames that matter are the caller's and everything above it, rather
-	   than only the reporter's own 2. */
-	result = run_crashing_child (argv[0], config_root, "nullcall", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGSEGV, 0xc0000005UL);
-		check (result.report_path[0] != '\0');
+/* A jump to nowhere. The stack has to be recovered from the return address, since there is no function at the address that faulted. The frames that matter are the caller's and everything above it, rather than only the reporter's own 2. */
+static void
+check_nullcall (const char *self, const char *root)
+{
+	g_autofree char *text = crash_report (self, root, "nullcall", SIGSEGV, 0xc0000005UL, FAULT_CAUSE);
 
-		if (result.report_path[0] != '\0') {
-			g_autofree char *text = check_report (result.report_path, FAULT_CAUSE);
+	check (text == NULL || count_frames (text) >= 4 || strstr (text, "not available in this build") != NULL);
+}
 
-			check (text == NULL || count_frames (text) >= 4 ||
-			       strstr (text, "not available in this build") != NULL);
-		}
-	}
-	child_result_clear (&result);
+/* Two runs that got the same name. The earlier report stays as it was and the new one goes beside it, under the name the child says it used. */
+static void
+check_collide (const char *self, const char *root)
+{
+	ChildResult result;
 
-	/* Two runs that got the same name. The earlier report stays as it was and
-	   the new one goes beside it, under the name the child says it used. */
-	result = run_crashing_child (argv[0], config_root, "collide", TRUE);
-	if (result.spawned) {
+	if (crash_child (self, root, "collide", SIGSEGV, 0xc0000005UL, &result)) {
 		g_autofree char *earlier = NULL;
 		g_autofree char *actual = written_to (result.stderr_text);
 
-		check_died_of (result.status, SIGSEGV, 0xc0000005UL);
-		check (g_file_get_contents (result.report_path, &earlier, NULL, NULL) &&
-		       strcmp (earlier, "placeholder") == 0);
+		check (g_file_get_contents (result.report_path, &earlier, NULL, NULL) && strcmp (earlier, "placeholder") == 0);
 		check (actual != NULL && strcmp (actual, result.report_path) != 0);
-
 		if (actual != NULL) {
 			g_free (check_report (actual, FAULT_CAUSE));
 		}
 	}
 	child_result_clear (&result);
+}
 
 #ifndef G_OS_WIN32
-	/* A fault the kernel raised is left to happen again, which only works
-	   because there is a fault to repeat. A sent one has to be raised again,
-	   or the child goes on and exits cleanly. */
-	result = run_crashing_child (argv[0], config_root, "sent", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGSEGV, 0);
+/* A fault the kernel raised is left to happen again, which only works because there is a fault to repeat. A sent one has to be raised again, or the child goes on and exits cleanly. */
+static void
+check_sent (const char *self, const char *root)
+{
+	g_autofree char *text = crash_report (self, root, "sent", SIGSEGV, 0, FAULT_CAUSE);
 
-		if (result.report_path[0] != '\0') {
-			g_autofree char *text = check_report (result.report_path, "SIGSEGV");
+	/* Nothing faulted, so there is no address to give. */
+	check (text == NULL || strstr (text, " at 0x") == NULL);
+}
 
-			/* Nothing faulted, so there is no address to give. */
-			check (text == NULL || strstr (text, " at 0x") == NULL);
-		}
+/* A config root that isn't there yet, such as a new account with no ~/.config. Windows always has roaming AppData. */
+static void
+check_fresh_root (const char *self, const char *root)
+{
+	g_autofree char *fresh = g_build_filename (root, "fresh", "home", NULL);
+	ChildResult result;
+
+	if (crash_child (self, fresh, "fault", SIGSEGV, 0, &result)) {
+		check (g_str_has_prefix (result.report_path, fresh));
+		g_free (check_report (result.report_path, FAULT_CAUSE));
 	}
 	child_result_clear (&result);
+}
 #endif
-
-	/* Running out of stack, which leaves the handler very little to run on.
-	   The emulator doesn't reserve the stack the handler needs, so there it
-	   proves nothing either way. */
-#if defined (G_OS_WIN32) && defined (__x86_64__)
-	if (!under_wine ())
-#endif
-	{
-		result = run_crashing_child (argv[0], config_root, "overflow", TRUE);
-		if (result.spawned) {
-			check_died_of (result.status, SIGSEGV, 0xc00000fdUL);
-			check (result.report_path[0] != '\0');
-
-			if (result.report_path[0] != '\0') {
-#ifdef G_OS_WIN32
-				g_free (check_report (result.report_path, "stack overflow"));
-#else
-				g_free (check_report (result.report_path, "SIGSEGV"));
-#endif
-			}
-		}
-		child_result_clear (&result);
-	}
 
 #if defined (G_OS_WIN32) && defined (__x86_64__)
-	/* Unwind data that leads a frame back to itself. The walk has to notice
-	   and stop, not fill the report with one frame over and over. */
-	result = run_crashing_child (argv[0], config_root, "loop", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGABRT, 0x40000015UL);
+static void
+check_broken_unwind (const char *self, const char *root)
+{
+	/* Unwind data that leads a frame back to itself. The walk has to notice and stop, not fill the report with one frame over and over. */
+	g_autofree char *loop = crash_report (self, root, "loop", SIGABRT, 0x40000015UL, ABORT_CAUSE);
+	/* A frame whose saved registers point at nothing. The frames up to it still have to make it into the report. */
+	g_autofree char *shredded = crash_report (self, root, "shredded", SIGABRT, 0x40000015UL, ABORT_CAUSE);
 
-		if (result.report_path[0] != '\0') {
-			g_autofree char *text = check_report (result.report_path, ABORT_CAUSE);
-
-			check (text == NULL || strstr (text, "unwinds back into itself") != NULL);
-			check (text == NULL || count_frames (text) < 32);
-		}
-	}
-	child_result_clear (&result);
-
-	/* A frame whose saved registers point at nothing. The frames up to it
-	   still have to make it into the report. */
-	result = run_crashing_child (argv[0], config_root, "shredded", TRUE);
-	if (result.spawned) {
-		check_died_of (result.status, SIGABRT, 0x40000015UL);
-
-		if (result.report_path[0] != '\0') {
-			g_autofree char *text = check_report (result.report_path, ABORT_CAUSE);
-
-			check (text == NULL || strstr (text, "can't be read past here") != NULL);
-		}
-	}
-	child_result_clear (&result);
+	check (loop == NULL || strstr (loop, "unwinds back into itself") != NULL);
+	check (loop == NULL || count_frames (loop) < 32);
+	check (shredded == NULL || strstr (shredded, "can't be read past here") != NULL);
+}
 #endif
 
-#ifndef G_OS_WIN32
-	/* A config root that isn't there yet, such as a new account with no
-	   ~/.config. Windows always has roaming AppData. */
-	{
-		g_autofree char *fresh = g_build_filename (config_root, "fresh", "home", NULL);
+/* Switched off, a real crash leaves nothing behind. dir has the reports of every run before this one. */
+static void
+check_switched_off (const char *self, const char *root, const char *dir)
+{
+	ChildResult result;
+	guint before = dir != NULL ? count_reports (dir) : 0;
 
-		result = run_crashing_child (argv[0], fresh, "fault", TRUE);
-		if (result.spawned) {
-			check_died_of (result.status, SIGSEGV, 0xc0000005UL);
-			check (g_str_has_prefix (result.report_path, fresh));
-
-			if (result.report_path[0] != '\0') {
-				g_free (check_report (result.report_path, FAULT_CAUSE));
-			}
-		}
-		child_result_clear (&result);
-	}
-#endif
-
-	/* Switched off, a real crash leaves nothing behind. */
-	before = crash_dir != NULL ? count_reports (crash_dir) : 0;
 	check (before > 0);
 
-	result = run_crashing_child (argv[0], config_root, "fault", FALSE);
+	result = run_crashing_child (self, root, "fault", FALSE);
 	if (result.spawned) {
 		check (result.status != 0);
 		check (strcmp (result.report_path, "none") == 0);
-		check (crash_dir != NULL && count_reports (crash_dir) == before);
+		check (dir != NULL && count_reports (dir) == before);
 	}
 	child_result_clear (&result);
+}
 
+int
+main (int argc, char *argv[])
+{
+	g_autofree char *root = NULL;
+	g_autofree char *crash_dir = NULL;
+	g_autoptr (GError) error = NULL;
+
+	if (argc == 2) {
+		return run_child (argv[1]);
+	}
+
+	root = test_scratch_dir ("nemo-crash-XXXXXX", &error);
+	if (root == NULL) {
+		g_printerr ("FAIL could not make a config root: %s\n", error->message);
+		return 1;
+	}
+
+	crash_dir = check_fault (argv[0], root);
+	check_plain_crashes (argv[0], root);
+	check_nullcall (argv[0], root);
+	check_collide (argv[0], root);
+#ifndef G_OS_WIN32
+	check_sent (argv[0], root);
+#endif
+#if defined (G_OS_WIN32) && defined (__x86_64__)
+	check_broken_unwind (argv[0], root);
+#endif
+#ifndef G_OS_WIN32
+	check_fresh_root (argv[0], root);
+#endif
+	check_switched_off (argv[0], root, crash_dir);
 	check_sweep (argv[0]);
 
 	if (failures == 0) {

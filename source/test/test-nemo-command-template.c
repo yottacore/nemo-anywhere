@@ -18,19 +18,8 @@
 #include <libnemo-private/nemo-extract.h>
 
 #include "test-scratch.h"
+#include "test-argv.h"
 #include "test-check.h"
-
-static guint
-count_args (char **argv)
-{
-	guint n = 0;
-
-	while (argv != NULL && argv[n] != NULL) {
-		n++;
-	}
-
-	return n;
-}
 
 static const char * const one_program[]  = { "7z", NULL };
 static const char * const one_archive[]  = { "/tmp/out.7z", NULL };
@@ -64,7 +53,7 @@ check_basics (void)
 	/* The list becomes one argument apiece, and the option nobody asked for
 	   leaves nothing behind - not an empty argument, which several programs
 	   would read as a filename. */
-	check (count_args (argv) == 7);
+	check (g_strv_length (argv) == 7);
 	check (g_strcmp0 (argv[0], "7z") == 0);
 	check (g_strcmp0 (argv[1], "a") == 0);
 	check (g_strcmp0 (argv[2], "--") == 0);
@@ -93,7 +82,7 @@ check_embedded (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 2);
+		check (g_strv_length (argv) == 2);
 		check (g_strcmp0 (argv[1], "-o/tmp/some place") == 0);
 		g_strfreev (argv);
 	}
@@ -105,7 +94,7 @@ check_embedded (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 2);
+		check (g_strv_length (argv) == 2);
 		check (g_strcmp0 (argv[1], "--") == 0);
 		g_strfreev (argv);
 	}
@@ -134,7 +123,7 @@ check_values_stay_one_argument (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 7);
+		check (g_strv_length (argv) == 7);
 		check (g_strcmp0 (argv[4], "a file \"with\" quotes.txt") == 0);
 		check (g_strcmp0 (argv[5], "back\\slash and $HOME") == 0);
 		check (g_strcmp0 (argv[6], "; rm -rf /") == 0);
@@ -166,7 +155,7 @@ check_refusals (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 4);
+		check (g_strv_length (argv) == 4);
 		check (g_strcmp0 (argv[3], "-mhe=on") == 0);
 		g_strfreev (argv);
 	}
@@ -204,7 +193,7 @@ check_passthrough (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 4);
+		check (g_strv_length (argv) == 4);
 		check (g_strcmp0 (argv[2], "-m{{NOT_A_TOKEN}}") == 0);
 		check (g_strcmp0 (argv[3], "{{unclosed") == 0);
 		g_strfreev (argv);
@@ -228,7 +217,7 @@ check_windows_paths (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 4);
+		check (g_strv_length (argv) == 4);
 #ifdef G_OS_WIN32
 		check (g_strcmp0 (argv[0], "C:\\Tools\\7z.exe") == 0);
 		check (g_strcmp0 (argv[2], "-oC:\\out\\new") == 0);
@@ -245,7 +234,7 @@ check_windows_paths (void)
 	check (argv != NULL);
 
 	if (argv != NULL) {
-		check (count_args (argv) == 3);
+		check (g_strv_length (argv) == 3);
 		check (g_strcmp0 (argv[0], "C:\\Program Files\\7-Zip\\7z.exe") == 0);
 #ifdef G_OS_WIN32
 		check (g_strcmp0 (argv[2], "\\\\box\\share\\a.7z") == 0);
@@ -283,48 +272,39 @@ check_unused (void)
 	check (missing != NULL);
 
 	if (missing != NULL) {
-		check (count_args (missing) == 1);
+		check (g_strv_length (missing) == 1);
 		check (g_strcmp0 (missing[0], "SPLIT") == 0);
 		g_strfreev (missing);
 	}
 }
 
-static gboolean
-has_arg (char       **argv,
-	 const char  *wanted)
+static char **
+build_7z (const NemoArchiveOptions *options, GList *names)
 {
-	int i;
+	return nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, NEMO_ARCHIVE_FORMAT_7Z, options, "7z", "/tmp/out.7z", names, NULL);
+}
 
-	for (i = 0; argv != NULL && argv[i] != NULL; i++) {
-		if (g_strcmp0 (argv[i], wanted) == 0) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+static char **
+build_rar (const NemoArchiveOptions *options, GList *names)
+{
+	return nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, NEMO_ARCHIVE_FORMAT_RAR, options, "rar", "/tmp/out.rar", names, NULL);
 }
 
 /* The point of keeping the line in the config rather than in the source: an
    edit has to change what the program runs, and the dialog has to keep working around it.
-   Runs against a throwaway config root. */
+   This and the 2 below run against a throwaway config root. */
 static void
-check_from_config (void)
+check_edited_line (NemoConfigGroup *archive, GList *names)
 {
-	NemoConfigGroup *archive = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
 	NemoArchiveOptions options;
-	GList *names = NULL;
 	char **argv;
 	char *text;
 
 	/* Untouched, the store hands back the same line the builder falls back
 	   to when there is no store at all - one default, not 2. */
-	text = nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP,
-						  NEMO_ARCHIVE_COMMAND_KEY_7Z,
-						  NEMO_ARCHIVE_COMMAND_7Z_DEFAULT);
+	text = nemo_command_template_from_config (NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_COMMAND_KEY_7Z, NEMO_ARCHIVE_COMMAND_7Z_DEFAULT);
 	check (g_strcmp0 (text, NEMO_ARCHIVE_COMMAND_7Z_DEFAULT) == 0);
 	g_free (text);
-
-	names = g_list_append (names, (gpointer) "one.txt");
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
@@ -333,11 +313,8 @@ check_from_config (void)
 	/* A different binary, an extra switch, and one of ours taken out. */
 	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z,
 				"/opt/7zz a {{FORMAT}} {{LEVEL}} -mmt=4 -y -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
-
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = build_7z (&options, names);
 	check (argv != NULL);
-
 	if (argv != NULL) {
 		/* The program written into the line beats the one probed for. */
 		check (g_strcmp0 (argv[0], "/opt/7zz") == 0);
@@ -353,11 +330,8 @@ check_from_config (void)
 	/* Emptying the key puts the default line back rather than running
 	   nothing, which is what clearing a field is meant to mean. */
 	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z, "");
-
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = build_7z (&options, names);
 	check (argv != NULL);
-
 	if (argv != NULL) {
 		check (g_strcmp0 (argv[0], "7z") == 0);
 		check (has_arg (argv, "-bsp1"));
@@ -367,91 +341,100 @@ check_from_config (void)
 	/* A line that can't be split at all is refused outright, rather than
 	   half-run: better no archive than a wrong one. */
 	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z, "7z a \"unbalanced");
-
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = build_7z (&options, names);
 	check (argv == NULL);
+	g_strfreev (argv);
 
-	/* A password and volumes are requirements. A line edited past one is
-	   refused while it's asked for, and runs while it isn't. */
-	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z,
-				"7z a {{FORMAT}} {{SPLIT}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	nemo_config_reset (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z);
+	nemo_archive_options_clear (&options);
+}
+
+/* A password and volumes are requirements. A line edited past one is refused while it's asked for, and runs while it isn't. */
+static void
+check_required_tokens (NemoConfigGroup *archive, GList *names)
+{
+	NemoArchiveOptions options;
+	char **argv;
+
+	nemo_archive_options_init (&options);
+	options.format = NEMO_ARCHIVE_FORMAT_7Z;
+
+	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z, "7z a {{FORMAT}} {{SPLIT}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
+	argv = build_7z (&options, names);
 	check (argv != NULL);
 	g_strfreev (argv);
 	options.password = g_strdup ("hunter");
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = build_7z (&options, names);
 	check (argv == NULL);
 	g_strfreev (argv);
 	g_clear_pointer (&options.password, g_free);
 
-	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z,
-				"7z a {{FORMAT}} {{PASSWORD}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
+	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z, "7z a {{FORMAT}} {{PASSWORD}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
 	options.split_size = 1024 * 1024;
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = build_7z (&options, names);
 	check (argv == NULL);
 	g_strfreev (argv);
-	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_RAR,
-				"rar a {{PASSWORD}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, NEMO_ARCHIVE_FORMAT_RAR, &options,
-					   "rar", "/tmp/out.rar", names, NULL);
+
+	nemo_config_set_string (archive, NEMO_ARCHIVE_COMMAND_KEY_RAR, "rar a {{PASSWORD}} -- {{TARGET_ARCHIVE}} {{SOURCE_ITEMS}}");
+	argv = build_rar (&options, names);
 	check (argv == NULL);
 	g_strfreev (argv);
 	options.split_size = 0;
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, NEMO_ARCHIVE_FORMAT_RAR, &options,
-					   "rar", "/tmp/out.rar", names, NULL);
+	argv = build_rar (&options, names);
 	check (argv != NULL);
 	g_strfreev (argv);
+
 	nemo_config_reset (archive, NEMO_ARCHIVE_COMMAND_KEY_RAR);
-
 	nemo_config_reset (archive, NEMO_ARCHIVE_COMMAND_KEY_7Z);
+	nemo_archive_options_clear (&options);
+}
 
-	/* On Windows neither tool can be handed a " in a password, so it's refused rather than the archive locked with another one (2026112815520031). */
-	g_free (options.password);
+/* On Windows neither tool can be handed a " in a password, so it's refused rather than the archive locked with another one (2026112815520031). */
+static void
+check_password_quotes (GList *names)
+{
+	NemoArchiveOptions options;
+	char **seven, **rar, **seven_x, **rar_x;
+
+	nemo_archive_options_init (&options);
+	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	options.password = g_strdup ("pa\"ss");
-	{
-		char **seven = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-							   "7z", "/tmp/out.7z", names, NULL);
-		char **rar = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, NEMO_ARCHIVE_FORMAT_RAR, &options,
-							 "rar", "/tmp/out.rar", names, NULL);
-		char **seven_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_7Z, "7z", "/tmp/in.7z", "/tmp/out", options.password);
-		char **rar_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_RAR, "unrar", "/tmp/in.rar", "/tmp/out", options.password);
-
+	seven = build_7z (&options, names);
+	rar = build_rar (&options, names);
+	seven_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_7Z, "7z", "/tmp/in.7z", "/tmp/out", options.password);
+	rar_x = nemo_extract_build_command (NEMO_EXTRACT_BACKEND_RAR, "unrar", "/tmp/in.rar", "/tmp/out", options.password);
 #ifdef G_OS_WIN32
-		check (seven == NULL);
-		check (rar == NULL);
-		check (seven_x == NULL);
-		check (rar_x == NULL);
+	check (seven == NULL);
+	check (rar == NULL);
+	check (seven_x == NULL);
+	check (rar_x == NULL);
 #else
-		check (has_arg (seven, "-ppa\"ss"));
-		check (has_arg (rar, "-ppa\"ss"));
-		check (has_arg (seven_x, "-ppa\"ss"));
-		check (has_arg (rar_x, "-ppa\"ss"));
+	check (has_arg (seven, "-ppa\"ss"));
+	check (has_arg (rar, "-ppa\"ss"));
+	check (has_arg (seven_x, "-ppa\"ss"));
+	check (has_arg (rar_x, "-ppa\"ss"));
 #endif
-		g_strfreev (seven);
-		g_strfreev (rar);
-		g_strfreev (seven_x);
-		g_strfreev (rar_x);
-	}
+	g_strfreev (seven);
+	g_strfreev (rar);
+	g_strfreev (seven_x);
+	g_strfreev (rar_x);
+
 	/* A backslash at the end is still the password's own. */
 	g_free (options.password);
 	options.password = g_strdup ("a b\\");
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
-	check (has_arg (argv, "-pa b\\"));
-	g_strfreev (argv);
+	seven = build_7z (&options, names);
+	check (has_arg (seven, "-pa b\\"));
+	g_strfreev (seven);
 
 	nemo_archive_options_clear (&options);
-	g_list_free (names);
 }
 
 int
 main (int argc, char *argv[])
 {
 	char *tmp;
+	NemoConfigGroup *archive;
+	GList *names;
 
 	check_basics ();
 	check_embedded ();
@@ -470,7 +453,12 @@ main (int argc, char *argv[])
 	}
 	nemo_config_init ();
 
-	check_from_config ();
+	archive = nemo_config_get_group (NEMO_ARCHIVE_COMMANDS_GROUP);
+	names = g_list_append (NULL, (gpointer) "one.txt");
+	check_edited_line (archive, names);
+	check_required_tokens (archive, names);
+	check_password_quotes (names);
+	g_list_free (names);
 
 	nemo_config_shutdown ();
 	g_free (tmp);

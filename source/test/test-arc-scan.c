@@ -12,7 +12,9 @@
 #include <gio/gio.h>
 
 #include "arc-host.h"
+#include "arc-compress.h"
 #include "arc-scan.h"
+#include "arc-verify.h"
 #include <libnemo-private/nemo-archive-host.h>
 #include <libnemo-private/nemo-share.h>
 #ifdef G_OS_WIN32
@@ -290,6 +292,7 @@ typedef struct {
 	gboolean   open;
 	char      *share;
 	gboolean   blind;	/* see check_undescribed */
+	char      *breaks;	/* the folder whose listing fails after one name */
 } Fake;
 
 static Fake fake;
@@ -308,6 +311,8 @@ is_under (const char *path,
 typedef struct {
 	GFileEnumerator  parent;
 	GFileEnumerator *real;
+	gboolean         breaks;
+	guint            given;
 } Blind;
 typedef GFileEnumeratorClass BlindClass;
 
@@ -319,8 +324,19 @@ blind_next_file (GFileEnumerator  *enumerator,
 		 GCancellable     *cancellable,
 		 GError          **error)
 {
-	GFileInfo *info = g_file_enumerator_next_file (((Blind *) enumerator)->real, cancellable, error);
-	const char *name = info != NULL ? g_file_info_get_name (info) : NULL;
+	Blind *self = (Blind *) enumerator;
+	GFileInfo *info;
+	const char *name;
+
+	if (self->breaks && self->given++ > 0) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, "the drive went away");
+		return NULL;
+	}
+	info = g_file_enumerator_next_file (self->real, cancellable, error);
+	name = info != NULL ? g_file_info_get_name (info) : NULL;
+	if (self->breaks) {
+		return info;
+	}
 
 	if (g_strcmp0 (name, "b.bin") == 0) {
 		g_file_info_remove_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE);
@@ -347,9 +363,8 @@ blind_finalize (GObject *object)
 }
 
 static void
-blind_init (Blind *self)
+blind_init (G_GNUC_UNUSED Blind *self)
 {
-	(void) self;
 }
 
 static void
@@ -369,6 +384,7 @@ fake_children (gpointer             data,
 	       GError             **error)
 {
 	const char *path = g_file_peek_path (dir);
+	gboolean breaks = g_strcmp0 (path, fake.breaks) == 0;
 
 	check (data == &fake);
 	g_mutex_lock (&fake.lock);
@@ -383,7 +399,7 @@ fake_children (gpointer             data,
 	}
 	g_mutex_unlock (&fake.lock);
 
-	if (fake.blind && is_under (path, root) && g_str_has_suffix (path, G_DIR_SEPARATOR_S "sel" G_DIR_SEPARATOR_S "sub")) {
+	if (breaks || (fake.blind && is_under (path, root) && g_str_has_suffix (path, G_DIR_SEPARATOR_S "sel" G_DIR_SEPARATOR_S "sub"))) {
 		GFileEnumerator *real = g_file_enumerate_children (dir, attributes, flags, cancellable, error);
 		Blind *blind;
 
@@ -392,6 +408,7 @@ fake_children (gpointer             data,
 		}
 		blind = g_object_new (blind_get_type (), "container", dir, NULL);
 		blind->real = real;
+		blind->breaks = breaks;
 		return G_FILE_ENUMERATOR (blind);
 	}
 	return g_file_enumerate_children (dir, attributes, flags, cancellable, error);
@@ -576,6 +593,24 @@ scan_of (const ArcHost *host,
 	return scan;
 }
 
+/* A whole scan, nothing in its way, waited for. Returns: (transfer full): free with arc_scan_free */
+static ArcScan *
+scan_through (Seen          *seen,
+	      const ArcHost *host,
+	      const char    *first,
+	      const char    *second,
+	      guint          follow)
+{
+	ArcScan *scan;
+
+	seen_reset (seen);
+	fake_reset (NULL);
+	scan = scan_of (host, first, second, follow);
+	arc_scan_start (scan, saw_report, seen);
+	check (run_until_done (seen));
+	return scan;
+}
+
 /* The gap is a floor, so it holds under load too. */
 #define GAP_FLOOR (G_USEC_PER_SEC / 4 - G_TIME_SPAN_MILLISECOND)
 
@@ -611,11 +646,7 @@ check_every_mix (void)
 		gboolean names_only = FALSE;
 		guint option;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, "sel", NULL, mix);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, "sel", NULL, mix);
 		check_report_matches (&seen.last, mix);
 
 		for (option = SYM; option <= OTHER; option <<= 1) {
@@ -762,11 +793,7 @@ check_reached_twice (void)
 		Seen seen;
 		ArcScan *scan;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, orders[i][0], orders[i][1], SYM);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, orders[i][0], orders[i][1], SYM);
 		check (seen.last.totals[0] == outside_bytes ());
 		check (seen.last.totals[SYM] == outside_bytes ());
 		check (times_listed ("outside/dir", NULL) == (i == 0 ? 2 : 1));
@@ -790,17 +817,69 @@ check_undescribed (void)
 		Seen seen;
 		ArcScan *scan;
 
-		seen_reset (&seen);
-		fake_reset (NULL);
-		scan = scan_of (&fake_host, "sel", NULL, mixes[i]);
-		arc_scan_start (scan, saw_report, &seen);
-		check (run_until_done (&seen));
+		scan = scan_through (&seen, &fake_host, "sel", NULL, mixes[i]);
 		check (arc_scan_report_total (&seen.last) == expected (mixes[i]) - 2 - 4);
 		check (seen.last.files == expected_files (mixes[i]) - 2);
 		check (seen.last.unreadable == 2);
 		arc_scan_free (scan);
 	}
 	fake.blind = FALSE;
+}
+
+/* A listing that fails partway had more to say. The folder counts as unreadable, and an archive that has all the walk was given still isn't whole, though the check's walk stops at the same place. */
+static void
+check_listing_breaks (void)
+{
+	Seen seen;
+	ArcScan *scan;
+	ArcSettings settings = { { NULL }, 1 };
+	ArcOptions options;
+	ArcCompress *job;
+	char *cut = at ("cut");
+	char *one = at ("cut/one.bin");
+	char *two = at ("cut/two.bin");
+	char *path = at ("cut.zip");
+	GFile *top = g_file_new_for_path (root);
+	GFile *archive = g_file_new_for_path (path);
+	GList *sources = g_list_prepend (NULL, g_file_new_for_path (cut));
+	char *reason = NULL;
+	guint pass;
+
+	check (g_mkdir (cut, 0700) == 0);
+	check (g_file_set_contents (one, "1", 1, NULL));
+	check (g_file_set_contents (two, "22", 2, NULL));
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_ZIP;
+
+	/* Broken, then whole, so the check is shown to pass on this tree. */
+	for (pass = 0; pass < 2; pass++) {
+		gboolean broken = pass == 0;
+
+		fake.breaks = broken ? g_strdup (cut) : NULL;
+		scan = scan_through (&seen, &fake_host, "cut", NULL, 0);
+		check (seen.last.unreadable == (broken ? 1u : 0u));
+		check (seen.last.files == (broken ? 1u : 2u));
+		arc_scan_free (scan);
+
+		job = arc_compress_new (&fake_host, &settings, &options, NULL, top);
+		arc_compress_add (job, sources, archive);
+		arc_compress_run (job);
+		check (arc_compress_succeeded (job));
+		arc_compress_free (job);
+		check (arc_verify (&fake_host, archive, sources, &options, ARC_BACKEND_LIBARCHIVE, NULL, &reason) == !broken);
+		check ((reason != NULL) == broken);
+		g_clear_pointer (&reason, g_free);
+		g_clear_pointer (&fake.breaks, g_free);
+	}
+
+	arc_options_clear (&options);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (archive);
+	g_object_unref (top);
+	g_free (path);
+	g_free (two);
+	g_free (one);
+	g_free (cut);
 }
 
 /* Cancel while the walk waits: it stops, and nothing is reported after. */
@@ -848,19 +927,12 @@ check_bare_host (void)
 	Seen seen;
 	ArcScan *scan;
 
-	seen_reset (&seen);
-	scan = scan_of (NULL, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, NULL, "sel", NULL, ARC_FOLLOW_ALL);
 	check (arc_scan_report_total (&seen.last) == 0);
 	check (seen.last.unreadable == 1);
 	arc_scan_free (scan);
 
-	seen_reset (&seen);
-	fake_reset (NULL);
-	scan = scan_of (&walk_only, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, &walk_only, "sel", NULL, ARC_FOLLOW_ALL);
 	check (arc_scan_report_total (&seen.last) == expected (0));
 	check (seen.last.shares >= 3);
 	check (!listed_under ("sel/share"));
@@ -883,10 +955,7 @@ check_app_host (void)
 	nemo_archive_host_init (&host);
 	nemo_share_set_roots_for_test (shares);
 
-	seen_reset (&seen);
-	scan = scan_of (&host, "sel", NULL, ARC_FOLLOW_ALL);
-	arc_scan_start (scan, saw_report, &seen);
-	check (run_until_done (&seen));
+	scan = scan_through (&seen, &host, "sel", NULL, ARC_FOLLOW_ALL);
 	check_report_matches (&seen.last, ARC_FOLLOW_ALL);
 	arc_scan_free (scan);
 
@@ -951,27 +1020,21 @@ list_of (ArcLinkChoice symlinks,
 	return list;
 }
 
-/* The job's own list. Ignore leaves links out by name, and the mounts too
-   with the filesystem options off. Store puts each link in as itself, the
-   one that leads nowhere too. Follow puts in what they lead to under their
-   own names, and the one that leads nowhere as a link. A share is followed,
-   since OK was the person's action. Junctions go by Symlinks' choice, with
-   what the library stores. */
+/* Every symlink in sel itself. */
+static const char * const in_sel[] = { "flink", "dlink", "again", "self", "nowhere", "tonest", "toother", "toshare", "hop" };
+
+/* Junctions go by Symlinks' choice, with what the library stores. */
+#define LIBRARY_STORES (ARC_STORES_SYMLINKS | ARC_STORES_JUNCTIONS_AS_SYMLINKS)
+
+/* The job's own list. Ignore leaves links out by name, and the mounts too with the filesystem options off. */
 static void
-check_list (void)
+check_list_ignore (void)
 {
-	guint library = ARC_STORES_SYMLINKS | ARC_STORES_JUNCTIONS_AS_SYMLINKS;
-	static const char * const symlinks[] = { "flink", "dlink", "again", "self", "nowhere", "tonest",
-						 "toother", "toshare", "hop" };
 	ArcScanList *list;
 	const ArcItem *item;
-	GCancellable *stopped;
-	char *sel;
-	const char *paths[2] = { NULL, NULL };
-	ArcLinkOptions link_opts;
 	gsize i;
 
-	list = list_of (ARC_LINK_IGNORE, FALSE, library);
+	list = list_of (ARC_LINK_IGNORE, FALSE, LIBRARY_STORES);
 	item = item_named (list, "sel/a.bin");
 	check (item != NULL && item->kind == ARC_ITEM_FILE);
 	check (item_named (list, "sel/sub/deeper/c.bin") != NULL);
@@ -980,23 +1043,32 @@ check_list (void)
 	check (item_named (list, "sel/nest/h.bin") == NULL && named_in (list->left_out, "sel/nest"));
 	check (item_named (list, "sel/other/i.bin") == NULL && named_in (list->left_out, "sel/other"));
 	check (item_named (list, "sel/share/j.bin") == NULL && named_in (list->left_out, "sel/share"));
-	for (i = 0; i < G_N_ELEMENTS (symlinks); i++) {
-		char *name = g_strconcat ("sel/", symlinks[i], NULL);
+	for (i = 0; i < G_N_ELEMENTS (in_sel); i++) {
+		char *name = g_strconcat ("sel/", in_sel[i], NULL);
 
-		check (!link_made (symlinks[i]) || (named_in (list->left_out, name) && item_named (list, name) == NULL));
+		check (!link_made (in_sel[i]) || (named_in (list->left_out, name) && item_named (list, name) == NULL));
 		g_free (name);
 	}
 	check (list->files == expected_files (0));
 	check (list->bytes == expected (0));
 	check (list->unreadable->len == 0);
 	arc_scan_list_free (list);
+}
 
-	list = list_of (ARC_LINK_STORE_SYMLINK, TRUE, library);
-	for (i = 0; i < G_N_ELEMENTS (symlinks); i++) {
-		char *name = g_strconcat ("sel/", symlinks[i], NULL);
+/* Store puts each link in as itself, the one that leads nowhere too. */
+static void
+check_list_store (void)
+{
+	ArcScanList *list;
+	const ArcItem *item;
+	gsize i;
+
+	list = list_of (ARC_LINK_STORE_SYMLINK, TRUE, LIBRARY_STORES);
+	for (i = 0; i < G_N_ELEMENTS (in_sel); i++) {
+		char *name = g_strconcat ("sel/", in_sel[i], NULL);
 
 		item = item_named (list, name);
-		check (!link_made (symlinks[i]) || (item != NULL && item->kind == ARC_ITEM_LINK && item->target != NULL));
+		check (!link_made (in_sel[i]) || (item != NULL && item->kind == ARC_ITEM_LINK && item->target != NULL));
 		g_free (name);
 	}
 	item = item_named (list, "sel/flink");
@@ -1014,12 +1086,19 @@ check_list (void)
 	check (!link_made ("flink") || named_in (list->left_out, "sel/flink"));
 	check (item_named (list, "sel/flink") == NULL);
 	arc_scan_list_free (list);
+}
 
-	list = list_of (ARC_LINK_FOLLOW, TRUE, library);
+/* Follow puts in what the links lead to under their own names, and the one that leads nowhere as a link. A share is followed, since OK was the person's action. */
+static void
+check_list_follow (void)
+{
+	ArcScanList *list;
+
+	list = list_of (ARC_LINK_FOLLOW, TRUE, LIBRARY_STORES);
 	if (link_made ("flink")) {
 		char *real = at ("outside/f.bin");
+		const ArcItem *item = item_named (list, "sel/flink");
 
-		item = item_named (list, "sel/flink");
 		check (item != NULL && item->kind == ARC_ITEM_FILE && item->bytes == 16 &&
 		       item->needs == ARC_FOLLOW_SYMLINKS && g_strcmp0 (item->path, real) == 0);
 		g_free (real);
@@ -1043,20 +1122,31 @@ check_list (void)
 	check (list->left_out->len == 0);
 	check (list->unreadable->len == 0);
 	arc_scan_list_free (list);
+}
 
-	/* Follow with the filesystems off: the links that cross are left out by
-	   name, like the mounts. */
-	list = list_of (ARC_LINK_FOLLOW, FALSE, library);
+/* Follow with the filesystems off: the links that cross are left out by name, like the mounts. */
+static void
+check_list_follow_no_crossing (void)
+{
+	ArcScanList *list;
+
+	list = list_of (ARC_LINK_FOLLOW, FALSE, LIBRARY_STORES);
 	check (!link_made ("tonest") || named_in (list->left_out, "sel/tonest"));
 	check (!link_made ("toother") || named_in (list->left_out, "sel/toother"));
 	check (item_named (list, "sel/tonest/m.bin") == NULL);
 	check (!link_made ("flink") || item_named (list, "sel/flink") != NULL);
 	arc_scan_list_free (list);
+}
 
-	stopped = g_cancellable_new ();
+static void
+check_list_canceled (void)
+{
+	GCancellable *stopped = g_cancellable_new ();
+	char *sel = at ("sel");
+	const char *paths[] = { sel, NULL };
+	ArcLinkOptions link_opts;
+
 	g_cancellable_cancel (stopped);
-	sel = at ("sel");
-	paths[0] = sel;
 	arc_link_options_init (&link_opts);
 	check (arc_scan_list (&fake_host, root, paths, &link_opts, 0, made_up_mounts (), stopped, NULL, NULL) == NULL);
 	g_object_unref (stopped);
@@ -1064,19 +1154,16 @@ check_list (void)
 }
 
 int
-main (int    argc,
-      char **argv)
+main (G_GNUC_UNUSED int argc,
+      G_GNUC_UNUSED char **argv)
 {
 	GError *error = NULL;
 	char *made;
 
-	(void) argc;
-	(void) argv;
-
 	made = test_scratch_dir ("arc-scan-XXXXXX", &error);
 	if (made == NULL) {
 		g_printerr ("no scratch folder: %s\n", error->message);
-		return 77;
+		return EXIT_FAILURE;
 	}
 #ifdef G_OS_WIN32
 	root = made;
@@ -1089,7 +1176,7 @@ main (int    argc,
 		g_free (made);
 		if (real == NULL) {
 			g_printerr ("no real path for the scratch folder\n");
-			return 77;
+			return EXIT_FAILURE;
 		}
 		root = g_strdup (real);
 		free (real);
@@ -1111,10 +1198,15 @@ main (int    argc,
 	check_widened_mid_scan ();
 	check_reached_twice ();
 	check_undescribed ();
+	check_listing_breaks ();
 	check_cancel ();
 	check_bare_host ();
 	check_app_host ();
-	check_list ();
+	check_list_ignore ();
+	check_list_store ();
+	check_list_follow ();
+	check_list_follow_no_crossing ();
+	check_list_canceled ();
 
 	g_ptr_array_unref (fake.listed);
 	g_free (fake.share);

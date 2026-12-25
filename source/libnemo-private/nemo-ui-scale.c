@@ -25,7 +25,6 @@
 /* The pixel size this file set on an image, so one the code set itself can be
    told apart and left alone. */
 #define SET_BY_US "nemo-ui-scale-px"
-#define WATCHED   "nemo-ui-scale-watched"
 
 gdouble
 nemo_ui_scale_leftover_for_dpi (gint xft_dpi)
@@ -158,10 +157,9 @@ image_gone (G_GNUC_UNUSED gpointer data, GObject *where_it_was)
 static void
 watch_image (GtkImage *image)
 {
-	if (g_object_get_data (G_OBJECT (image), WATCHED) != NULL) {
+	if (g_hash_table_contains (watched, image)) {
 		return;
 	}
-	g_object_set_data (G_OBJECT (image), WATCHED, GINT_TO_POINTER (1));
 
 	/* An image is often packed empty and given its icon later, or moved to
 	   another size, so those are when it is sized again. */

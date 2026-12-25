@@ -34,6 +34,7 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -44,18 +45,6 @@ write_png (const char *path, guint32 rgba)
 
 	gdk_pixbuf_fill (pixbuf, rgba);
 	return gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL);
-}
-
-static gboolean
-center_is (GdkPixbuf *pixbuf, int r, int g, int b)
-{
-	const guchar *p;
-
-	if (pixbuf == NULL)
-		return FALSE;
-
-	p = gdk_pixbuf_read_pixels (pixbuf) + (gdk_pixbuf_get_height (pixbuf) / 2) * gdk_pixbuf_get_rowstride (pixbuf) + (gdk_pixbuf_get_width (pixbuf) / 2) * gdk_pixbuf_get_n_channels (pixbuf);
-	return ABS (p[0] - r) <= 2 && ABS (p[1] - g) <= 2 && ABS (p[2] - b) <= 2;
 }
 
 /* Leaves out every installed thumbnailer, since gdk-pixbuf's own reads by the bytes and would hide the fault, but keeps a copy of the MIME database gdk-pixbuf picks a format with on Linux. */
@@ -104,7 +93,7 @@ main (void)
 	hide_thumbnailers (home);
 
 	nemo_config_init ();
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
 	check (write_png (named_jpg, 0x1e28c8ff));
 	check (write_png (named_png, 0x1e28c8ff));
@@ -122,13 +111,13 @@ main (void)
 
 	/* The control: named for what it is. */
 	pixbuf = render (factory, home, "photo.png", PNG_TYPE);
-	check (center_is (pixbuf, 0x1e, 0x28, 0xc8));
+	check (test_center_is (pixbuf, 0x1e, 0x28, 0xc8, 2));
 	g_clear_object (&pixbuf);
 
 	pixbuf = render (factory, home, "photo.jpg", JPEG_TYPE);
 	if (pixbuf == NULL)
 		g_printerr ("a PNG named .jpg got no thumbnail\n");
-	check (center_is (pixbuf, 0x1e, 0x28, 0xc8));
+	check (test_center_is (pixbuf, 0x1e, 0x28, 0xc8, 2));
 	check (pixbuf == NULL || (gdk_pixbuf_get_width (pixbuf) == 128 && gdk_pixbuf_get_height (pixbuf) == 64));
 	check (pixbuf == NULL || g_strcmp0 (gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::Image::Width"), "200") == 0);
 	g_clear_object (&pixbuf);

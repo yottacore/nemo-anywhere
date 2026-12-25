@@ -899,8 +899,7 @@ fRun fCheckMarginGuard
 ## Test ID: dd5b4
 fCheckWinLaunch(){
 	local allowed=' '
-	allowed+='nemo-view-win32.c:nemo_view_win32_open_elevated '		# runas on our own exe, the only way to ask for elevation
-	allowed+='nemo-view-win32.c:nemo_view_win32_open_in_explorer '	# explore verb, for the item that says Explorer on it
+	allowed+='nemo-view-win32.c:shell_execute '						# runas on our own exe, the only way to ask for elevation, and the explore verb, for the item that says Explorer on it
 	allowed+='nemo-view-win32.c:explorer_select_by_command_line '	# names explorer.exe, but starts it through the broker
 	allowed+='test-nemo-raise-win32.c:start_copy '					# a test starting copies of itself detached from its console
 	allowed+='test-nemo-helper-end-win32.c:start_app '				# a test starting a copy of itself to play the app
@@ -1284,7 +1283,7 @@ fCheckForegroundAlone(){
 	local build='source/test/meson.build'
 	local takes='gtk_window_present|gdk_window_focus|SetForegroundWindow|SwitchToThisWindow|BringWindowToTop'
 	takes+='|gtk_menu_popup|pop_up_context_menu|drag_drop_action_ask|gtk_popover_popup|gtk_combo_box_popup'
-	takes+='|GDK_KEY_Menu|"popup-menu"'
+	takes+='|GDK_KEY_Menu|"popup-menu"|test_take_keyboard'
 	local line name files f bad=""
 	local -A taking=()
 

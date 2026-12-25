@@ -35,35 +35,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-#define JOB_TIMEOUT_SECONDS 30
-
-static gboolean job_finished;
 
 static void
 delete_done (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean user_cancel, G_GNUC_UNUSED gpointer data)
 {
-	job_finished = TRUE;
 	gtk_main_quit ();
 }
 
 static void
 move_done (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean success, G_GNUC_UNUSED gpointer data)
 {
-	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL: the job did not finish within %d seconds\n",
-		    JOB_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 static int removal_questions;
@@ -75,14 +60,19 @@ is_label (const char *label, const char *want)
 	return label != NULL && want != NULL && strcmp (label, want) == 0;
 }
 
-/* Delete, Move to Trash, and Empty Trash, as the jobs write them, and the test
-   guard, whose OK is a delete or a move going ahead. */
+static gboolean
+is_guard (GtkWidget *dialog)
+{
+	return g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0;
+}
+
+/* Delete, Move to Trash, and Empty Trash, as the jobs write them, and the test guard, whose OK is a delete or a move going ahead. */
 static gboolean
 can_remove (GtkWidget *dialog, GList *buttons)
 {
 	GList *l;
 
-	if (g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0) {
+	if (is_guard (dialog)) {
 		return TRUE;
 	}
 
@@ -114,7 +104,7 @@ check_starts_on_cancel (GtkWidget *dialog, GList *buttons)
 
 	start = gtk_window_get_default_widget (GTK_WINDOW (dialog));
 	label = GTK_IS_BUTTON (start) ? gtk_button_get_label (GTK_BUTTON (start)) : NULL;
-	guard = g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0;
+	guard = is_guard (dialog);
 
 	/* Off since 2026101816495207: only the test guard starts on Cancel now,
 	   and a job's delete question starts on Delete.
@@ -218,10 +208,9 @@ static gboolean trash_instead;
 static void
 run_job (GtkWidget *window, GList *sources, GFile *dest)
 {
-	guint timeout_id, answer_id;
+	guint answer_id;
 
 	answer_id = g_timeout_add (100, answer_dialogs, NULL);
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 
 	if (dest == NULL && trash_instead) {
 		nemo_file_operations_trash_or_delete (sources, GTK_WINDOW (window), delete_done, NULL);
@@ -232,11 +221,8 @@ run_job (GtkWidget *window, GList *sources, GFile *dest)
 		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window), move_done, NULL);
 	}
 
-	gtk_main ();
-	g_source_remove (timeout_id);
+	test_main_until (30, "the job");
 	g_source_remove (answer_id);
-
-	check (job_finished);
 }
 
 /* A folder full of links, and a link on its own, deleted together. */
@@ -384,48 +370,6 @@ test_metadata (const char *root)
 	return 0;
 }
 
-/* Somewhere on another file system than root, or NULL. */
-static char *
-other_volume (const char *root)
-{
-#ifdef G_OS_WIN32
-	wchar_t *wide_root;
-	DWORD drives, root_serial = 0;
-	char letter;
-
-	wide_root = g_utf8_to_utf16 (root, 3, NULL, NULL, NULL);
-	if (wide_root == NULL ||
-	    !GetVolumeInformationW (wide_root, NULL, 0, &root_serial, NULL, NULL, NULL, 0)) {
-		g_free (wide_root);
-		return NULL;
-	}
-	g_free (wide_root);
-
-	drives = GetLogicalDrives ();
-	for (letter = 'C'; letter <= 'Z'; letter++) {
-		wchar_t drive[] = { (wchar_t) letter, L':', L'\\', 0 };
-		DWORD serial = 0;
-
-		if (!(drives & (1u << (letter - 'A'))) || GetDriveTypeW (drive) != DRIVE_FIXED) {
-			continue;
-		}
-		if (GetVolumeInformationW (drive, NULL, 0, &serial, NULL, NULL, NULL, 0) &&
-		    serial != root_serial) {
-			return g_strdup_printf ("%c:\\", letter);
-		}
-	}
-	return NULL;
-#else
-	GStatBuf root_st, other_st;
-
-	if (g_stat (root, &root_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
-	    root_st.st_dev != other_st.st_dev) {
-		return g_strdup ("/dev/shm");
-	}
-	return NULL;
-#endif
-}
-
 /* A folder link moved to another file system, told to take what's in it. It
    goes as a link, and the folder it pointed at keeps its contents. */
 static int
@@ -437,7 +381,7 @@ test_move (const char *root, const char *outside, const char *precious, const ch
 	NemoLinkKind landed_kind;
 	char *base, *other, *link, *moved_link, *moved_file;
 
-	base = other_volume (root);
+	base = test_other_volume (root);
 	if (base == NULL) {
 		g_printerr ("SKIP: no second file system here\n");
 		return 77;

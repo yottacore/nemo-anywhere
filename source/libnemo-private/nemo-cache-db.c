@@ -113,6 +113,7 @@
 
 struct _NemoCacheDb {
 	sqlite3     *handle;
+	GHashTable  *kept;	/* address of the SQL -> its statement, reset between uses */
 	GMutex       lock;
 
 	/* Set when sqlite reports the file is damaged. Everything after that is a
@@ -278,31 +279,90 @@ db_ok (NemoCacheDb *db, int rc, const char *what)
 	return FALSE;
 }
 
-/* Prepares a statement, or returns NULL having noted why. */
+/* The statement for `sql`, made the first time and kept for as long as the store is open, or NULL having noted why. Every user hands it back with give_back or run, since one left part way through keeps a read open. `sql` has to be static, as it's found by its address. */
 static sqlite3_stmt *
 prep (NemoCacheDb *db, const char *sql, const char *what)
 {
 	sqlite3_stmt *stmt = NULL;
 
-	if (!db_ok (db, sqlite3_prepare_v2 (db->handle, sql, -1, &stmt, NULL), what)) {
-		sqlite3_finalize (stmt);
+	if (db->kept == NULL)
+		db->kept = g_hash_table_new (NULL, NULL);
+
+	stmt = g_hash_table_lookup (db->kept, sql);
+	if (stmt != NULL)
+		return stmt;
+
+	if (!db_ok (db, sqlite3_prepare_v3 (db->handle, sql, -1, SQLITE_PREPARE_PERSISTENT, &stmt, NULL), what))
 		return NULL;
-	}
+
+	g_hash_table_insert (db->kept, (gpointer) sql, stmt);
 
 	return stmt;
 }
 
-/* Runs a statement that returns one id, and finalizes it either way. 0 for no
- * row. */
+/* NULL is fine. */
+static void
+give_back (sqlite3_stmt *stmt)
+{
+	if (stmt == NULL)
+		return;
+
+	sqlite3_reset (stmt);
+	sqlite3_clear_bindings (stmt);
+}
+
+/* Runs a write and gives its statement back. FALSE for a NULL one, and sqlite turns down a bind on NULL, so a caller needs no test of its own. */
+static gboolean
+run (NemoCacheDb *db, sqlite3_stmt *stmt, const char *what)
+{
+	gboolean ok;
+
+	if (stmt == NULL)
+		return FALSE;
+
+	ok = db_ok (db, sqlite3_step (stmt), what);
+	give_back (stmt);
+
+	return ok;
+}
+
+/* sqlite won't close while a statement is left. */
+static void
+close_handle (NemoCacheDb *db)
+{
+	GHashTableIter iter;
+	gpointer       stmt;
+
+	if (db->kept != NULL) {
+		g_hash_table_iter_init (&iter, db->kept);
+		while (g_hash_table_iter_next (&iter, NULL, &stmt))
+			sqlite3_finalize (stmt);
+		g_clear_pointer (&db->kept, g_hash_table_destroy);
+	}
+
+	sqlite3_close (db->handle);
+	db->handle = NULL;
+}
+
+/* The next row of a read, or FALSE at the end. An error reads as the end too, once a damaged file has been noted. */
+static gboolean
+next_row (NemoCacheDb *db, sqlite3_stmt *stmt, const char *what)
+{
+	int rc = sqlite3_step (stmt);
+
+	return db_ok (db, rc, what) && rc == SQLITE_ROW;
+}
+
+/* Runs a statement that returns one id, and gives it back either way. 0 for no row. */
 static gint64
-step_id (sqlite3_stmt *stmt)
+step_id (NemoCacheDb *db, sqlite3_stmt *stmt, const char *what)
 {
 	gint64 id = 0;
 
-	if (sqlite3_step (stmt) == SQLITE_ROW)
+	if (next_row (db, stmt, what))
 		id = sqlite3_column_int64 (stmt, 0);
 
-	sqlite3_finalize (stmt);
+	give_back (stmt);
 
 	return id;
 }
@@ -387,16 +447,12 @@ warn_setup (sqlite3 *handle, const char *what, int rc, const char *err)
 		   handle != NULL ? sqlite3_system_errno (handle) : 0);
 }
 
-/* sqlite's busy handler, in place of its own timed one. The wait is timed on
- * the clock rather than by adding up the sleeps, since a sleep of a few
- * milliseconds runs long on Windows and on a loaded box. */
+/* sqlite's busy handler, in place of its own timed one. The wait is timed on the clock rather than by adding up the sleeps, since a sleep of a few milliseconds runs long on Windows and on a loaded box. */
 static int
-busy_wait (void *data, int tries)
+busy_wait (G_GNUC_UNUSED void *data, int tries)
 {
 	gint64 *since = g_private_get (&busy_since);
 	gint64  now = g_get_monotonic_time ();
-
-	(void) data;
 
 	if (since == NULL) {
 		// codeql[cpp/memory-never-freed] busy_since's g_free notify frees it when the thread ends
@@ -648,7 +704,7 @@ file_by_digest (NemoCacheDb *db, const NemoFileId *id)
 
 	sqlite3_bind_blob (stmt, 1, id->digest, NEMO_CACHE_DIGEST_LEN, SQLITE_STATIC);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by checksum");
 }
 
 /* What this uri had last time, as long as the file under it hasn't changed. A row with a checksum that contradicts the one in hand isn't it either, whatever the size and time say. A guessed link counts only for a draw with no checksum, which is all a guess is good for. */
@@ -674,7 +730,7 @@ file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id, gboolean ta
 	bind_digest (stmt, 4, id);
 	bind_digest (stmt, 5, id);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by path");
 }
 
 /* Some other name with the same size and time, for its picture. It is a guess, and the only one available when nothing has read the file. With a checksum in hand there's no guessing: 2 files that differ can share both, as fixed-size formats with coarse times from zip, tar or FAT do. Only ever read through, so a wrong guess costs one wrong picture and nothing is written on its say. */
@@ -697,7 +753,7 @@ file_by_stat (NemoCacheDb *db, const NemoFileId *id)
 	sqlite3_bind_int64 (stmt, 1, id->mtime);
 	sqlite3_bind_int64 (stmt, 2, id->bytes);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by size and time");
 }
 
 static gint64
@@ -705,18 +761,11 @@ file_add (NemoCacheDb *db, const NemoFileId *id)
 {
 	static const char sql[] = "INSERT INTO files (bytes, digest) VALUES (?, ?)";
 	sqlite3_stmt *stmt = prep (db, sql, "add file");
-	gboolean      ok;
-
-	if (stmt == NULL)
-		return 0;
 
 	sqlite3_bind_int64 (stmt, 1, id->bytes);
 	bind_digest (stmt, 2, id);
 
-	ok = db_ok (db, sqlite3_step (stmt), "add file");
-	sqlite3_finalize (stmt);
-
-	return ok ? sqlite3_last_insert_rowid (db->handle) : 0;
+	return run (db, stmt, "add file") ? sqlite3_last_insert_rowid (db->handle) : 0;
 }
 
 /* Fills in a checksum nobody had computed yet. Never replaces one, since 2
@@ -726,22 +775,15 @@ file_learn_digest (NemoCacheDb *db, gint64 file_id, const NemoFileId *id)
 {
 	static const char sql[] = "UPDATE files SET digest = ? WHERE id = ? AND digest IS NULL";
 	sqlite3_stmt *stmt;
-	gboolean      ok;
 
 	if (!id->has_digest)
 		return TRUE;
 
 	stmt = prep (db, sql, "set checksum");
-	if (stmt == NULL)
-		return FALSE;
-
 	sqlite3_bind_blob (stmt, 1, id->digest, NEMO_CACHE_DIGEST_LEN, SQLITE_STATIC);
 	sqlite3_bind_int64 (stmt, 2, file_id);
 
-	ok = db_ok (db, sqlite3_step (stmt), "set checksum");
-	sqlite3_finalize (stmt);
-
-	return ok;
+	return run (db, stmt, "set checksum");
 }
 
 /* One checksum is one set of contents, so one size. A record found by its
@@ -752,19 +794,12 @@ file_set_bytes (NemoCacheDb *db, gint64 file_id, const NemoFileId *id)
 {
 	static const char sql[] = "UPDATE files SET bytes = ? WHERE id = ? AND bytes <> ?";
 	sqlite3_stmt *stmt = prep (db, sql, "set size");
-	gboolean      ok;
-
-	if (stmt == NULL)
-		return FALSE;
 
 	sqlite3_bind_int64 (stmt, 1, id->bytes);
 	sqlite3_bind_int64 (stmt, 2, file_id);
 	sqlite3_bind_int64 (stmt, 3, id->bytes);
 
-	ok = db_ok (db, sqlite3_step (stmt), "set size");
-	sqlite3_finalize (stmt);
-
-	return ok;
+	return run (db, stmt, "set size");
 }
 
 /* The record for `id`, made if there is none. Never one found by size and time alone: what is written there would end up on another file's record. */
@@ -795,10 +830,6 @@ link_path (NemoCacheDb *db, const char *uri, gint64 file_id, gint64 mtime, gbool
 		" ON CONFLICT (uri) DO UPDATE SET file_id = excluded.file_id,"
 		" mtime = excluded.mtime, seen = excluded.seen, guessed = excluded.guessed";
 	sqlite3_stmt *stmt = prep (db, sql, "link");
-	gboolean      ok;
-
-	if (stmt == NULL)
-		return FALSE;
 
 	sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
 	sqlite3_bind_int64 (stmt, 2, file_id);
@@ -806,10 +837,7 @@ link_path (NemoCacheDb *db, const char *uri, gint64 file_id, gint64 mtime, gbool
 	sqlite3_bind_int64 (stmt, 4, g_get_real_time () / G_USEC_PER_SEC);
 	sqlite3_bind_int (stmt, 5, guessed ? 1 : 0);
 
-	ok = db_ok (db, sqlite3_step (stmt), "link");
-	sqlite3_finalize (stmt);
-
-	return ok;
+	return run (db, stmt, "link");
 }
 
 /* A pair of records turned out to be one file. Everything hanging off `from` moves to
@@ -825,36 +853,23 @@ fold_file (NemoCacheDb *db, gint64 from, gint64 to)
 	static const char move_paths[] = "UPDATE paths SET file_id = ? WHERE file_id = ?";
 	static const char drop_old[] = "DELETE FROM files WHERE id = ?";
 	sqlite3_stmt *stmt;
-	gboolean      ok = TRUE;
 
 	stmt = prep (db, take_thumb, "fold");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_int64 (stmt, 1, to);
 	sqlite3_bind_int64 (stmt, 2, from);
-	ok = db_ok (db, sqlite3_step (stmt), "fold");
-	sqlite3_finalize (stmt);
-	if (!ok)
+	if (!run (db, stmt, "fold"))
 		return FALSE;
 
 	stmt = prep (db, move_paths, "fold");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_int64 (stmt, 1, to);
 	sqlite3_bind_int64 (stmt, 2, from);
-	ok = db_ok (db, sqlite3_step (stmt), "fold");
-	sqlite3_finalize (stmt);
-	if (!ok)
+	if (!run (db, stmt, "fold"))
 		return FALSE;
 
 	stmt = prep (db, drop_old, "fold");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_int64 (stmt, 1, from);
-	ok = db_ok (db, sqlite3_step (stmt), "fold");
-	sqlite3_finalize (stmt);
 
-	return ok;
+	return run (db, stmt, "fold");
 }
 
 gboolean
@@ -912,7 +927,7 @@ nemo_cache_db_lookup_digest (NemoCacheDb *db,
 		sqlite3_bind_int64 (stmt, 2, mtime);
 		sqlite3_bind_int64 (stmt, 3, bytes);
 
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "read checksum")) {
 			const void *blob = sqlite3_column_blob (stmt, 0);
 			int         len = sqlite3_column_bytes (stmt, 0);
 
@@ -922,7 +937,7 @@ nemo_cache_db_lookup_digest (NemoCacheDb *db,
 			}
 		}
 
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 	}
 
 	g_mutex_unlock (&db->lock);
@@ -1045,7 +1060,7 @@ read_thumbnail (NemoCacheDb         *db,
 
 	sqlite3_bind_int64 (stmt, 1, file_id);
 
-	if (sqlite3_step (stmt) == SQLITE_ROW) {
+	if (next_row (db, stmt, "read thumbnail")) {
 		record->size   = sqlite3_column_int (stmt, 0);
 		record->width  = sqlite3_column_int (stmt, 1);
 		record->height = sqlite3_column_int (stmt, 2);
@@ -1064,7 +1079,7 @@ read_thumbnail (NemoCacheDb         *db,
 		found = TRUE;
 	}
 
-	sqlite3_finalize (stmt);
+	give_back (stmt);
 
 	return found;
 }
@@ -1095,14 +1110,11 @@ write_draws (NemoCacheDb *db, GHashTable *draws)
 
 	g_hash_table_iter_init (&iter, draws);
 	while (g_hash_table_iter_next (&iter, &uri, &count)) {
-		sqlite3_reset (stmt);
 		sqlite3_bind_int64 (stmt, 1, now);
 		sqlite3_bind_int64 (stmt, 2, (gint64) GPOINTER_TO_INT (count));
 		sqlite3_bind_text (stmt, 3, (const char *) uri, -1, SQLITE_STATIC);
-		db_ok (db, sqlite3_step (stmt), "draw count");
+		run (db, stmt, "draw count");
 	}
-
-	sqlite3_finalize (stmt);
 
 	return commit (db);
 }
@@ -1112,37 +1124,26 @@ static gboolean
 forget_one (NemoCacheDb *db, const char *uri)
 {
 	sqlite3_stmt *stmt;
-	gboolean      ok;
 	gint64        fid;
 
 	stmt = prep (db, FORGET_SQL, "forget thumbnail");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
-	ok = db_ok (db, sqlite3_step (stmt), "forget thumbnail");
-	sqlite3_finalize (stmt);
-	if (!ok)
+	if (!run (db, stmt, "forget thumbnail"))
 		return FALSE;
 
 	stmt = prep (db, FORGET_GUESS_SQL, "forget guess");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
-	ok = db_ok (db, sqlite3_step (stmt), "forget guess");
-	sqlite3_finalize (stmt);
-	if (!ok || sqlite3_changes (db->handle) == 0)
-		return ok;
+	if (!run (db, stmt, "forget guess"))
+		return FALSE;
+	if (sqlite3_changes (db->handle) == 0)
+		return TRUE;
 
 	fid = sqlite3_last_insert_rowid (db->handle);
 	stmt = prep (db, FORGET_GUESS_LINK_SQL, "forget guess");
-	if (stmt == NULL)
-		return FALSE;
 	sqlite3_bind_int64 (stmt, 1, fid);
 	sqlite3_bind_text (stmt, 2, uri, -1, SQLITE_STATIC);
-	ok = db_ok (db, sqlite3_step (stmt), "forget guess");
-	sqlite3_finalize (stmt);
 
-	return ok;
+	return run (db, stmt, "forget guess");
 }
 
 /* Called with the store's lock held. */
@@ -1304,10 +1305,8 @@ next_write_locked (void)
 }
 
 static gpointer
-writer_run (gpointer data)
+writer_run (G_GNUC_UNUSED gpointer data)
 {
-	(void) data;
-
 	g_mutex_lock (&queue_lock);
 
 	while (!writer_stop) {
@@ -1576,9 +1575,7 @@ nemo_cache_db_thumbnail_store (NemoCacheDb               *db,
 	sqlite3_bind_int64 (stmt, 6, record->stored > 0 ? record->stored : now);
 	sqlite3_bind_blob64 (stmt, 7, data, len, SQLITE_STATIC);
 
-	done = db_ok (db, sqlite3_step (stmt), "store thumbnail");
-	sqlite3_finalize (stmt);
-
+	done = run (db, stmt, "store thumbnail");
 	if (done)
 		done = link_path (db, uri, fid, id->mtime, FALSE);
 
@@ -1658,7 +1655,7 @@ nemo_cache_db_thumbnail_stats (NemoCacheDb *db,
 	if (stmt != NULL) {
 		sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
 
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "draw stats")) {
 			if (renders != NULL)
 				*renders = sqlite3_column_int64 (stmt, 0);
 			if (rendered != NULL)
@@ -1666,7 +1663,7 @@ nemo_cache_db_thumbnail_stats (NemoCacheDb *db,
 			found = TRUE;
 		}
 
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 	}
 
 	g_mutex_unlock (&db->lock);
@@ -1728,13 +1725,13 @@ nemo_cache_db_usage (NemoCacheDb *db, gint64 *n_thumbnails, gint64 *bytes)
 
 	stmt = prep (db, sql, "usage");
 	if (stmt != NULL) {
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "usage")) {
 			if (n_thumbnails != NULL)
 				*n_thumbnails = sqlite3_column_int64 (stmt, 0);
 			if (bytes != NULL)
 				*bytes = sqlite3_column_int64 (stmt, 1);
 		}
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 	}
 
 	g_mutex_unlock (&db->lock);
@@ -1802,8 +1799,7 @@ nemo_cache_db_close (void)
 	g_mutex_lock (&db->lock);
 
 	write_out (db);
-	sqlite3_close (db->handle);
-	db->handle = NULL;
+	close_handle (db);
 
 	g_mutex_unlock (&db->lock);
 	g_mutex_clear (&db->lock);
@@ -1843,7 +1839,6 @@ claim_pass (NemoCacheDb *db, const NemoCachePruneRules *rules, gint64 *due)
 	gint64        owner = 0, heartbeat = 0;
 	gint64        me = (gint64) getpid ();
 	gboolean      found = FALSE;
-	gboolean      ok;
 
 	/* Another copy writing for longer than the busy timeout is another copy
 	 * busy, not an error. */
@@ -1852,13 +1847,13 @@ claim_pass (NemoCacheDb *db, const NemoCachePruneRules *rules, gint64 *due)
 
 	stmt = prep (db, read_sql, "read prune state");
 	if (stmt != NULL) {
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "read prune state")) {
 			owner     = sqlite3_column_int64 (stmt, 0);
 			heartbeat = sqlite3_column_int64 (stmt, 1);
 			*due      = sqlite3_column_int64 (stmt, 2);
 			found = TRUE;
 		}
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 	}
 
 	if (!found) {
@@ -1877,18 +1872,10 @@ claim_pass (NemoCacheDb *db, const NemoCachePruneRules *rules, gint64 *due)
 	}
 
 	stmt = prep (db, take_sql, "claim prune");
-	if (stmt == NULL) {
-		rollback (db);
-		return CLAIM_ERROR;
-	}
-
 	sqlite3_bind_int64 (stmt, 1, me);
 	sqlite3_bind_int64 (stmt, 2, wall_secs ());
 	sqlite3_bind_int64 (stmt, 3, wall_secs ());
-	ok = db_ok (db, sqlite3_step (stmt), "claim prune");
-	sqlite3_finalize (stmt);
-
-	if (!ok) {
+	if (!run (db, stmt, "claim prune")) {
 		rollback (db);
 		return CLAIM_ERROR;
 	}
@@ -1928,31 +1915,20 @@ make_way (NemoCacheDb *db, GCancellable *cancellable)
 	}
 }
 
-/* Called inside each batch's transaction. Stamps the claim so nobody takes it
- * for a dead one, and returns false if somebody already has - a pass that
- * stalled past the stale limit mustn't go on beside the one that took
- * over. */
+/* Called inside each batch's transaction. Stamps the claim so nobody takes it for a dead one, and returns false if somebody already has - a pass that stalled past the stale limit mustn't go on beside the one that took over. */
 static gboolean
 still_ours (NemoCacheDb *db)
 {
 	static const char sql[] = "UPDATE prune SET heartbeat = ? WHERE id = 1 AND owner = ?";
 	sqlite3_stmt *stmt = prep (db, sql, "prune heartbeat");
-	gboolean      ok;
-
-	if (stmt == NULL)
-		return FALSE;
 
 	sqlite3_bind_int64 (stmt, 1, wall_secs ());
 	sqlite3_bind_int64 (stmt, 2, (gint64) getpid ());
-	ok = db_ok (db, sqlite3_step (stmt), "prune heartbeat")
-		&& sqlite3_changes (db->handle) == 1;
-	sqlite3_finalize (stmt);
 
-	return ok;
+	return run (db, stmt, "prune heartbeat") && sqlite3_changes (db->handle) == 1;
 }
 
-/* Lets go of the claim. A finished pass records what it did and when the next
- * one is due; a `due` below zero leaves the old time alone. */
+/* Lets go of the claim. A finished pass records what it did and when the next one is due; a `due` below zero leaves the old time alone. */
 static void
 release_pass (NemoCacheDb *db, gboolean finished, gint64 removed, gint64 due)
 {
@@ -1965,9 +1941,6 @@ release_pass (NemoCacheDb *db, gboolean finished, gint64 removed, gint64 due)
 	gint64        me = (gint64) getpid ();
 
 	stmt = prep (db, finished ? done_sql : stop_sql, "release prune");
-	if (stmt == NULL)
-		return;
-
 	if (finished) {
 		sqlite3_bind_int64 (stmt, 1, wall_secs ());
 		sqlite3_bind_int64 (stmt, 2, me);
@@ -1979,8 +1952,7 @@ release_pass (NemoCacheDb *db, gboolean finished, gint64 removed, gint64 due)
 		sqlite3_bind_int64 (stmt, 2, me);
 	}
 
-	db_ok (db, sqlite3_step (stmt), "release prune");
-	sqlite3_finalize (stmt);
+	run (db, stmt, "release prune");
 }
 
 /* quick_check rather than integrity_check: it skips matching every index
@@ -2011,7 +1983,7 @@ integrity_ok (NemoCacheDb *db)
 		db_ok (db, rc, "check");
 	}
 
-	sqlite3_finalize (stmt);
+	give_back (stmt);
 
 	return ok;
 }
@@ -2056,6 +2028,51 @@ local_file_is_gone (const char *uri, GHashTable *folders)
 	return state == FOLDER_THERE && !g_file_test (path, G_FILE_TEST_EXISTS);
 }
 
+/* Ends one of the prune's transactions. One that went well is committed and makes way for anyone waiting, the rest is rolled back. */
+static gboolean
+end_step (NemoCacheDb *db, gboolean ok, GCancellable *cancellable)
+{
+	if (!ok) {
+		rollback (db);
+		return FALSE;
+	}
+
+	if (!commit (db))
+		return FALSE;
+
+	make_way (db, cancellable);
+
+	return TRUE;
+}
+
+/* Runs `sql` for each row number, in one transaction. `cutoff` is for a query that takes one. */
+static gboolean
+drop_names (NemoCacheDb  *db,
+	    GCancellable *cancellable,
+	    const char   *sql,
+	    GArray       *rowids,
+	    gint64        cutoff,
+	    const char   *what)
+{
+	sqlite3_stmt *stmt;
+	gboolean      ok;
+	guint         i;
+
+	if (!begin_step (db))
+		return FALSE;
+
+	stmt = still_ours (db) ? prep (db, sql, what) : NULL;
+	ok = stmt != NULL;
+	for (i = 0; ok && i < rowids->len; i++) {
+		sqlite3_bind_int64 (stmt, 1, g_array_index (rowids, gint64, i));
+		if (sqlite3_bind_parameter_count (stmt) > 1)
+			sqlite3_bind_int64 (stmt, 2, cutoff);
+		ok = run (db, stmt, what);
+	}
+
+	return end_step (db, ok, cancellable);
+}
+
 /* Forgets the names of local files that are gone. What they pointed at goes in
  * the next step, once nothing points at it. The files are asked about with no
  * transaction open, since that part can be slow. */
@@ -2072,7 +2089,6 @@ drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 	g_autoptr (GArray)     rowids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	sqlite3_stmt          *stmt;
 	gint64                 after = 0;
-	gboolean               ok = TRUE;
 	guint                  i;
 	int                    rc;
 
@@ -2092,7 +2108,7 @@ drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 			g_array_append_val (rowids, rowid);
 			g_ptr_array_add (uris, g_strdup ((const char *) sqlite3_column_text (stmt, 1)));
 		}
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 
 		/* A listing cut short by an error isn't the end of the table. */
 		if (!db_ok (db, rc, "list paths"))
@@ -2110,30 +2126,8 @@ drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 				g_array_append_val (gone, g_array_index (rowids, gint64, i));
 		}
 
-		if (gone->len > 0) {
-			if (!begin_step (db))
-				return FALSE;
-			ok = still_ours (db);
-
-			stmt = ok ? prep (db, drop_sql, "drop path") : NULL;
-			ok = ok && stmt != NULL;
-			for (i = 0; ok && i < gone->len; i++) {
-				sqlite3_reset (stmt);
-				sqlite3_bind_int64 (stmt, 1, g_array_index (gone, gint64, i));
-				ok = db_ok (db, sqlite3_step (stmt), "drop path");
-			}
-			sqlite3_finalize (stmt);
-
-			if (ok)
-				ok = commit (db);
-			else
-				rollback (db);
-
-			if (!ok)
-				return FALSE;
-
-			make_way (db, cancellable);
-		}
+		if (gone->len > 0 && !drop_names (db, cancellable, drop_sql, gone, 0, "drop path"))
+			return FALSE;
 
 		if (rowids->len < PRUNE_BATCH)
 			break;
@@ -2180,8 +2174,6 @@ drop_bare_paths (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff)
 	g_autoptr (GArray) rowids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	sqlite3_stmt      *stmt;
 	gint64             after = 0;
-	gboolean           ok;
-	guint              i;
 	int                rc;
 
 	for (;;) {
@@ -2201,7 +2193,7 @@ drop_bare_paths (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff)
 
 			g_array_append_val (rowids, rowid);
 		}
-		sqlite3_finalize (stmt);
+		give_back (stmt);
 
 		if (!db_ok (db, rc, "list bare paths"))
 			return FALSE;
@@ -2210,29 +2202,8 @@ drop_bare_paths (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff)
 
 		after = g_array_index (rowids, gint64, rowids->len - 1);
 
-		if (!begin_step (db))
+		if (!drop_names (db, cancellable, drop_sql, rowids, cutoff, "drop bare path"))
 			return FALSE;
-		ok = still_ours (db);
-
-		stmt = ok ? prep (db, drop_sql, "drop bare path") : NULL;
-		ok = ok && stmt != NULL;
-		for (i = 0; ok && i < rowids->len; i++) {
-			sqlite3_reset (stmt);
-			sqlite3_bind_int64 (stmt, 1, g_array_index (rowids, gint64, i));
-			sqlite3_bind_int64 (stmt, 2, cutoff);
-			ok = db_ok (db, sqlite3_step (stmt), "drop bare path");
-		}
-		sqlite3_finalize (stmt);
-
-		if (ok)
-			ok = commit (db);
-		else
-			rollback (db);
-
-		if (!ok)
-			return FALSE;
-
-		make_way (db, cancellable);
 
 		if (rowids->len < PRUNE_BATCH)
 			return TRUE;
@@ -2246,9 +2217,14 @@ typedef struct {
 	gboolean full;
 } Batch;
 
-/* Steps a pick whose rows are a file id and the size of its thumbnail, until
- * the batch is full: PRUNE_BATCH rows or `max_bytes` of thumbnails. A full
- * batch means there may be more. Finalizes the statement either way. */
+/* One of the prune's rules for thumbnails: what to take next, the word for messages, and whether the file records go too. */
+typedef struct {
+	const char *sql;
+	const char *what;
+	gboolean    records;
+} Pick;
+
+/* Steps a pick whose rows are a file id and the size of its thumbnail, until the batch is full: PRUNE_BATCH rows or `max_bytes` of thumbnails. A full batch means there may be more. Gives the statement back either way. */
 static gboolean
 pick_batch (NemoCacheDb *db, sqlite3_stmt *stmt, gint64 max_bytes, Batch *batch, const char *what)
 {
@@ -2271,13 +2247,12 @@ pick_batch (NemoCacheDb *db, sqlite3_stmt *stmt, gint64 max_bytes, Batch *batch,
 		}
 	}
 
-	sqlite3_finalize (stmt);
+	give_back (stmt);
 
 	return db_ok (db, rc, what);
 }
 
-/* Runs `sql`, which takes one id, for each id in the batch, and adds up the
- * rows it changed. */
+/* Runs `sql`, which takes one id, for each id in the batch, and adds up the rows it changed. */
 static gboolean
 delete_each (NemoCacheDb *db, const char *sql, const Batch *batch, gint64 *changed, const char *what)
 {
@@ -2293,33 +2268,43 @@ delete_each (NemoCacheDb *db, const char *sql, const Batch *batch, gint64 *chang
 		return FALSE;
 
 	for (i = 0; ok && i < batch->ids->len; i++) {
-		sqlite3_reset (stmt);
 		sqlite3_bind_int64 (stmt, 1, g_array_index (batch->ids, gint64, i));
-		ok = db_ok (db, sqlite3_step (stmt), what);
+		ok = run (db, stmt, what);
 		if (ok && changed != NULL)
 			*changed += sqlite3_changes (db->handle);
 	}
 
-	sqlite3_finalize (stmt);
-
 	return ok;
 }
 
-/* Commits a batch that went well and makes way for anyone waiting, or rolls
- * it back. */
+/* Picks and deletes one batch, in one transaction. `bound` is for a query that takes one. */
 static gboolean
-end_batch (NemoCacheDb *db, gboolean ok, const Batch *batch, GCancellable *cancellable)
+take_batch (NemoCacheDb  *db,
+	    GCancellable *cancellable,
+	    const Pick   *pick,
+	    gint64        bound,
+	    gint64        max_bytes,
+	    Batch        *batch,
+	    gint64       *removed)
 {
-	if (!ok) {
-		rollback (db);
-		return FALSE;
-	}
+	sqlite3_stmt *stmt;
+	gboolean      ok;
 
-	if (!commit (db))
+	if (!begin_step (db))
+		return FALSE;
+
+	stmt = still_ours (db) ? prep (db, pick->sql, pick->what) : NULL;
+	if (stmt != NULL && sqlite3_bind_parameter_count (stmt) > 0)
+		sqlite3_bind_int64 (stmt, 1, bound);
+
+	ok = stmt != NULL && pick_batch (db, stmt, max_bytes, batch, pick->what)
+		&& delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", batch, removed, pick->what)
+		&& (!pick->records || delete_each (db, "DELETE FROM files WHERE id = ?", batch, NULL, pick->what));
+
+	if (!end_step (db, ok, cancellable))
 		return FALSE;
 
 	db->largest_batch = MAX (db->largest_batch, batch->bytes);
-	make_way (db, cancellable);
 
 	return TRUE;
 }
@@ -2332,29 +2317,19 @@ drop_orphans (NemoCacheDb *db, GCancellable *cancellable, gint64 *removed)
 {
 	/* By id from where the last batch stopped, so a batch doesn't walk again
 	 * past every record the ones before it kept. */
-	static const char pick_sql[] =
+	static const Pick orphans = {
 		"SELECT f.id, IFNULL ((SELECT LENGTH (image) FROM thumbnails t WHERE t.file_id = f.id), 0)"
 		" FROM files f WHERE f.id > ? AND NOT EXISTS (SELECT 1 FROM paths p WHERE p.file_id = f.id)"
-		" ORDER BY f.id LIMIT " G_STRINGIFY (PRUNE_BATCH);
+		" ORDER BY f.id LIMIT " G_STRINGIFY (PRUNE_BATCH),
+		"orphans", TRUE
+	};
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
 	gint64             after = 0;
-	gboolean           ok;
 
 	do {
-		if (g_cancellable_is_cancelled (cancellable) || !begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, pick_sql, "orphans") : NULL;
-		if (stmt != NULL)
-			sqlite3_bind_int64 (stmt, 1, after);
-		ok = stmt != NULL && pick_batch (db, stmt, PRUNE_BATCH_BYTES, &batch, "orphans");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, removed, "orphans");
-		ok = ok && delete_each (db, "DELETE FROM files WHERE id = ?", &batch, NULL, "orphans");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (g_cancellable_is_cancelled (cancellable)
+		    || !take_batch (db, cancellable, &orphans, after, PRUNE_BATCH_BYTES, &batch, removed))
 			return FALSE;
 		if (batch.ids->len > 0)
 			after = g_array_index (batch.ids, gint64, batch.ids->len - 1);
@@ -2368,23 +2343,13 @@ drop_orphans (NemoCacheDb *db, GCancellable *cancellable, gint64 *removed)
 static gboolean
 drop_old (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff, gint64 *removed)
 {
+	static const Pick  old = { OLDER_THAN_SQL, "drop old", FALSE };
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
-	gboolean           ok;
 
 	do {
-		if (g_cancellable_is_cancelled (cancellable) || !begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, OLDER_THAN_SQL, "drop old") : NULL;
-		if (stmt != NULL)
-			sqlite3_bind_int64 (stmt, 1, cutoff);
-		ok = stmt != NULL && pick_batch (db, stmt, PRUNE_BATCH_BYTES, &batch, "drop old");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, removed, "drop old");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (g_cancellable_is_cancelled (cancellable)
+		    || !take_batch (db, cancellable, &old, cutoff, PRUNE_BATCH_BYTES, &batch, removed))
 			return FALSE;
 	} while (batch.full);
 
@@ -2396,7 +2361,7 @@ pragma_int (NemoCacheDb *db, const char *sql)
 {
 	sqlite3_stmt *stmt = prep (db, sql, "size");
 
-	return stmt != NULL ? step_id (stmt) : -1;
+	return stmt != NULL ? step_id (db, stmt, "size") : -1;
 }
 
 /* What the file takes, not counting pages it has already freed. */
@@ -2417,11 +2382,10 @@ used_bytes (NemoCacheDb *db)
 static gboolean
 drop_to_size (NemoCacheDb *db, GCancellable *cancellable, gint64 max_bytes, gint64 *removed)
 {
+	static const Pick  oldest = { OLDEST_SQL, "drop oldest", FALSE };
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
 	gint64             used;
-	gboolean           ok;
 
 	for (;;) {
 		if (g_cancellable_is_cancelled (cancellable))
@@ -2433,16 +2397,7 @@ drop_to_size (NemoCacheDb *db, GCancellable *cancellable, gint64 max_bytes, gint
 		if (used <= max_bytes)
 			return TRUE;
 
-		if (!begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, OLDEST_SQL, "pick oldest") : NULL;
-		ok = stmt != NULL
-			&& pick_batch (db, stmt, MIN (used - max_bytes, PRUNE_BATCH_BYTES), &batch, "pick oldest");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, NULL, "drop oldest");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (!take_batch (db, cancellable, &oldest, 0, MIN (used - max_bytes, PRUNE_BATCH_BYTES), &batch, NULL))
 			return FALSE;
 
 		/* Nothing left to take, and what is over is names and records. */
@@ -2602,7 +2557,7 @@ nemo_cache_db_prune (const NemoCachePruneRules *rules,
 	}
 
 out:
-	sqlite3_close (pruner.handle);
+	close_handle (&pruner);
 	last_largest_batch = pruner.largest_batch;
 
 	if (removed_out != NULL)
@@ -2631,10 +2586,10 @@ add_pick_cost (NemoCacheDb *db, const char *sql, gint64 *rows_walked, gint64 *so
 	while ((rc = sqlite3_step (stmt)) == SQLITE_ROW)
 		;
 
-	*rows_walked += sqlite3_stmt_status (stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, FALSE);
-	*sorts += sqlite3_stmt_status (stmt, SQLITE_STMTSTATUS_SORT, FALSE);
+	*rows_walked += sqlite3_stmt_status (stmt, SQLITE_STMTSTATUS_FULLSCAN_STEP, TRUE);
+	*sorts += sqlite3_stmt_status (stmt, SQLITE_STMTSTATUS_SORT, TRUE);
 
-	sqlite3_finalize (stmt);
+	give_back (stmt);
 
 	return db_ok (db, rc, "pick cost");
 }

@@ -216,3 +216,15 @@ nemo_file_digest_write_attr (GFile *file, gint64 bytes, gint64 mtime, const guin
 
 	return nemo_file_xattr_set (file, ATTR_MTIME, stored_mtime);
 }
+
+gboolean
+nemo_file_digest_update_attr (GFile *file, gint64 bytes, gint64 mtime, const guint8 *digest)
+{
+	guint8 there[NEMO_CACHE_DIGEST_LEN];
+
+	if (nemo_file_digest_read_attr (file, bytes, mtime, there) && memcmp (there, digest, sizeof there) == 0) {
+		return TRUE;
+	}
+
+	return nemo_file_digest_write_attr (file, bytes, mtime, digest);
+}

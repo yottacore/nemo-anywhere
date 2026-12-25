@@ -47,11 +47,13 @@
 #include <glib/gstdio.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <X11/Xlib.h>
-#include <X11/Xatom.h>
 
 #include <libnemo-private/nemo-cache-db.h>
 
+#include "test-preload.h"
+#include "test-bus.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
 #include "test-check.h"
 
 #define PICTURES 12
@@ -73,14 +75,6 @@ wait_for_draws (void)
 /* A quit isn't timed here, and a loaded box folding the journal back in has
    gone past 20 s (2026101513290717). */
 #define EXIT_SECS 60
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
 
 /* What a copy that won't quit is doing, so a failure says where it hangs
    (2026102411433800): each thread's name, state and CPU time, then every
@@ -153,6 +147,11 @@ wait_exit (GPid pid, int seconds)
 	int i, status = 0;
 	int tenths = (int) (seconds * 10 * test_slowness ());
 
+	/* It never started. waitpid and kill take 0 for this whole process group. */
+	if (pid <= 0) {
+		return FALSE;
+	}
+
 	for (i = 0; i < tenths; i++) {
 		pid_t got = waitpid (pid, &status, WNOHANG);
 
@@ -174,24 +173,19 @@ wait_exit (GPid pid, int seconds)
 	return FALSE;
 }
 
-static void
-stop (GPid pid)
-{
-	int i;
+typedef struct {
+	const char  *exe;
+	Display     *display;
+	NemoCacheDb *db;
+	char        *db_path;
+} Run;
 
-	if (pid <= 0 || !alive (pid)) {
-		return;
-	}
-	kill (pid, SIGTERM);
-	for (i = 0; i < 50 && alive (pid); i++) {
-		g_usleep (100 * 1000);
-	}
-}
+static Run run;
 
 static GPid
-launch (const char *exe, const char *arg)
+launch (const char *arg)
 {
-	char *argv[] = { (char *) exe, (char *) arg, NULL };
+	char *argv[] = { (char *) run.exe, (char *) arg, NULL };
 	GError *error = NULL;
 	GPid pid = 0;
 
@@ -203,99 +197,19 @@ launch (const char *exe, const char *arg)
 	return pid;
 }
 
-/* Other tests share the display, so a window from the list can be gone before
- * it is read. Xlib's default handler exits on that BadWindow. */
-static int
-ignore_x_error (G_GNUC_UNUSED Display *display, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
 static gboolean
-window_of (Display *display, Window window, Atom pid_atom, GPid pid)
+wait_window (GPid pid, int seconds)
 {
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
+	gint64 end = test_deadline (seconds);
 
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-/* The mapped top-level window pid owns, or None. */
-static Window
-find_window (Display *display, GPid pid)
-{
-	Window root, parent, *children = NULL;
-	Window found = None;
-	unsigned int n = 0, i;
-
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-
-		for (i = 0; i < n && found == None; i++) {
-			if (window_of (display, children[i], pid_atom, pid)) {
-				found = children[i];
-			}
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-
-	return found;
-}
-
-static gboolean
-wait_window (Display *display, GPid pid, int seconds)
-{
-	int i;
-
-	for (i = 0; i < seconds * 10 && alive (pid); i++) {
-		if (find_window (display, pid) != None) {
+	while (test_alive (pid) && g_get_monotonic_time () < end) {
+		if (test_x11_window_of (run.display, pid) != None) {
 			return TRUE;
 		}
 		g_usleep (100 * 1000);
 	}
 
 	return FALSE;
-}
-
-/* What the window manager sends when the close button is clicked. */
-static gboolean
-close_window (Display *display, GPid pid)
-{
-	Window window = find_window (display, pid);
-	XEvent event;
-
-	if (window == None) {
-		return FALSE;
-	}
-
-	memset (&event, 0, sizeof (event));
-	event.xclient.type = ClientMessage;
-	event.xclient.window = window;
-	event.xclient.message_type = XInternAtom (display, "WM_PROTOCOLS", False);
-	event.xclient.format = 32;
-	event.xclient.data.l[0] = (long) XInternAtom (display, "WM_DELETE_WINDOW", False);
-	event.xclient.data.l[1] = CurrentTime;
-
-	XSendEvent (display, window, False, NoEventMask, &event);
-	XFlush (display);
-
-	return TRUE;
 }
 
 /* Sizes and shades differ, so no 2 are the same file. Dated well back, since
@@ -329,12 +243,12 @@ make_pictures (const char *folder, int count, int scale)
 }
 
 static gboolean
-all_stored (NemoCacheDb *db, char **uris)
+all_stored (char **uris)
 {
 	int i;
 
 	for (i = 0; uris[i] != NULL; i++) {
-		if (!nemo_cache_db_thumbnail_stats (db, uris[i], NULL, NULL)) {
+		if (!nemo_cache_db_thumbnail_stats (run.db, uris[i], NULL, NULL)) {
 			return FALSE;
 		}
 	}
@@ -343,12 +257,12 @@ all_stored (NemoCacheDb *db, char **uris)
 }
 
 static gboolean
-wait_stored (NemoCacheDb *db, char **uris, int seconds)
+wait_stored (char **uris, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10; i++) {
-		if (all_stored (db, uris)) {
+	while (g_get_monotonic_time () < end) {
+		if (all_stored (uris)) {
 			return TRUE;
 		}
 		g_usleep (100 * 1000);
@@ -358,13 +272,14 @@ wait_stored (NemoCacheDb *db, char **uris, int seconds)
 }
 
 static gboolean
-wait_any_stored (NemoCacheDb *db, char **uris, int seconds)
+wait_any_stored (char **uris, int seconds)
 {
-	int i, j;
+	gint64 end = test_deadline (seconds);
+	int j;
 
-	for (i = 0; i < seconds * 100; i++) {
+	while (g_get_monotonic_time () < end) {
 		for (j = 0; uris[j] != NULL; j++) {
-			if (nemo_cache_db_thumbnail_stats (db, uris[j], NULL, NULL)) {
+			if (nemo_cache_db_thumbnail_stats (run.db, uris[j], NULL, NULL)) {
 				return TRUE;
 			}
 		}
@@ -376,13 +291,13 @@ wait_any_stored (NemoCacheDb *db, char **uris, int seconds)
 
 /* Draws counted in the file for each picture. */
 static void
-read_counts (NemoCacheDb *db, char **uris, gint64 *counts)
+read_counts (char **uris, gint64 *counts)
 {
 	int i;
 
 	for (i = 0; uris[i] != NULL; i++) {
 		counts[i] = -1;
-		check (nemo_cache_db_thumbnail_stats (db, uris[i], &counts[i], NULL));
+		check (nemo_cache_db_thumbnail_stats (run.db, uris[i], &counts[i], NULL));
 	}
 }
 
@@ -403,9 +318,9 @@ all_went_up (const gint64 *before, const gint64 *after)
 }
 
 static gboolean
-journal_empty (const char *db_path)
+journal_empty (void)
 {
-	char *wal = g_strconcat (db_path, "-wal", NULL);
+	char *wal = g_strconcat (run.db_path, "-wal", NULL);
 	GStatBuf info;
 	gboolean empty;
 
@@ -418,71 +333,110 @@ journal_empty (const char *db_path)
 	return empty;
 }
 
-/* Same as the instances test: meson turns the bus off for every test. */
-static gboolean
-ensure_session_bus (int argc, char *argv[])
+/* A run that never touches the store must not make one on its way out. */
+static void
+check_version_leaves_no_store (void)
 {
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
-	int i;
+	char *version_argv[] = { (char *) run.exe, (char *) "--version", NULL };
+	int status = -1;
 
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
-		return TRUE;
-	}
+	check (g_spawn_sync (NULL, version_argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
+	check (WIFEXITED (status) && WEXITSTATUS (status) == 0);
+	check (!g_file_test (run.db_path, G_FILE_TEST_EXISTS));
+}
 
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
-		return FALSE;
-	}
+static GPid
+open_window (const char *folder)
+{
+	GPid pid = launch (folder);
 
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return FALSE;
-	}
+	check (pid > 0);
+	check (wait_window (pid, 30));
 
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
+	return pid;
+}
 
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
-	}
+static void
+closes_clean (GPid pid)
+{
+	check (wait_exit (pid, EXIT_SECS));
+	check (journal_empty ());
+}
 
-	execv (dbus_run, relaunch);
+/* Closed while thumbnails are still being made. The ones in hand are finished and stored on the way out, and the journal is folded in after them. */
+static void
+check_quit_while_busy (const char *folder, char **uris)
+{
+	GPid pid = open_window (folder);
 
-	g_free (relaunch);
-	g_free (dbus_run);
+	check (wait_any_stored (uris, 60));
+	check (!all_stored (uris));
+	check (test_x11_close (run.display, pid));
+	closes_clean (pid);
+}
 
-	return FALSE;
+/* The first run on the small set makes the thumbnails. Closing it with them stored leaves rows in the journal that only the quit folds back in. */
+static void
+check_quit_with_new (const char *folder, char **uris, gint64 *counts)
+{
+	GPid pid = open_window (folder);
+
+	check (wait_stored (uris, 60));
+	check (test_x11_close (run.display, pid));
+	closes_clean (pid);
+	read_counts (uris, counts);
+}
+
+/* The second draws them from the store and is closed the same way, well inside the time the counts would sit in memory. */
+static void
+check_quit_after_draws (const char *folder, char **uris, const gint64 *before, gint64 *counts)
+{
+	GPid pid = open_window (folder);
+
+	wait_for_draws ();
+	check (test_x11_close (run.display, pid));
+	closes_clean (pid);
+	read_counts (uris, counts);
+	check (all_went_up (before, counts));
+}
+
+/* The third is taken down by another copy's --quit. */
+static void
+check_quit_from_another (const char *folder, char **uris, const gint64 *before)
+{
+	gint64 counts[PICTURES] = { 0 };
+	GPid pid = open_window (folder);
+	GPid quitter;
+
+	wait_for_draws ();
+	quitter = launch ("--quit");
+	check (quitter > 0);
+	check (wait_exit (quitter, EXIT_SECS));
+	closes_clean (pid);
+	read_counts (uris, counts);
+	check (all_went_up (before, counts));
 }
 
 int
 main (int argc, char *argv[])
 {
-	const char *exe;
-	char *root, *folder, *busy_folder, *db_path;
+	char *root, *folder, *busy_folder;
 	char **uris, **busy_uris;
-	Display *display;
-	NemoCacheDb *db = NULL;
-	gint64 made[PICTURES] = { 0 }, drawn[PICTURES] = { 0 }, quit[PICTURES] = { 0 };
+	gint64 made[PICTURES] = { 0 }, drawn[PICTURES] = { 0 };
 	gboolean with_bus;
-	GPid pid = 0;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
 		return 1;
 	}
-	exe = argv[1];
+	run.exe = argv[1];
 
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");
 		return 77;
 	}
 
-	with_bus = ensure_session_bus (argc, argv);
+	with_bus = test_session_bus (argc, argv);
 
 	/* The program run here inherits this, so its settings and cache are in
 	 * the scratch dir too. */
@@ -492,107 +446,41 @@ main (int argc, char *argv[])
 	uris = make_pictures (folder, PICTURES, 1);
 	busy_folder = g_build_filename (root, "busy", NULL);
 	busy_uris = make_pictures (busy_folder, BUSY_PICTURES, 6);
-	db_path = nemo_cache_db_path ();
-	check (db_path != NULL);
-	if (db_path == NULL) {
+	run.db_path = nemo_cache_db_path ();
+	check (run.db_path != NULL);
+	if (run.db_path == NULL) {
 		return EXIT_FAILURE;
 	}
 
-	XSetErrorHandler (ignore_x_error);
-	display = XOpenDisplay (NULL);
-	if (display == NULL) {
+	XSetErrorHandler (test_x11_ignore_error);
+	run.display = XOpenDisplay (NULL);
+	if (run.display == NULL) {
 		g_print ("SKIP: display will not open\n");
 		return 77;
 	}
 
-	/* A run that never touches the store must not make one on its way out. */
-	{
-		char *version_argv[] = { (char *) exe, (char *) "--version", NULL };
-		int status = -1;
-
-		check (g_spawn_sync (NULL, version_argv, NULL,
-				     G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-				     NULL, NULL, NULL, NULL, &status, NULL));
-		check (WIFEXITED (status) && WEXITSTATUS (status) == 0);
-		check (!g_file_test (db_path, G_FILE_TEST_EXISTS));
-	}
+	check_version_leaves_no_store ();
 
 	/* Made before the program starts, so the program's own setup of a new
 	 * file isn't part of what is timed here. */
-	db = nemo_cache_db_get ();
-	check (db != NULL);
-	if (db == NULL) {
-		goto out;
+	run.db = nemo_cache_db_get ();
+	check (run.db != NULL);
+	if (run.db != NULL) {
+		check_quit_while_busy (busy_folder, busy_uris);
+		check_quit_with_new (folder, uris, made);
+		check_quit_after_draws (folder, uris, made, drawn);
+		if (with_bus) {
+			check_quit_from_another (folder, uris, drawn);
+		} else {
+			g_print ("no session bus: --quit not checked\n");
+		}
 	}
 
-	/* Closed while thumbnails are still being made. The ones in hand are
-	 * finished and stored on the way out, and the journal is folded in after
-	 * them. */
-	pid = launch (exe, busy_folder);
-	check (pid > 0);
-	check (wait_window (display, pid, 30));
-	check (wait_any_stored (db, busy_uris, 60));
-	check (!all_stored (db, busy_uris));
-	check (close_window (display, pid));
-	check (wait_exit (pid, EXIT_SECS));
-	check (journal_empty (db_path));
-
-	/* First run on the small set makes the thumbnails. Closing it with them
-	 * stored leaves rows in the journal that only the quit folds back in. */
-	pid = launch (exe, folder);
-	check (pid > 0);
-	check (wait_window (display, pid, 30));
-	check (wait_stored (db, uris, 60));
-
-	check (close_window (display, pid));
-	check (wait_exit (pid, EXIT_SECS));
-	check (journal_empty (db_path));
-	read_counts (db, uris, made);
-
-	/* Second run draws them from the store and is closed the same way, well
-	 * inside the time the counts would sit in memory. */
-	pid = launch (exe, folder);
-	check (pid > 0);
-	check (wait_window (display, pid, 30));
-	wait_for_draws ();
-
-	check (close_window (display, pid));
-	check (wait_exit (pid, EXIT_SECS));
-	pid = 0;
-	check (journal_empty (db_path));
-	read_counts (db, uris, drawn);
-	check (all_went_up (made, drawn));
-
-	if (!with_bus) {
-		g_print ("no session bus: --quit not checked\n");
-		goto out;
-	}
-
-	/* Third run is taken down by another copy's --quit. */
-	pid = launch (exe, folder);
-	check (pid > 0);
-	check (wait_window (display, pid, 30));
-	wait_for_draws ();
-
-	{
-		GPid quitter = launch (exe, "--quit");
-
-		check (quitter > 0);
-		check (wait_exit (quitter, EXIT_SECS));
-	}
-	check (wait_exit (pid, EXIT_SECS));
-	pid = 0;
-	check (journal_empty (db_path));
-	read_counts (db, uris, quit);
-	check (all_went_up (drawn, quit));
-
-out:
-	stop (pid);
-	XCloseDisplay (display);
+	XCloseDisplay (run.display);
 	g_strfreev (uris);
 	g_strfreev (busy_uris);
 	g_free (busy_folder);
-	g_free (db_path);
+	g_free (run.db_path);
 	g_free (folder);
 	g_free (root);
 

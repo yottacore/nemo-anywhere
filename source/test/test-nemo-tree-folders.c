@@ -23,6 +23,7 @@
 #include <unistd.h>
 #endif
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -114,6 +115,14 @@ iter_for (const char *relative, GtkTreeIter *iter)
 }
 
 static gboolean
+is_listed (const char *relative)
+{
+	GtkTreeIter iter;
+
+	return iter_for (relative, &iter);
+}
+
+static gboolean
 has_child (const char *relative)
 {
 	GtkTreeIter iter;
@@ -164,23 +173,12 @@ expand (const char *relative, gboolean open)
 	gtk_tree_path_free (path);
 }
 
-static void
-pump_for (int ms)
-{
-	gint64 end = g_get_monotonic_time () + ms * 1000;
-
-	while (g_get_monotonic_time () < end) {
-		while (g_main_context_iteration (NULL, FALSE));
-		g_usleep (2000);
-	}
-}
-
 typedef gboolean (*Condition) (void);
 
 static gboolean
 wait_for (Condition condition)
 {
-	gint64 end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (10);
 
 	while (g_get_monotonic_time () < end) {
 		while (g_main_context_iteration (NULL, FALSE));
@@ -192,14 +190,14 @@ wait_for (Condition condition)
 	return FALSE;
 }
 
-static gboolean root_listed (void) { return has_child ("") && iter_for ("empty", &(GtkTreeIter){0}) && iter_for ("files-only", &(GtkTreeIter){0}) && iter_for ("parent", &(GtkTreeIter){0}); }
+static gboolean root_listed (void) { return has_child ("") && is_listed ("empty") && is_listed ("files-only") && is_listed ("parent"); }
 static gboolean empty_settled (void) { return !has_child ("empty") && !has_child ("files-only"); }
 static gboolean hidden_only_settled (void) { return !has_child ("hidden-only"); }
-static gboolean parent_loaded (void) { return n_children ("parent") == 1 && iter_for ("parent/child", &(GtkTreeIter){0}); }
+static gboolean parent_loaded (void) { return n_children ("parent") == 1 && is_listed ("parent/child"); }
 static gboolean child_settled (void) { return !has_child ("parent/child"); }
-static gboolean late_listed (void) { return iter_for ("empty/late", &(GtkTreeIter){0}); }
+static gboolean late_listed (void) { return is_listed ("empty/late"); }
 static gboolean hidden_back (void) { return has_child ("hidden-only"); }
-static gboolean secret_listed (void) { return iter_for ("hidden-only/" SECRET, &(GtkTreeIter){0}); }
+static gboolean secret_listed (void) { return is_listed ("hidden-only/" SECRET); }
 static gboolean reprobe_settled (void) { return !has_child ("reprobe"); }
 static gboolean reprobe_back (void) { return has_child ("reprobe"); }
 #ifndef G_OS_WIN32
@@ -232,35 +230,21 @@ check_consistent (GtkTreeIter *parent)
 	}
 }
 
-int
-main (int argc, char *argv[])
+/* The folders the tree shows, under tree, which is then root_dir. */
+static void
+make_tree (void)
 {
-	GtkWidget *window;
-	GtkCellRenderer *renderer;
-	GIcon *icon;
-	char *uri;
-
-	root_dir = test_scratch_config_home ("nemo-tree-folders-test-XXXXXX");
-
-	if (!gtk_init_check (&argc, &argv)) {
-		g_printerr ("SKIP no display\n");
-		return 77;
-	}
-	nemo_global_preferences_init ();
+	g_autofree char *file = g_build_filename (root_dir, "tree", "files-only", "a.txt", NULL);
+	g_autofree char *top = g_build_filename (root_dir, "tree", "top.txt", NULL);
+	char *tree_dir;
 
 	make_dir ("tree/parent/child");
 	make_dir ("tree/empty");
 	make_dir ("tree/reprobe");
 	make_dir ("tree/files-only");
 	make_hidden_dir ("tree/hidden-only/" SECRET);
-	{
-		char *file = g_build_filename (root_dir, "tree", "files-only", "a.txt", NULL);
-		char *top = g_build_filename (root_dir, "tree", "top.txt", NULL);
-		check (g_file_set_contents (file, "x", 1, NULL));
-		check (g_file_set_contents (top, "x", 1, NULL));
-		g_free (file);
-		g_free (top);
-	}
+	check (g_file_set_contents (file, "x", 1, NULL));
+	check (g_file_set_contents (top, "x", 1, NULL));
 #ifndef G_OS_WIN32
 	/* linker has only a link onto a share in it, and local-link only one to a local folder. The share's folder is real, so following the link would find a folder there. */
 	make_dir ("share/far");
@@ -284,11 +268,19 @@ main (int argc, char *argv[])
 		g_free (share);
 	}
 #endif
-	{
-		char *tree_dir = g_build_filename (root_dir, "tree", NULL);
-		g_free (root_dir);
-		root_dir = tree_dir;
-	}
+	tree_dir = g_build_filename (root_dir, "tree", NULL);
+	g_free (root_dir);
+	root_dir = tree_dir;
+}
+
+/* In a window of its own. Returns: (transfer none): the window */
+static GtkWidget *
+show_tree (void)
+{
+	GtkWidget *window;
+	GtkCellRenderer *renderer;
+	GIcon *icon;
+	char *uri;
 
 	model = fm_tree_model_new ();
 	g_signal_connect (model, "get-icon-scale", G_CALLBACK (icon_scale), NULL);
@@ -309,11 +301,18 @@ main (int argc, char *argv[])
 	g_object_unref (icon);
 	g_free (uri);
 
+	return window;
+}
+
+/* What each folder shows before and as it is opened. */
+static void
+check_look_ahead (void)
+{
 	expand ("", TRUE);
 	check (wait_for (root_listed));
 
 	/* Folders only. */
-	check (!iter_for ("top.txt", &(GtkTreeIter){0}));
+	check (!is_listed ("top.txt"));
 
 	/* Known to be empty before anyone opens them. */
 	check (wait_for (empty_settled));
@@ -324,7 +323,7 @@ main (int argc, char *argv[])
 	   doesn't show, so it never goes to the share. A link to a local folder
 	   is followed and counts. */
 	check (wait_for (linker_settled));
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("local-link"));
 #endif
 
@@ -339,15 +338,23 @@ main (int argc, char *argv[])
 	expand ("parent", TRUE);
 	check (wait_for (parent_loaded));
 	check (wait_for (child_settled));
+}
 
-	/* Closing a folder unloads it. It must keep its expander. */
+/* Closing a folder unloads it. It must keep its expander. */
+static void
+check_reload (void)
+{
 	expand ("parent", FALSE);
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("parent"));
 	check (n_children ("parent") == 1);
 	expand ("parent", TRUE);
 	check (wait_for (parent_loaded));
+}
 
+static void
+check_gained_folder (void)
+{
 	/* A folder that gained a sub-folder after it was read as empty. The tree
 	 * asks for this before expanding to get to a location. */
 	make_dir ("empty/late");
@@ -379,11 +386,15 @@ main (int argc, char *argv[])
 		g_free (path);
 	}
 	check (wait_for (reprobe_back));
+}
 
+static void
+check_hidden (void)
+{
 	/* Showing hidden files brings back an expander hidden folders earn. */
 	fm_tree_model_set_show_hidden_files (model, TRUE);
 	check (wait_for (hidden_back));
-	pump_for (200);
+	test_main_run_for (200);
 	check (has_child ("hidden-only"));
 
 	/* And takes it away again with the folder open. The folder closes when
@@ -392,44 +403,67 @@ main (int argc, char *argv[])
 	check (wait_for (secret_listed));
 	fm_tree_model_set_show_hidden_files (model, FALSE);
 	check (wait_for (hidden_only_settled));
-	pump_for (200);
+	test_main_run_for (200);
 	check (n_children ("hidden-only") == 0);
+}
 
-	{
-		GtkTreeIter root;
-		check (iter_for ("", &root));
-		check_consistent (&root);
+/* The top-level count is the number of roots, as the pane's Computer,
+ * Home and File system rows. It was always 1. */
+static void
+check_roots (void)
+{
+	GtkTreeModel *m = GTK_TREE_MODEL (model);
+	const char *more_roots[] = { "parent", "empty" };
+	GtkTreeIter iter;
+	int walked = 0;
+	gboolean more;
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (more_roots); i++) {
+		char *path = g_build_filename (root_dir, more_roots[i], NULL);
+		char *root_uri = g_filename_to_uri (path, NULL, NULL);
+		GIcon *root_icon = g_themed_icon_new ("folder");
+
+		fm_tree_model_add_root_uri (model, root_uri, more_roots[i], root_icon, NULL);
+		g_object_unref (root_icon);
+		g_free (root_uri);
+		g_free (path);
 	}
-
-	/* The top-level count is the number of roots, as the pane's Computer,
-	 * Home and File system rows. It was always 1. */
-	{
-		GtkTreeModel *m = GTK_TREE_MODEL (model);
-		const char *more_roots[] = { "parent", "empty" };
-		GtkTreeIter iter;
-		int walked = 0;
-		gboolean more;
-		guint i;
-
-		for (i = 0; i < G_N_ELEMENTS (more_roots); i++) {
-			char *path = g_build_filename (root_dir, more_roots[i], NULL);
-			char *root_uri = g_filename_to_uri (path, NULL, NULL);
-			GIcon *root_icon = g_themed_icon_new ("folder");
-
-			fm_tree_model_add_root_uri (model, root_uri, more_roots[i], root_icon, NULL);
-			g_object_unref (root_icon);
-			g_free (root_uri);
-			g_free (path);
-		}
-		for (more = gtk_tree_model_get_iter_first (m, &iter); more; more = gtk_tree_model_iter_next (m, &iter)) {
-			walked++;
-		}
-		check (walked == 3);
-		check (gtk_tree_model_iter_n_children (m, NULL) == walked);
-		check (gtk_tree_model_iter_nth_child (m, &iter, NULL, walked - 1));
-		check (!gtk_tree_model_iter_next (m, &iter));
-		check (gtk_tree_model_iter_n_children (sort_model, NULL) == walked);
+	for (more = gtk_tree_model_get_iter_first (m, &iter); more; more = gtk_tree_model_iter_next (m, &iter)) {
+		walked++;
 	}
+	check (walked == 3);
+	check (gtk_tree_model_iter_n_children (m, NULL) == walked);
+	check (gtk_tree_model_iter_nth_child (m, &iter, NULL, walked - 1));
+	check (!gtk_tree_model_iter_next (m, &iter));
+	check (gtk_tree_model_iter_n_children (sort_model, NULL) == walked);
+}
+
+int
+main (int argc, char *argv[])
+{
+	GtkWidget *window;
+	GtkTreeIter top;
+
+	root_dir = test_scratch_config_home ("nemo-tree-folders-test-XXXXXX");
+
+	if (!gtk_init_check (&argc, &argv)) {
+		g_printerr ("SKIP no display\n");
+		return 77;
+	}
+	nemo_global_preferences_init ();
+
+	make_tree ();
+	window = show_tree ();
+
+	/* Each goes on from the rows the one before left. */
+	check_look_ahead ();
+	check_reload ();
+	check_gained_folder ();
+	check_hidden ();
+	check (iter_for ("", &top));
+	check_consistent (&top);
+	check_roots ();
 
 	gtk_widget_destroy (window);
 	g_object_unref (sort_model);

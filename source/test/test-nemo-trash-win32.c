@@ -20,10 +20,12 @@
 
 #include <libnemo-private/nemo-link-win32.h>
 #include <libnemo-private/nemo-trash-win32.h>
+#include "test-main-loop.h"
+#include "test-scratch.h"
 #include "test-check.h"
 
-/* Cleared only when the shell bin itself couldn't be worked, so a run that
- * proved nothing is reported as a skip rather than a pass. */
+/* Set once the shell bin itself has taken something, so a run that proved
+ * nothing is reported as a skip rather than a pass. */
 static gboolean real_bin_ran = FALSE;
 
 static char *trash_files_dir;
@@ -69,6 +71,20 @@ write_fixture (const char *path, const char *contents)
 		g_printerr ("FAIL could not write %s\n", path);
 		failures++;
 	}
+}
+
+/* A file in the home folder, whose name can have a folder of its own in it. Under the home rather than the temp dir: a volume or folder the bin doesn't cover would recycle nothing, and the case would prove nothing.
+   Returns: (transfer full): its path */
+static char *
+home_file (const char *name, const char *contents)
+{
+	char *path = g_build_filename (g_get_home_dir (), name, NULL);
+	g_autofree char *dir = g_path_get_dirname (path);
+
+	g_mkdir_with_parents (dir, 0700);
+	write_fixture (path, contents);
+
+	return path;
 }
 
 static void
@@ -177,8 +193,73 @@ recycle_quietly (const char *path)
 	file = g_file_new_for_path (path);
 	ok = nemo_trash_win32_recycle (file, NULL);
 	g_object_unref (file);
+	if (ok) {
+		real_bin_ran = TRUE;
+	}
 
 	return ok;
+}
+
+/* FALSE, and a line saying what is skipped, when the bin wouldn't take it. A file is removed then. What's in a folder is the caller's to remove. */
+static gboolean
+recycled_or_skip (const char *path, const char *what)
+{
+	if (recycle_quietly (path)) {
+		return TRUE;
+	}
+	g_printerr ("SKIP %s: could not recycle %s\n", what, path);
+	g_unlink (path);
+
+	return FALSE;
+}
+
+/* Every match of it, however the shell named it. */
+static void
+remove_items_named (const char *name)
+{
+	char *uri;
+
+	while ((uri = find_item_uri (name)) != NULL) {
+		GFile *item = g_file_new_for_uri (uri);
+		GError *error = NULL;
+		gboolean gone;
+
+		gone = g_file_delete (item, NULL, &error);
+		check (gone);
+		if (error != NULL) {
+			g_printerr ("  delete said: %s\n", error->message);
+			g_error_free (error);
+		}
+		g_object_unref (item);
+		g_free (uri);
+		/* or the same name comes back forever */
+		if (!gone) {
+			return;
+		}
+	}
+}
+
+/* On the bin. Returns: (transfer full) (nullable): NULL, and a failure, when it couldn't be made */
+static GFileMonitor *
+trash_monitor (void)
+{
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GError *error = NULL;
+	GFileMonitor *monitor = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, &error);
+
+	check (monitor != NULL);
+	check (error == NULL);
+	g_clear_error (&error);
+	g_object_unref (root);
+
+	return monitor;
+}
+
+static void
+count_monitor_fired (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other,
+		     G_GNUC_UNUSED GFileMonitorEvent event, gpointer user_data)
+{
+	(*(int *) user_data)++;
 }
 
 /* Walks a trash location the way the pre-delete count does, returning how many
@@ -236,42 +317,25 @@ walk_trash_tree (GFile *dir)
 static void
 test_trashed_folder (void)
 {
-	char *dir, *base, *nested, *uri;
+	char *uri;
 	GFile *item;
 	GError *error = NULL;
 	g_autofree char *name = tagged ("nemo-trashdir-test");
+	g_autofree char *top_name = g_build_filename (name, "top.txt", NULL);
+	g_autofree char *deep_name = g_build_filename (name, "inner", "deep.txt", NULL);
+	g_autofree char *top = home_file (top_name, "top");
+	g_autofree char *deep = home_file (deep_name, "deep");
+	g_autofree char *inner = g_path_get_dirname (deep);
+	g_autofree char *dir = g_path_get_dirname (top);
 
-	/* Under the home rather than the temp dir - a volume or folder the bin does
-	 * not cover would recycle nothing and the case would prove nothing. */
-	dir = g_build_filename (g_get_home_dir (), name, NULL);
-	nested = g_build_filename (dir, "inner", NULL);
-	g_mkdir_with_parents (nested, 0700);
-
-	base = g_build_filename (dir, "top.txt", NULL);
-	write_fixture (base, "top");
-	g_free (base);
-	base = g_build_filename (nested, "deep.txt", NULL);
-	write_fixture (base, "deep");
-	g_free (base);
-	g_free (nested);
-
-	if (!recycle_quietly (dir)) {
-		g_printerr ("SKIP trashed-folder: could not recycle %s\n", dir);
+	if (!recycled_or_skip (dir, "trashed-folder")) {
 		/* the real home, so nothing stays behind */
-		base = g_build_filename (dir, "inner", "deep.txt", NULL);
-		g_unlink (base);
-		g_free (base);
-		base = g_build_filename (dir, "inner", NULL);
-		g_rmdir (base);
-		g_free (base);
-		base = g_build_filename (dir, "top.txt", NULL);
-		g_unlink (base);
-		g_free (base);
+		g_unlink (deep);
+		g_rmdir (inner);
+		g_unlink (top);
 		g_rmdir (dir);
-		g_free (dir);
 		return;
 	}
-	g_free (dir);
 
 	uri = find_item_uri (name);
 	check (uri != NULL);
@@ -279,8 +343,23 @@ test_trashed_folder (void)
 	/* The pre-delete count walks in here, so a trashed folder that refuses to
 	 * list stops a permanent delete before it starts. top.txt, inner, deep.txt. */
 	if (uri != NULL) {
+		GCancellable *off = g_cancellable_new ();
+		GFileEnumerator *listing;
+		guint scans = nemo_trash_win32_scans ();
+
 		item = g_file_new_for_uri (uri);
 		check (walk_trash_tree (item) == 3);
+		/* The bin was listed just above, and a scan of a full one is slow. */
+		check (nemo_trash_win32_scans () == scans);
+
+		/* A listing that was stopped is an error, never a short list. */
+		g_cancellable_cancel (off);
+		listing = g_file_enumerate_children (item, G_FILE_ATTRIBUTE_STANDARD_NAME, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, off, &error);
+		check (listing == NULL);
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED));
+		g_clear_error (&error);
+		g_clear_object (&listing);
+		g_object_unref (off);
 		g_object_unref (item);
 	}
 
@@ -308,30 +387,6 @@ test_trashed_folder (void)
  * GIO calls a junction a folder, so taking a trashed folder out of the bin
  * walked into one and deleted what it pointed at, until 20260918. A junction
  * recycled on its own is checked too, since that is the shell's walk, not ours. */
-
-static void
-remove_items_named (const char *name)
-{
-	char *uri;
-
-	while ((uri = find_item_uri (name)) != NULL) {
-		GFile *item = g_file_new_for_uri (uri);
-		GError *error = NULL;
-		gboolean gone;
-
-		gone = g_file_delete (item, NULL, &error);
-		check (gone);
-		if (error != NULL) {
-			g_printerr ("  delete said: %s\n", error->message);
-			g_error_free (error);
-		}
-		g_object_unref (item);
-		g_free (uri);
-		if (!gone) {
-			return;
-		}
-	}
-}
 
 static void
 test_junction_in_bin (void)
@@ -368,8 +423,6 @@ test_junction_in_bin (void)
 	remove_items_named (bare_name);
 	check (g_file_test (precious, G_FILE_TEST_EXISTS));
 
-	real_bin_ran = TRUE;
-
  out:
 	/* Whatever is left here is ours: the links, then the folder they pointed at. */
 	g_rmdir (link);
@@ -384,6 +437,49 @@ test_junction_in_bin (void)
 	g_free (outside);
 }
 
+/* What the listing says of an item recycled from orig a moment ago. */
+static void
+check_bin_info (GFileInfo *info, const char *name, const char *orig)
+{
+	const char *orig_path, *date;
+
+	check (g_strcmp0 (g_file_info_get_display_name (info), name) == 0);
+
+	/* The restore target. A wrong one here is how a file comes back under
+	 * the wrong name or into the wrong folder. */
+	orig_path = g_file_info_get_attribute_byte_string (info, "trash::orig-path");
+	check (orig_path != NULL);
+	if (orig_path != NULL) {
+		check (g_ascii_strcasecmp (orig_path, orig) == 0);
+		if (g_ascii_strcasecmp (orig_path, orig) != 0) {
+			g_printerr ("  orig-path: %s\n  expected:  %s\n", orig_path, orig);
+		}
+	}
+
+	/* Formatted from a 64-bit shell timestamp; a truncated one falls
+	 * outside this century rather than merely being wrong. Read back the way undo reads it, it has to be within minutes of now, or undo's match misses it. */
+	date = g_file_info_get_attribute_string (info, "trash::deletion-date");
+	check (date != NULL);
+	if (date != NULL) {
+		gint64 off = G_MAXINT32;
+
+		check (g_str_has_prefix (date, "20"));
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		{
+			GTimeVal when = { 0, 0 };
+
+			if (g_time_val_from_iso8601 (date, &when)) {
+				off = (gint64) when.tv_sec - g_get_real_time () / G_USEC_PER_SEC;
+			}
+		}
+		G_GNUC_END_IGNORE_DEPRECATIONS
+		check (off > -600 && off < 600);
+		if (!g_str_has_prefix (date, "20") || off <= -600 || off >= 600) {
+			g_printerr ("  deletion-date: %s, %" G_GINT64_FORMAT " s from now\n", date, off);
+		}
+	}
+}
+
 /* --- a real bin item: listed name, original location and date survive a restore ---
  *
  * The seeded cases further down plant files into wine's XDG trash, so on real
@@ -394,28 +490,22 @@ static void
 test_real_bin_roundtrip (void)
 {
 	char *dir, *orig, *uri, *listed_path, *contents;
-	const char *orig_path, *date;
 	GFile *item, *dest;
 	GFileInfo *info;
 	GError *error = NULL;
 	g_autofree char *name = tagged ("report.2026.txt");
+	g_autofree char *in_dir = NULL;
 
-	/* Under the home, not the temp dir: a volume the bin doesn't cover would
-	 * recycle nothing and the case would prove nothing. */
 	dir = g_build_filename (g_get_home_dir (), "nemoverify-trash", NULL);
-	g_mkdir_with_parents (dir, 0700);
-	orig = g_build_filename (dir, name, NULL);
-	write_fixture (orig, "round trip");
+	in_dir = g_build_filename ("nemoverify-trash", name, NULL);
+	orig = home_file (in_dir, "round trip");
 
-	if (!recycle_quietly (orig)) {
-		g_printerr ("SKIP real-bin round trip: could not recycle %s\n", orig);
-		g_unlink (orig);
+	if (!recycled_or_skip (orig, "real-bin round trip")) {
 		g_rmdir (dir);
 		g_free (orig);
 		g_free (dir);
 		return;
 	}
-	real_bin_ran = TRUE;
 
 	/* Found by its full name at all is the first half of the claim: the shell's
 	 * in-folder name is what the listing shows and what a restore writes. */
@@ -431,42 +521,7 @@ test_real_bin_roundtrip (void)
 	info = g_file_query_info (item, "standard::*,trash::*", 0, NULL, &error);
 	check (info != NULL);
 	if (info != NULL) {
-		check (g_strcmp0 (g_file_info_get_display_name (info), name) == 0);
-
-		/* The restore target. A wrong one here is how a file comes back under
-		 * the wrong name or into the wrong folder. */
-		orig_path = g_file_info_get_attribute_byte_string (info, "trash::orig-path");
-		check (orig_path != NULL);
-		if (orig_path != NULL) {
-			check (g_ascii_strcasecmp (orig_path, orig) == 0);
-			if (g_ascii_strcasecmp (orig_path, orig) != 0) {
-				g_printerr ("  orig-path: %s\n  expected:  %s\n", orig_path, orig);
-			}
-		}
-
-		/* Formatted from a 64-bit shell timestamp; a truncated one falls
-		 * outside this century rather than merely being wrong. Read back the way undo reads it, it has to be within minutes of now, or undo's match misses it. */
-		date = g_file_info_get_attribute_string (info, "trash::deletion-date");
-		check (date != NULL);
-		if (date != NULL) {
-			gint64 off = G_MAXINT32;
-
-			check (g_str_has_prefix (date, "20"));
-			G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-			{
-				GTimeVal when = { 0, 0 };
-
-				if (g_time_val_from_iso8601 (date, &when)) {
-					off = (gint64) when.tv_sec - g_get_real_time () / G_USEC_PER_SEC;
-				}
-			}
-			G_GNUC_END_IGNORE_DEPRECATIONS
-			check (off > -600 && off < 600);
-			if (!g_str_has_prefix (date, "20") || off <= -600 || off >= 600) {
-				g_printerr ("  deletion-date: %s, %" G_GINT64_FORMAT " s from now\n", date, off);
-			}
-		}
-
+		check_bin_info (info, name, orig);
 		g_object_unref (info);
 	}
 	g_clear_error (&error);
@@ -500,25 +555,16 @@ test_real_bin_roundtrip (void)
 	g_free (dir);
 }
 
-/* --- a uri that names a file outside the bin is refused by every operation ---
- *
- * The path comes out of a uri any local process can hand over, so delete, move and
- * read each have to prove bin membership first. A "\.." inside a real bin item is
- * the second half: the shell resolves it, so the check has to resolve it too. */
+/* Delete, move and read, on the uri of that file. */
 static void
-test_outside_bin_refused (void)
+check_refused (const char *outside)
 {
-	char *outside, *uri, *bin_item, *escape_path, *dir, *bait, *dest_path;
-	GFile *item, *dest;
+	g_autofree char *uri = uri_for_real_path (outside);
+	g_autofree char *dest_path = g_build_filename (g_get_home_dir (), "nemoverify-outside-moved.txt", NULL);
+	GFile *item = g_file_new_for_uri (uri);
+	GFile *dest = g_file_new_for_path (dest_path);
 	GFileInputStream *stream;
 	GError *error = NULL;
-	g_autofree char *bait_name = tagged ("bait.txt");
-
-	outside = g_build_filename (g_get_home_dir (), "nemoverify-outside.txt", NULL);
-	write_fixture (outside, "keep me");
-
-	uri = uri_for_real_path (outside);
-	item = g_file_new_for_uri (uri);
 
 	/* Each arm re-seeds: the first one succeeding would otherwise take the file
 	 * away and leave the next 2 passing because there was nothing left to act
@@ -529,16 +575,12 @@ test_outside_bin_refused (void)
 	check (g_file_test (outside, G_FILE_TEST_EXISTS));
 
 	write_fixture (outside, "keep me");
-	dest_path = g_build_filename (g_get_home_dir (), "nemoverify-outside-moved.txt", NULL);
 	g_unlink (dest_path);
-	dest = g_file_new_for_path (dest_path);
 	check (!g_file_move (item, dest, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, &error));
 	check (error != NULL);
 	g_clear_error (&error);
 	check (!g_file_test (dest_path, G_FILE_TEST_EXISTS));
 	g_unlink (dest_path);
-	g_object_unref (dest);
-	g_free (dest_path);
 
 	write_fixture (outside, "keep me");
 	stream = g_file_read (item, NULL, &error);
@@ -547,63 +589,64 @@ test_outside_bin_refused (void)
 	g_clear_error (&error);
 	g_clear_object (&stream);
 
+	g_object_unref (dest);
 	g_object_unref (item);
-	g_free (uri);
+}
 
-	/* --- the traversal half: a real bin item with "\..\.." walked off it --- */
-	dir = g_build_filename (g_get_home_dir (), "nemoverify-bait", NULL);
-	g_mkdir_with_parents (dir, 0700);
-	bait = g_build_filename (dir, bait_name, NULL);
-	write_fixture (bait, "bait");
+/* A real bin item with "\..\.." walked off it, to that file. */
+static void
+check_traversal_refused (const char *outside)
+{
+	g_autofree char *bait_name = tagged ("bait.txt");
+	g_autofree char *in_dir = g_build_filename ("nemoverify-bait", bait_name, NULL);
+	g_autofree char *bait = home_file (in_dir, "bait");
+	g_autofree char *dir = g_path_get_dirname (bait);
+	g_autofree char *uri = NULL;
 
-	if (recycle_quietly (bait)) {
+	if (recycled_or_skip (bait, "traversal case")) {
 		uri = find_item_uri (bait_name);
 		check (uri != NULL);
-
-		if (uri != NULL) {
-			bin_item = real_path_for_uri (uri);
-
-			/* Three levels up is the drive root ($R file -> per-sid folder
-			 * -> $Recycle.Bin -> C:\), then back down to a file the caller
-			 * was never granted. The target is spelled drive-relative so
-			 * the walk is what gets there. */
-			escape_path = g_strconcat (bin_item, "\\..\\..\\..\\",
-						   outside + (g_path_is_absolute (outside) ? 3 : 0),
-						   NULL);
-			g_free (bin_item);
-			g_free (uri);
-
-			uri = uri_for_real_path (escape_path);
-			item = g_file_new_for_uri (uri);
-
-			write_fixture (outside, "keep me");
-			check (!g_file_delete (item, NULL, &error));
-			check (error != NULL);
-			g_clear_error (&error);
-			check (g_file_test (outside, G_FILE_TEST_EXISTS));
-
-			g_object_unref (item);
-			g_free (uri);
-			g_free (escape_path);
-		}
-
-		/* Take the bait back out of the bin, every match of it. */
-		while ((uri = find_item_uri (bait_name)) != NULL) {
-			item = g_file_new_for_uri (uri);
-			g_file_delete (item, NULL, NULL);
-			g_object_unref (item);
-			g_free (uri);
-		}
-	} else {
-		g_printerr ("SKIP traversal case: could not recycle %s\n", bait);
 	}
 
-	g_free (bait);
+	if (uri != NULL) {
+		/* Three levels up is the drive root ($R file -> per-sid folder
+		 * -> $Recycle.Bin -> C:\), then back down to a file the caller
+		 * was never granted. The target is written drive-relative so
+		 * the walk is what gets there. */
+		g_autofree char *bin_item = real_path_for_uri (uri);
+		g_autofree char *escape_path = g_strconcat (bin_item, "\\..\\..\\..\\", outside + (g_path_is_absolute (outside) ? 3 : 0), NULL);
+		g_autofree char *escape_uri = uri_for_real_path (escape_path);
+		GFile *item = g_file_new_for_uri (escape_uri);
+		GError *error = NULL;
+
+		write_fixture (outside, "keep me");
+		check (!g_file_delete (item, NULL, &error));
+		check (error != NULL);
+		g_clear_error (&error);
+		check (g_file_test (outside, G_FILE_TEST_EXISTS));
+		g_object_unref (item);
+
+		/* Take the bait back out of the bin, every match of it. */
+		remove_items_named (bait_name);
+	}
+
 	g_rmdir (dir);
-	g_free (dir);
+}
+
+/* --- a uri that names a file outside the bin is refused by every operation ---
+ *
+ * The path comes out of a uri any local process can hand over, so delete, move and
+ * read each have to prove bin membership first. A "\.." inside a real bin item is
+ * the second half: the shell resolves it, so the check has to resolve it too. */
+static void
+test_outside_bin_refused (void)
+{
+	g_autofree char *outside = home_file ("nemoverify-outside.txt", "keep me");
+
+	check_refused (outside);
+	check_traversal_refused (outside);
 
 	g_unlink (outside);
-	g_free (outside);
 }
 
 /* The backing file of a bin item whose contents are exactly @marker, found by
@@ -721,12 +764,9 @@ test_fresh_item_parent (void)
 		g_clear_object (&warm);
 	}
 
-	fixture = g_build_filename (g_get_home_dir (), "nemoverify-fresh.txt", NULL);
-	write_fixture (fixture, marker);
+	fixture = home_file ("nemoverify-fresh.txt", marker);
 
-	if (!recycle_quietly (fixture)) {
-		g_printerr ("SKIP fresh-parent case: could not recycle %s\n", fixture);
-		g_unlink (fixture);
+	if (!recycled_or_skip (fixture, "fresh-parent case")) {
 		g_free (fixture);
 		g_object_unref (root);
 		return;
@@ -739,8 +779,6 @@ test_fresh_item_parent (void)
 		g_object_unref (root);
 		return;
 	}
-
-	real_bin_ran = TRUE;
 
 	uri = uri_for_real_path (backing);
 	item = g_file_new_for_uri (uri);
@@ -771,11 +809,57 @@ test_fresh_item_parent (void)
 	g_object_unref (root);
 }
 
+/* Nothing has changed, so a monitor that reports a change on every turn of the poll would otherwise pass what follows. */
 static void
-note_monitor_fired (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other,
-		    G_GNUC_UNUSED GFileMonitorEvent event, gpointer user_data)
+check_quiet (const int *fired)
 {
-	*(gboolean *) user_data = TRUE;
+	/* Long enough to cover a poll turn. */
+	test_main_run_for (5000);
+
+	if (*fired > 0) {
+		g_printerr ("  a change was reported before anything changed\n");
+	}
+	check (*fired == 0);
+}
+
+/* The swap: the item backed by that file goes, and a bigger one comes, with the loop parked so no poll sees the halfway state. */
+static void
+check_swap_noticed (const char *backing, const int *fired)
+{
+	g_autofree char *fixture = g_build_filename (g_get_home_dir (), "nemoverify-samecount-b.txt", NULL);
+	g_autofree char *big_backing = NULL;
+	g_autofree char *big = NULL;
+	gsize big_len = 200 * 1024;
+	int before = *fired;
+	gint64 deadline;
+	gsize i;
+
+	big = g_malloc (big_len);
+	for (i = 0; i < big_len; i++) {
+		big[i] = (char) ('a' + (i % 26));
+	}
+	memcpy (big, run_tag, strlen (run_tag));
+
+	purge_backing (backing);
+	if (!g_file_set_contents (fixture, big, big_len, NULL) || !recycle_quietly (fixture)) {
+		g_printerr ("SKIP same-count case: could not recycle the replacement\n");
+		g_unlink (fixture);
+		return;
+	}
+
+	/* The poll runs every 3s; give it a few turns. */
+	deadline = test_deadline (15);
+	while (*fired == before && g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (50 * 1000);
+	}
+	if (*fired == before) {
+		g_printerr ("  no change reported in 15s for a same-count swap\n");
+	}
+	check (*fired > before);
+
+	big_backing = find_backing_by_contents (big, big_len);
+	purge_backing (big_backing);
 }
 
 /* A change that leaves the item count untouched still has to get to a watcher.
@@ -792,236 +876,211 @@ static void
 test_same_count_change_noticed (void)
 {
 	g_autofree char *small = g_strconcat ("nemoverify-samecount-small-", run_tag, NULL);
-	char *fixture_a, *fixture_b, *backing_a, *backing_b, *big;
-	GFile *root;
+	g_autofree char *fixture = home_file ("nemoverify-samecount-a.txt", small);
+	g_autofree char *backing = NULL;
 	GFileMonitor *monitor;
-	GError *error = NULL;
-	gboolean fired = FALSE;
-	gint64 deadline;
-	gsize big_len = 200 * 1024;
-	gsize i;
+	int fired = 0;
 
-	fixture_a = g_build_filename (g_get_home_dir (), "nemoverify-samecount-a.txt", NULL);
-	fixture_b = g_build_filename (g_get_home_dir (), "nemoverify-samecount-b.txt", NULL);
-
-	big = g_malloc (big_len);
-	for (i = 0; i < big_len; i++) {
-		big[i] = (char) ('a' + (i % 26));
-	}
-	memcpy (big, run_tag, strlen (run_tag));
-
-	write_fixture (fixture_a, small);
-	if (!recycle_quietly (fixture_a)) {
-		g_printerr ("SKIP same-count case: could not recycle %s\n", fixture_a);
-		g_unlink (fixture_a);
-		goto out;
+	if (!recycled_or_skip (fixture, "same-count case")) {
+		return;
 	}
 
-	backing_a = find_backing_by_contents (small, strlen (small));
-	if (backing_a == NULL) {
+	backing = find_backing_by_contents (small, strlen (small));
+	if (backing == NULL) {
 		g_printerr ("SKIP same-count case: could not find the backing file\n");
-		goto out;
+		return;
 	}
-
-	real_bin_ran = TRUE;
 
 	/* Let everything the cases above set going finish first. Deleting through
 	 * the trash backend posts its notification to the main context, and that
 	 * notification goes to whichever monitors are registered when it finally
 	 * runs - including one created here, which never asked for it. */
-	deadline = g_get_monotonic_time () + 2 * G_USEC_PER_SEC;
-	while (g_get_monotonic_time () < deadline) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (20 * 1000);
+	test_main_run_for (2000);
+
+	monitor = trash_monitor ();
+	if (monitor == NULL) {
+		purge_backing (backing);
+		return;
 	}
 
-	root = g_file_new_for_uri (TRASH_ROOT_URI);
-	monitor = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, &error);
-	check (monitor != NULL);
-	check (error == NULL);
-	g_clear_error (&error);
+	/* The baseline is taken when the monitor is made, so the swap has
+	 * to happen after that - not before. */
+	g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &fired);
+	check_quiet (&fired);
+	check_swap_noticed (backing, &fired);
 
-	if (monitor != NULL) {
-		/* The baseline is taken when the monitor is made, so the swap has
-		 * to happen after that - not before. */
-		g_signal_connect (monitor, "changed",
-				  G_CALLBACK (note_monitor_fired), &fired);
+	g_file_monitor_cancel (monitor);
+	g_object_unref (monitor);
+}
 
-		/* Quiet first, for long enough to cover a poll turn: a monitor that
-		 * reports a change on every turn would otherwise be counted as a
-		 * pass by the check below. */
-		deadline = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
-		while (g_get_monotonic_time () < deadline) {
-			g_main_context_iteration (NULL, FALSE);
-			g_usleep (50 * 1000);
+/* Every item of this run whose name starts with @start, from one listing. */
+static void
+delete_items_starting (const char *start)
+{
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GFileEnumerator *enumerator = g_file_enumerate_children (root, "standard::*", 0, NULL, NULL);
+	GFileInfo *info;
+
+	check (enumerator != NULL);
+	while (enumerator != NULL && (info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
+		if (g_str_has_prefix (g_file_info_get_display_name (info), start)) {
+			GFile *item = g_file_get_child (root, g_file_info_get_name (info));
+
+			check (g_file_delete (item, NULL, NULL));
+			g_object_unref (item);
 		}
-
-		if (fired) {
-			g_printerr ("  a change was reported before anything changed\n");
-		}
-		check (!fired);
-		fired = FALSE;
-
-		/* The swap, with the loop parked so no poll sees the halfway state. */
-		purge_backing (backing_a);
-		g_clear_pointer (&backing_a, g_free);
-
-		if (!g_file_set_contents (fixture_b, big, big_len, NULL) ||
-		    !recycle_quietly (fixture_b)) {
-			g_printerr ("SKIP same-count case: could not recycle the replacement\n");
-			g_unlink (fixture_b);
-		} else {
-			/* The poll runs every 3s; give it a few turns. */
-			deadline = g_get_monotonic_time () + 15 * G_USEC_PER_SEC;
-			while (!fired && g_get_monotonic_time () < deadline) {
-				g_main_context_iteration (NULL, FALSE);
-				g_usleep (50 * 1000);
-			}
-
-			if (!fired) {
-				g_printerr ("  no change reported in 15s for a same-count swap\n");
-			}
-			check (fired);
-
-			backing_b = find_backing_by_contents (big, big_len);
-			purge_backing (backing_b);
-			g_free (backing_b);
-		}
-
-		g_file_monitor_cancel (monitor);
-		g_object_unref (monitor);
+		g_object_unref (info);
 	}
-
-	purge_backing (backing_a);
-	g_free (backing_a);
+	g_clear_object (&enumerator);
 	g_object_unref (root);
-
-out:
-	g_free (big);
-	g_free (fixture_a);
-	g_free (fixture_b);
 }
 
-/* Something that has left the bin must not be listed as a healthy readable file.
- *
- * The entry list is snapshotted when the enumeration starts and each entry's
- * details are worked out only as it is read, so an item can be gone by
- * the time anyone asks about it. The fallback used to invent a plain readable
- * file in that case, which is how a folder came back as a file and how something
- * already deleted still looked present until the next full refresh. */
-/* However the shell named it. */
+/* Each event has every drive's bin measured, on the window's thread, so many files going at once are one event. */
 static void
-take_out_of_bin (const char *name)
+test_burst_is_one_event (void)
 {
-	char *uri;
+	g_autofree char *start = tagged ("nemoverify-burst");
+	GFileMonitor *monitor;
+	int events = 0;
+	int done = 0;
+	int i;
 
-	while ((uri = find_item_uri (name)) != NULL) {
-		GFile *item = g_file_new_for_uri (uri);
-		gboolean gone = g_file_delete (item, NULL, NULL);
+	/* What the cases above set going finishes first. */
+	test_main_run_for (2000);
 
-		g_object_unref (item);
-		g_free (uri);
-		/* or the same name comes back forever */
-		if (!gone) {
-			return;
+	monitor = trash_monitor ();
+	if (monitor == NULL) {
+		return;
+	}
+	g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &events);
+
+	for (i = 0; i < 20; i++) {
+		g_autofree char *name = g_strdup_printf ("%s-%02d.txt", start, i);
+		g_autofree char *path = home_file (name, "burst");
+
+		if (recycle_quietly (path)) {
+			done++;
+		} else {
+			g_unlink (path);
 		}
 	}
+
+	if (done < 20) {
+		g_printerr ("SKIP burst case: only %d of 20 could be recycled\n", done);
+	} else {
+		test_main_run_for (1000);
+		if (events < 1 || events > 2) {
+			g_printerr ("  %d events for 20 files\n", events);
+		}
+		/* 2 when the 3 s poll came due while the files went. */
+		check (events >= 1 && events <= 2);
+	}
+
+	g_file_monitor_cancel (monitor);
+	g_object_unref (monitor);
+	delete_items_starting (start);
 }
 
-static void
-test_vanished_item_not_healthy (void)
+/* Takes an item out of the bin behind the app's back, on Windows or in wine's XDG trash, so only the poll can tell. */
+static gboolean
+poll_reports_removal (GFileMonitor *monitor, const char *uri)
 {
-	g_autofree char *marker = g_strconcat ("nemoverify-vanish-marker-", run_tag, NULL);
-	g_autofree char *folder_name = tagged ("nemoverify-vanish-dir");
-	char *fixture, *backing, *wanted_name;
-	GFile *root;
-	GFileEnumerator *enumerator;
+	g_autofree char *backing = real_path_for_uri (uri);
+	g_autofree char *base = g_path_get_basename (backing);
+	g_autofree char *info = g_strconcat (base, ".trashinfo", NULL);
+	g_autofree char *files_dir = g_path_get_dirname (backing);
+	g_autofree char *trash_dir = g_path_get_dirname (files_dir);
+	g_autofree char *info_path = g_build_filename (trash_dir, "info", info, NULL);
+	gint64 deadline = test_deadline (15);
+	int events = 0;
+	gulong id = g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &events);
+
+	purge_backing (backing);
+	if (g_file_test (info_path, G_FILE_TEST_EXISTS)) {   /* wine's; the fence refuses the name on Windows */
+		g_unlink (info_path);
+	}
+	while (events == 0 && g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (50 * 1000);
+	}
+	g_signal_handler_disconnect (monitor, id);
+	return events > 0;
+}
+
+/* The monitors share one poll, which has to outlast the first of them and start again after the last. */
+static void
+test_poll_follows_monitors (void)
+{
+	g_autofree char *start = tagged ("nemoverify-poll");
+	char *uris[2] = { NULL, NULL };
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		g_autofree char *name = g_strdup_printf ("%s-%d.txt", start, i);
+		g_autofree char *path = home_file (name, "poll");
+
+		if (recycle_quietly (path)) {
+			uris[i] = find_item_uri (name);
+			check (uris[i] != NULL);
+		} else {
+			g_unlink (path);
+		}
+	}
+
+	if (uris[0] == NULL || uris[1] == NULL) {
+		g_printerr ("SKIP poll case: could not recycle and find 2 files\n");
+	} else {
+		GFileMonitor *first, *second;
+
+		/* The event for the 2 files goes by first. */
+		test_main_run_for (1000);
+
+		first = trash_monitor ();
+		second = trash_monitor ();
+		g_file_monitor_cancel (first);
+		g_object_unref (first);
+		check (poll_reports_removal (second, uris[0]));
+		g_file_monitor_cancel (second);
+		g_object_unref (second);
+
+		first = trash_monitor ();
+		check (poll_reports_removal (first, uris[1]));
+		g_file_monitor_cancel (first);
+		g_object_unref (first);
+	}
+
+	delete_items_starting (start);
+	g_free (uris[0]);
+	g_free (uris[1]);
+}
+
+/* The rest of a listing under way: the item that has gone isn't healthy, and the folder is still a folder. */
+static void
+check_listing (GFileEnumerator *enumerator, const char *wanted_name, const char *folder_name)
+{
 	GFileInfo *info;
 	gboolean seen = FALSE;
 	gboolean folder_seen = FALSE;
-	char *folder_fixture, *inner;
 
-	/* A folder alongside it, to confirm the other half of the same check: a
-	 * directory in the bin is reported as a directory. */
-	folder_fixture = g_build_filename (g_get_home_dir (), folder_name, NULL);
-	inner = g_build_filename (folder_fixture, "inner.txt", NULL);
-	g_mkdir_with_parents (folder_fixture, 0700);
-	write_fixture (inner, "inner");
-	g_free (inner);
+	while ((info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
+		if (g_strcmp0 (g_file_info_get_name (info), wanted_name) == 0) {
+			seen = TRUE;
 
-	fixture = g_build_filename (g_get_home_dir (), "nemoverify-vanish.txt", NULL);
-	write_fixture (fixture, marker);
-
-	if (!recycle_quietly (folder_fixture)) {
-		g_printerr ("SKIP vanished-item case: could not recycle the folder\n");
-		inner = g_build_filename (folder_fixture, "inner.txt", NULL);
-		g_unlink (inner);
-		g_free (inner);
-		g_rmdir (folder_fixture);
-		g_unlink (fixture);
-		g_free (fixture);
-		g_free (folder_fixture);
-		return;
-	}
-
-	if (!recycle_quietly (fixture)) {
-		g_printerr ("SKIP vanished-item case: could not recycle %s\n", fixture);
-		g_unlink (fixture);
-		take_out_of_bin (folder_name);
-		g_free (fixture);
-		g_free (folder_fixture);
-		return;
-	}
-
-	backing = find_backing_by_contents (marker, strlen (marker));
-	if (backing == NULL) {
-		g_printerr ("SKIP vanished-item case: could not find the backing file\n");
-		take_out_of_bin (folder_name);
-		g_free (fixture);
-		g_free (folder_fixture);
-		return;
-	}
-
-	real_bin_ran = TRUE;
-	wanted_name = g_uri_escape_string (backing, NULL, TRUE);
-
-	root = g_file_new_for_uri (TRASH_ROOT_URI);
-	enumerator = g_file_enumerate_children (root, "standard::*,access::*,trash::*",
-						0, NULL, NULL);
-	check (enumerator != NULL);
-
-	if (enumerator != NULL) {
-		/* Listed a moment ago, gone now - without ever telling the backend. */
-		g_unlink (backing);
-
-		while ((info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
-			const char *name = g_file_info_get_name (info);
-
-			if (g_strcmp0 (name, wanted_name) == 0) {
-				seen = TRUE;
-
-				/* Not presented as something that can be opened.
-				 * Said outright, not left unset: an absent
-				 * attribute reads as false anyway, so only an
-				 * explicit one shows the case was recognized. */
-				check (g_file_info_has_attribute (
-					info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ));
-				check (!g_file_info_get_attribute_boolean (
-					info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ));
-				check (g_file_info_get_attribute_boolean (
-					info, G_FILE_ATTRIBUTE_STANDARD_IS_VIRTUAL));
-			}
-
-			if (g_strcmp0 (g_file_info_get_display_name (info), folder_name) == 0) {
-				folder_seen = TRUE;
-				check (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY);
-			}
-
-			g_object_unref (info);
+			/* Not presented as something that can be opened.
+			 * Said outright, not left unset: an absent
+			 * attribute reads as false anyway, so only an
+			 * explicit one shows the case was recognized. */
+			check (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ));
+			check (!g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_READ));
+			check (g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_STANDARD_IS_VIRTUAL));
 		}
 
-		g_file_enumerator_close (enumerator, NULL, NULL);
-		g_object_unref (enumerator);
+		if (g_strcmp0 (g_file_info_get_display_name (info), folder_name) == 0) {
+			folder_seen = TRUE;
+			check (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY);
+		}
+
+		g_object_unref (info);
 	}
 
 	if (!seen) {
@@ -1033,14 +1092,64 @@ test_vanished_item_not_healthy (void)
 		g_printerr ("  the trashed folder was not in the listing\n");
 	}
 	check (folder_seen);
+}
+
+/* Something that has left the bin must not be listed as a healthy readable file.
+ *
+ * The entry list is snapshotted when the enumeration starts and each entry's
+ * details are worked out only as it is read, so an item can be gone by
+ * the time anyone asks about it. The fallback used to invent a plain readable
+ * file in that case, which is how a folder came back as a file and how something
+ * already deleted still looked present until the next full refresh. */
+static void
+test_vanished_item_not_healthy (void)
+{
+	g_autofree char *marker = g_strconcat ("nemoverify-vanish-marker-", run_tag, NULL);
+	g_autofree char *folder_name = tagged ("nemoverify-vanish-dir");
+	g_autofree char *inner_name = g_build_filename (folder_name, "inner.txt", NULL);
+	/* A folder alongside it, to confirm the other half of the same check: a
+	 * directory in the bin is reported as a directory. */
+	g_autofree char *inner = home_file (inner_name, "inner");
+	g_autofree char *folder = g_path_get_dirname (inner);
+	g_autofree char *fixture = home_file ("nemoverify-vanish.txt", marker);
+	g_autofree char *backing = NULL;
+	g_autofree char *wanted_name = NULL;
+	GFile *root;
+	GFileEnumerator *enumerator;
+
+	if (!recycled_or_skip (folder, "vanished-item case")) {
+		g_unlink (inner);
+		g_rmdir (folder);
+		g_unlink (fixture);
+		return;
+	}
+	if (!recycled_or_skip (fixture, "vanished-item case")) {
+		remove_items_named (folder_name);
+		return;
+	}
+
+	backing = find_backing_by_contents (marker, strlen (marker));
+	if (backing == NULL) {
+		g_printerr ("SKIP vanished-item case: could not find the backing file\n");
+		remove_items_named (folder_name);
+		return;
+	}
+	wanted_name = g_uri_escape_string (backing, NULL, TRUE);
+
+	root = g_file_new_for_uri (TRASH_ROOT_URI);
+	enumerator = g_file_enumerate_children (root, "standard::*,access::*,trash::*", 0, NULL, NULL);
+	check (enumerator != NULL);
+	if (enumerator != NULL) {
+		/* Listed a moment ago, gone now - without ever telling the backend. */
+		g_unlink (backing);
+		check_listing (enumerator, wanted_name, folder_name);
+
+		g_file_enumerator_close (enumerator, NULL, NULL);
+		g_object_unref (enumerator);
+	}
 
 	purge_backing (backing);
-	take_out_of_bin (folder_name);
-
-	g_free (wanted_name);
-	g_free (backing);
-	g_free (fixture);
-	g_free (folder_fixture);
+	remove_items_named (folder_name);
 	g_object_unref (root);
 }
 
@@ -1056,8 +1165,7 @@ plant_earlier_item (void)
 
 	make_tag (earlier);
 	marker = fresh_marker (earlier);
-	fixture = g_build_filename (g_get_home_dir (), "nemoverify-fresh.txt", NULL);
-	write_fixture (fixture, marker);
+	fixture = home_file ("nemoverify-fresh.txt", marker);
 	if (!recycle_quietly (fixture)) {
 		g_unlink (fixture);
 		return NULL;
@@ -1091,13 +1199,98 @@ test_bad_escape (void)
 	g_object_unref (bad);
 }
 
+/* --- enumerate: seeded item appears with trash attrs --- */
+static void
+check_seeded_delete (void)
+{
+	GFileInfo *info;
+	GFile *item;
+	char *uri;
+
+	seed_item ("trashtest-enum.txt", "enum");
+	uri = find_item_uri ("trashtest-enum.txt");
+	check (uri != NULL);
+
+	if (uri != NULL) {
+		item = g_file_new_for_uri (uri);
+		info = g_file_query_info (item, "standard::*,trash::*", 0, NULL, NULL);
+		check (info != NULL);
+		if (info != NULL) {
+			check (g_strcmp0 (g_file_info_get_display_name (info), "trashtest-enum.txt") == 0);
+			check (g_file_info_get_attribute_string (info, "trash::deletion-date") != NULL);
+			g_object_unref (info);
+		}
+
+		/* --- per-item delete removes backing file + trashinfo --- */
+		check (g_file_delete (item, NULL, NULL));
+		check (!item_seeded_exists ("trashtest-enum.txt"));
+		check (!trashinfo_exists ("trashtest-enum.txt"));
+		g_object_unref (item);
+		g_free (uri);
+	}
+}
+
+/* --- restore: move out of the bin to a real location --- */
+static void
+check_seeded_restore (const char *home_root)
+{
+	char *uri, *dest_path, *contents;
+	GFile *item, *dest;
+
+	seed_item ("trashtest-restore.txt", "restore me");
+	uri = find_item_uri ("trashtest-restore.txt");
+	check (uri != NULL);
+
+	if (uri != NULL) {
+		dest_path = g_strdup_printf ("%s\\trashtest-restored.txt", home_root);
+		g_unlink (dest_path);
+
+		item = g_file_new_for_uri (uri);
+		dest = g_file_new_for_path (dest_path);
+		check (g_file_move (item, dest, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, NULL));
+
+		contents = NULL;
+		check (g_file_get_contents (dest_path, &contents, NULL, NULL));
+		check (g_strcmp0 (contents, "restore me") == 0);
+		g_free (contents);
+
+		check (!item_seeded_exists ("trashtest-restore.txt"));
+		check (!trashinfo_exists ("trashtest-restore.txt"));
+
+		g_unlink (dest_path);
+		g_free (dest_path);
+		g_object_unref (dest);
+		g_object_unref (item);
+		g_free (uri);
+	}
+}
+
+/* The cases that plant files into wine's unix-style XDG trash. */
+static void
+check_seeded (const char *wine_home)
+{
+	g_autofree char *home_root = NULL;
+
+	if (g_str_has_prefix (wine_home, "\\??\\")) {
+		wine_home += 4;
+	}
+	home_root = g_strdup (wine_home);
+
+	trash_files_dir = g_strdup_printf ("%s\\.local\\share\\Trash\\files", home_root);
+	trash_info_dir = g_strdup_printf ("%s\\.local\\share\\Trash\\info", home_root);
+	g_mkdir_with_parents (trash_files_dir, 0700);
+	g_mkdir_with_parents (trash_info_dir, 0700);
+
+	check (g_file_test (trash_files_dir, G_FILE_TEST_IS_DIR));
+
+	check_seeded_delete ();
+	check_seeded_restore (home_root);
+}
+
 int
 main (void)
 {
 	const char *wine_home;
-	char *home_root, *uri, *dest_path, *contents;
-	GFile *item, *dest;
-	GFileInfo *info;
 	char *earlier;
 
 	nemo_trash_win32_register ();
@@ -1110,6 +1303,8 @@ main (void)
 	test_outside_bin_refused ();
 	test_fresh_item_parent ();
 	test_same_count_change_noticed ();
+	test_burst_is_one_event ();
+	test_poll_follows_monitors ();
 	test_vanished_item_not_healthy ();
 	test_bad_escape ();
 
@@ -1140,68 +1335,7 @@ main (void)
 		g_print ("trash-win32: recycle bin checks passed\n");
 		return EXIT_SUCCESS;
 	}
-	if (g_str_has_prefix (wine_home, "\\??\\")) {
-		wine_home += 4;
-	}
-	home_root = g_strdup (wine_home);
-
-	trash_files_dir = g_strdup_printf ("%s\\.local\\share\\Trash\\files", home_root);
-	trash_info_dir = g_strdup_printf ("%s\\.local\\share\\Trash\\info", home_root);
-	g_mkdir_with_parents (trash_files_dir, 0700);
-	g_mkdir_with_parents (trash_info_dir, 0700);
-
-	check (g_file_test (trash_files_dir, G_FILE_TEST_IS_DIR));
-
-	/* --- enumerate: seeded item appears with trash attrs --- */
-	seed_item ("trashtest-enum.txt", "enum");
-	uri = find_item_uri ("trashtest-enum.txt");
-	check (uri != NULL);
-
-	if (uri != NULL) {
-		item = g_file_new_for_uri (uri);
-		info = g_file_query_info (item, "standard::*,trash::*", 0, NULL, NULL);
-		check (info != NULL);
-		if (info != NULL) {
-			check (g_strcmp0 (g_file_info_get_display_name (info), "trashtest-enum.txt") == 0);
-			check (g_file_info_get_attribute_string (info, "trash::deletion-date") != NULL);
-			g_object_unref (info);
-		}
-
-		/* --- per-item delete removes backing file + trashinfo --- */
-		check (g_file_delete (item, NULL, NULL));
-		check (!item_seeded_exists ("trashtest-enum.txt"));
-		check (!trashinfo_exists ("trashtest-enum.txt"));
-		g_object_unref (item);
-		g_free (uri);
-	}
-
-	/* --- restore: move out of the bin to a real location --- */
-	seed_item ("trashtest-restore.txt", "restore me");
-	uri = find_item_uri ("trashtest-restore.txt");
-	check (uri != NULL);
-
-	if (uri != NULL) {
-		dest_path = g_strdup_printf ("%s\\trashtest-restored.txt", home_root);
-		g_unlink (dest_path);
-
-		item = g_file_new_for_uri (uri);
-		dest = g_file_new_for_path (dest_path);
-		check (g_file_move (item, dest, G_FILE_COPY_OVERWRITE, NULL, NULL, NULL, NULL));
-
-		contents = NULL;
-		check (g_file_get_contents (dest_path, &contents, NULL, NULL));
-		check (g_strcmp0 (contents, "restore me") == 0);
-		g_free (contents);
-
-		check (!item_seeded_exists ("trashtest-restore.txt"));
-		check (!trashinfo_exists ("trashtest-restore.txt"));
-
-		g_unlink (dest_path);
-		g_free (dest_path);
-		g_object_unref (dest);
-		g_object_unref (item);
-		g_free (uri);
-	}
+	check_seeded (wine_home);
 
 	if (failures == 0) {
 		g_print ("trash-win32: all checks passed\n");

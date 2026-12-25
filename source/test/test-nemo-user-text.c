@@ -160,7 +160,7 @@ check_windows_rules (void)
 	check (value_is ("C:\\Tools\\", "C:\\Tools\\"));
 	check (value_is ("tab\\there", "tab\\there"));
 	check (value_is ("plain", "plain"));
-	/* The one spelling both readings share. A share needs a name after it. */
+	/* The one form both readings share. A share needs a name after it. */
 	check (value_is ("\\\\box", "\\box"));
 
 	{
@@ -233,6 +233,7 @@ check_key_files (void)
 						 "L=C:\\\\x;D:\\\\y;\nN=plain\nN[%s]=C:\\\\Loc\\\\x\n"
 						 "P=plain\nP[C]=c\n", lang);
 	GKeyFile *key_file = g_key_file_new ();
+	g_autoptr (GKeyFile) broken = g_key_file_new ();
 	GError *error = NULL;
 	g_autofree char *a = NULL, *b = NULL, *name = NULL, *plain = NULL, *c_back = NULL;
 	g_auto (GStrv) list = NULL;
@@ -265,6 +266,14 @@ check_key_files (void)
 
 	check (nemo_user_text_get_string (key_file, "G", "missing", &error) == NULL);
 	check (g_error_matches (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_KEY_NOT_FOUND));
+	g_clear_error (&error);
+
+	check (g_key_file_load_from_data (broken, "[G]\nA=\xff\nL=a;\xff;\n", -1, G_KEY_FILE_NONE, NULL));
+	check (nemo_user_text_get_string (broken, "G", "A", &error) == NULL);
+	check (g_error_matches (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_UNKNOWN_ENCODING));
+	g_clear_error (&error);
+	check (nemo_user_text_get_string_list (broken, "G", "L", NULL, &error) == NULL);
+	check (g_error_matches (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_UNKNOWN_ENCODING));
 	g_clear_error (&error);
 
 	/* Whatever goes in comes back. On Windows it goes in as written where
@@ -380,10 +389,6 @@ int
 main (int argc, char *argv[])
 {
 	scratch = test_scratch_config_home ("nemo-user-text-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("FAIL: no scratch folder\n");
-		return 1;
-	}
 
 	check_windows_rules ();
 	check_key_files ();

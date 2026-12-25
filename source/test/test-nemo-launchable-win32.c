@@ -35,6 +35,7 @@
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -46,21 +47,10 @@ static gboolean
 launchable (const char *name)
 {
 	g_autofree char *path = g_build_filename (dir, name, NULL);
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	gboolean answer;
-	int spins;
+	NemoFile *file = test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO);
+	gboolean answer = nemo_file_is_launchable (file);
 
-	nemo_file_monitor_add (file, file, NEMO_FILE_ATTRIBUTE_INFO);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO));
-
-	answer = nemo_file_is_launchable (file);
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
+	test_file_release (file);
 
 	return answer;
 }

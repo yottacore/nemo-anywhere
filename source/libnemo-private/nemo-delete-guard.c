@@ -72,21 +72,58 @@ nemo_delete_guard_is_real_folder (GFile        *file,
 	return real;
 }
 
-#ifndef G_OS_WIN32
-
+/* What tells 2 folders apart under every spelling: device and inode, or the volume and file index on Windows. */
 typedef struct {
-	dev_t dev;
-	ino_t ino;
+	guint64 volume;
+	guint64 index;
 } Node;
 
-/* Home and the folders above it by device and inode, so a path that reaches one
-   through a link is caught as surely as the plain spelling. Jobs run on worker
-   threads, hence the lock. */
+/* Home and the folders above it, so a path that reaches one through a link is caught as surely as the plain spelling. Jobs run on worker threads, hence the lock. */
 G_LOCK_DEFINE_STATIC (home_nodes);
 static char *nodes_for;
 static gboolean have_home;
 static Node home_node;
 static GArray *above_home;
+
+static gboolean
+node_of (const char *path, Node *node)
+{
+#ifdef G_OS_WIN32
+	return nemo_delete_guard_win32_node (path, &node->volume, &node->index);
+#else
+	GStatBuf st;
+
+	if (g_stat (path, &st) != 0) {
+		return FALSE;
+	}
+	node->volume = (guint64) st.st_dev;
+	node->index = (guint64) st.st_ino;
+
+	return TRUE;
+#endif
+}
+
+/* Where a path is once every link on the way is followed, or NULL. Free with g_free. */
+static char *
+resolve (const char *path)
+{
+#ifdef G_OS_WIN32
+	return nemo_delete_guard_win32_resolve (path);
+#else
+	char *real = realpath (path, NULL);
+	char *copy = g_strdup (real);
+
+	free (real);
+
+	return copy;
+#endif
+}
+
+static gboolean
+same_node (const Node *a, const Node *b)
+{
+	return a->volume == b->volume && a->index == b->index;
+}
 
 static void
 add_parents (const char *start)
@@ -94,11 +131,10 @@ add_parents (const char *start)
 	char *dir = g_path_get_dirname (start);
 
 	for (;;) {
-		GStatBuf st;
+		Node node;
 		char *parent;
 
-		if (g_stat (dir, &st) == 0) {
-			Node node = { st.st_dev, st.st_ino };
+		if (node_of (dir, &node)) {
 			g_array_append_val (above_home, node);
 		}
 
@@ -118,7 +154,6 @@ static void
 refresh_home_nodes (void)
 {
 	const char *home = g_get_home_dir ();
-	GStatBuf st;
 	char *real;
 
 	if (above_home != NULL && g_strcmp0 (nodes_for, home) == 0) {
@@ -130,22 +165,18 @@ refresh_home_nodes (void)
 	nodes_for = g_strdup (home);
 	above_home = g_array_new (FALSE, FALSE, sizeof (Node));
 
-	have_home = g_stat (home, &st) == 0;
-	if (have_home) {
-		home_node.dev = st.st_dev;
-		home_node.ino = st.st_ino;
-	}
+	have_home = node_of (home, &home_node);
 
 	add_parents (home);
-	real = realpath (home, NULL);
+	real = resolve (home);
 	if (real != NULL) {
 		add_parents (real);
-		free (real);
+		g_free (real);
 	}
 }
 
 static gboolean
-node_is_home (const GStatBuf *st, gboolean or_above)
+node_is_home (const Node *node, gboolean or_above)
 {
 	gboolean found;
 	guint i;
@@ -153,11 +184,9 @@ node_is_home (const GStatBuf *st, gboolean or_above)
 	G_LOCK (home_nodes);
 	refresh_home_nodes ();
 
-	found = have_home && home_node.dev == st->st_dev && home_node.ino == st->st_ino;
+	found = have_home && same_node (&home_node, node);
 	for (i = 0; or_above && !found && i < above_home->len; i++) {
-		const Node *node = &g_array_index (above_home, Node, i);
-
-		found = node->dev == st->st_dev && node->ino == st->st_ino;
+		found = same_node (&g_array_index (above_home, Node, i), node);
 	}
 
 	G_UNLOCK (home_nodes);
@@ -165,10 +194,40 @@ node_is_home (const GStatBuf *st, gboolean or_above)
 	return found;
 }
 
+static gboolean
+path_is_home (const char *path, gboolean or_above)
+{
+	Node node;
+
+#ifdef G_OS_WIN32
+	if (nemo_delete_guard_win32_path_is_home (path, or_above)) {
+		return TRUE;
+	}
+#endif
+
+	return node_of (path, &node) && node_is_home (&node, or_above);
+}
+
+static gboolean
+dir_is_home (GFile *dir)
+{
+	char *path;
+	gboolean home;
+
+	path = g_file_get_path (dir);
+	home = path != NULL && path_is_home (path, FALSE);
+	g_free (path);
+
+	return home;
+}
+
+#ifndef G_OS_WIN32
+
 gboolean
 nemo_delete_guard_is_protected (GFile *file)
 {
 	GStatBuf st, parent_st;
+	Node node;
 	char *path, *parent;
 	gboolean protected;
 
@@ -183,7 +242,9 @@ nemo_delete_guard_is_protected (GFile *file)
 		return FALSE;
 	}
 
-	protected = node_is_home (&st, TRUE);
+	node.volume = (guint64) st.st_dev;
+	node.index = (guint64) st.st_ino;
+	protected = node_is_home (&node, TRUE);
 
 	if (!protected) {
 		/* A mount is on another device from the folder holding it, and the
@@ -199,20 +260,6 @@ nemo_delete_guard_is_protected (GFile *file)
 	g_free (path);
 
 	return protected;
-}
-
-static gboolean
-dir_is_home (GFile *dir)
-{
-	GStatBuf st;
-	char *path;
-	gboolean home;
-
-	path = g_file_get_path (dir);
-	home = path != NULL && g_stat (path, &st) == 0 && node_is_home (&st, FALSE);
-	g_free (path);
-
-	return home;
 }
 
 #else /* G_OS_WIN32 */
@@ -236,25 +283,12 @@ nemo_delete_guard_is_protected (GFile *file)
 
 	canon = g_canonicalize_filename (path, NULL);
 	rest = g_path_skip_root (canon);
-	protected = rest == NULL || *rest == '\0' || nemo_delete_guard_win32_is_home (canon, TRUE);
+	protected = rest == NULL || *rest == '\0' || path_is_home (canon, TRUE);
 
 	g_free (canon);
 	g_free (path);
 
 	return protected;
-}
-
-static gboolean
-dir_is_home (GFile *dir)
-{
-	char *path;
-	gboolean home;
-
-	path = g_file_get_path (dir);
-	home = path != NULL && nemo_delete_guard_win32_is_home (path, FALSE);
-	g_free (path);
-
-	return home;
 }
 
 #endif /* G_OS_WIN32 */

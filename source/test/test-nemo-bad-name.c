@@ -240,10 +240,11 @@ rename_and_wait (const char *path, const char *new_name)
 {
 	g_autoptr (GFile) location = g_file_new_for_path (path);
 	NemoFile *file = nemo_file_get (location);
+	int limit = (int) (5000 * test_slowness ());
 
 	rename_finished = FALSE;
 	nemo_file_rename (file, new_name, rename_done, NULL);
-	for (int spins = 0; !rename_finished && spins < 5000; spins++) {
+	for (int spins = 0; !rename_finished && spins < limit; spins++) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
@@ -431,7 +432,9 @@ check_rename_button (GtkWidget *dialog, const char *bad_name)
 static void
 wait_for_name (NemoFileConflictDialog *dialog)
 {
-	for (int spins = 0; spins < 5000; spins++) {
+	int limit = (int) (5000 * test_slowness ());
+
+	for (int spins = 0; spins < limit; spins++) {
 		g_autofree char *name = nemo_file_conflict_dialog_get_new_name (dialog);
 
 		if (name != NULL && *name != '\0') {

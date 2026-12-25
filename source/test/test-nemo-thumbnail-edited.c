@@ -45,30 +45,11 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-static gboolean
-save_picture (const char *path, int width, int height, guint32 fill)
-{
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
-	gboolean saved;
-
-	gdk_pixbuf_fill (pixbuf, fill);
-	saved = gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL);
-	g_object_unref (pixbuf);
-
-	return saved;
-}
-
-/* Back far enough that the job doesn't wait out the just-changed delay. */
-static gboolean
-set_age (GFile *location, gint64 secs_ago)
-{
-	return g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-					    (guint64) (g_get_real_time () / G_USEC_PER_SEC - secs_ago),
-					    G_FILE_QUERY_INFO_NONE, NULL, NULL);
-}
 
 static gboolean
 stat_id (GFile *location, NemoFileId *id)
@@ -90,21 +71,6 @@ stat_id (GFile *location, NemoFileId *id)
 	return TRUE;
 }
 
-/* Waits on the thumbnail thread alone, never the main loop. */
-static gboolean
-wait_until_stored (NemoCacheDb *db, const char *uri, int limit_ms)
-{
-	int waited;
-
-	for (waited = 0; waited < limit_ms; waited += 10) {
-		if (nemo_cache_db_thumbnail_stats (db, uri, NULL, NULL))
-			return TRUE;
-		g_usleep (10 * 1000);
-	}
-
-	return FALSE;
-}
-
 static void
 test_edited_before_made (NemoFile *file, const char *path)
 {
@@ -118,21 +84,22 @@ test_edited_before_made (NemoFile *file, const char *path)
 	guint8 back[NEMO_CACHE_DIGEST_LEN];
 
 	check (db != NULL);
-	if (db == NULL)
+	if (db == NULL) {
 		return;
+	}
 
 	nemo_thumbnail_file_id (file, &seen);
 	check (seen.bytes > 0 && seen.mtime > 0);
 
 	/* A bigger picture, so the size moves as well as the time. */
-	check (save_picture (path, 900, 700, 0x993366ff));
-	check (set_age (location, 1800));
+	test_picture_save (path, "png", 900, 700, 0x993366ff);
+	check (test_set_mtime (path, g_get_real_time () / G_USEC_PER_SEC - 1800));
 	check (stat_id (location, &now));
 	check (now.bytes != seen.bytes);
 	check (now.mtime != seen.mtime);
 
 	nemo_create_thumbnail (file, 128);
-	check (wait_until_stored (db, uri, 20000));
+	check (test_thumbnail_stored (db, uri, 20));
 
 	/* No checksum may stand for the size and time the job was queued with,
 	 * since that isn't what was read. */
@@ -154,44 +121,23 @@ main (int argc, char **argv)
 	g_autofree char *tmp = NULL;
 	g_autofree char *dir = NULL;
 	g_autofree char *path = NULL;
-	g_autofree char *uri = NULL;
 	g_autofree char *file_uri = NULL;
-	g_autoptr (GFile) location = NULL;
 	NemoDirectory *directory;
 	NemoFile *file;
-	int client, i;
 
 	tmp = test_scratch_config_home ("nemo-thumbnail-edited-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
 
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
-
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS, 1);
+	test_thumbnail_start (&argc, &argv, 1);
 
 	dir = g_build_filename (tmp, "pictures", NULL);
 	check (g_mkdir (dir, 0755) == 0);
 
 	path = g_build_filename (dir, "photo.png", NULL);
-	check (save_picture (path, 300, 200, 0x336699ff));
-	location = g_file_new_for_path (path);
-	check (set_age (location, 3600));
+	test_picture_save (path, "png", 300, 200, 0x336699ff);
+	/* Back far enough that the job doesn't wait out the just-changed delay. */
+	check (test_set_mtime (path, g_get_real_time () / G_USEC_PER_SEC - 3600));
 
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 
 	file_uri = g_filename_to_uri (path, NULL, NULL);
 	// codeql[cpp/inconsistent-null-check] a file: URI always gets a file
@@ -205,8 +151,7 @@ main (int argc, char **argv)
 	test_edited_before_made (file, path);
 
 	nemo_file_unref (file);
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

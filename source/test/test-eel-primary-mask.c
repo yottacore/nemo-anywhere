@@ -11,7 +11,7 @@
 #include <gtk/gtk.h>
 #include <eel/eel-gtk-extensions.h>
 
-static int failures = 0;
+#include "test-check.h"
 
 static void
 expect_mask (GdkModifierType got, GdkModifierType want, const char *what)

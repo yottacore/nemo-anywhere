@@ -25,10 +25,14 @@
 
 G_BEGIN_DECLS
 
-/* TRUE when path names the home folder, or with or_above a folder above it,
-   whether by case, slashes, a short name, or a junction on the way. */
-gboolean nemo_delete_guard_win32_is_home (const char *path,
-					  gboolean    or_above);
+/* The folder's volume and file index, which are the same under every spelling of it, the way device and inode are on POSIX. FALSE if it can't be opened. */
+gboolean nemo_delete_guard_win32_node (const char *path, guint64 *volume, guint64 *index);
+
+/* Where path is once every junction and link on the way is followed, or NULL. */
+char *nemo_delete_guard_win32_resolve (const char *path);
+
+/* TRUE when path names the home folder, or with or_above a folder above it, by a compare of the text. Case and slashes don't matter, but a short name or a junction does. It's the floor for a folder that can't be opened. */
+gboolean nemo_delete_guard_win32_path_is_home (const char *path, gboolean or_above);
 
 /* Takes a MSG. TRUE for a WM_ACTIVATEAPP that brings the focus back from
    another thread of this process, such as the one the shell runs its property

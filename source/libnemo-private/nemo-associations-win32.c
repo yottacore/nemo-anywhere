@@ -298,8 +298,8 @@ needs_the_shell (const gchar *command)
 	return FALSE;
 }
 
-/* One process per file, the command line handed over whole: Windows programs
- * parse their own, so re-quoting it through an argv would only lose backslashes. */
+/* One process per file, its arguments handed over untouched: Windows programs
+ * parse their own, so re-quoting them through an argv would only lose backslashes. */
 gboolean
 nemo_associations_win32_launch (const gchar  *command,
 				GList        *locations,

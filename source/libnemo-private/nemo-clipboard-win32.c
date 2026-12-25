@@ -38,12 +38,12 @@
 #include <config.h>
 
 #include "nemo-clipboard-win32.h"
+#include "nemo-ole-win32.h"
 
 #include <string.h>
 
 #include <windows.h>
 #include <shellapi.h>
-#include <shlobj.h>	/* DROPFILES */
 #include <ole2.h>
 #include <gdk/gdkwin32.h>
 
@@ -111,85 +111,22 @@ paths_from_uris (GList *uris)
 	return (gchar **) g_ptr_array_free (paths, FALSE);
 }
 
-static HGLOBAL
-block_from (gconstpointer data, gsize len)
-{
-	HGLOBAL block;
-	gpointer copy;
-
-	block = GlobalAlloc (GMEM_MOVEABLE, len);
-	if (block == NULL) {
-		return NULL;
-	}
-
-	copy = GlobalLock (block);
-	if (copy == NULL) {
-		GlobalFree (block);
-		return NULL;
-	}
-	memcpy (copy, data, len);
-	GlobalUnlock (block);
-
-	return block;
-}
-
-/* A DROPFILES header, then the paths as wide strings one after another, each
- * ended with a nul and one more nul closing the list. */
-static HGLOBAL
-hdrop_block (gchar **paths)
-{
-	GArray *wide;
-	DROPFILES header;
-	HGLOBAL block;
-	gunichar2 end = 0;
-	guint i;
-
-	wide = g_array_new (FALSE, FALSE, sizeof (gunichar2));
-
-	for (i = 0; paths[i] != NULL; i++) {
-		glong written = 0;
-		gunichar2 *one = g_utf8_to_utf16 (paths[i], -1, NULL, &written, NULL);
-
-		if (one == NULL) {
-			g_array_free (wide, TRUE);
-			return NULL;
-		}
-
-		g_array_append_vals (wide, one, written + 1);
-		g_free (one);
-	}
-
-	g_array_append_val (wide, end);
-
-	memset (&header, 0, sizeof (header));
-	header.pFiles = sizeof (header);
-	header.fWide = TRUE;
-
-	block = GlobalAlloc (GMEM_MOVEABLE,
-			     sizeof (header) + wide->len * sizeof (gunichar2));
-	if (block != NULL) {
-		guchar *copy = GlobalLock (block);
-
-		if (copy != NULL) {
-			memcpy (copy, &header, sizeof (header));
-			memcpy (copy + sizeof (header), wide->data,
-				wide->len * sizeof (gunichar2));
-			GlobalUnlock (block);
-		} else {
-			GlobalFree (block);
-			block = NULL;
-		}
-	}
-
-	g_array_free (wide, TRUE);
-	return block;
-}
-
-/* A block the clipboard refused is still ours to free. */
-static void
+/* FALSE when the clipboard refused the block, which is then still ours to free. It refuses every one when it was opened with no window. */
+static gboolean
 put_block (UINT format, HGLOBAL block)
 {
 	if (SetClipboardData (format, block) == NULL) {
+		GlobalFree (block);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static void
+drop_block (HGLOBAL block)
+{
+	if (block != NULL) {
 		GlobalFree (block);
 	}
 }
@@ -219,6 +156,7 @@ nemo_clipboard_win32_set_text (GtkWidget  *widget,
 	gunichar2 *wide;
 	glong wide_len = 0;
 	HGLOBAL block;
+	gboolean taken;
 
 	wide = g_utf8_to_utf16 (text, -1, NULL, &wide_len, NULL);
 	if (wide == NULL) {
@@ -226,7 +164,7 @@ nemo_clipboard_win32_set_text (GtkWidget  *widget,
 	}
 
 	// codeql[cpp/memory-may-not-be-freed] the clipboard owns it once SetClipboardData takes it
-	block = block_from (wide, (wide_len + 1) * sizeof (gunichar2));
+	block = nemo_ole_win32_block_from (wide, (wide_len + 1) * sizeof (gunichar2));
 	g_free (wide);
 
 	if (block == NULL) {
@@ -240,14 +178,10 @@ nemo_clipboard_win32_set_text (GtkWidget  *widget,
 
 	EmptyClipboard ();
 
-	if (SetClipboardData (CF_UNICODETEXT, block) == NULL) {
-		CloseClipboard ();
-		GlobalFree (block);
-		return FALSE;
-	}
+	taken = put_block (CF_UNICODETEXT, block);
+	CloseClipboard ();
 
-	CloseClipboard ();	/* the clipboard owns the block now */
-	return TRUE;
+	return taken;
 }
 
 /* An entry or text view copies the way the toolkit always has: it claims the
@@ -348,6 +282,7 @@ nemo_clipboard_win32_set_files (GtkWidget *widget,
 	gsize payload_len = 0;
 	DWORD effect;
 	HGLOBAL drop, effect_block, text_block, nemo_block;
+	gboolean taken;
 
 	if (uris == NULL) {
 		return FALSE;
@@ -366,11 +301,11 @@ nemo_clipboard_win32_set_files (GtkWidget *widget,
 
 	payload = nemo_payload (uris, cut, &payload_len);
 
-	drop = hdrop_block (paths);
+	drop = nemo_ole_win32_hdrop_block (paths);
 	effect = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
-	effect_block = block_from (&effect, sizeof (effect));
-	text_block = wide != NULL ? block_from (wide, (wide_len + 1) * sizeof (gunichar2)) : NULL;
-	nemo_block = block_from (payload, payload_len);
+	effect_block = nemo_ole_win32_block_from (&effect, sizeof (effect));
+	text_block = wide != NULL ? nemo_ole_win32_block_from (wide, (wide_len + 1) * sizeof (gunichar2)) : NULL;
+	nemo_block = nemo_ole_win32_block_from (payload, payload_len);
 
 	g_strfreev (paths);
 	g_free (wide);
@@ -386,29 +321,21 @@ nemo_clipboard_win32_set_files (GtkWidget *widget,
 
 	EmptyClipboard ();
 
-	put_block (CF_HDROP, drop);
+	taken = put_block (CF_HDROP, drop);
 	put_block (drop_effect_format (), effect_block);
 	put_block (RegisterClipboardFormatW (NEMO_FILES_FORMAT), nemo_block);
 	if (text_block != NULL) {
 		put_block (CF_UNICODETEXT, text_block);
 	}
 
-	CloseClipboard ();	/* the clipboard owns the blocks now */
-	return TRUE;
+	CloseClipboard ();
+	return taken;
 
 give_up:
-	if (drop != NULL) {
-		GlobalFree (drop);
-	}
-	if (effect_block != NULL) {
-		GlobalFree (effect_block);
-	}
-	if (text_block != NULL) {
-		GlobalFree (text_block);
-	}
-	if (nemo_block != NULL) {
-		GlobalFree (nemo_block);
-	}
+	drop_block (drop);
+	drop_block (effect_block);
+	drop_block (text_block);
+	drop_block (nemo_block);
 	return FALSE;
 }
 

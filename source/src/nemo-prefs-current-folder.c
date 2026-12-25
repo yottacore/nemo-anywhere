@@ -54,24 +54,30 @@ enum {
 
 #define ALL_FIELDS ((1u << N_FIELDS) - 1)
 
-/* Default tab ids; the Current tab's copies end in "_current". The order
- * matches the enum above. */
-static const char * const field_widgets[N_FIELDS] = {
-	"default_view_combobox",
-	"sort_order_combobox",
-	"reverse_sort_checkbox",
-	"sort_folders_first_checkbutton",
-	"sort_favorites_first_checkbutton",
-	"icon_view_size_spinbutton",
-	"icon_view_image_size_spinbutton",
-	"labels_beside_icons_checkbutton",
-	"compact_view_size_spinbutton",
-	"all_columns_same_width_checkbutton",
-	"list_view_size_spinbutton",
-	"list_view_show_expanders_checkbutton",
+typedef enum { KIND_VIEW, KIND_ARRANGE, KIND_REVERSE, KIND_SIZE, KIND_CHECK } FieldKind;
+
+/* One row per field. group points at the global, since the groups are made at startup. */
+static const struct {
+	const char       *widget;	/* on the Default tab; the Current tab's ends in "_current" */
+	FieldKind         kind;
+	NemoConfigGroup **group;
+	const char       *preference;
+	const char       *folder_key;
+} fields[N_FIELDS] = {
+	[FIELD_VIEW] = { "default_view_combobox", KIND_VIEW, &nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, NEMO_METADATA_KEY_DEFAULT_VIEW },
+	[FIELD_ARRANGE] = { "sort_order_combobox", KIND_ARRANGE, &nemo_preferences, NEMO_PREFERENCES_DEFAULT_SORT_ORDER, NULL },
+	[FIELD_REVERSE] = { "reverse_sort_checkbox", KIND_REVERSE, &nemo_preferences, NEMO_PREFERENCES_DEFAULT_SORT_IN_REVERSE_ORDER, NULL },
+	[FIELD_FOLDERS_FIRST] = { "sort_folders_first_checkbutton", KIND_CHECK, &nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST, NEMO_METADATA_KEY_SORT_DIRECTORIES_FIRST },
+	[FIELD_FAVORITES_FIRST] = { "sort_favorites_first_checkbutton", KIND_CHECK, &nemo_preferences, NEMO_PREFERENCES_SORT_FAVORITES_FIRST, NEMO_METADATA_KEY_SORT_FAVORITES_FIRST },
+	[FIELD_ICON_ZOOM] = { "icon_view_size_spinbutton", KIND_SIZE, &nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE, NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL },
+	[FIELD_ICON_IMAGE_ZOOM] = { "icon_view_image_size_spinbutton", KIND_SIZE, &nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_IMAGE_ICON_SIZE, NEMO_METADATA_KEY_ICON_VIEW_IMAGE_ZOOM_LEVEL },
+	[FIELD_LABELS_BESIDE] = { "labels_beside_icons_checkbutton", KIND_CHECK, &nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS, NEMO_METADATA_KEY_ICON_VIEW_LABELS_BESIDE_ICONS },
+	[FIELD_COMPACT_ZOOM] = { "compact_view_size_spinbutton", KIND_SIZE, &nemo_compact_view_preferences, NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ICON_SIZE, NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL },
+	[FIELD_SAME_WIDTH] = { "all_columns_same_width_checkbutton", KIND_CHECK, &nemo_compact_view_preferences, NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH, NEMO_METADATA_KEY_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH },
+	[FIELD_LIST_ZOOM] = { "list_view_size_spinbutton", KIND_SIZE, &nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_DEFAULT_ICON_SIZE, NEMO_METADATA_KEY_LIST_VIEW_ZOOM_LEVEL },
+	[FIELD_EXPANDERS] = { "list_view_show_expanders_checkbutton", KIND_CHECK, &nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_ENABLE_EXPANSION, NEMO_METADATA_KEY_LIST_VIEW_ENABLE_EXPANSION },
 };
 
-/* Same order as the view combo's rows. */
 /* The rows of the shared view dropdown, in View menu order */
 static const char * const view_iids[] = {
 	NEMO_LIST_VIEW_IID,
@@ -96,7 +102,7 @@ static const struct {
 };
 
 typedef struct {
-	GtkWidget      *dialog;
+	/* GtkWidget   *dialog;		nothing reads it */
 	GtkWidget      *views_stack;
 	GtkWidget      *current_page;
 	GtkWidget      *current_tab_label;
@@ -166,23 +172,6 @@ default_arrange_index (void)
 	return index;
 }
 
-static const char *
-field_key (int field)
-{
-	switch (field) {
-	case FIELD_FOLDERS_FIRST: return NEMO_METADATA_KEY_SORT_DIRECTORIES_FIRST;
-	case FIELD_FAVORITES_FIRST: return NEMO_METADATA_KEY_SORT_FAVORITES_FIRST;
-	case FIELD_ICON_ZOOM: return NEMO_METADATA_KEY_ICON_VIEW_ZOOM_LEVEL;
-	case FIELD_ICON_IMAGE_ZOOM: return NEMO_METADATA_KEY_ICON_VIEW_IMAGE_ZOOM_LEVEL;
-	case FIELD_LABELS_BESIDE: return NEMO_METADATA_KEY_ICON_VIEW_LABELS_BESIDE_ICONS;
-	case FIELD_COMPACT_ZOOM: return NEMO_METADATA_KEY_COMPACT_VIEW_ZOOM_LEVEL;
-	case FIELD_SAME_WIDTH: return NEMO_METADATA_KEY_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH;
-	case FIELD_LIST_ZOOM: return NEMO_METADATA_KEY_LIST_VIEW_ZOOM_LEVEL;
-	case FIELD_EXPANDERS: return NEMO_METADATA_KEY_LIST_VIEW_ENABLE_EXPANSION;
-	default: return NULL;
-	}
-}
-
 /* A size is stored as pixels and shown as a percent of the standard size. */
 static int
 size_percent (gint size)
@@ -194,25 +183,21 @@ size_percent (gint size)
 	return nemo_icon_size_percent (size);
 }
 
-/* the preference a field falls back to, as a spin box value, a combo row, or a
-   check state */
+/* the preference a field falls back to, as a spin box value, a combo row, or a check state */
 static int
 field_default (int field)
 {
-	switch (field) {
-	case FIELD_VIEW: return default_view_index ();
-	case FIELD_ARRANGE: return default_arrange_index ();
-	case FIELD_REVERSE: return nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_DEFAULT_SORT_IN_REVERSE_ORDER);
-	case FIELD_FOLDERS_FIRST: return nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_DIRECTORIES_FIRST);
-	case FIELD_FAVORITES_FIRST: return nemo_config_get_boolean (nemo_preferences, NEMO_PREFERENCES_SORT_FAVORITES_FIRST);
-	case FIELD_ICON_ZOOM: return nemo_config_get_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_ICON_SIZE);
-	case FIELD_ICON_IMAGE_ZOOM: return nemo_config_get_int (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_DEFAULT_IMAGE_ICON_SIZE);
-	case FIELD_LABELS_BESIDE: return nemo_config_get_boolean (nemo_icon_view_preferences, NEMO_PREFERENCES_ICON_VIEW_LABELS_BESIDE_ICONS);
-	case FIELD_COMPACT_ZOOM: return nemo_config_get_int (nemo_compact_view_preferences, NEMO_PREFERENCES_COMPACT_VIEW_DEFAULT_ICON_SIZE);
-	case FIELD_SAME_WIDTH: return nemo_config_get_boolean (nemo_compact_view_preferences, NEMO_PREFERENCES_COMPACT_VIEW_ALL_COLUMNS_SAME_WIDTH);
-	case FIELD_LIST_ZOOM: return nemo_config_get_int (nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_DEFAULT_ICON_SIZE);
-	case FIELD_EXPANDERS: return nemo_config_get_boolean (nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_ENABLE_EXPANSION);
-	default: return 0;
+	switch (fields[field].kind) {
+	case KIND_VIEW:
+		return default_view_index ();
+	case KIND_ARRANGE:
+		return default_arrange_index ();
+	case KIND_SIZE:
+		return nemo_config_get_int (*fields[field].group, fields[field].preference);
+	case KIND_REVERSE:
+	case KIND_CHECK:
+	default:
+		return nemo_config_get_boolean (*fields[field].group, fields[field].preference);
 	}
 }
 
@@ -260,14 +245,14 @@ folder_value (CurrentTab *tab, int field)
 	int result;
 	guint i;
 
-	switch (field) {
-	case FIELD_VIEW:
-		value = nemo_folder_settings_get (tab->folder, NEMO_METADATA_KEY_DEFAULT_VIEW, NULL);
+	switch (fields[field].kind) {
+	case KIND_VIEW:
+		value = nemo_folder_settings_get (tab->folder, fields[field].folder_key, NULL);
 		result = view_index (value, fallback);
 		g_free (value);
 		return result;
 
-	case FIELD_ARRANGE:
+	case KIND_ARRANGE:
 		result = fallback;
 		value = nemo_folder_settings_get_sort_column (tab->folder);
 		for (i = 0; value != NULL && i < G_N_ELEMENTS (arrange_rows); i++) {
@@ -278,18 +263,15 @@ folder_value (CurrentTab *tab, int field)
 		g_free (value);
 		return result;
 
-	case FIELD_REVERSE:
+	case KIND_REVERSE:
 		return nemo_folder_settings_get_sort_reversed (tab->folder, fallback);
 
-	case FIELD_ICON_ZOOM:
-	case FIELD_ICON_IMAGE_ZOOM:
-	case FIELD_COMPACT_ZOOM:
-	case FIELD_LIST_ZOOM:
-		return size_percent (nemo_folder_settings_get_int (tab->folder, field_key (field),
-								   nemo_icon_size_from_percent (fallback)));
+	case KIND_SIZE:
+		return size_percent (nemo_folder_settings_get_int (tab->folder, fields[field].folder_key, nemo_icon_size_from_percent (fallback)));
 
+	case KIND_CHECK:
 	default:
-		return nemo_folder_settings_get_boolean (tab->folder, field_key (field), fallback);
+		return nemo_folder_settings_get_boolean (tab->folder, fields[field].folder_key, fallback);
 	}
 }
 
@@ -374,7 +356,7 @@ apply_to_window (CurrentTab *tab)
 }
 
 static void
-save_fields (CurrentTab *tab, guint fields)
+save_fields (CurrentTab *tab, guint changed)
 {
 	int field;
 
@@ -387,7 +369,7 @@ save_fields (CurrentTab *tab, guint fields)
 	for (field = 0; field < N_FIELDS; field++) {
 		int value, fallback;
 
-		if ((fields & (1u << field)) == 0) {
+		if ((changed & (1u << field)) == 0) {
 			continue;
 		}
 
@@ -397,31 +379,26 @@ save_fields (CurrentTab *tab, guint fields)
 			continue;
 		}
 
-		switch (field) {
-		case FIELD_VIEW:
-			nemo_folder_settings_set (tab->folder, NEMO_METADATA_KEY_DEFAULT_VIEW,
-						  view_iids[fallback], view_iids[value]);
+		switch (fields[field].kind) {
+		case KIND_VIEW:
+			nemo_folder_settings_set (tab->folder, fields[field].folder_key, view_iids[fallback], view_iids[value]);
 			break;
 
-		case FIELD_ARRANGE:
+		case KIND_ARRANGE:
 			nemo_folder_settings_set_sort_column (tab->folder, arrange_rows[value].list_view);
 			break;
 
-		case FIELD_REVERSE:
+		case KIND_REVERSE:
 			nemo_folder_settings_set_sort_reversed (tab->folder, value);
 			break;
 
-		case FIELD_ICON_ZOOM:
-		case FIELD_ICON_IMAGE_ZOOM:
-		case FIELD_COMPACT_ZOOM:
-		case FIELD_LIST_ZOOM:
-			nemo_folder_settings_set_int (tab->folder, field_key (field),
-						      nemo_icon_size_from_percent (fallback),
-						      nemo_icon_size_from_percent (value));
+		case KIND_SIZE:
+			nemo_folder_settings_set_int (tab->folder, fields[field].folder_key, nemo_icon_size_from_percent (fallback), nemo_icon_size_from_percent (value));
 			break;
 
+		case KIND_CHECK:
 		default:
-			nemo_folder_settings_set_boolean (tab->folder, field_key (field), fallback, value);
+			nemo_folder_settings_set_boolean (tab->folder, fields[field].folder_key, fallback, value);
 			break;
 		}
 	}
@@ -581,11 +558,10 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 				 GtkWindow  *parent)
 {
 	CurrentTab *tab;
-	char *label;
 	int field;
 
 	tab = g_new0 (CurrentTab, 1);
-	tab->dialog = dialog;
+	/* tab->dialog = dialog; */
 	tab->views_stack = GTK_WIDGET (gtk_builder_get_object (builder, "views_stack"));
 	tab->current_page = GTK_WIDGET (gtk_builder_get_object (builder, "views_current_page"));
 	tab->current_tab_label = nemo_tab_list_get_label (NEMO_TAB_LIST (gtk_builder_get_object (builder, "page_sidebar")),
@@ -594,14 +570,12 @@ nemo_prefs_current_folder_setup (GtkBuilder *builder,
 	tab->copy_to_current_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_current_button"));
 	tab->copy_to_default_button = GTK_WIDGET (gtk_builder_get_object (builder, "copy_to_default_button"));
 	tab->forget_button = GTK_WIDGET (gtk_builder_get_object (builder, "forget_folder_settings_button"));
-	label = nemo_settings_revert_label_of (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton")));
-	tab->why_off = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
-	g_free (label);
+	tab->why_off = nemo_settings_revert_why_turn_on (GTK_WIDGET (gtk_builder_get_object (builder, "remember_folder_settings_checkbutton")));
 
 	for (field = 0; field < N_FIELDS; field++) {
-		char *name = g_strconcat (field_widgets[field], "_current", NULL);
+		char *name = g_strconcat (fields[field].widget, "_current", NULL);
 
-		tab->defaults[field] = GTK_WIDGET (gtk_builder_get_object (builder, field_widgets[field]));
+		tab->defaults[field] = GTK_WIDGET (gtk_builder_get_object (builder, fields[field].widget));
 		tab->current[field] = GTK_WIDGET (gtk_builder_get_object (builder, name));
 		g_free (name);
 

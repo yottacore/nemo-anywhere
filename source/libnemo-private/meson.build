@@ -57,16 +57,10 @@ nemo_private_sources = [
   'nemo-metadata-store.c',
   'nemo-folder-settings.c',
   'nemo-tab-list.c',
-  'nemo-network-win32.c',
-  'nemo-security-win32.c',
   'nemo-share.c',
   'nemo-link-copy.c',
   'nemo-link-edit.c',
-  'nemo-link-win32.c',
-  'nemo-shortcut-win32.c',
   'nemo-shortcuts.c',
-  'nemo-trash-win32.c',
-  'nemo-win32-appearance.c',
   'nemo-cache-db.c',
   'nemo-cache-db-prune.c',
   'nemo-file-digest.c',
@@ -85,6 +79,7 @@ nemo_private_sources = [
   'nemo-module.c',
   'nemo-monitor.c',
   'nemo-paste-target.c',
+  'nemo-picture.c',
   'nemo-placement-grid.c',
   'nemo-places-tree-view.c',
   'nemo-program-choosing.c',
@@ -136,11 +131,18 @@ if is_windows
   nemo_private_sources += 'nemo-launch-win32.c'
   nemo_private_deps += dependency('gio-windows-2.0', version: glib_version)
   nemo_private_sources += 'nemo-clipboard-win32.c'
+  nemo_private_sources += 'nemo-ole-win32.c'
   nemo_private_sources += 'nemo-dnd-win32.c'
   nemo_private_sources += 'nemo-drop-win32.c'
   nemo_private_sources += 'nemo-shell-icon-win32.c'
   nemo_private_sources += 'nemo-drives-win32.c'
   nemo_private_sources += 'nemo-instances-win32.c'
+  nemo_private_sources += 'nemo-network-win32.c'
+  nemo_private_sources += 'nemo-security-win32.c'
+  nemo_private_sources += 'nemo-link-win32.c'
+  nemo_private_sources += 'nemo-shortcut-win32.c'
+  nemo_private_sources += 'nemo-trash-win32.c'
+  nemo_private_sources += 'nemo-win32-appearance.c'
 endif
 nemo_private_sources += 'nemo-lnk.c'
 

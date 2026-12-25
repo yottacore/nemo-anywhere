@@ -26,132 +26,26 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
+/* The probe's "dialog" and "FAIL" lines, printed. TRUE when the last question was the one about the launcher. */
 static gboolean
-alive (GPid pid)
+read_asked (const char *label, const char *text)
 {
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
+	g_auto (GStrv) lines = g_strsplit (text, "\n", -1);
+	gboolean asked = FALSE;
 	int i;
 
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-static void
-run_case (const char *exe, const char *probe, const char *payload, gboolean trusted, const char *answer, gboolean want_asked, gboolean want_ran)
-{
-	char *root = test_scratch_dir ("nemo-launchdrop-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "Downloads", NULL);
-	char *launcher = g_build_filename (folder, "Drop photos here.desktop", NULL);
-	char *photo = g_build_filename (folder, "photo.jpg", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "launchdrop.txt", NULL);
-	char *mark = g_build_filename (root, "RAN", NULL);
-	char *label = g_strdup_printf ("%s launcher, %s", trusted ? "trusted" : "untrusted", answer);
-	char *launcher_uri = NULL, *photo_uri = NULL, *path, *text = NULL, *ran_text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE, asked = FALSE, ran, got_photo = FALSE;
-	int i;
-
-	g_mkdir_with_parents (folder, 0700);
-	g_mkdir_with_parents (config, 0700);
-	text = g_strdup_printf ("[Desktop Entry]\nType=Application\nName=Drop photos here\nExec=\"%s\" %%F\n", payload);
-	if (!g_file_set_contents (launcher, text, -1, NULL) ||
-	    g_chmod (launcher, trusted ? 0755 : 0644) != 0 ||
-	    !g_file_set_contents (photo, "not really a jpeg\n", -1, NULL) ||
-	    !g_file_set_contents (settings,
-				  "preferences.default-folder-viewer: icon-view\n"
-				  "preferences.always-use-browser: true\n", -1, NULL)) {
-		g_printerr ("FAIL %s: can't write the folder in %s\n", label, root);
-		failures++;
-		goto out;
-	}
-	g_clear_pointer (&text, g_free);
-	launcher_uri = g_filename_to_uri (launcher, NULL, NULL);
-	photo_uri = g_filename_to_uri (photo, NULL, NULL);
-
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_OUT", out, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_ANSWER", answer, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_MARK", mark, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_DROP", launcher_uri, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_DROP_ITEM", photo_uri, TRUE);
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=640x480";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, &error)) {
-		g_printerr ("%s: spawn: %s\n", label, error->message);
-		g_clear_error (&error);
-		failures++;
-		g_strfreev (envp);
-		goto out;
-	}
-	g_strfreev (envp);
-
-	/* The probe takes at most 10 seconds for the view, 10 for a question and 5 for the program. */
-	for (i = 0; i < 400 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL %s: the probe never finished (%s)\n", label, alive (pid) ? "still running" : "the program exited");
-		failures++;
-		goto out;
-	}
-
-	lines = g_strsplit (text, "\n", -1);
 	for (i = 0; lines[i] != NULL; i++) {
 		if (g_str_has_prefix (lines[i], "FAIL ")) {
 			g_printerr ("%s: %s\n", label, lines[i]);
@@ -161,15 +55,22 @@ run_case (const char *exe, const char *probe, const char *payload, gboolean trus
 			asked = strstr (lines[i], "Untrusted application launcher") != NULL;
 		}
 	}
-	g_strfreev (lines);
 
-	ran = g_file_get_contents (mark, &ran_text, NULL, NULL);
+	return asked;
+}
+
+static void
+check_run (const char *label, const char *text, const char *mark, const char *photo, gboolean want_asked, gboolean want_ran)
+{
+	g_autofree char *ran_text = NULL;
+	gboolean asked = read_asked (label, text);
+	gboolean ran = g_file_get_contents (mark, &ran_text, NULL, NULL);
+	gboolean got_photo = FALSE;
+
 	if (ran) {
-		lines = g_strsplit (ran_text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			got_photo = got_photo || g_strcmp0 (lines[i], photo) == 0;
-		}
-		g_strfreev (lines);
+		g_auto (GStrv) lines = g_strsplit (ran_text, "\n", -1);
+
+		got_photo = g_strv_contains ((const char * const *) lines, photo);
 	}
 	if (asked != want_asked) {
 		g_printerr ("FAIL %s: %s\n", label, asked ? "asked, with the exec bit set" : "no question before the launcher ran");
@@ -186,38 +87,66 @@ run_case (const char *exe, const char *probe, const char *payload, gboolean trus
 	if (asked == want_asked && ran == want_ran && (!ran || got_photo)) {
 		g_print ("ok %s: %s, and the program %s\n", label, asked ? "asked" : "no question", ran ? "ran with the photo" : "didn't run");
 	}
+}
 
-out:
-	stop (pid);
-	g_free (ran_text);
-	g_free (text);
-	g_free (photo_uri);
-	g_free (launcher_uri);
-	g_free (label);
-	g_free (mark);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (photo);
-	g_free (launcher);
-	g_free (folder);
-	g_free (root);
+static void
+run_case (const char *exe, const char *probe, const char *payload, gboolean trusted, const char *answer, gboolean want_asked, gboolean want_ran)
+{
+	g_autofree char *root = test_scratch_dir ("nemo-launchdrop-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "Downloads", NULL);
+	g_autofree char *launcher = g_build_filename (folder, "Drop photos here.desktop", NULL);
+	g_autofree char *photo = g_build_filename (folder, "photo.jpg", NULL);
+	g_autofree char *out = g_build_filename (root, "launchdrop.txt", NULL);
+	g_autofree char *mark = g_build_filename (root, "RAN", NULL);
+	g_autofree char *label = g_strdup_printf ("%s launcher, %s", trusted ? "trusted" : "untrusted", answer);
+	g_autofree char *entry = g_strdup_printf ("[Desktop Entry]\nType=Application\nName=Drop photos here\nExec=\"%s\" %%F\n", payload);
+	g_autofree char *launcher_uri = g_filename_to_uri (launcher, NULL, NULL);
+	g_autofree char *photo_uri = g_filename_to_uri (photo, NULL, NULL);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
+
+	if (g_mkdir_with_parents (folder, 0700) != 0 ||
+	    !g_file_set_contents (launcher, entry, -1, NULL) ||
+	    g_chmod (launcher, trusted ? 0755 : 0644) != 0 ||
+	    !g_file_set_contents (photo, "not really a jpeg\n", -1, NULL)) {
+		g_printerr ("FAIL %s: can't write the folder in %s\n", label, root);
+		failures++;
+		return;
+	}
+	test_preload_settings (root, "preferences.default-folder-viewer: icon-view\npreferences.always-use-browser: true\n");
+
+	envp = test_scratch_environ (root);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_OUT", out, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_ANSWER", answer, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_MARK", mark, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_DROP", launcher_uri, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_SHORTRUN_DROP_ITEM", photo_uri, TRUE);
+	pid = test_preload_start (exe, probe, "640x480", folder, envp);
+	if (pid == 0) {
+		return;
+	}
+
+	/* The probe takes at most 10 seconds for the view, 10 for a question and 5 for the program. */
+	text = test_preload_wait (pid, out, 40);
+	if (text != NULL && strstr (text, "done\n") != NULL) {
+		check_run (label, text, mark, photo, want_asked, want_ran);
+	}
+	test_stop (pid);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
 	if (argc < 4) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module> <payload program>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");

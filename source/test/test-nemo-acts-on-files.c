@@ -37,11 +37,8 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -51,34 +48,7 @@
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
+#include "test-preload.h"
 
 static void
 put_file (const char *dir, const char *relative)
@@ -131,115 +101,47 @@ set_up_case (const char *which, const char *folder, const char *dest, int *expec
 static void
 run_case (const char *exe, const char *probe, const char *which)
 {
-	char *root = test_scratch_dir ("nemo-actson-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "start", NULL);
-	char *dest = g_build_filename (root, "target", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "actson.txt", NULL);
-	const char *body;
-	char *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	int i, results = 0, expected = 0;
+	g_autofree char *root = test_scratch_dir ("nemo-actson-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "start", NULL);
+	g_autofree char *dest = g_build_filename (root, "target", NULL);
+	g_autofree char *out = g_build_filename (root, "actson.txt", NULL);
+	g_autofree char *text = NULL;
+	const char *settings;
+	char **envp;
+	GPid pid;
+	int expected = 0;
 
-	g_mkdir_with_parents (folder, 0700);
-	g_mkdir_with_parents (config, 0700);
-	body = set_up_case (which, folder, dest, &expected);
-	if (body == NULL) {
+	settings = set_up_case (which, folder, dest, &expected);
+	if (settings == NULL) {
 		g_printerr ("FAIL %s: no such case\n", which);
 		failures++;
-		goto out;
+		return;
 	}
-	check (g_file_set_contents (settings, body, -1, NULL));
+	test_preload_settings (root, settings);
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+	envp = test_scratch_environ (root);
 	/* The group case deletes for real, inside its own scratch folder. */
 	envp = g_environ_setenv (envp, "NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ACTSON_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ACTSON_FOLDER", folder, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ACTSON_DEST", dest, TRUE);
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=800x600";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("%s: spawn: %s\n", which, error->message);
-		g_clear_error (&error);
-		g_strfreev (envp);
-		failures++;
-		goto out;
+	pid = test_preload_start (exe, probe, "800x600", folder, envp);
+	if (pid == 0) {
+		return;
 	}
-	g_strfreev (envp);
 
 	/* The probe gives each step about 10 seconds at most. */
-	for (i = 0; i < 900 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL %s: the probe never finished (%s)\n", which,
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s: %s\n", which, lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s: %s\n", which, lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != expected) {
-		g_printerr ("FAIL %s: %d results, expected %d\n", which, results, expected);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_free (text);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (dest);
-	g_free (folder);
-	g_free (root);
+	text = test_preload_wait (pid, out, 90);
+	test_preload_results (which, text, expected);
+	test_stop (pid);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else

@@ -31,21 +31,9 @@
 #include <eel/eel-gtk-extensions.h>
 
 #include "test-check.h"
+#include "test-gui.h"
 
 enum { ROW_LONG, ROW_SHORT, ROW_EMPTY };
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
-}
 
 static GtkTreeViewColumn *
 add_column (GtkTreeView *tree_view, gboolean with_icon)
@@ -114,7 +102,7 @@ main (int argc, char *argv[])
 	gtk_window_set_default_size (GTK_WINDOW (window), 800, 200);
 	gtk_container_add (GTK_CONTAINER (window), tree_view);
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 
 	text = clipped (plain, model, ROW_LONG);
 	check (g_strcmp0 (text, "A rather long file name that no narrow column holds.txt") == 0);
@@ -131,7 +119,7 @@ main (int argc, char *argv[])
 	/* Narrow enough that "ab" still fits on its own, but not beside a big icon. */
 	gtk_tree_view_column_set_fixed_width (plain, 40);
 	gtk_tree_view_column_set_fixed_width (iconed, 40);
-	settle ();
+	test_settle ();
 	text = clipped (plain, model, ROW_SHORT);
 	check (text == NULL);
 	g_free (text);
@@ -147,7 +135,7 @@ main (int argc, char *argv[])
 
 	/* Widened past the whole value, it fits and there is nothing to show. */
 	gtk_tree_view_column_set_fixed_width (plain, 600);
-	settle ();
+	test_settle ();
 	text = clipped (plain, model, ROW_LONG);
 	check (text == NULL);
 	g_free (text);

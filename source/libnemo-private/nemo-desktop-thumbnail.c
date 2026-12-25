@@ -59,14 +59,10 @@
 #include <libnemo-private/nemo-launch-win32.h>
 #endif
 
-#define SECONDS_BETWEEN_STATS 10
-
 /* Generous for a slow but working helper, bounded for one that has hung. */
 #define THUMBNAILER_TIMEOUT_SECONDS 30
 
 struct _NemoDesktopThumbnailFactoryPrivate {
-  NemoDesktopThumbnailSize size;
-
   GMutex lock;
 
   GList *thumbnailers;
@@ -80,14 +76,7 @@ struct _NemoDesktopThumbnailFactoryPrivate {
   guint loaded : 1;
   gboolean disabled : 1;
   gchar **disabled_types;
-
-  gboolean permissions_problem;
-  gboolean needs_chown;
-  uid_t real_uid;
-  gid_t real_gid;
 };
-
-static const char *appname = NEMO_DESKTOP_THUMBNAIL_FAIL_APPNAME;
 
 /* When running elevated (pkexec/sudo), find the pwent of the invoking user so
  * files we touch stay owned by them rather than root. */
@@ -622,9 +611,7 @@ nemo_desktop_thumbnail_factory_add_thumbnailer (NemoDesktopThumbnailFactory *fac
   priv->thumbnailers = g_list_prepend (priv->thumbnailers, thumb);
 }
 
-/* Reads priv->disabled / priv->disabled_types, both mutated under priv->lock.
- * Caller MUST hold priv->lock (both call sites do). Not locked here because
- * the lock is non-recursive and one caller already holds it. */
+/* Reads priv->disabled / priv->disabled_types, both mutated under priv->lock. Caller MUST hold priv->lock, which is non-recursive, so it's not locked here. */
 static gboolean
 nemo_desktop_thumbnail_factory_is_disabled (NemoDesktopThumbnailFactory *factory,
                                              const gchar                  *mime_type)
@@ -897,57 +884,6 @@ external_thumbnailers_disabled_changed_cb (G_GNUC_UNUSED NemoConfigGroup        
   g_mutex_unlock (&priv->lock);
 }
 
-/* There are various different behavior depending on whether the application
-   ran with sudo, pkexec, under the root user, and 'sudo su'...
-
-   - sudo (program) keeps the user's home folder (and their .cache folder)
-   - pkexec (program) uses root's .cache folder
-   - root terminal, running (program) uses root's .cache folder
-   - sudo su, then running (program), uses root's .cache folder
-
-   Using sudo, or sudo su, SUDO_UID and friends are set in the environment
-   Using pkexec, PKEXEC_UID is set
-
-   root terminal and pkexec cases don't need any extra work - they're thumbnailing
-   with the correct permissions (root-owned in root's .cache folder)
-
-   sudo and sudo su need help, and each in a different way:
-       - sudo su gives a false positive, since SUDO_UID is set, *but* the program
-         is using root's .cache folder, so we really don't want to fix these
-       - sudo (program) wants to use the user's cache folder, but will end up writing
-         them as root:root files, instead of user:user.  So, in this case, we make sure
-         to chmod those files to be owned by the original user, and not root.
-*/
-
-static void
-get_user_info (G_GNUC_UNUSED NemoDesktopThumbnailFactory *factory,
-                                   gboolean *adjust,
-                                      uid_t *uid,
-                                      gid_t *gid)
-{
-    struct passwd *pwent;
-
-    pwent = get_session_user_pwent ();
-
-    /* No passwd database (e.g. Windows) - nothing to adjust. */
-    if (pwent == NULL) {
-        *uid = getuid ();
-        *gid = 0;
-        *adjust = FALSE;
-        return;
-    }
-
-    *uid = pwent->pw_uid;
-    *gid = pwent->pw_gid;
-
-    /* Only can (and need to) adjust if we're root, but
-       this process will be writing to the session user's
-       home folder */
-
-    *adjust = geteuid () == 0 &&
-              g_strcmp0 (pwent->pw_dir, g_get_home_dir ()) == 0;
-}
-
 static void
 nemo_desktop_thumbnail_factory_init (NemoDesktopThumbnailFactory *factory)
 {
@@ -956,16 +892,10 @@ nemo_desktop_thumbnail_factory_init (NemoDesktopThumbnailFactory *factory)
   factory->priv = nemo_desktop_thumbnail_factory_get_instance_private (factory);
 
   priv = factory->priv;
-  priv->size = NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL;
- 
   priv->mime_types_map = g_hash_table_new_full (g_str_hash,
                                                 g_str_equal,
                                                 (GDestroyNotify)g_free,
                                                 (GDestroyNotify)thumbnailer_unref);
-
-  get_user_info (factory, &priv->needs_chown, &priv->real_uid, &priv->real_gid);
-
-  priv->permissions_problem = !nemo_desktop_thumbnail_cache_check_permissions (NULL, TRUE);
 
   g_mutex_init (&priv->lock);
 
@@ -996,8 +926,6 @@ nemo_desktop_thumbnail_factory_class_init (NemoDesktopThumbnailFactoryClass *cla
 
 /**
  * nemo_desktop_thumbnail_factory_new:
- * @size: The thumbnail size to use
- *
  * Creates a new #NemoDesktopThumbnailFactory.
  *
  * This function must be called on the main thread.
@@ -1007,136 +935,9 @@ nemo_desktop_thumbnail_factory_class_init (NemoDesktopThumbnailFactoryClass *cla
  * Since: 2.2
  **/
 NemoDesktopThumbnailFactory *
-nemo_desktop_thumbnail_factory_new (NemoDesktopThumbnailSize size)
+nemo_desktop_thumbnail_factory_new (void)
 {
-  NemoDesktopThumbnailFactory *factory;
-  
-  factory = g_object_new (NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY, NULL);
-  
-  factory->priv->size = size;
-  
-  return factory;
-}
-
-/**
- * nemo_desktop_thumbnail_factory_lookup:
- * @factory: a #NemoDesktopThumbnailFactory
- * @uri: the uri of a file
- * @mtime: the mtime of the file
- *
- * Tries to locate an existing thumbnail for the file specified.
- *
- * Usage of this function is threadsafe.
- *
- * Return value: (transfer full): The absolute path of the thumbnail, or %NULL if none exist. Free with g_free.
- *
- * Since: 2.2
- **/
-char *
-nemo_desktop_thumbnail_factory_lookup (NemoDesktopThumbnailFactory *factory,
-					const char            *uri,
-					time_t                 mtime)
-{
-  NemoDesktopThumbnailFactoryPrivate *priv = factory->priv;
-  char *path, *file;
-  GChecksum *checksum;
-  guint8 digest[16];
-  gsize digest_len = sizeof (digest);
-  GdkPixbuf *pixbuf;
-  gboolean res;
-
-  g_return_val_if_fail (uri != NULL, NULL);
-
-  res = FALSE;
-
-  checksum = g_checksum_new (G_CHECKSUM_MD5);
-  g_checksum_update (checksum, (const guchar *) uri, strlen (uri));
-
-  g_checksum_get_digest (checksum, digest, &digest_len);
-  g_assert (digest_len == 16);
-
-  file = g_strconcat (g_checksum_get_string (checksum), ".png", NULL);
-  
-  path = g_build_filename (g_get_user_cache_dir (),
-			   "thumbnails",
-			   (priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL)?"normal":"large",
-			   file,
-			   NULL);
-  g_free (file);
-
-  pixbuf = gdk_pixbuf_new_from_file (path, NULL);
-  if (pixbuf != NULL)
-    {
-      res = nemo_desktop_thumbnail_is_valid (pixbuf, uri, mtime);
-      g_object_unref (pixbuf);
-    }
-
-  g_checksum_free (checksum);
-
-  if (res)
-    return path;
-
-  g_free (path);
-  return NULL;
-}
-
-/**
- * nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail:
- * @factory: a #NemoDesktopThumbnailFactory
- * @uri: the uri of a file
- * @mtime: the mtime of the file
- *
- * Tries to locate an failed thumbnail for the file specified. Writing
- * and looking for failed thumbnails is important to avoid to try to
- * thumbnail e.g. broken images several times.
- *
- * Usage of this function is threadsafe.
- *
- * Return value: TRUE if there is a failed thumbnail for the file.
- *
- * Since: 2.2
- **/
-gboolean
-nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail (G_GNUC_UNUSED NemoDesktopThumbnailFactory *factory,
-							    const char            *uri,
-							    time_t                 mtime)
-{
-  char *path, *file;
-  GdkPixbuf *pixbuf;
-  gboolean res;
-  GChecksum *checksum;
-  guint8 digest[16];
-  gsize digest_len = sizeof (digest);
-
-  checksum = g_checksum_new (G_CHECKSUM_MD5);
-  g_checksum_update (checksum, (const guchar *) uri, strlen (uri));
-
-  g_checksum_get_digest (checksum, digest, &digest_len);
-  g_assert (digest_len == 16);
-
-  res = FALSE;
-
-  file = g_strconcat (g_checksum_get_string (checksum), ".png", NULL);
-
-  path = g_build_filename (g_get_user_cache_dir (),
-			   "thumbnails/fail",
-			   appname,
-			   file,
-			   NULL);
-  g_free (file);
-
-  pixbuf = gdk_pixbuf_new_from_file (path, NULL);
-  g_free (path);
-
-  if (pixbuf)
-    {
-      res = nemo_desktop_thumbnail_is_valid (pixbuf, uri, mtime);
-      g_object_unref (pixbuf);
-    }
-
-  g_checksum_free (checksum);
-
-  return res;
+  return g_object_new (NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY, NULL);
 }
 
 static gboolean
@@ -1204,10 +1005,7 @@ mimetype_supported_by_gdk_pixbuf (const char *mime_type)
     return result;
 }
 
-/* Whether anything here knows how to draw this type at all. Unlike
- * can_thumbnail it asks nothing of the shared cache - neither whether it can be
- * written to nor what it says failed - since thumbnails are no longer written
- * there. */
+/* Whether anything here knows how to draw this type at all. It asks nothing of the shared cache, since thumbnails are no longer written there. */
 gboolean
 nemo_desktop_thumbnail_factory_can_make (NemoDesktopThumbnailFactory *factory,
 					  const char            *uri,
@@ -1240,68 +1038,6 @@ nemo_desktop_thumbnail_factory_can_make (NemoDesktopThumbnailFactory *factory,
          nemo_office_type_ok (mime_type) ||
          nemo_psd_type_ok (mime_type) || nemo_raw_type_ok (mime_type) ||
          nemo_magick_type_ok (uri);
-}
-
-/**
- * nemo_desktop_thumbnail_factory_can_thumbnail:
- * @factory: a #NemoDesktopThumbnailFactory
- * @uri: the uri of a file
- * @mime_type: the mime type of the file
- * @mtime: the mtime of the file
- *
- * Returns TRUE if this GnomeIconFactory can (at least try) to thumbnail
- * this file. Thumbnails or files with failed thumbnails won't be thumbnailed.
- *
- * Usage of this function is threadsafe.
- *
- * Return value: TRUE if the file can be thumbnailed.
- *
- * Since: 2.2
- **/
-gboolean
-nemo_desktop_thumbnail_factory_can_thumbnail (NemoDesktopThumbnailFactory *factory,
-					       const char            *uri,
-					       const char            *mime_type,
-					       time_t                 mtime)
-{
-  g_return_val_if_fail (uri != NULL, FALSE);
-
-  if (factory->priv->permissions_problem)
-    return FALSE;
-
-  /* Don't thumbnail thumbnails */
-  if (strncmp (uri, "file:/", 6) == 0 &&
-      strstr (uri, "/thumbnails/") != NULL)
-    return FALSE;
-  
-  if (!mime_type)
-    return FALSE;
-
-  /* is_disabled reads priv->disabled and walks priv->disabled_types, both
-   * replaced under priv->lock by the settings callbacks - so hold the lock
-   * here too (generate_thumbnail already does). is_disabled stays lock-free
-   * because that other caller invokes it with the lock already held. */
-  g_mutex_lock (&factory->priv->lock);
-
-  if (nemo_desktop_thumbnail_factory_is_disabled (factory, mime_type))
-    {
-      g_mutex_unlock (&factory->priv->lock);
-      return FALSE;
-    }
-
-  Thumbnailer *thumb;
-  thumb = lookup_thumbnailer (factory, mime_type);
-
-  g_mutex_unlock (&factory->priv->lock);
-
-  if (thumb || mimetype_supported_by_gdk_pixbuf (mime_type))
-    {
-      return !nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail (factory,
-                                                                          uri,
-                                                                          mtime);
-    }
-  
-  return FALSE;
 }
 
 static char *
@@ -1507,31 +1243,6 @@ run_thumbnailer_script (const char *command_line, GCancellable *cancellable)
   return ok;
 }
 #endif
-
-/**
- * nemo_desktop_thumbnail_factory_generate_thumbnail:
- * @factory: a #NemoDesktopThumbnailFactory
- * @uri: the uri of a file
- * @mime_type: the mime type of the file
- *
- * Tries to generate a thumbnail for the specified file. If it succeeds
- * it returns a pixbuf that can be used as a thumbnail.
- *
- * Usage of this function is threadsafe.
- *
- * Return value: (transfer full): thumbnail pixbuf if thumbnailing succeeded, %NULL otherwise.
- *
- * Since: 2.2
- **/
-GdkPixbuf *
-nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *factory,
-						    const char            *uri,
-						    const char            *mime_type)
-{
-  return nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, mime_type,
-                                                                   factory->priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE
-                                                                   ? 256 : 128, NULL);
-}
 
 /* The type from the file's first bytes alone, or NULL for an empty file or one nothing here knows. gdk-pixbuf's own check goes first, since GLib looks only at the name on Windows and macOS. */
 static char *
@@ -1758,425 +1469,6 @@ nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailF
 }
 
 static void
-maybe_fix_ownership (NemoDesktopThumbnailFactory *factory, const gchar *path)
-{
-    if (factory->priv->needs_chown) {
-        G_GNUC_UNUSED int res;
-
-        res = chown (path,
-                     factory->priv->real_uid,
-                     factory->priv->real_gid);
-    }
-}
-
-static gboolean
-make_thumbnail_dirs (NemoDesktopThumbnailFactory *factory)
-{
-  char *thumbnail_dir;
-  char *image_dir;
-  gboolean res;
-
-  res = FALSE;
-
-  thumbnail_dir = g_build_filename (g_get_user_cache_dir (),
-				    "thumbnails",
-				    NULL);
-  if (!g_file_test (thumbnail_dir, G_FILE_TEST_IS_DIR))
-    {
-      g_mkdir_with_parents (thumbnail_dir, 0700);
-      maybe_fix_ownership (factory, thumbnail_dir);
-      res = TRUE;
-    }
-
-  image_dir = g_build_filename (thumbnail_dir,
-				(factory->priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL)?"normal":"large",
-				NULL);
-  if (!g_file_test (image_dir, G_FILE_TEST_IS_DIR))
-    {
-      g_mkdir_with_parents (image_dir, 0700);
-      maybe_fix_ownership (factory, image_dir);
-      res = TRUE;
-    }
-
-  g_free (thumbnail_dir);
-  g_free (image_dir);
-  
-  return res;
-}
-
-static gboolean
-make_thumbnail_fail_dirs (NemoDesktopThumbnailFactory *factory)
-{
-  char *thumbnail_dir;
-  char *fail_dir;
-  char *app_dir;
-  gboolean res;
-
-  res = FALSE;
-
-  thumbnail_dir = g_build_filename (g_get_user_cache_dir (),
-				    "thumbnails",
-				    NULL);
-  if (!g_file_test (thumbnail_dir, G_FILE_TEST_IS_DIR))
-    {
-      g_mkdir_with_parents (thumbnail_dir, 0700);
-      maybe_fix_ownership (factory, thumbnail_dir);
-      res = TRUE;
-    }
-
-  fail_dir = g_build_filename (thumbnail_dir,
-			       "fail",
-			       NULL);
-  if (!g_file_test (fail_dir, G_FILE_TEST_IS_DIR))
-    {
-      g_mkdir_with_parents (fail_dir, 0700);
-      maybe_fix_ownership (factory, fail_dir);
-      res = TRUE;
-    }
-
-  app_dir = g_build_filename (fail_dir,
-			      appname,
-			      NULL);
-  if (!g_file_test (app_dir, G_FILE_TEST_IS_DIR))
-    {
-      g_mkdir_with_parents (app_dir, 0700);
-      maybe_fix_ownership (factory, app_dir);
-      res = TRUE;
-    }
-
-  g_free (thumbnail_dir);
-  g_free (fail_dir);
-  g_free (app_dir);
-  
-  return res;
-}
-
-
-/**
- * nemo_desktop_thumbnail_factory_save_thumbnail:
- * @factory: a #NemoDesktopThumbnailFactory
- * @thumbnail: the thumbnail as a pixbuf 
- * @uri: the uri of a file
- * @original_mtime: the modification time of the original file 
- *
- * Saves @thumbnail at the right place. If the save fails a
- * failed thumbnail is written.
- *
- * Usage of this function is threadsafe.
- *
- * Since: 2.2
- **/
-void
-nemo_desktop_thumbnail_factory_save_thumbnail (NemoDesktopThumbnailFactory *factory,
-						GdkPixbuf             *thumbnail,
-						const char            *uri,
-						time_t                 original_mtime)
-{
-  NemoDesktopThumbnailFactoryPrivate *priv = factory->priv;
-  char *path, *file;
-  char *tmp_path;
-  const char *width, *height;
-  int tmp_fd;
-  char mtime_str[21];
-  gboolean saved_ok;
-  GChecksum *checksum;
-  guint8 digest[16];
-  gsize digest_len = sizeof (digest);
-  GError *error;
-
-  checksum = g_checksum_new (G_CHECKSUM_MD5);
-  g_checksum_update (checksum, (const guchar *) uri, strlen (uri));
-
-  g_checksum_get_digest (checksum, digest, &digest_len);
-  g_assert (digest_len == 16);
-
-  file = g_strconcat (g_checksum_get_string (checksum), ".png", NULL);
-
-  path = g_build_filename (g_get_user_cache_dir (),
-			   "thumbnails",
-			   (priv->size == NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL)?"normal":"large",
-			   file,
-			   NULL);
-
-  g_free (file);
-
-  g_checksum_free (checksum);
-
-  tmp_path = g_strconcat (path, ".XXXXXX", NULL);
-
-  tmp_fd = g_mkstemp (tmp_path);
-  if (tmp_fd == -1 &&
-      make_thumbnail_dirs (factory))
-    {
-      g_free (tmp_path);
-      tmp_path = g_strconcat (path, ".XXXXXX", NULL);
-      tmp_fd = g_mkstemp (tmp_path);
-    }
-
-  if (tmp_fd == -1)
-    {
-      nemo_desktop_thumbnail_factory_create_failed_thumbnail (factory, uri, original_mtime);
-      g_free (tmp_path);
-      g_free (path);
-      return;
-    }
-  close (tmp_fd);
-  
-  g_snprintf (mtime_str, 21, "%" G_GINT64_FORMAT, (gint64) original_mtime);
-  width = gdk_pixbuf_get_option (thumbnail, "tEXt::Thumb::Image::Width");
-  height = gdk_pixbuf_get_option (thumbnail, "tEXt::Thumb::Image::Height");
-
-  error = NULL;
-  if (width != NULL && height != NULL) 
-    saved_ok  = gdk_pixbuf_save (thumbnail,
-				 tmp_path,
-				 "png", &error,
-				 "tEXt::Thumb::Image::Width", width,
-				 "tEXt::Thumb::Image::Height", height,
-				 "tEXt::Thumb::URI", uri,
-				 "tEXt::Thumb::MTime", mtime_str,
-				 "tEXt::Software", "Nemo Anywhere Thumbnail Factory",
-				 NULL);
-  else
-    saved_ok  = gdk_pixbuf_save (thumbnail,
-				 tmp_path,
-				 "png", &error,
-				 "tEXt::Thumb::URI", uri,
-				 "tEXt::Thumb::MTime", mtime_str,
-				 "tEXt::Software", "Nemo Anywhere Thumbnail Factory",
-				 NULL);
-    
-
-  if (saved_ok)
-    {
-      g_chmod (tmp_path, 0600);
-      if (g_rename (tmp_path, path) == 0)
-        maybe_fix_ownership (factory, path);
-      else
-        g_unlink (tmp_path);
-    }
-  else
-    {
-      g_warning ("Failed to create thumbnail %s: %s", tmp_path, error->message);
-      nemo_desktop_thumbnail_factory_create_failed_thumbnail (factory, uri, original_mtime);
-      g_unlink (tmp_path);
-      g_clear_error (&error);
-    }
-
-  g_free (path);
-  g_free (tmp_path);
-}
-
-/**
- * nemo_desktop_thumbnail_factory_create_failed_thumbnail:
- * @factory: a #NemoDesktopThumbnailFactory
- * @uri: the uri of a file
- * @mtime: the modification time of the file
- *
- * Creates a failed thumbnail for the file so that we don't try
- * to re-thumbnail the file later.
- *
- * Usage of this function is threadsafe.
- *
- * Since: 2.2
- **/
-void
-nemo_desktop_thumbnail_factory_create_failed_thumbnail (NemoDesktopThumbnailFactory *factory,
-							 const char            *uri,
-							 time_t                 mtime)
-{
-  char *path, *file;
-  char *tmp_path;
-  int tmp_fd;
-  char mtime_str[21];
-  gboolean saved_ok;
-  GdkPixbuf *pixbuf;
-  GChecksum *checksum;
-  guint8 digest[16];
-  gsize digest_len = sizeof (digest);
-
-  checksum = g_checksum_new (G_CHECKSUM_MD5);
-  g_checksum_update (checksum, (const guchar *) uri, strlen (uri));
-
-  g_checksum_get_digest (checksum, digest, &digest_len);
-  g_assert (digest_len == 16);
-
-  file = g_strconcat (g_checksum_get_string (checksum), ".png", NULL);
-
-  path = g_build_filename (g_get_user_cache_dir (),
-			   "thumbnails/fail",
-			   appname,
-			   file,
-			   NULL);
-  g_free (file);
-
-  g_checksum_free (checksum);
-
-  tmp_path = g_strconcat (path, ".XXXXXX", NULL);
-
-  tmp_fd = g_mkstemp (tmp_path);
-  if (tmp_fd == -1 &&
-      make_thumbnail_fail_dirs (factory))
-    {
-      g_free (tmp_path);
-      tmp_path = g_strconcat (path, ".XXXXXX", NULL);
-      tmp_fd = g_mkstemp (tmp_path);
-    }
-
-  if (tmp_fd == -1)
-    {
-      g_free (tmp_path);
-      g_free (path);
-      return;
-    }
-  close (tmp_fd);
-  
-  g_snprintf (mtime_str, 21, "%" G_GINT64_FORMAT, (gint64) mtime);
-  pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 1, 1);
-  saved_ok  = gdk_pixbuf_save (pixbuf,
-			       tmp_path,
-			       "png", NULL, 
-			       "tEXt::Thumb::URI", uri,
-			       "tEXt::Thumb::MTime", mtime_str,
-			       "tEXt::Software", "Nemo Anywhere Thumbnail Factory",
-			       NULL);
-  g_object_unref (pixbuf);
-  if (saved_ok)
-    {
-      g_chmod (tmp_path, 0600);
-      if (g_rename (tmp_path, path) == 0)
-        maybe_fix_ownership (factory, path);
-      else
-        g_unlink (tmp_path);
-    }
-  else
-    {
-      g_unlink (tmp_path);
-    }
-
-  g_free (path);
-  g_free (tmp_path);
-}
-
-/**
- * nemo_desktop_thumbnail_md5:
- * @uri: an uri
- *
- * Calculates the MD5 checksum of the uri. This can be useful
- * if you want to manually handle thumbnail files.
- *
- * Return value: (transfer full): A string with the MD5 digest of the uri string. Free with g_free.
- *
- * Since: 2.2
- * Deprecated: 2.22: Use #GChecksum instead
- **/
-char *
-nemo_desktop_thumbnail_md5 (const char *uri)
-{
-  return g_compute_checksum_for_data (G_CHECKSUM_MD5,
-                                      (const guchar *) uri,
-                                      strlen (uri));
-}
-
-/**
- * nemo_desktop_thumbnail_path_for_uri:
- * @uri: an uri
- * @size: a thumbnail size
- *
- * Returns the filename that a thumbnail of size @size for @uri would have.
- *
- * Return value: (transfer full): an absolute filename. Free with g_free.
- *
- * Since: 2.2
- **/
-char *
-nemo_desktop_thumbnail_path_for_uri (const char         *uri,
-				      NemoDesktopThumbnailSize  size)
-{
-  char *md5;
-  char *file;
-  char *path;
-
-  md5 = nemo_desktop_thumbnail_md5 (uri);
-  file = g_strconcat (md5, ".png", NULL);
-  g_free (md5);
-  
-  path = g_build_filename (g_get_user_cache_dir (),
-			   "thumbnails",
-			   (size == NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL)?"normal":"large",
-			   file,
-			   NULL);
-    
-  g_free (file);
-
-  return path;
-}
-
-/**
- * nemo_desktop_thumbnail_has_uri:
- * @pixbuf: an loaded thumbnail pixbuf
- * @uri: a uri
- *
- * Returns whether the thumbnail has the correct uri embedded in the
- * Thumb::URI option in the png.
- *
- * Return value: TRUE if the thumbnail is for @uri
- *
- * Since: 2.2
- **/
-gboolean
-nemo_desktop_thumbnail_has_uri (GdkPixbuf          *pixbuf,
-				 const char         *uri)
-{
-  const char *thumb_uri;
-  
-  thumb_uri = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::URI");
-  if (!thumb_uri)
-    return FALSE;
-
-  return strcmp (uri, thumb_uri) == 0;
-}
-
-/**
- * nemo_desktop_thumbnail_is_valid:
- * @pixbuf: an loaded thumbnail #GdkPixbuf
- * @uri: a uri
- * @mtime: the mtime
- *
- * Returns whether the thumbnail has the correct uri and mtime embedded in the
- * png options.
- *
- * Return value: TRUE if the thumbnail has the right @uri and @mtime
- *
- * Since: 2.2
- **/
-gboolean
-nemo_desktop_thumbnail_is_valid (GdkPixbuf          *pixbuf,
-				  const char         *uri,
-				  time_t              mtime)
-{
-  const char *thumb_uri, *thumb_mtime_str;
-  time_t thumb_mtime;
-  
-  thumb_uri = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::URI");
-  if (!thumb_uri)
-    return FALSE;
-  if (strcmp (uri, thumb_uri) != 0)
-    return FALSE;
-  
-  thumb_mtime_str = gdk_pixbuf_get_option (pixbuf, "tEXt::Thumb::MTime");
-  if (!thumb_mtime_str)
-    return FALSE;
-  /* time_t is 64-bit on win64 where long is 32, so %ld/atol truncated both
-     halves of the round-trip and every thumbnail read as stale. */
-  thumb_mtime = (time_t) g_ascii_strtoll (thumb_mtime_str, NULL, 10);
-  if (mtime != thumb_mtime)
-    return FALSE;
-  
-  return TRUE;
-}
-
-static void
 fix_owner (const gchar *path, uid_t uid, gid_t gid)
 {
     G_GNUC_UNUSED int res;
@@ -2315,7 +1607,7 @@ check_subfolder_permissions_only (const gchar *path, uid_t uid, gid_t gid)
 }
 
 /**
- * gnome_desktop_cache_fix_permissions:
+ * nemo_desktop_thumbnail_cache_fix_permissions:
  *
  * Fixes any file or folder ownership issues for the *currently
  * logged-in* user.  Note - this may not be the same as the uid
@@ -2345,8 +1637,7 @@ nemo_desktop_thumbnail_cache_fix_permissions (void)
 }
 
 /**
- * gnome_desktop_cache_check_permissions:
- * @factory: (allow-none): an optional NemoDesktopThumbnailFactory
+ * nemo_desktop_thumbnail_cache_check_permissions:
  * @quick: if TRUE, only do a quick check of directory ownership
  * This is more serious than thumbnail ownership issues, and is faster.
  *
@@ -2355,16 +1646,13 @@ nemo_desktop_thumbnail_cache_fix_permissions (void)
  * Note - this may not be the same as the uid of the user running this
  * check.
  *
- * if factory isn't NULL, factory->priv->permissions_problem will be
- * set to the result of the check.
- * 
  * Return value: TRUE if everything checks out in these folders for the
  * logged in user.
  *
  **/
 
 gboolean
-nemo_desktop_thumbnail_cache_check_permissions (NemoDesktopThumbnailFactory *factory, gboolean quick)
+nemo_desktop_thumbnail_cache_check_permissions (gboolean quick)
 {
     gboolean checks_out = TRUE;
 
@@ -2372,8 +1660,6 @@ nemo_desktop_thumbnail_cache_check_permissions (NemoDesktopThumbnailFactory *fac
     pwent = get_session_user_pwent ();
 
     if (pwent == NULL) {
-        if (factory)
-            factory->priv->permissions_problem = FALSE;
         return TRUE;
     }
 
@@ -2392,9 +1678,6 @@ nemo_desktop_thumbnail_cache_check_permissions (NemoDesktopThumbnailFactory *fac
 
 out:
     g_free (cache_dir);
-
-    if (factory)
-        factory->priv->permissions_problem = !checks_out;
 
     return checks_out;
 }

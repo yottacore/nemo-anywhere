@@ -242,9 +242,6 @@ check_not_cloned (void)
 		failures++;
 	}
 }
-#endif
-
-#ifdef __linux__
 /* Size and time the way the cache keys them. */
 static void
 file_id (GFile *file, NemoFileId *id)
@@ -410,6 +407,29 @@ check_checksums_batched (void)
 	g_free (wants);
 }
 
+/* One copy of a small file, with the cache and both files asked after it. summed is whether it got a checksum, and on_files whether that's on the files too, which isn't asked where there are no extended attributes. */
+static void
+check_kept (const char *from, const char *to, gboolean summed, gboolean on_files)
+{
+	g_autofree char *pf = path_of (from);
+	g_autofree char *pt = path_of (to);
+	g_autoptr (GFile) src = g_file_new_for_path (pf);
+	g_autoptr (GFile) dest = g_file_new_for_path (pt);
+	guint8 want[NEMO_CACHE_DIGEST_LEN];
+	int before = failures;
+
+	check (copy_and_keep (from, to, want) == summed);
+	check (cached_as (src, want) == summed);
+	check (cached_as (dest, want) == summed);
+	if (!on_files || xattrs_here ()) {
+		check (on_file_as (src, want) == on_files);
+		check (on_file_as (dest, want) == on_files);
+	}
+	if (failures > before) {
+		g_printerr ("  for %s\n", from);
+	}
+}
+
 /* file-cache.checksum-full-reads keeps the checksum of a small copy's source
    and target, and save-checksum puts it onto both as a thumbnail's is. Only
    Linux makes small copies. */
@@ -417,14 +437,9 @@ static void
 check_checksum_kept (void)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
-	gboolean xattrs = xattrs_here ();
-	guint8 want[NEMO_CACHE_DIGEST_LEN];
-	g_autofree char *pf = NULL, *pt = NULL;
-	g_autoptr (GFile) src = NULL;
-	g_autoptr (GFile) dest = NULL;
 
 	check (nemo_cache_db_get () != NULL);
-	if (!xattrs) {
+	if (!xattrs_here ()) {
 		g_print ("note: no extended attributes here; skipped the on-file checks\n");
 	}
 
@@ -434,48 +449,15 @@ check_checksum_kept (void)
 
 	nemo_config_set_boolean (group, NEMO_FILE_CACHE_CHECKSUM_FULL_READS, FALSE);
 	nemo_config_set_boolean (group, NEMO_FILE_CACHE_SAVE_CHECKSUM, TRUE);
-	check (!copy_and_keep ("sum-off.bin", "sum-off-copy.bin", want));
-	pf = path_of ("sum-off.bin");
-	pt = path_of ("sum-off-copy.bin");
-	src = g_file_new_for_path (pf);
-	dest = g_file_new_for_path (pt);
-	check (!cached_as (src, want));
-	check (!cached_as (dest, want));
-	check (!on_file_as (src, want));
-	g_clear_object (&src);
-	g_clear_object (&dest);
-	g_clear_pointer (&pf, g_free);
-	g_clear_pointer (&pt, g_free);
+	check_kept ("sum-off.bin", "sum-off-copy.bin", FALSE, FALSE);
 
 	/* The default, with nothing written onto the files. */
 	nemo_config_reset (group, NEMO_FILE_CACHE_CHECKSUM_FULL_READS);
 	nemo_config_reset (group, NEMO_FILE_CACHE_SAVE_CHECKSUM);
-	check (copy_and_keep ("sum-cache.bin", "sum-cache-copy.bin", want));
-	pf = path_of ("sum-cache.bin");
-	pt = path_of ("sum-cache-copy.bin");
-	src = g_file_new_for_path (pf);
-	dest = g_file_new_for_path (pt);
-	check (cached_as (src, want));
-	check (cached_as (dest, want));
-	check (!on_file_as (src, want));
-	check (!on_file_as (dest, want));
-	g_clear_object (&src);
-	g_clear_object (&dest);
-	g_clear_pointer (&pf, g_free);
-	g_clear_pointer (&pt, g_free);
+	check_kept ("sum-cache.bin", "sum-cache-copy.bin", TRUE, FALSE);
 
 	nemo_config_set_boolean (group, NEMO_FILE_CACHE_SAVE_CHECKSUM, TRUE);
-	check (copy_and_keep ("sum-save.bin", "sum-save-copy.bin", want));
-	pf = path_of ("sum-save.bin");
-	pt = path_of ("sum-save-copy.bin");
-	src = g_file_new_for_path (pf);
-	dest = g_file_new_for_path (pt);
-	check (cached_as (src, want));
-	check (cached_as (dest, want));
-	if (xattrs) {
-		check (on_file_as (src, want));
-		check (on_file_as (dest, want));
-	}
+	check_kept ("sum-save.bin", "sum-save-copy.bin", TRUE, TRUE);
 	nemo_config_reset (group, NEMO_FILE_CACHE_SAVE_CHECKSUM);
 }
 
@@ -484,15 +466,10 @@ static void
 check_checksum_external (void)
 {
 	NemoConfigGroup *group = nemo_config_get_group (NEMO_FILE_CACHE_GROUP);
-	gboolean xattrs = xattrs_here ();
-	guint8 want[NEMO_CACHE_DIGEST_LEN];
 	g_autofree char *sysfs = path_of ("sys");
 	g_autofree char *block = g_build_filename (sysfs, "dev", "block", NULL);
 	g_autofree char *usb = g_build_filename (sysfs, "devices", "pci0000:00/0000:00:14.0/usb2/2-1/2-1:1.0/host6/target6:0:0/6:0:0:0/block/sdb", NULL);
 	g_autofree char *link = NULL;
-	g_autofree char *pf = NULL, *pt = NULL;
-	g_autoptr (GFile) src = NULL;
-	g_autoptr (GFile) dest = NULL;
 	GStatBuf st;
 
 	check (g_stat (scratch, &st) == 0);
@@ -505,33 +482,9 @@ check_checksum_external (void)
 	write_sized ("ext-off.bin", 4000);
 	write_sized ("ext-on.bin", 4500);
 	nemo_config_set_boolean (group, NEMO_FILE_CACHE_SAVE_CHECKSUM, TRUE);
-
-	check (copy_and_keep ("ext-off.bin", "ext-off-copy.bin", want));
-	pf = path_of ("ext-off.bin");
-	pt = path_of ("ext-off-copy.bin");
-	src = g_file_new_for_path (pf);
-	dest = g_file_new_for_path (pt);
-	check (cached_as (src, want));
-	check (cached_as (dest, want));
-	check (!on_file_as (src, want));
-	check (!on_file_as (dest, want));
-	g_clear_object (&src);
-	g_clear_object (&dest);
-	g_clear_pointer (&pf, g_free);
-	g_clear_pointer (&pt, g_free);
-
+	check_kept ("ext-off.bin", "ext-off-copy.bin", TRUE, FALSE);
 	nemo_config_set_boolean (group, NEMO_FILE_CACHE_SAVE_CHECKSUM_EXTERNAL, TRUE);
-	check (copy_and_keep ("ext-on.bin", "ext-on-copy.bin", want));
-	pf = path_of ("ext-on.bin");
-	pt = path_of ("ext-on-copy.bin");
-	src = g_file_new_for_path (pf);
-	dest = g_file_new_for_path (pt);
-	check (cached_as (src, want));
-	check (cached_as (dest, want));
-	if (xattrs) {
-		check (on_file_as (src, want));
-		check (on_file_as (dest, want));
-	}
+	check_kept ("ext-on.bin", "ext-on-copy.bin", TRUE, TRUE);
 
 	nemo_config_reset (group, NEMO_FILE_CACHE_SAVE_CHECKSUM_EXTERNAL);
 	nemo_config_reset (group, NEMO_FILE_CACHE_SAVE_CHECKSUM);
@@ -539,25 +492,10 @@ check_checksum_external (void)
 }
 #endif
 
-int
-main (int argc, char **argv)
+/* The setting, and where it has none to give. */
+static void
+check_limit (void)
 {
-	char *home;
-	goffset copied;
-
-	home = test_scratch_config_home ("nemo-smallcopy-home-XXXXXX");
-
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
-
-	scratch = test_scratch_dir ("nemo-smallcopy-XXXXXX", NULL);
-	if (scratch == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		g_free (home);
-		return EXIT_FAILURE;
-	}
-
-	/* The setting, and where it has none to give. */
 #ifdef __linux__
 	check (nemo_small_copy_limit () == LIMIT);
 	nemo_config_set_int (nemo_config_get_group (NEMO_PERFORMANCE_GROUP),
@@ -569,6 +507,12 @@ main (int argc, char **argv)
 #else
 	check (nemo_small_copy_limit () == 0);
 #endif
+}
+
+static void
+check_copies (void)
+{
+	goffset copied;
 
 	write_sized ("small.bin", 1000);
 	write_sized ("empty.bin", 0);
@@ -601,16 +545,33 @@ main (int argc, char **argv)
 
 	check (copy ("", "dir-copy", G_FILE_COPY_NONE, LIMIT, &copied) == NEMO_SMALL_COPY_NOT_TRIED);
 	check (!exists ("dir-copy"));
+}
 
+int
+main (int argc, char **argv)
+{
+	char *home;
+
+	home = test_scratch_config_home ("nemo-smallcopy-home-XXXXXX");
+
+	gtk_init_check (&argc, &argv);
+	nemo_global_preferences_init ();
+
+	scratch = test_scratch_dir ("nemo-smallcopy-XXXXXX", NULL);
+	if (scratch == NULL) {
+		g_printerr ("FAIL could not make a temp dir\n");
+		g_free (home);
+		return EXIT_FAILURE;
+	}
+
+	check_limit ();
+	check_copies ();
 #ifndef G_OS_WIN32
 	check_modes_and_links ();
 #endif
 
 #ifdef __linux__
 	check_not_cloned ();
-#endif
-
-#ifdef __linux__
 	check_checksum_kept ();
 	check_checksum_external ();
 	check_checksums_batched ();

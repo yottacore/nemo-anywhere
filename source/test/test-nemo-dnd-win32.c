@@ -175,7 +175,7 @@ check_source_removes (const char *uri_list)
 		const RemoveCase *c = &remove_cases[i];
 		gboolean got;
 
-		data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+		data = nemo_dnd_win32_data_object (uri_list, NULL);
 		check (data != NULL);
 		if (data == NULL) {
 			continue;
@@ -195,7 +195,7 @@ check_source_removes (const char *uri_list)
 	}
 
 	/* The last word counts, and None after Move means the target moved them in the end. */
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	data = nemo_dnd_win32_data_object (uri_list, NULL);
 	check (data != NULL);
 	if (data != NULL) {
 		say_performed (data, DROPEFFECT_MOVE, TRUE);
@@ -205,7 +205,7 @@ check_source_removes (const char *uri_list)
 	}
 
 	/* Another Nemo Anywhere read its own list and moved them itself, whatever it reported. */
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
+	data = nemo_dnd_win32_data_object (uri_list, NULL);
 	check (data != NULL);
 	if (data != NULL) {
 		gsize len = 0;
@@ -225,103 +225,106 @@ uri_for (const char *path)
 	return g_filename_to_uri (path, NULL, NULL);
 }
 
+/* What another program is handed. */
+static void
+check_offered (const char *uri_list, const char *one, const char *two)
+{
+	IDataObject *data = nemo_dnd_win32_data_object (uri_list, "icons here");
+	char **paths;
+	char *raw;
+	gsize len = 0;
+
+	check (data != NULL);
+	if (data == NULL) {
+		return;
+	}
+
+	check (offers (data, CF_HDROP));
+	check (offers (data, RegisterClipboardFormatW (L"text/uri-list")));
+	check (offers (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list")));
+
+	/* The one every program reads, with both names, spaces and all. */
+	paths = hdrop_paths (data);
+	check (paths != NULL);
+	if (paths != NULL) {
+		check (g_strv_length (paths) == 2);
+		check (g_strcmp0 (paths[0], one) == 0);
+		check (g_strcmp0 (paths[1], two) == 0);
+		g_strfreev (paths);
+	}
+
+	/* Nemo's own payload has to come back byte for byte or our own
+	 * windows read something else than they always have. */
+	raw = raw_format (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list"), &len);
+	check (raw != NULL);
+	check (len == strlen ("icons here"));
+	check (raw != NULL && strncmp (raw, "icons here", len) == 0);
+	g_free (raw);
+
+	/* A preferred effect would be obeyed by the target, which turned a
+	 * drag onto another folder on the same drive into a copy. */
+	check (!offers (data, RegisterClipboardFormatW (L"Preferred DropEffect")));
+
+	/* Asking twice has to work twice: a target may well do that, and
+	 * a block handed away once is gone. */
+	paths = hdrop_paths (data);
+	check (paths != NULL && g_strv_length (paths) == 2);
+	g_strfreev (paths);
+
+	/* A format nobody put in is refused rather than returned empty. */
+	check (!offers (data, CF_WAVE));
+
+	IDataObject_Release (data);
+}
+
+/* With nothing passed for the icon list, it isn't offered at all. */
+static void
+check_no_icon_list (const char *uri_list)
+{
+	IDataObject *data = nemo_dnd_win32_data_object (uri_list, NULL);
+
+	check (data != NULL);
+	if (data == NULL) {
+		return;
+	}
+	check (!offers (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list")));
+	check (offers (data, CF_HDROP));
+	IDataObject_Release (data);
+}
+
+/* A place with no local path can't go to another program, and saying so is
+ * what sends the caller back to the toolkit's own drag. */
+static void
+check_refused (void)
+{
+	EEL_ANALYZER_SKIP ("malloc-leak") // an object comes back only when the check fails, and the test fails with it
+	check (nemo_dnd_win32_data_object ("trash:///\r\n", NULL) == NULL);
+	EEL_ANALYZER_END
+	EEL_ANALYZER_SKIP ("malloc-leak") // the same
+	check (nemo_dnd_win32_data_object ("", NULL) == NULL);
+	EEL_ANALYZER_END
+	check (nemo_dnd_win32_data_object (NULL, NULL) == NULL);
+}
+
 int
 main (void)
 {
-	char *dir, *one, *two, *uri_one, *uri_two, *uri_list;
-	IDataObject *data;
-	char **paths;
+	g_autofree char *dir = test_scratch_dir ("nemo-dnd-XXXXXX", NULL);
+	g_autofree char *one = NULL, *two = NULL, *uri_one = NULL, *uri_two = NULL, *uri_list = NULL;
 
-	dir = test_scratch_dir ("nemo-dnd-XXXXXX", NULL);
 	g_assert (dir != NULL);
-
 	one = g_build_filename (dir, "one.txt", NULL);
 	two = g_build_filename (dir, "two with space.txt", NULL);
 	g_assert (g_file_set_contents (one, "1", -1, NULL));
 	g_assert (g_file_set_contents (two, "2", -1, NULL));
-
 	uri_one = uri_for (one);
 	uri_two = uri_for (two);
 	uri_list = g_strdup_printf ("%s\r\n%s\r\n", uri_one, uri_two);
 
-	/* What another program is handed. */
-	data = nemo_dnd_win32_data_object (uri_list, "icons here", GDK_ACTION_COPY);
-	check (data != NULL);
-
-	if (data != NULL) {
-		char *raw;
-		gsize len = 0;
-
-		check (offers (data, CF_HDROP));
-		check (offers (data, RegisterClipboardFormatW (L"text/uri-list")));
-		check (offers (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list")));
-
-		/* The one every program reads, with both names, spaces and all. */
-		paths = hdrop_paths (data);
-		check (paths != NULL);
-		if (paths != NULL) {
-			check (g_strv_length (paths) == 2);
-			check (g_strcmp0 (paths[0], one) == 0);
-			check (g_strcmp0 (paths[1], two) == 0);
-			g_strfreev (paths);
-		}
-
-		/* Nemo's own payload has to come back byte for byte or our own
-		 * windows read something else than they always have. */
-		raw = raw_format (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list"), &len);
-		check (raw != NULL);
-		check (len == strlen ("icons here"));
-		check (raw != NULL && strncmp (raw, "icons here", len) == 0);
-		g_free (raw);
-
-		/* A preferred effect would be obeyed by the target, which turned a
-		 * drag onto another folder on the same drive into a copy. */
-		check (!offers (data, RegisterClipboardFormatW (L"Preferred DropEffect")));
-
-		/* Asking twice has to work twice: a target may well do that, and
-		 * a block handed away once is gone. */
-		paths = hdrop_paths (data);
-		check (paths != NULL && g_strv_length (paths) == 2);
-		g_strfreev (paths);
-
-		/* A format nobody put in is refused rather than returned empty. */
-		check (!offers (data, CF_WAVE));
-
-		IDataObject_Release (data);
-	}
-
-	data = nemo_dnd_win32_data_object (uri_list, NULL, GDK_ACTION_MOVE);
-	check (data != NULL);
-	if (data != NULL) {
-		/* Nothing was passed for it, so it isn't offered at all. */
-		check (!offers (data, RegisterClipboardFormatW (L"x-special/gnome-icon-list")));
-		check (offers (data, CF_HDROP));
-
-		IDataObject_Release (data);
-	}
-
+	check_offered (uri_list, one, two);
+	check_no_icon_list (uri_list);
 	check_source_removes (uri_list);
-
-	/* A place with no local path can't go to another program, and saying so is
-	 * what sends the caller back to the toolkit's own drag. */
-	EEL_ANALYZER_SKIP ("malloc-leak") // an object comes back only when the check fails, and the test fails with it
-	check (nemo_dnd_win32_data_object ("trash:///\r\n", NULL, GDK_ACTION_COPY) == NULL);
-	EEL_ANALYZER_END
-	EEL_ANALYZER_SKIP ("malloc-leak") // the same
-	check (nemo_dnd_win32_data_object ("", NULL, GDK_ACTION_COPY) == NULL);
-	EEL_ANALYZER_END
-	check (nemo_dnd_win32_data_object (NULL, NULL, GDK_ACTION_COPY) == NULL);
-
-	g_remove (one);
-	g_remove (two);
-	g_rmdir (dir);
-
-	g_free (one);
-	g_free (two);
-	g_free (uri_one);
-	g_free (uri_two);
-	g_free (uri_list);
-	g_free (dir);
+	check_refused ();
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

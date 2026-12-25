@@ -172,14 +172,11 @@ check_vector (const char *path, guint n)
 }
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 	int    cpu;
 	guint  ran = 0;
 	gsize  p;
-
-	(void) argc;
-	(void) argv;
 
 	cpu = test_blake3_cpu ();
 

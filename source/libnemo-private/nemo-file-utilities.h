@@ -83,14 +83,11 @@ gboolean nemo_is_in_system_dir                   (GFile *location);
    matches by prefix alone. */
 gboolean nemo_uri_is_at_or_under                 (const char *uri,
 						      const char *root);
-char *   nemo_get_gmc_desktop_directory          (void);
 
 gboolean nemo_should_use_templates_directory     (void);
 char *   nemo_get_templates_directory            (void);
 void     nemo_ensure_valid_templates_directory   (void);
 char *   nemo_get_templates_directory_uri        (void);
-
-char *   nemo_get_searches_directory             (void);
 
 char *	 nemo_compute_title_for_location	     (GFile *file);
 char *	 nemo_compute_window_title		     (const char *location_title);
@@ -105,7 +102,6 @@ char *   nemo_get_desktop_directory_uri          (void);
 /* For when the user sends something there. */
 void     nemo_ensure_desktop_directory           (void);
 
-/* Locate a file in either the uers directory or the datadir. */
 /* Installed data, translations and helper binaries, resolved against the
    running executable so a relocated prefix (and every Windows layout) works.
    Never NULL; owned by nemo. */
@@ -152,8 +148,6 @@ gboolean     nemo_spawn_for_user                 (const char  *workdir,
 char       **nemo_swap_in_user_environ           (void);
 void         nemo_restore_own_environ            (char **saved);
 
-char *   nemo_get_data_file_path                 (const char *partial_path);
-
 gboolean nemo_is_file_roller_installed           (void);
 
 /* Inhibit/Uninhibit GNOME Power Manager */
@@ -167,12 +161,8 @@ void     nemo_uninhibit_power_manager            (int cookie);
 char *   nemo_ensure_unique_file_name            (const char *directory_uri,
 						      const char *base_name,
 			                              const char *extension);
-char *   nemo_unique_temporary_file_name         (void);
 
 GFile *  nemo_find_existing_uri_in_hierarchy     (GFile *location);
-
-GFile *
-nemo_find_file_insensitive (GFile *parent, const gchar *name);
 
 char * nemo_get_accel_map_file (void);
 char * nemo_get_legacy_accel_map_file (void);

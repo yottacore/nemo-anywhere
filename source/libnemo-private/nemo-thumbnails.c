@@ -244,7 +244,7 @@ get_thumbnail_factory (void)
     static gsize once_init = 0;
 
     if (g_once_init_enter (&once_init)) {
-        thumbnail_factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+        thumbnail_factory = nemo_desktop_thumbnail_factory_new ();
 
         g_once_init_leave (&once_init, 1);
     }
@@ -568,12 +568,11 @@ learn_digest (NemoCacheDb *db, NemoThumbnailInfo *info)
                           stat_unchanged (info->image_uri, &info->id);
 }
 
-/* Last, once the store has it and the draw is on its way: an attribute write is slow. A file that already has this checksum is left alone, so a folder shown again costs a read rather than a write. */
+/* Last, once the store has it and the draw is on its way: an attribute write is slow. */
 static void
 save_digest_on_file (NemoThumbnailInfo *info)
 {
     g_autoptr (GFile) file = NULL;
-    guint8 there[NEMO_CACHE_DIGEST_LEN];
 
     if (!info->save_checksum || !info->id.has_digest || info->cancelled ||
         g_cancellable_is_cancelled (feeder_cancellable))
@@ -583,11 +582,7 @@ save_digest_on_file (NemoThumbnailInfo *info)
     if (g_file_peek_path (file) == NULL || !nemo_thumbnail_saves_checksum_on (file))
         return;
 
-    if (nemo_file_digest_read_attr (file, info->id.bytes, info->id.mtime, there) &&
-        memcmp (there, info->id.digest, sizeof (there)) == 0)
-        return;
-
-    nemo_file_digest_write_attr (file, info->id.bytes, info->id.mtime, info->id.digest);
+    nemo_file_digest_update_attr (file, info->id.bytes, info->id.mtime, info->id.digest);
 }
 
 /* A copy of this file may already have been drawn big enough under another
@@ -1544,5 +1539,5 @@ nemo_thumbnail_pad_top_and_bottom (GdkPixbuf **pixbuf,
 gboolean
 nemo_thumbnail_factory_check_status (void)
 {
-    return nemo_desktop_thumbnail_cache_check_permissions (get_thumbnail_factory (), TRUE);
+    return nemo_desktop_thumbnail_cache_check_permissions (TRUE);
 }

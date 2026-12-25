@@ -42,16 +42,6 @@ rar_level (int level)
 	return steps[CLAMP (level, 0, ARC_LEVEL_MAX)];
 }
 
-static void
-free_values (char **values)
-{
-	int i;
-
-	for (i = 0; values[i] != NULL; i++) {
-		g_free (values[i]);
-	}
-}
-
 /* rar reads @name as a list file to load, both after -x and as a source when
    nothing by that name can be opened, as with a link that leads nowhere. It
    takes ./@name as the name and stores it without the ./.
@@ -290,6 +280,229 @@ arc_password_fits_command (const char  *password,
 	return TRUE;
 }
 
+/* What a marker in a line can stand for. */
+typedef enum {
+	WORD_PROGRAM,
+	WORD_FORMAT,
+	WORD_LEVEL,
+	WORD_THREADS,
+	WORD_PASSWORD,
+	WORD_SPLIT,
+	WORD_SOLID,
+	WORD_DEDUPE,
+	WORD_RECOVERY,
+	WORD_LOCK,
+	WORD_LINKS,
+	WORD_TARGET_ARCHIVE,
+	WORD_SOURCE_ITEMS,
+	WORD_SOURCE_ARCHIVE,
+	WORD_TARGET_FOLDER,
+	WORD_TARGET_FOLDER_SEP,
+	N_WORDS
+} Word;
+
+/* The words each one becomes on this run's line, none where it stands for nothing. */
+typedef struct {
+	GPtrArray *words[N_WORDS];
+} LineWords;
+
+/* warn_if_dropped marks the ones that stand for something the Compress dialog was asked for, so a line edited past one of them can say which control went quiet. */
+typedef struct {
+	const char *name;
+	Word        word;
+	gboolean    warn_if_dropped;
+} Marker;
+
+static const Marker create_markers[] = {
+	{ "PROGRAM",        WORD_PROGRAM,        FALSE },
+	{ "FORMAT",         WORD_FORMAT,         TRUE },
+	{ "LEVEL",          WORD_LEVEL,          TRUE },
+	{ "THREADS",        WORD_THREADS,        FALSE },
+	{ "PASSWORD",       WORD_PASSWORD,       TRUE },
+	{ "SPLIT",          WORD_SPLIT,          TRUE },
+	{ "SOLID",          WORD_SOLID,          TRUE },
+	{ "DEDUPE",         WORD_DEDUPE,         TRUE },
+	{ "RECOVERY",       WORD_RECOVERY,       TRUE },
+	{ "LOCK",           WORD_LOCK,           TRUE },
+	{ "LINKS",          WORD_LINKS,          TRUE },
+	{ "TARGET_ARCHIVE", WORD_TARGET_ARCHIVE, FALSE },
+	{ "SOURCE_ITEMS",   WORD_SOURCE_ITEMS,   FALSE },
+	{ NULL,             N_WORDS,             FALSE }
+};
+
+/* Dropping {{PASSWORD}} is the one that bites: with no switch at all an encrypted archive waits for a console that isn't there, and the job hangs. */
+static const Marker extract_markers[] = {
+	{ "PROGRAM",                      WORD_PROGRAM,           FALSE },
+	{ "PASSWORD",                     WORD_PASSWORD,          TRUE },
+	{ "SOURCE_ARCHIVE",               WORD_SOURCE_ARCHIVE,    FALSE },
+	{ "TARGET_FOLDER",                WORD_TARGET_FOLDER,     FALSE },
+	{ "TARGET_FOLDER_WITH_SEPARATOR", WORD_TARGET_FOLDER_SEP, FALSE },
+	{ NULL,                           N_WORDS,                FALSE }
+};
+
+/* Takes the word. */
+static void
+words_add (LineWords *w,
+	   Word       word,
+	   char      *taken)
+{
+	if (w->words[word] == NULL) {
+		w->words[word] = g_ptr_array_new_with_free_func (g_free);
+	}
+	g_ptr_array_add (w->words[word], taken);
+}
+
+static void
+words_add_copies (LineWords       *w,
+		  Word             word,
+		  const GPtrArray *from)
+{
+	guint i;
+
+	for (i = 0; from != NULL && i < from->len; i++) {
+		words_add (w, word, g_strdup (g_ptr_array_index (from, i)));
+	}
+}
+
+static void
+words_clear (LineWords *w)
+{
+	guint i;
+
+	for (i = 0; i < N_WORDS; i++) {
+		g_clear_pointer (&w->words[i], g_ptr_array_unref);
+	}
+}
+
+static gboolean
+has_password (const ArcOptions *options)
+{
+	return options->password != NULL && options->password[0] != '\0';
+}
+
+static void
+words_for_7z (LineWords        *w,
+	      ArcFormat         format,
+	      const ArcOptions *options,
+	      gboolean          keep_links,
+	      gboolean          links_only)
+{
+	words_add (w, WORD_FORMAT, g_strdup (format == ARC_FORMAT_7Z ? "-t7z" : "-tzip"));
+	words_add (w, WORD_LEVEL, g_strdup_printf ("-mx=%d", seven_zip_level (options->level)));
+
+	if (has_password (options)) {
+		/* A password on a command line is readable in the process
+		   list; there is no other way to hand it to either tool.
+		   It is a value rather than part of the line, so it never
+		   ends up in the config file. */
+		words_add (w, WORD_PASSWORD, g_strconcat ("-p", options->password, NULL));
+
+		if (format == ARC_FORMAT_ZIP) {
+			words_add (w, WORD_PASSWORD, g_strdup ("-mem=AES256"));
+		} else if (options->encrypt_names) {
+			words_add (w, WORD_PASSWORD, g_strdup ("-mhe=on"));
+		}
+	}
+	if (options->split_size > 0 && !links_only) {
+		words_add (w, WORD_SPLIT, g_strdup_printf ("-v%llub", (unsigned long long) options->split_size));
+	}
+	if (format == ARC_FORMAT_7Z) {
+		words_add (w, WORD_SOLID, g_strdup (options->solid ? "-ms=on" : "-ms=off"));
+	}
+	if (keep_links && (arc_backend_caps (format, ARC_BACKEND_7Z) & ARC_CAP_STORE_LINKS)) {
+		words_add (w, WORD_LINKS, g_strdup ("-snl"));
+	}
+}
+
+static void
+words_for_rar (LineWords        *w,
+	       const ArcOptions *options,
+	       gboolean          keep_links,
+	       gboolean          links_only)
+{
+	words_add (w, WORD_LEVEL, g_strdup_printf ("-m%d", rar_level (options->level)));
+
+	if (has_password (options)) {
+		words_add (w, WORD_PASSWORD, g_strconcat (options->encrypt_names ? "-hp" : "-p", options->password, NULL));
+	}
+	if (options->split_size > 0 && !links_only) {
+		words_add (w, WORD_SPLIT, g_strdup_printf ("-v%llub", (unsigned long long) options->split_size));
+	}
+	words_add (w, WORD_SOLID, g_strdup (options->solid ? "-s" : "-s-"));
+
+	if (options->dedupe) {
+		words_add (w, WORD_DEDUPE, g_strdup ("-oi"));
+	}
+	/* Both for the real run. A locked archive can't be added to. */
+	if (options->recovery_record && !links_only) {
+		words_add (w, WORD_RECOVERY, g_strdup ("-rr3p"));
+	}
+	if (options->lock && !links_only) {
+		words_add (w, WORD_LOCK, g_strdup ("-k"));
+	}
+
+	/* -ol keeps links as links. Without it rar follows them, which is
+	   what not keeping them means; -ola would keep them too, with the
+	   path made absolute, and -ol- would drop them. */
+	if (keep_links) {
+		words_add (w, WORD_LINKS, g_strdup ("-ol"));
+	}
+	/* With -r, "sub/name" means every "name" under sub. Only a line
+	   edited in the settings still has it, and the last one said is
+	   the one rar takes. */
+	if (links_only) {
+		words_add (w, WORD_LINKS, g_strdup ("-r-"));
+	}
+}
+
+/* The line from settings with its markers replaced. NULL with why set when it can't be run as written, or was edited past what a compress needs. */
+static char **
+expand_line (const ArcSettings *settings,
+	     const ArcHost     *host,
+	     ArcLine            line,
+	     LineWords         *w,
+	     const Marker      *markers,
+	     GError           **why)
+{
+	static const char * const nothing[] = { NULL };
+	const char *name = arc_line_name (line);
+	const char *text = settings->lines[line] != NULL ? settings->lines[line] : "";
+	ArcCommandToken tokens[N_WORDS + 1] = { { NULL, NULL, FALSE } };
+	GError *error = NULL;
+	char **argv;
+	guint i;
+
+	for (i = 0; markers[i].name != NULL; i++) {
+		GPtrArray *words = w->words[markers[i].word];
+
+		if (words != NULL) {
+			g_ptr_array_add (words, NULL);
+		}
+		tokens[i].name = markers[i].name;
+		tokens[i].values = words != NULL ? (const char * const *) words->pdata : nothing;
+		tokens[i].warn_if_dropped = markers[i].warn_if_dropped;
+	}
+
+	argv = arc_command_expand (host, text, tokens, &error);
+	if (argv == NULL) {
+		g_warning ("The %s command line can't be run as written (%s): %s", name, error->message, text);
+		g_set_error (why, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+			     _("The %s command line in the settings can't be run as written: %s"),
+			     name, error->message);
+		g_clear_error (&error);
+		return NULL;
+	}
+	if (markers == create_markers && !line_keeps_requirements (name, text, tokens, &error)) {
+		g_warning ("%s", error->message);
+		g_propagate_error (why, error);
+		g_strfreev (argv);
+		return NULL;
+	}
+
+	arc_command_warn_unused (host, line, text, tokens);
+	return argv;
+}
+
 /* Returns: (transfer full): free with g_strfreev, or NULL with why in error */
 char **
 arc_build_tool_command (const ArcSettings  *settings,
@@ -304,30 +517,8 @@ arc_build_tool_command (const ArcSettings  *settings,
 			gboolean            links_only,
 			GError            **why)
 {
-	/* One slot per switch a token stands for, plus the terminator. Only the
-	   password ever needs 2, and only for 7-Zip. */
-	char *program_v[2]  = { NULL, NULL };
-	char *format_v[2]   = { NULL, NULL };
-	char *level_v[2]    = { NULL, NULL };
-	char *threads_v[2]  = { NULL, NULL };
-	char *password_v[3] = { NULL, NULL, NULL };
-	char *split_v[2]    = { NULL, NULL };
-	char *solid_v[2]    = { NULL, NULL };
-	char *dedupe_v[2]   = { NULL, NULL };
-	char *recovery_v[2] = { NULL, NULL };
-	char *lock_v[2]     = { NULL, NULL };
-	GPtrArray *links_v;
-	char *archive_v[2]  = { NULL, NULL };
-	GPtrArray *sources;
-	ArcLine line;
-	const char *name;
-	GError *error = NULL;
+	LineWords w = { { NULL } };
 	char **argv;
-	const char *text;
-	guint i;
-	gboolean has_password;
-	int level;
-	int threads;
 
 	g_return_val_if_fail (settings != NULL, NULL);
 	g_return_val_if_fail (options != NULL, NULL);
@@ -335,163 +526,32 @@ arc_build_tool_command (const ArcSettings  *settings,
 	g_return_val_if_fail (archive_path != NULL, NULL);
 	g_return_val_if_fail (names != NULL, NULL);
 
-	has_password = options->password != NULL && options->password[0] != '\0';
-	if (has_password && !arc_password_fits_command (options->password, why)) {
+	if (backend != ARC_BACKEND_7Z && backend != ARC_BACKEND_RAR) {
 		return NULL;
 	}
-	links_v = g_ptr_array_new_with_free_func (g_free);
-	level = CLAMP (options->level, 0, ARC_LEVEL_MAX);
-	threads = (int) settings->threads;
+	if (has_password (options) && !arc_password_fits_command (options->password, why)) {
+		return NULL;
+	}
 
 	if (backend == ARC_BACKEND_7Z) {
-		line = ARC_LINE_CREATE_7Z;
-
-		format_v[0] = g_strdup (format == ARC_FORMAT_7Z ? "-t7z" : "-tzip");
-		level_v[0] = g_strdup_printf ("-mx=%d", seven_zip_level (level));
-		threads_v[0] = g_strdup_printf ("-mmt=%d", threads);
-
-		if (has_password) {
-			/* A password on a command line is readable in the process
-			   list; there is no other way to hand it to either tool.
-			   It is a value rather than part of the line, so it never
-			   ends up in the config file. */
-			password_v[0] = g_strconcat ("-p", options->password, NULL);
-
-			if (format == ARC_FORMAT_ZIP) {
-				password_v[1] = g_strdup ("-mem=AES256");
-			} else if (options->encrypt_names) {
-				password_v[1] = g_strdup ("-mhe=on");
-			}
-		}
-		if (options->split_size > 0 && !links_only) {
-			split_v[0] = g_strdup_printf ("-v%llub", (unsigned long long) options->split_size);
-		}
-		if (format == ARC_FORMAT_7Z) {
-			solid_v[0] = g_strdup (options->solid ? "-ms=on" : "-ms=off");
-		}
-		if (keep_links &&
-		    (arc_backend_caps (format, backend) & ARC_CAP_STORE_LINKS)) {
-			g_ptr_array_add (links_v, g_strdup ("-snl"));
-		}
-	} else if (backend == ARC_BACKEND_RAR) {
-		line = ARC_LINE_CREATE_RAR;
-
-		level_v[0] = g_strdup_printf ("-m%d", rar_level (level));
-		threads_v[0] = g_strdup_printf ("-mt%d", threads);
-
-		if (has_password) {
-			password_v[0] = options->encrypt_names
-				? g_strconcat ("-hp", options->password, NULL)
-				: g_strconcat ("-p", options->password, NULL);
-		}
-		if (options->split_size > 0 && !links_only) {
-			split_v[0] = g_strdup_printf ("-v%llub", (unsigned long long) options->split_size);
-		}
-		solid_v[0] = g_strdup (options->solid ? "-s" : "-s-");
-
-		if (options->dedupe) {
-			dedupe_v[0] = g_strdup ("-oi");
-		}
-		/* Both for the real run. A locked archive can't be added to. */
-		if (options->recovery_record && !links_only) {
-			recovery_v[0] = g_strdup ("-rr3p");
-		}
-		if (options->lock && !links_only) {
-			lock_v[0] = g_strdup ("-k");
-		}
-
-		/* -ol keeps links as links. Without it rar follows them, which is
-		   what not keeping them means; -ola would keep them too, with the
-		   path made absolute, and -ol- would drop them. */
-		if (keep_links) {
-			g_ptr_array_add (links_v, g_strdup ("-ol"));
-		}
-		/* With -r, "sub/name" means every "name" under sub. Only a line
-		   edited in the settings still has it, and the last one said is
-		   the one rar takes. */
-		if (links_only) {
-			g_ptr_array_add (links_v, g_strdup ("-r-"));
-		}
+		words_for_7z (&w, format, options, keep_links, links_only);
 	} else {
-		g_ptr_array_free (links_v, TRUE);
-		return NULL;
+		words_for_rar (&w, options, keep_links, links_only);
 	}
-
+	words_add (&w, WORD_THREADS, g_strdup_printf (backend == ARC_BACKEND_7Z ? "-mmt=%d" : "-mt%d", (int) settings->threads));
 	/* Left alone, both follow every link, folders too. */
-	for (i = 0; names->skips != NULL && i < names->skips->len; i++) {
-		g_ptr_array_add (links_v, g_strdup (g_ptr_array_index (names->skips, i)));
+	words_add_copies (&w, WORD_LINKS, names->skips);
+	words_add (&w, WORD_PROGRAM, g_strdup (program));
+	words_add (&w, WORD_TARGET_ARCHIVE, g_strdup (archive_path));
+	words_add_copies (&w, WORD_SOURCE_ITEMS, names->moved);
+	words_add_copies (&w, WORD_SOURCE_ITEMS, names->sources);
+
+	argv = expand_line (settings, host, backend == ARC_BACKEND_7Z ? ARC_LINE_CREATE_7Z : ARC_LINE_CREATE_RAR, &w, create_markers, why);
+	if (argv != NULL) {
+		move_before_stop (argv, names->moved);
+		argv = arc_add_run_switches (argv, TRUE);
 	}
-	g_ptr_array_add (links_v, NULL);
-	program_v[0] = g_strdup (program);
-	archive_v[0] = g_strdup (archive_path);
-
-	sources = g_ptr_array_new_with_free_func (g_free);
-	for (i = 0; names->moved != NULL && i < names->moved->len; i++) {
-		g_ptr_array_add (sources, g_strdup (g_ptr_array_index (names->moved, i)));
-	}
-	for (i = 0; names->sources != NULL && i < names->sources->len; i++) {
-		g_ptr_array_add (sources, g_strdup (g_ptr_array_index (names->sources, i)));
-	}
-	g_ptr_array_add (sources, NULL);
-
-	{
-		const ArcCommandToken tokens[] = {
-			/* The last column marks the ones that stand for something
-			   the Compress dialog was asked for, so a line edited
-			   past one of them can say which control went quiet. */
-			{ "PROGRAM",        (const char *const *) program_v,     FALSE },
-			{ "FORMAT",         (const char *const *) format_v,      TRUE },
-			{ "LEVEL",          (const char *const *) level_v,       TRUE },
-			{ "THREADS",        (const char *const *) threads_v,     FALSE },
-			{ "PASSWORD",       (const char *const *) password_v,    TRUE },
-			{ "SPLIT",          (const char *const *) split_v,       TRUE },
-			{ "SOLID",          (const char *const *) solid_v,       TRUE },
-			{ "DEDUPE",         (const char *const *) dedupe_v,      TRUE },
-			{ "RECOVERY",       (const char *const *) recovery_v,    TRUE },
-			{ "LOCK",           (const char *const *) lock_v,        TRUE },
-			{ "LINKS",          (const char *const *) links_v->pdata, TRUE },
-			{ "TARGET_ARCHIVE", (const char *const *) archive_v,     FALSE },
-			{ "SOURCE_ITEMS",   (const char *const *) sources->pdata, FALSE },
-			{ NULL, NULL, FALSE }
-		};
-
-		name = arc_line_name (line);
-		text = settings->lines[line] != NULL ? settings->lines[line] : "";
-		argv = arc_command_expand (host, text, tokens, &error);
-
-		if (argv == NULL) {
-			g_warning ("The %s command line can't be run as written (%s): %s",
-				   name, error->message, text);
-			g_set_error (why, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
-				     _("The %s command line in the settings can't be run as written: %s"),
-				     name, error->message);
-			g_clear_error (&error);
-		} else if (!line_keeps_requirements (name, text, tokens, &error)) {
-			g_warning ("%s", error->message);
-			g_propagate_error (why, error);
-			error = NULL;
-			g_strfreev (argv);
-			argv = NULL;
-		} else {
-			arc_command_warn_unused (host, line, text, tokens);
-			move_before_stop (argv, names->moved);
-			argv = arc_add_run_switches (argv, TRUE);
-		}
-	}
-
-	g_ptr_array_free (sources, TRUE);
-	free_values (program_v);
-	free_values (format_v);
-	free_values (level_v);
-	free_values (threads_v);
-	free_values (password_v);
-	free_values (split_v);
-	free_values (solid_v);
-	free_values (dedupe_v);
-	free_values (recovery_v);
-	free_values (lock_v);
-	g_ptr_array_free (links_v, TRUE);
-	free_values (archive_v);
+	words_clear (&w);
 
 	return argv;
 }
@@ -547,84 +607,43 @@ arc_build_extract_command (const ArcSettings *settings,
 			   const char        *program,
 			   const char        *archive_path,
 			   const char        *destination_path,
-			   const char        *password)
+			   const char        *password,
+			   GError           **why)
 {
-	char *program_v[2]     = { NULL, NULL };
-	char *password_v[2]    = { NULL, NULL };
-	char *archive_v[2]     = { NULL, NULL };
-	char *folder_v[2]      = { NULL, NULL };
-	char *folder_sep_v[2]  = { NULL, NULL };
-	ArcLine line;
-	const char *key;
-	GError *error = NULL;
+	LineWords w = { { NULL } };
+	gboolean seven = backend == ARC_BACKEND_7Z;
 	char **argv;
-	const char *text;
-	gboolean has_password;
 
 	g_return_val_if_fail (settings != NULL, NULL);
 	g_return_val_if_fail (program != NULL, NULL);
 	g_return_val_if_fail (archive_path != NULL, NULL);
 	g_return_val_if_fail (destination_path != NULL, NULL);
 
-	has_password = password != NULL && password[0] != '\0';
-	if (has_password && !arc_password_fits_command (password, NULL)) {
+	if (!seven && backend != ARC_BACKEND_RAR) {
 		return NULL;
 	}
 
-	if (backend == ARC_BACKEND_7Z) {
-		line = ARC_LINE_EXTRACT_7Z;
-
-		/* Always answered, never asked: with no password switch at all
-		   an encrypted archive stops for one on a console we don't
-		   have, and the job would hang instead of failing. */
-		password_v[0] = has_password ? g_strconcat ("-p", password, NULL)
-					    : g_strdup ("-p");
-	} else if (backend == ARC_BACKEND_RAR) {
-		line = ARC_LINE_EXTRACT_RAR;
-
-		password_v[0] = has_password ? g_strconcat ("-p", password, NULL)
-					    : g_strdup ("-p-");
-	} else {
-		return NULL;
-	}
-
-	program_v[0] = g_strdup (program);
-	archive_v[0] = g_strdup (archive_path);
-	folder_v[0] = g_strdup (destination_path);
-	folder_sep_v[0] = g_strconcat (destination_path, G_DIR_SEPARATOR_S, NULL);
-
-	{
-		const ArcCommandToken tokens[] = {
-			{ "PROGRAM",                      (const char *const *) program_v,    FALSE },
-			{ "PASSWORD",                     (const char *const *) password_v,   TRUE },
-			{ "SOURCE_ARCHIVE",               (const char *const *) archive_v,    FALSE },
-			{ "TARGET_FOLDER",                (const char *const *) folder_v,     FALSE },
-			{ "TARGET_FOLDER_WITH_SEPARATOR", (const char *const *) folder_sep_v, FALSE },
-			{ NULL, NULL, FALSE }
-		};
-
-		key = arc_line_name (line);
-		text = settings->lines[line] != NULL ? settings->lines[line] : "";
-		argv = arc_command_expand (host, text, tokens, &error);
-
-		if (argv == NULL) {
-			g_warning ("The %s command line can't be run as written (%s): %s",
-				   key, error->message, text);
-			g_clear_error (&error);
-		} else {
-			/* Dropping {{PASSWORD}} is the one that bites: with no
-			   switch at all an encrypted archive waits for a console
-			   that isn't there, and the job hangs. */
-			arc_command_warn_unused (host, line, text, tokens);
-			argv = arc_add_run_switches (argv, FALSE);
+	/* Always answered, never asked: with no password switch at all
+	   an encrypted archive stops for one on a console we don't
+	   have, and the job would hang instead of failing. */
+	if (password != NULL && password[0] != '\0') {
+		if (!arc_password_fits_command (password, why)) {
+			return NULL;
 		}
+		words_add (&w, WORD_PASSWORD, g_strconcat ("-p", password, NULL));
+	} else {
+		words_add (&w, WORD_PASSWORD, g_strdup (seven ? "-p" : "-p-"));
 	}
+	words_add (&w, WORD_PROGRAM, g_strdup (program));
+	words_add (&w, WORD_SOURCE_ARCHIVE, g_strdup (archive_path));
+	words_add (&w, WORD_TARGET_FOLDER, g_strdup (destination_path));
+	words_add (&w, WORD_TARGET_FOLDER_SEP, g_strconcat (destination_path, G_DIR_SEPARATOR_S, NULL));
 
-	g_free (program_v[0]);
-	g_free (password_v[0]);
-	g_free (archive_v[0]);
-	g_free (folder_v[0]);
-	g_free (folder_sep_v[0]);
+	argv = expand_line (settings, host, seven ? ARC_LINE_EXTRACT_7Z : ARC_LINE_EXTRACT_RAR, &w, extract_markers, why);
+	if (argv != NULL) {
+		argv = arc_add_run_switches (argv, FALSE);
+	}
+	words_clear (&w);
 
 	return argv;
 }

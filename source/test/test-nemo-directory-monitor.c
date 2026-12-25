@@ -48,7 +48,7 @@ seen (const char *name)
 static gboolean
 wait_for_load (int want)
 {
-	gint64 deadline = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (20);
 
 	while (loads < want && g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);
@@ -61,7 +61,7 @@ wait_for_load (int want)
 static gboolean
 wait_for_name (const char *name)
 {
-	gint64 deadline = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (20);
 
 	while (!seen (name) && g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);

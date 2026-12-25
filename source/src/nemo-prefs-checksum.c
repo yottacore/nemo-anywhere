@@ -33,12 +33,10 @@
 static void
 set_why_turn_on (GtkWidget *widget, GtkWidget *gate)
 {
-	char *label = nemo_settings_revert_label_of (gate);
-	char *why = g_strdup_printf (_("Turn on %s to use this."), label != NULL ? label : "");
+	char *why = nemo_settings_revert_why_turn_on (gate);
 
 	nemo_settings_revert_set_why (widget, why);
 	g_free (why);
-	g_free (label);
 }
 
 /* The external drives row only counts while both boxes above it are on. Its parts are grayed rather than the row, so the revert arrow after them stays live. The tip names the higher box that's off. */
@@ -63,9 +61,8 @@ update_external_row (GtkWidget *row)
 }
 
 static void
-on_checksum_box_toggled (GtkToggleButton *button, GtkWidget *row)
+on_checksum_box_toggled (G_GNUC_UNUSED GtkToggleButton *button, GtkWidget *row)
 {
-	(void) button;
 	update_external_row (row);
 }
 

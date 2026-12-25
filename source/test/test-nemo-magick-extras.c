@@ -37,9 +37,12 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-magick.h"
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
+/* NULL when the system has no list to copy, or with a failure when the copy couldn't be written. */
 static char *
 png_only_loaders (const char *dir)
 {
@@ -47,6 +50,7 @@ png_only_loaders (const char *dir)
 	g_autofree char *text = NULL;
 	g_auto (GStrv) blocks = NULL;
 	g_autoptr (GString) kept = g_string_new (NULL);
+	GError *error = NULL;
 	char *path;
 	guint i;
 
@@ -72,7 +76,10 @@ png_only_loaders (const char *dir)
 	}
 
 	path = g_build_filename (dir, "loaders.cache", NULL);
-	if (!g_file_set_contents (path, kept->str, -1, NULL)) {
+	if (!g_file_set_contents (path, kept->str, -1, &error)) {
+		g_printerr ("FAIL: the loader list wasn't written: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
 		g_free (path);
 		return NULL;
 	}
@@ -97,39 +104,6 @@ test_coder (void)
 	check (nemo_magick_coder ("/a/b.bmp.txt") == NULL);
 }
 
-static gboolean
-make_picture (const char *program, const char *path, const char *coder)
-{
-	g_autofree char *out = g_strdup_printf ("%s:%s", coder, path);
-	const char *argv[] = { program, "-size", "200x100", "xc:#1e28c8", out, NULL };
-	int status = 1;
-
-	return g_spawn_sync (NULL, (char **) argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL | G_SPAWN_STDOUT_TO_DEV_NULL,
-			     NULL, NULL, NULL, NULL, &status, NULL) &&
-	       status == 0 && g_file_test (path, G_FILE_TEST_EXISTS);
-}
-
-static gboolean
-blue (GdkPixbuf *pixbuf)
-{
-	const guint8 *p;
-
-	if (pixbuf == NULL) {
-		g_printerr ("  no picture\n");
-		return FALSE;
-	}
-	p = gdk_pixbuf_read_pixels (pixbuf) +
-	    (gdk_pixbuf_get_height (pixbuf) / 2) * gdk_pixbuf_get_rowstride (pixbuf) +
-	    (gdk_pixbuf_get_width (pixbuf) / 2) * gdk_pixbuf_get_n_channels (pixbuf);
-
-	if (abs (p[0] - 30) > 8 || abs (p[1] - 40) > 8 || abs (p[2] - 200) > 8) {
-		g_printerr ("  center is %d %d %d\n", p[0], p[1], p[2]);
-		return FALSE;
-	}
-
-	return TRUE;
-}
-
 /* The way the render thread asks, under the type the system gives the file. Returns how many pictures ImageMagick could make to try it on. */
 static guint
 test_factory (const char *dir, const char *program)
@@ -144,7 +118,7 @@ test_factory (const char *dir, const char *program)
 		{ "plain.xpm", "XPM", "image/x-xpixmap" },
 		{ "plain.ppm", "PPM", "image/x-portable-pixmap" },
 	};
-	NemoDesktopThumbnailFactory *factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	NemoDesktopThumbnailFactory *factory = nemo_desktop_thumbnail_factory_new ();
 	guint i, tried = 0;
 
 	for (i = 0; i < G_N_ELEMENTS (pictures); i++) {
@@ -152,14 +126,14 @@ test_factory (const char *dir, const char *program)
 		g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
 		g_autoptr (GdkPixbuf) pixbuf = NULL;
 
-		if (!make_picture (program, path, pictures[i].coder)) {
+		if (!test_magick_picture (program, path, pictures[i].coder, "#1e28c8")) {
 			g_print ("nemo-magick-extras: ImageMagick cannot write %s, skipped\n", pictures[i].coder);
 			continue;
 		}
 		tried++;
 		check (nemo_desktop_thumbnail_factory_can_make (factory, uri, pictures[i].mime));
 		pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, pictures[i].mime, 128, NULL);
-		if (!blue (pixbuf)) {
+		if (!test_center_is (pixbuf, 30, 40, 200, 8)) {
 			g_printerr ("  for %s\n", pictures[i].name);
 			failures++;
 		}
@@ -177,6 +151,9 @@ main (void)
 	g_autofree char *loaders = png_only_loaders (home);
 	const char *program;
 
+	if (loaders == NULL && failures > 0) {
+		return 1;
+	}
 	if (loaders == NULL) {
 		g_print ("nemo-magick-extras: no gdk-pixbuf loader list to copy, skipping\n");
 		return 77;

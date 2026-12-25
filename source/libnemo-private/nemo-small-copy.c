@@ -10,8 +10,6 @@
 #include <config.h>
 #include "nemo-small-copy.h"
 
-#include <string.h>
-
 #include "nemo-config.h"
 #include "nemo-file-digest.h"
 #include "nemo-global-preferences.h"
@@ -228,7 +226,8 @@ nemo_small_copy_sums_new (void)
 	return sums;
 }
 
-void
+/* Writes what is held into the file cache. */
+static void
 nemo_small_copy_sums_flush (NemoSmallCopySums *sums)
 {
 	if (sums == NULL || sums->ids->len == 0) {
@@ -266,21 +265,6 @@ sums_add (NemoSmallCopySums *sums, GFile *file, const NemoFileId *id)
 	g_array_append_vals (sums->ids, id, 1);
 }
 
-/* The thumbnail queue's rule: skipped when the file has this checksum
-   already. */
-static void
-save_on_file (GFile *file, const NemoFileId *id)
-{
-	guint8 there[NEMO_CACHE_DIGEST_LEN];
-
-	if (nemo_file_digest_read_attr (file, id->bytes, id->mtime, there) &&
-	    memcmp (there, id->digest, sizeof there) == 0) {
-		return;
-	}
-
-	nemo_file_digest_write_attr (file, id->bytes, id->mtime, id->digest);
-}
-
 void
 nemo_small_copy_keep_checksum (NemoSmallCopySums *sums,
                                GFile             *src,
@@ -310,10 +294,10 @@ nemo_small_copy_keep_checksum (NemoSmallCopySums *sums,
 	}
 
 	if (nemo_thumbnail_saves_checksum_on (src)) {
-		save_on_file (src, sum);
+		nemo_file_digest_update_attr (src, sum->bytes, sum->mtime, sum->digest);
 	}
 	if (made.has_digest && nemo_thumbnail_saves_checksum_on (dest)) {
-		save_on_file (dest, &made);
+		nemo_file_digest_update_attr (dest, made.bytes, made.mtime, made.digest);
 	}
 
 	if (mine != NULL) {

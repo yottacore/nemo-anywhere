@@ -119,6 +119,64 @@ test_dedup_display_names (NemoFavorites *favorites)
 	}
 }
 
+/* A favorite of a favorite made the list again from inside its own making, without end. The row is in the settings before the list is first made. */
+static void
+test_points_at_favorite (NemoFavorites *favorites, const char *dir)
+{
+	g_autofree char *path = g_build_filename (dir, "pointed.txt", NULL);
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	const char *const entries[] = { uri, NULL };
+	int i;
+
+	check (nemo_favorites_get_n_favorites (favorites) == 0);
+
+	check (g_file_set_contents (path, "x", -1, NULL));
+	seed (entries);
+	nemo_favorites_add (favorites, "favorites:///pointed.txt");
+	for (i = 0; i < 50 && nemo_favorites_get_n_favorites (favorites) == 1; i++) {
+		while (g_main_context_iteration (NULL, FALSE))
+			;
+		g_usleep (10 * 1000);
+	}
+	check (nemo_favorites_get_n_favorites (favorites) == 1);
+	g_remove (path);
+}
+
+/* The top of a drive or share has no parent folder to name it by, or to rename it in. */
+static void
+test_no_parent (NemoFavorites *favorites)
+{
+	const char *const share[] = { "smb://box/", "file:///tmp/x/box", NULL };
+	const char *const top[] = { "file:///", "file:///tmp/file:", NULL };
+	const char *const only_top[] = { "file:///", NULL };
+	NemoFavoriteInfo *a, *b;
+
+	seed (share);
+	a = nemo_favorites_find_by_uri (favorites, "smb://box/");
+	b = nemo_favorites_find_by_uri (favorites, "file:///tmp/x/box");
+	check (a != NULL && b != NULL && g_strcmp0 (a->display_name, b->display_name) != 0);
+
+	seed (top);
+	a = nemo_favorites_find_by_uri (favorites, "file:///");
+	b = nemo_favorites_find_by_uri (favorites, "file:///tmp/file:");
+	check (a != NULL && b != NULL && g_strcmp0 (a->display_name, b->display_name) != 0);
+
+	seed (only_top);
+	nemo_favorites_rename (favorites, "favorites:///file:", "favorites:///other");
+	check (nemo_favorites_find_by_uri (favorites, "file:///") != NULL);
+}
+
+/* Another window can take a favorite away first. */
+static void
+test_remove_gone (NemoFavorites *favorites)
+{
+	const char *const one[] = { "text/plain::file:///tmp/stays.txt", NULL };
+
+	seed (one);
+	nemo_favorites_remove (favorites, "favorites:///not-there");
+	check (nemo_favorites_get_n_favorites (favorites) == 1);
+}
+
 /* vfs */
 
 static void
@@ -175,7 +233,7 @@ test_enumerator_skips_missing (void)
 }
 
 static void
-test_enumerate_children (G_GNUC_UNUSED NemoFavorites *favorites, const char *dir)
+test_enumerate_children (const char *dir)
 {
 	char *path, *uri, *entry;
 	const char *entries[2];
@@ -254,6 +312,227 @@ test_missing_target (NemoFavorites *favorites)
 	g_object_unref (file);
 }
 
+/* Both calls end the same way, with the same kind of error if any. */
+static void
+same_end (const char *what, gboolean fav_ok, GError *fav_error, gboolean real_ok, GError *real_error)
+{
+	if (fav_ok != real_ok || (fav_error == NULL) != (real_error == NULL) ||
+	    (fav_error != NULL && !g_error_matches (fav_error, real_error->domain, real_error->code))) {
+		g_printerr ("FAIL: %s differs from the real file: %s, %s\n", what,
+			    fav_error != NULL ? fav_error->message : fav_ok ? "ok" : "no error",
+			    real_error != NULL ? real_error->message : real_ok ? "ok" : "no error");
+		failures++;
+	}
+	g_clear_error (&fav_error);
+	g_clear_error (&real_error);
+}
+
+/* A call that gives an object, made on the favorite and on the file itself. */
+#define same_object(call, ...) \
+	G_STMT_START { \
+		GError *fe = NULL, *re = NULL; \
+		gpointer fo = call (fav, ##__VA_ARGS__, NULL, &fe); \
+		gpointer ro = call (real, ##__VA_ARGS__, NULL, &re); \
+		same_end (#call, fo != NULL, fe, ro != NULL, re); \
+		g_clear_object (&fo); \
+		g_clear_object (&ro); \
+	} G_STMT_END
+
+static int
+count_attributes (GFileAttributeInfoList *list)
+{
+	int n = list != NULL ? list->n_infos : -1;
+
+	g_clear_pointer (&list, g_file_attribute_info_list_unref);
+	return n;
+}
+
+/* A favorite hands each call on to the file it stands for. */
+static void
+test_forwarded (const char *dir)
+{
+	g_autofree char *path = g_build_filename (dir, "forward.txt", NULL);
+	g_autofree char *copy_path = g_build_filename (dir, "forward-copy.txt", NULL);
+	g_autofree char *renamed_path = g_build_filename (dir, "forward-new.txt", NULL);
+	g_autoptr (GFile) real = g_file_new_for_path (path);
+	g_autoptr (GFile) copy = g_file_new_for_path (copy_path);
+	g_autoptr (GFile) renamed = NULL;
+	g_autoptr (GFile) below = NULL;
+	g_autoptr (GFile) fav = NULL;
+	g_autofree char *uri = g_file_get_uri (real);
+	g_autofree char *got_path = NULL;
+	g_autofree char *real_uri = NULL;
+	g_autofree char *below_path = NULL;
+	g_autofree char *want_below = g_build_filename (path, "below", NULL);
+	const char *const entries[] = { uri, NULL };
+	GFileInfo *info;
+	GError *error = NULL, *other = NULL;
+	guint64 fav_size = 0, real_size = 0;
+	gboolean ok, want;
+	char *contents = NULL;
+
+	check (g_file_set_contents (path, "hello", -1, NULL));
+	seed (entries);
+	fav = g_file_new_for_uri ("favorites:///forward.txt");
+
+	check (g_file_is_native (fav));
+	got_path = g_file_get_path (fav);
+	check (g_strcmp0 (got_path, path) == 0);
+	real_uri = nemo_favorite_vfs_file_get_real_uri (fav);
+	check (g_strcmp0 (real_uri, uri) == 0);
+	below = g_file_resolve_relative_path (fav, "below");
+	below_path = g_file_get_path (below);
+	check (g_strcmp0 (below_path, want_below) == 0);
+
+	info = g_file_query_info (fav, "standard::*,metadata::*", G_FILE_QUERY_INFO_NONE, NULL, &error);
+	check (info != NULL && error == NULL);
+	if (info != NULL) {
+		check (g_file_info_get_size (info) == 5);
+		check (g_strcmp0 (g_file_info_get_display_name (info), "forward.txt") == 0);
+		check (g_strcmp0 (g_file_info_get_symlink_target (info), path) == 0);
+		check (g_strcmp0 (g_file_info_get_attribute_string (info, "standard::target-uri"), uri) == 0);
+		check (g_strcmp0 (g_file_info_get_attribute_string (info, "metadata::nemo-anywhere-favorite-available"), "true") == 0);
+	}
+	g_clear_object (&info);
+	info = g_file_query_filesystem_info (fav, "filesystem::*", NULL, NULL);
+	check (info != NULL && g_file_info_get_attribute_boolean (info, "filesystem::readonly"));
+	g_clear_object (&info);
+
+	same_object (g_file_enumerate_children, "standard::name", G_FILE_QUERY_INFO_NONE);
+	same_object (g_file_find_enclosing_mount);
+	same_object (g_file_read);
+	same_object (g_file_monitor_directory, G_FILE_MONITOR_NONE);
+	same_object (g_file_monitor_file, G_FILE_MONITOR_NONE);
+	same_object (g_file_open_readwrite);
+	same_object (g_file_append_to, G_FILE_CREATE_NONE);
+	check (count_attributes (g_file_query_settable_attributes (fav, NULL, NULL)) ==
+	       count_attributes (g_file_query_settable_attributes (real, NULL, NULL)));
+	check (count_attributes (g_file_query_writable_namespaces (fav, NULL, NULL)) ==
+	       count_attributes (g_file_query_writable_namespaces (real, NULL, NULL)));
+
+	ok = g_file_measure_disk_usage (fav, G_FILE_MEASURE_APPARENT_SIZE, NULL, NULL, NULL, &fav_size, NULL, NULL, &error);
+	want = g_file_measure_disk_usage (real, G_FILE_MEASURE_APPARENT_SIZE, NULL, NULL, NULL, &real_size, NULL, NULL, &other);
+	same_end ("g_file_measure_disk_usage", ok, g_steal_pointer (&error), want, g_steal_pointer (&other));
+	check (fav_size == real_size);
+
+	check (g_file_copy (fav, copy, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+	check (g_file_get_contents (copy_path, &contents, NULL, NULL) && g_strcmp0 (contents, "hello") == 0);
+	g_clear_pointer (&contents, g_free);
+
+	check (g_file_set_attribute_uint64 (fav, "time::modified", 1000000, G_FILE_QUERY_INFO_NONE, NULL, NULL));
+	info = g_file_query_info (real, "time::modified", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+	check (info != NULL && g_file_info_get_attribute_uint64 (info, "time::modified") == 1000000);
+	g_clear_object (&info);
+	info = g_file_info_new ();
+	g_file_info_set_attribute_uint64 (info, "time::modified", 2000000);
+	check (g_file_set_attributes_from_info (fav, info, G_FILE_QUERY_INFO_NONE, NULL, NULL));
+	g_clear_object (&info);
+	info = g_file_query_info (real, "time::modified", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+	check (info != NULL && g_file_info_get_attribute_uint64 (info, "time::modified") == 2000000);
+	g_clear_object (&info);
+
+	check (g_file_replace_contents (fav, "new", 3, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL, NULL));
+	check (g_file_get_contents (path, &contents, NULL, NULL) && g_strcmp0 (contents, "new") == 0);
+	g_clear_pointer (&contents, g_free);
+	{
+		g_autoptr (GFileIOStream) stream = g_file_replace_readwrite (fav, NULL, FALSE, G_FILE_CREATE_NONE, NULL, NULL);
+
+		check (stream != NULL && g_io_stream_close (G_IO_STREAM (stream), NULL, NULL));
+	}
+	check (g_file_get_contents (path, &contents, NULL, NULL) && g_strcmp0 (contents, "") == 0);
+	g_clear_pointer (&contents, g_free);
+
+	renamed = g_file_set_display_name (fav, "forward-new.txt", NULL, NULL);
+	check (renamed != NULL && g_file_test (renamed_path, G_FILE_TEST_EXISTS));
+
+	/* Still in the list, but not on the disk. */
+	info = g_file_query_info (fav, "standard::*", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+	check (info != NULL && g_strcmp0 (g_file_info_get_attribute_string (info, "metadata::nemo-anywhere-favorite-available"), "false") == 0);
+	g_clear_object (&info);
+
+	/* It takes the favorite off the list, and leaves the file. */
+	check (g_file_delete (fav, NULL, NULL));
+	check (nemo_favorites_get_n_favorites (nemo_favorites_get_default ()) == 0);
+	check (g_file_test (renamed_path, G_FILE_TEST_EXISTS));
+
+	g_remove (renamed_path);
+	g_remove (copy_path);
+}
+
+#define refused(call, code_wanted) \
+	G_STMT_START { \
+		GError *e = NULL; \
+		gpointer got = (gpointer) (gintptr) (call); \
+		check (got == NULL && g_error_matches (e, G_IO_ERROR, code_wanted)); \
+		g_clear_error (&e); \
+	} G_STMT_END
+
+/* The root, and a name that isn't in the list, have no file to hand a call to. */
+static void
+test_not_forwarded (const char *uri, gboolean is_root)
+{
+	g_autoptr (GFile) file = g_file_new_for_uri (uri);
+	g_autoptr (GFile) copy = g_file_new_for_path ("/nowhere/copy");
+	g_autoptr (GFile) self = g_file_resolve_relative_path (file, ".");
+	g_autoptr (GFile) child = g_file_resolve_relative_path (file, "x.txt");
+	g_autoptr (GFile) parent = g_file_get_parent (file);
+	g_autofree char *path = g_file_get_path (file);
+	g_autofree char *base = g_file_get_basename (file);
+	g_autofree char *child_uri = g_file_get_uri (child);
+	g_autofree char *real_uri = nemo_favorite_vfs_file_get_real_uri (file);
+	GFileInfo *info;
+	GFileMonitor *monitor;
+	GFileAttributeInfoList *list;
+
+	check (!g_file_is_native (file));
+	check (g_strcmp0 (path, is_root ? "/" : NULL) == 0);
+	check (g_strcmp0 (base, is_root ? "/" : "not-there") == 0);
+	check ((parent == NULL) == is_root);
+	check (real_uri == NULL);
+	check (g_file_equal (file, self));
+	check (g_strcmp0 (child_uri, "favorites:///x.txt") == 0);
+
+	refused (g_file_set_display_name (file, "y", NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_find_enclosing_mount (file, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_read (file, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_append_to (file, G_FILE_CREATE_NONE, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_replace (file, NULL, FALSE, G_FILE_CREATE_NONE, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_open_readwrite (file, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_replace_readwrite (file, NULL, FALSE, G_FILE_CREATE_NONE, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	/* GIO polls a file whose own monitor is refused. */
+	monitor = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
+	check (monitor != NULL && g_strcmp0 (G_OBJECT_TYPE_NAME (monitor), "GPollFileMonitor") == 0);
+	g_clear_object (&monitor);
+	refused (g_file_measure_disk_usage (file, G_FILE_MEASURE_NONE, NULL, NULL, NULL, NULL, NULL, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+	refused (g_file_set_attribute_uint64 (file, "time::modified", 1, G_FILE_QUERY_INFO_NONE, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+
+	info = g_file_query_filesystem_info (file, "filesystem::*", NULL, NULL);
+	check (info != NULL && g_strcmp0 (g_file_info_get_attribute_string (info, "filesystem::type"), "favorites") == 0);
+	check (info != NULL && g_file_info_get_attribute_boolean (info, "filesystem::readonly"));
+	g_clear_object (&info);
+	check (count_attributes (g_file_query_settable_attributes (file, NULL, NULL)) == 0);
+	list = g_file_query_writable_namespaces (file, NULL, NULL);
+	check (list != NULL && list->n_infos == 1 && strcmp (list->infos[0].name, "metadata") == 0);
+	g_clear_pointer (&list, g_file_attribute_info_list_unref);
+
+	if (is_root) {
+		refused (g_file_delete (file, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+		info = g_file_query_info (file, "standard::*", G_FILE_QUERY_INFO_NONE, NULL, NULL);
+		check (info != NULL && g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY);
+		check (info != NULL && g_strcmp0 (g_file_info_get_name (info), "/") == 0);
+		check (info != NULL && g_file_info_get_icon (info) != NULL && g_file_info_get_symbolic_icon (info) != NULL);
+		g_clear_object (&info);
+		monitor = g_file_monitor_directory (file, G_FILE_MONITOR_NONE, NULL, NULL);
+		check (monitor != NULL);
+		g_clear_object (&monitor);
+	} else {
+		check (!g_file_copy (file, copy, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+		refused (g_file_query_info (file, "standard::*", G_FILE_QUERY_INFO_NONE, NULL, &e), G_IO_ERROR_NOT_FOUND);
+		refused (g_file_monitor_directory (file, G_FILE_MONITOR_NONE, NULL, &e), G_IO_ERROR_NOT_SUPPORTED);
+		check (g_file_delete (file, NULL, NULL));
+	}
+}
+
 /* A load asks a favorite's file for its name only when it is neither on this disk nor on a share. */
 static void
 test_name_lookups (NemoFavorites *favorites, const char *dir)
@@ -319,7 +598,7 @@ test_borrowed_settings_group (void)
 
 	check (favs_alive != NULL);
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	g_object_unref (factory);
 
 	check (thumb_alive != NULL);
@@ -483,13 +762,13 @@ static gint reentry_done;
 static int  reentry_calls;
 static char *reentry_seen;
 
-/* A deadlock never returns, so this ends the run instead. */
+/* A deadlock never returns, so this ends the run instead, at the time it's given. */
 static gpointer
-reentry_watchdog (G_GNUC_UNUSED gpointer data)
+reentry_watchdog (gpointer data)
 {
-	int i;
+	gint64 end = *(gint64 *) data;
 
-	for (i = 0; i < 200 && !g_atomic_int_get (&reentry_done); i++)
+	while (g_get_monotonic_time () < end && !g_atomic_int_get (&reentry_done))
 		g_usleep (100 * 1000);
 
 	if (!g_atomic_int_get (&reentry_done)) {
@@ -528,9 +807,10 @@ test_metadata_reentry (void)
 	GThread *watchdog;
 	GError *error = NULL;
 	gulong id;
+	gint64 end = test_deadline (20);
 
 	g_atomic_int_set (&reentry_done, 0);
-	watchdog = g_thread_new ("fav-reentry", reentry_watchdog, NULL);
+	watchdog = g_thread_new ("fav-reentry", reentry_watchdog, &end);
 	id = g_signal_connect (root_group, "changed::favorites-root-metadata",
 	                       G_CALLBACK (reentry_changed), NULL);
 
@@ -576,6 +856,7 @@ want (const char *name, int argc, char *argv[])
 int
 main (int argc, char *argv[])
 {
+	const char *const nested[] = { "text/plain::favorites:///x.txt", NULL };
 	char *tmp;
 	NemoFavorites *favorites;
 
@@ -593,8 +874,15 @@ main (int argc, char *argv[])
 	nemo_config_init ();
 
 	root_group = nemo_config_get_group ("");
+	seed (nested);
 	favorites = nemo_favorites_get_default ();
 
+	if (want ("points-at-favorite", argc, argv))
+		test_points_at_favorite (favorites, tmp);
+	if (want ("no-parent", argc, argv))
+		test_no_parent (favorites);
+	if (want ("remove-gone", argc, argv))
+		test_remove_gone (favorites);
 	if (want ("entry-parsing", argc, argv))
 		test_entry_parsing (favorites);
 	if (want ("stored-order", argc, argv))
@@ -606,9 +894,15 @@ main (int argc, char *argv[])
 	if (want ("enumerator", argc, argv))
 		test_enumerator_skips_missing ();
 	if (want ("children", argc, argv))
-		test_enumerate_children (favorites, tmp);
+		test_enumerate_children (tmp);
 	if (want ("missing-target", argc, argv))
 		test_missing_target (favorites);
+	if (want ("forwarded", argc, argv))
+		test_forwarded (tmp);
+	if (want ("not-forwarded", argc, argv)) {
+		test_not_forwarded ("favorites:///", TRUE);
+		test_not_forwarded ("favorites:///not-there", FALSE);
+	}
 	if (want ("name-lookups", argc, argv))
 		test_name_lookups (favorites, tmp);
 	if (want ("borrowed-group", argc, argv))

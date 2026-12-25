@@ -31,11 +31,11 @@
 
 #define _GNU_SOURCE
 
-#include <dlfcn.h>
-#include <stdio.h>
-
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
+
+#include "test-probe-actions.h"
+#include "test-probe.h"
 
 typedef struct {
 	const char *action;
@@ -51,7 +51,6 @@ static const Case cases[] = {
 };
 
 static FILE      *out;
-static GList     *managers;
 static GtkWidget *window;
 static GList     *before;
 static GtkWidget *dialog;
@@ -59,85 +58,12 @@ static guint      which;
 static int        step;
 static int        waited;
 
-typedef GtkUIManager *(*UiManagerNewFunc) (void);
-
-static void
-manager_gone_cb (G_GNUC_UNUSED gpointer data, GObject *gone)
-{
-	managers = g_list_remove (managers, gone);
-}
-
-GtkUIManager *
-gtk_ui_manager_new (void)
-{
-	static UiManagerNewFunc real;
-	GtkUIManager *manager;
-
-	if (real == NULL) {
-		*(void **) &real = dlsym (RTLD_NEXT, "gtk_ui_manager_new");
-	}
-	manager = real ();
-	managers = g_list_prepend (managers, manager);
-	g_object_weak_ref (G_OBJECT (manager), manager_gone_cb, NULL);
-	return manager;
-}
-
-static gboolean
-activate (const char *name)
-{
-	GList *m, *g;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	for (m = managers; m != NULL; m = m->next) {
-		for (g = gtk_ui_manager_get_action_groups (m->data); g != NULL; g = g->next) {
-			GtkAction *action = gtk_action_group_get_action (g->data, name);
-
-			if (action != NULL && gtk_action_is_sensitive (action)) {
-				gtk_action_activate (action);
-				return TRUE;
-			}
-		}
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return FALSE;
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
 static int
 tabs (void)
 {
-	GList *l, *children;
-	int count = 0;
-	GtkWidget *notebook = NULL;
-	GList *stack = g_list_prepend (NULL, window);
+	GtkWidget *notebook = test_probe_find (window, "NemoNotebook", FALSE);
 
-	/* The first NemoNotebook under the window. */
-	while (stack != NULL && notebook == NULL) {
-		GtkWidget *widget = stack->data;
-
-		stack = g_list_delete_link (stack, stack);
-		if (is_a (widget, "NemoNotebook")) {
-			notebook = widget;
-		} else if (GTK_IS_CONTAINER (widget)) {
-			children = gtk_container_get_children (GTK_CONTAINER (widget));
-			for (l = children; l != NULL; l = l->next) {
-				stack = g_list_append (stack, l->data);
-			}
-			g_list_free (children);
-		}
-	}
-	g_list_free (stack);
-	if (notebook != NULL) {
-		count = gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook));
-	}
-	return count;
+	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : 0;
 }
 
 static GtkWidget *
@@ -160,15 +86,9 @@ new_dialog (void)
 static void
 report (gboolean passed, const char *what, const char *how)
 {
-	fprintf (out, "%s %s: %s\n", passed ? "ok" : "FAIL", what, how);
-	fflush (out);
-}
+	g_autofree char *line = g_strdup_printf ("%s: %s", what, how);
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_report (out, passed, line);
 }
 
 static void
@@ -193,20 +113,12 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	waited++;
 	if (step == 0) {
-		GList *toplevels, *l;
-
-		if (waited > 100) {
+		if (waited > test_probe_limit (100)) {
 			report (FALSE, "start", "timed out waiting for the window");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		/* Let the first load settle. */
 		if (window != NULL && waited >= 20) {
 			step = 1;
@@ -216,14 +128,14 @@ tick (G_GNUC_UNUSED gpointer data)
 	}
 
 	if (which >= G_N_ELEMENTS (cases)) {
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	c = &cases[which];
 
 	switch (step) {
 	case 1:
-		if (!c->keep && !activate ("New Tab")) {
+		if (!c->keep && !test_probe_activate ("New Tab")) {
 			report (FALSE, c->what, "no New Tab action");
 			next_case ();
 			break;
@@ -233,7 +145,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 2:
 		/* a slow box can take past 15 ticks to show the new tab */
-		if (waited < 15 || (tabs () != (c->keep ? 1 : 2) && waited < 50)) {
+		if (waited < 15 || (tabs () != (c->keep ? 1 : 2) && waited < test_probe_limit (50))) {
 			break;
 		}
 		if (tabs () != (c->keep ? 1 : 2)) {
@@ -252,14 +164,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 5) {
 			break;
 		}
-		if (waited == 5 && !activate (c->action)) {
+		if (waited == 5 && !test_probe_activate (c->action)) {
 			report (FALSE, c->what, "no action, or not sensitive");
 			next_case ();
 			break;
 		}
 		dialog = new_dialog ();
 		if (dialog == NULL) {
-			if (waited > 50) {
+			if (waited > test_probe_limit (50)) {
 				report (FALSE, c->what, "the dialog never opened");
 				next_case ();
 			}
@@ -269,25 +181,25 @@ tick (G_GNUC_UNUSED gpointer data)
 		step = c->keep ? 4 : 5;
 		waited = 0;
 		if (!c->keep) {
-			activate ("Close");
+			test_probe_activate ("Close");
 		}
 		break;
 	case 4:
 		/* Close only once the second tab is there, or it takes the dialog's own tab */
 		if (waited == 1) {
-			activate ("New Tab");
+			test_probe_activate ("New Tab");
 		} else if (waited >= 15 && tabs () == 2) {
-			activate ("Close");
+			test_probe_activate ("Close");
 			step = 5;
 			waited = 0;
-		} else if (waited > 50) {
+		} else if (waited > test_probe_limit (50)) {
 			report (FALSE, c->what, "the second tab never opened");
 			next_case ();
 		}
 		break;
 	case 5:
 		if (waited < 20 || tabs () != 1) {
-			if (waited > 50) {
+			if (waited > test_probe_limit (50)) {
 				report (FALSE, c->what, "the tab never closed");
 				next_case ();
 			}
@@ -312,13 +224,7 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_DLGTAB_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_DLGTAB_OUT");
 	if (out == NULL) {
 		return;
 	}

@@ -40,21 +40,9 @@
 #include <eel/eel-editable-label.h>
 
 #include "test-check.h"
+#include "test-gui.h"
 
 #define PAD 1
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
-}
 
 /* What the icon view does on F2, less the placing. */
 static void
@@ -68,7 +56,7 @@ start_rename (GtkWidget *field, int width, const char *name)
 	gtk_widget_set_size_request (field, width, -1);
 	eel_editable_label_set_text (EEL_EDITABLE_LABEL (field), name);
 	gtk_widget_show (field);
-	settle ();
+	test_settle ();
 }
 
 static void
@@ -122,25 +110,25 @@ main (int argc, char *argv[])
 	eel_editable_label_set_justify (EEL_EDITABLE_LABEL (field), GTK_JUSTIFY_CENTER);
 	gtk_misc_set_padding (GTK_MISC (field), PAD, PAD);
 	gtk_layout_put (GTK_LAYOUT (layout), field, 0, 0);
-	settle ();
+	test_settle ();
 
 	/* A plain folder first: the floor width under a small icon. */
 	start_rename (field, 110, "photo.jpg");
 	check_width (field, 110, "first rename");
 	gtk_widget_hide (field);
-	settle ();
+	test_settle ();
 
 	/* Same file, bigger icons. */
 	start_rename (field, 640, "photo.jpg");
 	check_width (field, 640, "same name, wider");
 	gtk_widget_hide (field);
-	settle ();
+	test_settle ();
 
 	/* And back down. */
 	start_rename (field, 320, "photo.jpg");
 	check_width (field, 320, "same name, narrower");
 	gtk_widget_hide (field);
-	settle ();
+	test_settle ();
 
 	/* Another name was always fine; keep it that way. */
 	start_rename (field, 448, "another photo.jpg");

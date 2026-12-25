@@ -12,13 +12,17 @@
 #include <src/nemo-proportional-paned.h>
 #include "test-check.h"
 
-#define near(got, want) ((got) >= (want) - 1 && (got) <= (want) + 1)
-
 typedef struct {
 	GtkWidget *paned;
 	GtkWidget *left;
 	GtkWidget *right;
 } Rig;
+
+static gboolean
+near (int got, int want)
+{
+	return got >= want - 1 && got <= want + 1;
+}
 
 static void
 rig_up (Rig *rig, int right_min)

@@ -62,18 +62,20 @@ marked (const char *text, GArray *marks)
 	return g_string_free (out, FALSE);
 }
 
+typedef gboolean (*Search) (const char *text, const char *query, int *score, GArray *marks);
+
 static gboolean
-literal_marks (const char *text, const char *query, const char *expected)
+marks_are (Search search, const char *name, const char *text, const char *query, const char *expected)
 {
 	GArray *marks = g_array_new (FALSE, FALSE, sizeof (guint));
-	gboolean ok = nemo_settings_search_literal (text, query, NULL, marks);
+	gboolean ok = search (text, query, NULL, marks);
 	char *got = marked (text, marks);
 
 	if (ok) {
 		ok = g_strcmp0 (got, expected) == 0;
 	}
 	if (!ok) {
-		g_printerr ("literal %s in %s: got %s\n", query, text, got);
+		g_printerr ("%s %s in %s: got %s\n", name, query, text, got);
 	}
 	g_free (got);
 	g_array_unref (marks);
@@ -82,22 +84,15 @@ literal_marks (const char *text, const char *query, const char *expected)
 }
 
 static gboolean
+literal_marks (const char *text, const char *query, const char *expected)
+{
+	return marks_are (nemo_settings_search_literal, "literal", text, query, expected);
+}
+
+static gboolean
 fuzzy_marks (const char *text, const char *query, const char *expected)
 {
-	GArray *marks = g_array_new (FALSE, FALSE, sizeof (guint));
-	gboolean ok = nemo_settings_search_fuzzy (text, query, NULL, marks);
-	char *got = marked (text, marks);
-
-	if (ok) {
-		ok = g_strcmp0 (got, expected) == 0;
-	}
-	if (!ok) {
-		g_printerr ("fuzzy %s in %s: got %s\n", query, text, got);
-	}
-	g_free (got);
-	g_array_unref (marks);
-
-	return ok;
+	return marks_are (nemo_settings_search_fuzzy, "fuzzy", text, query, expected);
 }
 
 static void

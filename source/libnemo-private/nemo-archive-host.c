@@ -311,23 +311,21 @@ nemo_archive_choices_shown (const NemoArchiveChoices *chosen,
 }
 
 static GFileEnumerator *
-walk_children (gpointer              data,
+walk_children (G_GNUC_UNUSED gpointer              data,
 	       GFile                *dir,
 	       const char           *attributes,
 	       GFileQueryInfoFlags   flags,
 	       GCancellable         *cancellable,
 	       GError              **error)
 {
-	(void) data;
 	return nemo_enumerate_children (dir, attributes, flags, cancellable, error);
 }
 
 static gboolean
-leaves_for_share (gpointer    data,
+leaves_for_share (G_GNUC_UNUSED gpointer    data,
 		  const char *folder,
 		  const char *path)
 {
-	(void) data;
 	return nemo_share_link_leaves_for_a_share (folder, path);
 }
 
@@ -351,7 +349,7 @@ template_tokens (const ArcCommandToken *tokens)
 }
 
 static char **
-expand_line (gpointer               data,
+expand_line (G_GNUC_UNUSED gpointer               data,
 	     const char            *text,
 	     const ArcCommandToken *tokens,
 	     GError               **error)
@@ -359,34 +357,31 @@ expand_line (gpointer               data,
 	NemoCommandToken *marks = template_tokens (tokens);
 	char **argv;
 
-	(void) data;
 	argv = nemo_command_template_expand (text, marks, error);
 	g_free (marks);
 	return argv;
 }
 
 static void
-warn_unused (gpointer               data,
+warn_unused (G_GNUC_UNUSED gpointer               data,
 	     ArcLine                line,
 	     const char            *text,
 	     const ArcCommandToken *tokens)
 {
 	NemoCommandToken *marks = template_tokens (tokens);
 
-	(void) data;
 	nemo_command_template_warn_unused (arc_line_name (line), text, marks);
 	g_free (marks);
 }
 
 /* An ArcRun is a NemoToolRun here. */
 static ArcRun *
-run_start (gpointer            data,
+run_start (G_GNUC_UNUSED gpointer            data,
 	   const char * const *argv,
 	   const char         *cwd,
 	   GSubprocessFlags    flags,
 	   GError            **error)
 {
-	(void) data;
 	return (ArcRun *) nemo_tool_run_start (argv, cwd, flags, error);
 }
 
@@ -527,31 +522,28 @@ job_prescan_end (gpointer data)
 }
 
 static void
-job_file_added (gpointer  data,
+job_file_added (G_GNUC_UNUSED gpointer  data,
 		GFile    *file)
 {
-	(void) data;
 	nemo_file_changes_queue_file_added (file);
 }
 
 /* Only ever an archive this job was writing, one of its volumes or one of
    its list files. */
 static gboolean
-job_remove_own (gpointer  data,
+job_remove_own (G_GNUC_UNUSED gpointer  data,
 		GFile    *file)
 {
-	(void) data;
 	return g_file_delete (file, NULL, NULL);
 }
 
 /* A folder an archive was unpacked into, or a file the person chose to
    replace. */
 static gboolean
-job_remove_tree (gpointer      data,
+job_remove_tree (G_GNUC_UNUSED gpointer      data,
 		 GFile        *dir,
 		 GCancellable *cancellable)
 {
-	(void) data;
 	return nemo_delete_guard_remove_tree (dir, cancellable);
 }
 
@@ -642,6 +634,20 @@ run_conflict_dialog (gpointer user_data)
 	return FALSE;
 }
 
+/* Asks on the main loop, with the progress paused unless it already was. */
+static void
+ask_paused (NemoArchiveHostJob *job,
+	    GSourceFunc         func,
+	    gpointer            ask)
+{
+	gboolean paused_here = nemo_progress_info_pause (job->progress);
+
+	g_io_scheduler_job_send_to_mainloop (job->io_job, func, ask, NULL);
+	if (paused_here) {
+		nemo_progress_info_resume (job->progress);
+	}
+}
+
 static void
 job_conflict (gpointer           data,
 	      const ArcConflict *question,
@@ -649,15 +655,10 @@ job_conflict (gpointer           data,
 {
 	NemoArchiveHostJob *job = data;
 	ConflictAsk ask = { job, question, answer };
-	gboolean paused_here;
 
 	g_return_if_fail (job->io_job != NULL);
 
-	paused_here = nemo_progress_info_pause (job->progress);
-	g_io_scheduler_job_send_to_mainloop (job->io_job, run_conflict_dialog, &ask, NULL);
-	if (paused_here) {
-		nemo_progress_info_resume (job->progress);
-	}
+	ask_paused (job, run_conflict_dialog, &ask);
 
 	/* The whole job stops, and one paused by hand wakes up to stop. */
 	if (answer->response == ARC_CONFLICT_CANCEL) {
@@ -710,11 +711,14 @@ run_password_dialog (gpointer user_data)
 
 	gtk_widget_show_all (content);
 
+	/* The parent going drops the last reference, mid-run. */
+	g_object_ref (dialog);
 	if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
 		ask->password = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
 	}
 
 	gtk_widget_destroy (dialog);
+	g_object_unref (dialog);
 
 	return FALSE;
 }
@@ -725,15 +729,10 @@ job_password (gpointer    data,
 {
 	NemoArchiveHostJob *job = data;
 	PasswordAsk ask = { job, archive_name, NULL };
-	gboolean paused_here;
 
 	g_return_val_if_fail (job->io_job != NULL, NULL);
 
-	paused_here = nemo_progress_info_pause (job->progress);
-	g_io_scheduler_job_send_to_mainloop (job->io_job, run_password_dialog, &ask, NULL);
-	if (paused_here) {
-		nemo_progress_info_resume (job->progress);
-	}
+	ask_paused (job, run_password_dialog, &ask);
 
 	return ask.password;
 }

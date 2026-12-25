@@ -5,7 +5,6 @@
 #include <config.h>
 
 #include <gtk/gtk.h>
-#include <glib/gstdio.h>
 
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-global-preferences.h>
@@ -29,6 +28,17 @@ file_at (const char *root, const char *relative)
 	g_free (path);
 
 	return file;
+}
+
+/* Makes its folders too. */
+static void
+write_at (const char *root, const char *relative)
+{
+	g_autofree char *path = g_build_filename (root, relative, NULL);
+	g_autofree char *dir = g_path_get_dirname (path);
+
+	check (g_mkdir_with_parents (dir, 0755) == 0);
+	check (g_file_set_contents (path, "x", 1, NULL));
 }
 
 static char *
@@ -58,25 +68,15 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-search-group-test-XXXXXX");
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		g_free (tmp);
+		return 77;
+	}
 	nemo_global_preferences_init ();
 
-	{
-		char *sub = g_build_filename (tmp, "one", "two", NULL);
-		char *other = g_build_filename (tmp, "three", NULL);
-		char *leaf = g_build_filename (sub, "hit.txt", NULL);
-		char *leaf2 = g_build_filename (other, "hit.txt", NULL);
-
-		g_mkdir_with_parents (sub, 0755);
-		g_mkdir_with_parents (other, 0755);
-		check (g_file_set_contents (leaf, "x", 1, NULL));
-		check (g_file_set_contents (leaf2, "x", 1, NULL));
-
-		g_free (sub);
-		g_free (other);
-		g_free (leaf);
-		g_free (leaf2);
-	}
+	write_at (tmp, "one/two/hit.txt");
+	write_at (tmp, "three/hit.txt");
 
 	model = g_object_new (NEMO_TYPE_LIST_MODEL, NULL);
 	column = nemo_column_new ("name", "name", "Name", "");

@@ -16,7 +16,7 @@
 
 #include <libnemo-private/nemo-tab-list.h>
 
-static int failures = 0;
+#include "test-check.h"
 
 static const char * const widget_ids[] = {
 	"path_separator_combobox",
@@ -221,7 +221,10 @@ main (int argc, char *argv[])
 	GError *error = NULL;
 	int i;
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 
 	g_type_ensure (NEMO_TYPE_TAB_LIST);
 	builder = gtk_builder_new ();

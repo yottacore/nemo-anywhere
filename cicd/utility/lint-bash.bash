@@ -47,8 +47,9 @@ files+=(cicd/hooks/pre-push utility/runfm)
 ## shared template. Of the 13 rules, 11 hid nothing and one hid 2 dead
 ## variables. config.bash keeps its one: every name in it is read by
 ## cicd.bash, so the whole file reads as write-only.
+## gfs-rotate.bash is a shared copy, and each sync brings its header back.
 fileWide="$(for f in "${files[@]}"; do
-	[[ "${f}" == 'cicd/config.bash' ]] && continue
+	[[ "${f}" == 'cicd/config.bash' || "${f}" == 'cicd/utility/include/gfs-rotate.bash' ]] && continue
 	awk '
 		/^[[:space:]]*#[[:space:]]*shellcheck[[:space:]]+disable=/ { if (!cmd) print FILENAME ":" FNR ": " $0; next }
 		/^[[:space:]]*($|#)/ { next }

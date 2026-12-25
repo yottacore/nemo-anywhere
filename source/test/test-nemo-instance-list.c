@@ -11,12 +11,9 @@
 
 #include <gio/gio.h>
 
-#ifndef G_OS_WIN32
-#include <unistd.h>
-#endif
-
 #include <libnemo-private/nemo-instances.h>
 
+#include "test-bus.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -82,8 +79,7 @@ sees_the_others (GDBusConnection **copies, int asker, gboolean show)
 static gboolean
 all_see_the_others (GDBusConnection **copies)
 {
-	gint64 end = g_get_monotonic_time () +
-	             (gint64) (WAIT_SECONDS * test_slowness () * G_USEC_PER_SEC);
+	gint64 end = test_deadline (WAIT_SECONDS);
 	gboolean right = FALSE;
 
 	while (!right && g_get_monotonic_time () < end) {
@@ -107,51 +103,6 @@ all_see_the_others (GDBusConnection **copies)
 		}
 	}
 	return right;
-}
-
-static char *
-session_address (int argc, char **argv)
-{
-	char *address = g_dbus_address_get_for_bus_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	GDBusConnection *probe = NULL;
-
-	if (address != NULL) {
-		probe = g_dbus_connection_new_for_address_sync (address,
-		                                                G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-		                                                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
-		                                                NULL, NULL, NULL);
-	}
-	if (probe != NULL) {
-		g_dbus_connection_close_sync (probe, NULL, NULL);
-		g_object_unref (probe);
-		return address;
-	}
-	g_free (address);
-
-#ifndef G_OS_WIN32
-	/* meson hands every test a bus address that goes nowhere. */
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") == NULL) {
-		char *dbus_run = g_find_program_in_path ("dbus-run-session");
-		char **relaunch;
-
-		if (dbus_run != NULL) {
-			g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-			relaunch = g_new0 (char *, argc + 3);
-			relaunch[0] = dbus_run;
-			relaunch[1] = (char *) "--";
-			for (int i = 0; i < argc; i++) {
-				relaunch[i + 2] = argv[i];
-			}
-			execv (dbus_run, relaunch);
-			g_free (relaunch);
-			g_free (dbus_run);
-		}
-	}
-#else
-	(void) argc;
-	(void) argv;
-#endif
-	return NULL;
 }
 
 static GDBusConnection *
@@ -193,7 +144,7 @@ main (int argc, char **argv)
 	guint slots[COPIES] = { 0 };
 	char *address;
 
-	address = session_address (argc, argv);
+	address = test_session_bus (argc, argv) ? g_dbus_address_get_for_bus_sync (G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
 	if (address == NULL) {
 		g_print ("SKIP: no session bus\n");
 		return 77;

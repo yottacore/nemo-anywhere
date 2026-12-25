@@ -28,10 +28,7 @@ gboolean test_scratch_remove_tree (const char *path);
    trash, or the recent list can't touch the real one. */
 void  test_scratch_point_config_at (const char *dir);
 
-/* Makes a scratch directory and points the config root at it, or ends the
-   test when it can't. Call it before
-   anything that would cache the real config root - GLib caches its XDG path
-   on first use, and so do we. */
+/* Makes a scratch directory and points the config root at it, or ends the test when it can't. Call it before anything that would cache the real config root - GLib caches its XDG path on first use, and so do we. */
 char *test_scratch_config_home    (const char *tmpl);
 
 /* Point a started program's temp dir at a tmp folder made in root, which has
@@ -42,6 +39,9 @@ char *test_scratch_config_home    (const char *tmpl);
    process's own scratch dirs stay where they were either way. */
 char **test_scratch_tmp_environ  (char **envp, const char *root);
 void   test_scratch_point_tmp_at (const char *root);
+
+/* The whole environment for a started program: this process's, with home at root, a config, data, cache, state and tmp folder in it, no session bus, and this process's slowness reading. Returns: (transfer full): free with g_strfreev */
+char **test_scratch_environ      (const char *root);
 
 /* The suite shares one display, so a test whose result depends on what else
    is on screen or what has the pointer grabbed runs itself again under an X server
@@ -58,6 +58,9 @@ void  test_own_display (int argc, char **argv, const char *screen);
    scratch directory, so a copy of the test that may be killed takes its
    parent's reading from NEMO_TEST_SLOWNESS instead, or the directory stays. */
 double test_slowness (void);
+
+/* The monotonic time that many seconds from now, or more on a slow box, for a wait to give up at. */
+gint64 test_deadline (double seconds);
 
 /* A bar set to tell the old 200 ms view timer from a fixed build can't be
    scaled, and a sanitizer build on a loaded box goes past it with the fix in
@@ -78,6 +81,13 @@ gboolean test_pixbuf_writes (const char *name);
    rather than g_utime, which on Windows sets the time an hour off when
    daylight saving differs between then and now. */
 gboolean test_set_mtime (const char *path, gint64 secs);
+
+/* Somewhere on another file system than root, which can be a scratch dir's
+   base, or NULL. A second fixed drive on Windows, and /dev/shm elsewhere. */
+char *test_other_volume (const char *root);
+
+/* Whether a file has exactly that text. FALSE when it can't be read. */
+gboolean test_reads_as  (const char *path, const char *want);
 
 /* Removes every directory made so far. Runs on its own at exit. */
 void  test_scratch_cleanup (void);

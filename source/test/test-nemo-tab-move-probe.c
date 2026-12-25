@@ -42,6 +42,9 @@
 #include <glib-unix.h>
 #include <gtk/gtk.h>
 
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 static char    *out_path;
 static char    *last;
 static gboolean tore;
@@ -49,64 +52,28 @@ static char    *pending;
 
 static void run_pending (void);
 
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
 static GtkWidget *
-find_in (GtkWidget *top, const char *type_name)
+shown_window (void)
 {
-	Find find = { type_name, NULL };
-
-	find_cb (top, &find);
-	return find.found;
+	return test_probe_window ("NemoWindow");
 }
 
-/* The shown window, and how many the process has, shown or not. */
-static GtkWidget *
-shown_window (int *count)
+/* How many the process has, shown or not. */
+static int
+window_count (void)
 {
 	GList *toplevels = gtk_window_list_toplevels ();
 	GList *l;
-	GtkWidget *shown = NULL;
+	int count = 0;
 
-	*count = 0;
 	for (l = toplevels; l != NULL; l = l->next) {
-		if (!is_a (l->data, "NemoWindow")) {
-			continue;
-		}
-		(*count)++;
-		if (shown == NULL && gtk_widget_get_mapped (l->data)) {
-			shown = l->data;
+		if (test_probe_is_a (l->data, "NemoWindow")) {
+			count++;
 		}
 	}
 	g_list_free (toplevels);
 
-	return shown;
+	return count;
 }
 
 static const char *
@@ -114,10 +81,10 @@ view_name (GtkWidget *view)
 {
 	gboolean compact = FALSE;
 
-	if (is_a (view, "NemoListView")) {
+	if (test_probe_is_a (view, "NemoListView")) {
 		return "list";
 	}
-	if (is_a (view, "NemoIconView")) {
+	if (test_probe_is_a (view, "NemoIconView")) {
 		g_object_get (view, "compact", &compact, NULL);
 		return compact ? "compact" : "icon";
 	}
@@ -133,7 +100,7 @@ add_selected (GString *state, GtkWidget *view)
 	AtkObject *accessible;
 	int i, n;
 
-	if (child == NULL || !is_a (child, "NemoIconContainer")) {
+	if (child == NULL || !test_probe_is_a (child, "NemoIconContainer")) {
 		return;
 	}
 	accessible = gtk_widget_get_accessible (child);
@@ -159,20 +126,19 @@ tick (G_GNUC_UNUSED gpointer data)
 	GString *state = g_string_new (NULL);
 	GtkWidget *window, *view = NULL;
 	const char *title = NULL;
-	int windows;
 
 	run_pending ();
 
-	window = shown_window (&windows);
+	window = shown_window ();
 	if (window != NULL) {
 		title = gtk_window_get_title (GTK_WINDOW (window));
-		view = find_in (window, "NemoView");
+		view = test_probe_find (window, "NemoView", TRUE);
 	}
 	g_string_append_printf (state, "title=%s\n", title != NULL ? title : "");
 	g_string_append_printf (state, "view=%s\n", view_name (view));
 	g_string_append (state, "selected=");
 	add_selected (state, view);
-	g_string_append_printf (state, "\nwindows=%d\ntore=%d\n", windows, tore ? 1 : 0);
+	g_string_append_printf (state, "\nwindows=%d\ntore=%d\n", window_count (), tore ? 1 : 0);
 
 	if (g_strcmp0 (state->str, last) != 0) {
 		if (!g_file_set_contents (out_path, state->str, -1, NULL)) {
@@ -192,10 +158,9 @@ drop_at (int x, int y)
 	GtkWidget *window, *notebook, *page;
 	GdkDisplay *display = gdk_display_get_default ();
 	GtkNotebook *dropped_in = NULL;
-	int windows;
 
-	window = shown_window (&windows);
-	notebook = window != NULL ? find_in (window, "NemoNotebook") : NULL;
+	window = shown_window ();
+	notebook = window != NULL ? test_probe_find (window, "NemoNotebook", TRUE) : NULL;
 	if (notebook == NULL) {
 		return;
 	}
@@ -227,10 +192,9 @@ close_from_menu (void)
 	GtkWidget *window, *notebook, *item;
 	GList *menus, *items;
 	gboolean handled = FALSE;
-	int windows;
 
-	window = shown_window (&windows);
-	notebook = window != NULL ? find_in (window, "NemoNotebook") : NULL;
+	window = shown_window ();
+	notebook = window != NULL ? test_probe_find (window, "NemoNotebook", TRUE) : NULL;
 	if (notebook == NULL) {
 		return;
 	}
@@ -277,21 +241,13 @@ count_toplevels (void)
 static gboolean
 close_open_menu (void)
 {
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	gboolean closed = FALSE;
+	GtkWidget *menu = test_probe_shown_menu ();
 
-	for (l = toplevels; l != NULL; l = l->next) {
-		GtkWidget *child = gtk_bin_get_child (GTK_BIN (l->data));
-
-		if (child != NULL && GTK_IS_MENU (child) && gtk_widget_get_mapped (child)) {
-			gtk_menu_shell_cancel (GTK_MENU_SHELL (child));
-			closed = TRUE;
-		}
+	if (menu != NULL) {
+		gtk_menu_shell_cancel (GTK_MENU_SHELL (menu));
 	}
-	g_list_free (toplevels);
 
-	return closed;
+	return menu != NULL;
 }
 
 /* TRUE if the widget took the click. */
@@ -315,7 +271,7 @@ press_button_3 (GtkWidget *widget)
 static gboolean
 open_tab_menu (GtkWidget *window)
 {
-	GtkWidget *notebook = find_in (window, "NemoNotebook");
+	GtkWidget *notebook = test_probe_find (window, "NemoNotebook", TRUE);
 	gboolean handled = FALSE;
 
 	if (notebook != NULL) {
@@ -324,44 +280,12 @@ open_tab_menu (GtkWidget *window)
 	return handled;
 }
 
-typedef struct {
-	const char *action_name;
-	GtkWidget  *found;
-} FindAction;
-
-static void
-find_action_cb (GtkWidget *widget, gpointer data)
-{
-	FindAction *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget)) {
-		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-		GtkAction *action = gtk_activatable_get_related_action (GTK_ACTIVATABLE (widget));
-
-		if (action != NULL && g_strcmp0 (gtk_action_get_name (action), find->action_name) == 0) {
-			find->found = widget;
-			return;
-		}
-		G_GNUC_END_IGNORE_DEPRECATIONS
-	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_action_cb, data);
-	}
-}
-
 static gboolean
 right_click_action (GtkWidget *window, const char *action_name)
 {
-	FindAction find = { action_name, NULL };
+	GtkWidget *button = test_probe_button (window, action_name);
 
-	find_action_cb (window, &find);
-	if (find.found == NULL) {
-		return FALSE;
-	}
-	return press_button_3 (find.found);
+	return button != NULL && press_button_3 (button);
 }
 
 /* The history menu a right-click on Back opens. */
@@ -382,8 +306,8 @@ open_up_menu (GtkWidget *window)
 static gboolean
 open_column_menu (GtkWidget *window)
 {
-	GtkWidget *view = find_in (window, "NemoListView");
-	GtkWidget *tree = view != NULL ? find_in (view, "GtkTreeView") : NULL;
+	GtkWidget *view = test_probe_find (window, "NemoListView", TRUE);
+	GtkWidget *tree = view != NULL ? test_probe_find (view, "GtkTreeView", TRUE) : NULL;
 	GtkTreeViewColumn *column;
 
 	/* The Name column, which is the expander column. Under Nemo Anywhere the
@@ -401,9 +325,9 @@ static void
 open_and_close (GString *report, const char *name, gboolean (*open) (GtkWidget *), int times)
 {
 	GtkWidget *window;
-	int windows, before, taken = 0, shown = 0, i;
+	int before, taken = 0, shown = 0, i;
 
-	window = shown_window (&windows);
+	window = shown_window ();
 	if (window == NULL) {
 		return;
 	}
@@ -452,13 +376,13 @@ run_pending (void)
 {
 	GtkWidget *window;
 	char *text = pending;
-	int windows, x, y, times;
+	int x, y, times;
 
 	if (text == NULL) {
 		return;
 	}
-	window = shown_window (&windows);
-	if (window == NULL || find_in (window, "NemoNotebook") == NULL) {
+	window = shown_window ();
+	if (window == NULL || test_probe_find (window, "NemoNotebook", TRUE) == NULL) {
 		return;
 	}
 	pending = NULL;

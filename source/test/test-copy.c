@@ -10,6 +10,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-main-loop.h"
 
 /* Sources and destination are built here rather than taken from the command
  * line: with no arguments this used to print a usage line and fail, and with
@@ -31,18 +32,6 @@ copy_done (G_GNUC_UNUSED GHashTable *debuting_uris,
 	gtk_main_quit ();
 }
 
-/* id back to 0 so the caller doesn't remove a gone source */
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL: copy did not finish within %d seconds\n",
-		    COPY_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
-}
-
 static char *
 write_file (const char *dir, const char *name, const char *contents)
 {
@@ -60,7 +49,6 @@ main (int argc, char* argv[])
 	GFile *dest;
 	char *tmp, *src_dir, *dst_dir, *src_file, *dest_file, *contents = NULL;
 	char *config_home;
-	guint timeout_id;
 
 	config_home = test_scratch_config_home ("nemo-copy-test-home-XXXXXX");
 	test_init (&argc, &argv);
@@ -89,13 +77,7 @@ main (int argc, char* argv[])
 				       GTK_WINDOW (window),
 				       copy_done, NULL);
 
-	/* The operation runs on a worker; without a deadline a hang here would
-	   sit in the suite until meson's own timeout killed it. */
-	timeout_id = g_timeout_add_seconds (COPY_TIMEOUT_SECONDS, give_up, &timeout_id);
-	gtk_main ();
-	if (timeout_id != 0) {
-		g_source_remove (timeout_id);
-	}
+	test_main_until (COPY_TIMEOUT_SECONDS, "copy");
 
 	check (copy_finished);
 	check (copy_succeeded);

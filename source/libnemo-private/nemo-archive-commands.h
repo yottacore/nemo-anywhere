@@ -111,10 +111,7 @@
 #define NEMO_EXTRACT_COMMAND_7Z_DEFAULT \
 	"{{PROGRAM}} x -y -bsp1 -spd {{PASSWORD}} -o{{TARGET_FOLDER}} -- {{SOURCE_ARCHIVE}}"
 
-/* rar reads its last argument as a destination only when it ends in a path
-   separator, hence the second folder token rather than one with a "/" typed
-   after it - the separator differs by platform, and a backslash written here
-   would be eaten as an escape before it ever reached the program. */
+/* rar reads its last argument as a destination only when it ends in a path separator, and that differs by platform. So there's a second folder token rather than one with a "/" typed after it. */
 #define NEMO_EXTRACT_COMMAND_RAR_DEFAULT \
 	"{{PROGRAM}} x -y {{PASSWORD}} -- {{SOURCE_ARCHIVE}} {{TARGET_FOLDER_WITH_SEPARATOR}}"
 

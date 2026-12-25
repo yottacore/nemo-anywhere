@@ -37,6 +37,8 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 /* Each key gets this long to take effect. */
 #define STEP_MS 300
 /* How long the program has to sit still before a reading. */
@@ -56,45 +58,18 @@ static int        round_no;
 static int        step;
 static gsize      plant;
 static GSList    *planted;
-static guint32    stamp;
 static int        tab_tries;
 
 static void
-send_key_event (GdkEventType type, guint keyval, guint modifiers)
+key (guint keyval, GdkModifierType modifiers)
 {
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkEvent *event = gdk_event_new (type);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-
-	stamp += 20;
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = stamp;
-	event->key.keyval = keyval;
-	event->key.state = modifiers;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-					       gdk_keyval_to_lower (keyval), &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-		event->key.group = keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
-key (guint keyval, guint modifiers)
-{
-	send_key_event (GDK_KEY_PRESS, keyval, modifiers);
-	send_key_event (GDK_KEY_RELEASE, keyval, modifiers);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, modifiers);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, modifiers);
 }
 
 static const struct {
 	guint keyval;
-	guint modifiers;
+	GdkModifierType modifiers;
 } round_keys[] = {
 	{ GDK_KEY_t,    GDK_CONTROL_MASK },	/* a new tab on the same folder */
 	{ GDK_KEY_Up,   GDK_MOD1_MASK },	/* its parent */
@@ -105,31 +80,10 @@ static const struct {
 	{ GDK_KEY_w,    GDK_CONTROL_MASK },	/* close the tab */
 };
 
-static GtkWidget *
-find_notebook (GtkWidget *widget)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (GTK_IS_NOTEBOOK (widget)) {
-		return widget;
-	}
-	if (!GTK_IS_CONTAINER (widget)) {
-		return NULL;
-	}
-	children = gtk_container_get_children (GTK_CONTAINER (widget));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_notebook (l->data);
-	}
-	g_list_free (children);
-
-	return found;
-}
-
 static int
 tab_count (void)
 {
-	GtkWidget *notebook = find_notebook (window);
+	GtkWidget *notebook = test_probe_find (window, "GtkNotebook", FALSE);
 
 	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : 0;
 }
@@ -245,18 +199,8 @@ static gboolean
 wait_for_window (G_GNUC_UNUSED gpointer data)
 {
 	static int waited;
-	GList *toplevels, *l;
 
-	toplevels = gtk_window_list_toplevels ();
-	for (l = toplevels; l != NULL; l = l->next) {
-		if (g_type_from_name ("NemoWindow") != 0 &&
-		    g_type_is_a (G_OBJECT_TYPE (l->data), g_type_from_name ("NemoWindow")) &&
-		    gtk_widget_get_mapped (l->data)) {
-			window = l->data;
-		}
-	}
-	g_list_free (toplevels);
-
+	window = test_probe_window ("NemoWindow");
 	if (window == NULL) {
 		waited += 100;
 		if (waited > START_TIMEOUT_MS) {
@@ -285,6 +229,7 @@ probe_start (void)
 	}
 	rounds = (int) g_ascii_strtoll (count, NULL, 10);
 	plant = bytes != NULL ? (gsize) g_ascii_strtoull (bytes, NULL, 10) : 0;
+	/* Not test_probe_open: the script preloads this into heaptrack's own shell too, so the file is appended to and LD_PRELOAD has to stay set. */
 	// codeql[cpp/world-writable-file-creation] a test's own scratch file
 	out = fopen (path, "a");
 	if (out == NULL || rounds < 1) {

@@ -30,10 +30,12 @@
 
 #define _GNU_SOURCE
 
-#include <dlfcn.h>
 #include <stdio.h>
 
 #include <gtk/gtk.h>
+
+#include "test-probe.h"
+#include "test-probe-actions.h"
 
 typedef struct {
 	const char *action;
@@ -49,7 +51,6 @@ static const Case cases[] = {
 };
 
 static FILE      *out;
-static GList     *managers;
 static GtkWidget *window;
 static GtkWidget *chooser;
 static const char *folder;
@@ -57,57 +58,6 @@ static const char *dest;
 static guint      which;
 static int        step;
 static int        waited;
-
-typedef GtkUIManager *(*UiManagerNewFunc) (void);
-
-static void
-manager_gone_cb (G_GNUC_UNUSED gpointer data, GObject *gone)
-{
-	managers = g_list_remove (managers, gone);
-}
-
-GtkUIManager *
-gtk_ui_manager_new (void)
-{
-	static UiManagerNewFunc real;
-	GtkUIManager *manager;
-
-	if (real == NULL) {
-		*(void **) &real = dlsym (RTLD_NEXT, "gtk_ui_manager_new");
-	}
-	manager = real ();
-	managers = g_list_prepend (managers, manager);
-	g_object_weak_ref (G_OBJECT (manager), manager_gone_cb, NULL);
-	return manager;
-}
-
-static gboolean
-activate (const char *name)
-{
-	GList *m, *g;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	for (m = managers; m != NULL; m = m->next) {
-		for (g = gtk_ui_manager_get_action_groups (m->data); g != NULL; g = g->next) {
-			GtkAction *action = gtk_action_group_get_action (g->data, name);
-
-			if (action != NULL && gtk_action_is_sensitive (action)) {
-				gtk_action_activate (action);
-				return TRUE;
-			}
-		}
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return FALSE;
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
 
 static GtkWidget *
 find_dialog (gboolean want_chooser)
@@ -158,15 +108,9 @@ exists_in (const char *dir, const char *name)
 static void
 report (gboolean passed, const char *what, const char *how)
 {
-	fprintf (out, "%s %s: %s\n", passed ? "ok" : "FAIL", what, how);
-	fflush (out);
-}
+	g_autofree char *line = g_strconcat (what, ": ", how, NULL);
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_report (out, passed, line);
 }
 
 static void
@@ -212,21 +156,13 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	waited++;
 	if (step == 0) {
-		GList *toplevels, *l;
-
 		/* 30 s, as a sanitizer build on a busy box can take most of 10 to map */
-		if (waited > 300) {
+		if (waited > test_probe_limit (300)) {
 			report (FALSE, "start", "timed out waiting for the window");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		/* Let the first load settle. */
 		if (window != NULL && waited >= 20) {
 			step = 1;
@@ -236,7 +172,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	}
 
 	if (which >= G_N_ELEMENTS (cases)) {
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	c = &cases[which];
@@ -244,7 +180,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	switch (step) {
 	case 1:
 	case 3:
-		if (waited == 1 && !activate ("Select Pattern")) {
+		if (waited == 1 && !test_probe_activate ("Select Pattern")) {
 			report (FALSE, c->what, "no Select items matching action");
 			next_case ();
 			break;
@@ -253,7 +189,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			break;
 		}
 		if (!select_by_pattern (step == 1 ? c->opened_for : c->selected_after)) {
-			if (waited > 50) {
+			if (waited > test_probe_limit (50)) {
 				report (FALSE, c->what, "Select items matching never opened");
 				next_case ();
 			}
@@ -267,14 +203,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 10) {
 			break;
 		}
-		if (waited == 10 && !activate (c->action)) {
+		if (waited == 10 && !test_probe_activate (c->action)) {
 			report (FALSE, c->what, "no action, or not sensitive");
 			next_case ();
 			break;
 		}
 		chooser = find_dialog (TRUE);
 		if (chooser == NULL) {
-			if (waited > 60) {
+			if (waited > test_probe_limit (60)) {
 				report (FALSE, c->what, "the chooser never opened");
 				next_case ();
 			}
@@ -327,17 +263,12 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ACTSON_OUT");
-
-	folder = g_getenv ("NEMO_ACTSON_FOLDER");
-	dest = g_getenv ("NEMO_ACTSON_DEST");
-	if (path == NULL || folder == NULL || dest == NULL) {
+	folder = g_strdup (g_getenv ("NEMO_ACTSON_FOLDER"));
+	dest = g_strdup (g_getenv ("NEMO_ACTSON_DEST"));
+	if (folder == NULL || dest == NULL) {
 		return;
 	}
-	/* Not into what the program starts, which would run this too. */
-	g_unsetenv ("LD_PRELOAD");
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "a");
+	out = test_probe_open ("NEMO_ACTSON_OUT");
 	if (out == NULL) {
 		return;
 	}

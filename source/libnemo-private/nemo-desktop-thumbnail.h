@@ -36,14 +36,6 @@
 
 G_BEGIN_DECLS
 
-typedef enum {
-  NEMO_DESKTOP_THUMBNAIL_SIZE_NORMAL,
-  NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE
-} NemoDesktopThumbnailSize;
-
-/* The folder our own failure records go in, under the cache's fail dir. */
-#define NEMO_DESKTOP_THUMBNAIL_FAIL_APPNAME "nemo-anywhere-thumbnail-factory"
-
 #define NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY		(nemo_desktop_thumbnail_factory_get_type ())
 #define NEMO_DESKTOP_THUMBNAIL_FACTORY(obj)	(G_TYPE_CHECK_INSTANCE_CAST ((obj), NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY, NemoDesktopThumbnailFactory))
 #define NEMO_DESKTOP_THUMBNAIL_FACTORY_CLASS(klass)	(G_TYPE_CHECK_CLASS_CAST ((klass), NEMO_DESKTOP_TYPE_THUMBNAIL_FACTORY, NemoDesktopThumbnailFactoryClass))
@@ -65,22 +57,8 @@ struct _NemoDesktopThumbnailFactoryClass {
 };
 
 GType                  nemo_desktop_thumbnail_factory_get_type (void);
-NemoDesktopThumbnailFactory *nemo_desktop_thumbnail_factory_new      (NemoDesktopThumbnailSize     size);
+NemoDesktopThumbnailFactory *nemo_desktop_thumbnail_factory_new      (void);
 
-char *                 nemo_desktop_thumbnail_factory_lookup   (NemoDesktopThumbnailFactory *factory,
-								 const char            *uri,
-								 time_t                 mtime);
-
-gboolean               nemo_desktop_thumbnail_factory_has_valid_failed_thumbnail (NemoDesktopThumbnailFactory *factory,
-										   const char            *uri,
-										   time_t                 mtime);
-gboolean               nemo_desktop_thumbnail_factory_can_thumbnail (NemoDesktopThumbnailFactory *factory,
-								      const char            *uri,
-								      const char            *mime_type,
-								      time_t                 mtime);
-GdkPixbuf *            nemo_desktop_thumbnail_factory_generate_thumbnail (NemoDesktopThumbnailFactory *factory,
-									   const char            *uri,
-									   const char            *mime_type);
 GdkPixbuf *            nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (NemoDesktopThumbnailFactory *factory,
 										   const char            *uri,
 										   const char            *mime_type,
@@ -89,25 +67,6 @@ GdkPixbuf *            nemo_desktop_thumbnail_factory_generate_thumbnail_at_size
 gboolean               nemo_desktop_thumbnail_factory_can_make (NemoDesktopThumbnailFactory *factory,
 								 const char            *uri,
 								 const char            *mime_type);
-void                   nemo_desktop_thumbnail_factory_save_thumbnail (NemoDesktopThumbnailFactory *factory,
-								       GdkPixbuf             *thumbnail,
-								       const char            *uri,
-								       time_t                 original_mtime);
-void                   nemo_desktop_thumbnail_factory_create_failed_thumbnail (NemoDesktopThumbnailFactory *factory,
-										const char            *uri,
-										time_t                 mtime);
-
-
-/* Thumbnailing utils: */
-gboolean   nemo_desktop_thumbnail_has_uri           (GdkPixbuf          *pixbuf,
-						      const char         *uri);
-gboolean   nemo_desktop_thumbnail_is_valid          (GdkPixbuf          *pixbuf,
-						      const char         *uri,
-						      time_t              mtime);
-char *     nemo_desktop_thumbnail_md5               (const char         *uri);
-char *     nemo_desktop_thumbnail_path_for_uri      (const char         *uri,
-						      NemoDesktopThumbnailSize  size);
-
 
 /* Pixbuf utils */
 
@@ -117,8 +76,7 @@ GdkPixbuf *nemo_desktop_thumbnail_scale_down_pixbuf (GdkPixbuf          *pixbuf,
 
 /* Thumbnail folder checking and fixing utils */
 void       nemo_desktop_thumbnail_cache_fix_permissions (void);
-gboolean   nemo_desktop_thumbnail_cache_check_permissions (NemoDesktopThumbnailFactory *factory, gboolean quick);
-
+gboolean   nemo_desktop_thumbnail_cache_check_permissions (gboolean quick);
 
 G_END_DECLS
 

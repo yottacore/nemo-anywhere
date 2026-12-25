@@ -36,48 +36,15 @@
 
 #include "nemo-query-editor.h"
 
-#include "test-scratch.h"
 #include "test-check.h"
+#include "test-gui.h"
+#include "test-main-loop.h"
+#include "test-scratch.h"
 
 typedef struct {
 	int count;
 	char *pattern;
 } Seen;
-
-static void
-wait_ms (int ms)
-{
-	gint64 until = g_get_monotonic_time () + ms * 1000;
-
-	while (g_get_monotonic_time () < until) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (5000);
-	}
-}
-
-static GtkWidget *
-find_named (GtkWidget *widget, const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_buildable_get_name (GTK_BUILDABLE (widget)), name) == 0) {
-		return widget;
-	}
-	if (!GTK_IS_CONTAINER (widget)) {
-		return NULL;
-	}
-
-	children = gtk_container_get_children (GTK_CONTAINER (widget));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-
-	return found;
-}
 
 static void
 changed_cb (G_GNUC_UNUSED NemoQueryEditor *editor, NemoQuery *query, G_GNUC_UNUSED gboolean reload, Seen *seen)
@@ -117,7 +84,7 @@ main (int argc, char *argv[])
 	g_signal_connect (editor, "changed", G_CALLBACK (changed_cb), &seen);
 	gtk_widget_show_all (window);
 
-	entry = find_named (editor, "file_search_entry");
+	entry = test_find_built (editor, "file_search_entry");
 	check (entry != NULL);
 	if (entry == NULL) {
 		return EXIT_FAILURE;
@@ -125,7 +92,7 @@ main (int argc, char *argv[])
 
 	/* Left long enough to be checked, a broken pattern is refused. */
 	gtk_entry_set_text (GTK_ENTRY (entry), "[");
-	wait_ms (300);
+	test_main_run_for (300);
 	gtk_widget_activate (entry);
 	check (seen.count == 0);
 
@@ -140,7 +107,7 @@ main (int argc, char *argv[])
 	gtk_widget_activate (entry);
 	check (seen.count == 1);
 
-	wait_ms (300);
+	test_main_run_for (300);
 
 	gtk_widget_destroy (window);
 	g_object_unref (location);

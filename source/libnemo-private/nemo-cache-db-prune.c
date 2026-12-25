@@ -55,13 +55,11 @@ static gint64        started = 0;	/* monotonic seconds */
 
 static void
 pass_in_thread (GTask        *task,
-		gpointer      source,
+		G_GNUC_UNUSED gpointer      source,
 		gpointer      task_data,
 		GCancellable *cancellable)
 {
 	PrunePass *pass = task_data;
-
-	(void) source;
 
 	/* A pass reads the draw times, and the last few are still in memory.
 	 * Here rather than on the window's thread, since it waits on the file. */
@@ -74,13 +72,10 @@ pass_in_thread (GTask        *task,
 }
 
 static void
-pass_done (GObject *source, GAsyncResult *res, gpointer user_data)
+pass_done (G_GNUC_UNUSED GObject *source, GAsyncResult *res, G_GNUC_UNUSED gpointer user_data)
 {
 	PrunePass *pass = g_task_get_task_data (G_TASK (res));
 	gint64     now = g_get_real_time () / G_USEC_PER_SEC;
-
-	(void) source;
-	(void) user_data;
 
 	switch (pass->result) {
 	case NEMO_CACHE_PRUNE_DONE:
@@ -189,10 +184,8 @@ start_pass (gboolean force, NemoCachePruneDone done, gpointer done_data)
 }
 
 static gboolean
-check_due (gpointer user_data)
+check_due (G_GNUC_UNUSED gpointer user_data)
 {
-	(void) user_data;
-
 	if (running != NULL || !is_idle ())
 		return G_SOURCE_CONTINUE;
 

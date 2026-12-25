@@ -50,7 +50,8 @@ typedef enum {
 	ARC_BACKEND_NONE,
 	ARC_BACKEND_LIBARCHIVE,
 	ARC_BACKEND_7Z,
-	ARC_BACKEND_RAR
+	ARC_BACKEND_RAR,
+	ARC_N_BACKENDS
 } ArcBackend;
 
 typedef enum {

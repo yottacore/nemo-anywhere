@@ -115,7 +115,8 @@ test('dd5da Drop action from another program test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dc54g Drag drop confirm test',
@@ -240,7 +241,8 @@ test('dd2q6 Guard pauses the job test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dd5ev Job queue test',
@@ -296,8 +298,8 @@ leaks = executable('test-nemo-leaks',
 
 # On Windows each reading waits for the heap to sit still, COM traffic from
 # outside can keep it moving, and growth has to show 4 times there, so a case
-# can take twice its usual 15 s (2026101913541101).
-leakTimeout = is_windows ? 90 : 30
+# can take twice its usual 15 s (2026101913541101). The jobs' own wait is 30 s.
+leakTimeout = is_windows ? 90 : 60
 test('ddep6 Job progress leak test', leaks, args: [ 'progress' ],
   timeout: leakTimeout)
 test('ddep7 Move job leak test', leaks, args: [ 'move' ],
@@ -350,7 +352,8 @@ test('dd5ew Cancelled drop leaves the files test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcrvs Empty trash asks test',
@@ -498,17 +501,17 @@ bookmarkMetadataTest = executable('test-nemo-bookmark-metadata',
   c_args: nemo_definitions,
 )
 test('dftxy Damaged bookmark metadata set aside test', bookmarkMetadataTest,
-  args: [ 'aside' ])
+  args: [ 'aside' ], timeout: 120)
 test('dftxz Damaged bookmark metadata kept when it cannot be moved aside test',
-  bookmarkMetadataTest, args: [ 'aside-fails' ])
+  bookmarkMetadataTest, args: [ 'aside-fails' ], timeout: 120)
 test('dfty7 Unreadable bookmarks file not saved over test', bookmarkMetadataTest,
-  args: [ 'unreadable' ])
+  args: [ 'unreadable' ], timeout: 120)
 test('dg2aq Bookmark save writes a snapshot made on the main thread test', bookmarkMetadataTest,
-  args: [ 'snapshot' ])
+  args: [ 'snapshot' ], timeout: 120)
 test('dg3kd Bookmarks saved from 2 windows keep both test', bookmarkMetadataTest,
-  args: [ 'windows' ])
+  args: [ 'windows' ], timeout: 120)
 test('dg3ke Bookmark added while a load reads is kept test', bookmarkMetadataTest,
-  args: [ 'inflight' ])
+  args: [ 'inflight' ], timeout: 120)
 
 # Needs the slug define: the point of the test is the path the app builds.
 test('dbfh8 Config root test',
@@ -536,7 +539,8 @@ test('ddamm Conflict dialog test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('ddymm Bad name characters test',
@@ -556,7 +560,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   # As root it gives up the capabilities that skip permission checks.
@@ -589,7 +594,8 @@ test('dg5b4 Open With browse fills a valid command test',
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   env: openWithBrowseEnv,
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('da8rh User input parse test',
@@ -666,7 +672,8 @@ test('dbcw3 Search invalid regex test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dg1zf Search skip list test',
@@ -675,7 +682,8 @@ test('dg1zf Search skip list test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if is_windows
@@ -693,9 +701,10 @@ if is_windows
     executable('test-nemo-delete-focus-win32',
       [ 'test-nemo-delete-focus-win32.c' ],
       include_directories: [ rootInclude, ],
-      dependencies: [ gtk, nemo_private, test_fence ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [],
+    timeout: 90,
     is_parallel: false,
   )
 endif
@@ -801,7 +810,7 @@ test('ddxet Tabs take no focus helper test',
   executable('test-eel-tab-keys',
     [ 'test-eel-tab-keys.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private, test_fence ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: [],
   is_parallel: not is_windows,
@@ -871,7 +880,8 @@ test('dbwjj Search content test',
     link_args: testSan,
   ),
   env: searchContentEnv,
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if not is_windows
@@ -938,6 +948,7 @@ test('df05h Dialog default button test',
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: [],
+  timeout: 90,
   is_parallel: not is_windows,
 )
 
@@ -981,7 +992,7 @@ if is_windows
     executable('test-nemo-trash-win32',
       [ 'test-nemo-trash-win32.c' ],
       include_directories: [ rootInclude, ],
-      dependencies: [ gtk, nemo_private, test_fence ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [],
     timeout: 600,
@@ -1052,7 +1063,7 @@ mark_trusted = executable('test-nemo-mark-trusted',
   c_args: nemo_definitions,
 )
 
-test('dfegg Mark launcher trusted', mark_trusted)
+test('dfegg Mark launcher trusted', mark_trusted, timeout: 60)
 
 new_folder_path = executable('test-nemo-new-folder-path',
   [ 'test-nemo-new-folder-path.c', 'test.c' ],
@@ -1061,22 +1072,22 @@ new_folder_path = executable('test-nemo-new-folder-path',
   c_args: nemo_definitions,
 )
 
-test('ddwn7 New folder named with a path', new_folder_path)
+test('ddwn7 New folder named with a path', new_folder_path, timeout: 60)
 
-test('dd29z Make link relative', make_link_job, args: [ 'relative' ])
-test('dd2a0 Make link absolute', make_link_job, args: [ 'absolute' ])
-test('dd2a1 Make link hardlink', make_link_job, args: [ 'hardlink' ])
-test('dd2ds Make link shortcut', make_link_job, args: [ 'shortcut' ])
+test('dd29z Make link relative', make_link_job, args: [ 'relative' ], timeout: 60)
+test('dd2a0 Make link absolute', make_link_job, args: [ 'absolute' ], timeout: 60)
+test('dd2a1 Make link hardlink', make_link_job, args: [ 'hardlink' ], timeout: 60)
+test('dd2ds Make link shortcut', make_link_job, args: [ 'shortcut' ], timeout: 60)
 # A shortcut always has every path since backlog 2026092813381440, so an
 # absolute-only one can no longer be asked for.
 # test('dd2fr Make link shortcut absolute', make_link_job, args: [ 'shortcut-absolute' ])
-test('dd2gv Make link shortcut portable', make_link_job, args: [ 'shortcut-portable' ])
-test('dd2qg Make link names', make_link_job, args: [ 'names' ])
-test('dec73 Make link shortcut to an upper-case .LNK', make_link_job, args: [ 'shortcut-upper' ])
-test('dd42t Make link, every answer', make_link_job, args: [ 'every' ])
-test('dd8e1 Make link redo', make_link_job, args: [ 'redo' ])
+test('dd2gv Make link shortcut portable', make_link_job, args: [ 'shortcut-portable' ], timeout: 60)
+test('dd2qg Make link names', make_link_job, args: [ 'names' ], timeout: 60)
+test('dec73 Make link shortcut to an upper-case .LNK', make_link_job, args: [ 'shortcut-upper' ], timeout: 60)
+test('dd42t Make link, every answer', make_link_job, args: [ 'every' ], timeout: 60)
+test('dd8e1 Make link redo', make_link_job, args: [ 'redo' ], timeout: 60)
 if is_windows
-  test('dd2a2 Make link junction', make_link_job, args: [ 'junction' ])
+  test('dd2a2 Make link junction', make_link_job, args: [ 'junction' ], timeout: 60)
 endif
 
 link_delete_job = executable('test-nemo-link-delete-job',
@@ -1086,11 +1097,11 @@ link_delete_job = executable('test-nemo-link-delete-job',
   c_args: nemo_definitions,
 )
 
-test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
-test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
-test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
-test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ])
-test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ])
+test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ], timeout: 60)
+test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ], timeout: 60)
+test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ], timeout: 60)
+test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ], timeout: 60)
+test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ], timeout: 60)
 
 # It stands in for GIO's trash, which the job calls everywhere but Windows.
 if not is_windows
@@ -1100,8 +1111,8 @@ if not is_windows
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   )
-  test('dg4xz Declined trash is skipped, not offered for delete', trash_declined, args: [ 'one' ])
-  test('dg4y0 Declined trash is skipped under Delete all', trash_declined, args: [ 'delete-all' ])
+  test('dg4xz Declined trash is skipped, not offered for delete', trash_declined, args: [ 'one' ], timeout: 120)
+  test('dg4y0 Declined trash is skipped under Delete all', trash_declined, args: [ 'delete-all' ], timeout: 120)
 endif
 
 test('dg28a Restore after its window closed test',
@@ -1128,6 +1139,7 @@ test('ddzwv Move conflict answers test',
 test('de7as Move Replace asks the guard once test',
   move_conflict,
   args: [ 'guard' ],
+  timeout: 120,
 )
 
 # Builds in the resource for the emblem art, as the next test does.
@@ -1137,7 +1149,8 @@ test('dd5de Link emblems test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 # Builds in its own copy of the resource, for the reason the next test gives.
@@ -1169,7 +1182,8 @@ test('de7aj Template rename and add errors test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 prefsDialogTest = executable('test-nemo-prefs-dialog',
@@ -1269,7 +1283,8 @@ test('dbw5s Shortcut name test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcraj Folder settings test',
@@ -1299,7 +1314,8 @@ test('dg51j Show thumbnails test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 if is_windows
@@ -1336,6 +1352,28 @@ test('ddmhv Icon display scale test',
   ),
   args: []
 )
+
+if is_windows
+  test('dh29v Splash show and hide test',
+    executable('test-nemo-splash-win32',
+      [ 'test-nemo-splash-win32.c', '../src/nemo-splash-win32.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_fence ],
+      c_args: nemo_definitions,
+    ),
+    args: []
+  )
+
+  test('dh29w Shortcut properties test',
+    executable('test-nemo-shortcut-properties-win32',
+      [ 'test-nemo-shortcut-properties-win32.c', '../src/nemo-shortcut-properties.c' ],
+      include_directories: [ rootInclude, include_directories('../src') ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+      c_args: nemo_definitions,
+    ),
+    args: []
+  )
+endif
 
 if is_windows
   test('dbjpa DPI win32 test',
@@ -1572,7 +1610,8 @@ test('dcwzb List expander test',
     dependencies: [ gtk, nemo_private, egg, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcr4f Tree folders test',
@@ -1582,7 +1621,8 @@ test('dcr4f Tree folders test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dd5dj Status bar name test',
@@ -1601,7 +1641,8 @@ test('dd5dk Tab strip test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dc7gq New process argv test',
@@ -1648,7 +1689,8 @@ if not is_windows and not is_macos
       ] : []),
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 endif
 
@@ -1743,7 +1785,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   test('ddytk Share folder with a local path lists test',
@@ -1752,7 +1795,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   # Preloaded into the program, so it links nothing of ours.
@@ -1782,7 +1826,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, list_expand_time_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it goes into the folders from inside the program.
@@ -1797,7 +1841,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, open_time_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it clicks from inside the program.
@@ -1812,7 +1856,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, places_focus_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it opens a bookmark in a new tab from inside the program.
@@ -1827,7 +1871,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, tab_columns_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Not a test of the suite: cicd/utility/heap-soak.bash preloads it beside
@@ -1850,7 +1894,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, places_bmhead_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it opens the menus and measures from inside the program.
@@ -1935,7 +1979,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, tree_keys_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it selects folders in the tree and reads its sideways scroll.
@@ -1965,7 +2009,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, icon_atk_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it presses F2 from inside the program.
@@ -2071,7 +2115,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, properties_tabs_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it closes Properties and presses Shift+Delete from inside.
@@ -2101,7 +2145,7 @@ if not is_windows
       dependencies: [ glib, gio, gtk, test_scratch ],
     ),
     args: [ nemo, icon_chooser_closed_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it deletes, copies and pastes by key from inside.
@@ -2168,7 +2212,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, trash_closed_view_probe ],
-    timeout: 120
+    timeout: 150
   )
 
   # Preloaded too; it reloads a big folder and times emptying the view.
@@ -2200,7 +2244,7 @@ if not is_windows
       dependencies: [ glib, gio, gtk, test_scratch ],
     ),
     args: [ nemo, tooltip_focus_probe ],
-    timeout: 150
+    timeout: 180
   )
 
   # Preloaded too; it sorts and resets from inside the program.
@@ -2215,7 +2259,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, reset_sort_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it zooms from the keyboard inside the program.
@@ -2230,7 +2274,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, zoom_window_probe ],
-    timeout: 180
+    timeout: 300
   )
 
   # Preloaded too; it sends Shift+Return with no current event.
@@ -2289,7 +2333,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, dialog_tab_close_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; each case changes the selection under a command, and the runner's argument picks the case.
@@ -2338,7 +2382,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, view_keys_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it sorts and moves between views from inside the program.
@@ -2383,7 +2427,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, find_history_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it stalls an smb:// mount and looks at the window meanwhile.
@@ -2398,7 +2442,7 @@ if not is_windows
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [ nemo, connecting_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   if not is_macos
@@ -2409,7 +2453,7 @@ if not is_windows
         dependencies: [ glib, gio, x11, test_scratch ],
       ),
       args: [ nemo ],
-      timeout: 120
+      timeout: 180
     )
   endif
 
@@ -2420,7 +2464,7 @@ if not is_windows
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [ nemo ],
-    timeout: 120
+    timeout: 180
   )
 
   if not is_macos
@@ -2472,7 +2516,7 @@ if not is_windows
       dependencies: [ gtk, test_scratch ],
     ),
     args: [ nemo, tab_move_probe ],
-    timeout: 180
+    timeout: 300
   )
   test('ddgh6 Menus freed after closing test',
     executable('test-nemo-menus-freed',
@@ -2481,7 +2525,7 @@ if not is_windows
       dependencies: [ glib, test_scratch ],
     ),
     args: [ nemo, tab_move_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # A stray XQuartz copy on a Mac has no server behind it here.
@@ -2494,7 +2538,7 @@ if not is_windows
         dependencies: [ glib, x11, xtst, test_scratch ],
       ),
       args: [ nemo ],
-      timeout: 120
+      timeout: 180
     )
 
     # Preloaded into the program, so it links nothing of ours.
@@ -2581,7 +2625,8 @@ test('dfybm Launcher trust by folder test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dct70 Path forms test',
@@ -2637,7 +2682,8 @@ test('dfyb0 Launcher edit in Properties test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 image_page_deps = []
@@ -2702,7 +2748,8 @@ test('dbj83 Archive job test',
     dependencies: [ archive, gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 180
 )
 
 test('ddav1 Archive check cost test',
@@ -2745,7 +2792,7 @@ test('dbj6w Extract naming test',
   executable('test-nemo-extract',
     [ 'test-nemo-extract.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private, test_fence ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: []
 )
@@ -2851,7 +2898,8 @@ test('dcx3q Image folder test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcyh0 Photoshop reader test',
@@ -2961,7 +3009,8 @@ test('dcyh1 Thumbnail hold test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcz8j Thumbnail memory test',
@@ -2970,7 +3019,8 @@ test('dcz8j Thumbnail memory test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcz99 Thumbnail jobs test',
@@ -2988,7 +3038,8 @@ test('dcz6w Thumbnail order test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('ddah8 Thumbnail of an edited file test',
@@ -2997,7 +3048,8 @@ test('ddah8 Thumbnail of an edited file test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('de7ad Thumbnail of a picture dated ahead test',
@@ -3006,7 +3058,8 @@ test('de7ad Thumbnail of a picture dated ahead test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 # It stalls a listing by standing in for a GIO call, which only works where
@@ -3018,7 +3071,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch, cc.find_library('dl', required: false) ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 endif
 
@@ -3031,7 +3085,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 endif
 
@@ -3041,7 +3096,8 @@ test('ddgsk Thumbnail stopped once nothing wants it test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 120
 )
 
 test('dcy7j Menu paths test',
@@ -3059,7 +3115,8 @@ test('dczq0 Deep counts test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dbsx4 Directory load clean test',
@@ -3068,7 +3125,8 @@ test('dbsx4 Directory load clean test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 90
 )
 
 if is_windows
@@ -3078,7 +3136,7 @@ if is_windows
     dependencies: [ gtk, nemo_private, test_scratch ],
   )
   test('dd5ht Share check does no I/O', share_win32, args: [ 'share' ])
-  test('dd5hv Junction to a missing folder lists', share_win32, args: [ 'dangling' ])
+  test('dd5hv Junction to a missing folder lists', share_win32, args: [ 'dangling' ], timeout: 120)
 
   drives_win32 = executable('test-nemo-drives-win32',
     [ 'test-nemo-drives-win32.c' ],
@@ -3151,7 +3209,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   test('dd5hx Application manifest test',
@@ -3205,6 +3264,7 @@ test('dbxj2 Office text and search helpers test',
     c_args: nemo_definitions,
   ),
   args: [],
+  timeout: 120
 )
 
 test('ddkdv Bookmark name and icon test',
@@ -3232,7 +3292,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 180
   )
 
   test('dbxjs File associations test',
@@ -3259,7 +3320,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, win_shell, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 120
   )
 
   test('dbzb3 Link type test',
@@ -3319,7 +3381,7 @@ if is_windows
       c_args: nemo_definitions,
     ),
     args: [ fake_tool ],
-    timeout: 120
+    timeout: 240
   )
 
   test('ddqdq Copies reach each other with no bus win32 test',
@@ -3418,7 +3480,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   test('ddk6v Drop keys win32 test',

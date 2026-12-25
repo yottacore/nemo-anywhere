@@ -42,7 +42,7 @@ static const struct {
 typedef struct {
 	char *lnk_path;
 	NemoShortcutInfo info;
-	GtkWidget *entries[N_FIELDS];
+	/* GtkWidget *entries[N_FIELDS];	nothing reads it */
 } Editor;
 
 enum {
@@ -82,7 +82,8 @@ save_entry (GtkEntry *entry, Editor *editor)
 	char *previous;
 	GError *error = NULL;
 
-	if (g_strcmp0 (value, *slot) == 0) {
+	/* NULL is a field that couldn't be read, which the entry shows as empty. */
+	if (strcmp (value, *slot != NULL ? *slot : "") == 0) {
 		return;
 	}
 
@@ -175,13 +176,15 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 	GtkWidget *box, *grid;
 	GFile *location;
 	GError *error = NULL;
+	gboolean readable;
 	int field;
 
 	location = nemo_file_get_location (NEMO_FILE (files->data));
 	editor->lnk_path = g_file_get_path (location);
 	g_object_unref (location);
 
-	if (!nemo_shortcut_win32_read_info (editor->lnk_path, &editor->info, &error)) {
+	readable = nemo_shortcut_win32_read_info (editor->lnk_path, &editor->info, &error);
+	if (!readable) {
 		g_warning ("%s: %s", editor->lnk_path, error != NULL ? error->message : "couldn't read the shortcut");
 		g_clear_error (&error);
 	}
@@ -191,6 +194,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 	gtk_orientable_set_orientation (GTK_ORIENTABLE (grid), GTK_ORIENTATION_VERTICAL);
 	gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
 	gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+	gtk_widget_set_sensitive (grid, readable);
 
 	for (field = 0; field < N_FIELDS; field++) {
 		char *text = g_strdup_printf ("%s:", _(field_info[field].label));
@@ -199,7 +203,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 		const char *value = *field_slot (editor, field);
 
 		g_free (text);
-		gtk_misc_set_alignment (GTK_MISC (label), 0.0, 0.5);
+		gtk_label_set_xalign (GTK_LABEL (label), 0.0);
 		gtk_size_group_add_widget (label_size_group, label);
 
 		gtk_widget_set_hexpand (entry, TRUE);
@@ -220,7 +224,7 @@ nemo_shortcut_properties_make_box (GtkSizeGroup *label_size_group,
 			g_signal_connect (entry, "drag_data_received", G_CALLBACK (drag_data_received_cb), NULL);
 		}
 
-		editor->entries[field] = entry;
+		/* editor->entries[field] = entry; */
 	}
 
 	gtk_box_pack_start (GTK_BOX (box), grid, FALSE, FALSE, 0);

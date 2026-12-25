@@ -236,18 +236,22 @@ nemo_user_text_windows_raw (const gchar *value)
 }
 
 #ifdef G_OS_WIN32
+/* Returns: (transfer full): free with g_free */
 static gchar *
-checked_value (const gchar  *raw,
-	       const gchar  *key,
-	       GError      **error)
+raw_value (GKeyFile     *key_file,
+	   const gchar  *group,
+	   const gchar  *key,
+	   GError      **error)
 {
-	if (!g_utf8_validate (raw, -1, NULL)) {
+	gchar *raw = g_key_file_get_value (key_file, group, key, error);
+
+	if (raw != NULL && !g_utf8_validate (raw, -1, NULL)) {
 		g_set_error (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_UNKNOWN_ENCODING,
 			     "Key file key \"%s\" isn't UTF-8", key);
-		return NULL;
+		g_clear_pointer (&raw, g_free);
 	}
 
-	return nemo_user_text_windows_value (raw);
+	return raw;
 }
 #endif
 
@@ -259,13 +263,13 @@ nemo_user_text_get_string (GKeyFile     *key_file,
 			   GError      **error)
 {
 #ifdef G_OS_WIN32
-	gchar *raw = g_key_file_get_value (key_file, group, key, error);
+	gchar *raw = raw_value (key_file, group, key, error);
 	gchar *value;
 
 	if (raw == NULL) {
 		return NULL;
 	}
-	value = checked_value (raw, key, error);
+	value = nemo_user_text_windows_value (raw);
 	g_free (raw);
 
 	return value;
@@ -365,19 +369,13 @@ nemo_user_text_get_string_list (GKeyFile     *key_file,
 				GError      **error)
 {
 #ifdef G_OS_WIN32
-	gchar *raw = g_key_file_get_value (key_file, group, key, error);
+	gchar *raw = raw_value (key_file, group, key, error);
 	gchar **list;
 
 	if (length != NULL) {
 		*length = 0;
 	}
 	if (raw == NULL) {
-		return NULL;
-	}
-	if (!g_utf8_validate (raw, -1, NULL)) {
-		g_set_error (error, G_KEY_FILE_ERROR, G_KEY_FILE_ERROR_UNKNOWN_ENCODING,
-			     "Key file key \"%s\" isn't UTF-8", key);
-		g_free (raw);
 		return NULL;
 	}
 	list = nemo_user_text_windows_list (raw, length);

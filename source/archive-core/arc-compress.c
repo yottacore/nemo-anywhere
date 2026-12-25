@@ -30,6 +30,7 @@
 
 #include "arc-command.h"
 #include "arc-scan.h"
+#include "arc-tool.h"
 #include "arc-verify.h"
 #include "arc-volumes.h"
 
@@ -50,7 +51,7 @@ struct _ArcCompress {
 	GPtrArray          *units;		/* ArchiveUnit *, in order */
 	guint               unit_index;		/* which one is being written */
 	/* Built once for destination_trouble, so a job of many items isn't a walk of all of them per item. */
-	GHashTable         *all_sources;	/* GFile *, borrowed from units */
+	GHashTable         *all_sources;	/* destination_key -> GPtrArray of GFile *, borrowed from units */
 	GHashTable         *destination_uses;	/* destination_key -> count */
 	GFile              *result_file;	/* what the callback is handed */
 
@@ -342,6 +343,14 @@ write_entry_data (ArcCompress    *job,
 	return ok;
 }
 
+/* A tar takes a name that isn't UTF-8 as the bytes it is, and only warns. The 7z writer warns after changing the name, so there it's a failure. */
+static gboolean
+header_written (ArcCompress *job,
+		int          result)
+{
+	return result == ARCHIVE_OK || (result == ARCHIVE_WARN && format_pads_entries (job->options.format));
+}
+
 static gboolean
 write_item (ArcCompress    *job,
 	    struct archive *a,
@@ -386,7 +395,7 @@ write_item (ArcCompress    *job,
 		archive_entry_set_mtime (ae, (time_t) item->mtime, 0);
 	}
 
-	if (archive_write_header (a, ae) != ARCHIVE_OK) {
+	if (!header_written (job, archive_write_header (a, ae))) {
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "%s", archive_error_string (a));
 		ok = FALSE;
 	} else if (item->kind == ARC_ITEM_FILE) {
@@ -412,7 +421,8 @@ job_fail (ArcCompress *job,
 	}
 
 	job->error_message = g_strdup (message);
-	job->error_details = g_strdup (details);
+	/* It can quote a file name, and those aren't all UTF-8. */
+	job->error_details = details != NULL ? g_utf8_make_valid (details, -1) : NULL;
 }
 
 static void
@@ -643,41 +653,6 @@ run_libarchive (ArcCompress *job)
 	return ok;
 }
 
-gboolean
-arc_tool_percent (const char *text,
-		  gsize       length,
-		  int        *percent)
-{
-	gboolean found = FALSE;
-	gsize i;
-
-	for (i = 0; i < length; i++) {
-		gsize start;
-		int value;
-
-		if (!g_ascii_isdigit (text[i])) {
-			continue;
-		}
-
-		start = i;
-		value = 0;
-		while (i < length && g_ascii_isdigit (text[i])) {
-			value = value * 10 + (text[i] - '0');
-			if (value > 100) {
-				value = 101;	/* too big to be a percentage */
-			}
-			i++;
-		}
-
-		if (i > start && i < length && text[i] == '%' && value <= 100) {
-			*percent = value;
-			found = TRUE;
-		}
-	}
-
-	return found;
-}
-
 static void
 delete_one (GFile    *file,
 	    gpointer  data)
@@ -696,211 +671,30 @@ queue_one (GFile    *file,
 	arc_file_added (&job->host, file);
 }
 
-/* What a tool printed, as a terminal would leave it. Both redraw their
-   progress with backspaces, which would otherwise pile up for as long as the
-   job runs. Past the limit the rest is dropped, and output_full says so. */
-#define OUTPUT_LIMIT (1024 * 1024)
-
-static void
-take_output (GString    *output,
-	     const char *buffer,
-	     gsize       count)
-{
-	gsize i;
-
-	for (i = 0; i < count && output->len < OUTPUT_LIMIT; i++) {
-		if (buffer[i] != '\b') {
-			g_string_append_c (output, buffer[i]);
-			continue;
-		}
-
-		/* One character back, not one byte, and never onto the line above. */
-		while (output->len > 0 && output->str[output->len - 1] != '\n') {
-			gboolean first_byte = ((guchar) output->str[output->len - 1] & 0xC0) != 0x80;
-
-			g_string_truncate (output, output->len - 1);
-			if (first_byte) {
-				break;
-			}
-		}
-	}
-}
-
-static gboolean
-output_full (GString *output)
-{
-	return output->len >= OUTPUT_LIMIT;
-}
-
-/* The end of what the tool said, for the error dialog. Caller frees. */
-static char *
-output_tail (GString *output)
-{
-	const char *start = output->str;
-
-	if (output->len > 4096) {
-		start = output->str + output->len - 4096;
-		while (*start != '\0' && ((guchar) *start & 0xC0) == 0x80) {
-			start++;
-		}
-	}
-
-	return g_strstrip (g_strdup (start));
-}
-
 static gboolean
 archive_written (ArcCompress *job)
 {
-	guint digits;
-
-	if (g_file_query_exists (job->writing, NULL)) {
-		return TRUE;
-	}
-	if (job->options.split_size == 0) {
-		return FALSE;
-	}
-
-	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (job->writing, job->backend, 1, digits);
-		gboolean there = first != NULL && g_file_query_exists (first, NULL);
-
-		g_clear_object (&first);
-		if (there) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return g_file_query_exists (job->writing, NULL) ||
+	       (job->options.split_size > 0 && arc_volume_digits (job->writing, job->backend) > 0);
 }
 
 /* What a run left out on purpose, or knew it couldn't read, is passed over
    by both tools with a warning status when they meet it anyway, as with a
    link that leads nowhere. A warning about anything else still fails it. */
 static gboolean
-only_known_warned (ArcCompress *job,
-		   ArcRun      *process,
-		   GString     *output,
-		   GList       *known)
+only_known_warned (ArcCompress         *job,
+		   ArcRun              *process,
+		   const ArcToolOutput *output,
+		   GList               *known)
 {
-	if (known == NULL || output_full (output) || !arc_run_if_exited (&job->host, process)) {
+	if (known == NULL || output->cut || output->text == NULL || !arc_run_if_exited (&job->host, process)) {
 		return FALSE;
 	}
 
 	return arc_only_skipped_links (job->backend,
 				       arc_run_exit_status (&job->host, process),
-				       output->str, known) &&
+				       output->text->str, known) &&
 	       archive_written (job);
-}
-
-GSubprocessFlags
-arc_tool_stderr_flag (void)
-{
-#ifdef G_OS_WIN32
-	return G_SUBPROCESS_FLAGS_STDERR_PIPE;
-#else
-	return G_SUBPROCESS_FLAGS_STDERR_MERGE;
-#endif
-}
-
-/* Read to the end even past the limit, or a tool with a lot to say would
-   block on a full pipe. */
-static gpointer
-read_stderr (gpointer data)
-{
-	GInputStream *in = data;
-	GString *text = g_string_new (NULL);
-	char buffer[4096];
-	gssize count;
-
-	while ((count = g_input_stream_read (in, buffer, sizeof (buffer), NULL, NULL)) > 0) {
-		if (text->len < OUTPUT_LIMIT) {
-			g_string_append_len (text, buffer, MIN ((gsize) count, OUTPUT_LIMIT - text->len));
-		}
-	}
-
-	g_object_unref (in);
-	return g_string_free (text, FALSE);
-}
-
-/* Returns: (transfer full): hand it to arc_tool_stderr_finish, which joins it */
-GThread *
-arc_tool_stderr_start (const ArcHost *host,
-		       ArcRun        *process)
-{
-	GInputStream *in = arc_run_stderr (host, process);
-
-	if (in == NULL) {
-		return NULL;
-	}
-
-	return g_thread_new ("tool-stderr", read_stderr, g_object_ref (in));
-}
-
-/* Returns: (transfer full): free with g_free */
-char *
-arc_tool_stderr_finish (GThread *reader)
-{
-	return reader != NULL ? g_thread_join (reader) : NULL;
-}
-
-/* Starts a tool line in the base folder and reads what it prints until it
-   ends, moving the progress bar as it goes. The caller waits on what comes
-   back. NULL if it couldn't be started. */
-static ArcRun *
-start_tool (ArcCompress *job,
-	    char       **argv,
-	    const char  *base_path,
-	    GString     *output,
-	    GError     **error)
-{
-	ArcRun *process;
-	GInputStream *out;
-	GThread *err_reader;
-	char *err_text;
-	char buffer[4096];
-
-	process = arc_run_start (&job->host, (const gchar * const *) argv, base_path,
-				 G_SUBPROCESS_FLAGS_STDOUT_PIPE | arc_tool_stderr_flag (),
-				 error);
-	if (process == NULL) {
-		return NULL;
-	}
-
-	out = arc_run_stdout (&job->host, process);
-	err_reader = arc_tool_stderr_start (&job->host, process);
-
-	while (TRUE) {
-		gssize count = g_input_stream_read (out, buffer, sizeof (buffer),
-						    job->cancellable, NULL);
-		int percent = -1;
-
-		if (count <= 0) {
-			break;
-		}
-
-		take_output (output, buffer, (gsize) count);
-
-		if (job->bar_pulses) {
-			arc_pulse (&job->host);
-		} else if (arc_tool_percent (buffer, (gsize) count, &percent)) {
-			arc_fraction (&job->host, percent, 100);
-		}
-	}
-
-	if (job_aborted (job)) {
-		arc_run_force_exit (&job->host, process);
-	}
-
-	err_text = arc_tool_stderr_finish (err_reader);
-	if (err_text != NULL && err_text[0] != '\0') {
-		if (output->len > 0 && output->str[output->len - 1] != '\n') {
-			take_output (output, "\n", 1);
-		}
-		take_output (output, err_text, strlen (err_text));
-	}
-	g_free (err_text);
-
-	return process;
 }
 
 /* A name a list file would read as another: 7-Zip trims each line at both
@@ -1066,7 +860,6 @@ plan_runs (ArcCompress *job,
 	plan->roots = g_ptr_array_new ();
 	plan->skips = g_ptr_array_new ();
 	plan->links = g_ptr_array_new ();
-	plan->keep = FALSE;
 
 	for (i = 0; i < list->items->len; i++) {
 		const ArcItem *item = g_ptr_array_index (list->items, i);
@@ -1160,17 +953,17 @@ first_pattern (const RunPlan *plan)
 /* One run of the program over roots, leaving out skips. known is what it
    may warn about and still pass. */
 static gboolean
-run_tool (ArcCompress *job,
-	  const char  *program,
-	  const char  *base_path,
-	  const char  *archive_path,
-	  GPtrArray   *roots,
-	  GPtrArray   *skips,
-	  gboolean     keep_links,
-	  gboolean     links_only,
-	  GList       *known,
-	  GString     *output,
-	  GError     **error)
+run_tool (ArcCompress    *job,
+	  const char     *program,
+	  const char     *base_path,
+	  const char     *archive_path,
+	  GPtrArray      *roots,
+	  GPtrArray      *skips,
+	  gboolean        keep_links,
+	  gboolean        links_only,
+	  GList          *known,
+	  ArcToolOutput  *output,
+	  GError        **error)
 {
 	GPtrArray *lists = g_ptr_array_new_with_free_func (g_free);
 	ArcRun *process = NULL;
@@ -1185,7 +978,7 @@ run_tool (ArcCompress *job,
 					       keep_links, links_only, error);
 	}
 	if (argv != NULL) {
-		process = start_tool (job, argv, base_path, output, error);
+		process = arc_tool_run (&job->host, argv, base_path, G_SUBPROCESS_FLAGS_NONE, job->bar_pulses, job->cancellable, output, error);
 	}
 	if (process != NULL) {
 		ok = arc_run_wait_check (&job->host, process, error);
@@ -1220,11 +1013,11 @@ names_to_list (GList *list, GPtrArray *names)
 
 /* rar can end with nothing but blank lines, which says nothing. */
 static void
-fail_run (ArcCompress  *job,
-	  GString      *output,
-	  const GError *error)
+fail_run (ArcCompress         *job,
+	  const ArcToolOutput *output,
+	  const GError        *error)
 {
-	char *said = output_tail (output);
+	char *said = arc_tool_tail (output);
 
 	job_fail (job, _("The archive couldn't be created."),
 		  said[0] != '\0' ? said : (error != NULL ? error->message : NULL));
@@ -1241,7 +1034,7 @@ run_command (ArcCompress *job)
 	RunPlan plan = { NULL, NULL, NULL, FALSE };
 	GList *known = NULL;
 	GError *error = NULL;
-	GString *output;
+	ArcToolOutput output = { NULL, FALSE };
 	gboolean ok = FALSE;
 	gboolean any = FALSE;
 
@@ -1278,29 +1071,26 @@ run_command (ArcCompress *job)
 	set_unit_status (job, g_strdup_printf (_("Compressing with %s"),
 					       job->backend == ARC_BACKEND_RAR ? "rar" : "7z"));
 
-	output = g_string_new (NULL);
 	if (plan.links->len > 0) {
 		GPtrArray *none = g_ptr_array_new ();
 
 		/* Its 0 to 100 would only go back to 0 for the rest. */
 		job->bar_pulses = plan.roots->len > 0;
 		any = run_tool (job, program, base_path, archive_path, plan.links, none,
-				TRUE, TRUE, NULL, output, &error);
+				TRUE, TRUE, NULL, &output, &error);
 		job->bar_pulses = FALSE;
 		g_ptr_array_unref (none);
 		/* The plan already left out every link the tool can't keep, so
 		   this is the tool failing, not the options. 2026101913111713 */
 		if (!any && !job_aborted (job)) {
-			fail_run (job, output, error);
+			fail_run (job, &output, error);
 			g_clear_error (&error);
-			g_string_free (output, TRUE);
 			goto out;
 		}
 		g_clear_error (&error);
-		g_string_truncate (output, 0);
+		arc_tool_output_clear (&output);
 	}
 	if (job_aborted (job)) {
-		g_string_free (output, TRUE);
 		goto out;
 	}
 
@@ -1311,7 +1101,6 @@ run_command (ArcCompress *job)
 			job_fail (job, _("The archive couldn't be created."),
 				  _("Nothing in the selection could go in."));
 		}
-		g_string_free (output, TRUE);
 		goto out;
 	}
 
@@ -1319,14 +1108,14 @@ run_command (ArcCompress *job)
 	/* cppcheck-suppress leakNoVarFunctionCall ; the copy is the head of the list concat returns */
 	known = g_list_concat (g_list_copy (job->passed), known);
 	ok = run_tool (job, program, base_path, archive_path, plan.roots, plan.skips,
-		       plan.keep, FALSE, known, output, &error);
+		       plan.keep, FALSE, known, &output, &error);
 	if (!ok && !job_aborted (job)) {
-		fail_run (job, output, error);
+		fail_run (job, &output, error);
 	}
 	g_clear_error (&error);
-	g_string_free (output, TRUE);
 
  out:
+	arc_tool_output_clear (&output);
 	g_list_free (known);
 	run_plan_clear (&plan);
 	g_free (base_path);
@@ -1458,6 +1247,9 @@ arc_compress_free (ArcCompress *job)
 	g_free (job);
 }
 
+/* What the hidden name keeps of the real one. The rest of it, and what a volume adds, has to fit in 255 bytes too. */
+#define WRITING_STEM_BYTES 200
+
 /* A hidden name in the same folder, so the move onto the real one is a rename. The last suffix stays last: rar adds ".rar" to a name without it. Returns: (transfer full): NULL for a root */
 static GFile *
 writing_name (GFile     *destination,
@@ -1467,6 +1259,7 @@ writing_name (GFile     *destination,
 	GFile *parent = g_file_get_parent (destination);
 	char *base;
 	const char *dot;
+	gsize stem;
 	GFile *file = NULL;
 	guint tries;
 
@@ -1478,6 +1271,13 @@ writing_name (GFile     *destination,
 	dot = strrchr (base, '.');
 	if (dot == base) {
 		dot = NULL;
+	}
+	stem = dot != NULL ? (gsize) (dot - base) : strlen (base);
+	if (stem > WRITING_STEM_BYTES) {
+		stem = WRITING_STEM_BYTES;
+		while (stem > 0 && ((guchar) base[stem] & 0xC0) == 0x80) {
+			stem--;
+		}
 	}
 
 	for (tries = 0; tries < 100 && file == NULL; tries++) {
@@ -1491,8 +1291,7 @@ writing_name (GFile     *destination,
 		}
 		tag[6] = '\0';
 
-		name = g_strdup_printf (".%.*s.partial-%s%s", dot != NULL ? (int) (dot - base) : (int) strlen (base),
-					base, tag, dot != NULL ? dot : "");
+		name = g_strdup_printf (".%.*s.partial-%s%s", (int) stem, base, tag, dot != NULL ? dot : "");
 		file = g_file_get_child (parent, name);
 		first = arc_volume_file (file, backend, 1, 3);
 		if (g_file_query_exists (file, NULL) || (first != NULL && g_file_query_exists (first, NULL))) {
@@ -1547,7 +1346,7 @@ index_destinations (ArcCompress *job)
 {
 	guint u;
 
-	job->all_sources = g_hash_table_new (g_file_hash, (GEqualFunc) g_file_equal);
+	job->all_sources = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_ptr_array_unref);
 	job->destination_uses = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	for (u = 0; u < job->units->len; u++) {
 		const ArchiveUnit *unit = g_ptr_array_index (job->units, u);
@@ -1557,9 +1356,62 @@ index_destinations (ArcCompress *job)
 
 		g_hash_table_insert (job->destination_uses, key, GUINT_TO_POINTER (uses + 1));
 		for (l = unit->sources; l != NULL; l = l->next) {
-			g_hash_table_add (job->all_sources, l->data);
+			char *source_key = destination_key (G_FILE (l->data));
+			GPtrArray *same = g_hash_table_lookup (job->all_sources, source_key);
+
+			if (same == NULL) {
+				same = g_ptr_array_new ();
+				g_hash_table_insert (job->all_sources, g_strdup (source_key), same);
+			}
+			g_ptr_array_add (same, l->data);
+			g_free (source_key);
 		}
 	}
+}
+
+/* Whether 2 names that differ in case lead to one file. With no way to tell, they do. */
+static gboolean
+same_file (GFile *a,
+	   GFile *b)
+{
+	GFile *files[2] = { a, b };
+	GFileInfo *infos[2];
+	gboolean same;
+	guint i;
+
+	for (i = 0; i < 2; i++) {
+		infos[i] = g_file_query_info (files[i], G_FILE_ATTRIBUTE_ID_FILE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	}
+	same = infos[0] != NULL && infos[1] != NULL;
+	if (same) {
+		const char *id = g_file_info_get_attribute_string (infos[0], G_FILE_ATTRIBUTE_ID_FILE);
+		const char *other = g_file_info_get_attribute_string (infos[1], G_FILE_ATTRIBUTE_ID_FILE);
+
+		same = id == NULL || other == NULL || strcmp (id, other) == 0;
+	}
+	for (i = 0; i < 2; i++) {
+		g_clear_object (&infos[i]);
+	}
+	return same;
+}
+
+/* By its path, or on a drive that ignores case, by that path in another case. */
+static gboolean
+is_a_source (ArcCompress *job,
+	     GFile       *file)
+{
+	char *key = destination_key (file);
+	GPtrArray *named = g_hash_table_lookup (job->all_sources, key);
+	gboolean found = FALSE;
+	guint i;
+
+	g_free (key);
+	for (i = 0; named != NULL && i < named->len && !found; i++) {
+		GFile *source = g_ptr_array_index (named, i);
+
+		found = g_file_equal (source, file) || same_file (source, file);
+	}
+	return found;
 }
 
 /* Refused before anything is written. An archive written over a file it reads would end up holding the old copy of itself, and one inside a folder it reads goes in with it, or out with it when the originals are deleted. Replace is only asked about the name typed, and older volumes can't be replaced without knowing how many there were, so they stay too. Returns: (transfer full): NULL when there's nothing in the way */
@@ -1574,7 +1426,7 @@ destination_trouble (ArcCompress *job)
 		index_destinations (job);
 	}
 
-	if (g_hash_table_contains (job->all_sources, job->destination)) {
+	if (is_a_source (job, job->destination)) {
 		char *name = g_file_get_basename (job->destination);
 
 		trouble = g_strdup_printf (_("\"%s\" is being compressed, so the archive can't replace it. Choose another name."), name);
@@ -1583,7 +1435,7 @@ destination_trouble (ArcCompress *job)
 	for (above = trouble == NULL ? g_file_get_parent (job->destination) : NULL; above != NULL; ) {
 		GFile *next;
 
-		if (g_hash_table_contains (job->all_sources, above)) {
+		if (is_a_source (job, above)) {
 			char *name = g_file_get_basename (above);
 
 			trouble = g_strdup_printf (_("The archive would go inside \"%s\", which is being compressed. Choose another folder."), name);
@@ -1638,25 +1490,6 @@ remove_writing (ArcCompress *job)
 	}
 }
 
-/* The digit count rar chose, from volume 1, or 0 when there is none. */
-static guint
-volume_digits (GFile     *destination,
-	       ArcBackend backend)
-{
-	guint digits;
-
-	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (destination, backend, 1, digits);
-		gboolean there = first != NULL && g_file_query_exists (first, NULL);
-
-		g_clear_object (&first);
-		if (there) {
-			return digits;
-		}
-	}
-	return 0;
-}
-
 /* Moves a finished run onto the name asked for. A lone file replaces what's there, which was already asked about. Volumes never replace anything, since destination_trouble refuses that, and a plain file under the name is removed once they're in. Returns: (transfer full): the file the result is in, NULL on failure */
 static GFile *
 put_in_place (ArcCompress *job)
@@ -1683,9 +1516,9 @@ put_in_place (ArcCompress *job)
 	}
 	g_object_unref (lone);
 
-	digits = volume_digits (job->writing, job->backend);
+	digits = arc_volume_digits (job->writing, job->backend);
 	moved = g_ptr_array_new_with_free_func (g_object_unref);
-	for (v = 1; digits > 0 && v < 1000 && error == NULL; v++) {
+	for (v = 1; digits > 0 && error == NULL; v++) {
 		GFile *from = arc_volume_file (job->writing, job->backend, v, digits);
 		GFile *to;
 
@@ -1914,14 +1747,6 @@ arc_compress_destination (ArcCompress *job,
 		return NULL;
 	}
 	return ((ArchiveUnit *) g_ptr_array_index (job->units, index))->destination;
-}
-
-ArcBackend
-arc_compress_backend (ArcCompress *job)
-{
-	g_return_val_if_fail (job != NULL, ARC_BACKEND_NONE);
-
-	return job->backend;
 }
 
 gboolean

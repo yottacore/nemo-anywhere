@@ -91,7 +91,7 @@ main (int argc, char *argv[])
 	char *tmp, *dir, *ran, *uri;
 	NemoAction *yes, *no, *missing;
 	NemoFile *parent;
-	int i;
+	int i, tries;
 
 	tmp = test_scratch_config_home ("nemo-action-exec-XXXXXX");
 
@@ -129,7 +129,8 @@ main (int argc, char *argv[])
 	if (yes != NULL) {
 		nemo_action_activate (yes, NULL, parent, NULL);
 	}
-	for (i = 0; i < 100 && !g_file_test (ran, G_FILE_TEST_EXISTS); i++) {
+	tries = (int) (100 * test_slowness ());
+	for (i = 0; i < tries && !g_file_test (ran, G_FILE_TEST_EXISTS); i++) {
 		g_usleep (50 * 1000);
 	}
 	check (g_file_test (ran, G_FILE_TEST_EXISTS));

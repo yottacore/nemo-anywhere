@@ -68,6 +68,14 @@ static const struct {
 
 static char *dir, *out;
 
+/* What an action is run on. */
+typedef struct {
+	GList *selection;
+	NemoFile *parent;
+	char **paths;		/* of the selection, in order */
+	guint count;
+} Target;
+
 static void
 write_script (const char *path, const char *body)
 {
@@ -142,27 +150,27 @@ uri_for (const char *path)
 }
 
 static char **
-expected (Want want, char **paths, guint count)
+expected (Want want, const Target *on)
 {
 	GPtrArray *args = g_ptr_array_new ();
 	guint i;
 
 	switch (want) {
 	case EACH_PATH:
-		for (i = 0; i < count; i++) {
-			g_ptr_array_add (args, g_strdup (paths[i]));
+		for (i = 0; i < on->count; i++) {
+			g_ptr_array_add (args, g_strdup (on->paths[i]));
 		}
 		break;
 	case EACH_URI:
-		for (i = 0; i < count; i++) {
-			g_ptr_array_add (args, uri_for (paths[i]));
+		for (i = 0; i < on->count; i++) {
+			g_ptr_array_add (args, uri_for (on->paths[i]));
 		}
 		break;
 	case FIRST_NAME:
-		g_ptr_array_add (args, g_path_get_basename (paths[0]));
+		g_ptr_array_add (args, g_path_get_basename (on->paths[0]));
 		break;
 	case FIRST_STEM: {
-		char *base = g_path_get_basename (paths[0]);
+		char *base = g_path_get_basename (on->paths[0]);
 
 		*strrchr (base, '.') = '\0';
 		g_ptr_array_add (args, base);
@@ -201,7 +209,7 @@ check_args (const char *what, char **got, char **want)
 }
 
 static void
-run_case (const char *exec, const char *extra, Want want, GList *selection, NemoFile *parent, char **paths, guint count)
+run_case (const char *exec, const char *extra, Want want, const Target *on)
 {
 	NemoAction *action = load_action ("args", exec, extra);
 	char *what = g_strdup_printf ("%s %s", exec, extra);
@@ -211,9 +219,9 @@ run_case (const char *exec, const char *extra, Want want, GList *selection, Nemo
 		g_free (what);
 		return;
 	}
-	nemo_action_activate (action, selection, parent, NULL);
+	nemo_action_activate (action, on->selection, on->parent, NULL);
 	got = read_args ();
-	wanted = expected (want, paths, count);
+	wanted = expected (want, on);
 	check_args (what, got, wanted);
 	g_strfreev (wanted);
 	g_strfreev (got);
@@ -221,14 +229,66 @@ run_case (const char *exec, const char *extra, Want want, GList *selection, Nemo
 	g_free (what);
 }
 
+/* one is the second file alone. */
+static void
+check_tokens (const Target *all, const Target *one)
+{
+	static const char *const quotes[] = { "", "Quote=single\n", "Quote=double\n" };
+	guint i, q;
+
+	for (i = 0; i < G_N_ELEMENTS (tokens); i++) {
+		char *exec = g_strdup_printf ("<dump.sh %s>", tokens[i].token);
+		char *dq = g_strdup_printf ("<dump.sh \"%s\">", tokens[i].token);
+		char *sq = g_strdup_printf ("<dump.sh '%s'>", tokens[i].token);
+
+		for (q = 0; q < G_N_ELEMENTS (quotes); q++) {
+			run_case (exec, quotes[q], tokens[i].want, all);
+		}
+
+		/* Quotes of the action's own around one file, the way set-as-background writes "%U". */
+		run_case (dq, "", tokens[i].want, one);
+		run_case (sq, "", tokens[i].want, one);
+		g_free (sq);
+		g_free (dq);
+		g_free (exec);
+	}
+}
+
+/* The label shows the name as it is, never escaped. */
+static void
+check_label (const Target *one)
+{
+	NemoAction *action = load_action ("label", "<dump.sh %N>", "Quote=double\n");
+
+	if (action != NULL) {
+		nemo_action_update_display_state (action, one->selection, one->parent, FALSE, NULL);
+		check (g_strcmp0 (gtk_action_get_label (GTK_ACTION (action)), "Run John's report.txt") == 0);
+		g_object_unref (action);
+	}
+}
+
+/* Run in a terminal, from the action's own folder. */
+static void
+check_in_terminal (const char *fakebin, const Target *all)
+{
+	char *path_env = g_strconcat (fakebin, ":/usr/bin:/bin", NULL);
+	char *term = g_build_filename (fakebin, "alacritty", NULL);
+
+	write_script (term, "[ \"$1\" = -e ] || exit 1\nshift\nexec \"$@\"");
+	g_setenv ("PATH", path_env, TRUE);
+	run_case ("<dump.sh %F>", "Terminal=true\n", EACH_PATH, all);
+	run_case ("<dump.sh %N>", "Terminal=true\nQuote=double\n", FIRST_NAME, all);
+	g_free (term);
+	g_free (path_env);
+}
+
 int
 main (int argc, char *argv[])
 {
-	static const char *const quotes[] = { "", "Quote=single\n", "Quote=double\n" };
 	char *tmp, *fakebin, *uri, *paths[G_N_ELEMENTS (names)];
-	GList *selection = NULL;
-	NemoFile *parent;
-	guint i, q, count = 0;
+	Target all = { NULL, NULL, paths, 0 };
+	Target one = { NULL, NULL, NULL, 0 };
+	guint i;
 
 	tmp = test_scratch_config_home ("nemo-action-args-XXXXXX");
 	/* No desktop schema naming a terminal, so the fake one below is used. */
@@ -256,69 +316,31 @@ main (int argc, char *argv[])
 	}
 
 	for (i = 0; names[i] != NULL; i++) {
-		paths[count] = g_build_filename (dir, names[i], NULL);
-		check (g_file_set_contents (paths[count], "", 0, NULL));
-		uri = g_filename_to_uri (paths[count], NULL, NULL);
-		selection = g_list_append (selection, nemo_file_get_by_uri (uri));
+		paths[i] = g_build_filename (dir, names[i], NULL);
+		check (g_file_set_contents (paths[i], "", 0, NULL));
+		uri = g_filename_to_uri (paths[i], NULL, NULL);
+		all.selection = g_list_append (all.selection, nemo_file_get_by_uri (uri));
 		g_free (uri);
-		count++;
 	}
-	paths[count] = NULL;
+	all.count = i;
+	paths[i] = NULL;
 	uri = g_filename_to_uri (dir, NULL, NULL);
-	parent = nemo_file_get_by_uri (uri);
+	all.parent = nemo_file_get_by_uri (uri);
 	g_free (uri);
 
-	for (i = 0; i < G_N_ELEMENTS (tokens); i++) {
-		char *exec = g_strdup_printf ("<dump.sh %s>", tokens[i].token);
+	one.selection = g_list_append (NULL, all.selection->next->data);
+	one.parent = all.parent;
+	one.paths = paths + 1;
+	one.count = 1;
 
-		for (q = 0; q < G_N_ELEMENTS (quotes); q++) {
-			run_case (exec, quotes[q], tokens[i].want, selection, parent, paths, count);
-		}
-		g_free (exec);
+	check_tokens (&all, &one);
+	check_label (&one);
+	check_in_terminal (fakebin, &all);
 
-		/* Quotes of the action's own around one file, the way set-as-background writes "%U". */
-		{
-			GList *one = g_list_append (NULL, selection->next->data);
-			char *dq = g_strdup_printf ("<dump.sh \"%s\">", tokens[i].token);
-			char *sq = g_strdup_printf ("<dump.sh '%s'>", tokens[i].token);
-
-			run_case (dq, "", tokens[i].want, one, parent, paths + 1, 1);
-			run_case (sq, "", tokens[i].want, one, parent, paths + 1, 1);
-			g_free (sq);
-			g_free (dq);
-			g_list_free (one);
-		}
-	}
-
-	/* The label shows the name as it is, never escaped. */
-	{
-		NemoAction *action = load_action ("label", "<dump.sh %N>", "Quote=double\n");
-		GList *one = g_list_append (NULL, selection->next->data);
-
-		if (action != NULL) {
-			nemo_action_update_display_state (action, one, parent, FALSE, NULL);
-			check (g_strcmp0 (gtk_action_get_label (GTK_ACTION (action)), "Run John's report.txt") == 0);
-			g_object_unref (action);
-		}
-		g_list_free (one);
-	}
-
-	/* Run in a terminal, from the action's own folder. */
-	{
-		char *path_env = g_strconcat (fakebin, ":/usr/bin:/bin", NULL);
-		char *term = g_build_filename (fakebin, "alacritty", NULL);
-
-		write_script (term, "[ \"$1\" = -e ] || exit 1\nshift\nexec \"$@\"");
-		g_setenv ("PATH", path_env, TRUE);
-		run_case ("<dump.sh %F>", "Terminal=true\n", EACH_PATH, selection, parent, paths, count);
-		run_case ("<dump.sh %N>", "Terminal=true\nQuote=double\n", FIRST_NAME, selection, parent, paths, count);
-		g_free (term);
-		g_free (path_env);
-	}
-
-	nemo_file_list_free (selection);
-	nemo_file_unref (parent);
-	for (i = 0; i < count; i++) {
+	g_list_free (one.selection);
+	nemo_file_list_free (all.selection);
+	nemo_file_unref (all.parent);
+	for (i = 0; i < all.count; i++) {
 		g_free (paths[i]);
 	}
 	g_free (out);

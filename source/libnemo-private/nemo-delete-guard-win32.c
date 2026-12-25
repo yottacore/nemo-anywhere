@@ -30,21 +30,6 @@
 
 #include <windows.h>
 
-/* A folder's volume and file index are the same under every spelling of it,
-   the way device and inode are on POSIX. ReFS can repeat a 64-bit index, which
-   could only refuse a delete, never allow one. */
-typedef struct {
-	DWORD volume;
-	ULONGLONG index;
-} Node;
-
-/* Jobs run on worker threads, hence the lock. */
-G_LOCK_DEFINE_STATIC (home_nodes);
-static char *nodes_for;
-static gboolean have_home;
-static Node home_node;
-static GArray *above_home;
-
 static HANDLE
 open_for_id (const char *path)
 {
@@ -66,8 +51,9 @@ open_for_id (const char *path)
 	return handle;
 }
 
-static gboolean
-node_of (const char *path, Node *node)
+/* ReFS can repeat a 64-bit index, which could only refuse a delete, never allow one. */
+gboolean
+nemo_delete_guard_win32_node (const char *path, guint64 *volume, guint64 *index)
 {
 	HANDLE handle;
 	BY_HANDLE_FILE_INFORMATION info;
@@ -80,8 +66,8 @@ node_of (const char *path, Node *node)
 
 	found = GetFileInformationByHandle (handle, &info);
 	if (found) {
-		node->volume = info.dwVolumeSerialNumber;
-		node->index = ((ULONGLONG) info.nFileIndexHigh << 32) | info.nFileIndexLow;
+		*volume = info.dwVolumeSerialNumber;
+		*index = ((guint64) info.nFileIndexHigh << 32) | info.nFileIndexLow;
 	}
 
 	CloseHandle (handle);
@@ -89,16 +75,9 @@ node_of (const char *path, Node *node)
 	return found;
 }
 
-static gboolean
-same_node (const Node *a, const Node *b)
-{
-	return a->volume == b->volume && a->index == b->index;
-}
-
-/* Where a path really is once every junction and link on the way is followed.
-   Caller frees. */
-static char *
-resolve (const char *path)
+/* Returns: (transfer full): free with g_free */
+char *
+nemo_delete_guard_win32_resolve (const char *path)
 {
 	HANDLE handle;
 	WCHAR *wide = NULL;
@@ -133,59 +112,8 @@ resolve (const char *path)
 	return real;
 }
 
-static void
-add_parents (const char *start)
-{
-	char *dir = g_path_get_dirname (start);
-
-	for (;;) {
-		Node node;
-		char *parent;
-
-		if (node_of (dir, &node)) {
-			g_array_append_val (above_home, node);
-		}
-
-		parent = g_path_get_dirname (dir);
-		if (strcmp (parent, dir) == 0) {
-			g_free (parent);
-			break;
-		}
-		g_free (dir);
-		dir = parent;
-	}
-
-	g_free (dir);
-}
-
-static void
-refresh_home_nodes (void)
-{
-	const char *home = g_get_home_dir ();
-	char *real;
-
-	if (above_home != NULL && g_strcmp0 (nodes_for, home) == 0) {
-		return;
-	}
-
-	g_clear_pointer (&above_home, g_array_unref);
-	g_free (nodes_for);
-	nodes_for = g_strdup (home);
-	above_home = g_array_new (FALSE, FALSE, sizeof (Node));
-
-	have_home = node_of (home, &home_node);
-
-	add_parents (home);
-	real = resolve (home);
-	if (real != NULL) {
-		add_parents (real);
-		g_free (real);
-	}
-}
-
-/* The old path compare stays as a floor, for a folder that can't be opened. */
-static gboolean
-path_is_home (const char *path, gboolean or_above)
+gboolean
+nemo_delete_guard_win32_path_is_home (const char *path, gboolean or_above)
 {
 	char *canon, *mine, *home;
 	gsize len;
@@ -207,34 +135,6 @@ path_is_home (const char *path, gboolean or_above)
 
 	g_free (mine);
 	g_free (home);
-
-	return found;
-}
-
-gboolean
-nemo_delete_guard_win32_is_home (const char *path, gboolean or_above)
-{
-	Node node;
-	gboolean found;
-	guint i;
-
-	if (path_is_home (path, or_above)) {
-		return TRUE;
-	}
-
-	if (!node_of (path, &node)) {
-		return FALSE;
-	}
-
-	G_LOCK (home_nodes);
-	refresh_home_nodes ();
-
-	found = have_home && same_node (&home_node, &node);
-	for (i = 0; or_above && !found && i < above_home->len; i++) {
-		found = same_node (&g_array_index (above_home, Node, i), &node);
-	}
-
-	G_UNLOCK (home_nodes);
 
 	return found;
 }

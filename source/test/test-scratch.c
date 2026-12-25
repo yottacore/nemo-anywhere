@@ -22,6 +22,8 @@
 #include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 #include <libnemo-private/nemo-cache-db.h>
@@ -175,23 +177,6 @@ wait_for_font_setup (void)
 	g_free (families);
 }
 
-/* TRUE while canon sits inside one of the directories this process made. */
-static gboolean
-inside_a_made_dir (const char *canon)
-{
-	guint i;
-
-	for (i = 0; made != NULL && i < made->len; i++) {
-		const char *root = g_ptr_array_index (made, i);
-		gsize len = strlen (root);
-
-		if (strncmp (canon, root, len) == 0 && G_IS_DIR_SEPARATOR (canon[len])) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
 /* Which made directory canon is, or is inside, or -1. */
 static int
 made_dir_holding (const char *canon)
@@ -276,38 +261,33 @@ reached_without_links (const char *root, const char *canon, guint32 *device)
 gboolean
 test_scratch_remove_tree (const char *path)
 {
-	GFile *file;
+	g_autofree char *canon = g_canonicalize_filename (path, NULL);
+	g_autoptr (GFile) file = NULL;
+	int holding = made_dir_holding (canon);
+	const char *root = holding >= 0 ? g_ptr_array_index (made, holding) : NULL;
 	GStatBuf st;
-	char *canon;
 	guint32 device;
-	gboolean ok = FALSE;
 
-	canon = g_canonicalize_filename (path, NULL);
-	if (!inside_a_made_dir (canon)) {
+	/* The made directory itself is the exit cleanup's to take. */
+	if (root == NULL || strcmp (canon, root) == 0) {
 		g_printerr ("scratch: refused to remove %s, it is not in a scratch directory\n", path);
-		g_free (canon);
 		return FALSE;
 	}
 
 	if (g_lstat (canon, &st) != 0) {
-		g_free (canon);
 		return FALSE;
 	}
 
 	wait_for_font_setup ();
-	if (!reached_without_links (g_ptr_array_index (made, made_dir_holding (canon)), canon, &device)) {
+	if (!reached_without_links (root, canon, &device)) {
 		g_printerr ("scratch: refused to remove %s, since the path to it isn't all plain directories\n", path);
-		g_free (canon);
 		return FALSE;
 	}
 
 	file = g_file_new_for_path (canon);
 	remove_tree_waiting (file, device);
-	ok = !g_file_query_exists (file, NULL);
 
-	g_object_unref (file);
-	g_free (canon);
-	return ok;
+	return !g_file_query_exists (file, NULL);
 }
 
 void
@@ -475,6 +455,28 @@ test_scratch_point_tmp_at (const char *root)
 	}
 }
 
+/* Returns: (transfer full): free with g_strfreev */
+char **
+test_scratch_environ (const char *root)
+{
+	static const char *const dirs[][2] = {
+		{ "XDG_CONFIG_HOME", "config" }, { "XDG_DATA_HOME", "data" }, { "XDG_CACHE_HOME", "cache" }, { "XDG_STATE_HOME", "state" },
+	};
+	char slowness[G_ASCII_DTOSTR_BUF_SIZE];
+	char **envp = g_environ_setenv (g_get_environ (), "HOME", root, TRUE);
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (dirs); i++) {
+		g_autofree char *dir = g_build_filename (root, dirs[i][1], NULL);
+
+		envp = g_environ_setenv (envp, dirs[i][0], dir, TRUE);
+	}
+	envp = test_scratch_tmp_environ (envp, root);
+	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+
+	return g_environ_setenv (envp, "NEMO_TEST_SLOWNESS", g_ascii_dtostr (slowness, sizeof slowness, test_slowness ()), TRUE);
+}
+
 /* Small seeks and reads through GIO are what the timed tests mostly wait on,
    and they are what an emulated box is slowest at: 50 to 100 times slower on
    an emulated arm64 box, where plain arithmetic is only 3 times slower. So
@@ -551,6 +553,15 @@ test_slowness (void)
 	return slowness;
 }
 
+gint64
+test_deadline (double seconds)
+{
+	/* First, since measuring takes time of its own. */
+	double slowness = test_slowness ();
+
+	return g_get_monotonic_time () + (gint64) (seconds * slowness * G_USEC_PER_SEC);
+}
+
 /* Returns: (transfer none): owned by gdk-pixbuf */
 static GdkPixbufFormat *
 pixbuf_format (const char *name)
@@ -594,6 +605,56 @@ test_set_mtime (const char *path, gint64 secs)
 					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
 }
 
+/* Returns: (transfer full) (nullable): free with g_free */
+char *
+test_other_volume (const char *root)
+{
+#ifdef G_OS_WIN32
+	wchar_t *wide_root;
+	DWORD drives, root_serial = 0;
+	char letter;
+
+	wide_root = g_utf8_to_utf16 (root, 3, NULL, NULL, NULL);
+	if (wide_root == NULL ||
+	    !GetVolumeInformationW (wide_root, NULL, 0, &root_serial, NULL, NULL, NULL, 0)) {
+		g_free (wide_root);
+		return NULL;
+	}
+	g_free (wide_root);
+
+	drives = GetLogicalDrives ();
+	for (letter = 'C'; letter <= 'Z'; letter++) {
+		wchar_t drive[] = { (wchar_t) letter, L':', L'\\', 0 };
+		DWORD serial = 0;
+
+		if (!(drives & (1u << (letter - 'A'))) || GetDriveTypeW (drive) != DRIVE_FIXED) {
+			continue;
+		}
+		if (GetVolumeInformationW (drive, NULL, 0, &serial, NULL, NULL, NULL, 0) &&
+		    serial != root_serial) {
+			return g_strdup_printf ("%c:\\", letter);
+		}
+	}
+	return NULL;
+#else
+	GStatBuf root_st, other_st;
+
+	if (g_stat (root, &root_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
+	    root_st.st_dev != other_st.st_dev) {
+		return g_strdup ("/dev/shm");
+	}
+	return NULL;
+#endif
+}
+
+gboolean
+test_reads_as (const char *path, const char *want)
+{
+	g_autofree char *contents = NULL;
+
+	return g_file_get_contents (path, &contents, NULL, NULL) && strcmp (contents, want) == 0;
+}
+
 #ifndef G_OS_WIN32
 static volatile pid_t kept_child = 0;
 
@@ -607,26 +668,19 @@ pass_on (int sig)
 	}
 }
 
-/* No xvfb-run, which is Debian's and not on the BSDs. Xvfb picks a free number
-   itself through -displayfd, and this process stays behind as its keeper while
-   a forked copy runs the test. Returns in that copy, or here on any failure. */
-static void
-own_display_by_hand (const char *screen)
+/* Xvfb picks a free number itself through -displayfd. number_fd is the end of the pipe it writes that to. FALSE, with nothing left open, when it didn't start. */
+static gboolean
+start_xvfb (const char *screen, pid_t *server, int *number_fd)
 {
-	char *xvfb = g_find_program_in_path ("Xvfb");
-	char number[32];
-	size_t got = 0;
-	ssize_t n;
-	int fds[2], status;
-	pid_t server, child, waited;
+	g_autofree char *xvfb = g_find_program_in_path ("Xvfb");
+	int fds[2];
 
 	if (xvfb == NULL || pipe (fds) != 0) {
-		g_free (xvfb);
-		return;
+		return FALSE;
 	}
 
-	server = fork ();
-	if (server == 0) {
+	*server = fork ();
+	if (*server == 0) {
 		char fd_text[16];
 		int null_fd = open ("/dev/null", O_WRONLY);
 
@@ -636,21 +690,34 @@ own_display_by_hand (const char *screen)
 			dup2 (null_fd, STDERR_FILENO);
 		}
 		snprintf (fd_text, sizeof fd_text, "%d", fds[1]);
-		execl (xvfb, "Xvfb", "-displayfd", fd_text, "-nolisten", "tcp",
-		       "-screen", "0", screen != NULL ? screen : "1280x1024x24", (char *) NULL);
+		execl (xvfb, "Xvfb", "-displayfd", fd_text, "-nolisten", "tcp", "-screen", "0", screen != NULL ? screen : "1280x1024x24", (char *) NULL);
 		_exit (127);
 	}
-	g_free (xvfb);
 	close (fds[1]);
-	if (server < 0) {
+	if (*server < 0) {
 		close (fds[0]);
-		return;
+		return FALSE;
 	}
+	*number_fd = fds[0];
 
-	/* The number and a newline, written once the server is listening. */
-	while (got < sizeof number - 1 &&
-	       ((n = read (fds[0], number + got, sizeof number - 1 - got)) > 0 ||
-	        (n < 0 && errno == EINTR))) {
+	return TRUE;
+}
+
+static void
+stop_server (pid_t server)
+{
+	kill (server, SIGTERM);
+	waitpid (server, NULL, 0);
+}
+
+/* The number and a newline, written once the server is listening. FALSE when it never came. */
+static gboolean
+read_display_number (int fd, char *number, size_t size)
+{
+	size_t got = 0;
+	ssize_t n;
+
+	while (got < size - 1 && ((n = read (fd, number + got, size - 1 - got)) > 0 || (n < 0 && errno == EINTR))) {
 		if (n > 0) {
 			got += (size_t) n;
 			if (memchr (number, '\n', got) != NULL) {
@@ -658,30 +725,21 @@ own_display_by_hand (const char *screen)
 			}
 		}
 	}
-	close (fds[0]);
 	number[got] = '\0';
 	if (got == 0 || number[0] < '0' || number[0] > '9') {
-		kill (server, SIGTERM);
-		waitpid (server, NULL, 0);
-		return;
+		return FALSE;
 	}
 	number[strcspn (number, "\n")] = '\0';
 
-	child = fork ();
-	if (child < 0) {
-		kill (server, SIGTERM);
-		waitpid (server, NULL, 0);
-		return;
-	}
-	if (child == 0) {
-		char *display = g_strconcat (":", number, NULL);
+	return TRUE;
+}
 
-		/* The keeper _exits, so dirs made before the fork are this copy's. */
-		made_by = getpid ();
-		g_setenv ("DISPLAY", display, TRUE);
-		g_free (display);
-		return;
-	}
+/* The keeper's part: waits for the test, takes the server down and ends the way the test did. */
+G_GNUC_NORETURN static void
+keep_until_done (pid_t child, pid_t server)
+{
+	int status;
+	pid_t waited;
 
 	kept_child = child;
 	signal (SIGTERM, pass_on);
@@ -689,19 +747,47 @@ own_display_by_hand (const char *screen)
 	signal (SIGHUP, pass_on);
 	while ((waited = waitpid (child, &status, 0)) < 0 && errno == EINTR) {
 	}
-	kill (server, SIGTERM);
-	waitpid (server, NULL, 0);
+	stop_server (server);
 	if (waited < 0) {
 		_exit (1);
 	}
 
-	/* Die the way the test did, so a crash still reads as one. _exit, since
-	   the scratch dirs and the rest are the child's to clean up. */
+	/* Die the way the test did, so a crash still reads as one. _exit, since the scratch dirs and the rest are the child's to clean up. */
 	if (WIFSIGNALED (status)) {
 		signal (WTERMSIG (status), SIG_DFL);
 		raise (WTERMSIG (status));
 	}
 	_exit (WIFEXITED (status) ? WEXITSTATUS (status) : 1);
+}
+
+/* No xvfb-run, which is Debian's and not on the BSDs. This process stays behind as the server's keeper while a forked copy runs the test. Returns in that copy, or here on any failure. */
+static void
+own_display_by_hand (const char *screen)
+{
+	char number[32];
+	g_autofree char *display = NULL;
+	gboolean listening;
+	pid_t server = -1, child;
+	int fd = -1;
+
+	if (!start_xvfb (screen, &server, &fd)) {
+		return;
+	}
+	listening = read_display_number (fd, number, sizeof number);
+	close (fd);
+	child = listening ? fork () : -1;
+	if (child < 0) {
+		stop_server (server);
+		return;
+	}
+	if (child > 0) {
+		keep_until_done (child, server);
+	}
+
+	/* The keeper _exits, so dirs made before the fork are this copy's. */
+	made_by = getpid ();
+	display = g_strconcat (":", number, NULL);
+	g_setenv ("DISPLAY", display, TRUE);
 }
 #endif
 

@@ -117,6 +117,22 @@ test_missing_server (void)
 	g_object_unref (root);
 }
 
+/* A stray % is no way to say the whole network. Refused or shown under its own
+ * name, either will do. */
+static void
+test_stray_percent (void)
+{
+	GFile *file = g_file_new_for_uri ("network:///FILE%ZZ");
+	GError *error = NULL;
+	GFileInfo *info = g_file_query_info (file, "standard::*", 0, NULL, &error);
+
+	check (info != NULL || error != NULL);
+	check (info == NULL || g_strcmp0 (g_file_info_get_display_name (info), "FILE%ZZ") == 0);
+	g_clear_error (&error);
+	g_clear_object (&info);
+	g_object_unref (file);
+}
+
 /* The neighborhood, against what the machine says about itself. With no network
  * the enumeration still succeeds and hands back an empty list, so this is the
  * check that the empty list isn't passed off as a loaded folder. */
@@ -167,6 +183,43 @@ test_root_against_the_machine (void)
 	g_object_unref (root);
 }
 
+/* A share is a link to its UNC path - that is what makes opening one work
+ * through the activation nemo already had. Whether it opened. */
+static gboolean
+check_share (GFileInfo *info, const char *host)
+{
+	const char *target_uri = g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI);
+	g_autoptr (GFile) target = NULL;
+	g_autoptr (GFileInfo) reached = NULL;
+	g_autofree char *lowered = NULL;
+	g_autofree char *wanted = g_ascii_strdown (host, -1);
+
+	check (g_file_info_get_file_type (info) == G_FILE_TYPE_SHORTCUT);
+	check (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK));
+	check (target_uri != NULL);
+	if (target_uri == NULL) {
+		return FALSE;
+	}
+
+	/* Every share the enumeration offered has to sit under the server it was
+	 * listed beneath, or the uri built for it names some other machine
+	 * entirely. The 2 aren't comparable as files - the share is
+	 * network:///HOST and its target is a UNC path - so the host name is what
+	 * is checked. */
+	lowered = g_ascii_strdown (target_uri, -1);
+	check (strstr (lowered, wanted) != NULL);
+
+	target = g_file_new_for_uri (target_uri);
+	reached = g_file_query_info (target, "standard::type", 0, NULL, NULL);
+	if (reached == NULL) {
+		/* An empty optical drive shares fine and opens to nothing, so name
+		 * it rather than counting it silently against the backend. */
+		g_print ("  share %s did not open (%s)\n", g_file_info_get_display_name (info), target_uri);
+	}
+
+	return reached != NULL;
+}
+
 /* Browse a server that is there, if this box is one. Enumeration is the
  * half the uri checks can't test, and a share only proves anything if it can
  * be followed - so the target each one points at is opened for real. Skips, out
@@ -209,51 +262,8 @@ test_live_shares (void)
 	}
 
 	while ((info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
-		const char *target_uri;
-
 		shares++;
-
-		/* A share is a link to its UNC path - that is what makes opening
-		 * one work through the activation nemo already had. */
-		check (g_file_info_get_file_type (info) == G_FILE_TYPE_SHORTCUT);
-		check (g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_IS_SYMLINK));
-
-		target_uri = g_file_info_get_attribute_string (
-			info, G_FILE_ATTRIBUTE_STANDARD_TARGET_URI);
-		check (target_uri != NULL);
-
-		if (target_uri != NULL) {
-			GFile *target = g_file_new_for_uri (target_uri);
-			GFileInfo *reached;
-			char *lowered = g_ascii_strdown (target_uri, -1);
-			char *wanted = g_ascii_strdown (host, -1);
-
-			/* Every share the enumeration offered has to sit under
-			 * the server it was listed beneath, or the uri built for
-			 * it names some other machine entirely. The 2 aren't
-			 * comparable as files - the share is network:///HOST and
-			 * its target is a UNC path - so the host name is what is
-			 * checked. */
-			check (strstr (lowered, wanted) != NULL);
-			g_free (lowered);
-			g_free (wanted);
-
-			reached = g_file_query_info (target, "standard::type",
-						     0, NULL, NULL);
-			if (reached != NULL) {
-				followed++;
-				g_object_unref (reached);
-			} else {
-				/* An empty optical drive shares fine and opens
-				 * to nothing, so name it rather than counting
-				 * it silently against the backend. */
-				g_print ("  share %s did not open (%s)\n",
-					 g_file_info_get_display_name (info),
-					 target_uri);
-			}
-			g_object_unref (target);
-		}
-
+		followed += check_share (info, host);
 		g_object_unref (info);
 	}
 
@@ -447,13 +457,11 @@ test_unc_servers (void)
 	check (server == NULL);
 }
 
-int
-main (void)
+static void
+test_child_uris (void)
 {
 	GFile *root, *server;
 	char *a, *b, *uri;
-
-	nemo_network_win32_register ();
 
 	uri = child_uri ("FILESRV", NULL);
 	check (g_strcmp0 (uri, "network:///FILESRV") == 0);
@@ -490,11 +498,19 @@ main (void)
 	}
 	g_object_unref (server);
 	g_object_unref (root);
+}
 
+int
+main (void)
+{
+	nemo_network_win32_register ();
+
+	test_child_uris ();
 	test_smb_addresses ();
 	test_unc_servers ();
 	test_error_wording ();
 	test_missing_server ();
+	test_stray_percent ();
 	test_root_against_the_machine ();
 	test_live_shares ();
 

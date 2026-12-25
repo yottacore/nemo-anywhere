@@ -183,6 +183,25 @@ same_color (const GdkRGBA *a, const GdkRGBA *b)
 	       fabs (a->blue - b->blue) < 0.005 && fabs (a->alpha - b->alpha) < 0.005;
 }
 
+/* Returns: (transfer full): let go of with drop_theme */
+static GtkCssProvider *
+add_theme (const char *css)
+{
+	GtkCssProvider *theme = gtk_css_provider_new ();
+
+	gtk_css_provider_load_from_data (theme, css, -1, NULL);
+	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (theme), GTK_STYLE_PROVIDER_PRIORITY_SETTINGS);
+
+	return theme;
+}
+
+static void
+drop_theme (GtkCssProvider *theme)
+{
+	gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (theme));
+	g_object_unref (theme);
+}
+
 static void
 test_tree_view (void)
 {
@@ -191,14 +210,9 @@ test_tree_view (void)
 	GdkRGBA base, selected, want, got;
 
 	/* A theme that paints its own strong hover, which has to lose. */
-	theme = gtk_css_provider_new ();
-	gtk_css_provider_load_from_data (theme,
-		"treeview.view { background-color: #FFFFFF; }"
-		"treeview.view:selected { background-color: #1A73E8; }"
-		"treeview.view:hover { background-color: #FF00FF; }", -1, NULL);
-	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-						   GTK_STYLE_PROVIDER (theme),
-						   GTK_STYLE_PROVIDER_PRIORITY_SETTINGS);
+	theme = add_theme ("treeview.view { background-color: #FFFFFF; }"
+			   "treeview.view:selected { background-color: #1A73E8; }"
+			   "treeview.view:hover { background-color: #FF00FF; }");
 
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	tree_view = gtk_tree_view_new ();
@@ -222,9 +236,7 @@ test_tree_view (void)
 	check (hover_background (tree_view, &got) && same_color (&got, &want));
 
 	gtk_widget_destroy (window);
-	gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (),
-						      GTK_STYLE_PROVIDER (theme));
-	g_object_unref (theme);
+	drop_theme (theme);
 }
 
 /* Row shading takes the setting first, then the theme's nemo_row_shading,
@@ -236,11 +248,7 @@ test_shading (void)
 	GtkWidget *window, *tree_view;
 	GdkRGBA want, got;
 
-	theme = gtk_css_provider_new ();
-	gtk_css_provider_load_from_data (theme, "treeview.view { color: #204060; }", -1, NULL);
-	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-						   GTK_STYLE_PROVIDER (theme),
-						   GTK_STYLE_PROVIDER_PRIORITY_SETTINGS);
+	theme = add_theme ("treeview.view { color: #204060; }");
 
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	tree_view = gtk_tree_view_new ();
@@ -272,9 +280,7 @@ test_shading (void)
 
 	nemo_config_reset (nemo_list_view_preferences, NEMO_PREFERENCES_LIST_VIEW_ROW_SHADING_COLOR);
 	gtk_widget_destroy (window);
-	gtk_style_context_remove_provider_for_screen (gdk_screen_get_default (),
-						      GTK_STYLE_PROVIDER (theme));
-	g_object_unref (theme);
+	drop_theme (theme);
 }
 
 int

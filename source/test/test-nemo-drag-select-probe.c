@@ -32,8 +32,6 @@
  * "done" at the end. Every file drag is canceled, so nothing moves. */
 
 #include <dlfcn.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
@@ -42,19 +40,24 @@
 #endif
 #include <eel/eel-canvas.h>
 
+#include "test-probe-icons.h"
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 #define BUTTON_MASK(b) (GDK_BUTTON1_MASK << ((b) - 1))
 
 static FILE           *out;
-static const char     *folder_name;
+static char           *folder_name;
 static gboolean        list_mode;
 static gboolean        classic;
 static gboolean        anywhere;
-static int             drag_part;
+static int             drag_part;	/* of the step, for one that takes some ticks */
 static GtkWidget      *window;
 static GtkWidget      *pane;
 static GdkWindow      *bin;
 static int             step;
 static int             waited;
+static int             ticks;
 static int             drags;
 static gboolean        dragging;
 static int             bands;
@@ -71,82 +74,14 @@ static gboolean        finished;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 static void
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	finished = TRUE;
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkWidget *
-shown_menu (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		GtkWidget *child = gtk_bin_get_child (GTK_BIN (l->data));
-
-		if (GTK_IS_MENU (child) && gtk_widget_get_mapped (child)) {
-			found = child;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-static void
-close_menu (void)
-{
-	GtkWidget *menu = shown_menu ();
-
-	if (menu != NULL) {
-		gtk_menu_shell_deactivate (GTK_MENU_SHELL (menu));
-	}
 }
 
 /* The pointer goes where each event says too, since the icon view's band
@@ -190,23 +125,6 @@ send (GdkWindow *window_for, GdkEventType type, guint button, double x, double y
 	gdk_event_free (event);
 }
 
-/* GDK keeps a closed menu's grab on record until the X server has processed
-   the ungrab, and until then GTK sends each click to the menu's window, not
-   the view (#2026102413432024). A band's grab lasts while the button is down
-   from one step to the next and sends nothing elsewhere, so it is left alone
-   (#2026102507531487). */
-static gboolean
-grab_held (void)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkSeat *seat = gdk_display_get_default_seat (display);
-
-	return gtk_grab_get_current () != NULL ||
-	       (held == 0 &&
-		(gdk_display_device_is_grabbed (display, gdk_seat_get_pointer (seat)) ||
-		 gdk_display_device_is_grabbed (display, gdk_seat_get_keyboard (seat))));
-}
-
 /* The icon view sends a press to the item the pointer last moved over, as
    it always has by then, so the pointer gets there first. */
 static void
@@ -226,7 +144,7 @@ press_and_move (GdkWindow *window_for, guint button, guint modifiers,
 
 	drags = 0;
 	bands = 0;
-	close_menu ();
+	test_probe_close_menu ();
 	press (window_for, button, x0, y0, modifiers);
 	for (i = 1; i <= 4; i++) {
 		send (window_for, GDK_MOTION_NOTIFY, 0, x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4,
@@ -249,7 +167,7 @@ release (GdkWindow *window_for, guint button, guint modifiers, double x, double 
    FALSE until it's done, and TRUE at once without XTest, with no drag made,
    which is a failure said once, or the steps after it pass on nothing. */
 static gboolean
-x_drag (guint button, double x0, double y0, double x1, double y1)
+x_drag (G_GNUC_UNUSED guint button, G_GNUC_UNUSED double x0, G_GNUC_UNUSED double y0, G_GNUC_UNUSED double x1, G_GNUC_UNUSED double y1)
 {
 #ifdef GDK_WINDOWING_X11
 	static gboolean tried;
@@ -273,7 +191,6 @@ x_drag (guint button, double x0, double y0, double x1, double y1)
 			report (FALSE, "XTest is there for the real-input drags");
 			said = TRUE;
 		}
-		drag_part = 0;
 		return TRUE;
 	}
 
@@ -282,7 +199,7 @@ x_drag (guint button, double x0, double y0, double x1, double y1)
 	if (part == 0) {
 		drags = 0;
 		bands = 0;
-		close_menu ();
+		test_probe_close_menu ();
 		fake_motion (xdisplay, -1, origin_x + (int) x0, origin_y + (int) y0, CurrentTime);
 	} else if (part == 1) {
 		fake_button (xdisplay, button, True, CurrentTime);
@@ -298,13 +215,11 @@ x_drag (guint button, double x0, double y0, double x1, double y1)
 			gtk_drag_cancel (drag_context);
 			g_clear_object (&drag_context);
 		}
-		drag_part = 0;
 		return TRUE;
 	}
 	gdk_display_flush (display);
 	return FALSE;
 #else
-	(void) button; (void) x0; (void) y0; (void) x1; (void) y1;
 	return TRUE;
 #endif
 }
@@ -329,155 +244,22 @@ band_started_cb (void)
 	bands++;
 }
 
-/* Rows by number, or icons by their place among the accessible children. */
-static int
-item_count (void)
-{
-	if (list_mode) {
-		GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-
-		return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
-	}
-	return atk_object_get_n_accessible_children (gtk_widget_get_accessible (pane));
-}
-
-static void
-select_items (const int *items)
-{
-	if (list_mode) {
-		GtkTreeSelection *selection = gtk_tree_view_get_selection (GTK_TREE_VIEW (pane));
-
-		gtk_tree_selection_unselect_all (selection);
-		for (; *items >= 0; items++) {
-			GtkTreePath *path = gtk_tree_path_new_from_indices (*items, -1);
-
-			gtk_tree_selection_select_path (selection, path);
-			gtk_tree_path_free (path);
-		}
-	} else {
-		AtkSelection *selection = ATK_SELECTION (gtk_widget_get_accessible (pane));
-
-		atk_selection_clear_selection (selection);
-		for (; *items >= 0; items++) {
-			atk_selection_add_selection (selection, *items);
-		}
-	}
-}
-
-static gboolean
-is_selected (int item)
-{
-	if (list_mode) {
-		GtkTreePath *path = gtk_tree_path_new_from_indices (item, -1);
-		gboolean selected = gtk_tree_selection_path_is_selected
-			(gtk_tree_view_get_selection (GTK_TREE_VIEW (pane)), path);
-
-		gtk_tree_path_free (path);
-		return selected;
-	}
-	return atk_selection_is_child_selected (ATK_SELECTION (gtk_widget_get_accessible (pane)), item);
-}
-
-/* "1,3,4" */
-static char *
-selected_list (void)
-{
-	GString *list = g_string_new (NULL);
-	int i;
-
-	for (i = 0; i < item_count (); i++) {
-		if (is_selected (i)) {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
-		}
-	}
-	return g_string_free (list, FALSE);
-}
-
-/* Nemo Anywhere's checkmarks are the list view's first column, the one with
-   no column-id. */
-static GtkTreeViewColumn *
-checkmark_column (void)
-{
-	GtkTreeViewColumn *first = gtk_tree_view_get_column (GTK_TREE_VIEW (pane), 0);
-
-	return first != NULL && g_object_get_data (G_OBJECT (first), "column-id") == NULL ? first : NULL;
-}
-
-/* The rows with a mark, as selected_list puts them. */
-static char *
-marked_list (void)
-{
-	GtkTreeViewColumn *column = checkmark_column ();
-	GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-	GString *list = g_string_new (NULL);
-	GtkTreeIter iter;
-	GList *cells;
-	int row = 0;
-
-	if (column == NULL || model == NULL || !gtk_tree_model_get_iter_first (model, &iter)) {
-		return g_string_free (list, FALSE);
-	}
-	cells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (column));
-	do {
-		char *text = NULL;
-
-		gtk_tree_view_column_cell_set_cell_data (column, model, &iter, FALSE, FALSE);
-		g_object_get (cells->data, "text", &text, NULL);
-		if (text != NULL && text[0] != '\0') {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", row);
-		}
-		g_free (text);
-		row++;
-	} while (gtk_tree_model_iter_next (model, &iter));
-	g_list_free (cells);
-	return g_string_free (list, FALSE);
-}
-
-static EelCanvasItem *
-canvas_item (int item)
-{
-	AtkObject *child = atk_object_ref_accessible_child (gtk_widget_get_accessible (pane), item);
-	GObject *object = ATK_IS_GOBJECT_ACCESSIBLE (child) ?
-		atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child)) : NULL;
-
-	g_object_unref (child);
-	return (EelCanvasItem *) object;
-}
-
-/* The icons with a mark, as selected_list puts them. */
-static char *
-icon_marked_list (void)
-{
-	GString *list = g_string_new (NULL);
-	int i;
-
-	for (i = 0; i < item_count (); i++) {
-		gboolean marked = FALSE;
-
-		g_object_get (canvas_item (i), "dim-checkmark", &marked, NULL);
-		if (marked) {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
-		}
-	}
-	return g_string_free (list, FALSE);
-}
-
 /* Under Nemo Anywhere the marks are part of every check in all 3 views, and
    under the other models the icon and compact views have none. */
 static char *
 marks (void)
 {
 	if (list_mode) {
-		return anywhere ? marked_list () : NULL;
+		return anywhere ? test_probe_marked_rows (pane) : NULL;
 	}
-	return icon_marked_list ();
+	return test_probe_marked_icons (pane);
 }
 
 /* For a check that doesn't name the whole selection. */
 static gboolean
 marks_follow (void)
 {
-	char *got = selected_list ();
+	char *got = test_probe_selection (pane);
 	char *marked = marks ();
 	gboolean follow = marked == NULL || strcmp (marked, anywhere ? got : "") == 0;
 
@@ -489,7 +271,7 @@ marks_follow (void)
 static void
 check_selection (const char *want, const char *what)
 {
-	char *got = selected_list ();
+	char *got = test_probe_selection (pane);
 	char *marked = marks ();
 	char *line = marked != NULL ?
 		g_strdup_printf ("%s (selected %s, marked %s, want %s)", what, got, marked, want) :
@@ -535,7 +317,7 @@ blank_x (void)
 {
 	GtkTreeView *tree_view = GTK_TREE_VIEW (pane);
 	/* Nemo Anywhere's checkmarks come ahead of Name. */
-	GtkTreeViewColumn *column = gtk_tree_view_get_column (tree_view, checkmark_column () != NULL ? 2 : 1);
+	GtkTreeViewColumn *column = gtk_tree_view_get_column (tree_view, test_probe_checkmark_column (pane) != NULL ? 2 : 1);
 	GtkTreePath *path = gtk_tree_path_new_from_indices (0, -1);
 	GdkRectangle cell;
 
@@ -551,7 +333,7 @@ checks_x (void)
 	GtkTreePath *path = gtk_tree_path_new_from_indices (0, -1);
 	GdkRectangle cell;
 
-	gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, checkmark_column (), &cell);
+	gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, test_probe_checkmark_column (pane), &cell);
 	gtk_tree_path_free (path);
 	return cell.x + cell.width / 2;
 }
@@ -559,65 +341,20 @@ checks_x (void)
 static void
 icon_center (int item, double *x, double *y)
 {
-	EelCanvasItem *icon = canvas_item (item);
+	EelCanvasItem *icon = test_probe_icon_item (pane, item);
 
 	g_assert (icon != NULL);
 	*x = (icon->x1 + icon->x2) / 2;
 	*y = (icon->y1 + icon->y2) / 2;
 }
 
-/* The spot in sight nearest to (near_x, near_y) that is clear of every icon. */
 static gboolean
-icon_blank (double near_x, double near_y, double *x, double *y)
+watch_pane (void)
 {
-	AtkObject *accessible = gtk_widget_get_accessible (pane);
-	int n = atk_object_get_n_accessible_children (accessible);
-	int left = (int) gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (pane)));
-	int top = (int) gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (pane)));
-	int width = gtk_widget_get_allocated_width (pane);
-	int height = gtk_widget_get_allocated_height (pane);
-	double best = -1;
-	int px, py, i;
-
-	for (py = top + 8; py < top + height - 8; py += 8) {
-		for (px = left + 8; px < left + width - 8; px += 8) {
-			gboolean clear = TRUE;
-			double distance;
-
-			for (i = 0; i < n && clear; i++) {
-				AtkObject *child = atk_object_ref_accessible_child (accessible, i);
-				EelCanvasItem *item = (EelCanvasItem *)
-					atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child));
-
-				clear = px < item->x1 - 8 || px > item->x2 + 8 ||
-					py < item->y1 - 8 || py > item->y2 + 8;
-				g_object_unref (child);
-			}
-			distance = (px - near_x) * (px - near_x) + (py - near_y) * (py - near_y);
-			if (clear && (best < 0 || distance < best)) {
-				best = distance;
-				*x = px;
-				*y = py;
-			}
-		}
-	}
-
-	return best >= 0;
-}
-
-static gboolean
-find_pane (void)
-{
-	GtkWidget *view = find_widget (window, "NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	if (child == NULL || !gtk_widget_get_mapped (child)) {
+	pane = test_probe_view (window, list_mode);
+	if (pane == NULL) {
 		return FALSE;
 	}
-	if (list_mode ? !GTK_IS_TREE_VIEW (child) : !is_a (child, "NemoIconContainer")) {
-		return FALSE;
-	}
-	pane = child;
 	bin = list_mode ? gtk_tree_view_get_bin_window (GTK_TREE_VIEW (pane))
 			: gtk_layout_get_bin_window (GTK_LAYOUT (pane));
 	g_signal_connect (pane, "drag-begin", G_CALLBACK (drag_begin_cb), NULL);
@@ -633,40 +370,16 @@ find_pane (void)
 static GtkTreeView *
 side_tree (void)
 {
-	GtkWidget *side = find_widget (window, list_mode ? "NemoPlacesSidebar" : "FMTreeView");
-	GtkWidget *tree = side != NULL ? find_widget (side, "GtkTreeView") : NULL;
+	GtkWidget *side = test_probe_find (window, list_mode ? "NemoPlacesSidebar" : "FMTreeView", TRUE);
+	GtkWidget *tree = side != NULL ? test_probe_find (side, "GtkTreeView", TRUE) : NULL;
 
 	return GTK_IS_TREE_VIEW (tree) ? GTK_TREE_VIEW (tree) : NULL;
-}
-
-/* The toolbar button behind an action. */
-static void
-find_action_cb (GtkWidget *widget, gpointer data)
-{
-	gpointer *find = data;
-
-	if (find[1] != NULL) {
-		return;
-	}
-	if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget)) {
-		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-		GtkAction *action = gtk_activatable_get_related_action (GTK_ACTIVATABLE (widget));
-
-		if (action != NULL && g_strcmp0 (gtk_action_get_name (action), find[0]) == 0) {
-			find[1] = widget;
-			return;
-		}
-		G_GNUC_END_IGNORE_DEPRECATIONS
-	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_action_cb, data);
-	}
 }
 
 static void
 find_lists_cb (GtkWidget *widget, gpointer data)
 {
-	if (is_a (widget, "NemoView") && gtk_widget_get_mapped (widget) &&
+	if (test_probe_is_a (widget, "NemoView") && gtk_widget_get_mapped (widget) &&
 	    GTK_IS_TREE_VIEW (gtk_bin_get_child (GTK_BIN (widget)))) {
 		*(GList **) data = g_list_append (*(GList **) data, gtk_bin_get_child (GTK_BIN (widget)));
 	} else if (GTK_IS_CONTAINER (widget)) {
@@ -701,813 +414,852 @@ pane_is_active (GtkWidget *widget)
 					     "nemo-inactive-pane");
 }
 
+/* The side pane's first real row, which in Places is under a heading. */
+static double
+side_row_y (GtkTreeView *tree)
+{
+	GtkTreePath *path = list_mode ? gtk_tree_path_new_from_indices (0, 0, -1) : gtk_tree_path_new_from_indices (0, -1);
+	GdkRectangle area;
+
+	gtk_tree_view_get_background_area (tree, path, NULL, &area);
+	gtk_tree_path_free (path);
+	return area.y + area.height / 2;
+}
+
 static const int none[] = { -1 };
 static const int first[] = { 0, -1 };
 static const int first_and_fourth[] = { 0, 3, -1 };
 static const int second_to_fourth[] = { 1, 2, 3, -1 };
 static const int second[] = { 1, -1 };
 
-/* Each step waits on what the one before set going, up to 10 seconds. No
-   2 presses in a row hit one item, which would be a double click. */
-static gboolean
-list_tick (void)
+#define CTRL  GDK_CONTROL_MASK
+#define SHIFT GDK_SHIFT_MASK
+
+typedef enum { NAME, BLANK, CHECKS } Column;
+
+/* In place of a row, a spot under the last of the 8. */
+#define BELOW 8
+
+static double
+column_x (Column column)
 {
-	GtkTreeView *tree = side_tree ();
+	return column == CHECKS ? checks_x () : column == BLANK ? blank_x () : 40;
+}
+
+static double
+below_rows (void)
+{
+	GtkTreePath *path = gtk_tree_path_new_from_indices (test_probe_item_count (pane) - 1, -1);
 	GdkRectangle area;
-	GtkTreePath *path;
-	double below;
 
-	switch (step) {
-	case 1:
-		select_items (none);
-		report (gtk_tree_view_is_blank_at_pos (GTK_TREE_VIEW (pane), (int) blank_x (), (int) row_y (2),
-						       NULL, NULL, NULL, NULL),
-			"the spot pressed in the Size column is blank");
-		press_and_move (bin, 1, 0, blank_x (), row_y (2), blank_x (), row_y (4));
-		release (bin, 1, 0, blank_x (), row_y (4));
-		if (classic) {
-			/* From upstream's source: the blank part of the one row the
-			   press selected lets GtkTreeView band. Not seen there, as its
-			   Size column wasn't blank at this spot. */
-			report (drags == 0, "a plain drag from a blank spot on a row not selected bands");
-			check_selection ("2,3,4", "from the row pressed");
-		} else {
-			report (drags == 1, "a plain drag from a blank spot on a row drags files");
-			check_selection ("2", "and the row pressed is selected at once");
-		}
-		break;
-	case 2:
-		select_items (second_to_fourth);
-		press_and_move (bin, 1, 0, 40, row_y (1), 40, row_y (5));
-		release (bin, 1, 0, 40, row_y (5));
-		report (drags == 1, "a plain drag from a selected row drags files");
-		check_selection ("1,2,3", "and keeps every selected row");
-		break;
-	case 3:
-		select_items (first);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, blank_x (), row_y (3), blank_x (), row_y (5));
-		release (bin, 1, GDK_SHIFT_MASK, blank_x (), row_y (5));
-		if (classic) {
-			report (drags == 1, "Shift and a drag from a row not selected drags files");
-			check_selection ("0,1,2,3", "after picking the run from the cursor at once");
-		} else {
-			report (drags == 0, "Shift and a drag from a row not selected drags no files");
-			check_selection ("3,4,5", "and bands, in place of the selection");
-		}
-		break;
-	case 4:
-		select_items (first);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, 40, row_y (4), 40, row_y (6));
-		release (bin, 1, GDK_CONTROL_MASK, 40, row_y (6));
-		if (classic) {
-			report (drags == 1, "Ctrl and a drag from a row not selected drags files");
-			check_selection ("0,4", "after adding the row at once");
-		} else {
-			report (drags == 0, "Ctrl and a drag from a row not selected drags no files");
-			check_selection ("0,4,5,6", "and bands, adding to the selection");
-		}
-		break;
-	case 5:
-		/* Each drag needs a tick of its own to let go. */
-		switch (drag_part++) {
-		case 0:
-			select_items (first_and_fourth);
-			press_and_move (bin, 1, GDK_CONTROL_MASK, 40, row_y (3), 40, row_y (6));
-			release (bin, 1, GDK_CONTROL_MASK, 40, row_y (6));
-			report (drags == 1, "Ctrl and a drag from a selected row drags files");
-			check_selection ("0,3", "and keeps the selection");
-			if (anywhere) {
-				return FALSE;
-			}
-			break;
-		case 1:
-			/* #2026111019540307. Another row, so it's no double click. */
-			select_items (first_and_fourth);
-			press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, 40, row_y (0), 40, row_y (6));
-			release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, 40, row_y (6));
-			report (drags == 1, "Ctrl+Shift and a drag from a selected row drags files");
-			check_selection ("0,3", "and keeps the selection");
-			return FALSE;
-		case 2:
-			/* #2026111913460865 */
-			select_items (first_and_fourth);
-			press_and_move (bin, 1, GDK_SHIFT_MASK, 40, row_y (3), 40, row_y (6));
-			release (bin, 1, GDK_SHIFT_MASK, 40, row_y (6));
-			report (drags == 1, "Shift and a drag from a selected row drags files");
-			check_selection ("0,3", "and keeps the selection");
-			return FALSE;
-		default:
-			/* The anchor goes to row 2. The run waits for the release. */
-			press (bin, 1, 40, row_y (1), 0);
-			release (bin, 1, 0, 40, row_y (1));
-			press (bin, 1, 40, row_y (5), GDK_CONTROL_MASK);
-			release (bin, 1, GDK_CONTROL_MASK, 40, row_y (5));
-			press (bin, 1, 40, row_y (2), GDK_CONTROL_MASK);
-			release (bin, 1, GDK_CONTROL_MASK, 40, row_y (2));
-			press (bin, 1, 40, row_y (5), GDK_SHIFT_MASK);
-			check_selection ("1,2,5", "Shift and a press on a selected row keep the selection");
-			release (bin, 1, GDK_SHIFT_MASK, 40, row_y (5));
-			check_selection ("2,3,4,5", "and the release picks the run from the anchor");
-			break;
-		}
-		drag_part = 0;
-		break;
-	case 6:
-		select_items (none);
-		path = gtk_tree_path_new_from_indices (item_count () - 1, -1);
-		gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
-		gtk_tree_path_free (path);
-		below = area.y + area.height + 20;
-		if (below >= gdk_window_get_height (bin)) {
-			report (FALSE, "there is room below the rows");
-			break;
-		}
-		press_and_move (bin, 1, 0, 40, below, 40, row_y (item_count () - 3));
-		release (bin, 1, 0, 40, row_y (item_count () - 3));
-		report (drags == 0, "a drag below the rows drags no files");
-		{
-			char *want = g_strdup_printf ("%d,%d,%d", item_count () - 3,
-						      item_count () - 2, item_count () - 1);
+	gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
+	gtk_tree_path_free (path);
+	return area.y + area.height + 20;
+}
 
-			check_selection (want, "and bands up into them");
-			g_free (want);
-		}
-		break;
-	case 7:
-		close_menu ();
-		select_items (second);
-		press (bin, 3, 40, row_y (4), 0);
-		break;
-	case 8:
-		report ((shown_menu () != NULL) == classic,
-			classic ? "a right press opens the menu at once" :
-				  "a right press opens no menu while the button is down");
-		check_selection ("4", "and selects the row it is on");
-		send (bin, GDK_BUTTON_RELEASE, 3, 40, row_y (4), GDK_BUTTON3_MASK);
-		break;
-	case 9:
-		if (shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, classic ? "and it stays open when the button comes up" :
-				       "the menu opens when the button comes up");
-		close_menu ();
-		break;
-	case 10:
-		select_items (none);
-		press_and_move (bin, 3, 0, 40, row_y (1), 40, row_y (3));
-		release (bin, 3, 0, 40, row_y (3));
-		break;
-	case 11:
-		if (classic) {
-			report (shown_menu () != NULL && drags == 0, "a right drag opens the menu and drags no files");
-			check_selection ("1", "and selects the row pressed alone");
-		} else {
-			report (shown_menu () == NULL && drags == 0, "a right drag opens no menu and drags no files");
-			check_selection ("1,2,3", "and bands");
-		}
-		close_menu ();
-		break;
-	case 12:
-		if (tree == NULL) {
-			report (FALSE, "Places is showing");
-			finish ();
-			return TRUE;
-		}
-		path = gtk_tree_path_new_from_indices (0, 0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		press (gtk_tree_view_get_bin_window (tree), 3, 30, area.y + area.height / 2, 0);
-		break;
-	case 13:
-		/* Upstream opens it on the press. Places isn't part of the
-		   selection model, so it waits for the release in every one. */
-		report (shown_menu () == NULL, "a right press in Places opens no menu while the button is down");
-		path = gtk_tree_path_new_from_indices (0, 0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		send (gtk_tree_view_get_bin_window (tree), GDK_BUTTON_RELEASE, 3, 30,
-		      area.y + area.height / 2, GDK_BUTTON3_MASK);
-		break;
-	case 14:
-		if (shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, "and opens it when the button comes up");
-		close_menu ();
-		break;
-	case 15: {
-		gpointer find[2] = { (gpointer) "Show Hide Extra Pane", NULL };
+static double
+spot_y (int row)
+{
+	return row == BELOW ? below_rows () : row_y (row);
+}
 
-		find_action_cb (window, find);
-		if (find[1] == NULL) {
-			report (FALSE, "the extra pane button is showing");
-			finish ();
-			return TRUE;
-		}
-		gtk_button_clicked (GTK_BUTTON (find[1]));
-		break;
-	}
-	case 16: {
-		GtkWidget *other = other_list ();
-		GdkEvent *event;
-		gboolean handled;
+static void
+click_row (Column column, int row, guint modifiers)
+{
+	press (bin, 1, column_x (column), row_y (row), modifiers);
+	release (bin, 1, modifiers, column_x (column), row_y (row));
+}
 
-		if (other == NULL || item_count () < 8) {
-			return FALSE;
-		}
-		/* A pane with a selection, made inactive the way a click there does. */
-		select_items (second);
-		event = gdk_event_new (GDK_FOCUS_CHANGE);
-		event->focus_change.window = g_object_ref (gtk_widget_get_window (other));
-		event->focus_change.in = TRUE;
-		g_signal_emit_by_name (other, "focus-in-event", event, &handled);
-		gdk_event_free (event);
-		break;
-	}
-	case 17:
-		report (!pane_is_active (pane), "the pane pressed in next is not the active one");
-		press_and_move (bin, 1, 0, blank_x (), row_y (5), blank_x (), row_y (7));
-		release (bin, 1, 0, blank_x (), row_y (7));
-		if (classic) {
-			report (drags == 0, "a drag in the pane that wasn't active only wakes it");
-			check_selection ("1", "and leaves its selection alone");
-		} else {
-			report (drags == 1, "a drag in the pane that wasn't active drags files at once");
-			check_selection ("5", "and the row pressed is selected");
-		}
-		report (pane_is_active (pane), "and that pane is the active one now");
-		if (!anywhere) {
-			finish ();
-			return TRUE;
-		}
-		break;
-	/* Every drag from Nemo Anywhere's checkmark column bands, selected row
-	   or not. */
-	case 18:
-		select_items (none);
-		if (checkmark_column () == NULL) {
+static void
+drag_rows (guint button, guint modifiers, Column column, int from, int to)
+{
+	press_and_move (bin, button, modifiers, column_x (column), spot_y (from), column_x (column), spot_y (to));
+	release (bin, button, modifiers, column_x (column), spot_y (to));
+}
+
+/* A drag down or up one column, and what it should have done. */
+typedef struct {
+	const int  *before;	/* selected first */
+	guint       button;
+	guint       modifiers;
+	Column      column;
+	int         from;
+	int         to;
+	int         drags;	/* of files */
+	const char *want;	/* selected after */
+	const char *what;
+	const char *then;
+} RowDrag;
+
+/* A right drag's menu would come after the release, so it gets a tick first, and none should come. */
+static gboolean
+row_drag (const RowDrag *drag)
+{
+	gboolean right = drag->button == 3;
+
+	if (!right || drag_part++ == 0) {
+		if (drag->column == CHECKS && test_probe_checkmark_column (pane) == NULL) {
 			report (FALSE, "the checkmark column is showing");
 			finish ();
 			return TRUE;
 		}
-		press_and_move (bin, 1, 0, checks_x (), row_y (1), checks_x (), row_y (3));
-		release (bin, 1, 0, checks_x (), row_y (3));
-		report (drags == 0, "a plain drag from the checkmark column drags no files");
-		check_selection ("1,2,3", "and bands from the row pressed");
-		break;
-	case 19:
-		select_items (second_to_fourth);
-		press_and_move (bin, 1, 0, checks_x (), row_y (2), checks_x (), row_y (5));
-		release (bin, 1, 0, checks_x (), row_y (5));
-		report (drags == 0, "a plain drag from the checkmark column of a selected row drags no files");
-		check_selection ("2,3,4,5", "and bands, in place of the selection");
-		break;
-	case 20:
-		/* The expanders are Name's, so this isn't a press on one. */
-		select_items (first);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, checks_x (), row_y (4), checks_x (), row_y (6));
-		release (bin, 1, GDK_SHIFT_MASK, checks_x (), row_y (6));
-		report (drags == 0, "Shift and a drag from the checkmark column drags no files");
-		check_selection ("4,5,6", "and bands, in place of the selection");
-		break;
-	case 21:
-		select_items (first_and_fourth);
-		press (bin, 1, checks_x (), row_y (3), 0);
-		release (bin, 1, 0, checks_x (), row_y (3));
-		check_selection ("3", "a click in the checkmark column of a selected row selects it alone");
-		break;
-	case 22:
-		select_items (second_to_fourth);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, checks_x (), row_y (2), checks_x (), row_y (5));
-		release (bin, 1, GDK_CONTROL_MASK, checks_x (), row_y (5));
-		report (drags == 0, "Ctrl and a drag from the checkmark column of a selected row drags no files");
-		check_selection ("1,2,3,4,5", "and bands, adding to the selection");
-		break;
-	case 23:
-		select_items (first_and_fourth);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, checks_x (), row_y (3), checks_x (), row_y (5));
-		release (bin, 1, GDK_SHIFT_MASK, checks_x (), row_y (5));
-		report (drags == 0, "Shift and a drag from the checkmark column of a selected row drags no files");
-		check_selection ("3,4,5", "and bands, in place of the selection");
-		break;
-	case 24:
-		select_items (second_to_fourth);
-		press_and_move (bin, 3, 0, checks_x (), row_y (2), checks_x (), row_y (4));
-		release (bin, 3, 0, checks_x (), row_y (4));
-		break;
-	case 25:
-		report (shown_menu () == NULL && drags == 0,
-			"a right drag from the checkmark column of a selected row opens no menu and drags no files");
-		check_selection ("2,3,4", "and bands, in place of the selection");
-		close_menu ();
-		break;
-	case 26:
-		select_items (second_to_fourth);
-		press_and_move (bin, 2, 0, checks_x (), row_y (2), checks_x (), row_y (5));
-		release (bin, 2, 0, checks_x (), row_y (5));
-		report (drags == 0, "a middle drag from the checkmark column of a selected row drags no files");
-		check_selection ("2,3,4,5", "and bands, in place of the selection");
-		break;
-	case 27:
-		select_items (first_and_fourth);
-		press (bin, 1, checks_x (), row_y (0), GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, checks_x (), row_y (0));
-		check_selection ("3", "Ctrl and a click in the checkmark column of a selected row unselects it");
-		break;
-	/* A band leaves the focus and the anchor on the last row it touched. */
-	case 28: {
-		int n = item_count ();
-		char *want = g_strdup_printf ("%d,%d,%d", n - 3, n - 2, n - 1);
-
-		select_items (none);
-		path = gtk_tree_path_new_from_indices (n - 1, -1);
-		gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
-		gtk_tree_path_free (path);
-		below = area.y + area.height + 20;
-		press_and_move (bin, 1, 0, checks_x (), row_y (n - 3), checks_x (), below);
-		release (bin, 1, 0, checks_x (), below);
-		check_selection (want, "a drag from the checkmark column down past the rows bands to the last row");
-		report (cursor_row () == n - 1, "and leaves the focus on the last row");
-		g_free (want);
-		break;
-	}
-	case 29: {
-		int n = item_count ();
-		char *want = g_strdup_printf ("%d,%d,%d,%d,%d", n - 5, n - 4, n - 3, n - 2, n - 1);
-
-		press (bin, 1, 40, row_y (n - 5), GDK_SHIFT_MASK);
-		release (bin, 1, GDK_SHIFT_MASK, 40, row_y (n - 5));
-		check_selection (want, "Shift and a click then pick the run from the last row");
-		g_free (want);
-		break;
-	}
-	case 30:
-		select_items (first);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, blank_x (), row_y (5), blank_x (), row_y (3));
-		release (bin, 1, GDK_CONTROL_MASK, blank_x (), row_y (3));
-		check_selection ("0,3,4,5", "Ctrl and a drag up from a row not selected bands, adding to the selection");
-		report (cursor_row () == 3, "and leaves the focus on the top row it reached");
-		break;
-	case 31:
-		press (bin, 1, 40, row_y (1), GDK_SHIFT_MASK);
-		release (bin, 1, GDK_SHIFT_MASK, 40, row_y (1));
-		check_selection ("1,2,3", "Shift and a click then pick the run from that row");
-		break;
-	/* Every band with Ctrl held adds (#2026111707591589). */
-	case 32: {
-		int n = item_count ();
-		char *want = g_strdup_printf ("0,%d,%d,%d", n - 3, n - 2, n - 1);
-
-		select_items (first);
-		path = gtk_tree_path_new_from_indices (n - 1, -1);
-		gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
-		gtk_tree_path_free (path);
-		below = area.y + area.height + 20;
-		press_and_move (bin, 1, GDK_CONTROL_MASK, 40, below, 40, row_y (n - 3));
-		release (bin, 1, GDK_CONTROL_MASK, 40, row_y (n - 3));
-		report (drags == 0, "Ctrl and a drag below the rows drags no files");
-		check_selection (want, "and bands, adding to the selection");
-		g_free (want);
-		break;
-	}
-	case 33:
-		select_items (first);
-		press_and_move (bin, 3, GDK_CONTROL_MASK, blank_x (), row_y (2), blank_x (), row_y (4));
-		release (bin, 3, GDK_CONTROL_MASK, blank_x (), row_y (4));
-		break;
-	case 34:
-		report (shown_menu () == NULL && drags == 0,
-			"Ctrl and a right drag from a row not selected opens no menu and drags no files");
-		check_selection ("0,2,3,4", "and bands, adding to the selection");
-		close_menu ();
-		break;
-	case 35: {
-		int n = item_count ();
-
-		select_items (first);
-		path = gtk_tree_path_new_from_indices (n - 1, -1);
-		gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
-		gtk_tree_path_free (path);
-		below = area.y + area.height + 20;
-		press_and_move (bin, 3, GDK_CONTROL_MASK, 40, below, 40, row_y (n - 3));
-		release (bin, 3, GDK_CONTROL_MASK, 40, row_y (n - 3));
-		break;
-	}
-	case 36: {
-		int n = item_count ();
-		char *want = g_strdup_printf ("0,%d,%d,%d", n - 3, n - 2, n - 1);
-
-		report (shown_menu () == NULL && drags == 0,
-			"Ctrl and a right drag below the rows opens no menu and drags no files");
-		check_selection (want, "and bands, adding to the selection");
-		g_free (want);
-		close_menu ();
-		break;
-	}
-	case 37:
-		select_items (first_and_fourth);
-		press_and_move (bin, 3, GDK_CONTROL_MASK, checks_x (), row_y (3), checks_x (), row_y (5));
-		release (bin, 3, GDK_CONTROL_MASK, checks_x (), row_y (5));
-		break;
-	case 38:
-		report (shown_menu () == NULL && drags == 0,
-			"Ctrl and a right drag from the checkmark column of a selected row opens no menu and drags no files");
-		check_selection ("0,3,4,5", "and bands, adding to the selection");
-		close_menu ();
-		break;
-	case 39:
-		select_items (second_to_fourth);
-		press_and_move (bin, 2, GDK_CONTROL_MASK, checks_x (), row_y (2), checks_x (), row_y (5));
-		release (bin, 2, GDK_CONTROL_MASK, checks_x (), row_y (5));
-		report (drags == 0, "Ctrl and a middle drag from the checkmark column of a selected row drags no files");
-		check_selection ("1,2,3,4,5", "and bands, adding to the selection");
-		break;
-	case 40:
-		select_items (first);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, blank_x (), row_y (4), blank_x (), row_y (6));
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, blank_x (), row_y (6));
-		report (drags == 0, "Ctrl+Shift and a drag from a row not selected drags no files");
-		check_selection ("0,4,5,6", "and bands, adding to the selection");
-		break;
-	case 41:
-		select_items (second_to_fourth);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, checks_x (), row_y (3), checks_x (), row_y (5));
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, checks_x (), row_y (5));
-		report (drags == 0, "Ctrl+Shift and a drag from the checkmark column of a selected row drags no files");
-		check_selection ("1,2,3,4,5", "and bands, adding to the selection");
-		break;
-	/* A drag from the checkmark column still bands when it goes out into the other columns (#2026112610132091). */
-	case 42:
-		if (drag_part == 0) {
-			select_items (none);
+		if ((drag->from == BELOW || drag->to == BELOW) && below_rows () >= gdk_window_get_height (bin)) {
+			report (FALSE, "there is room below the rows");
+			return TRUE;
 		}
-		if (!x_drag (1, checks_x (), row_y (1), blank_x (), row_y (3))) {
+		test_probe_select_items (pane, drag->before);
+		drag_rows (drag->button, drag->modifiers, drag->column, drag->from, drag->to);
+		if (right) {
 			return FALSE;
 		}
-		report (drags == 0, "a plain drag from the checkmark column out into Size drags no files");
-		check_selection ("1,2,3", "and bands from the row pressed");
-		break;
-	case 43:
-		if (drag_part == 0) {
-			select_items (second_to_fourth);
-		}
-		if (!x_drag (1, checks_x (), row_y (2), blank_x (), row_y (5))) {
-			return FALSE;
-		}
-		report (drags == 0, "a plain drag from the checkmark column of a selected row out into Size drags no files");
-		check_selection ("2,3,4,5", "and bands, in place of the selection");
-		break;
-	case 44:
-		/* Straight across, so the band never leaves the row. */
-		if (drag_part == 0) {
-			select_items (none);
-		}
-		if (!x_drag (1, checks_x (), row_y (4), blank_x (), row_y (4))) {
-			return FALSE;
-		}
-		report (drags == 0, "a plain drag from the checkmark column straight across the row drags no files");
-		check_selection ("4", "and bands that row");
-		finish ();
-		return TRUE;
 	}
-
+	report (drags == drag->drags && (!right || test_probe_shown_menu () == NULL), drag->what);
+	check_selection (drag->want, drag->then);
+	if (right) {
+		test_probe_close_menu ();
+	}
 	return TRUE;
 }
 
 static gboolean
-icon_tick (void)
+list_blank_spot (void)
+{
+	/* From upstream's source: the blank part of the one row the press selected lets GtkTreeView band. Not seen there, as its Size column wasn't blank at this spot. */
+	static const RowDrag bands_there = { none, 1, 0, BLANK, 2, 4, 0, "2,3,4", "a plain drag from a blank spot on a row not selected bands", "from the row pressed" };
+	static const RowDrag drags_files = { none, 1, 0, BLANK, 2, 4, 1, "2", "a plain drag from a blank spot on a row drags files", "and the row pressed is selected at once" };
+
+	report (gtk_tree_view_is_blank_at_pos (GTK_TREE_VIEW (pane), (int) blank_x (), (int) row_y (2), NULL, NULL, NULL, NULL),
+		"the spot pressed in the Size column is blank");
+	return row_drag (classic ? &bands_there : &drags_files);
+}
+
+static gboolean
+list_shift (void)
+{
+	static const RowDrag drags_files = { first, 1, SHIFT, BLANK, 3, 5, 1, "0,1,2,3", "Shift and a drag from a row not selected drags files", "after picking the run from the cursor at once" };
+	static const RowDrag bands_there = { first, 1, SHIFT, BLANK, 3, 5, 0, "3,4,5", "Shift and a drag from a row not selected drags no files", "and bands, in place of the selection" };
+
+	return row_drag (classic ? &drags_files : &bands_there);
+}
+
+static gboolean
+list_ctrl (void)
+{
+	static const RowDrag drags_files = { first, 1, CTRL, NAME, 4, 6, 1, "0,4", "Ctrl and a drag from a row not selected drags files", "after adding the row at once" };
+	static const RowDrag bands_there = { first, 1, CTRL, NAME, 4, 6, 0, "0,4,5,6", "Ctrl and a drag from a row not selected drags no files", "and bands, adding to the selection" };
+
+	return row_drag (classic ? &drags_files : &bands_there);
+}
+
+/* Each drag needs a tick of its own to let go. */
+static gboolean
+list_from_selected (void)
+{
+	static const RowDrag kept[] = {
+		{ first_and_fourth, 1, CTRL, NAME, 3, 6, 1, "0,3", "Ctrl and a drag from a selected row drags files", "and keeps the selection" },
+		/* #2026111019540307. Another row, so it's no double click. */
+		{ first_and_fourth, 1, CTRL | SHIFT, NAME, 0, 6, 1, "0,3", "Ctrl+Shift and a drag from a selected row drags files", "and keeps the selection" },
+		/* #2026111913460865 */
+		{ first_and_fourth, 1, SHIFT, NAME, 3, 6, 1, "0,3", "Shift and a drag from a selected row drags files", "and keeps the selection" },
+	};
+
+	if (drag_part < (int) G_N_ELEMENTS (kept)) {
+		row_drag (&kept[drag_part++]);
+		return !anywhere;
+	}
+
+	/* The anchor goes to row 2. The run waits for the release. */
+	click_row (NAME, 1, 0);
+	click_row (NAME, 5, CTRL);
+	click_row (NAME, 2, CTRL);
+	press (bin, 1, column_x (NAME), row_y (5), SHIFT);
+	check_selection ("1,2,5", "Shift and a press on a selected row keep the selection");
+	release (bin, 1, SHIFT, column_x (NAME), row_y (5));
+	check_selection ("2,3,4,5", "and the release picks the run from the anchor");
+	return TRUE;
+}
+
+/* On an item not selected. */
+static gboolean
+right_press (double x, double y, const char *want, const char *then)
+{
+	switch (drag_part++) {
+	case 0:
+		test_probe_close_menu ();
+		test_probe_select_items (pane, second);
+		press (bin, 3, x, y, 0);
+		return FALSE;
+	case 1:
+		report ((test_probe_shown_menu () != NULL) == classic,
+			classic ? "a right press opens the menu at once" :
+				  "a right press opens no menu while the button is down");
+		check_selection (want, then);
+		send (bin, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
+		return FALSE;
+	default:
+		if (test_probe_shown_menu () == NULL) {
+			return FALSE;
+		}
+		report (TRUE, classic ? "and it stays open when the button comes up" :
+				       "the menu opens when the button comes up");
+		test_probe_close_menu ();
+		return TRUE;
+	}
+}
+
+static gboolean
+list_right_press (void)
+{
+	return right_press (column_x (NAME), row_y (4), "4", "and selects the row it is on");
+}
+
+static gboolean
+list_right_drag (void)
+{
+	static const RowDrag bands_there = { none, 3, 0, NAME, 1, 3, 0, "1,2,3", "a right drag opens no menu and drags no files", "and bands" };
+
+	if (!classic) {
+		return row_drag (&bands_there);
+	}
+	if (drag_part++ == 0) {
+		test_probe_select_items (pane, none);
+		drag_rows (3, 0, NAME, 1, 3);
+		return FALSE;
+	}
+	report (test_probe_shown_menu () != NULL && drags == 0, "a right drag opens the menu and drags no files");
+	check_selection ("1", "and selects the row pressed alone");
+	test_probe_close_menu ();
+	return TRUE;
+}
+
+static gboolean
+side_menu (const char *showing, gboolean at_once, const char *what)
 {
 	GtkTreeView *tree = side_tree ();
-	static double x0, y0, x1, y1;
-	GdkRectangle area;
-	GtkTreePath *path;
 
-	switch (step) {
+	if (tree == NULL) {
+		report (FALSE, showing);
+		finish ();
+		return TRUE;
+	}
+	switch (drag_part++) {
+	case 0:
+		press (gtk_tree_view_get_bin_window (tree), 3, 30, side_row_y (tree), 0);
+		return FALSE;
 	case 1:
-		select_items (none);
-		icon_center (2, &x0, &y0);
-		icon_center (5, &x1, &y1);
-		press_and_move (bin, 1, 0, x0, y0, x1, y1);
-		release (bin, 1, 0, x1, y1);
-		report (drags == 1, "a plain drag from an icon drags files");
-		check_selection ("2", "and the icon pressed is selected at once");
-		break;
-	case 2:
-		select_items (first);
-		icon_center (3, &x0, &y0);
-		icon_center (5, &x1, &y1);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, x0, y0, x1, y1);
-		break;
-	case 3:
-		/* The band follows the pointer on a timer, so it gets a tick. */
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		if (classic) {
-			report (drags == 1 && bands == 0, "Shift and a drag from an icon not selected drags files");
-			check_selection ("0,1,2,3", "after picking the run at once");
-		} else {
-			report (drags == 0 && bands == 1, "Shift and a drag from an icon not selected bands");
-			report (is_selected (3) && is_selected (5) && !is_selected (0) && marks_follow (),
-				"and the band replaces the selection");
+		report ((test_probe_shown_menu () != NULL) == at_once, what);
+		send (gtk_tree_view_get_bin_window (tree), GDK_BUTTON_RELEASE, 3, 30, side_row_y (tree), GDK_BUTTON3_MASK);
+		return FALSE;
+	default:
+		if (test_probe_shown_menu () == NULL) {
+			return FALSE;
 		}
-		break;
-	case 4:
-		select_items (first);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
+		report (TRUE, "and opens it when the button comes up");
+		test_probe_close_menu ();
+		return TRUE;
+	}
+}
+
+/* Upstream opens it on the press. Places isn't part of the selection model, so it waits for the release in every one. */
+static gboolean
+places_menu (void)
+{
+	return side_menu ("Places is showing", FALSE, "a right press in Places opens no menu while the button is down");
+}
+
+static gboolean
+open_extra_pane (void)
+{
+	GtkWidget *button = test_probe_button (window, "Show Hide Extra Pane");
+
+	if (button == NULL) {
+		report (FALSE, "the extra pane button is showing");
+		finish ();
+		return TRUE;
+	}
+	gtk_button_clicked (GTK_BUTTON (button));
+	return TRUE;
+}
+
+/* A pane with a selection, made inactive the way a click in the other does. */
+static gboolean
+go_to_extra_pane (void)
+{
+	GtkWidget *other = other_list ();
+	GdkEvent *event;
+	gboolean handled;
+
+	if (other == NULL || test_probe_item_count (pane) < 8) {
+		return FALSE;
+	}
+	test_probe_select_items (pane, second);
+	event = gdk_event_new (GDK_FOCUS_CHANGE);
+	event->focus_change.window = g_object_ref (gtk_widget_get_window (other));
+	event->focus_change.in = TRUE;
+	g_signal_emit_by_name (other, "focus-in-event", event, &handled);
+	gdk_event_free (event);
+	return TRUE;
+}
+
+static gboolean
+list_inactive_pane (void)
+{
+	report (!pane_is_active (pane), "the pane pressed in next is not the active one");
+	drag_rows (1, 0, BLANK, 5, 7);
+	if (classic) {
+		report (drags == 0, "a drag in the pane that wasn't active only wakes it");
+		check_selection ("1", "and leaves its selection alone");
+	} else {
+		report (drags == 1, "a drag in the pane that wasn't active drags files at once");
+		check_selection ("5", "and the row pressed is selected");
+	}
+	report (pane_is_active (pane), "and that pane is the active one now");
+	if (!anywhere) {
+		finish ();
+	}
+	return TRUE;
+}
+
+static gboolean
+checks_click (void)
+{
+	test_probe_select_items (pane, first_and_fourth);
+	click_row (CHECKS, 3, 0);
+	check_selection ("3", "a click in the checkmark column of a selected row selects it alone");
+	return TRUE;
+}
+
+static gboolean
+checks_ctrl_click (void)
+{
+	test_probe_select_items (pane, first_and_fourth);
+	click_row (CHECKS, 0, CTRL);
+	check_selection ("3", "Ctrl and a click in the checkmark column of a selected row unselects it");
+	return TRUE;
+}
+
+static gboolean
+band_down_focus (void)
+{
+	test_probe_select_items (pane, none);
+	drag_rows (1, 0, CHECKS, 5, BELOW);
+	check_selection ("5,6,7", "a drag from the checkmark column down past the rows bands to the last row");
+	report (cursor_row () == 7, "and leaves the focus on the last row");
+	return TRUE;
+}
+
+static gboolean
+band_down_anchor (void)
+{
+	click_row (NAME, 3, SHIFT);
+	check_selection ("3,4,5,6,7", "Shift and a click then pick the run from the last row");
+	return TRUE;
+}
+
+static gboolean
+band_up_focus (void)
+{
+	test_probe_select_items (pane, first);
+	drag_rows (1, CTRL, BLANK, 5, 3);
+	check_selection ("0,3,4,5", "Ctrl and a drag up from a row not selected bands, adding to the selection");
+	report (cursor_row () == 3, "and leaves the focus on the top row it reached");
+	return TRUE;
+}
+
+static gboolean
+band_up_anchor (void)
+{
+	click_row (NAME, 1, SHIFT);
+	check_selection ("1,2,3", "Shift and a click then pick the run from that row");
+	return TRUE;
+}
+
+/* From the checkmark column out into Size, through the X server. */
+static gboolean
+drag_across (const int *before, int from, int to, const char *want, const char *what, const char *then)
+{
+	if (drag_part == 0) {
+		test_probe_select_items (pane, before);
+	}
+	if (!x_drag (1, checks_x (), row_y (from), blank_x (), row_y (to))) {
+		return FALSE;
+	}
+	report (drags == 0, what);
+	check_selection (want, then);
+	return TRUE;
+}
+
+static gboolean
+across_plain (void)
+{
+	return drag_across (none, 1, 3, "1,2,3", "a plain drag from the checkmark column out into Size drags no files", "and bands from the row pressed");
+}
+
+static gboolean
+across_selected (void)
+{
+	return drag_across (second_to_fourth, 2, 5, "2,3,4,5", "a plain drag from the checkmark column of a selected row out into Size drags no files", "and bands, in place of the selection");
+}
+
+/* Straight across, so the band never leaves the row. */
+static gboolean
+across_one_row (void)
+{
+	return drag_across (none, 4, 4, "4", "a plain drag from the checkmark column straight across the row drags no files", "and bands that row");
+}
+
+/* One or the other. A step is over once its function returns TRUE. */
+typedef struct {
+	gboolean (*run) (void);
+	RowDrag    drag;
+} ListStep;
+
+/* Each step waits on what the one before set going, up to 10 seconds. No
+   2 presses in a row hit one item, which would be a double click. */
+static const ListStep list_steps[] = {
+	{ .run = list_blank_spot },
+	{ .drag = { second_to_fourth, 1, 0, NAME, 1, 5, 1, "1,2,3", "a plain drag from a selected row drags files", "and keeps every selected row" } },
+	{ .run = list_shift },
+	{ .run = list_ctrl },
+	{ .run = list_from_selected },
+	{ .drag = { none, 1, 0, NAME, BELOW, 5, 0, "5,6,7", "a drag below the rows drags no files", "and bands up into them" } },
+	{ .run = list_right_press },
+	{ .run = list_right_drag },
+	{ .run = places_menu },
+	{ .run = open_extra_pane },
+	{ .run = go_to_extra_pane },
+	{ .run = list_inactive_pane },
+	/* The rest are Nemo Anywhere's only. Every drag from its checkmark column bands, selected row or not. */
+	{ .drag = { none, 1, 0, CHECKS, 1, 3, 0, "1,2,3", "a plain drag from the checkmark column drags no files", "and bands from the row pressed" } },
+	{ .drag = { second_to_fourth, 1, 0, CHECKS, 2, 5, 0, "2,3,4,5", "a plain drag from the checkmark column of a selected row drags no files", "and bands, in place of the selection" } },
+	/* The expanders are Name's, so this isn't a press on one. */
+	{ .drag = { first, 1, SHIFT, CHECKS, 4, 6, 0, "4,5,6", "Shift and a drag from the checkmark column drags no files", "and bands, in place of the selection" } },
+	{ .run = checks_click },
+	{ .drag = { second_to_fourth, 1, CTRL, CHECKS, 2, 5, 0, "1,2,3,4,5", "Ctrl and a drag from the checkmark column of a selected row drags no files", "and bands, adding to the selection" } },
+	{ .drag = { first_and_fourth, 1, SHIFT, CHECKS, 3, 5, 0, "3,4,5", "Shift and a drag from the checkmark column of a selected row drags no files", "and bands, in place of the selection" } },
+	{ .drag = { second_to_fourth, 3, 0, CHECKS, 2, 4, 0, "2,3,4", "a right drag from the checkmark column of a selected row opens no menu and drags no files", "and bands, in place of the selection" } },
+	{ .drag = { second_to_fourth, 2, 0, CHECKS, 2, 5, 0, "2,3,4,5", "a middle drag from the checkmark column of a selected row drags no files", "and bands, in place of the selection" } },
+	{ .run = checks_ctrl_click },
+	/* A band leaves the focus and the anchor on the last row it touched. */
+	{ .run = band_down_focus },
+	{ .run = band_down_anchor },
+	{ .run = band_up_focus },
+	{ .run = band_up_anchor },
+	/* Every band with Ctrl held adds (#2026111707591589). */
+	{ .drag = { first, 1, CTRL, NAME, BELOW, 5, 0, "0,5,6,7", "Ctrl and a drag below the rows drags no files", "and bands, adding to the selection" } },
+	{ .drag = { first, 3, CTRL, BLANK, 2, 4, 0, "0,2,3,4", "Ctrl and a right drag from a row not selected opens no menu and drags no files", "and bands, adding to the selection" } },
+	{ .drag = { first, 3, CTRL, NAME, BELOW, 5, 0, "0,5,6,7", "Ctrl and a right drag below the rows opens no menu and drags no files", "and bands, adding to the selection" } },
+	{ .drag = { first_and_fourth, 3, CTRL, CHECKS, 3, 5, 0, "0,3,4,5", "Ctrl and a right drag from the checkmark column of a selected row opens no menu and drags no files", "and bands, adding to the selection" } },
+	{ .drag = { second_to_fourth, 2, CTRL, CHECKS, 2, 5, 0, "1,2,3,4,5", "Ctrl and a middle drag from the checkmark column of a selected row drags no files", "and bands, adding to the selection" } },
+	{ .drag = { first, 1, CTRL | SHIFT, BLANK, 4, 6, 0, "0,4,5,6", "Ctrl+Shift and a drag from a row not selected drags no files", "and bands, adding to the selection" } },
+	{ .drag = { second_to_fourth, 1, CTRL | SHIFT, CHECKS, 3, 5, 0, "1,2,3,4,5", "Ctrl+Shift and a drag from the checkmark column of a selected row drags no files", "and bands, adding to the selection" } },
+	/* A drag from the checkmark column still bands when it goes out into the other columns (#2026112610132091). */
+	{ .run = across_plain },
+	{ .run = across_selected },
+	{ .run = across_one_row },
+};
+
+static gboolean
+list_tick (void)
+{
+	const ListStep *now = &list_steps[step - 1];
+
+	if (!(now->run != NULL ? now->run () : row_drag (&now->drag))) {
+		return FALSE;
+	}
+	if (step == (int) G_N_ELEMENTS (list_steps) && !finished) {
+		finish ();
+	}
+	return TRUE;
+}
+
+/* What the last drag from an icon or the background pressed, and where it went. */
+static struct {
+	double x, y;
+	guint  button, modifiers;
+} pulled;
+
+static void
+pull_to_icon (double x, double y, int to, guint button, guint modifiers)
+{
+	icon_center (to, &pulled.x, &pulled.y);
+	pulled.button = button;
+	pulled.modifiers = modifiers;
+	press_and_move (bin, button, modifiers, x, y, pulled.x, pulled.y);
+}
+
+static void
+let_go (void)
+{
+	release (bin, pulled.button, pulled.modifiers, pulled.x, pulled.y);
+}
+
+static void
+drag_icon (int from, int to, guint button, guint modifiers)
+{
+	double x, y;
+
+	icon_center (from, &x, &y);
+	pull_to_icon (x, y, to, button, modifiers);
+}
+
+/* FALSE with nowhere to start from. */
+static gboolean
+band_from_blank (int near, int to, guint button, guint modifiers)
+{
+	double x, y;
+
+	icon_center (near, &x, &y);
+	if (!test_probe_icon_blank (pane, 8, x, y, &x, &y)) {
+		report (FALSE, "there is a spot clear of the icons");
+		return FALSE;
+	}
+	pull_to_icon (x, y, to, button, modifiers);
+	return TRUE;
+}
+
+static void
+click_icon (int item, guint modifiers)
+{
+	double x, y;
+
+	icon_center (item, &x, &y);
+	press (bin, 1, x, y, modifiers);
+	release (bin, 1, modifiers, x, y);
+}
+
+static gboolean
+has (int item)
+{
+	return test_probe_is_selected (pane, item);
+}
+
+static gboolean
+icon_plain (void)
+{
+	test_probe_select_items (pane, none);
+	drag_icon (2, 5, 1, 0);
+	let_go ();
+	report (drags == 1, "a plain drag from an icon drags files");
+	check_selection ("2", "and the icon pressed is selected at once");
+	return TRUE;
+}
+
+/* The band follows the pointer on a timer, so here and below it gets a tick before the release. */
+static gboolean
+icon_shift (void)
+{
+	if (drag_part++ == 0) {
+		test_probe_select_items (pane, first);
+		drag_icon (3, 5, 1, SHIFT);
+		return FALSE;
+	}
+	let_go ();
+	if (classic) {
+		report (drags == 1 && bands == 0, "Shift and a drag from an icon not selected drags files");
+		check_selection ("0,1,2,3", "after picking the run at once");
+	} else {
+		report (drags == 0 && bands == 1, "Shift and a drag from an icon not selected bands");
+		report (has (3) && has (5) && !has (0) && marks_follow (), "and the band replaces the selection");
+	}
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl (void)
+{
+	if (drag_part++ == 0) {
+		test_probe_select_items (pane, first);
+		drag_icon (4, 6, 1, CTRL);
 		/* Held past the next tick, which is older than the band's timer
 		   and so goes first. The release then comes before the band has
 		   moved, as on a busy box (#2026102508301150). The other bands
 		   get their timer. */
 		g_usleep (150 * 1000);
-		break;
-	case 5:
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		if (classic) {
-			report (drags == 1 && bands == 0, "Ctrl and a drag from an icon not selected drags files");
-			check_selection ("0,4", "after adding the icon at once");
-		} else {
-			report (drags == 0 && bands == 1, "Ctrl and a drag from an icon not selected bands");
-			report (is_selected (0) && is_selected (4) && is_selected (6) && marks_follow (),
-				"and the band adds to the selection");
-		}
-		break;
-	case 6:
-		select_items (first_and_fourth);
-		icon_center (3, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Ctrl and a drag from a selected icon drags files");
-		check_selection ("0,3", "and keeps the selection");
-		break;
-	case 7:
-		close_menu ();
-		select_items (second);
-		icon_center (6, &x0, &y0);
-		press (bin, 3, x0, y0, 0);
-		break;
-	case 8:
-		report ((shown_menu () != NULL) == classic,
-			classic ? "a right press opens the menu at once" :
-				  "a right press opens no menu while the button is down");
-		check_selection ("6", "and selects the icon it is on");
-		send (bin, GDK_BUTTON_RELEASE, 3, x0, y0, GDK_BUTTON3_MASK);
-		break;
-	case 9:
-		if (shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, classic ? "and it stays open when the button comes up" :
-				       "the menu opens when the button comes up");
-		close_menu ();
-		break;
-	case 10:
-		select_items (first);
-		icon_center (7, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
-		}
-		press_and_move (bin, 3, 0, x0, y0, x1, y1);
-		break;
-	case 11:
-		release (bin, 3, 0, x1, y1);
-		break;
-	case 12:
-		if (classic) {
-			report (shown_menu () != NULL && drags == 0 && bands == 0,
-				"a right drag from the background opens the menu and doesn't band");
-			check_selection ("", "and clears the selection");
-		} else {
-			report (shown_menu () == NULL && drags == 0 && bands == 1,
-				"a right drag from the background bands and opens no menu");
-			report (is_selected (7) && !is_selected (0), "and the band replaces the selection");
-		}
-		close_menu ();
-		break;
-	case 13:
-		if (tree == NULL) {
-			report (FALSE, "the tree pane is showing");
-			finish ();
-			return TRUE;
-		}
-		path = gtk_tree_path_new_from_indices (0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		press (gtk_tree_view_get_bin_window (tree), 3, 30, area.y + area.height / 2, 0);
-		break;
-	case 14:
-		report ((shown_menu () != NULL) == classic,
-			classic ? "a right press in the tree opens its menu at once" :
-				  "a right press in the tree opens no menu while the button is down");
-		path = gtk_tree_path_new_from_indices (0, -1);
-		gtk_tree_view_get_background_area (tree, path, NULL, &area);
-		gtk_tree_path_free (path);
-		send (gtk_tree_view_get_bin_window (tree), GDK_BUTTON_RELEASE, 3, 30,
-		      area.y + area.height / 2, GDK_BUTTON3_MASK);
-		break;
-	case 15:
-		if (shown_menu () == NULL) {
-			return FALSE;
-		}
-		report (TRUE, "and opens it when the button comes up");
-		close_menu ();
-		if (!anywhere) {
-			finish ();
-			return TRUE;
-		}
-		break;
-	/* A band leaves the focus and the anchor on the last icon it touched,
-	   the one under the pointer here. */
-	case 16:
-		select_items (none);
-		icon_center (0, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
-		}
-		icon_center (2, &x1, &y1);
-		press_and_move (bin, 1, 0, x0, y0, x1, y1);
-		break;
-	case 17:
-		release (bin, 1, 0, x1, y1);
-		{
-			/* More than one, so the anchor isn't only the one icon picked. */
-			char *got = selected_list ();
-			char *line = g_strdup_printf ("a drag from the background to an icon bands over it and more (selected %s)",
-						      got);
-
-			report (drags == 0 && bands == 1 && is_selected (2) && strchr (got, ',') != NULL &&
-				marks_follow (), line);
-			g_free (line);
-			g_free (got);
-		}
-		icon_center (5, &x0, &y0);
-		press (bin, 1, x0, y0, GDK_SHIFT_MASK);
-		release (bin, 1, GDK_SHIFT_MASK, x0, y0);
-		check_selection ("2,3,4,5", "Shift and a click then pick the run from the icon the band ended on");
-		break;
-	/* Every band with Ctrl held adds (#2026111707591589). */
-	case 18:
-		select_items (first);
-		icon_center (3, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
-		}
-		press_and_move (bin, 1, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 19:
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		report (drags == 0 && bands == 1 && is_selected (0) && is_selected (3) && marks_follow (),
-			"Ctrl and a drag from the background bands, adding to the selection");
-		break;
-	case 20:
-		/* #2026111021233343. The anchor goes to icon 0, and the press on
-		   icon 3 doesn't follow one on it. */
-		icon_center (3, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (0, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Ctrl+Shift and a drag from a selected icon drags files");
-		check_selection ("0,3", "and keeps the selection as it was");
-		break;
-	case 21:
-		/* #2026111913460865. As above, with Shift alone, and other icons
-		   so no press follows one on the same icon. */
-		icon_center (4, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (1, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_SHIFT_MASK, x0, y0, x1, y1);
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		report (drags == 1 && bands == 0, "Shift and a drag from a selected icon drags files");
-		check_selection ("1,4", "and keeps the selection as it was");
-		break;
-	case 22:
-		/* The anchor goes to icon 2. The run waits for the release. */
-		icon_center (1, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (5, &x1, &y1);
-		press (bin, 1, x1, y1, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x1, y1);
-		icon_center (2, &x0, &y0);
-		press (bin, 1, x0, y0, GDK_CONTROL_MASK);
-		release (bin, 1, GDK_CONTROL_MASK, x0, y0);
-		press (bin, 1, x1, y1, GDK_SHIFT_MASK);
-		check_selection ("1,2,5", "Shift and a press on a selected icon keep the selection");
-		release (bin, 1, GDK_SHIFT_MASK, x1, y1);
-		check_selection ("2,3,4,5", "and the release picks the run from the anchor");
-		break;
-	case 23:
-		icon_center (0, &x0, &y0);
-		press (bin, 1, x0, y0, 0);
-		release (bin, 1, 0, x0, y0);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x0, y0, x1, y1);
-		break;
-	case 24:
-		release (bin, 1, GDK_CONTROL_MASK | GDK_SHIFT_MASK, x1, y1);
-		{
-			char *got = selected_list ();
-			char *line = g_strdup_printf ("Ctrl+Shift and a drag from an icon not selected bands, adding only what it touches (selected %s)",
-						      got);
-
-			report (drags == 0 && bands == 1 && is_selected (0) && is_selected (4) && is_selected (6) &&
-				!is_selected (1) && !is_selected (2) && marks_follow (), line);
-			g_free (line);
-			g_free (got);
-		}
-		break;
-	case 25:
-		select_items (first);
-		icon_center (7, &x1, &y1);
-		if (!icon_blank (x1, y1, &x0, &y0)) {
-			report (FALSE, "there is a spot clear of the icons");
-			break;
-		}
-		press_and_move (bin, 3, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 26:
-		release (bin, 3, GDK_CONTROL_MASK, x1, y1);
-		break;
-	case 27:
-		report (shown_menu () == NULL && drags == 0 && bands == 1 &&
-			is_selected (0) && is_selected (7) && marks_follow (),
-			"Ctrl and a right drag from the background bands, adding to the selection");
-		close_menu ();
-		break;
-	case 28:
-		select_items (first);
-		icon_center (4, &x0, &y0);
-		icon_center (6, &x1, &y1);
-		press_and_move (bin, 3, GDK_CONTROL_MASK, x0, y0, x1, y1);
-		break;
-	case 29:
-		release (bin, 3, GDK_CONTROL_MASK, x1, y1);
-		break;
-	case 30:
-		report (shown_menu () == NULL && drags == 0 && bands == 1 &&
-			is_selected (0) && is_selected (4) && is_selected (6) && marks_follow (),
-			"Ctrl and a right drag from an icon not selected bands, adding to the selection");
-		close_menu ();
-		finish ();
-		return TRUE;
+		return FALSE;
 	}
-
+	let_go ();
+	if (classic) {
+		report (drags == 1 && bands == 0, "Ctrl and a drag from an icon not selected drags files");
+		check_selection ("0,4", "after adding the icon at once");
+	} else {
+		report (drags == 0 && bands == 1, "Ctrl and a drag from an icon not selected bands");
+		report (has (0) && has (4) && has (6) && marks_follow (), "and the band adds to the selection");
+	}
 	return TRUE;
 }
 
+static gboolean
+icon_ctrl_selected (void)
+{
+	test_probe_select_items (pane, first_and_fourth);
+	drag_icon (3, 6, 1, CTRL);
+	let_go ();
+	report (drags == 1 && bands == 0, "Ctrl and a drag from a selected icon drags files");
+	check_selection ("0,3", "and keeps the selection");
+	return TRUE;
+}
+
+static gboolean
+icon_right_press (void)
+{
+	double x, y;
+
+	icon_center (6, &x, &y);
+	return right_press (x, y, "6", "and selects the icon it is on");
+}
+
+static gboolean
+icon_right_blank (void)
+{
+	switch (drag_part++) {
+	case 0:
+		test_probe_select_items (pane, first);
+		if (!band_from_blank (7, 7, 3, 0)) {
+			finish ();
+		}
+		return finished;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
+		break;
+	}
+	if (classic) {
+		report (test_probe_shown_menu () != NULL && drags == 0 && bands == 0,
+			"a right drag from the background opens the menu and doesn't band");
+		check_selection ("", "and clears the selection");
+	} else {
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1,
+			"a right drag from the background bands and opens no menu");
+		report (has (7) && !has (0), "and the band replaces the selection");
+	}
+	test_probe_close_menu ();
+	return TRUE;
+}
+
+static gboolean
+tree_menu (void)
+{
+	if (!side_menu ("the tree pane is showing", classic,
+			classic ? "a right press in the tree opens its menu at once" :
+				  "a right press in the tree opens no menu while the button is down")) {
+		return FALSE;
+	}
+	if (!anywhere && !finished) {
+		finish ();
+	}
+	return TRUE;
+}
+
+/* A band leaves the focus and the anchor on the last icon it touched, the one under the pointer here. */
+static gboolean
+icon_band_anchor (void)
+{
+	char *got, *line;
+
+	if (drag_part++ == 0) {
+		test_probe_select_items (pane, none);
+		if (!band_from_blank (0, 2, 1, 0)) {
+			finish ();
+		}
+		return finished;
+	}
+	let_go ();
+	/* More than one, so the anchor isn't only the one icon picked. */
+	got = test_probe_selection (pane);
+	line = g_strdup_printf ("a drag from the background to an icon bands over it and more (selected %s)", got);
+	report (drags == 0 && bands == 1 && has (2) && strchr (got, ',') != NULL && marks_follow (), line);
+	g_free (line);
+	g_free (got);
+	click_icon (5, SHIFT);
+	check_selection ("2,3,4,5", "Shift and a click then pick the run from the icon the band ended on");
+	return TRUE;
+}
+
+/* Every band with Ctrl held adds (#2026111707591589). */
+static gboolean
+icon_ctrl_blank (void)
+{
+	if (drag_part++ == 0) {
+		test_probe_select_items (pane, first);
+		if (!band_from_blank (3, 3, 1, CTRL)) {
+			finish ();
+		}
+		return finished;
+	}
+	let_go ();
+	report (drags == 0 && bands == 1 && has (0) && has (3) && marks_follow (),
+		"Ctrl and a drag from the background bands, adding to the selection");
+	return TRUE;
+}
+
+/* #2026111021233343. The anchor goes to icon 0, and the press on icon 3 doesn't follow one on it. */
+static gboolean
+icon_ctrl_shift_selected (void)
+{
+	click_icon (3, 0);
+	click_icon (0, CTRL);
+	drag_icon (3, 6, 1, CTRL | SHIFT);
+	let_go ();
+	report (drags == 1 && bands == 0, "Ctrl+Shift and a drag from a selected icon drags files");
+	check_selection ("0,3", "and keeps the selection as it was");
+	return TRUE;
+}
+
+/* #2026111913460865. As above, with Shift alone, and other icons so no press follows one on the same icon. */
+static gboolean
+icon_shift_selected (void)
+{
+	click_icon (4, 0);
+	click_icon (1, CTRL);
+	drag_icon (4, 6, 1, SHIFT);
+	let_go ();
+	report (drags == 1 && bands == 0, "Shift and a drag from a selected icon drags files");
+	check_selection ("1,4", "and keeps the selection as it was");
+	return TRUE;
+}
+
+/* The anchor goes to icon 2. The run waits for the release. */
+static gboolean
+icon_shift_press (void)
+{
+	double x, y;
+
+	click_icon (1, 0);
+	click_icon (5, CTRL);
+	click_icon (2, CTRL);
+	icon_center (5, &x, &y);
+	press (bin, 1, x, y, SHIFT);
+	check_selection ("1,2,5", "Shift and a press on a selected icon keep the selection");
+	release (bin, 1, SHIFT, x, y);
+	check_selection ("2,3,4,5", "and the release picks the run from the anchor");
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl_shift (void)
+{
+	char *got, *line;
+
+	if (drag_part++ == 0) {
+		click_icon (0, 0);
+		drag_icon (4, 6, 1, CTRL | SHIFT);
+		return FALSE;
+	}
+	let_go ();
+	got = test_probe_selection (pane);
+	line = g_strdup_printf ("Ctrl+Shift and a drag from an icon not selected bands, adding only what it touches (selected %s)", got);
+	report (drags == 0 && bands == 1 && has (0) && has (4) && has (6) && !has (1) && !has (2) && marks_follow (), line);
+	g_free (line);
+	g_free (got);
+	return TRUE;
+}
+
+static gboolean
+icon_ctrl_right_blank (void)
+{
+	switch (drag_part++) {
+	case 0:
+		test_probe_select_items (pane, first);
+		if (!band_from_blank (7, 7, 3, CTRL)) {
+			finish ();
+		}
+		return finished;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (7) && marks_follow (),
+			"Ctrl and a right drag from the background bands, adding to the selection");
+		test_probe_close_menu ();
+		return TRUE;
+	}
+}
+
+static gboolean
+icon_ctrl_right (void)
+{
+	switch (drag_part++) {
+	case 0:
+		test_probe_select_items (pane, first);
+		drag_icon (4, 6, 3, CTRL);
+		return FALSE;
+	case 1:
+		let_go ();
+		return FALSE;
+	default:
+		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (4) && has (6) && marks_follow (),
+			"Ctrl and a right drag from an icon not selected bands, adding to the selection");
+		test_probe_close_menu ();
+		return TRUE;
+	}
+}
+
+/* As in list_steps. */
+static gboolean (*const icon_steps[]) (void) = {
+	icon_plain,
+	icon_shift,
+	icon_ctrl,
+	icon_ctrl_selected,
+	icon_right_press,
+	icon_right_blank,
+	tree_menu,
+	/* The rest are Nemo Anywhere's only. */
+	icon_band_anchor,
+	icon_ctrl_blank,
+	icon_ctrl_shift_selected,
+	icon_shift_selected,
+	icon_shift_press,
+	icon_ctrl_shift,
+	icon_ctrl_right_blank,
+	icon_ctrl_right,
+};
+
+static gboolean
+icon_tick (void)
+{
+	if (!icon_steps[step - 1] ()) {
+		return FALSE;
+	}
+	if (step == (int) G_N_ELEMENTS (icon_steps) && !finished) {
+		finish ();
+	}
+	return TRUE;
+}
+
+/* A view takes about 6 seconds, and has 150 in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
 	if (finished) {
 		return G_SOURCE_REMOVE;
 	}
-	if (++waited > 100) {
+	if (++waited > test_probe_limit (100) || ++ticks > test_probe_limit (1500)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
 		g_free (line);
-		close_menu ();
+		test_probe_close_menu ();
 		finish ();
 		return G_SOURCE_REMOVE;
 	}
 
 	if (step == 0) {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
 		const char *title;
 
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		if (title == NULL || !g_str_has_prefix (title, folder_name)) {
 			return G_SOURCE_CONTINUE;
 		}
 		/* Icons are placed a moment after they are listed, so give it a second. */
-		if ((pane == NULL && !find_pane ()) || item_count () < 8 || waited < 10) {
+		if ((pane == NULL && !watch_pane ()) || test_probe_item_count (pane) < 8 || waited < 10) {
 			return G_SOURCE_CONTINUE;
 		}
 		gtk_widget_grab_focus (pane);
-	} else if (shown_menu () == NULL && drag_context == NULL &&
-		   (dragging || grab_held ())) {
+	} else if (test_probe_shown_menu () == NULL && drag_context == NULL &&
+		   (dragging || test_probe_grab_held (window, held != 0))) {
 		/* A canceled drag takes a moment to let go, and so does a menu. */
 		return G_SOURCE_CONTINUE;
 	} else if (!(list_mode ? list_tick () : icon_tick ())) {
@@ -1519,24 +1271,23 @@ tick (G_GNUC_UNUSED gpointer data)
 	}
 	step++;
 	waited = 0;
+	drag_part = 0;
 	return G_SOURCE_CONTINUE;
 }
 
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_DRAG_OUT");
 	const char *view = g_getenv ("NEMO_DRAG_VIEW");
 
-	classic = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-classic") == 0;
-	anywhere = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-anywhere") == 0;
-	folder_name = g_getenv ("NEMO_DRAG_FOLDER");
-	if (path == NULL || view == NULL || folder_name == NULL) {
+	if (view == NULL || g_getenv ("NEMO_DRAG_FOLDER") == NULL) {
 		return;
 	}
 	list_mode = g_strcmp0 (view, "list-view") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	classic = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-classic") == 0;
+	anywhere = g_strcmp0 (g_getenv ("NEMO_DRAG_MODEL"), "nemo-anywhere") == 0;
+	folder_name = g_strdup (g_getenv ("NEMO_DRAG_FOLDER"));
+	out = test_probe_open ("NEMO_DRAG_OUT");
 	if (out == NULL) {
 		return;
 	}

@@ -465,13 +465,6 @@ typedef struct {
 	GtkWidget *sidebar;
 } SearchState;
 
-static gboolean
-is_heading (GtkLabel *label)
-{
-	return gtk_label_get_use_markup (label) &&
-	       g_str_has_prefix (gtk_label_get_label (label), "<b>");
-}
-
 /* The last level of path, to tell a heading that only repeats its tab. */
 static gboolean
 path_ends_with (const char *path, const char *text)
@@ -500,11 +493,7 @@ add_label (GtkLabel *label, GPtrArray *entries, const char *path)
 		return;
 	}
 
-	text = g_strstrip (g_strdup (gtk_label_get_text (label)));
-	if (g_str_has_suffix (text, ":")) {
-		text[strlen (text) - 1] = '\0';
-		g_strchomp (text);
-	}
+	text = nemo_settings_label_plain (label);
 	for (p = text; *p != '\0'; p = g_utf8_next_char (p)) {
 		if (g_unichar_isalpha (g_utf8_get_char (p))) {
 			has_letters = TRUE;
@@ -572,7 +561,7 @@ walk_children (GtkContainer *container, GPtrArray *entries, const char *path)
 			continue;
 		}
 
-		if (GTK_IS_LABEL (child) && is_heading (GTK_LABEL (child))) {
+		if (GTK_IS_LABEL (child) && nemo_settings_label_is_heading (GTK_LABEL (child))) {
 			const char *text = gtk_label_get_text (GTK_LABEL (child));
 
 			g_free (under);
@@ -871,9 +860,13 @@ row_activated (G_GNUC_UNUSED GtkListBox *box, GtkListBoxRow *row, SearchState *s
 	go_to (state, row);
 }
 
+/* go_to leaves its rows behind, hidden and still selected. */
 static void
 entry_activated (G_GNUC_UNUSED GtkEntry *entry, SearchState *state)
 {
+	if (!gtk_widget_get_visible (state->scroll)) {
+		return;
+	}
 	go_to (state, gtk_list_box_get_selected_row (GTK_LIST_BOX (state->results)));
 }
 

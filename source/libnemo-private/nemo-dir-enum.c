@@ -90,6 +90,15 @@ extended_search_pattern (const char *path)
 	return wide;
 }
 
+static void
+set_win32_error (GError **error, DWORD code, const char *doing, const char *path)
+{
+	char *message = g_win32_error_message ((gint) code);
+
+	g_set_error (error, G_IO_ERROR, g_io_error_from_win32_error ((gint) code), "Error %s directory \"%s\": %s", doing, path, message);
+	g_free (message);
+}
+
 static gboolean
 is_dot_entry (const wchar_t *name)
 {
@@ -133,7 +142,13 @@ long_enumerator_next_file (GFileEnumerator  *enumerator,
 		if (self->have_pending) {
 			self->have_pending = FALSE;
 		} else if (!FindNextFileW (self->find, &self->data)) {
+			DWORD code = GetLastError ();
+
+			/* A drive that went away partway isn't the end of the folder. */
 			self->exhausted = TRUE;
+			if (code != ERROR_NO_MORE_FILES) {
+				set_win32_error (error, code, "reading", g_file_peek_path (self->dir));
+			}
 			break;
 		}
 
@@ -221,6 +236,7 @@ long_enumerator_open (GFile                *dir,
 	const char *path = g_file_peek_path (dir);
 	wchar_t *pattern;
 	HANDLE find;
+	DWORD code;
 	WIN32_FIND_DATAW data;
 
 	if (g_cancellable_set_error_if_cancelled (cancellable, error)) {
@@ -236,15 +252,11 @@ long_enumerator_open (GFile                *dir,
 	}
 
 	find = FindFirstFileW (pattern, &data);
+	code = GetLastError ();
 	g_free (pattern);
 
 	if (find == INVALID_HANDLE_VALUE) {
-		DWORD code = GetLastError ();
-		char *message = g_win32_error_message (code);
-
-		g_set_error (error, G_IO_ERROR, g_io_error_from_win32_error ((gint) code),
-			     "Error opening directory \"%s\": %s", path, message);
-		g_free (message);
+		set_win32_error (error, code, "opening", path);
 		return NULL;
 	}
 

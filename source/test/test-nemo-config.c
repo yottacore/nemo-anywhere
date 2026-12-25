@@ -15,41 +15,11 @@
 #include <libnemo-private/nemo-config-keys.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-config.h"
 #include "test-heap.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-static char *
-read_file (void)
-{
-	char *path = nemo_config_get_path ();
-	char *text = NULL;
-
-	/* A read that fails leaves text NULL, which every caller already reads
-	 * as "the file said nothing" - the point isn't to pretend otherwise. */
-	if (!g_file_get_contents (path, &text, NULL, NULL)) {
-		text = NULL;
-	}
-	g_free (path);
-
-	return text ? text : g_strdup ("");
-}
-
-/* The file also has a commented list of everything not set, which names
-   every key there is - so a check for what was stored has to read the settings
-   alone. */
-static char *
-read_settings (void)
-{
-	char *text = read_file ();
-	char *rule = strstr (text, "\n# ------");
-
-	if (rule != NULL) {
-		*rule = '\0';
-	}
-
-	return text;
-}
 
 /* change signal */
 
@@ -64,38 +34,16 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, const char *key, G_GNUC_UNUSED
 	changed_key = g_strdup (key);
 }
 
-/* bind target */
-
 /* Iterate the main context until @count moves past @from, or 10 s scaled to this box. The file monitor is async, and a loaded sanitizer run went past a fixed 2 s. */
 static void
 wait_for_change (int *count, int from)
 {
-	gint64 until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	gint64 until = test_deadline (10);
 
 	while (*count == from && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
-}
-
-/* Replace the settings file as an editor would, and wait for @group to say
-   @key changed. */
-static void
-rewrite_and_wait (NemoConfigGroup *group, const char *key, const char *text)
-{
-	char  *path = nemo_config_get_path ();
-	char  *detailed = g_strconcat ("changed::", key, NULL);
-	gulong id;
-
-	changed_count = 0;
-	id = g_signal_connect (group, detailed, G_CALLBACK (on_changed), NULL);
-	check (g_file_set_contents (path, text, -1, NULL));
-	wait_for_change (&changed_count, 0);
-	check (changed_count >= 1);
-	g_signal_handler_disconnect (group, id);
-
-	g_free (detailed);
-	g_free (path);
 }
 
 static void
@@ -228,7 +176,7 @@ test_long_list_stacked (NemoConfigGroup *list_view)
 	nemo_config_set_strv (root, "favorites", longer);
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "favorites:\n\t- /home/someone/Documents/projects\n") != NULL);
 	check (strstr (text, "favorites: [") == NULL);
 	check (strstr (text, "default-visible-columns: [name, size]\n") != NULL);
@@ -242,7 +190,7 @@ test_long_list_stacked (NemoConfigGroup *list_view)
 	check (at != NULL);
 	if (at != NULL)
 		at[strlen ("/home/someone/Documents/project")] = 'Z';
-	rewrite_and_wait (root, "favorites", text);
+	test_config_rewrite (root, "favorites", text, -1);
 	got = nemo_config_get_strv (root, "favorites");
 	check (got[0] != NULL && g_strcmp0 (got[0], "/home/someone/Documents/projectZ") == 0);
 	check (g_strv_length (got) == g_strv_length ((char **) longer));
@@ -252,13 +200,13 @@ test_long_list_stacked (NemoConfigGroup *list_view)
 
 	nemo_config_set_strv (root, "favorites", edited);
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "favorites:\n\t- /home/someone/Music\n") != NULL);
 	g_free (text);
 
 	nemo_config_set_strv (root, "favorites", one);
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "favorites:\n\t- /a\n") != NULL);
 	g_free (text);
 
@@ -277,14 +225,14 @@ test_default_not_stored (NemoConfigGroup *prefs)
 	nemo_config_set_boolean (prefs, "always-use-browser", TRUE);  /* == default */
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "always-use-browser") == NULL);
 	g_free (text);
 
 	nemo_config_set_boolean (prefs, "always-use-browser", FALSE); /* != default */
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "always-use-browser") != NULL);
 	g_free (text);
 
@@ -298,13 +246,13 @@ test_default_not_stored (NemoConfigGroup *prefs)
 
 		nemo_config_set_double (cache, "max-size-gib", 3.0);
 		nemo_config_flush ();
-		text = read_settings ();
+		text = test_config_settings_text ();
 		check (strstr (text, "max-size-gib") != NULL);
 		g_free (text);
 
 		nemo_config_set_double (cache, "max-size-gib", 2.0);
 		nemo_config_flush ();
-		text = read_settings ();
+		text = test_config_settings_text ();
 		check (strstr (text, "max-size-gib") == NULL);
 		g_free (text);
 		check (!nemo_config_is_set (cache, "max-size-gib"));
@@ -393,7 +341,7 @@ test_enum_bind_by_nick (NemoConfigGroup *prefs)
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (toggle), TRUE);
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "default-folder-viewer: compact-view") != NULL);
 	/* icon-view is the zero-valued nick, i.e. what the bug stored */
 	check (strstr (text, "icon-view") == NULL);
@@ -429,7 +377,7 @@ test_is_default (NemoConfigGroup *prefs, NemoConfigGroup *list_view)
 	nemo_config_flush ();
 
 	/* Written out in full by hand. */
-	rewrite_and_wait (prefs, "always-use-browser", "preferences:\n\talways-use-browser: true\n");
+	test_config_rewrite (prefs, "always-use-browser", "preferences:\n\talways-use-browser: true\n", -1);
 	check (nemo_config_is_set (prefs, "always-use-browser"));
 	check (nemo_config_is_default (prefs, "always-use-browser"));
 
@@ -487,7 +435,7 @@ test_comment_written_once (NemoConfigGroup *prefs)
 	nemo_config_set_int (prefs, "tab-width-max-percent", 23);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	for (at = text; (at = strstr (at, summary)) != NULL; at++)
 		seen++;
 	check (seen == 1);
@@ -505,7 +453,7 @@ test_persistence (void)
 	                         "confirm-drag-move", FALSE);
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	/* Written as SHCL, grouped, with the summary kept as a comment. */
 	check (strstr (text, "preferences:") != NULL);
 	check (strstr (text, "show-hidden-files: true") != NULL);
@@ -517,34 +465,15 @@ test_persistence (void)
 static void
 test_external_edit (NemoConfigGroup *prefs)
 {
-	char  *path = nemo_config_get_path ();
-
 	nemo_config_set_boolean (prefs, "show-hidden-files", FALSE);
 	nemo_config_flush ();
 
-	changed_count = 0;
-	g_signal_connect (prefs, "changed::show-hidden-files",
-	                  G_CALLBACK (on_changed), NULL);
-
-	check (g_file_set_contents (path,
-	                           "preferences:\n\tshow-hidden-files: true\n", -1, NULL));
-
-	wait_for_change (&changed_count, 0);
-
-	check (changed_count >= 1);
+	test_config_rewrite (prefs, "show-hidden-files", "preferences:\n\tshow-hidden-files: true\n", -1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 
-	/* A key that was already in the file, edited to a different value. The
-	 * diff has to compare the values, rather than only notice a key appear or go. */
-	changed_count = 0;
-	check (g_file_set_contents (path,
-	                           "preferences:\n\tshow-hidden-files: false\n", -1, NULL));
-	wait_for_change (&changed_count, 0);
-
-	check (changed_count >= 1);
+	/* A key that was already in the file, edited to a different value. The diff has to compare the values, rather than only notice a key appear or go. */
+	test_config_rewrite (prefs, "show-hidden-files", "preferences:\n\tshow-hidden-files: false\n", -1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
-
-	g_free (path);
 }
 
 /* A file that exists but can't be read (share lock, or the delete half of a
@@ -555,19 +484,15 @@ static void
 test_unreadable_file_kept (NemoConfigGroup *prefs)
 {
 	char *path = nemo_config_get_path ();
-	int   spins = 0;
 
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
 
-	g_remove (path);
-	g_mkdir (path, 0700);
+	check (g_remove (path) == 0);
+	check (g_mkdir (path, 0700) == 0);
 
 	/* let the monitor's DELETED/CREATED events come through */
-	while (spins++ < 100) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	test_main_run_for (1000);
 
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 
@@ -601,12 +526,7 @@ test_nul_survives_save (NemoConfigGroup *window_state)
 	char        *text = NULL;
 	gsize        len = 0;
 
-	changed_count = 0;
-	g_signal_connect (window_state, "changed::sidebar-width",
-	                  G_CALLBACK (on_changed), NULL);
-
-	check (g_file_set_contents (path, before, sizeof (before) - 1, NULL));
-	wait_for_change (&changed_count, 0);
+	test_config_rewrite (window_state, "sidebar-width", before, sizeof (before) - 1);
 	check (nemo_config_get_int (window_state, "sidebar-width") == 444);
 
 	nemo_config_set_int (window_state, "sidebar-width", 445);
@@ -627,7 +547,6 @@ test_oversized_file_refused (NemoConfigGroup *prefs)
 	char  *path = nemo_config_get_path ();
 	char  *blob;
 	gsize  n = 9 * 1024 * 1024;   /* over the 8 MiB cap */
-	int    spins = 0;
 
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
@@ -638,10 +557,7 @@ test_oversized_file_refused (NemoConfigGroup *prefs)
 	g_free (blob);
 
 	/* let the monitor fire and hit load_locked's cap */
-	while (spins++ < 100) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	test_main_run_for (1000);
 
 	/* value preserved, process still alive */
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
@@ -652,6 +568,59 @@ test_oversized_file_refused (NemoConfigGroup *prefs)
 	g_free (path);
 }
 
+static void
+count_up (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer count)
+{
+	(*(int *) count)++;
+}
+
+/* A whole number and a list go back out at their default too, no list at all means an empty one, and a reset drops both copies of a key written twice. */
+static void
+test_default_not_stored_others (NemoConfigGroup *prefs, NemoConfigGroup *list_view, NemoConfigGroup *window_state)
+{
+	char **cols, **def;
+	char  *text;
+	int    count = 0;
+	gulong id;
+
+	nemo_config_set_int64 (window_state, "sidebar-width", 333);
+	nemo_config_set_strv (list_view, "default-visible-columns", NULL);
+	nemo_config_flush ();
+	text = test_config_settings_text ();
+	check (strstr (text, "sidebar-width: 333") != NULL);
+	check (strstr (text, "default-visible-columns") != NULL);
+	g_free (text);
+	cols = nemo_config_get_strv (list_view, "default-visible-columns");
+	check (g_strv_length (cols) == 0);
+	g_strfreev (cols);
+
+	/* The default still says it changed, the second time too. */
+	id = g_signal_connect (window_state, "changed::sidebar-width", G_CALLBACK (count_up), &count);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 1);
+	nemo_config_set_int64 (window_state, "sidebar-width", 240);
+	check (count == 2);
+	g_signal_handler_disconnect (window_state, id);
+
+	def = nemo_config_get_default_strv (list_view, "default-visible-columns");
+	nemo_config_set_strv (list_view, "default-visible-columns", (const char *const *) def);
+	g_strfreev (def);
+	nemo_config_flush ();
+	text = test_config_settings_text ();
+	check (strstr (text, "sidebar-width") == NULL);
+	check (strstr (text, "default-visible-columns") == NULL);
+	g_free (text);
+
+	test_config_rewrite (window_state, "sidebar-width", "preferences:\n\tshow-hidden-files: true\n\tshow-hidden-files: on\nwindow-state:\n\tsidebar-width: 444\n", -1);
+	nemo_config_reset (prefs, "show-hidden-files");
+	check (!nemo_config_is_set (prefs, "show-hidden-files"));
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_flush ();
+	text = test_config_settings_text ();
+	check (strstr (text, "show-hidden-files") == NULL);
+	g_free (text);
+}
+
 /* A key written twice by hand used to read as an empty list, which opened the
  * list view with no columns at all. It falls back to the default instead, and
  * so does a scalar. The warning it logs is expected. */
@@ -660,13 +629,13 @@ test_duplicate_key_falls_back (NemoConfigGroup *prefs, NemoConfigGroup *list_vie
 {
 	char **cols;
 
-	rewrite_and_wait (list_view, "default-visible-columns",
-	                  "list-view:\n"
-	                  "\tdefault-visible-columns: [name, size]\n"
-	                  "\tdefault-visible-columns: type\n"
-	                  "preferences:\n"
-	                  "\tshow-hidden-files: true\n"
-	                  "\tshow-hidden-files: on\n");
+	test_config_rewrite (list_view, "default-visible-columns",
+	                     "list-view:\n"
+	                     "\tdefault-visible-columns: [name, size]\n"
+	                     "\tdefault-visible-columns: type\n"
+	                     "preferences:\n"
+	                     "\tshow-hidden-files: true\n"
+	                     "\tshow-hidden-files: on\n", -1);
 
 	cols = nemo_config_get_strv (list_view, "default-visible-columns");
 	check (g_strv_length (cols) > 1);
@@ -689,7 +658,7 @@ test_duplicate_key_falls_back (NemoConfigGroup *prefs, NemoConfigGroup *list_vie
 		g_strfreev (cols);
 
 		nemo_config_flush ();
-		text = read_settings ();
+		text = test_config_settings_text ();
 		check (strstr (text, "show-hidden-files: on") == NULL);
 		check (strstr (text, "default-visible-columns: type") == NULL);
 		g_free (text);
@@ -740,14 +709,14 @@ test_not_utf8_file_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
 	g_free (text);
 
 	/* Fixed by hand, it reads, and saves go on. */
-	rewrite_and_wait (prefs, "show-hidden-files",
-	                  "preferences:\n\tshow-hidden-files: false\n\tbulk-rename-tool: \"caf\xc3\xa9\xe2\x97\x89" "DOUBLE_QUOTE\xe2\x97\x89x\"\n");
+	test_config_rewrite (prefs, "show-hidden-files",
+	                     "preferences:\n\tshow-hidden-files: false\n\tbulk-rename-tool: \"caf\xc3\xa9\xe2\x97\x89" "DOUBLE_QUOTE\xe2\x97\x89x\"\n", -1);
 	text = nemo_config_get_string (prefs, "bulk-rename-tool");
 	check (g_strcmp0 (text, "caf\xc3\xa9\"x") == 0);
 	g_free (text);
 	nemo_config_set_int (window_state, "sidebar-width", 447);
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "sidebar-width: 447") != NULL);
 	g_free (text);
 
@@ -756,6 +725,37 @@ test_not_utf8_file_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
 	nemo_config_reset (window_state, "sidebar-width");
 	nemo_config_flush ();
 	g_free (path);
+}
+
+static void
+look_for_e026 (const char *domain, GLogLevelFlags level, const char *message, gpointer found)
+{
+	if (strstr (message, "E026") != NULL)
+		*(gboolean *) found = TRUE;
+	else
+		g_log_default_handler (domain, level, message, NULL);
+}
+
+/* Hints don't use up the 10 lines the log gives to errors. */
+static void
+test_error_after_hints_logged (NemoConfigGroup *prefs)
+{
+	GString *text = g_string_new ("preferences:\n\tshow-hidden-files: true\n");
+	gboolean found = FALSE;
+	int      i;
+
+	nemo_config_flush ();
+	for (i = 0; i < 12; i++)
+		g_string_append_printf (text, "k%d: a#b\n", i);
+	g_string_append (text, "list-view:\n\tdefault-visible-columns: name, size\n");
+
+	g_log_set_default_handler (look_for_e026, &found);
+	test_config_rewrite (prefs, "show-hidden-files", text->str, -1);
+	g_log_set_default_handler (g_log_default_handler, NULL);
+	check (found);
+
+	test_config_rewrite (prefs, "show-hidden-files", "", -1);
+	g_string_free (text, TRUE);
 }
 
 /* A change is saved a couple of seconds after it is made. An external edit
@@ -770,14 +770,13 @@ test_pending_change_survives_reload (NemoConfigGroup *prefs, NemoConfigGroup *wi
 	nemo_config_set_int (window_state, "sidebar-width", 555);
 
 	/* No flush: the change is still only in memory. */
-	rewrite_and_wait (prefs, "show-hidden-files",
-	                  "preferences:\n\tshow-hidden-files: true\n");
+	test_config_rewrite (prefs, "show-hidden-files", "preferences:\n\tshow-hidden-files: true\n", -1);
 
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (nemo_config_get_int (window_state, "sidebar-width") == 555);
 
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "sidebar-width: 555") != NULL);
 	check (strstr (text, "show-hidden-files: true") != NULL);
 	g_free (text);
@@ -798,43 +797,68 @@ test_hand_edit_survives_save (NemoConfigGroup *prefs, NemoConfigGroup *window_st
 	char  *path = nemo_config_get_path ();
 	char  *text;
 	gulong id;
-	int    spins = 0, seen;
 
 	nemo_config_flush ();
 	nemo_config_set_int (window_state, "sidebar-width", 556);
 
 	changed_count = 0;
-	id = g_signal_connect (prefs, "changed::show-hidden-files",
-	                       G_CALLBACK (on_changed), NULL);
-	check (g_file_set_contents (path,
-	                           "preferences:\n"
-	                           "\tshow-hidden-files: true\n"
-	                           "window-state:\n"
-	                           "\tsidebar-width: 300\n", -1, NULL));
+	id = g_signal_connect (prefs, "changed::show-hidden-files", G_CALLBACK (on_changed), NULL);
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\nwindow-state:\n\tsidebar-width: 300\n", -1, NULL));
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "show-hidden-files: true") != NULL);
 	check (strstr (text, "sidebar-width: 556") != NULL);
 	g_free (text);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (nemo_config_get_int (window_state, "sidebar-width") == 556);
-	/* test_external_edit left a second handler on this key. */
-	check (changed_count >= 1);
-	seen = changed_count;
+	check (changed_count == 1);
 
 	/* The monitor's late events for the edit must change nothing now. */
-	while (spins++ < 100) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	}
+	test_main_run_for (500);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (nemo_config_get_int (window_state, "sidebar-width") == 556);
-	check (changed_count == seen);
+	check (changed_count == 1);
 	g_signal_handler_disconnect (prefs, id);
 
 	nemo_config_reset (window_state, "sidebar-width");
 	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_flush ();
+	g_free (path);
+}
+
+/* The save drops the lock between making its text and writing it, and says what the hand edit changed in that gap. A key set there isn't in the file yet, so the next hand edit mustn't lose it. */
+static void
+set_width_in_gap (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, gpointer window_state)
+{
+	nemo_config_set_int (window_state, "sidebar-width", 561);
+}
+
+static void
+test_set_while_saving_kept (NemoConfigGroup *prefs, NemoConfigGroup *window_state)
+{
+	char  *path = nemo_config_get_path ();
+	char  *text;
+	gulong id;
+
+	nemo_config_flush ();
+	nemo_config_set_boolean (prefs, "always-use-browser", FALSE);
+	id = g_signal_connect (prefs, "changed::show-hidden-files", G_CALLBACK (set_width_in_gap), window_state);
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n", -1, NULL));
+	nemo_config_flush ();
+	g_signal_handler_disconnect (prefs, id);
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+
+	check (g_file_set_contents (path, "preferences:\n\tshow-hidden-files: true\n\talways-use-browser: false\n", -1, NULL));
+	nemo_config_flush ();
+	check (nemo_config_get_int (window_state, "sidebar-width") == 561);
+	text = test_config_settings_text ();
+	check (strstr (text, "sidebar-width: 561") != NULL);
+	g_free (text);
+
+	nemo_config_reset (window_state, "sidebar-width");
+	nemo_config_reset (prefs, "show-hidden-files");
+	nemo_config_reset (prefs, "always-use-browser");
 	nemo_config_flush ();
 	g_free (path);
 }
@@ -850,7 +874,6 @@ test_hand_delete_and_newer_before_save (NemoConfigGroup *prefs, NemoConfigGroup 
 		"##    Format   999\n";
 	char *path = nemo_config_get_path ();
 	char *text;
-	int   spins = 0;
 
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
@@ -859,7 +882,7 @@ test_hand_delete_and_newer_before_save (NemoConfigGroup *prefs, NemoConfigGroup 
 	nemo_config_set_int (window_state, "sidebar-width", 557);
 	check (g_remove (path) == 0);
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "show-hidden-files") == NULL);
 	check (strstr (text, "sidebar-width: 557") != NULL);
 	g_free (text);
@@ -869,7 +892,7 @@ test_hand_delete_and_newer_before_save (NemoConfigGroup *prefs, NemoConfigGroup 
 	nemo_config_set_int (window_state, "sidebar-width", 558);
 	check (g_file_set_contents (path, newer, -1, NULL));
 	nemo_config_flush ();
-	text = read_file ();
+	text = test_config_text ();
 	check (strcmp (text, newer) == 0);
 	g_free (text);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
@@ -879,23 +902,18 @@ test_hand_delete_and_newer_before_save (NemoConfigGroup *prefs, NemoConfigGroup 
 	check (g_file_set_contents (path, "window-state.sidebar-width: 300\n", -1, NULL));
 	nemo_config_set_int (window_state, "sidebar-width", 559);
 	nemo_config_flush ();
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "sidebar-width: 559") != NULL);
 	check (strstr (text, "show-hidden-files") == NULL);
 	g_free (text);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
 
-	while (spins++ < 100) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (5000);
-	}
+	test_main_run_for (500);
 	nemo_config_reset (window_state, "sidebar-width");
 	nemo_config_flush ();
 	g_free (path);
 }
 
-/* A count of its own: an earlier test leaves on_changed connected to the
-   same key. */
 static int      thread_changes;
 static GThread *changed_on;
 
@@ -957,10 +975,10 @@ test_backslash_paths_round_trip (NemoConfigGroup *prefs, NemoConfigGroup *window
 		nemo_config_flush ();
 
 		/* The same file with one more line, so it is reloaded from disk. */
-		text = read_file ();
+		text = test_config_text ();
 		want_width = g_strdup_printf ("%d", 600 + i);
 		with_edit = g_strconcat (text, "\nwindow-state.sidebar-width: ", want_width, "\n", NULL);
-		rewrite_and_wait (window_state, "sidebar-width", with_edit);
+		test_config_rewrite (window_state, "sidebar-width", with_edit, -1);
 		check (nemo_config_get_int (window_state, "sidebar-width") == 600 + i);
 
 		got = nemo_config_get_string (prefs, "bulk-rename-tool");
@@ -1010,7 +1028,7 @@ test_many_reloads (NemoConfigGroup *window_state)
 		char *text = g_strconcat ("window-state:\n\tgeometry: ", value, "\n", NULL);
 		char *got;
 
-		rewrite_and_wait (window_state, "geometry", text);
+		test_config_rewrite (window_state, "geometry", text, -1);
 		got = nemo_config_get_string (window_state, "geometry");
 		if (g_strcmp0 (got, value) != 0)
 			wrong++;
@@ -1089,11 +1107,11 @@ test_float_under_comma_locale (void)
 	check (nemo_config_get_double (cache, "max-size-gib") == 1.5);
 	nemo_config_flush ();
 
-	text = read_settings ();
+	text = test_config_settings_text ();
 	check (strstr (text, "max-size-gib: 1.5") != NULL);
 	g_free (text);
 
-	rewrite_and_wait (cache, "max-size-gib", "file-cache:\n\tmax-size-gib: 2.25\n");
+	test_config_rewrite (cache, "max-size-gib", "file-cache:\n\tmax-size-gib: 2.25\n", -1);
 	check (nemo_config_get_double (cache, "max-size-gib") == 2.25);
 
 	setlocale (LC_NUMERIC, old);
@@ -1249,10 +1267,13 @@ main (int argc, char *argv[])
 	test_nul_survives_save (window_state);
 	test_oversized_file_refused (prefs);
 	test_duplicate_key_falls_back (prefs, list_view);
+	test_default_not_stored_others (prefs, list_view, window_state);
 	test_bad_utf8_refused (prefs);
 	test_not_utf8_file_kept (prefs, window_state);
+	test_error_after_hints_logged (prefs);
 	test_pending_change_survives_reload (prefs, window_state);
 	test_hand_edit_survives_save (prefs, window_state);
+	test_set_while_saving_kept (prefs, window_state);
 	test_hand_delete_and_newer_before_save (prefs, window_state);
 	test_changed_on_main_thread (prefs);
 	test_backslash_paths_round_trip (prefs, window_state);

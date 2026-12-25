@@ -37,32 +37,14 @@
 
 #include "nemo-desktop-item-properties.h"
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 static NemoFile *
 loaded (const char *path)
 {
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	NemoFileAttributes wanted = NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO;
-	int spins;
-
-	nemo_file_monitor_add (file, file, wanted);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, wanted); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, wanted));
-
-	return file;
-}
-
-static void
-release (NemoFile *file)
-{
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
+	return test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO);
 }
 
 static gboolean
@@ -106,7 +88,7 @@ test_link (const char *dir)
 	if (g_strcmp0 (activation, target_uri) != 0) {
 		g_printerr ("  activation %s, wanted %s\n", activation, target_uri);
 	}
-	release (f);
+	test_file_release (f);
 }
 
 static void
@@ -127,7 +109,7 @@ test_launcher (const char *dir)
 	/* Nothing runs one there, so it must not take drops or clicks as one. */
 	check (!nemo_file_is_launcher (f));
 #endif
-	release (f);
+	test_file_release (f);
 }
 
 static void
@@ -145,17 +127,17 @@ test_not_links (const char *dir)
 	f = loaded (plain);
 	check (!nemo_file_is_nemo_link (f));
 	check (!page_shows (f));
-	release (f);
+	test_file_release (f);
 
 	/* A kind of desktop file to the type system, never a link. */
 	f = loaded (theme);
 	check (!nemo_file_is_nemo_link (f));
-	release (f);
+	test_file_release (f);
 
 	/* An empty one is typed from its name. */
 	f = loaded (empty);
 	check (nemo_file_is_nemo_link (f));
-	release (f);
+	test_file_release (f);
 }
 
 static void

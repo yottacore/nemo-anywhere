@@ -99,23 +99,60 @@ pack (const guint8 *row, gsize len)
 	return out;
 }
 
+static void
+put_head (GByteArray *out, guint version, guint channels, guint width, guint height, guint depth, guint mode)
+{
+	g_byte_array_append (out, (const guint8 *) "8BPS", 4);
+	put16 (out, version);
+	g_byte_array_append (out, (const guint8 *) "\0\0\0\0\0\0", 6);
+	put16 (out, channels);
+	put32 (out, height);
+	put32 (out, width);
+	put16 (out, depth);
+	put16 (out, mode);
+}
+
+/* Lengths, the count, and a few bytes of layer records that must be skipped unread. */
+static void
+put_layers (GByteArray *out, const Spec *spec)
+{
+	if (spec->version == 2) {
+		put32 (out, 0);
+	}
+	put32 (out, (spec->version == 2 ? 8 : 4) + 2 + 5);
+	if (spec->version == 2) {
+		put32 (out, 0);
+	}
+	put32 (out, 2 + 5);
+	put16 (out, (guint16) spec->layer_count);
+	g_byte_array_append (out, (const guint8 *) "layer", 5);
+}
+
+static void
+fill_row (const Spec *spec, guint channel, guint y, guint8 *row)
+{
+	guint bps = spec->depth / 8;
+	guint x;
+
+	for (x = 0; x < spec->width; x++) {
+		guint8 v = spec->planes[((gsize) channel * spec->height + y) * spec->width + x];
+
+		row[x * bps] = v;
+		if (bps == 2) {
+			row[x * bps + 1] = v;
+		}
+	}
+}
+
 static GBytes *
 build (const Spec *spec)
 {
 	GByteArray *out = g_byte_array_new ();
-	guint bps = spec->depth / 8;
-	gsize row_bytes = (gsize) spec->width * bps;
+	gsize row_bytes = (gsize) spec->width * (spec->depth / 8);
 	g_autofree guint8 *row = g_malloc (row_bytes);
-	guint c, y, x;
+	guint c, y;
 
-	g_byte_array_append (out, (const guint8 *) "8BPS", 4);
-	put16 (out, spec->version);
-	g_byte_array_append (out, (const guint8 *) "\0\0\0\0\0\0", 6);
-	put16 (out, spec->channels);
-	put32 (out, spec->height);
-	put32 (out, spec->width);
-	put16 (out, spec->depth);
-	put16 (out, spec->mode);
+	put_head (out, spec->version, spec->channels, spec->width, spec->height, spec->depth, spec->mode);
 
 	if (spec->palette != NULL) {
 		put32 (out, 768);
@@ -128,18 +165,7 @@ build (const Spec *spec)
 	put32 (out, 6);
 	g_byte_array_append (out, (const guint8 *) "junk!!", 6);
 
-	/* Layer section: lengths, the count, and a few bytes of layer records
-	   that must be skipped unread. */
-	if (spec->version == 2) {
-		put32 (out, 0);
-	}
-	put32 (out, (spec->version == 2 ? 8 : 4) + 2 + 5);
-	if (spec->version == 2) {
-		put32 (out, 0);
-	}
-	put32 (out, 2 + 5);
-	put16 (out, (guint16) spec->layer_count);
-	g_byte_array_append (out, (const guint8 *) "layer", 5);
+	put_layers (out, spec);
 
 	put16 (out, spec->packed ? 1 : 0);
 
@@ -148,14 +174,7 @@ build (const Spec *spec)
 
 		for (c = 0; c < spec->channels; c++) {
 			for (y = 0; y < spec->height; y++) {
-				for (x = 0; x < spec->width; x++) {
-					guint8 v = spec->planes[((gsize) c * spec->height + y) * spec->width + x];
-
-					row[x * bps] = v;
-					if (bps == 2) {
-						row[x * bps + 1] = v;
-					}
-				}
+				fill_row (spec, c, y, row);
 				g_ptr_array_add (rows, pack (row, row_bytes));
 			}
 		}
@@ -177,14 +196,7 @@ build (const Spec *spec)
 	} else {
 		for (c = 0; c < spec->channels; c++) {
 			for (y = 0; y < spec->height; y++) {
-				for (x = 0; x < spec->width; x++) {
-					guint8 v = spec->planes[((gsize) c * spec->height + y) * spec->width + x];
-
-					row[x * bps] = v;
-					if (bps == 2) {
-						row[x * bps + 1] = v;
-					}
-				}
+				fill_row (spec, c, y, row);
 				g_byte_array_append (out, row, row_bytes);
 			}
 		}
@@ -378,14 +390,7 @@ build_rows (guint version, guint side, guint row_len, guint8 value)
 	GByteArray *out = g_byte_array_new ();
 	guint rows = 3 * side, i, j;
 
-	g_byte_array_append (out, (const guint8 *) "8BPS", 4);
-	put16 (out, version);
-	g_byte_array_append (out, (const guint8 *) "\0\0\0\0\0\0", 6);
-	put16 (out, 3);
-	put32 (out, side);
-	put32 (out, side);
-	put16 (out, 8);
-	put16 (out, 3);
+	put_head (out, version, 3, side, side, 8, 3);
 	put32 (out, 0);
 	put32 (out, 0);
 	if (version == 2) {
@@ -508,7 +513,7 @@ test_factory (const char *dir)
 
 	check (g_file_set_contents (path, g_bytes_get_data (bytes, NULL), g_bytes_get_size (bytes), NULL));
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, "image/vnd.adobe.photoshop"));
 
 	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri,

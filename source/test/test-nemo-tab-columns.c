@@ -34,48 +34,17 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
+#define RESULTS 2
 
 /* Names of many lengths, so Name has a width of its own to get wrong. */
 static const char *second_names[] = {
@@ -104,27 +73,29 @@ make_folder (const char *root, const char *name, const char * const *names, guin
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
 	static const char *first_names[] = { "apple.txt", "banana.txt", "cherry.txt" };
-	char *root, *first, *second, *second_uri, *gtk_config, *bookmarks, *line, *out, *path, *rows;
-	char *text = NULL;
-	char **envp, **lines;
-	char *spawn_argv[4];
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	int i, results = 0;
+	g_autofree char *root = NULL;
+	g_autofree char *first = NULL;
+	g_autofree char *second = NULL;
+	g_autofree char *second_uri = NULL;
+	g_autofree char *gtk_config = NULL;
+	g_autofree char *bookmarks = NULL;
+	g_autofree char *line = NULL;
+	g_autofree char *out = NULL;
+	g_autofree char *rows = NULL;
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");
@@ -132,6 +103,7 @@ main (int argc, char *argv[])
 	}
 
 	root = test_scratch_dir ("nemo-tab-columns-XXXXXX", NULL);
+	g_assert_nonnull (root);
 	make_folder (root, "first", first_names, G_N_ELEMENTS (first_names));
 	make_folder (root, "second", second_names, second_count);
 	first = g_build_filename (root, "first", NULL);
@@ -146,84 +118,19 @@ main (int argc, char *argv[])
 	out = g_build_filename (root, "columns.txt", NULL);
 	rows = g_strdup_printf ("%u", second_count);
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = test_scratch_tmp_environ (envp, root);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "NEMO_TABCOL_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TABCOL_PLACE", second_uri, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TABCOL_FIRST", "first", TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TABCOL_SECOND", "second", TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TABCOL_ROWS", rows, TRUE);
-
-	spawn_argv[0] = argv[1];
-	spawn_argv[1] = (char *) "--geometry=800x600";
-	spawn_argv[2] = first;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	pid = test_preload_start (argv[1], argv[2], "800x600", first, envp);
+	if (pid != 0) {
+		/* The probe gives each of its 5 steps 20. */
+		text = test_preload_wait (pid, out, 110);
+		test_preload_results (NULL, text, RESULTS);
+		test_stop (pid);
 	}
-
-	/* The probe gives each step 10 seconds, and there are 5. */
-	for (i = 0; i < 750 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL: the probe never finished (%s)\n",
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s\n", lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s\n", lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	/* Two checks; fewer means a step never ran. */
-	if (done && results != 2) {
-		g_printerr ("FAIL: %d results, expected 2\n", results);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (out);
-	g_free (rows);
-	g_free (line);
-	g_free (bookmarks);
-	g_free (gtk_config);
-	g_free (second_uri);
-	g_free (second);
-	g_free (first);
-	g_free (root);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

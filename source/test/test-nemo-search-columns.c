@@ -49,8 +49,8 @@ file_mentions (const char *needle)
 	return found;
 }
 
-int
-main (int argc, char *argv[])
+static void
+check_columns (void)
 {
 	static const char *const shown[] = {
 		"name", "extension", "size", "date_modified", "where", NULL
@@ -60,13 +60,6 @@ main (int argc, char *argv[])
 		"date_accessed", "where", NULL
 	};
 	static const char *const picked[] = { "where", "name", "type", NULL };
-	char *dir;
-
-	dir = test_scratch_config_home ("nemo-searchcols-XXXXXX");
-	g_assert (dir != NULL);
-
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
 
 	check (list_is (nemo_search_columns_get_visible (), shown));
 	check (list_is (nemo_search_columns_get_order (), order));
@@ -99,50 +92,70 @@ main (int argc, char *argv[])
 		nemo_search_columns_save (none);
 		check (list_is (nemo_search_columns_get_visible (), shown));
 	}
+}
 
-	/* The sort column and direction are kept the same way. */
-	{
-		char *attr = NULL;
-		gboolean reversed = FALSE;
+static gboolean
+sort_is (const char *column, gboolean reversed)
+{
+	g_autofree char *got = NULL;
+	gboolean got_reversed = FALSE;
 
-		check (!nemo_search_sort_get (&attr, &reversed));
-		check (attr == NULL);
+	return nemo_search_sort_get (&got, &got_reversed) && g_strcmp0 (got, column) == 0 && got_reversed == reversed;
+}
 
-		check (!nemo_global_preferences_get_remember_folder_settings ());
-		nemo_search_sort_save ("size", TRUE, "name", FALSE);
-		check (nemo_search_sort_get (&attr, &reversed));
-		check (g_strcmp0 (attr, "size") == 0 && reversed);
-		g_clear_pointer (&attr, g_free);
-		check (file_mentions ("search-sort-column: size"));
-		check (file_mentions ("search-reverse-sort: true"));
+/* The sort column and direction are kept the same way. */
+static void
+check_sort (void)
+{
+	char *attr = NULL;
+	gboolean reversed = FALSE;
 
-		nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, TRUE);
-		check (nemo_search_sort_get (&attr, &reversed));
-		check (g_strcmp0 (attr, "size") == 0 && reversed);
-		g_clear_pointer (&attr, g_free);
-		nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, FALSE);
+	check (!nemo_search_sort_get (&attr, &reversed));
+	check (attr == NULL);
 
-		/* Only the direction off the default still keeps both. */
-		nemo_search_sort_save ("name", TRUE, "name", FALSE);
-		check (nemo_search_sort_get (&attr, &reversed));
-		check (g_strcmp0 (attr, "name") == 0 && reversed);
-		g_clear_pointer (&attr, g_free);
+	check (!nemo_global_preferences_get_remember_folder_settings ());
+	nemo_search_sort_save ("size", TRUE, "name", FALSE);
+	check (sort_is ("size", TRUE));
+	check (file_mentions ("search-sort-column: size"));
+	check (file_mentions ("search-reverse-sort: true"));
 
-		/* The default itself leaves nothing saved, so a changed default
-		 * still applies to find results. */
-		nemo_search_sort_save ("name", FALSE, "name", FALSE);
-		check (!nemo_search_sort_get (&attr, &reversed));
-		check (!file_mentions ("search-sort-column"));
-		check (!file_mentions ("search-reverse-sort"));
+	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, TRUE);
+	check (sort_is ("size", TRUE));
+	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_REMEMBER_FOLDER_SETTINGS, FALSE);
 
-		/* Reset view and Use default. */
-		nemo_search_sort_save ("date_modified", FALSE, "name", FALSE);
-		check (file_mentions ("search-sort-column: date_modified"));
-		nemo_search_sort_forget ();
-		check (!nemo_search_sort_get (&attr, &reversed));
-		check (attr == NULL);
-		check (!file_mentions ("search-sort-column"));
-	}
+	/* Only the direction off the default still keeps both. */
+	nemo_search_sort_save ("name", TRUE, "name", FALSE);
+	check (sort_is ("name", TRUE));
+
+	/* The default itself leaves nothing saved, so a changed default
+	 * still applies to find results. */
+	nemo_search_sort_save ("name", FALSE, "name", FALSE);
+	check (!nemo_search_sort_get (&attr, &reversed));
+	check (!file_mentions ("search-sort-column"));
+	check (!file_mentions ("search-reverse-sort"));
+
+	/* Reset view and Use default. */
+	nemo_search_sort_save ("date_modified", FALSE, "name", FALSE);
+	check (file_mentions ("search-sort-column: date_modified"));
+	nemo_search_sort_forget ();
+	check (!nemo_search_sort_get (&attr, &reversed));
+	check (attr == NULL);
+	check (!file_mentions ("search-sort-column"));
+}
+
+int
+main (int argc, char *argv[])
+{
+	char *dir;
+
+	dir = test_scratch_config_home ("nemo-searchcols-XXXXXX");
+	g_assert (dir != NULL);
+
+	gtk_init_check (&argc, &argv);
+	nemo_global_preferences_init ();
+
+	check_columns ();
+	check_sort ();
 
 	nemo_config_shutdown ();
 	g_free (dir);

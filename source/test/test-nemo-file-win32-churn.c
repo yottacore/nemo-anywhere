@@ -169,14 +169,51 @@ check_types (const char *dir)
 	}
 }
 
+/* Five refreshes. The first legitimately reports a change - it is the
+ * first time the file has been seen - and the rest must be silent. */
+static void
+check_quiet (const char *path, const char *what)
+{
+	int changes = churn (path, 5);
+
+	if (changes != 1) {
+		g_printerr ("  %s: %d of 5 refreshes reported a change\n", what, changes);
+	}
+	check (changes == 1);
+}
+
+/* A real change must still come through, or the check above could be
+ * satisfied by a file that reports nothing ever. */
+static void
+check_real_change (const char *dir)
+{
+	g_autofree char *path = g_build_filename (dir, "grows.txt", NULL);
+	NemoFile *file;
+	GFileInfo *info;
+
+	write_file (path, "small");
+	file = loaded (path);
+
+	info = fresh_info (path);
+	check (info != NULL && !nemo_file_update_info (file, info));
+	g_clear_object (&info);
+
+	write_file (path, "very much bigger than it was before");
+
+	info = fresh_info (path);
+	check (info != NULL && nemo_file_update_info (file, info));
+	g_clear_object (&info);
+
+	nemo_file_unref (file);
+}
+
 int
 main (int argc, char *argv[])
 {
-	char *dir;
 	/* One per icon family, because the themed icon is derived from the type
 	 * and a single type could pass by accident. */
 	const char *names[] = { "note.txt", "shot.png", "tune.mp3", "sheet.csv", "blob.zzz" };
-	char *paths[G_N_ELEMENTS (names)];
+	g_autofree char *dir = NULL, *sub = NULL;
 	guint i;
 
 	/* Only so the icon theme nemo-file hooks on startup has a screen to hang
@@ -188,82 +225,20 @@ main (int argc, char *argv[])
 	g_assert (dir != NULL);
 
 	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		paths[i] = g_build_filename (dir, names[i], NULL);
-		write_file (paths[i], "x");
-	}
+		g_autofree char *path = g_build_filename (dir, names[i], NULL);
 
-	/* Five refreshes. The first legitimately reports a change - it is the
-	 * first time the file has been seen - and the rest must be silent. */
-	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		int changes = churn (paths[i], 5);
-
-		if (changes != 1) {
-			g_printerr ("  %s: %d of 5 refreshes reported a change\n",
-				    names[i], changes);
-		}
-		check (changes == 1);
+		write_file (path, "x");
+		check_quiet (path, names[i]);
 	}
 
 	/* A directory too: it takes the other branch of the icon override, the
 	 * one that leaves gio's icon alone. */
-	{
-		char *sub = g_build_filename (dir, "subdir", NULL);
-		int changes;
-
-		g_mkdir (sub, 0700);
-		changes = churn (sub, 5);
-		if (changes != 1) {
-			g_printerr ("  subdir: %d of 5 refreshes reported a change\n", changes);
-		}
-		check (changes == 1);
-
-		g_rmdir (sub);
-		g_free (sub);
-	}
+	sub = g_build_filename (dir, "subdir", NULL);
+	check (g_mkdir (sub, 0700) == 0);
+	check_quiet (sub, "subdir");
 
 	check_types (dir);
-
-	/* A real change must still come through, or the check above could be
-	 * satisfied by a file that reports nothing ever. */
-	{
-		char *path = g_build_filename (dir, "grows.txt", NULL);
-		GFile *location;
-		NemoFile *file;
-		GFileInfo *info;
-
-		write_file (path, "small");
-		location = g_file_new_for_path (path);
-		file = nemo_file_get (location);
-		g_object_unref (location);
-
-		info = fresh_info (path);
-		check (info != NULL);
-		if (info != NULL) {
-			nemo_file_update_info (file, info);   /* first sighting */
-			g_object_unref (info);
-		}
-
-		info = fresh_info (path);
-		check (info != NULL && !nemo_file_update_info (file, info));
-		g_clear_object (&info);
-
-		write_file (path, "very much bigger than it was before");
-
-		info = fresh_info (path);
-		check (info != NULL && nemo_file_update_info (file, info));
-		g_clear_object (&info);
-
-		nemo_file_unref (file);
-		g_unlink (path);
-		g_free (path);
-	}
-
-	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		g_unlink (paths[i]);
-		g_free (paths[i]);
-	}
-	g_rmdir (dir);
-	g_free (dir);
+	check_real_change (dir);
 
 	if (failures == 0) {
 		g_print ("file-win32-churn: all checks passed\n");

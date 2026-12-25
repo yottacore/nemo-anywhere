@@ -30,7 +30,6 @@
 #define SUB_TAB_INDENT 18
 
 #define PAGE_KEY "nemo-tab-list-page"
-#define WATCHED_KEY "nemo-tab-list-watched"
 
 struct _NemoTabList {
 	GtkBin     parent_instance;
@@ -136,6 +135,21 @@ has_visible_pages (GtkWidget *page)
 }
 
 static void
+set_title (GtkWidget *row)
+{
+	GtkWidget *page = row_page (row);
+	GtkWidget *parent = gtk_widget_get_parent (page);
+	char *title = NULL;
+
+	if (GTK_IS_STACK (parent)) {
+		gtk_container_child_get (GTK_CONTAINER (parent), page, "title", &title, NULL);
+	}
+	gtk_label_set_text (GTK_LABEL (gtk_bin_get_child (GTK_BIN (row))), title != NULL ? title : "");
+	g_free (title);
+}
+
+/* Which rows show and which are lit. A stack losing the page it shows runs this while that page still has a row, when it can't be asked for its title. */
+static void
 refresh (NemoTabList *list)
 {
 	GList *rows, *l;
@@ -147,24 +161,15 @@ refresh (NemoTabList *list)
 	rows = gtk_container_get_children (GTK_CONTAINER (list->box));
 	for (l = rows; l != NULL; l = l->next) {
 		GtkWidget *row = l->data;
-		GtkWidget *page = row_page (row);
-		GtkWidget *parent = gtk_widget_get_parent (page);
 		gboolean shown, showing;
-		char *title = NULL;
 
-		page_state (list, page, &shown, &showing);
+		page_state (list, row_page (row), &shown, &showing);
 		gtk_widget_set_visible (row, shown);
 		if (showing) {
 			gtk_widget_set_state_flags (row, GTK_STATE_FLAG_SELECTED, FALSE);
 		} else {
 			gtk_widget_unset_state_flags (row, GTK_STATE_FLAG_SELECTED);
 		}
-
-		if (GTK_IS_STACK (parent)) {
-			gtk_container_child_get (GTK_CONTAINER (parent), page, "title", &title, NULL);
-		}
-		gtk_label_set_text (GTK_LABEL (gtk_bin_get_child (GTK_BIN (row))), title != NULL ? title : "");
-		g_free (title);
 	}
 	g_list_free (rows);
 }
@@ -178,23 +183,40 @@ changed_cb (G_GNUC_UNUSED GObject *object, G_GNUC_UNUSED gpointer arg, NemoTabLi
 }
 
 static void
+title_changed_cb (GtkWidget *page, G_GNUC_UNUSED GParamSpec *pspec, NemoTabList *list)
+{
+	GList *rows, *l;
+
+	if (!alive (list)) {
+		return;
+	}
+
+	rows = gtk_container_get_children (GTK_CONTAINER (list->box));
+	for (l = rows; l != NULL; l = l->next) {
+		if (row_page (l->data) == page) {
+			set_title (l->data);
+			break;
+		}
+	}
+	g_list_free (rows);
+}
+
+static void
 pages_changed_cb (G_GNUC_UNUSED GtkContainer *stack, G_GNUC_UNUSED GtkWidget *page, NemoTabList *list)
 {
 	rebuild (list);
 }
 
-/* Signals go away with whichever end dies first. The mark on the object keeps
-   a rebuild from connecting twice. */
+/* Signals go away with whichever end dies first. A rebuild asks for what it already watches again. */
 static void
 watch (NemoTabList *list, GtkWidget *widget)
 {
-	if (g_object_get_data (G_OBJECT (widget), WATCHED_KEY) == list) {
+	if (g_signal_handler_find (widget, G_SIGNAL_MATCH_FUNC | G_SIGNAL_MATCH_DATA, 0, 0, NULL, changed_cb, list) != 0) {
 		return;
 	}
-	g_object_set_data (G_OBJECT (widget), WATCHED_KEY, list);
 
 	g_signal_connect_object (widget, "notify::visible", G_CALLBACK (changed_cb), list, 0);
-	g_signal_connect_object (widget, "child-notify::title", G_CALLBACK (changed_cb), list, 0);
+	g_signal_connect_object (widget, "child-notify::title", G_CALLBACK (title_changed_cb), list, 0);
 	if (GTK_IS_STACK (widget)) {
 		g_signal_connect_object (widget, "notify::visible-child", G_CALLBACK (changed_cb), list, 0);
 		g_signal_connect_object (widget, "add", G_CALLBACK (pages_changed_cb), list, G_CONNECT_AFTER);
@@ -222,6 +244,7 @@ add_rows (NemoTabList *list, GtkStack *stack, int depth)
 		gtk_widget_show (label);
 		gtk_container_add (GTK_CONTAINER (row), label);
 		g_object_set_data (G_OBJECT (row), PAGE_KEY, page);
+		set_title (row);
 		gtk_container_add (GTK_CONTAINER (list->box), row);
 
 		watch (list, page);

@@ -20,11 +20,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* OOXML, OpenDocument and EPUB files are zips, read here through libarchive.
- * The older .doc, .xls and .ppt are OLE2 compound files, read through
- * nemo-ole2.c. No helper program is started for any of them. Everything in the file is taken
- * as hostile: no length it gives is trusted, and sizes, counts, and path
- * lengths are capped. Blocking, so never on the window's thread. */
+/* OOXML, OpenDocument and EPUB files are zips, read here through libarchive. The older .doc, .xls and .ppt are OLE2 compound files, read through nemo-ole2.c. No helper program is started for any of them. Everything in the file is taken as hostile: no length it gives is trusted, and sizes, counts, and path lengths are capped. Blocking, so never on the window's thread. */
 
 #ifndef NEMO_OFFICE_H
 #define NEMO_OFFICE_H
@@ -36,10 +32,7 @@
    Safe from any thread. */
 gboolean   nemo_office_type_ok       (const char *content_type);
 
-/* The picture the file keeps of itself, fitted to size on its longer side:
- * Thumbnails/thumbnail.png, the OOXML package thumbnail, an EPUB cover, or
- * the bitmap in an OLE2 file's summary stream. PNG, JPEG and BMP only. NULL when there is none, it doesn't read, or @stream
- * can't seek.
+/* The picture the file keeps of itself, fitted to size on its longer side: Thumbnails/thumbnail.png, the OOXML package thumbnail, an EPUB cover, or the bitmap in an OLE2 file's summary stream. PNG, JPEG and BMP only. NULL when there is none, it doesn't read, or @stream can't seek.
  * Returns: (transfer full): unref with g_object_unref */
 GdkPixbuf *nemo_office_thumbnail     (GInputStream *stream,
 				      int           size,

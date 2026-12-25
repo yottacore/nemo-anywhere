@@ -35,6 +35,355 @@ Round target: rc.1
 
 ## Issues
 
+- On Windows, a call from another copy at quit can run on the wrong thread
+	- ID: 2026122511290689
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-112906
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-instances-win32.c hands calls over with g_main_context_invoke_full, which runs them on the pipe's own thread once the main loop has ended. Queue them instead. Found by reading.
+
+- 2 checks never run in the Linux test suite
+	- ID: 2026122503514200
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-035142
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- check_not_cloned in test-nemo-small-copy.c needs a file system that clones, and each test's folder is a tmpfs. It needs a btrfs or XFS folder handed to the test.
+		- check_gvfs_aliases in test-nemo-skip-scheme.c needs gvfs's mount files, which the build image doesn't have. A few .mount files in a scratch folder would do.
+
+- The check on decimals under a comma locale never runs on Linux
+	- ID: 2026122421155115
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-211551
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The build container has no such locale, so test_float_under_comma_locale skips itself. Make one with localedef in the scratch folder, or add one to the image.
+
+- 11 tests count failures on their own
+	- ID: 2026122420172480
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-201724
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- They can use the shared count, as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no test keeps its own count.
+	- Closed: 20261225-075135
+
+- 42 tests have their own copy of what starts and stops the program with a probe
+	- ID: 2026122420172344
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-201723
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 37 probes have their own is_a too. They can move to test-preload.h and test-probe.h as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no copy is left outside the shared headers.
+	- Closed: 20261225-075134
+
+- An overlong ANSI path gets past the Windows test fence
+	- ID: 2026122420065823
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-200658
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- fence_a lets a path past FENCE_PATH through unchecked. The wide one refuses it since the 20261224 fixup.
+
+- About 40 tests build the environment for a program they start by hand
+	- ID: 2026122418400245
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-184002
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Most leave out the temp folder that test_scratch_tmp_environ is for. One test_scratch_environ in test-scratch.c would do it.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: they use test_scratch_environ, all but the crash test.
+	- Closed: 20261225-075134
+
+- 24 tests have their own timer around the main loop
+	- ID: 2026122418400111
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-184001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Many have a fixed 20 or 30 seconds, which a loaded or emulated box can pass. Move them to test_main_until as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: the ones left scale with the box or are a probe's own.
+	- Closed: 20261225-075134
+
+- A rar with a read-only folder in it can't be extracted by rar
+	- ID: 2026122418395504
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183955
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It fails with Permission denied, since the files can't be moved out of the read-only copy in staging. A second try after a wrong password reuses that copy, and fails the same way with the right one.
+
+- A wrong password on a 7z with encrypted names ends in rar's message
+	- ID: 2026122418313397
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183133
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- With both 7-Zip and rar installed, it says it isn't a RAR archive. It was so before the 20261224 fixup.
+
+- The delete check can't list a zip with a name that isn't UTF-8
+	- ID: 2026122418313263
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183132
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The originals are kept, but the reason it gives is wrong.
+
+- A 7z made by the library changes a name that isn't UTF-8 without saying so
+	- ID: 2026122418313128
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183131
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Only the first such name in the archive.
+
+- A rar that stores identical files as references extracts the second one empty
+	- ID: 2026122418312995
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261224-183129
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- rar a -oi makes such files, and so does the Compress dialog's duplicates option. The job reports success.
+
+- Extract gives a file the archive's exact mode, setuid included
+	- ID: 2026122418312860
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261224-183128
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An entry with mode 6777 comes out 6777, where GNU tar gives a normal user 775.
+		- Drop setuid, setgid and sticky, and apply the umask, for files that 7-Zip or rar extracted too.
+
+- A split rar's own folder is named x.part1
+	- ID: 2026122417193218
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171932
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- x.7z.001 already gives x.
+
+- About 7,000 links that lead nowhere fail a 7z under Ignore
+	- ID: 2026122417193083
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171930
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 7-Zip names each one twice, which goes past the 1 MiB of output that's kept. Seen with 8,000, and 4,500 worked. Reading the warnings as they come would remove the limit.
+
+- A file that shrinks while it goes into a tar is filled up with zeros, with no message
+	- ID: 2026122417192949
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171929
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The delete check catches it, but nothing is said. tar warns.
+
+- Extract doesn't say when a link couldn't be made
+	- ID: 2026122417192689
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171926
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
+
+- Compress doesn't say when something in the selection couldn't be read
+	- ID: 2026122417192554
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261224-171925
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A folder that can't be opened goes in empty and the job ends as a success, unless Delete originals was on. It needs a warning that names it, like the one for links that were left out.
+
+- The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
+	- ID: 2026122416273484
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-162734
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The draw count is in the same row as the picture. Counts for 256 pictures of 40 KB put 10 MB in the journal on each of the first 2 rounds, then 1 MB. Moving the count to its own table changes the cache's format.
+
+- Undo of a trash gives criticals for an item with no known original place
+	- ID: 2026122415400147
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-154001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Such as one whose .trashinfo is gone. Nothing else goes wrong. Found by reading.
+
+- On Windows, a read-only file can't be deleted for good
+	- ID: 2026122415400025
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: High
+	- Opened: 20261224-154000
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Windows refuses to delete a file with the read-only mark, and nothing clears it first. Explorer deletes such files. Seen under wine, so it needs a native check.
+		- Emptying the trash skips a trashed git checkout after deleting part of it, and says nothing, since git marks its object files read-only. delete_trash_file drops the error.
+
+- On Windows, an index search shows files inside hidden folders
+	- ID: 2026122414271374
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-142713
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An index search skips a hidden file but not a file inside a hidden folder. Found by reading, and it needs a Windows box with an index to confirm.
+
+- Ctrl+C in the tree copies nothing
+	- ID: 2026122414151374
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261224-141513
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 2 checks of df066 fail: Ctrl+C in the tree should copy the tree's folder, and after a Ctrl move the selected folder. Seen on dev 2148fd4a.
+	- Test case: df066
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: a fault in the test, not the program. Its made-up key times read as being in the future on a box that's been up over 25 days. They come from the clock now.
+	- Closed: 20261225-075134
+
+- The Windows delete guard test skips over its own failures
+	- ID: 2026122412494774
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-124947
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- dcnwt exits as skipped when the drive has no junctions, even when an earlier check in the same run failed. It should fail then.
+	- Test case: dcnwt
+	- Verified: 20261225, natively on b29w
+	- Acceptance signoff: Self-closed: a failed check wins over the skip now, and dcnwt passes with its junctions made.
+	- Closed: 20261225-122603
+
+- Split nemo-config.c into a file per subject
+	- ID: 2026122411531540
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115315
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It's about 3,600 lines on 5 subjects. The old formats, the defaults list, sharing between copies and property binding could each be a file, with a private header for the key table and the lock.
+		- It moves a lot of code for no change in what it does.
+
+- Saving settings waits for the disk on the main thread
+	- ID: 2026122411531399
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115313
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- save_now runs from a timer on the main thread, and SHCL syncs the file and its folder before it returns. On a slow or busy disk the window can't draw until that's done.
+		- Not measured. Time it on a busy hard disk first. If it shows, write from a worker thread, with care for last_written and the save at exit.
+
+- The Move tab to menu waits for each copy that doesn't answer, one after another
+	- ID: 2026122410465212
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-104652
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- list_targets in nemo-tab-move.c gives each other copy 500 ms in turn, so 3 hung copies hold the menu for 1.5 seconds. Asking all at once would cap it at 500 ms. Not measured.
+
+- Edit link and Make link can use their dialog after its window closed
+	- ID: 2026122410464596
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-104645
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-link-edit.c and nemo-link-copy.c run a dialog in a loop, with a second question inside it. If the window closes during either, the loop goes on with a freed dialog.
+		- A reference isn't enough, since the loop has to stop as well. Found by reading.
+
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
 	- Type: Task
@@ -671,7 +1020,7 @@ Round target: rc.1
 - On Windows, `nemo_splash_note` can enter the lock right after `nemo_splash_hide` deleted it.
 	- ID: 2026113013150011
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261130-131500
 	- Opened by: code fixup 20261130
@@ -680,7 +1029,11 @@ Round target: rc.1
 	- Target version: rc.2
 	- Possible cause: the check that the splash is up and the enter aren't one step.
 	- Reproduced: no. Read only.
-	- Test case: none yet.
+	- Test case: dh29v
+	- Verified: 20261225, natively on b29w
+	- Acceptance signoff: Self-closed: dh29v shows and hides the splash while a second thread sends notes, and the lock is never deleted.
+	- Closed: 20261225-122603
+	- The lock is made once and never deleted, and the window handle goes through one place. dh29v shows and hides the splash while a second thread sends notes. Needs a native Windows run.
 
 - On Windows, a favorite of a drive root is named from its path, such as "C:", not with the shell's name for the drive.
 	- ID: 2026113013150012
@@ -1645,7 +1998,7 @@ Round target: rc.1
 	- Parent ID: 2026112815520000
 	- Target version: rc.2
 	- Requirements:
-		- Keep the set only for rar5.
+		- Keep the set only for the formats that can go to a program: 7z, rar, and zip. A tar doesn't need it.
 	- Note: the set takes about 100 bytes an entry, so about 100 MB for a million entries.
 	- Test case: none yet.
 

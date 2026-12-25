@@ -193,25 +193,13 @@ put_value (GHashTable *table, const char *uri, const char *key, const MetaValue 
 	g_hash_table_replace (file_table, g_strdup (key), meta_value_copy (mv));
 }
 
+/* Returns: (transfer full): free with g_free */
 static char *
-store_path (void)
+user_file (const char *name)
 {
-	char *dir, *path;
+	char *dir = nemo_get_user_directory ();
+	char *path = g_build_filename (dir, name, NULL);
 
-	dir = nemo_get_user_directory ();
-	path = g_build_filename (dir, STORE_FILE_NAME, NULL);
-	g_free (dir);
-
-	return path;
-}
-
-static char *
-lock_path (void)
-{
-	char *dir, *path;
-
-	dir = nemo_get_user_directory ();
-	path = g_build_filename (dir, LOCK_FILE_NAME, NULL);
 	g_free (dir);
 
 	return path;
@@ -233,6 +221,36 @@ gboolean
 nemo_metadata_store_is_empty (void)
 {
 	return g_atomic_int_get (&store_entry_count) == 0;
+}
+
+/* NULL for a kind of value the store doesn't keep. */
+static MetaValue *
+value_from_node (JsonNode *node)
+{
+	MetaValue *mv;
+	JsonArray *array;
+	guint len, i, n = 0;
+
+	if (JSON_NODE_HOLDS_VALUE (node) && json_node_get_value_type (node) == G_TYPE_STRING) {
+		return meta_value_new_string (json_node_get_string (node));
+	}
+	if (!JSON_NODE_HOLDS_ARRAY (node)) {
+		return NULL;
+	}
+
+	array = json_node_get_array (node);
+	len = json_array_get_length (array);
+	mv = g_new0 (MetaValue, 1);
+	mv->values = g_new0 (char *, len + 1);
+	for (i = 0; i < len; i++) {
+		JsonNode *el = json_array_get_element (array, i);
+
+		if (JSON_NODE_HOLDS_VALUE (el) && json_node_get_value_type (el) == G_TYPE_STRING) {
+			mv->values[n++] = g_strdup (json_node_get_string (el));
+		}
+	}
+
+	return mv;
 }
 
 static GHashTable *
@@ -262,27 +280,9 @@ parse_store (JsonNode *root)
 
 		json_object_iter_init (&key_iter, json_node_get_object (file_node));
 		while (json_object_iter_next (&key_iter, &key, &value_node)) {
-			if (JSON_NODE_HOLDS_VALUE (value_node) &&
-			    json_node_get_value_type (value_node) == G_TYPE_STRING) {
-				g_hash_table_replace (file_table, g_strdup (key),
-						      meta_value_new_string (json_node_get_string (value_node)));
-			} else if (JSON_NODE_HOLDS_ARRAY (value_node)) {
-				JsonArray *array = json_node_get_array (value_node);
-				guint len = json_array_get_length (array);
-				char **values = g_new0 (char *, len + 1);
-				guint i, n = 0;
-				MetaValue *mv;
+			MetaValue *mv = value_from_node (value_node);
 
-				for (i = 0; i < len; i++) {
-					JsonNode *el = json_array_get_element (array, i);
-					if (JSON_NODE_HOLDS_VALUE (el) &&
-					    json_node_get_value_type (el) == G_TYPE_STRING) {
-						values[n++] = g_strdup (json_node_get_string (el));
-					}
-				}
-
-				mv = g_new0 (MetaValue, 1);
-				mv->values = values;
+			if (mv != NULL) {
 				g_hash_table_replace (file_table, g_strdup (key), mv);
 			}
 		}
@@ -339,6 +339,23 @@ read_store_file (const char *path, GHashTable **out, GError **error)
 	return READ_OK;
 }
 
+/* mv NULL for a key taken out. */
+static void
+add_change (GPtrArray *changes, const char *uri, const char *key, const MetaValue *mv)
+{
+	StoreChange *change;
+
+	if (changes == NULL) {
+		return;
+	}
+
+	change = g_new0 (StoreChange, 1);
+	change->uri = g_strdup (uri);
+	change->key = g_strdup (key);
+	change->mv = mv != NULL ? meta_value_copy (mv) : NULL;
+	g_ptr_array_add (changes, change);
+}
+
 /* caller holds the mutex. The file's changes since known go into the store, beating a change here that isn't saved yet, since they're the newer ones. A key the file lost was taken out by another window. Takes @now. */
 static void
 take_file_locked (GHashTable *now, GPtrArray *changes)
@@ -354,14 +371,7 @@ take_file_locked (GHashTable *now, GPtrArray *changes)
 				continue;
 			}
 			put_value (store, uri, key, value);
-			if (changes != NULL) {
-				StoreChange *change = g_new0 (StoreChange, 1);
-
-				change->uri = g_strdup (uri);
-				change->key = g_strdup (key);
-				change->mv = meta_value_copy (value);
-				g_ptr_array_add (changes, change);
-			}
+			add_change (changes, uri, key, value);
 		}
 	}
 
@@ -373,18 +383,35 @@ take_file_locked (GHashTable *now, GPtrArray *changes)
 				continue;
 			}
 			put_value (store, uri, key, NULL);
-			if (changes != NULL) {
-				StoreChange *change = g_new0 (StoreChange, 1);
-
-				change->uri = g_strdup (uri);
-				change->key = g_strdup (key);
-				g_ptr_array_add (changes, change);
-			}
+			add_change (changes, uri, key, NULL);
 		}
 	}
 
 	g_hash_table_destroy (known);
 	known = now;
+}
+
+/* caller holds the mutex. Every folder's view, zoom, sort, and layout is in the damaged file, so say so and keep it: the next save would otherwise write over the only copy. FALSE when it can't be moved. */
+static gboolean
+set_aside_locked (const char *path, const GError *error)
+{
+	char *aside = g_strconcat (path, ".bad", NULL);
+	gboolean moved = g_rename (path, aside) == 0;
+	int rename_errno = errno;
+
+	if (moved) {
+		g_warning ("nemo-metadata: can't read %s: %s - keeping it as %s", path, error->message, aside);
+		/* Nothing is on disk now, and nothing here was taken out. */
+		g_hash_table_remove_all (known);
+	} else {
+		/* Still the only copy, so nothing gets saved over it this run. */
+		save_blocked = TRUE;
+		g_warning ("nemo-metadata: can't read %s: %s - can't move it to %s either (%s), so metadata won't be saved until restart",
+		           path, error->message, aside, g_strerror (rename_errno));
+	}
+	g_free (aside);
+
+	return moved;
 }
 
 /* caller holds the mutex, and the file lock where it has one. FALSE when the file couldn't be taken in, so saving now would write over what's in it. */
@@ -396,7 +423,7 @@ read_file_locked (GPtrArray *changes)
 	char *path;
 	gboolean taken = FALSE;
 
-	path = store_path ();
+	path = user_file (STORE_FILE_NAME);
 	switch (read_store_file (path, &now, &error)) {
 	case READ_OK:
 		if (unreadable) {
@@ -414,28 +441,7 @@ read_file_locked (GPtrArray *changes)
 		break;
 	case READ_DAMAGED:
 	default:
-		{
-			char *aside = g_strconcat (path, ".bad", NULL);
-
-			/* Every folder's view, zoom, sort, and layout is in here. Say so,
-			 * and keep the damaged file: the next save would otherwise write
-			 * over the only copy. */
-			if (g_rename (path, aside) == 0) {
-				g_warning ("nemo-metadata: can't read %s: %s - keeping it as %s",
-				           path, error->message, aside);
-				/* Nothing is on disk now, and nothing here was taken out. */
-				g_hash_table_remove_all (known);
-				taken = TRUE;
-			} else {
-				int rename_errno = errno;
-
-				/* Still the only copy, so nothing gets saved over it this run. */
-				save_blocked = TRUE;
-				g_warning ("nemo-metadata: can't read %s: %s - can't move it to %s either (%s), so metadata won't be saved until restart",
-				           path, error->message, aside, g_strerror (rename_errno));
-			}
-			g_free (aside);
-		}
+		taken = set_aside_locked (path, error);
 		break;
 	}
 	g_clear_error (&error);
@@ -446,23 +452,27 @@ read_file_locked (GPtrArray *changes)
 
 /* caller holds the mutex */
 static void
+read_shared_locked (GPtrArray *changes)
+{
+	char *path = user_file (LOCK_FILE_NAME);
+	NemoFileLock *lock = nemo_file_lock_take (path);
+
+	read_file_locked (changes);
+	nemo_file_lock_drop (lock);
+	g_free (path);
+}
+
+/* caller holds the mutex */
+static void
 ensure_loaded (void)
 {
-	NemoFileLock *lock;
-	char *lpath;
-
 	if (store != NULL) {
 		return;
 	}
 
 	store = new_store_table ();
 	known = new_store_table ();
-
-	lpath = lock_path ();
-	lock = nemo_file_lock_take (lpath);
-	read_file_locked (NULL);
-	nemo_file_lock_drop (lock);
-	g_free (lpath);
+	read_shared_locked (NULL);
 }
 
 static char *
@@ -533,7 +543,7 @@ save_now (GPtrArray *changes)
 		return;
 	}
 
-	lpath = lock_path ();
+	lpath = user_file (LOCK_FILE_NAME);
 	lock = nemo_file_lock_take (lpath);
 	g_free (lpath);
 
@@ -543,7 +553,7 @@ save_now (GPtrArray *changes)
 	}
 
 	data = store_to_data (&length);
-	path = store_path ();
+	path = user_file (STORE_FILE_NAME);
 	{
 		GError *error = NULL;
 		/* Only clear dirty on a real write, or a failed save is invisible
@@ -606,23 +616,55 @@ schedule_save (void)
 	}
 }
 
-/* caller holds the mutex; removes the uri entry when its table empties */
+/* Takes the mutex, for store_close to give back. */
 static void
-remove_key (const char *uri, const char *key)
+store_open (void)
 {
-	GHashTable *file_table;
+	g_mutex_lock (&store_mutex);
+	ensure_loaded ();
+}
 
-	file_table = g_hash_table_lookup (store, uri);
-	if (file_table == NULL) {
+static void
+store_close (gboolean changed)
+{
+	if (changed) {
+		schedule_save ();
+	}
+	sync_count_locked ();
+	g_mutex_unlock (&store_mutex);
+}
+
+static gboolean
+is_utf8 (const MetaValue *mv)
+{
+	int i;
+
+	for (i = 0; mv->values != NULL && mv->values[i] != NULL; i++) {
+		if (!g_utf8_validate (mv->values[i], -1, NULL)) {
+			return FALSE;
+		}
+	}
+
+	return mv->value == NULL || g_utf8_validate (mv->value, -1, NULL);
+}
+
+/* mv NULL takes the key out. One value that isn't UTF-8 would make the whole file one that doesn't parse, and cost every folder its settings. */
+static void
+set_value (const char *uri, const char *key, const MetaValue *mv)
+{
+	gboolean changed;
+
+	if (mv != NULL && (!g_utf8_validate (uri, -1, NULL) || !g_utf8_validate (key, -1, NULL) || !is_utf8 (mv))) {
+		g_warning ("nemo-metadata: %s for %s isn't UTF-8, so it isn't kept", key, uri);
 		return;
 	}
 
-	if (g_hash_table_remove (file_table, key)) {
-		if (g_hash_table_size (file_table) == 0) {
-			g_hash_table_remove (store, uri);
-		}
-		schedule_save ();
+	store_open ();
+	changed = !meta_value_equal (lookup_value (store, uri, key), mv);
+	if (changed) {
+		put_value (store, uri, key, mv);
 	}
+	store_close (changed);
 }
 
 void
@@ -630,36 +672,11 @@ nemo_metadata_store_set_string (const char *uri,
 				const char *key,
 				const char *value)
 {
-	GHashTable *file_table;
-	MetaValue *old;
+	const MetaValue mv = { (char *) value, NULL };
 
 	g_return_if_fail (uri != NULL && key != NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-
-	if (value == NULL) {
-		remove_key (uri, key);
-		sync_count_locked ();
-		g_mutex_unlock (&store_mutex);
-		return;
-	}
-
-	file_table = g_hash_table_lookup (store, uri);
-	if (file_table == NULL) {
-		file_table = new_file_table ();
-		g_hash_table_replace (store, g_strdup (uri), file_table);
-	}
-
-	old = g_hash_table_lookup (file_table, key);
-	if (old == NULL || old->value == NULL || strcmp (old->value, value) != 0) {
-		g_hash_table_replace (file_table, g_strdup (key),
-				      meta_value_new_string (value));
-		schedule_save ();
-	}
-
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	set_value (uri, key, value != NULL ? &mv : NULL);
 }
 
 void
@@ -667,38 +684,11 @@ nemo_metadata_store_set_stringv (const char *uri,
 				 const char *key,
 				 char      **values)
 {
-	GHashTable *file_table;
-	MetaValue *old;
+	const MetaValue mv = { NULL, values };
 
 	g_return_if_fail (uri != NULL && key != NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-
-	if (values == NULL) {
-		remove_key (uri, key);
-		sync_count_locked ();
-		g_mutex_unlock (&store_mutex);
-		return;
-	}
-
-	file_table = g_hash_table_lookup (store, uri);
-	if (file_table == NULL) {
-		file_table = new_file_table ();
-		g_hash_table_replace (store, g_strdup (uri), file_table);
-	}
-
-	old = g_hash_table_lookup (file_table, key);
-	if (old == NULL || old->values == NULL ||
-	    !g_strv_equal ((const char * const *) old->values,
-			   (const char * const *) values)) {
-		g_hash_table_replace (file_table, g_strdup (key),
-				      meta_value_new_stringv (values));
-		schedule_save ();
-	}
-
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	set_value (uri, key, values != NULL ? &mv : NULL);
 }
 
 /* returns a copy, or NULL when the key is unset or has a list
@@ -707,22 +697,15 @@ char *
 nemo_metadata_store_get_string (const char *uri,
 				const char *key)
 {
-	GHashTable *file_table;
-	MetaValue *mv;
-	char *value = NULL;
+	const MetaValue *mv;
+	char *value;
 
 	g_return_val_if_fail (uri != NULL && key != NULL, NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-
-	file_table = g_hash_table_lookup (store, uri);
-	if (file_table != NULL && (mv = g_hash_table_lookup (file_table, key)) != NULL) {
-		value = g_strdup (mv->value);
-	}
-
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_open ();
+	mv = lookup_value (store, uri, key);
+	value = mv != NULL ? g_strdup (mv->value) : NULL;
+	store_close (FALSE);
 
 	return value;
 }
@@ -732,22 +715,15 @@ char **
 nemo_metadata_store_get_stringv (const char *uri,
 				 const char *key)
 {
-	GHashTable *file_table;
-	MetaValue *mv;
-	char **values = NULL;
+	const MetaValue *mv;
+	char **values;
 
 	g_return_val_if_fail (uri != NULL && key != NULL, NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-
-	file_table = g_hash_table_lookup (store, uri);
-	if (file_table != NULL && (mv = g_hash_table_lookup (file_table, key)) != NULL) {
-		values = g_strdupv (mv->values);
-	}
-
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_open ();
+	mv = lookup_value (store, uri, key);
+	values = mv != NULL ? g_strdupv (mv->values) : NULL;
+	store_close (FALSE);
 
 	return values;
 }
@@ -766,16 +742,14 @@ nemo_metadata_store_has_any (const char         *uri,
 		return FALSE;
 	}
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
+	store_open ();
 
 	file_table = g_hash_table_lookup (store, uri);
 	for (i = 0; file_table != NULL && keys[i] != NULL && !found; i++) {
 		found = g_hash_table_contains (file_table, keys[i]);
 	}
 
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_close (FALSE);
 
 	return found;
 }
@@ -790,8 +764,7 @@ nemo_metadata_store_apply_to_info (const char *uri,
 
 	g_return_if_fail (uri != NULL && G_IS_FILE_INFO (info));
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
+	store_open ();
 
 	file_table = g_hash_table_lookup (store, uri);
 	if (file_table != NULL) {
@@ -810,8 +783,7 @@ nemo_metadata_store_apply_to_info (const char *uri,
 		}
 	}
 
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_close (FALSE);
 }
 
 /* caller holds the mutex. Takes out the uri and everything under it; TRUE when there was any. */
@@ -932,8 +904,7 @@ nemo_metadata_store_rename (const char *old_uri,
 		return;
 	}
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
+	store_open ();
 
 	/* This runs once per moved file. An empty store is the usual case and
 	 * leaves at once; past that the descendant scan below is one pass over
@@ -946,11 +917,7 @@ nemo_metadata_store_rename (const char *old_uri,
 		}
 	}
 
-	if (changed) {
-		schedule_save ();
-	}
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_close (changed);
 }
 
 void
@@ -958,13 +925,8 @@ nemo_metadata_store_remove (const char *uri)
 {
 	g_return_if_fail (uri != NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-	if (remove_tree_locked (uri)) {
-		schedule_save ();
-	}
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_open ();
+	store_close (remove_tree_locked (uri));
 }
 
 void
@@ -975,18 +937,13 @@ nemo_metadata_store_trash (const char *uri)
 
 	g_return_if_fail (uri != NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
+	store_open ();
 	held = trashed_uri (uri);
 	/* An older trashed file of the same name gives way to this one, and none of its entries stay behind for a restore of this one to pick up. */
 	changed = remove_tree_locked (held);
 	changed = rename_locked (uri, held) || changed;
-	if (changed) {
-		schedule_save ();
-	}
 	g_free (held);
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_close (changed);
 }
 
 void
@@ -994,13 +951,8 @@ nemo_metadata_store_untrash (const char *uri)
 {
 	g_return_if_fail (uri != NULL);
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
-	if (untrash_locked (uri)) {
-		schedule_save ();
-	}
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_open ();
+	store_close (untrash_locked (uri));
 }
 
 void
@@ -1010,8 +962,7 @@ nemo_metadata_store_forget_trashed (void)
 	gpointer key;
 	gboolean changed = FALSE;
 
-	g_mutex_lock (&store_mutex);
-	ensure_loaded ();
+	store_open ();
 	g_hash_table_iter_init (&iter, store);
 	while (g_hash_table_iter_next (&iter, &key, NULL)) {
 		if (g_str_has_prefix ((const char *) key, TRASHED_PREFIX)) {
@@ -1019,11 +970,7 @@ nemo_metadata_store_forget_trashed (void)
 			changed = TRUE;
 		}
 	}
-	if (changed) {
-		schedule_save ();
-	}
-	sync_count_locked ();
-	g_mutex_unlock (&store_mutex);
+	store_close (changed);
 }
 
 void
@@ -1048,13 +995,7 @@ reread_later (G_GNUC_UNUSED gpointer data)
 	reread_id = 0;
 	/* A store that isn't loaded yet reads the file fresh when it loads, and a blocked store leaves the damaged file alone. */
 	if (store != NULL && !save_blocked) {
-		NemoFileLock *lock;
-		char *lpath = lock_path ();
-
-		lock = nemo_file_lock_take (lpath);
-		g_free (lpath);
-		read_file_locked (changes);
-		nemo_file_lock_drop (lock);
+		read_shared_locked (changes);
 		/* A save held back while the file couldn't be read goes ahead now. */
 		if (dirty && !unreadable) {
 			schedule_save ();
@@ -1096,7 +1037,7 @@ nemo_metadata_store_watch (NemoMetadataStoreChangedFunc func)
 		return;
 	}
 
-	path = store_path ();
+	path = user_file (STORE_FILE_NAME);
 	file = g_file_new_for_path (path);
 	store_monitor = g_file_monitor_file (file, G_FILE_MONITOR_NONE, NULL, NULL);
 	if (store_monitor != NULL) {

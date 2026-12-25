@@ -9,12 +9,17 @@
 #include <stdlib.h>
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
 
 #include "nemo-window-at-point.h"
 #include "test-check.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
+
+typedef struct {
+	Display   *display;
+	GtkWidget *low, *high, *hidden, *foreign, *popup;
+	guint64    candidates[3];	/* low, high and hidden */
+} Windows;
 
 static GtkWidget *
 window_at (GtkWindowType type, int x, int y, int width, int height)
@@ -59,9 +64,9 @@ xid (GtkWidget *window)
 }
 
 static void
-expect (Display *xdisplay, int x, int y, const guint64 *candidates, int n, int want, const char *what)
+expect (const Windows *w, int x, int y, int n, int want, const char *what)
 {
-	int got = at (xdisplay, x, y, candidates, n);
+	int got = at (w->display, x, y, w->candidates, n);
 
 	if (got != want) {
 		g_printerr ("FAIL %s: at %d,%d got %d, wanted %d\n", what, x, y, got, want);
@@ -69,96 +74,93 @@ expect (Display *xdisplay, int x, int y, const guint64 *candidates, int n, int w
 	}
 }
 
+static void
+make_windows (Windows *w)
+{
+	/* Mapped in this order, so each is above the one before. */
+	w->low = window_at (GTK_WINDOW_TOPLEVEL, 0, 0, 200, 200);
+	w->high = window_at (GTK_WINDOW_TOPLEVEL, 100, 100, 200, 200);
+	w->hidden = window_at (GTK_WINDOW_TOPLEVEL, 400, 0, 100, 100);
+	w->foreign = window_at (GTK_WINDOW_TOPLEVEL, 20, 20, 50, 50);
+	w->popup = window_at (GTK_WINDOW_POPUP, 140, 140, 120, 120);
+	settle (w->display);
+	gtk_widget_hide (w->hidden);
+	settle (w->display);
+
+	w->candidates[0] = xid (w->low);
+	w->candidates[1] = xid (w->high);
+	w->candidates[2] = xid (w->hidden);
+
+	check (nemo_window_native_handle (GTK_WINDOW (w->low)) == w->candidates[0]);
+	check (w->candidates[0] != 0 && w->candidates[1] != 0 && w->candidates[0] != w->candidates[1]);
+}
+
+/* With no window manager, by the server's own order. */
+static void
+check_by_server (const Windows *w)
+{
+	expect (w, 50, 150, 3, 0, "only the low window");
+	expect (w, 150, 120, 3, 1, "both, the high one on top");
+	expect (w, 150, 150, 3, 1, "under a popup");
+	expect (w, 250, 250, 3, 1, "only the high window, under a popup");
+	expect (w, 30, 30, 3, -1, "another window on top");
+	expect (w, 450, 50, 3, -1, "a hidden window");
+	expect (w, 600, 450, 3, -1, "nothing there");
+	expect (w, 50, 150, 0, -1, "no candidates");
+
+	gdk_window_raise (gtk_widget_get_window (w->low));
+	settle (w->display);
+	expect (w, 150, 120, 3, 0, "the low window raised");
+}
+
+/* A window manager's list, bottom first, is believed over the server's own order, which it can't see past frames and overlays in. */
+static void
+check_by_list (const Windows *w)
+{
+	Atom stacking = XInternAtom (w->display, "_NET_CLIENT_LIST_STACKING", False);
+	Window order[] = { (Window) w->candidates[0], (Window) w->candidates[1], (Window) xid (w->foreign) };
+
+	XChangeProperty (w->display, DefaultRootWindow (w->display), stacking, XA_WINDOW, 32, PropModeReplace, (unsigned char *) order, G_N_ELEMENTS (order));
+	XSync (w->display, False);
+
+	expect (w, 150, 120, 3, 1, "listed above");
+	expect (w, 50, 150, 3, 0, "listed, alone there");
+	expect (w, 30, 30, 3, -1, "listed, another on top");
+	expect (w, 600, 450, 3, -1, "listed, nothing there");
+
+	XDeleteProperty (w->display, DefaultRootWindow (w->display), stacking);
+	XSync (w->display, False);
+}
+
 int
 main (int argc, char **argv)
 {
-	GtkWidget *low, *high, *hidden, *foreign, *popup;
-	Display *xdisplay;
-	Atom stacking;
-	guint64 candidates[3];
-	Window order[3];
+	Windows w;
 
-	/* Another test's window on top of these would be a right answer to the
-	   wrong question. */
+	/* Another test's window on top of these would be a right answer to the wrong question. */
 	test_own_display (argc, argv, "640x480x24");
 
 	if (!gtk_init_check (&argc, &argv) || !GDK_IS_X11_DISPLAY (gdk_display_get_default ())) {
 		g_print ("SKIP: no X11 display\n");
 		return 77;
 	}
-	xdisplay = GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
+	w.display = GDK_DISPLAY_XDISPLAY (gdk_display_get_default ());
 
-	/* A window manager would get in the way of placing these, and the other
-	   half of this test pretends to be one. */
-	if (XInternAtom (xdisplay, "_NET_SUPPORTING_WM_CHECK", True) != None) {
-		Atom type;
-		int format;
-		unsigned long n, after;
-		unsigned char *data = NULL;
-
-		XGetWindowProperty (xdisplay, DefaultRootWindow (xdisplay),
-		                    XInternAtom (xdisplay, "_NET_SUPPORTING_WM_CHECK", True),
-		                    0, 1, False, XA_WINDOW, &type, &format, &n, &after, &data);
-		if (data != NULL) {
-			XFree (data);
-			g_print ("SKIP: a window manager is running\n");
-			return 77;
-		}
+	/* A window manager would get in the way of placing these, and check_by_list pretends to be one. */
+	if (test_x11_has_window_manager (w.display)) {
+		g_print ("SKIP: a window manager is running\n");
+		return 77;
 	}
 
-	/* Mapped in this order, so each is above the one before. */
-	low = window_at (GTK_WINDOW_TOPLEVEL, 0, 0, 200, 200);
-	high = window_at (GTK_WINDOW_TOPLEVEL, 100, 100, 200, 200);
-	hidden = window_at (GTK_WINDOW_TOPLEVEL, 400, 0, 100, 100);
-	foreign = window_at (GTK_WINDOW_TOPLEVEL, 20, 20, 50, 50);
-	popup = window_at (GTK_WINDOW_POPUP, 140, 140, 120, 120);
-	settle (xdisplay);
-	gtk_widget_hide (hidden);
-	settle (xdisplay);
+	make_windows (&w);
+	check_by_server (&w);
+	check_by_list (&w);
 
-	candidates[0] = xid (low);
-	candidates[1] = xid (high);
-	candidates[2] = xid (hidden);
-
-	check (nemo_window_native_handle (GTK_WINDOW (low)) == candidates[0]);
-	check (candidates[0] != 0 && candidates[1] != 0 && candidates[0] != candidates[1]);
-
-	expect (xdisplay, 50, 150, candidates, 3, 0, "only the low window");
-	expect (xdisplay, 150, 120, candidates, 3, 1, "both, the high one on top");
-	expect (xdisplay, 150, 150, candidates, 3, 1, "under a popup");
-	expect (xdisplay, 250, 250, candidates, 3, 1, "only the high window, under a popup");
-	expect (xdisplay, 30, 30, candidates, 3, -1, "another window on top");
-	expect (xdisplay, 450, 50, candidates, 3, -1, "a hidden window");
-	expect (xdisplay, 600, 450, candidates, 3, -1, "nothing there");
-	expect (xdisplay, 50, 150, candidates, 0, -1, "no candidates");
-
-	gdk_window_raise (gtk_widget_get_window (low));
-	settle (xdisplay);
-	expect (xdisplay, 150, 120, candidates, 3, 0, "the low window raised");
-
-	/* A window manager's list, bottom first, is believed over the server's
-	   own order, which it can't see past frames and overlays in. */
-	stacking = XInternAtom (xdisplay, "_NET_CLIENT_LIST_STACKING", False);
-	order[0] = (Window) candidates[0];
-	order[1] = (Window) candidates[1];
-	order[2] = (Window) xid (foreign);
-	XChangeProperty (xdisplay, DefaultRootWindow (xdisplay), stacking, XA_WINDOW, 32,
-	                 PropModeReplace, (unsigned char *) order, 3);
-	XSync (xdisplay, False);
-
-	expect (xdisplay, 150, 120, candidates, 3, 1, "listed above");
-	expect (xdisplay, 50, 150, candidates, 3, 0, "listed, alone there");
-	expect (xdisplay, 30, 30, candidates, 3, -1, "listed, another on top");
-	expect (xdisplay, 600, 450, candidates, 3, -1, "listed, nothing there");
-
-	XDeleteProperty (xdisplay, DefaultRootWindow (xdisplay), stacking);
-	XSync (xdisplay, False);
-
-	gtk_widget_destroy (popup);
-	gtk_widget_destroy (foreign);
-	gtk_widget_destroy (hidden);
-	gtk_widget_destroy (high);
-	gtk_widget_destroy (low);
+	gtk_widget_destroy (w.popup);
+	gtk_widget_destroy (w.foreign);
+	gtk_widget_destroy (w.hidden);
+	gtk_widget_destroy (w.high);
+	gtk_widget_destroy (w.low);
 
 	if (failures == 0) {
 		g_print ("nemo-window-at-point: all checks passed\n");

@@ -2,7 +2,17 @@
    defines macros (DELETE, ERROR, ...) that collide with enum identifiers in the
    main nemo-view.c.
 
-   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu) */
+   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)
+
+   This program is free software; you can redistribute it and/or
+   modify it under the terms of the GNU General Public License as
+   published by the Free Software Foundation; version 2 of the License.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+   GNU General Public License for more details.
+*/
 
 #include <config.h>
 
@@ -23,29 +33,45 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
-/* ShellExecuteW returns >32 on success; anything at or below is an error code.
-   Ignoring it meant a refused UAC prompt or a missing shell did nothing. */
+/* Starts file through the shell, as the user's own environment has it. args may be NULL. target names it in a failure. ShellExecuteW returns >32 on success; anything at or below is an error code. Ignoring it meant a refused UAC prompt or a missing shell did nothing. */
 static gboolean
-shell_execute_ok (HINSTANCE result, DWORD failure, const gchar *what, const gchar *target)
+shell_execute (const gchar *verb, const gchar *file, const gchar *args, const gchar *what, const gchar *target)
 {
-	GError *error = NULL;
-	gchar *reason;
+	gunichar2 *w_verb = g_utf8_to_utf16 (verb, -1, NULL, NULL, NULL);
+	gunichar2 *w_file = g_utf8_to_utf16 (file, -1, NULL, NULL, NULL);
+	gunichar2 *w_args = args != NULL ? g_utf8_to_utf16 (args, -1, NULL, NULL, NULL) : NULL;
+	gboolean started = FALSE;
 
-	if ((INT_PTR) result > 32) {
-		return TRUE;
+	if (w_verb == NULL || w_file == NULL || (args != NULL && w_args == NULL)) {
+		g_warning ("%s: can't convert '%s'", what, target);
+		goto out;
 	}
 
-	g_warning ("%s failed for '%s' (ShellExecute code %d)",
-		   what, target, (int) (INT_PTR) result);
+	nemo_launch_win32_user_environ_enter ();
+	HINSTANCE result = ShellExecuteW (NULL, (LPCWSTR) w_verb, (LPCWSTR) w_file, (LPCWSTR) w_args, NULL, SW_SHOWNORMAL);
+	DWORD failure = GetLastError ();
+	nemo_launch_win32_user_environ_leave ();
+
+	started = (INT_PTR) result > 32;
+	if (!started) {
+		g_warning ("%s failed for '%s' (ShellExecute code %d)", what, target, (int) (INT_PTR) result);
+	}
 	/* No to the UAC prompt is an answer, not a failure. */
-	if (failure != ERROR_CANCELLED) {
-		reason = g_win32_error_message (failure);
-		g_set_error (&error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Couldn't start \"%s\": %s"), target, reason);
+	if (!started && failure != ERROR_CANCELLED) {
+		gchar *reason = g_win32_error_message (failure);
+		GError *error = g_error_new (G_IO_ERROR, G_IO_ERROR_FAILED, _("Couldn't start \"%s\": %s"), target, reason);
+
 		nemo_show_start_error (NULL, error);
 		g_error_free (error);
 		g_free (reason);
 	}
-	return FALSE;
+
+out:
+	g_free (w_args);
+	g_free (w_file);
+	g_free (w_verb);
+
+	return started;
 }
 
 /* Command-line quoting, MSVCRT rules: a run of backslashes immediately before
@@ -117,29 +143,19 @@ nemo_view_win32_is_elevated (void)
 void
 nemo_view_win32_open_elevated (const gchar *path)
 {
-	wchar_t exe[MAX_PATH];
+	gchar *exe = nemo_get_exe_path ();
 	gchar *quoted;
-	wchar_t *wpath;
-	HINSTANCE res;
-	DWORD failure, length;
 
-	/* A full buffer is a cut-off path, which would run something else. */
-	length = GetModuleFileNameW (NULL, exe, MAX_PATH);
-	if (length == 0 || length >= MAX_PATH) {
+	if (exe == NULL) {
 		g_warning ("Open as Administrator: can't find our own executable");
 		return;
 	}
 
 	quoted = nemo_view_win32_quote_arg (path);
-	wpath = (wchar_t *) g_utf8_to_utf16 (quoted, -1, NULL, NULL, NULL);
 	/* The copy makes its own settings again, and keeps what it finds as the user's. */
-	nemo_launch_win32_user_environ_enter ();
-	res = ShellExecuteW (NULL, L"runas", exe, wpath, NULL, SW_SHOWNORMAL);
-	failure = GetLastError ();
-	nemo_launch_win32_user_environ_leave ();
-	shell_execute_ok (res, failure, "Open as Administrator", path);
-	g_free (wpath);
+	shell_execute ("runas", exe, quoted, "Open as Administrator", path);
 	g_free (quoted);
+	g_free (exe);
 }
 
 /* The preference is one field, so the program and anything after it arrive
@@ -274,23 +290,14 @@ nemo_view_win32_open_in_explorer (const gchar *path,
 
 	g_return_if_fail (path != NULL);
 
-	wpath = (wchar_t *) g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
-	if (wpath == NULL) {
-		g_warning ("Open with Explorer: can't convert '%s'", path);
+	if (is_directory) {
+		shell_execute ("explore", path, NULL, "Open with Explorer", path);
 		return;
 	}
 
-	if (is_directory) {
-		HINSTANCE res;
-		DWORD failure;
-
-		nemo_launch_win32_user_environ_enter ();
-		res = ShellExecuteW (NULL, L"explore", wpath, NULL, NULL, SW_SHOWNORMAL);
-		failure = GetLastError ();
-		nemo_launch_win32_user_environ_leave ();
-
-		shell_execute_ok (res, failure, "Open with Explorer", path);
-		g_free (wpath);
+	wpath = (wchar_t *) g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	if (wpath == NULL) {
+		g_warning ("Open with Explorer: can't convert '%s'", path);
 		return;
 	}
 

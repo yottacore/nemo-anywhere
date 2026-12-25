@@ -46,6 +46,11 @@ static const char *const names[] = {
 	NULL
 };
 
+static char *scripts, *fakebin;
+/* What dump.sh was given, and what a script leaves to show it ran. */
+static char *out, *mark;
+static GdkScreen *screen;
+
 static void
 write_script (const char *path, const char *body)
 {
@@ -54,6 +59,16 @@ write_script (const char *path, const char *body)
 	check (g_file_set_contents (path, text, -1, NULL));
 	check (g_chmod (path, 0700) == 0);
 	g_free (text);
+}
+
+/* Writes each argument it was given to args, NUL separated, then runs rest. */
+static void
+write_dump_script (const char *path, const char *args, const char *rest)
+{
+	char *body = g_strdup_printf ("for a; do printf '%%s\\0' \"$a\"; done > '%s.part' && mv '%s.part' '%s'\n%s", args, args, args, rest);
+
+	write_script (path, body);
+	g_free (body);
 }
 
 static gboolean
@@ -95,10 +110,10 @@ check_args (const char *what, char **got, const char *const *want)
 {
 	guint i;
 
-	for (i = 0; want[i] != NULL || (got != NULL && got[i] != NULL); i++) {
-		if (got == NULL || got[i] == NULL || want[i] == NULL || strcmp (got[i], want[i]) != 0) {
+	for (i = 0; want[i] != NULL || got[i] != NULL; i++) {
+		if (got[i] == NULL || want[i] == NULL || strcmp (got[i], want[i]) != 0) {
 			g_printerr ("FAIL %s: argument %u is [%s], wanted [%s]\n", what, i,
-				    got != NULL && got[i] != NULL ? got[i] : "(none)",
+				    got[i] != NULL ? got[i] : "(none)",
 				    want[i] != NULL ? want[i] : "(none)");
 			failures++;
 			return;
@@ -106,15 +121,95 @@ check_args (const char *what, char **got, const char *const *want)
 	}
 }
 
+/* Scripts menu: the selection as parameters. */
+static void
+check_script_menu (const char *quoted)
+{
+	char **got;
+
+	nemo_launch_application_from_command_array (screen, quoted, FALSE, names);
+	got = read_args (out);
+	check_args ("script", got, names);
+	g_strfreev (got);
+}
+
+/* A command line from the settings, as the bulk renamer and the archive drop build one, with each name quoted in it. */
+static void
+check_command_line (const char *quoted)
+{
+	GString *cmd = g_string_new (quoted);
+	char **got;
+	int i;
+
+	for (i = 0; names[i] != NULL; i++) {
+		char *q = g_shell_quote (names[i]);
+
+		g_string_append_printf (cmd, " %s", q);
+		g_free (q);
+	}
+	nemo_launch_application_from_command (screen, cmd->str, FALSE, NULL);
+	got = read_args (out);
+	check_args ("command line", got, names);
+	g_strfreev (got);
+	g_string_free (cmd, TRUE);
+}
+
+/* Run on run%fme.sh, with runme.sh beside it. */
+static void
+check_percent_name (void)
+{
+	g_autofree char *path = g_build_filename (scripts, "run%fme.sh", NULL);
+	g_autofree char *runme = g_build_filename (scripts, "runme.sh", NULL);
+	g_autofree char *wrong = g_strconcat (mark, "-wrong", NULL);
+	g_autofree char *body = g_strdup_printf (": > '%s'", mark);
+	g_autofree char *other = g_strdup_printf (": > '%s'", wrong);
+	g_autofree char *quoted = g_shell_quote (path);
+
+	write_script (path, body);
+	write_script (runme, other);
+	nemo_launch_application_from_command (screen, quoted, FALSE, NULL);
+	check (wait_for (mark));
+	check (!g_file_test (wrong, G_FILE_TEST_EXISTS));
+	g_unlink (mark);
+}
+
+/* Run in Terminal, then a script in one, with parameters. The first terminal looked for, ahead of any the box has, writes what it got and runs the rest the way a real one does. */
+static void
+check_terminal (const char *quoted)
+{
+	g_autofree char *path_env = g_strconcat (fakebin, ":/usr/bin:/bin", NULL);
+	g_autofree char *term = g_build_filename (fakebin, "alacritty", NULL);
+	g_autofree char *term_args = g_build_filename (fakebin, "term-args", NULL);
+	g_autofree char *run = g_build_filename (scripts, "run.sh", NULL);
+	g_autofree char *run_quoted = g_shell_quote (run);
+	g_autofree char *body = g_strdup_printf (": > '%s'", mark);
+	const char *want[] = { "-e", run, NULL };
+	char **got;
+
+	write_dump_script (term, term_args, "[ \"$1\" = -e ] || exit 1\nshift\nexec \"$@\"");
+	g_setenv ("PATH", path_env, TRUE);
+
+	write_script (run, body);
+	nemo_launch_application_from_command (screen, run_quoted, TRUE, NULL);
+	got = read_args (term_args);
+	check_args ("terminal", got, want);
+	check (wait_for (mark));
+	g_strfreev (got);
+
+	nemo_launch_application_from_command_array (screen, quoted, TRUE, names);
+	got = read_args (out);
+	check_args ("terminal script", got, names);
+	g_strfreev (got);
+	g_unlink (term_args);
+}
+
 int
 main (int argc, char *argv[])
 {
-	char *tmp, *scripts, *fakebin, *dump, *quoted, *out, *path, *mark, *wrong, *term_args;
-	GdkScreen *screen;
-	char **got;
+	char *tmp, *dump, *quoted;
 
 	tmp = test_scratch_config_home ("nemo-command-launch-XXXXXX");
-	/* No desktop schema naming a terminal, so the fake one below is used. */
+	/* No desktop schema naming a terminal, so the fake one is used. */
 	g_setenv ("XDG_DATA_DIRS", "/nonexistent", TRUE);
 	g_setenv ("GSETTINGS_SCHEMA_DIR", "/nonexistent", TRUE);
 	if (!gtk_init_check (&argc, &argv)) {
@@ -125,114 +220,22 @@ main (int argc, char *argv[])
 
 	scripts = g_build_filename (tmp, "My Scripts", NULL);
 	fakebin = g_build_filename (tmp, "bin", NULL);
-	g_mkdir_with_parents (scripts, 0700);
-	g_mkdir_with_parents (fakebin, 0700);
+	check (g_mkdir_with_parents (scripts, 0700) == 0);
+	check (g_mkdir_with_parents (fakebin, 0700) == 0);
 	out = g_build_filename (tmp, "args", NULL);
-
-	/* Each argument as given, to a file the test reads. */
+	mark = g_build_filename (tmp, "ran", NULL);
 	dump = g_build_filename (scripts, "dump.sh", NULL);
-	{
-		char *body = g_strdup_printf ("for a; do printf '%%s\\0' \"$a\"; done > '%s.part' && mv '%s.part' '%s'", out, out, out);
-
-		write_script (dump, body);
-		g_free (body);
-	}
+	write_dump_script (dump, out, "");
 	quoted = g_shell_quote (dump);
 
-	/* Scripts menu: the selection as parameters. */
-	nemo_launch_application_from_command_array (screen, quoted, FALSE, names);
-	got = read_args (out);
-	check_args ("script", got, names);
-	g_strfreev (got);
+	check_script_menu (quoted);
+	check_command_line (quoted);
+	check_percent_name ();
+	check_terminal (quoted);
 
-	/* A command line from the settings, as the bulk renamer and the archive
-	   drop build one, with each name quoted in it. */
-	{
-		GString *cmd = g_string_new (quoted);
-		int i;
-
-		for (i = 0; names[i] != NULL; i++) {
-			char *q = g_shell_quote (names[i]);
-
-			g_string_append_printf (cmd, " %s", q);
-			g_free (q);
-		}
-		nemo_launch_application_from_command (screen, cmd->str, FALSE, NULL);
-		got = read_args (out);
-		check_args ("command line", got, names);
-		g_strfreev (got);
-		g_string_free (cmd, TRUE);
-	}
-
-	/* Run on run%fme.sh, with runme.sh beside it. */
-	mark = g_build_filename (tmp, "ran-pct", NULL);
-	wrong = g_build_filename (tmp, "ran-wrong", NULL);
-	{
-		char *body = g_strdup_printf (": > '%s'", mark);
-		char *other = g_strdup_printf (": > '%s'", wrong);
-		char *runme = g_build_filename (scripts, "runme.sh", NULL);
-		char *q;
-
-		path = g_build_filename (scripts, "run%fme.sh", NULL);
-		write_script (path, body);
-		write_script (runme, other);
-		q = g_shell_quote (path);
-		nemo_launch_application_from_command (screen, q, FALSE, NULL);
-		check (wait_for (mark));
-		check (!g_file_test (wrong, G_FILE_TEST_EXISTS));
-		g_unlink (mark);
-		g_free (q);
-		g_free (runme);
-		g_free (other);
-		g_free (body);
-	}
-
-	/* Run in Terminal. The first terminal looked for, ahead of any the box
-	   has, writes what it got and runs the rest the way a real one does. */
-	{
-		char *path_env = g_strconcat (fakebin, ":/usr/bin:/bin", NULL);
-		char *term = g_build_filename (fakebin, "alacritty", NULL);
-		char *body;
-
-		term_args = g_build_filename (tmp, "term-args", NULL);
-		body = g_strdup_printf ("for a; do printf '%%s\\0' \"$a\"; done > '%s.part' && mv '%s.part' '%s'\n"
-					"[ \"$1\" = -e ] || exit 1\nshift\nexec \"$@\"", term_args, term_args, term_args);
-		write_script (term, body);
-		g_setenv ("PATH", path_env, TRUE);
-		g_free (body);
-		g_free (term);
-		g_free (path_env);
-	}
-	{
-		char *run = g_build_filename (scripts, "run.sh", NULL);
-		char *body = g_strdup_printf (": > '%s'", mark);
-		char *q = g_shell_quote (run);
-		const char *want[] = { "-e", run, NULL };
-
-		write_script (run, body);
-		nemo_launch_application_from_command (screen, q, TRUE, NULL);
-		got = read_args (term_args);
-		check_args ("terminal", got, want);
-		check (wait_for (mark));
-		g_strfreev (got);
-		g_free (q);
-		g_free (body);
-		g_free (run);
-	}
-
-	/* A script in a terminal, with parameters. */
-	nemo_launch_application_from_command_array (screen, quoted, TRUE, names);
-	got = read_args (out);
-	check_args ("terminal script", got, names);
-	g_strfreev (got);
-	g_unlink (term_args);
-
-	g_free (term_args);
-	g_free (path);
-	g_free (wrong);
-	g_free (mark);
 	g_free (quoted);
 	g_free (dump);
+	g_free (mark);
 	g_free (out);
 	g_free (fakebin);
 	g_free (scripts);

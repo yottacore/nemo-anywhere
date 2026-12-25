@@ -116,14 +116,6 @@ reader_done (G_GNUC_UNUSED GPid pid,
 	*(gboolean *) user_data = TRUE;
 }
 
-static gboolean
-reader_too_slow (gpointer user_data)
-{
-	*(gboolean *) user_data = TRUE;
-
-	return G_SOURCE_REMOVE;
-}
-
 /* Returns: (transfer full): what another process read, or NULL */
 static char *
 another_window_reads (const char *self)
@@ -131,8 +123,9 @@ another_window_reads (const char *self)
 	char    *argv[] = { (char *) self, (char *) "--read", NULL };
 	GPid     pid;
 	gint     out_fd;
-	gboolean done = FALSE, late = FALSE;
-	guint    timer, watch;
+	gboolean done = FALSE;
+	guint    watch;
+	gint64   end = test_deadline (20);
 	GIOChannel *out;
 	char    *text = NULL;
 
@@ -143,13 +136,12 @@ another_window_reads (const char *self)
 
 	/* The reader waits on this process to hand the data over. */
 	watch = g_child_watch_add (pid, reader_done, &done);
-	timer = g_timeout_add_seconds (20, reader_too_slow, &late);
-	while (!done && !late) {
-		g_main_context_iteration (NULL, TRUE);
+	while (!done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (2000);
+		}
 	}
-	if (!late) {
-		g_source_remove (timer);
-	} else if (!done) {
+	if (!done) {
 		/* else the watch fires later, into this frame that's gone */
 		g_source_remove (watch);
 		kill (pid, SIGKILL);

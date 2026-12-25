@@ -29,8 +29,6 @@
 
 #include <config.h>
 
-#include <string.h>
-
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
@@ -40,6 +38,8 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -80,8 +80,6 @@ static const guchar odt[] = {
 #define GREEN 0x20d020
 #define RED   0xd02020
 
-static gboolean ready;
-
 /* The stand-in thumbnailer: a 5x4 picture of one color, to @out, whatever
    the input. */
 static int
@@ -113,22 +111,10 @@ install_thumbnailer (const char *home, const char *self)
 static void
 check_picture (GdkPixbuf *pixbuf, int width, int height, guint32 rgb)
 {
-	const guchar *pixel;
-
-	check (pixbuf != NULL);
-	if (pixbuf == NULL) {
-		return;
+	check (test_center_is (pixbuf, (rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, 48));
+	if (pixbuf != NULL) {
+		check (gdk_pixbuf_get_width (pixbuf) == width && gdk_pixbuf_get_height (pixbuf) == height);
 	}
-	pixel = gdk_pixbuf_read_pixels (pixbuf);
-	check (gdk_pixbuf_get_width (pixbuf) == width && gdk_pixbuf_get_height (pixbuf) == height);
-	check (ABS (pixel[0] - (int) ((rgb >> 16) & 0xff)) < 48 && ABS (pixel[1] - (int) ((rgb >> 8) & 0xff)) < 48 &&
-	       ABS (pixel[2] - (int) (rgb & 0xff)) < 48);
-}
-
-static void
-file_ready (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
-{
-	ready = TRUE;
 }
 
 static NemoFile *
@@ -136,15 +122,8 @@ ready_file (const char *path)
 {
 	g_autoptr (GFile) location = g_file_new_for_path (path);
 	NemoFile *file = nemo_file_get (location);
-	gint64 give_up = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
 
-	ready = FALSE;
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, file_ready, NULL);
-	while (!ready && g_get_monotonic_time () < give_up) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-	check (ready);
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
 	return file;
 }
 
@@ -155,30 +134,88 @@ spin (void)
 	}
 }
 
+static void
+check_thumbnailer (NemoDesktopThumbnailFactory *factory, NemoFile *file, const char *uri)
+{
+	GdkPixbuf *pixbuf;
+
+	g_print ("thumbnailer\n");
+	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, ".pdf"));
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, ".pdf", 128, NULL);
+	/* As the thumbnailer drew it. */
+	check_picture (pixbuf, 5, 4, GREEN);
+	g_clear_object (&pixbuf);
+	check (nemo_can_thumbnail (file));
+	check (nemo_file_should_show_thumbnail (file));
+}
+
+static void
+check_office_reader (NemoDesktopThumbnailFactory *factory, NemoFile *file, const char *uri)
+{
+	GdkPixbuf *pixbuf;
+
+	g_print ("office reader\n");
+	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, ".odt"));
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, ".odt", 128, NULL);
+	/* Scaled up to the size asked for, as the reader does. */
+	check_picture (pixbuf, 128, 102, RED);
+	g_clear_object (&pixbuf);
+	check (nemo_can_thumbnail (file));
+	check (nemo_file_should_show_thumbnail (file));
+}
+
+static void
+check_turned_off (NemoDesktopThumbnailFactory *factory, const char *uri, const char *pdf_uri)
+{
+	const char *disable[] = { "application/vnd.oasis.opendocument.text", "application/pdf", NULL };
+	const char *none[] = { NULL };
+	GdkPixbuf *pixbuf;
+
+	g_print ("turned off by type\n");
+	nemo_config_set_strv (nemo_config_get_group ("thumbnailers"), "disable", disable);
+	spin ();
+	check (!nemo_desktop_thumbnail_factory_can_make (factory, uri, ".odt"));
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, ".odt", 128, NULL);
+	check (pixbuf == NULL);
+	g_clear_object (&pixbuf);
+	check (!nemo_desktop_thumbnail_factory_can_make (factory, pdf_uri, ".pdf"));
+	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, pdf_uri, ".pdf", 128, NULL);
+	check (pixbuf == NULL);
+	g_clear_object (&pixbuf);
+	nemo_config_set_strv (nemo_config_get_group ("thumbnailers"), "disable", none);
+	spin ();
+}
+
+/* The same file through the drive's admin share. Only its path is
+   looked at, so it doesn't have to respond. */
+static void
+check_share (const char *path)
+{
+	g_autofree char *share = g_strdup_printf ("\\\\localhost\\%c$%s", g_ascii_toupper (path[0]), path + 2);
+	g_autofree char *uri = g_filename_to_uri (share, NULL, NULL);
+	NemoFile *file = nemo_file_get_by_uri (uri);
+
+	g_print ("share\n");
+	check (nemo_file_is_on_a_share (file));
+	check (!nemo_file_should_show_thumbnail (file));
+	nemo_file_unref (file);
+}
+
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *scratch = NULL, *path = NULL, *uri = NULL, *share = NULL;
+	g_autofree char *scratch = NULL, *path = NULL, *uri = NULL;
 	g_autofree char *pdf = NULL, *pdf_uri = NULL;
 	g_autofree char *type = NULL, *pdf_type = NULL;
 	NemoDesktopThumbnailFactory *factory;
-	NemoFile *file, *share_file, *pdf_file;
-	GdkPixbuf *pixbuf;
-	g_autofree char *share_uri = NULL;
-	const char *disable[] = { "application/vnd.oasis.opendocument.text", "application/pdf", NULL };
-	const char *none[] = { NULL };
+	NemoFile *file, *pdf_file;
 
 	if (argc == 4 && g_strcmp0 (argv[1], "--draw") == 0) {
 		return draw (argv[3]);
 	}
 
 	scratch = test_scratch_config_home ("nemo-thumbnailer-type-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("FAIL: no scratch folder\n");
-		return 1;
-	}
 	/* Only the stand-in, none of the box's own. */
-	g_setenv ("XDG_DATA_HOME", scratch, TRUE);
 	g_setenv ("XDG_DATA_DIRS", scratch, TRUE);
 	install_thumbnailer (scratch, argv[0]);
 
@@ -203,50 +240,13 @@ main (int argc, char *argv[])
 	pdf_type = nemo_file_get_mime_type (pdf_file);
 	check (g_strcmp0 (pdf_type, ".pdf") == 0);
 
-	factory = nemo_desktop_thumbnail_factory_new (NEMO_DESKTOP_THUMBNAIL_SIZE_LARGE);
+	factory = nemo_desktop_thumbnail_factory_new ();
 
-	g_print ("thumbnailer\n");
-	check (nemo_desktop_thumbnail_factory_can_make (factory, pdf_uri, ".pdf"));
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, pdf_uri, ".pdf", 128, NULL);
-	/* As the thumbnailer drew it. */
-	check_picture (pixbuf, 5, 4, GREEN);
-	g_clear_object (&pixbuf);
-	check (nemo_can_thumbnail (pdf_file));
-	check (nemo_file_should_show_thumbnail (pdf_file));
+	check_thumbnailer (factory, pdf_file, pdf_uri);
+	check_office_reader (factory, file, uri);
+	check_turned_off (factory, uri, pdf_uri);
+	check_share (path);
 
-	g_print ("office reader\n");
-	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, ".odt"));
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, ".odt", 128, NULL);
-	/* Scaled up to the size asked for, as the reader does. */
-	check_picture (pixbuf, 128, 102, RED);
-	g_clear_object (&pixbuf);
-	check (nemo_can_thumbnail (file));
-	check (nemo_file_should_show_thumbnail (file));
-
-	g_print ("turned off by type\n");
-	nemo_config_set_strv (nemo_config_get_group ("thumbnailers"), "disable", disable);
-	spin ();
-	check (!nemo_desktop_thumbnail_factory_can_make (factory, uri, ".odt"));
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, ".odt", 128, NULL);
-	check (pixbuf == NULL);
-	g_clear_object (&pixbuf);
-	check (!nemo_desktop_thumbnail_factory_can_make (factory, pdf_uri, ".pdf"));
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, pdf_uri, ".pdf", 128, NULL);
-	check (pixbuf == NULL);
-	g_clear_object (&pixbuf);
-	nemo_config_set_strv (nemo_config_get_group ("thumbnailers"), "disable", none);
-	spin ();
-
-	/* The same file through the drive's admin share. Only its path is
-	   looked at, so it doesn't have to respond. */
-	g_print ("share\n");
-	share = g_strdup_printf ("\\\\localhost\\%c$%s", g_ascii_toupper (path[0]), path + 2);
-	share_uri = g_filename_to_uri (share, NULL, NULL);
-	share_file = nemo_file_get_by_uri (share_uri);
-	check (nemo_file_is_on_a_share (share_file));
-	check (!nemo_file_should_show_thumbnail (share_file));
-
-	nemo_file_unref (share_file);
 	nemo_file_unref (pdf_file);
 	nemo_file_unref (file);
 	g_object_unref (factory);

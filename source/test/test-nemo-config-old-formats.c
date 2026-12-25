@@ -27,6 +27,7 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-file-utilities.h>
 
+#include "test-config.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -53,22 +54,6 @@ read_path (const char *path, gsize *len)
 	if (len != NULL)
 		*len = n;
 	return text;
-}
-
-static GPtrArray *
-list_backups (const char *dir)
-{
-	GPtrArray  *out = g_ptr_array_new_with_free_func (g_free);
-	GDir       *d = g_dir_open (dir, 0, NULL);
-	const char *name;
-
-	while (d != NULL && (name = g_dir_read_name (d)) != NULL) {
-		if (g_str_has_prefix (name, "settings_backup_"))
-			g_ptr_array_add (out, g_strdup (name));
-	}
-	if (d != NULL)
-		g_dir_close (d);
-	return out;
 }
 
 static GString *
@@ -103,25 +88,6 @@ same_strv (char **got, const char *want)
 	}
 	g_strfreev (hex);
 	return same;
-}
-
-static int changed_count;
-
-static void
-on_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer data)
-{
-	changed_count++;
-}
-
-static void
-wait_for_change (int from)
-{
-	int spins = 0;
-
-	while (changed_count == from && spins++ < 2500) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
 }
 
 /* Every key the old release wrote, read through the app. A key marked as
@@ -202,6 +168,19 @@ check_values (const char *expect_path, const char *label)
 	g_strfreev (lines);
 }
 
+/* The old release writes its file at path, and what it wrote at expect. */
+static void
+write_old_file (const char *writer, const char *variant, const char *path, const char *expect)
+{
+	const char *run[] = { writer, path, expect, variant, NULL };
+	g_autofree char *dir = g_path_get_dirname (path);
+	int status = -1;
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_spawn_sync (NULL, (char **) run, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, &status, NULL));
+	check (g_spawn_check_wait_status (status, NULL));
+}
+
 /* First run: the old file goes in, then the store opens. */
 static int
 open_old_file (const char *home, const char *writer, const char *variant, const char *label)
@@ -209,16 +188,11 @@ open_old_file (const char *home, const char *writer, const char *variant, const 
 	char       *dir = nemo_get_user_directory ();
 	char       *path = g_build_filename (dir, "settings.shcl", NULL);
 	char       *expect = g_build_filename (home, "expect.txt", NULL);
-	const char *run[] = { writer, path, expect, variant, NULL };
-	int         status = -1;
 	char       *old, *now, *suffix;
 	gsize       old_len, now_len;
 	GPtrArray  *backups;
 
-	g_mkdir_with_parents (dir, 0700);
-	check (g_spawn_sync (NULL, (char **) run, NULL, G_SPAWN_DEFAULT,
-	                     NULL, NULL, NULL, NULL, &status, NULL));
-	check (g_spawn_check_exit_status (status, NULL));
+	write_old_file (writer, variant, path, expect);
 	old = read_path (path, &old_len);
 	check (old_len > 0);
 	suffix = g_strdup_printf ("_format-v%d.shcl", format_of (old));
@@ -227,7 +201,7 @@ open_old_file (const char *home, const char *writer, const char *variant, const 
 
 	nemo_config_init ();
 
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	now = read_path (path, &now_len);
 	if (strcmp (variant, "nobackslash") == 0) {
 		/* Both rule sets read it the same. Left alone until the next save,
@@ -281,7 +255,7 @@ open_saved_file (const char *home, const char *variant, const char *label)
 
 	nemo_config_init ();
 
-	backups = list_backups (dir);
+	backups = test_config_backups (dir);
 	check (backups->len == (strcmp (variant, "nobackslash") == 0 ? 0u : 1u));
 	g_ptr_array_unref (backups);
 	check_values (expect, label);
@@ -319,7 +293,7 @@ block_backups (const char *dir, int format)
 static guint
 count_backup_files (const char *dir)
 {
-	GPtrArray *backups = list_backups (dir);
+	GPtrArray *backups = test_config_backups (dir);
 	guint      i, n = 0;
 
 	for (i = 0; i < backups->len; i++) {
@@ -341,17 +315,11 @@ open_blocked (const char *home, const char *writer, const char *label)
 	char            *dir = nemo_get_user_directory ();
 	char            *path = g_build_filename (dir, "settings.shcl", NULL);
 	char            *expect = g_build_filename (home, "expect.txt", NULL);
-	const char      *run[] = { writer, path, expect, "plain", NULL };
-	int              status = -1;
 	char            *old, *edited, *now;
 	gsize            old_len, now_len;
 	NemoConfigGroup *prefs;
-	gulong           id;
 
-	g_mkdir_with_parents (dir, 0700);
-	check (g_spawn_sync (NULL, (char **) run, NULL, G_SPAWN_DEFAULT,
-	                     NULL, NULL, NULL, NULL, &status, NULL));
-	check (g_spawn_check_exit_status (status, NULL));
+	write_old_file (writer, "plain", path, expect);
 	old = read_path (path, &old_len);
 	block_backups (dir, format_of (old));
 
@@ -363,11 +331,8 @@ open_blocked (const char *home, const char *writer, const char *label)
 	g_free (now);
 	check_values (expect, label);
 
-	id = g_signal_connect (prefs, "changed", G_CALLBACK (on_changed), NULL);
-	changed_count = 0;
 	edited = g_strconcat (old, "preferences.always-show-tabs: true\n", NULL);
-	check (g_file_set_contents (path, edited, -1, NULL));
-	wait_for_change (0);
+	test_config_rewrite (prefs, "always-show-tabs", edited, -1);
 	check (nemo_config_get_boolean (prefs, "always-show-tabs"));
 	check_values (expect, label);
 
@@ -378,7 +343,6 @@ open_blocked (const char *home, const char *writer, const char *label)
 	check (count_backup_files (dir) == 0);
 	g_free (now);
 
-	g_signal_handler_disconnect (prefs, id);
 	nemo_config_shutdown ();
 	g_free (edited);
 	g_free (old);
@@ -397,17 +361,43 @@ run_self (const char *self, const char *stage, const char *home, const char *wri
 
 	check (g_spawn_sync (NULL, (char **) run, NULL, G_SPAWN_DEFAULT,
 	                     NULL, NULL, NULL, NULL, &status, NULL));
-	if (!g_spawn_check_exit_status (status, NULL)) {
+	if (!g_spawn_check_wait_status (status, NULL)) {
 		g_printerr ("%s: %s failed\n", label, stage);
 		failures++;
+	}
+}
+
+static void
+check_release (const char *self, const char *release, const char *writer)
+{
+	static const char *variants[] = { "plain", "hand", "nobackslash" };
+	guint v;
+
+	for (v = 0; v < G_N_ELEMENTS (variants); v++) {
+		g_autofree char *home = test_scratch_dir ("nemo-config-old-XXXXXX", NULL);
+		g_autofree char *label = g_strdup_printf ("SHCL %s, %s", release, variants[v]);
+
+		check (home != NULL);
+		if (home != NULL) {
+			run_self (self, "--open-old", home, writer, variants[v], label);
+			run_self (self, "--open-saved", home, writer, variants[v], label);
+		}
+	}
+	{
+		g_autofree char *home = test_scratch_dir ("nemo-config-old-XXXXXX", NULL);
+		g_autofree char *label = g_strdup_printf ("SHCL %s, no backup", release);
+
+		check (home != NULL);
+		if (home != NULL) {
+			run_self (self, "--blocked", home, writer, "plain", label);
+		}
 	}
 }
 
 int
 main (int argc, char *argv[])
 {
-	static const char *variants[] = { "plain", "hand", "nobackslash" };
-	int                i, v;
+	int i;
 
 	g_log_set_always_fatal (G_LOG_LEVEL_CRITICAL);
 
@@ -429,30 +419,8 @@ main (int argc, char *argv[])
 		return 2;
 	}
 
-	for (i = 1; i + 1 < argc; i += 2) {
-		for (v = 0; v < (int) G_N_ELEMENTS (variants); v++) {
-			char *home = test_scratch_dir ("nemo-config-old-XXXXXX", NULL);
-			char *label = g_strdup_printf ("SHCL %s, %s", argv[i], variants[v]);
-
-			check (home != NULL);
-			if (home == NULL)
-				continue;
-			run_self (argv[0], "--open-old", home, argv[i + 1], variants[v], label);
-			run_self (argv[0], "--open-saved", home, argv[i + 1], variants[v], label);
-			g_free (label);
-			g_free (home);
-		}
-		{
-			char *home = test_scratch_dir ("nemo-config-old-XXXXXX", NULL);
-			char *label = g_strdup_printf ("SHCL %s, no backup", argv[i]);
-
-			check (home != NULL);
-			if (home != NULL)
-				run_self (argv[0], "--blocked", home, argv[i + 1], "plain", label);
-			g_free (label);
-			g_free (home);
-		}
-	}
+	for (i = 1; i + 1 < argc; i += 2)
+		check_release (argv[0], argv[i], argv[i + 1]);
 
 	if (failures == 0)
 		g_print ("nemo-config-old-formats: all checks passed\n");

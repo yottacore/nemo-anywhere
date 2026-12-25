@@ -10,8 +10,6 @@
 #include <config.h>
 #include "nemo-shortcut-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include "nemo-launch-win32.h"
 #include "nemo-lnk.h"
 
@@ -26,6 +24,8 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <objidl.h>
+
+#define SHORTCUT_MAX_HOPS 8
 
 /* CoInitialize on this thread; returns TRUE if the caller must CoUninitialize.
  * RPC_E_CHANGED_MODE means the thread is in the other apartment already, where
@@ -43,6 +43,51 @@ to_utf16 (const char *s)
 		return NULL;
 	}
 	return g_utf8_to_utf16 (s, -1, NULL, NULL, NULL);
+}
+
+static char *
+from_wide (const wchar_t *s)
+{
+	return g_utf16_to_utf8 ((const gunichar2 *) s, -1, NULL, NULL, NULL);
+}
+
+static void
+drop_link (IShellLinkW *link, IPersistFile *pf)
+{
+	if (pf != NULL) {
+		IPersistFile_Release (pf);
+	}
+	if (link != NULL) {
+		IShellLinkW_Release (link);
+	}
+}
+
+/* An empty link object and its file interface, for drop_link to release. Both NULL on failure. */
+static gboolean
+make_link (IShellLinkW **link, IPersistFile **pf, GError **error)
+{
+	HRESULT hr;
+
+	*link = NULL;
+	*pf = NULL;
+
+	hr = CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **) link);
+	if (FAILED (hr) || *link == NULL) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Couldn't create the shortcut object."));
+		*link = NULL;
+		return FALSE;
+	}
+
+	hr = IShellLinkW_QueryInterface (*link, &IID_IPersistFile, (void **) pf);
+	if (FAILED (hr) || *pf == NULL) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, _("Couldn't access the shortcut file interface."));
+		drop_link (*link, NULL);
+		*link = NULL;
+		*pf = NULL;
+		return FALSE;
+	}
+
+	return TRUE;
 }
 
 /* Whether the shell can follow what was just handed to SetPath. */
@@ -98,11 +143,7 @@ create_shortcut (const char  *target_path,
 	g_return_val_if_fail (target_path != NULL, FALSE);
 	g_return_val_if_fail (lnk_path != NULL, FALSE);
 
-	/* IPersistFile::Save has no create-new mode, so without this it silently
-	 * writes over whatever is already there. Report the clash and let the caller
-	 * uniquify ("another link to ...") the way the symlink path does. The check
-	 * is racy, since the shell doesn't offer anything atomic, but the race is a rare loss
-	 * against an unconditional one. */
+	/* IPersistFile::Save has no create-new mode, so without this it silently writes over whatever is already there. Report the clash and let the caller uniquify ("another link to ...") the way the symlink path does. The check is racy, since the shell doesn't offer anything atomic, but the race is a rare loss against an unconditional one. */
 	if (g_file_test (lnk_path, G_FILE_TEST_EXISTS)) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_EXISTS,
 				     _("A file with that name already exists."));
@@ -125,13 +166,8 @@ create_shortcut (const char  *target_path,
 	}
 
 	did_init = com_init ();
-
-	hr = CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
-			       &IID_IShellLinkW, (void **) &link);
-	if (FAILED (hr) || link == NULL) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-				     _("Couldn't create the shortcut object."));
-		goto uninit;
+	if (!make_link (&link, &pf, error)) {
+		goto out;
 	}
 
 	hr = E_FAIL;
@@ -148,7 +184,7 @@ create_shortcut (const char  *target_path,
 		g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
 			     _("A Windows shortcut can't point at \"%s\"."),
 			     target_path);
-		goto release;
+		goto out;
 	}
 
 	if (working_dir != NULL && (w_dir = to_utf16 (working_dir)) != NULL) {
@@ -166,34 +202,20 @@ create_shortcut (const char  *target_path,
 		IShellLinkW_SetRelativePath (link, w_lnk, 0);
 	}
 
-	hr = IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf);
-	if (FAILED (hr) || pf == NULL) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-				     _("Couldn't access the shortcut file interface."));
-		goto release;
-	}
-
 	hr = IPersistFile_Save (pf, w_lnk, TRUE);
 	if (FAILED (hr)) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't save the shortcut."));
-		goto release;
+		goto out;
 	}
 
 	ok = TRUE;
 
-release:
-	if (pf != NULL) {
-		IPersistFile_Release (pf);
-	}
-	if (link != NULL) {
-		IShellLinkW_Release (link);
-	}
-uninit:
+out:
+	drop_link (link, pf);
 	if (did_init) {
 		CoUninitialize ();
 	}
-out:
 	g_free (w_target);
 	g_free (w_portable);
 	g_free (w_lnk);
@@ -291,6 +313,37 @@ nemo_shortcut_win32_read (const char  *lnk_path,
 	return nemo_shortcut_win32_read_target (lnk_path, target_path, NULL, error);
 }
 
+/* The loaded link's target as the shell gives it, or NULL.
+   Returns: (transfer full): free with g_free */
+static wchar_t *
+target_by_shell (IShellLinkW *link)
+{
+	/* Long-path sized: at MAX_PATH a longer target was silently cut short and then opened, which is a different file. */
+	wchar_t buf[32768];
+	HRESULT hr;
+
+	buf[0] = L'\0';
+	hr = IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, 0);
+	/* A shortcut with no id list but a path with variables in it has no path until it is resolved, which the shell does on opening it. An unknown variable resolves to a folder named after it on the desktop, with S_FALSE, so only S_OK and a target that is there count. Never searches, and gives up after a second. */
+	if (FAILED (hr) || buf[0] == L'\0') {
+		hr = IShellLinkW_Resolve (link, NULL, SLR_NO_UI | SLR_NOUPDATE | SLR_NOSEARCH | SLR_NOTRACK | (1000 << 16));
+		buf[0] = L'\0';
+		if (hr == S_OK) {
+			hr = IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, 0);
+		}
+		if (hr != S_OK || GetFileAttributesW (buf) == INVALID_FILE_ATTRIBUTES) {
+			buf[0] = L'\0';
+		}
+	}
+
+	/* Wine's shell hands back the stored relative path as it is when it leads nowhere. Opened from here, that would be read against the working directory. */
+	if (buf[0] == L'\0' || PathIsRelativeW (buf)) {
+		return NULL;
+	}
+
+	return g_memdup2 (buf, (wcslen (buf) + 1) * sizeof (wchar_t));
+}
+
 gboolean
 nemo_shortcut_win32_read_target (const char  *lnk_path,
                                  char       **target_path,
@@ -300,12 +353,8 @@ nemo_shortcut_win32_read_target (const char  *lnk_path,
 	IShellLinkW *link = NULL;
 	IPersistFile *pf = NULL;
 	gunichar2 *w_lnk = NULL;
-	/* Long-path sized: at MAX_PATH a longer target was silently cut short and
-	   then opened, which is a different file. */
-	wchar_t buf[32768];
+	wchar_t *w_target = NULL;
 	gboolean did_init = FALSE;
-	gboolean ok = FALSE;
-	HRESULT hr;
 
 	g_return_val_if_fail (lnk_path != NULL, FALSE);
 	g_return_val_if_fail (target_path != NULL, FALSE);
@@ -323,95 +372,46 @@ nemo_shortcut_win32_read_target (const char  *lnk_path,
 	}
 
 	did_init = com_init ();
-
-	hr = CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
-			       &IID_IShellLinkW, (void **) &link);
-	if (FAILED (hr) || link == NULL) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-				     _("Couldn't create the shortcut object."));
-		goto uninit;
+	if (!make_link (&link, &pf, error)) {
+		goto out;
 	}
-
-	hr = IShellLinkW_QueryInterface (link, &IID_IPersistFile, (void **) &pf);
-	if (FAILED (hr) || pf == NULL) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
-				     _("Couldn't access the shortcut file interface."));
-		goto release;
-	}
-
-	hr = IPersistFile_Load (pf, w_lnk, STGM_READ);
-	if (FAILED (hr)) {
+	if (FAILED (IPersistFile_Load (pf, w_lnk, STGM_READ))) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't load the shortcut."));
-		goto release;
+		goto out;
 	}
 
-	buf[0] = L'\0';
-	hr = IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, 0);
-	/* A shortcut with no id list but a path with variables in it has no
-	 * path until it is resolved, which the shell does on opening it. An
-	 * unknown variable resolves to a folder named after it on the desktop,
-	 * with S_FALSE, so only S_OK and a target that is there count. Never
-	 * searches, and gives up after a second. */
-	if (FAILED (hr) || buf[0] == L'\0') {
-		hr = IShellLinkW_Resolve (link, NULL,
-					  SLR_NO_UI | SLR_NOUPDATE | SLR_NOSEARCH | SLR_NOTRACK |
-					  (1000 << 16));
-		buf[0] = L'\0';
-		if (hr == S_OK) {
-			hr = IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), NULL, 0);
+	w_target = target_by_shell (link);
+	if (w_target != NULL) {
+		*target_path = from_wide (w_target);
+		if (*target_path == NULL) {
+			/* Every other failure here leaves an error behind; this one didn't. */
+			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+					     _("The shortcut's target couldn't be read."));
 		}
-		if (hr != S_OK || GetFileAttributesW (buf) == INVALID_FILE_ATTRIBUTES) {
-			buf[0] = L'\0';
-		}
+		goto out;
 	}
-	/* Wine's shell hands back the stored relative path as it is when it
-	 * leads nowhere. Opened from here, that would be read against the
-	 * working directory. */
-	if (buf[0] != L'\0' && PathIsRelativeW (buf)) {
-		buf[0] = L'\0';
-	}
-	if (buf[0] == L'\0') {
-		*target_path = target_without_shell (lnk_path);
-		if (*target_path != NULL) {
-			if (by_shell != NULL) {
-				*by_shell = FALSE;
-			}
-			ok = TRUE;
-			goto release;
-		}
-		/* No file-system target - e.g. a shortcut to a virtual item that
-		 * stores only an ID list. Nothing to follow. */
+
+	*target_path = target_without_shell (lnk_path);
+	if (*target_path == NULL) {
+		/* No file-system target - e.g. a shortcut to a virtual item that stores only an ID list. Nothing to follow. */
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
 				     _("The shortcut has no file target."));
-		goto release;
+	} else if (by_shell != NULL) {
+		*by_shell = FALSE;
 	}
 
-	*target_path = g_utf16_to_utf8 ((const gunichar2 *) buf, -1, NULL, NULL, NULL);
-	ok = (*target_path != NULL);
-	if (!ok) {
-		/* Every other failure here leaves an error behind; this one didn't. */
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-				     _("The shortcut's target couldn't be read."));
-	}
-
-release:
-	if (pf != NULL) {
-		IPersistFile_Release (pf);
-	}
-	if (link != NULL) {
-		IShellLinkW_Release (link);
-	}
-uninit:
+out:
+	drop_link (link, pf);
 	if (did_init) {
 		CoUninitialize ();
 	}
-out:
+	g_free (w_target);
 	g_free (w_lnk);
-	return ok;
+	return *target_path != NULL;
 }
 
-/* Opens a shortcut for reading or rewriting; the caller releases both. */
+/* Opens a shortcut for reading or rewriting; the caller hands both to drop_link. */
 static gboolean
 load_link (const char    *lnk_path,
            DWORD          mode,
@@ -420,7 +420,7 @@ load_link (const char    *lnk_path,
            GError       **error)
 {
 	gunichar2 *w_lnk = to_utf16 (lnk_path);
-	HRESULT hr;
+	gboolean ok;
 
 	*link = NULL;
 	*pf = NULL;
@@ -431,38 +431,18 @@ load_link (const char    *lnk_path,
 		return FALSE;
 	}
 
-	hr = CoCreateInstance (&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER,
-			       &IID_IShellLinkW, (void **) link);
-	if (SUCCEEDED (hr) && *link != NULL) {
-		hr = IShellLinkW_QueryInterface (*link, &IID_IPersistFile, (void **) pf);
-	}
-	if (SUCCEEDED (hr) && *pf != NULL) {
-		hr = IPersistFile_Load (*pf, w_lnk, mode);
-	}
-
+	ok = make_link (link, pf, NULL) && SUCCEEDED (IPersistFile_Load (*pf, w_lnk, mode));
 	g_free (w_lnk);
 
-	if (FAILED (hr) || *pf == NULL) {
+	if (!ok) {
 		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 				     _("Couldn't load the shortcut."));
-		if (*pf != NULL) {
-			IPersistFile_Release (*pf);
-		}
-		if (*link != NULL) {
-			IShellLinkW_Release (*link);
-		}
+		drop_link (*link, *pf);
 		*link = NULL;
 		*pf = NULL;
-		return FALSE;
 	}
 
-	return TRUE;
-}
-
-static char *
-from_wide (const wchar_t *s)
-{
-	return g_utf16_to_utf8 ((const gunichar2 *) s, -1, NULL, NULL, NULL);
+	return ok;
 }
 
 void
@@ -520,14 +500,45 @@ nemo_shortcut_win32_read_info (const char        *lnk_path,
 	IShellLinkW_GetDescription (link, buf, G_N_ELEMENTS (buf));
 	info->description = from_wide (buf);
 
-	IPersistFile_Release (pf);
-	IShellLinkW_Release (link);
-
+	drop_link (link, pf);
 	if (did_init) {
 		CoUninitialize ();
 	}
 
 	return TRUE;
+}
+
+static gboolean
+records_folder (const char *lnk_path)
+{
+	IShellLinkW *link;
+	IPersistFile *pf;
+	gboolean did_init = com_init ();
+	gboolean is_dir = FALSE;
+
+	if (load_link (lnk_path, STGM_READ, &link, &pf, NULL)) {
+		WIN32_FIND_DATAW found = { 0 };
+		wchar_t buf[MAX_PATH] = { 0 };
+
+		if (SUCCEEDED (IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf), &found, SLGP_RAWPATH)) && buf[0] != L'\0') {
+			is_dir = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+		} else {
+			/* One made off Windows: the header says what the target was. */
+			NemoLnk lnk;
+
+			if (nemo_lnk_read (lnk_path, &lnk)) {
+				is_dir = nemo_lnk_is_dir (&lnk);
+				nemo_lnk_clear (&lnk);
+			}
+		}
+		drop_link (link, pf);
+	}
+
+	if (did_init) {
+		CoUninitialize ();
+	}
+
+	return is_dir;
 }
 
 /* How many shortcut answers to keep before starting over. */
@@ -542,12 +553,7 @@ nemo_shortcut_win32_target_is_dir (const char *lnk_path,
                                    gint64      mtime)
 {
 	static GHashTable *cache = NULL;
-	IShellLinkW *link;
-	IPersistFile *pf;
-	WIN32_FIND_DATAW found;
-	wchar_t buf[MAX_PATH];
-	gboolean did_init;
-	gboolean is_dir = FALSE;
+	gboolean is_dir;
 	char *key;
 	gpointer cached;
 
@@ -566,33 +572,7 @@ nemo_shortcut_win32_target_is_dir (const char *lnk_path,
 		return GPOINTER_TO_INT (cached) != 0;
 	}
 
-	did_init = com_init ();
-
-	if (load_link (lnk_path, STGM_READ, &link, &pf, NULL)) {
-		memset (&found, 0, sizeof found);
-		buf[0] = L'\0';
-
-		if (SUCCEEDED (IShellLinkW_GetPath (link, buf, G_N_ELEMENTS (buf),
-						    &found, SLGP_RAWPATH)) && buf[0] != L'\0') {
-			is_dir = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-		} else {
-			/* One made off Windows: the header says what the target was. */
-			NemoLnk lnk;
-
-			if (nemo_lnk_read (lnk_path, &lnk)) {
-				is_dir = nemo_lnk_is_dir (&lnk);
-				nemo_lnk_clear (&lnk);
-			}
-		}
-
-		IPersistFile_Release (pf);
-		IShellLinkW_Release (link);
-	}
-
-	if (did_init) {
-		CoUninitialize ();
-	}
-
+	is_dir = records_folder (lnk_path);
 	g_hash_table_insert (cache, key, GINT_TO_POINTER (is_dir ? 1 : 0));
 
 	return is_dir;
@@ -621,6 +601,7 @@ nemo_shortcut_win32_update (const char             *lnk_path,
 {
 	IShellLinkW *link;
 	IPersistFile *pf;
+	const char *target;
 	gunichar2 *w_target, *w_args, *w_dir, *w_desc, *w_lnk;
 	gboolean did_init;
 	gboolean ok = FALSE;
@@ -638,20 +619,21 @@ nemo_shortcut_win32_update (const char             *lnk_path,
 		return FALSE;
 	}
 
-	w_target = to_utf16 (info->target != NULL ? info->target : "");
+	target   = info->target != NULL ? info->target : "";
+	w_target = to_utf16 (target);
 	w_args   = to_utf16 (info->arguments != NULL ? info->arguments : "");
 	w_dir    = to_utf16 (info->working_dir != NULL ? info->working_dir : "");
 	w_desc   = to_utf16 (info->description != NULL ? info->description : "");
 	w_lnk    = to_utf16 (lnk_path);
 
 	if (fields & NEMO_SHORTCUT_FIELD_TARGET) {
-		if (target_too_long (w_target, info->target != NULL ? info->target : "", error)) {
+		if (target_too_long (w_target, target, error)) {
 			goto out;
 		}
 		hr = IShellLinkW_SetPath (link, w_target);
 		if (FAILED (hr)) {
 			g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME,
-				     _("A Windows shortcut can't point at \"%s\"."), info->target);
+				     _("A Windows shortcut can't point at \"%s\"."), target);
 			goto out;
 		}
 		/* SetPath leaves the old relative path in place, and the shell falls back to it when the new target is missing, so one that had a relative path gets it worked out again from the new target. Only then: wine's SetRelativePath garbles the arguments of a shortcut that had none. */
@@ -685,9 +667,7 @@ out:
 	g_free (w_dir);
 	g_free (w_desc);
 	g_free (w_lnk);
-	IPersistFile_Release (pf);
-	IShellLinkW_Release (link);
-
+	drop_link (link, pf);
 	if (did_init) {
 		CoUninitialize ();
 	}
@@ -699,7 +679,6 @@ NemoShortcutOpen
 nemo_shortcut_win32_open_action (const char  *path,
                                  char       **target_path)
 {
-#define SHORTCUT_MAX_HOPS 8
 	const char *current = path;
 	char *final = NULL;
 	GHashTable *seen;
@@ -713,9 +692,7 @@ nemo_shortcut_win32_open_action (const char  *path,
 		return NEMO_SHORTCUT_OPEN_NOT_A_SHORTCUT;
 	}
 
-	/* Follow the whole chain here rather than one hop at a time: a
-	 * shortcut can point at another shortcut, and a.lnk -> a.lnk
-	 * recursed until the stack ran out. */
+	/* Follow the whole chain here rather than one hop at a time: a shortcut can point at another shortcut, and a.lnk -> a.lnk recursed until the stack ran out. */
 	seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	for (hop = 0; hop < SHORTCUT_MAX_HOPS && current != NULL; hop++) {
 		char *target = NULL;
@@ -741,10 +718,7 @@ nemo_shortcut_win32_open_action (const char  *path,
 	}
 	g_hash_table_destroy (seen);
 
-	/* The shell can't open a chain it couldn't read all of itself, so
-	 * a file at the end of one is opened here, as a folder is. Never a
-	 * shortcut, though: one that leads back to itself would be opened
-	 * here again, and again. */
+	/* The shell can't open a chain it couldn't read all of itself, so a file at the end of one is opened here, as a folder is. Never a shortcut, though: one that leads back to itself would be opened here again, and again. */
 	if (final != NULL &&
 	    (g_file_test (final, G_FILE_TEST_IS_DIR) ||
 	     (!by_shell && !nemo_lnk_has_extension (final) && g_file_test (final, G_FILE_TEST_EXISTS)))) {
@@ -757,7 +731,6 @@ nemo_shortcut_win32_open_action (const char  *path,
 	 * do with it. */
 	g_free (final);
 	return NEMO_SHORTCUT_OPEN_BY_SHELL;
-#undef SHORTCUT_MAX_HOPS
 }
 
 gboolean
@@ -771,5 +744,3 @@ nemo_shortcut_win32_launch (const char  *lnk_path,
 	   and any run-as flag all come along. */
 	return nemo_launch_win32_open_path (lnk_path, NULL, error);
 }
-
-#endif /* G_OS_WIN32 */

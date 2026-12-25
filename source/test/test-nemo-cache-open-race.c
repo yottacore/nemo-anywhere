@@ -75,10 +75,8 @@
 /* On Windows sqlite logs the system call that failed and the file it was on,
  * which says more than the code the store reports. Busy is the normal wait. */
 static void
-sqlite_said (void *data, int code, const char *message)
+sqlite_said (G_GNUC_UNUSED void *data, int code, const char *message)
 {
-	(void) data;
-
 	switch (code & 0xff) {
 	case SQLITE_BUSY:
 	case SQLITE_NOTICE:
@@ -301,12 +299,11 @@ static int
 run_round (const char *self, int *waited_out)
 {
 	Round round = { 0 };
-	char when[32];
+	g_autofree char *when = NULL;
 	int i;
 
 	round.loop = g_main_loop_new (NULL, FALSE);
-	g_snprintf (when, sizeof (when), "%" G_GINT64_FORMAT,
-		    g_get_real_time () + START_DELAY_MS * 1000);
+	when = g_strdup_printf ("%" G_GINT64_FORMAT, g_get_real_time () + START_DELAY_MS * 1000);
 
 	for (i = 0; i < COPIES; i++) {
 		char *argv[] = { (char *) self, (char *) "--copy", when, NULL };

@@ -31,6 +31,7 @@
 #include "test-fence.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-wine.h"
 
 static const char *self;
 static char *allowed;
@@ -98,14 +99,6 @@ recycle_and_clear (const char *path, const char *marker)
 	}
 	twin = twin_of (item);
 	return g_unlink (item) == 0 && g_unlink (twin) == 0 ? 0 : 4;
-}
-
-static gboolean
-under_wine (void)
-{
-	HMODULE ntdll = GetModuleHandleW (L"ntdll.dll");
-
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL;
 }
 
 static volatile LONG racing;
@@ -478,6 +471,68 @@ check_not_there (void)
 }
 
 #ifdef G_OS_WIN32
+/* A delete by a path past the 4096 characters the fence can check, which Windows takes behind \\?\. */
+static void
+check_overlong (void)
+{
+	g_autofree char *base = g_strconcat ("\\\\?\\", outside, NULL);
+	g_autofree char *top = NULL;
+	g_autofree char *shorter = NULL;
+	g_autofree char *file = NULL;
+	g_autofree wchar_t *wide = NULL;
+	g_autofree wchar_t *wide_top = NULL;
+	g_autofree wchar_t *wide_shorter = NULL;
+	GString *deep;
+	HANDLE handle;
+	gsize top_length = 0;
+	const size_t want = 4100;
+
+	if (test_under_wine ()) {
+		g_print ("skipped the overlong path case: wine can't make one, so it needs real Windows\n");
+		return;
+	}
+
+	deep = g_string_new (g_strdelimit (base, "/", '\\'));
+	shorter = g_strconcat (base, "\\s", NULL);
+	while (deep->len + 1 < want) {
+		g_autofree char *part = g_strnfill (MIN (want - deep->len - 1, 200), 'd');
+		g_autofree wchar_t *made = NULL;
+
+		g_string_append_printf (deep, "\\%s", part);
+		made = g_utf8_to_utf16 (deep->str, -1, NULL, NULL, NULL);
+		check (CreateDirectoryW (made, NULL));
+		if (top == NULL) {
+			top = g_strdup (deep->str);
+			top_length = deep->len;
+		}
+	}
+	file = g_strconcat (deep->str, "\\f.txt", NULL);
+	wide = g_utf8_to_utf16 (file, -1, NULL, NULL, NULL);
+	handle = CreateFileW (wide, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+	check (handle != INVALID_HANDLE_VALUE);
+	if (handle != INVALID_HANDLE_VALUE) {
+		CloseHandle (handle);
+	}
+
+	check (try_it (TRUE, "unlink", file, NULL));
+	check (GetFileAttributesW (wide) != INVALID_FILE_ATTRIBUTES);
+
+	/* The fence is in this process too, so the tree gets short enough for it first. The exit cleanup can't walk one this deep. */
+	wide_top = g_utf8_to_utf16 (top, -1, NULL, NULL, NULL);
+	wide_shorter = g_utf8_to_utf16 (shorter, -1, NULL, NULL, NULL);
+	check (MoveFileExW (wide_top, wide_shorter, 0));
+	g_string_erase (deep, 0, top_length);
+	g_string_prepend (deep, shorter);
+	g_string_append (deep, "\\f.txt");
+	while (deep->len > strlen (base)) {
+		g_autofree wchar_t *gone = g_utf8_to_utf16 (deep->str, -1, NULL, NULL, NULL);
+
+		check (g_str_has_suffix (deep->str, "f.txt") ? DeleteFileW (gone) : RemoveDirectoryW (gone));
+		g_string_truncate (deep, strrchr (deep->str, '\\') - deep->str);
+	}
+	g_string_free (deep, TRUE);
+}
+
 /* What a test recycles is still its own in the bin, and nothing else in there
    is: not even another process's item from the same folder. */
 static void
@@ -492,7 +547,7 @@ check_recycle_bin (void)
 	g_autofree char *item = NULL;
 	g_autofree char *twin = NULL;
 
-	if (under_wine ()) {
+	if (test_under_wine ()) {
 		g_print ("skipped the Recycle Bin cases: wine keeps its trash elsewhere\n");
 		return;
 	}
@@ -586,6 +641,7 @@ main (int argc, char **argv)
 	check_let_through ();
 	check_not_there ();
 #ifdef G_OS_WIN32
+	check_overlong ();
 	check_recycle_bin ();
 	/* In this process, since a child started from here ran it clean
 	   with the old fence as often as not. A crash here is the fence's. */

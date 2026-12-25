@@ -56,7 +56,7 @@ nemo_extract_build_command (NemoExtractBackend  backend,
 	nemo_archive_settings_load (&settings);
 	nemo_archive_host_init (&host);
 	argv = arc_build_extract_command (&settings, &host, backend, program, archive_path,
-					  destination_path, password);
+					  destination_path, password, NULL);
 	arc_settings_clear (&settings);
 	return argv;
 }
@@ -92,12 +92,10 @@ extract_job_done (gpointer user_data)
 
 static gboolean
 extract_job (GIOSchedulerJob *io_job,
-	     GCancellable    *cancellable,
+	     G_GNUC_UNUSED GCancellable *cancellable,
 	     gpointer         user_data)
 {
 	ExtractJob *job = user_data;
-
-	(void) cancellable;
 
 	/* The core's questions wait on the main loop through it. */
 	job->on.io_job = io_job;

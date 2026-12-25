@@ -38,6 +38,4 @@ GdkPixbuf *nemo_shell_icon_win32_lookup (const gchar        *path,
 					 gpointer            data,
 					 GDestroyNotify      destroy);
 
-void       nemo_shell_icon_win32_clear_cache (void);
-
 #endif /* NEMO_SHELL_ICON_WIN32_H */

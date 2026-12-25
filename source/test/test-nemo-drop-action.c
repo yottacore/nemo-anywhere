@@ -37,34 +37,11 @@
 #include <libnemo-private/nemo-file-attributes.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #define ANY (GDK_ACTION_MOVE | GDK_ACTION_COPY)
-
-static NemoFile *
-loaded (const char *path)
-{
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	int spins;
-
-	nemo_file_monitor_add (file, file, NEMO_FILE_ATTRIBUTE_INFO);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO));
-
-	return file;
-}
-
-static void
-release (NemoFile *file)
-{
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
-}
 
 /* One drop, as a fresh drag: nothing remembered about the source yet. */
 static GdkDragAction
@@ -87,14 +64,12 @@ static char *
 other_file_system (G_GNUC_UNUSED const char *here)
 {
 #ifndef G_OS_WIN32
-	GStatBuf here_st, other_st;
+	g_autofree char *base = test_other_volume (here);
 
-	if (g_stat (here, &here_st) == 0 && g_stat ("/dev/shm", &other_st) == 0 &&
-	    here_st.st_dev != other_st.st_dev) {
-		return test_scratch_dir_in ("/dev/shm", "nemo-drop-action-XXXXXX", NULL);
-	}
-#endif
+	return base != NULL ? test_scratch_dir_in (base, "nemo-drop-action-XXXXXX", NULL) : NULL;
+#else
 	return NULL;
+#endif
 }
 
 int
@@ -118,7 +93,7 @@ main (int argc, char *argv[])
 
 	/* The target is a folder on screen, which is the only kind the decision
 	   can read a file system from. */
-	target_file = loaded (target);
+	target_file = test_file_loaded (target, NEMO_FILE_ATTRIBUTE_INFO);
 
 	/* Another program suggests a copy; within one file system it moves. */
 	check (drop (ANY, GDK_ACTION_COPY, target, doc) == GDK_ACTION_MOVE);
@@ -148,7 +123,7 @@ main (int argc, char *argv[])
 		g_print ("no second file system here; the copy across one is not checked\n");
 	}
 
-	release (target_file);
+	test_file_release (target_file);
 	g_free (tmp);
 
 	if (failures > 0) {

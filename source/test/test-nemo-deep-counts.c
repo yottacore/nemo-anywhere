@@ -37,7 +37,7 @@ main (int argc, char **argv)
 	NemoRequestStatus status = NEMO_REQUEST_NOT_STARTED;
 	guint dirs = 0, files = 0, unreadable = 0, hidden_dirs = 0, hidden_files = 0;
 	goffset size = 0;
-	int spins;
+	gint64 end;
 
 	tmp = test_scratch_config_home ("nemo-deep-counts-XXXXXX");
 	gtk_init_check (&argc, &argv);
@@ -61,13 +61,15 @@ main (int argc, char **argv)
 
 	/* Until its info is in, the file isn't known to be a folder and reports
 	   zero counts as done. */
-	for (spins = 0; spins < 5000 && !nemo_file_is_directory (file); spins++) {
+	end = test_deadline (10);
+	while (!nemo_file_is_directory (file) && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
 	check (nemo_file_is_directory (file));
 
-	for (spins = 0; spins < 5000; spins++) {
+	end = test_deadline (10);
+	while (g_get_monotonic_time () < end) {
 		status = nemo_file_get_deep_counts (file, &dirs, &files, &unreadable,
 						    &hidden_dirs, &hidden_files, &size, TRUE);
 		if (status == NEMO_REQUEST_DONE) {

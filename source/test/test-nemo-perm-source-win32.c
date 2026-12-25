@@ -41,6 +41,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-wine.h"
 
 static void
 make_file (const char *path)
@@ -179,20 +180,19 @@ check_share_skipped (const char *dir)
 	g_free (text);
 }
 
-/* Wine hands every file a made-up descriptor with no inherited entries, so
-   there is nothing real to read there. */
-static gboolean
-under_wine (void)
+static void
+check_source (const char *path, NemoWin32PermSource source, const char *text)
 {
-	HMODULE ntdll = GetModuleHandleA ("ntdll.dll");
+	g_autofree char *shown = column_text (path);
 
-	return ntdll != NULL && GetProcAddress (ntdll, "wine_get_version") != NULL;
+	check (nemo_security_win32_permissions_source (path) == source);
+	check (g_strcmp0 (shown, text) == 0);
 }
 
 int
 main (int argc, char *argv[])
 {
-	char *dir, *plain, *local, *mixed, *text;
+	char *dir, *plain, *local, *mixed;
 
 	gtk_init_check (&argc, &argv);
 
@@ -204,7 +204,8 @@ main (int argc, char *argv[])
 
 	check_share_skipped (dir);
 
-	if (under_wine ()) {
+	/* Wine hands every file a made-up descriptor with no inherited entries, so there is nothing real to read there. */
+	if (test_under_wine ()) {
 		g_print ("SKIP: no real ACLs under wine for the rest\n");
 		g_free (dir);
 		return failures == 0 ? 77 : EXIT_FAILURE;
@@ -217,24 +218,14 @@ main (int argc, char *argv[])
 	make_file (local);
 	make_file (mixed);
 
-	/* The temp folder is in the profile, whose entries every new file
-	   takes on. */
-	check (nemo_security_win32_permissions_source (plain) == NEMO_WIN32_PERM_SOURCE_INHERITED);
-	text = column_text (plain);
-	check (g_strcmp0 (text, "Inherited") == 0);
-	g_free (text);
+	/* The temp folder is in the profile, whose entries every new file takes on. */
+	check_source (plain, NEMO_WIN32_PERM_SOURCE_INHERITED, "Inherited");
 
 	check (add_own_entry (local, FALSE));
-	check (nemo_security_win32_permissions_source (local) == NEMO_WIN32_PERM_SOURCE_LOCAL);
-	text = column_text (local);
-	check (g_strcmp0 (text, "Local") == 0);
-	g_free (text);
+	check_source (local, NEMO_WIN32_PERM_SOURCE_LOCAL, "Local");
 
 	check (add_own_entry (mixed, TRUE));
-	check (nemo_security_win32_permissions_source (mixed) == NEMO_WIN32_PERM_SOURCE_MIXED);
-	text = column_text (mixed);
-	check (g_strcmp0 (text, "Mixed") == 0);
-	g_free (text);
+	check_source (mixed, NEMO_WIN32_PERM_SOURCE_MIXED, "Mixed");
 
 	check (nemo_security_win32_permissions_source (NULL) == NEMO_WIN32_PERM_SOURCE_NONE);
 

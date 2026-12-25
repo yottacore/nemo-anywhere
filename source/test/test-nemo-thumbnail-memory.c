@@ -35,6 +35,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnail-memory.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -81,14 +82,16 @@ holds (NemoFile *file)
 	return file->details->thumbnail != NULL;
 }
 
+/* Until the pictures left are dropped, which a timer does. */
 static void
-spin (int ms)
+wait_for_none_held (void)
 {
-	gint64 until = g_get_monotonic_time () + ms * 1000;
+	gint64 end = test_deadline (10);
 
-	while (g_get_monotonic_time () < until) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
+	while (nemo_thumbnail_memory_bytes () > 0 && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 }
 
@@ -195,7 +198,7 @@ test_left_folder_kept (void)
 
 	check (weak != NULL && holds (weak));
 
-	spin (400);
+	wait_for_none_held ();
 	check (weak == NULL);
 	if (weak != NULL) {
 		g_object_remove_weak_pointer (G_OBJECT (weak), (gpointer *) &weak);
@@ -208,11 +211,11 @@ test_left_folder_kept (void)
 	hold (file);
 	nemo_thumbnail_memory_folder_hidden (folder);
 	nemo_thumbnail_memory_folder_shown (folder);
-	spin (400);
+	test_main_run_for (400);
 	check (holds (file));
 	nemo_thumbnail_memory_folder_hidden (folder);
 	nemo_file_unref (file);
-	spin (400);
+	wait_for_none_held ();
 	check (nemo_thumbnail_memory_bytes () == 0);
 
 	/* Another folder of pictures opened: the left one lets go now. */
@@ -245,10 +248,6 @@ main (int argc, char **argv)
 
 	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-memory-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
 
 	gtk_init_check (&argc, &argv);
 
@@ -267,8 +266,9 @@ main (int argc, char **argv)
 	g_free (dir_a);
 	g_free (dir_b);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-memory: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

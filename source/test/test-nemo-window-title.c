@@ -18,8 +18,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 
 #include "test-scratch.h"
-
-static int failures = 0;
+#include "test-check.h"
 
 static void
 check_is (const char *location_title, const char *expected)
@@ -76,8 +75,7 @@ check_location_title (GFile *location, const char *expected)
 	g_free (got);
 }
 
-/* The path the title should have for a folder, spelled the way the display
-   separator says. */
+/* The path the title should have for a folder, written the way the display separator says. */
 static char *
 display_path (GFile *location)
 {
