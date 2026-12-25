@@ -31,81 +31,14 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE      *out;
 static GtkWidget *places;
 static int        step;
 static int        waited;
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (is_a (widget, "NemoPlacesTreeView") && gtk_widget_get_mapped (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_places (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-			find_cb (l->data, &found);
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-/* Any string column that is exactly text, over the rows the view shows. */
-static gboolean
-row_has_text (GtkTreeModel *model, GtkTreeIter *iter, const char *text)
-{
-	int column;
-
-	for (column = 0; column < gtk_tree_model_get_n_columns (model); column++) {
-		GValue value = G_VALUE_INIT;
-		gboolean match;
-
-		if (gtk_tree_model_get_column_type (model, column) != G_TYPE_STRING) {
-			continue;
-		}
-		gtk_tree_model_get_value (model, iter, column, &value);
-		match = g_strcmp0 (g_value_get_string (&value), text) == 0;
-		g_value_unset (&value);
-		if (match) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
+/* On a row the view has, whatever its column. */
 static gboolean
 shown (const char *text, gboolean top_level_only)
 {
@@ -118,7 +51,7 @@ shown (const char *text, gboolean top_level_only)
 	}
 	for (more = gtk_tree_model_get_iter_first (model, &heading); more;
 	     more = gtk_tree_model_iter_next (model, &heading)) {
-		if (row_has_text (model, &heading, text)) {
+		if (test_probe_row_has_text (model, &heading, text)) {
 			return TRUE;
 		}
 		if (top_level_only) {
@@ -126,7 +59,7 @@ shown (const char *text, gboolean top_level_only)
 		}
 		for (more_children = gtk_tree_model_iter_children (model, &child, &heading); more_children;
 		     more_children = gtk_tree_model_iter_next (model, &child)) {
-			if (row_has_text (model, &child, text)) {
+			if (test_probe_row_has_text (model, &child, text)) {
 				return TRUE;
 			}
 		}
@@ -134,30 +67,26 @@ shown (const char *text, gboolean top_level_only)
 	return FALSE;
 }
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-/* Up to 15 seconds a step; the driver waits on the settings save. */
+/* Up to 15 seconds a step, or more on a slow box; the driver waits on the settings save. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (++waited > 150) {
-		report (FALSE, "timed out waiting");
-		finish ();
+	GtkWidget *window;
+
+	if (++waited > test_probe_limit (150)) {
+		test_probe_report (out, FALSE, "timed out waiting");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
 	case 0:
-		places = find_places ();
+		window = test_probe_window ("NemoWindow");
+		places = window != NULL ? test_probe_find (window, "NemoPlacesTreeView", TRUE) : NULL;
 		if (places == NULL || !shown ("Desktop", FALSE)) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (!shown ("Bookmarks", TRUE), "no Bookmarks heading with no bookmarks");
+		test_probe_report (out, !shown ("Bookmarks", TRUE), "no Bookmarks heading with no bookmarks");
 		fprintf (out, "ready\n");
 		fflush (out);
 		break;
@@ -165,9 +94,9 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (shown ("Desktop", FALSE)) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "the settings edit was read back");
-		report (!shown ("Bookmarks", TRUE), "still none after the settings file changed");
-		finish ();
+		test_probe_report (out, TRUE, "the settings edit was read back");
+		test_probe_report (out, !shown ("Bookmarks", TRUE), "still none after the settings file changed");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -179,18 +108,9 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_BMHEAD_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_BMHEAD_OUT");
 	if (out == NULL) {
 		return;
 	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_BMHEAD_OUT");
-	g_unsetenv ("LD_PRELOAD");
 	g_timeout_add (100, tick, NULL);
 }
