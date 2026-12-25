@@ -36,7 +36,8 @@ typedef enum {
 } TestHeapResult;
 
 /* Runs op warmup times, then rounds times more, and sets growth to how many
-   bytes the heap grew over the rounds, which can be below zero. A reading
+   bytes the heap grew over the rounds, which can be below zero. Where there's
+   more than one heap, that's the one that grew the most. A reading
    where any thread started or ended is taken again, and so is one that grew
    by limit or more, to see it twice, or 4 times on Windows. From the first
    call on, GLib's pools keep every thread they start. */

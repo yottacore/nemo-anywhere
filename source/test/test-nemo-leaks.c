@@ -38,6 +38,10 @@
 #include <gdk/gdkx.h>
 #endif
 
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
+
 #include <eel/eel-gtk-extensions.h>
 #include <libegg/eggtreemultidnd.h>
 #include <libnemo-private/nemo-archive.h>
@@ -1029,12 +1033,19 @@ typedef struct {
 	gpointer leaked;
 	Worker first;
 	Worker second;
+#ifdef G_OS_WIN32
+	gpointer given_back;
+#endif
 } SelfCheck;
+
+#ifdef G_OS_WIN32
+#define GIVEN_BACK_BYTES (100 * 1024)
+#endif
 
 /* Leaks one small block a round. A thread starts in each of the first 2
    counts and the first one ends in the third, giving back more than half of
    what the leak took there. Taking the third count as it came, the leak got
-   through. */
+   through. On Windows the fourth count also gives back more than the leak took, in the process heap. */
 static void
 self_check_round (gpointer data)
 {
@@ -1052,6 +1063,11 @@ self_check_round (gpointer data)
 			worker_start (&self->second);
 		} else if (counted == 2 * COUNTED_ROUNDS + COUNTED_ROUNDS / 2) {
 			worker_end (&self->first);
+#ifdef G_OS_WIN32
+		} else if (counted == 3 * COUNTED_ROUNDS + COUNTED_ROUNDS / 2) {
+			check (HeapFree (GetProcessHeap (), 0, self->given_back));
+			self->given_back = NULL;
+#endif
 		}
 	}
 	self->round++;
@@ -1062,6 +1078,11 @@ teardown_self_check (SelfCheck *self)
 {
 	worker_end (&self->first);
 	worker_end (&self->second);
+#ifdef G_OS_WIN32
+	if (self->given_back != NULL) {
+		HeapFree (GetProcessHeap (), 0, self->given_back);
+	}
+#endif
 	while (self->leaked != NULL) {
 		gpointer *block = self->leaked;
 
@@ -1070,8 +1091,15 @@ teardown_self_check (SelfCheck *self)
 	}
 }
 
-/* HEAP_READINGS in test-heap.c, less the first. */
-#define BUSY_READINGS 7
+/* Readings before the threads start, always fewer than it takes to call it a leak. On Windows the first is often lost to an idle thread that ends. */
+#ifdef G_OS_WIN32
+#define QUIET_READINGS 3
+#else
+#define QUIET_READINGS 1
+#endif
+
+/* HEAP_READINGS in test-heap.c, less the quiet ones. */
+#define BUSY_READINGS (8 - QUIET_READINGS)
 
 typedef struct {
 	SelfCheck leak;
@@ -1079,7 +1107,7 @@ typedef struct {
 	guint n_workers;
 } BusyCheck;
 
-/* Leaks as above, with nothing else going on in the first reading and a thread started in each one after. */
+/* Leaks as above, with nothing else going on in the quiet readings and a thread started in each one after. */
 static void
 busy_check_round (gpointer data)
 {
@@ -1090,13 +1118,13 @@ busy_check_round (gpointer data)
 	*block = busy->leak.leaked;
 	busy->leak.leaked = block;
 
-	if (round >= WARMUP_ROUNDS + COUNTED_ROUNDS && (round - WARMUP_ROUNDS) % COUNTED_ROUNDS == 0 &&
+	if (round >= WARMUP_ROUNDS + QUIET_READINGS * COUNTED_ROUNDS && (round - WARMUP_ROUNDS) % COUNTED_ROUNDS == 0 &&
 	    busy->n_workers < BUSY_READINGS) {
 		worker_start (&busy->workers[busy->n_workers++]);
 	}
 }
 
-/* Growth seen in 1 settled reading isn't a leak yet. */
+/* Growth seen in too few settled readings isn't a leak yet. */
 static void
 check_seen_once (void)
 {
@@ -1106,6 +1134,9 @@ check_seen_once (void)
 
 	check (test_heap_growth (busy_check_round, &busy, WARMUP_ROUNDS, COUNTED_ROUNDS,
 				 (gint64) COUNTED_ROUNDS * ANY_LEAK, &growth) == TEST_HEAP_UNSETTLED);
+	if (growth == 0) {
+		g_print ("no reading settled, so growth seen too few times wasn't tried\n");
+	}
 	for (i = 0; i < busy.n_workers; i++) {
 		worker_end (&busy.workers[i]);
 	}
@@ -1331,6 +1362,10 @@ self_check_leaks (const char *name, G_GNUC_UNUSED const char *tmp)
 	SelfCheck self = { 0 };
 	int res;
 
+#ifdef G_OS_WIN32
+	self.given_back = HeapAlloc (GetProcessHeap (), 0, GIVEN_BACK_BYTES);
+	check (self.given_back != NULL);
+#endif
 	res = run_case_expecting (name, self_check_round, &self, TRUE);
 	teardown_self_check (&self);
 	if (res == 0) {
