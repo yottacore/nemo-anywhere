@@ -38,6 +38,10 @@
 #include <gdk/gdkx.h>
 #endif
 
+#ifdef G_OS_WIN32
+#include <windows.h>
+#endif
+
 #include <eel/eel-gtk-extensions.h>
 #include <libegg/eggtreemultidnd.h>
 #include <libnemo-private/nemo-archive.h>
@@ -1029,12 +1033,19 @@ typedef struct {
 	gpointer leaked;
 	Worker first;
 	Worker second;
+#ifdef G_OS_WIN32
+	gpointer given_back;
+#endif
 } SelfCheck;
+
+#ifdef G_OS_WIN32
+#define GIVEN_BACK_BYTES (100 * 1024)
+#endif
 
 /* Leaks one small block a round. A thread starts in each of the first 2
    counts and the first one ends in the third, giving back more than half of
    what the leak took there. Taking the third count as it came, the leak got
-   through. */
+   through. On Windows the fourth count also gives back more than the leak took, in the process heap. */
 static void
 self_check_round (gpointer data)
 {
@@ -1052,6 +1063,11 @@ self_check_round (gpointer data)
 			worker_start (&self->second);
 		} else if (counted == 2 * COUNTED_ROUNDS + COUNTED_ROUNDS / 2) {
 			worker_end (&self->first);
+#ifdef G_OS_WIN32
+		} else if (counted == 3 * COUNTED_ROUNDS + COUNTED_ROUNDS / 2) {
+			check (HeapFree (GetProcessHeap (), 0, self->given_back));
+			self->given_back = NULL;
+#endif
 		}
 	}
 	self->round++;
@@ -1062,6 +1078,11 @@ teardown_self_check (SelfCheck *self)
 {
 	worker_end (&self->first);
 	worker_end (&self->second);
+#ifdef G_OS_WIN32
+	if (self->given_back != NULL) {
+		HeapFree (GetProcessHeap (), 0, self->given_back);
+	}
+#endif
 	while (self->leaked != NULL) {
 		gpointer *block = self->leaked;
 
@@ -1331,6 +1352,10 @@ self_check_leaks (const char *name, G_GNUC_UNUSED const char *tmp)
 	SelfCheck self = { 0 };
 	int res;
 
+#ifdef G_OS_WIN32
+	self.given_back = HeapAlloc (GetProcessHeap (), 0, GIVEN_BACK_BYTES);
+	check (self.given_back != NULL);
+#endif
 	res = run_case_expecting (name, self_check_round, &self, TRUE);
 	teardown_self_check (&self);
 	if (res == 0) {

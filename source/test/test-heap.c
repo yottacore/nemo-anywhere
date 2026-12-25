@@ -80,21 +80,34 @@ test_heap_init (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char **argv)
 #endif
 }
 
+#define MAX_HEAPS 256
+
+typedef struct {
+	gconstpointer heap;
+	gint64 bytes;
+} HeapBytes;
+
+/* Bytes in use per heap, or how much each one grew. */
+typedef struct {
+	guint count;
+	HeapBytes heaps[MAX_HEAPS];
+} HeapReading;
+
 #ifdef G_OS_WIN32
 /* GLib and the other mingw DLLs take from msvcrt's heap, which isn't the
    process heap. Rust code such as librsvg and Windows' own DLLs take from the
    process heap. So every heap is read, and a block's overhead counts, as
    glibc's chunk sizes do. */
-static gint64
-heap_in_use (void)
+static gboolean
+read_heaps (HeapReading *reading)
 {
-	static HANDLE heaps[256];
+	static HANDLE heaps[MAX_HEAPS];
 	DWORD count = GetProcessHeaps (G_N_ELEMENTS (heaps), heaps);
-	gint64 in_use = 0;
 	DWORD i;
 
+	reading->count = 0;
 	if (count == 0) {
-		return -1;
+		return FALSE;
 	}
 	if (count > G_N_ELEMENTS (heaps)) {
 		EEL_ANALYZER_SKIP ("infinite-loop") // g_error's for (;;) after a fatal g_log
@@ -103,6 +116,7 @@ heap_in_use (void)
 	}
 	for (i = 0; i < count; i++) {
 		PROCESS_HEAP_ENTRY entry = { 0 };
+		gint64 in_use = 0;
 
 		/* Fails only where the heap was destroyed since it was listed. */
 		if (!HeapLock (heaps[i])) {
@@ -114,23 +128,73 @@ heap_in_use (void)
 			}
 		}
 		HeapUnlock (heaps[i]);
+		reading->heaps[reading->count++] = (HeapBytes) { heaps[i], in_use };
 	}
 
-	return in_use;
+	return TRUE;
 }
 #else
-static gint64
-heap_in_use (void)
+static gboolean
+read_heaps (HeapReading *reading)
 {
 #ifdef __GLIBC__
 	struct mallinfo2 info = mallinfo2 ();
 
-	return (gint64) (info.uordblks + info.hblkhd);
+	reading->count = 1;
+	reading->heaps[0] = (HeapBytes) { NULL, (gint64) (info.uordblks + info.hblkhd) };
+	return TRUE;
 #else
-	return -1;
+	reading->count = 0;
+	return FALSE;
 #endif
 }
 #endif
+
+static gint64
+heap_in_use (void)
+{
+	HeapReading reading;
+	gint64 in_use = 0;
+	guint i;
+
+	if (!read_heaps (&reading)) {
+		return -1;
+	}
+	for (i = 0; i < reading.count; i++) {
+		in_use += reading.heaps[i].bytes;
+	}
+
+	return in_use;
+}
+
+/* 0 for a heap that isn't there. */
+static gint64
+bytes_of (const HeapReading *reading, gconstpointer heap)
+{
+	guint i;
+
+	for (i = 0; i < reading->count; i++) {
+		if (reading->heaps[i].heap == heap) {
+			return reading->heaps[i].bytes;
+		}
+	}
+
+	return 0;
+}
+
+/* The most any one heap grew. Not the sum: a Windows thread that has sat idle for 30 seconds gives 14 to 150 KB back to the process heap about a second before it ends, and that hid a leak in msvcrt's. */
+static gint64
+most_growth (const HeapReading *growth)
+{
+	gint64 most = growth->count > 0 ? growth->heaps[0].bytes : 0;
+	guint i;
+
+	for (i = 1; i < growth->count; i++) {
+		most = MAX (most, growth->heaps[i].bytes);
+	}
+
+	return most;
+}
 
 gint64
 test_heap_in_use (void)
@@ -449,23 +513,26 @@ keep_pool_threads (void)
 /* One reading of the rounds. FALSE where a thread started or ended in it. */
 static gboolean
 settled_reading (void (*op) (gpointer data), gpointer data, guint rounds,
-		 gint64 *growth)
+		 HeapReading *growth)
 {
 	GArray *threads_before, *threads_after;
-	gint64 before;
+	HeapReading before;
 	gboolean settled;
 	guint i;
 
 	/* Listed outside the heap readings, so the lists cost nothing. */
 	wait_for_quiet_heap ();
 	threads_before = thread_ids ();
-	before = heap_in_use ();
+	read_heaps (&before);
 	for (i = 0; i < rounds; i++) {
 		op (data);
 	}
 	wait_for_quiet_heap ();
-	*growth = heap_in_use () - before;
+	read_heaps (growth);
 	threads_after = thread_ids ();
+	for (i = 0; i < growth->count; i++) {
+		growth->heaps[i].bytes -= bytes_of (&before, growth->heaps[i].heap);
+	}
 
 	settled = same_threads (threads_before, threads_after);
 	if (threads_before != NULL) {
@@ -515,7 +582,7 @@ test_heap_growth (void (*op) (gpointer data), gpointer data,
 		  guint warmup, guint rounds, gint64 limit, gint64 *growth)
 {
 	g_autoptr (GPtrArray) held = hold_handlers ();
-	gint64 reading_growth;
+	HeapReading reading_growth, least = { 0 };
 	guint settled = 0;
 	guint reading;
 	guint i;
@@ -536,14 +603,21 @@ test_heap_growth (void (*op) (gpointer data), gpointer data,
 			g_print ("a thread started or ended, so the reading is taken again\n");
 			continue;
 		}
-		*growth = settled == 0 ? reading_growth : MIN (*growth, reading_growth);
+		/* A leak grows its own heap every time. */
+		if (settled == 0) {
+			least = reading_growth;
+		}
+		for (i = 0; i < least.count; i++) {
+			least.heaps[i].bytes = MIN (least.heaps[i].bytes, bytes_of (&reading_growth, least.heaps[i].heap));
+		}
+		*growth = most_growth (&least);
 		settled++;
 		if (*growth < limit) {
 			break;
 		}
 		if (settled < HEAP_SHOWINGS) {
 			g_print ("the heap grew %" G_GINT64_FORMAT " bytes, so it is read again\n",
-				 reading_growth);
+				 most_growth (&reading_growth));
 		}
 	}
 
