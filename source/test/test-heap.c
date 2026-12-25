@@ -555,5 +555,5 @@ test_heap_growth (void (*op) (gpointer data), gpointer data,
 		}
 	}
 
-	return settled > 0 ? TEST_HEAP_READ : TEST_HEAP_UNSETTLED;
+	return settled == HEAP_SHOWINGS || (settled > 0 && *growth < limit) ? TEST_HEAP_READ : TEST_HEAP_UNSETTLED;
 }

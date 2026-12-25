@@ -31,7 +31,7 @@ typedef enum {
 	/* Such as under a sanitizer, which keeps a heap of its own, or under
 	   wine, whose heap walk can miss small blocks. */
 	TEST_HEAP_UNREADABLE,
-	/* A thread started or ended during every reading. */
+	/* Too few readings without a thread starting or ending. */
 	TEST_HEAP_UNSETTLED,
 } TestHeapResult;
 
