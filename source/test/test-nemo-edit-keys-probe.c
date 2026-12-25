@@ -31,13 +31,13 @@
    Under Nemo Classic Ctrl+Shift+V does nothing.
    Writes "ok"/"FAIL" lines and "done" to NEMO_EDITKEYS_OUT. */
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <gtk/gtk.h>
 
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 static FILE       *out;
-static const char *folder_path;
+static char       *folder_path;
 static gboolean    list_mode;
 static gboolean    dolphin;
 static gboolean    classic;
@@ -51,143 +51,14 @@ static int         step_at;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkWidget *
-find_toplevel (const char *type_name)
-{
-	GList *toplevels, *l;
-	GtkWidget *found = NULL;
-
-	toplevels = gtk_window_list_toplevels ();
-	for (l = toplevels; l != NULL; l = l->next) {
-		if (l->data != window && is_a (l->data, type_name) && gtk_widget_get_mapped (l->data)) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-static void
-send_key_event (GdkEventType type, guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	GdkEvent *event;
-
-	event = gdk_event_new (type);
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval,
-					       &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = (guint16) keys[0].keycode;
-		event->key.group = (guint8) keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
+	test_probe_report (out, passed, what);
 }
 
 static void
 key (guint keyval, GdkModifierType state)
 {
-	send_key_event (GDK_KEY_PRESS, keyval, state);
-	send_key_event (GDK_KEY_RELEASE, keyval, state);
-}
-
-static gboolean
-find_pane (void)
-{
-	GtkWidget *view = find_widget (window, "NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	if (child == NULL || !gtk_widget_get_mapped (child)) {
-		return FALSE;
-	}
-	if (list_mode ? !GTK_IS_TREE_VIEW (child) : !is_a (child, "NemoIconContainer")) {
-		return FALSE;
-	}
-	pane = child;
-	return TRUE;
-}
-
-/* Top-level items only, in view order. */
-static int
-item_count (void)
-{
-	if (list_mode) {
-		GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-
-		return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
-	}
-	return atk_object_get_n_accessible_children (gtk_widget_get_accessible (pane));
-}
-
-static gboolean
-is_selected (int item)
-{
-	if (list_mode) {
-		GtkTreePath *path = gtk_tree_path_new_from_indices (item, -1);
-		gboolean selected = gtk_tree_selection_path_is_selected
-			(gtk_tree_view_get_selection (GTK_TREE_VIEW (pane)), path);
-
-		gtk_tree_path_free (path);
-		return selected;
-	}
-	return atk_selection_is_child_selected (ATK_SELECTION (gtk_widget_get_accessible (pane)), item);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
 }
 
 static int
@@ -195,8 +66,8 @@ selected_count (void)
 {
 	int i, n = 0;
 
-	for (i = 0; i < item_count (); i++) {
-		n += is_selected (i) ? 1 : 0;
+	for (i = 0; i < test_probe_item_count (pane); i++) {
+		n += test_probe_is_selected (pane, i) ? 1 : 0;
 	}
 	return n;
 }
@@ -260,7 +131,7 @@ in_folder (const char *name)
 static gboolean
 answer_delete_question (void)
 {
-	GtkWidget *dialog = find_toplevel ("GtkMessageDialog");
+	GtkWidget *dialog = test_probe_window ("GtkMessageDialog");
 	GtkWidget *area;
 	GList *buttons;
 	char *text = NULL;
@@ -292,15 +163,15 @@ tick (G_GNUC_UNUSED gpointer data)
 	char *base, *sub;
 	gboolean found;
 
-	if (++waited > 900) {
+	if (++waited > test_probe_limit (900)) {
 		report (FALSE, "the steps finished in time");
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
 	case 0:
-		window = find_toplevel ("NemoWindow");
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		base = g_path_get_basename (folder_path);
 		found = title != NULL && g_str_has_prefix (title, base);
@@ -311,10 +182,11 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 1:
 		/* The window's own first second, and the 6 items listed. */
-		if (waited - step_at < 20 || !find_pane () || item_count () < 6) {
-			if (waited - step_at > 200) {
+		pane = test_probe_view (window, list_mode);
+		if (waited - step_at < 20 || pane == NULL || test_probe_item_count (pane) < 6) {
+			if (waited - step_at > test_probe_limit (200)) {
 				report (FALSE, "the folder listed its 6 items");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -339,33 +211,33 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (3) && is_selected (5) && selected_count () == 2, "bx.txt and cx.txt are selected");
+		report (test_probe_is_selected (pane, 3) && test_probe_is_selected (pane, 5) && selected_count () == 2, "bx.txt and cx.txt are selected");
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		break;
 	case 4:
 		if (!answer_delete_question ()) {
-			if (waited - step_at > 50) {
+			if (waited - step_at > test_probe_limit (50)) {
 				report (FALSE, "Shift+Delete asks about both");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
 		break;
 	case 5:
-		if (item_count () != 4) {
-			if (waited - step_at > 100) {
+		if (test_probe_item_count (pane) != 4) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "bx.txt and cx.txt left the view");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
 		/* A moment for the view to finish the change, longer if it's slow to. */
-		if (waited - step_at < 5 || (!(is_selected (2) && selected_count () == 1) && waited - step_at < 50)) {
+		if (waited - step_at < 5 || (!(test_probe_is_selected (pane, 2) && selected_count () == 1) && waited - step_at < test_probe_limit (50))) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (2) && selected_count () == 1,
+		report (test_probe_is_selected (pane, 2) && selected_count () == 1,
 			"deleting 2 apart left b.txt, the item before the first, selected");
 		break;
 	case 6:
@@ -376,14 +248,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (2) && selected_count () == 1, "b.txt is selected");
+		report (test_probe_is_selected (pane, 2) && selected_count () == 1, "b.txt is selected");
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		break;
 	case 8:
 		if (!answer_delete_question ()) {
-			if (waited - step_at > 50) {
+			if (waited - step_at > test_probe_limit (50)) {
 				report (FALSE, "Shift+Delete asks the delete question");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -391,10 +263,10 @@ tick (G_GNUC_UNUSED gpointer data)
 		report (TRUE, "Shift+Delete asks the delete question");
 		break;
 	case 9:
-		if (item_count () != 3) {
-			if (waited - step_at > 100) {
+		if (test_probe_item_count (pane) != 3) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "b.txt left the view");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -403,13 +275,13 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 10:
 		/* A moment for the view to finish the change, longer if it's slow to. */
-		if (waited - step_at < 5 || (!(is_selected (1) && selected_count () == 1) && waited - step_at < 50)) {
+		if (waited - step_at < 5 || (!(test_probe_is_selected (pane, 1) && selected_count () == 1) && waited - step_at < test_probe_limit (50))) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (1) && selected_count () == 1,
+		report (test_probe_is_selected (pane, 1) && selected_count () == 1,
 			"the delete left a.txt, the item before it, selected");
 		if (!list_mode) {
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		/* Copy c.txt, then select sub and expand it, so a plain paste
@@ -420,7 +292,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (2), "End selects c.txt");
+		report (test_probe_is_selected (pane, 2), "End selects c.txt");
 		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_c, GDK_CONTROL_MASK),
 			"Ctrl+C copies it");
 		put_cursor (0);
@@ -430,16 +302,16 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 10) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (is_selected (0) && row_expanded (0), "sub is selected and Right expands it");
+		report (test_probe_is_selected (pane, 0) && row_expanded (0), "sub is selected and Right expands it");
 		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK),
 			"Ctrl+V is bound");
 		break;
 	case 13:
 		if (dolphin) {
 			if (entries_in (folder_path) < 4) {
-				if (waited - step_at > 100) {
+				if (waited - step_at > test_probe_limit (100)) {
 					report (FALSE, "Ctrl+V pasted into the viewed folder");
-					finish ();
+					test_probe_finish (out);
 					return G_SOURCE_REMOVE;
 				}
 				return G_SOURCE_CONTINUE;
@@ -451,9 +323,9 @@ tick (G_GNUC_UNUSED gpointer data)
 			break;
 		}
 		if (!in_folder ("sub/c.txt")) {
-			if (waited - step_at > 100) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "Ctrl+V pasted into the selected expanded folder");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -474,13 +346,13 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		if (dolphin) {
-			report (is_selected (0) && selected_count () == 1, "sub is selected again");
+			report (test_probe_is_selected (pane, 0) && selected_count () == 1, "sub is selected again");
 		}
 		if (classic) {
 			report (!gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v,
 							    GDK_CONTROL_MASK | GDK_SHIFT_MASK),
 				"Ctrl+Shift+V does nothing under Nemo Classic");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v,
@@ -490,21 +362,21 @@ tick (G_GNUC_UNUSED gpointer data)
 	case 15:
 		if (dolphin) {
 			if (!in_folder ("sub/c.txt")) {
-				if (waited - step_at > 100) {
+				if (waited - step_at > test_probe_limit (100)) {
 					report (FALSE, "Ctrl+Shift+V pasted into the selected folder");
-					finish ();
+					test_probe_finish (out);
 					return G_SOURCE_REMOVE;
 				}
 				return G_SOURCE_CONTINUE;
 			}
 			report (TRUE, "Ctrl+Shift+V pasted into the selected folder");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		if (entries_in (folder_path) < 4) {
-			if (waited - step_at > 100) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "Ctrl+Shift+V pasted into the viewed folder");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
@@ -513,7 +385,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		sub = g_build_filename (folder_path, "sub", NULL);
 		report (entries_in (sub) == 2, "Ctrl+Shift+V left sub alone");
 		g_free (sub);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -525,20 +397,16 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 start (void)
 {
-	const char *path = g_getenv ("NEMO_EDITKEYS_OUT");
-	const char *view = g_getenv ("NEMO_EDITKEYS_VIEW");
-
-	folder_path = g_getenv ("NEMO_EDITKEYS_FOLDER");
-	if (path == NULL || folder_path == NULL) {
+	if (g_getenv ("NEMO_EDITKEYS_FOLDER") == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	folder_path = g_strdup (g_getenv ("NEMO_EDITKEYS_FOLDER"));
+	list_mode = g_strcmp0 (g_getenv ("NEMO_EDITKEYS_VIEW"), "icon-view") != 0;
+	dolphin = g_strcmp0 (g_getenv ("NEMO_EDITKEYS_TARGET"), "macos-dolphin") == 0;
+	classic = g_strcmp0 (g_getenv ("NEMO_EDITKEYS_TARGET"), "nemo-classic") == 0;
+	out = test_probe_open ("NEMO_EDITKEYS_OUT");
 	if (out == NULL) {
 		return;
 	}
-	list_mode = g_strcmp0 (view, "icon-view") != 0;
-	dolphin = g_strcmp0 (g_getenv ("NEMO_EDITKEYS_TARGET"), "macos-dolphin") == 0;
-	classic = g_strcmp0 (g_getenv ("NEMO_EDITKEYS_TARGET"), "nemo-classic") == 0;
 	g_timeout_add (100, tick, NULL);
 }
