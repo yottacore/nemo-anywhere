@@ -1,4 +1,4 @@
-/* The main loop with a deadline, for a job that ends it with gtk_main_quit. Without one, a hang sits in the suite until meson's own timeout. */
+/* The main loop with a deadline, for a job that ends it with gtk_main_quit, or for a set time. Without a deadline, a hang sits in the suite until meson's own timeout. */
 
 #ifndef TEST_MAIN_LOOP_H
 #define TEST_MAIN_LOOP_H
@@ -9,7 +9,7 @@
 #include "test-scratch.h"
 
 /* Clears the caller's id, since a source that ran is gone and removing it again is a critical. */
-static gboolean
+static inline gboolean
 test_main_give_up (gpointer data)
 {
 	*(guint *) data = 0;
@@ -35,6 +35,19 @@ test_main_until (guint seconds, const char *what)
 	g_printerr ("FAIL: %s did not finish within %u seconds\n", what, limit);
 	failures++;
 	return FALSE;
+}
+
+/* For a late event that should change nothing, which can't be waited for. */
+static inline void
+test_main_run_for (guint ms)
+{
+	gint64 end = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
+
+	while (g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (10000);
+		}
+	}
 }
 
 #endif /* TEST_MAIN_LOOP_H */

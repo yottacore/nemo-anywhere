@@ -51,6 +51,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-instances.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -67,18 +68,6 @@ static char *root, *app_config, *copies_temp;
 static gboolean bus_was_up;
 static GArray *watched;	/* DWORD pids: the copies and this test */
 static gboolean bus_seen;
-
-static void
-spin (int ms)
-{
-	gint64 end = g_get_monotonic_time () + ms * G_TIME_SPAN_MILLISECOND;
-
-	while (g_get_monotonic_time () < end) {
-		if (!g_main_context_iteration (NULL, FALSE)) {
-			g_usleep (10000);
-		}
-	}
-}
 
 static gboolean
 bus_address_published (void)
@@ -131,7 +120,7 @@ look_for_a_bus (const char *when)
 static void
 wait_with_a_look (int ms, const char *when)
 {
-	spin (ms);
+	test_main_run_for ((guint) ms);
 	look_for_a_bus (when);
 }
 
