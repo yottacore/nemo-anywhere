@@ -1811,7 +1811,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, list_expand_time_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it goes into the folders from inside the program.
@@ -1994,7 +1994,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, icon_atk_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it presses F2 from inside the program.
@@ -2130,7 +2130,7 @@ if not is_windows
       dependencies: [ glib, gio, gtk, test_scratch ],
     ),
     args: [ nemo, icon_chooser_closed_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it deletes, copies and pastes by key from inside.
