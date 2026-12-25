@@ -35,6 +35,18 @@ Round target: rc.1
 
 ## Issues
 
+- 2 checks never run in the Linux test suite
+	- ID: 2026122503514200
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-035142
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- check_not_cloned in test-nemo-small-copy.c needs a file system that clones, and each test's folder is a tmpfs. It needs a btrfs or XFS folder handed to the test.
+		- check_gvfs_aliases in test-nemo-skip-scheme.c needs gvfs's mount files, which the build image doesn't have. A few .mount files in a scratch folder would do.
+
 - The check on decimals under a comma locale never runs on Linux
 	- ID: 2026122421155115
 	- Type: Task
