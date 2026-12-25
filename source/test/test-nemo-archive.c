@@ -639,9 +639,45 @@ arg_index (char **argv, const char *arg)
 	return -1;
 }
 
-/* The run ahead of the real one, which puts in the links that lead nowhere as
-   links while links are otherwise followed. It keeps links whatever the box
-   says, and leaves to the real run what would stop it adding to the archive. */
+/* The line for a job on /tmp/out, with the format's own extension. Returns: (transfer full): free with g_strfreev */
+static char **
+command_by (const char *program, NemoArchiveBackend backend, const NemoArchiveOptions *options, GList *names, GList *skip)
+{
+	g_autofree char *archive = g_strconcat ("/tmp/out", nemo_archive_format_extension (options->format), NULL);
+
+	return nemo_archive_build_command (backend, options->format, options, program, archive, names, skip);
+}
+
+/* The same for the run ahead of it. Returns: (transfer full): free with g_strfreev */
+static char **
+links_command_by (const char *program, NemoArchiveBackend backend, const NemoArchiveOptions *options, GList *names)
+{
+	g_autofree char *archive = g_strconcat ("/tmp/out", nemo_archive_format_extension (options->format), NULL);
+
+	return nemo_archive_build_links_command (backend, options->format, options, program, archive, names);
+}
+
+static const char *
+program_of (NemoArchiveBackend backend)
+{
+	return backend == NEMO_ARCHIVE_BACKEND_RAR ? "rar" : "7z";
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+static char **
+command_for (NemoArchiveBackend backend, const NemoArchiveOptions *options, GList *names, GList *skip)
+{
+	return command_by (program_of (backend), backend, options, names, skip);
+}
+
+/* Returns: (transfer full): free with g_strfreev */
+static char **
+links_command_for (NemoArchiveBackend backend, const NemoArchiveOptions *options, GList *names)
+{
+	return links_command_by (program_of (backend), backend, options, names);
+}
+
+/* The run ahead of the real one, which puts in the links that lead nowhere as links while links are otherwise followed. It keeps links whatever the box says, and leaves to the real run what would stop it adding to the archive. */
 static void
 check_links_command (void)
 {
@@ -657,13 +693,11 @@ check_links_command (void)
 	options.recovery_record = TRUE;
 	options.lock = TRUE;
 
-	argv = nemo_archive_build_links_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-						 "rar", "/tmp/out.rar", names);
+	argv = links_command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names);
 	check (argv != NULL);
 	check (!has_unexpanded (argv));
 	check (has_arg (argv, "-ol"));
-	/* -r, on a line edited in the settings, would take every "gone" under
-	   held; the last one said wins. */
+	/* -r, on a line edited in the settings, would take every "gone" under held; the last one said wins. */
 	check (arg_index (argv, "-r-") > arg_index (argv, "-r"));
 	check (has_arg (argv, "-hpsecret"));
 	check (!has_arg (argv, "-k"));
@@ -671,30 +705,27 @@ check_links_command (void)
 	check (has_arg (argv, "held/gone"));
 	g_strfreev (argv);
 
-	/* A selected link that leads nowhere named @gone: rar would load a
-	   list file called gone. 7z takes the name as it is. */
+	/* A selected link that leads nowhere named @gone: rar would load a list file called gone. 7z takes the name as it is. */
 	{
 		GList *at = g_list_append (NULL, (gpointer) "@gone");
 
-		argv = nemo_archive_build_links_command (NEMO_ARCHIVE_BACKEND_RAR, options.format,
-							 &options, "rar", "/tmp/out.rar", at);
+		argv = links_command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, at);
 		check (has_arg (argv, "./@gone"));
 		check (!has_arg (argv, "@gone"));
 		g_strfreev (argv);
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, NEMO_ARCHIVE_FORMAT_7Z,
-						   &options, "7z", "/tmp/out.7z", at, NULL);
+		options.format = NEMO_ARCHIVE_FORMAT_7Z;
+		argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, at, NULL);
 		check (has_arg (argv, "@gone"));
 		g_strfreev (argv);
+		options.format = NEMO_ARCHIVE_FORMAT_RAR;
 		g_list_free (at);
 	}
 
 	/* The real run still follows. */
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-					   "rar", "/tmp/out.rar", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
 	check (!has_arg (argv, "-ol"));
 	check (!has_arg (argv, "-r-"));
-	/* A named folder goes in whole without -r, and with it a picked a.txt
-	   brings every a.txt below. */
+	/* A named folder goes in whole without -r, and with it a picked a.txt brings every a.txt below. */
 	check (!has_arg (argv, "-r"));
 	check (has_arg (argv, "-k"));
 	/* The names it prints have to match ours. */
@@ -708,8 +739,7 @@ check_links_command (void)
 	options.password = g_strdup ("secret");
 	options.encrypt_names = TRUE;
 
-	argv = nemo_archive_build_links_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-						 "7z", "/tmp/out.7z", names);
+	argv = links_command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names);
 	check (argv != NULL);
 	check (!has_unexpanded (argv));
 #ifdef G_OS_WIN32
@@ -723,8 +753,7 @@ check_links_command (void)
 	check (has_arg (argv, "held/gone"));
 	g_strfreev (argv);
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 	check (!has_arg (argv, "-snl"));
 	g_strfreev (argv);
 	nemo_archive_options_clear (&options);
@@ -732,18 +761,13 @@ check_links_command (void)
 	g_list_free (names);
 }
 
+/* Every option asked for has to be on the command line, or it is silently not honored. */
 static void
-check_commands (void)
+check_rar_command (GList *names)
 {
 	NemoArchiveOptions options;
-	GList *names = NULL;
 	char **argv;
 
-	names = g_list_append (names, (gpointer) "one.txt");
-	names = g_list_append (names, (gpointer) "a folder");
-
-	/* rar: every option the user asked for has to be on the command line,
-	   or it is silently not honored. */
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_RAR;
 	options.level = NEMO_ARCHIVE_LEVEL_MAX;
@@ -755,8 +779,8 @@ check_commands (void)
 	options.recovery_record = TRUE;
 	options.lock = TRUE;
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-					   "rar", "/tmp/out.rar", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
+	nemo_archive_options_clear (&options);
 	if (argv == NULL) {
 		g_printerr ("FAIL %s:%d: no rar command line built\n", __FILE__, __LINE__);
 		failures++;
@@ -776,23 +800,26 @@ check_commands (void)
 	check (has_arg (argv, "-oi"));
 	check (has_prefix_arg (argv, "-rr"));
 	check (has_arg (argv, "-k"));
-	/* The archive and the names come after the end-of-switches marker, so a
-	   file whose name starts with a dash is a file. */
+	/* The archive and the names come after the end-of-switches marker, so a file whose name starts with a dash is a file. */
 	check (has_arg (argv, "--"));
 	check (has_arg (argv, "/tmp/out.rar"));
 	check (has_arg (argv, "a folder"));
 	g_strfreev (argv);
-	nemo_archive_options_clear (&options);
+}
 
-	/* The options left off have to be absent, not defaulted on by the tool:
-	   rar makes solid archives by default, so -s- has to be explicit. */
+/* The options left off have to be absent, not defaulted on by the tool: rar makes solid archives by default, so -s- has to be explicit. */
+static void
+check_rar_defaults (GList *names)
+{
+	NemoArchiveOptions options;
+	char **argv;
+
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_RAR;
 	options.solid = FALSE;
 	options.recovery_record = FALSE;
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-					   "rar", "/tmp/out.rar", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
 	check (has_arg (argv, "-s-"));
 	check (!has_prefix_arg (argv, "-rr"));
 	check (!has_arg (argv, "-k"));
@@ -800,65 +827,68 @@ check_commands (void)
 	check (!has_prefix_arg (argv, "-hp"));
 	g_strfreev (argv);
 	nemo_archive_options_clear (&options);
+}
 
-	/* Links: -ol keeps them. Not keeping them means following, which is what
-	   rar does with no switch; -ola and -ol- would keep or drop them. A linked
-	   folder that isn't followed is named as left out. */
-	{
-		GList *skip = g_list_append (NULL, (gpointer) "a folder/linked");
+/* -ol keeps links. Not keeping them means following, which is what rar does with no switch; -ola and -ol- would keep or drop them. A linked folder that isn't followed is named as left out. */
+static void
+check_link_switches (GList *names)
+{
+	NemoArchiveOptions options;
+	GList *skip = g_list_append (NULL, (gpointer) "a folder/linked");
+	char **argv;
 
-		/* rar would read -x@x as a list file named x. */
-		skip = g_list_append (skip, (gpointer) "@x");
+	/* rar would read -x@x as a list file named x. */
+	skip = g_list_append (skip, (gpointer) "@x");
 
-		nemo_archive_options_init (&options);
-		options.format = NEMO_ARCHIVE_FORMAT_RAR;
-		options.links.symlinks = ARC_LINK_STORE_SYMLINK;
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-						   "rar", "/tmp/out.rar", names, NULL);
-		check (has_arg (argv, "-ol"));
-		check (!has_arg (argv, "-ola") && !has_arg (argv, "-ol-"));
-		g_strfreev (argv);
+	nemo_archive_options_init (&options);
+	options.format = NEMO_ARCHIVE_FORMAT_RAR;
+	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
+	check (has_arg (argv, "-ol"));
+	check (!has_arg (argv, "-ola") && !has_arg (argv, "-ol-"));
+	g_strfreev (argv);
 
-		options.links.symlinks = ARC_LINK_FOLLOW;
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-						   "rar", "/tmp/out.rar", names, NULL);
-		check (!has_prefix_arg (argv, "-ol"));
-		g_strfreev (argv);
+	options.links.symlinks = ARC_LINK_FOLLOW;
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
+	check (!has_prefix_arg (argv, "-ol"));
+	g_strfreev (argv);
 
-		options.links.symlinks = ARC_LINK_IGNORE;
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-						   "rar", "/tmp/out.rar", names, skip);
-		check (!has_prefix_arg (argv, "-ol"));
-		check (has_arg (argv, "-xa folder/linked"));
-		check (has_arg (argv, "-x./@x"));
-		check (!has_arg (argv, "-x@x"));
-		g_strfreev (argv);
+	options.links.symlinks = ARC_LINK_IGNORE;
+	argv = command_for (NEMO_ARCHIVE_BACKEND_RAR, &options, names, skip);
+	check (!has_prefix_arg (argv, "-ol"));
+	check (has_arg (argv, "-xa folder/linked"));
+	check (has_arg (argv, "-x./@x"));
+	check (!has_arg (argv, "-x@x"));
+	g_strfreev (argv);
 
-		options.format = NEMO_ARCHIVE_FORMAT_7Z;
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-						   "7z", "/tmp/out.7z", names, skip);
-		check (has_arg (argv, "-x!a folder/linked"));
-		check (has_arg (argv, "-x!@x"));
-		check (!has_arg (argv, "-snl"));
-		g_strfreev (argv);
+	options.format = NEMO_ARCHIVE_FORMAT_7Z;
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, skip);
+	check (has_arg (argv, "-x!a folder/linked"));
+	check (has_arg (argv, "-x!@x"));
+	check (!has_arg (argv, "-snl"));
+	g_strfreev (argv);
 
-		/* Kept only where 7z claims it can keep them, which it doesn't
-		   on Windows. */
-		options.links.symlinks = ARC_LINK_STORE_SYMLINK;
-		argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-						   "7z", "/tmp/out.7z", names, NULL);
+	/* Kept only where 7z claims it can keep them, which it doesn't on Windows. */
+	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 #ifdef G_OS_WIN32
-		check (!has_arg (argv, "-snl"));
+	check (!has_arg (argv, "-snl"));
 #else
-		check (has_arg (argv, "-snl"));
+	check (has_arg (argv, "-snl"));
 #endif
-		g_strfreev (argv);
+	g_strfreev (argv);
 
-		nemo_archive_options_clear (&options);
-		g_list_free (skip);
-	}
+	nemo_archive_options_clear (&options);
+	g_list_free (skip);
+}
 
-	/* 7z: the level is on its own scale, and encrypted headers are -mhe. */
+/* The level is on its own scale, and encrypted headers are -mhe. */
+static void
+check_7z_command (GList *names)
+{
+	NemoArchiveOptions options;
+	char **argv;
+
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	options.level = NEMO_ARCHIVE_LEVEL_MAX;
@@ -866,8 +896,7 @@ check_commands (void)
 	options.encrypt_names = TRUE;
 	options.solid = TRUE;
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 	check (!has_unexpanded (argv));
 	check (has_arg (argv, "-t7z"));
 	check (has_arg (argv, "-mx=9"));
@@ -880,14 +909,21 @@ check_commands (void)
 	check (has_arg (argv, "-sccUTF-8"));
 	g_strfreev (argv);
 	nemo_archive_options_clear (&options);
+}
+
+/* 7-Zip only storing, and writing a zip. */
+static void
+check_7z_other (GList *names)
+{
+	NemoArchiveOptions options;
+	char **argv;
 
 	/* Store means store all the way down: level 0 is -mx=0, not the default. */
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	options.level = NEMO_ARCHIVE_LEVEL_STORE;
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.7z", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 	check (has_arg (argv, "-mx=0"));
 	check (has_arg (argv, "-ms=off"));
 	g_strfreev (argv);
@@ -898,18 +934,32 @@ check_commands (void)
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 	options.split_size = 1024;
 
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "7z", "/tmp/out.zip", names, NULL);
+	argv = command_for (NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 	check (!has_unexpanded (argv));
 	check (has_arg (argv, "-tzip"));
 	check (has_arg (argv, "-v1024b"));
 	g_strfreev (argv);
 	nemo_archive_options_clear (&options);
+}
+
+static void
+check_commands (void)
+{
+	NemoArchiveOptions options;
+	GList *names = NULL;
+
+	names = g_list_append (names, (gpointer) "one.txt");
+	names = g_list_append (names, (gpointer) "a folder");
+
+	check_rar_command (names);
+	check_rar_defaults (names);
+	check_link_switches (names);
+	check_7z_command (names);
+	check_7z_other (names);
 
 	/* libarchive isn't a command, so there is no command line to build. */
 	nemo_archive_options_init (&options);
-	check (nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_LIBARCHIVE, options.format,
-					   &options, "x", "/tmp/out.zip", names, NULL) == NULL);
+	check (command_by ("x", NEMO_ARCHIVE_BACKEND_LIBARCHIVE, &options, names, NULL) == NULL);
 	nemo_archive_options_clear (&options);
 
 	g_list_free (names);
@@ -924,6 +974,13 @@ words (const char *line)
 	return g_strsplit (line, " ", -1);
 }
 
+/* Returns: (transfer full): free with g_strfreev */
+static char **
+with_switches (const char *line, gboolean compress)
+{
+	return nemo_archive_add_run_switches (words (line), compress);
+}
+
 /* What a line from the settings gets at run time, whatever was typed. */
 static void
 check_run_switches (void)
@@ -931,35 +988,35 @@ check_run_switches (void)
 	char **argv;
 
 	/* 7-Zip by any of its names, before the "--". */
-	argv = nemo_archive_add_run_switches (words ("7z a -y -- o.7z a*"), TRUE);
+	argv = with_switches ("7z a -y -- o.7z a*", TRUE);
 	check (arg_index (argv, "-spd") == 3);
 	check (arg_index (argv, "--") == 4);
 	check (g_strv_length (argv) == 7);
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("/opt/7zip/7zz x -- a?.7z"), FALSE);
+	argv = with_switches ("/opt/7zip/7zz x -- a?.7z", FALSE);
 	check (arg_index (argv, "-spd") == 2);
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("7Za.EXE a o.7z a*"), TRUE);
+	argv = with_switches ("7Za.EXE a o.7z a*", TRUE);
 	check (arg_index (argv, "-spd") == 4);
 	g_strfreev (argv);
 
 	/* Once is enough, however it was typed. */
-	argv = nemo_archive_add_run_switches (words ("7z a -SPD -- o.7z -spd"), TRUE);
+	argv = with_switches ("7z a -SPD -- o.7z -spd", TRUE);
 	check (!has_arg (argv, "-spd") || arg_index (argv, "-spd") == 5);
 	check (g_strv_length (argv) == 6);
 	g_strfreev (argv);
 
 	/* rar: -r0 last, so an -r typed into the line is undone. Compress only,
 	   since the unpack lines never had -r. */
-	argv = nemo_archive_add_run_switches (words ("rar a -r -y -- o.rar a.txt"), TRUE);
+	argv = with_switches ("rar a -r -y -- o.rar a.txt", TRUE);
 	check (arg_index (argv, "-r0") == 4);
 	check (arg_index (argv, "--") == 5);
 	check (!has_arg (argv, "-spd"));
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("/usr/bin/rar x -y -- o.rar dest/"), FALSE);
+	argv = with_switches ("/usr/bin/rar x -y -- o.rar dest/", FALSE);
 	check (!has_arg (argv, "-r0"));
 	check (g_strv_length (argv) == 6);
 	g_strfreev (argv);
@@ -967,26 +1024,26 @@ check_run_switches (void)
 #ifdef G_OS_WIN32
 	/* PATH finds a wrapper like rar.cmd ahead of the exe, and it runs the
 	   same program. */
-	argv = nemo_archive_add_run_switches (words ("C:\\Tools\\rar.cmd a -r -y -- o.rar a.txt"), TRUE);
+	argv = with_switches ("C:\\Tools\\rar.cmd a -r -y -- o.rar a.txt", TRUE);
 	check (arg_index (argv, "-r0") == 4);
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("7Z.Bat a -- o.7z a*"), TRUE);
+	argv = with_switches ("7Z.Bat a -- o.7z a*", TRUE);
 	check (arg_index (argv, "-spd") == 2);
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("rar.txt a -r -- o.rar a.txt"), TRUE);
+	argv = with_switches ("rar.txt a -r -- o.rar a.txt", TRUE);
 	check (!has_arg (argv, "-r0"));
 	g_strfreev (argv);
 #endif
 
 	/* Another program is left alone, even one that runs 7-Zip itself. */
-	argv = nemo_archive_add_run_switches (words ("nice 7z a -- o.7z a*"), TRUE);
+	argv = with_switches ("nice 7z a -- o.7z a*", TRUE);
 	check (!has_arg (argv, "-spd"));
 	check (g_strv_length (argv) == 6);
 	g_strfreev (argv);
 
-	argv = nemo_archive_add_run_switches (words ("unrar x -- o.rar"), TRUE);
+	argv = with_switches ("unrar x -- o.rar", TRUE);
 	check (!has_arg (argv, "-r0"));
 	g_strfreev (argv);
 
@@ -1016,24 +1073,21 @@ check_edited_lines (void)
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "/usr/bin/7z", "/tmp/out.7z", names, names);
+	argv = command_by ("/usr/bin/7z", NEMO_ARCHIVE_BACKEND_7Z, &options, names, names);
 	check (argv != NULL);
 	check (has_arg (argv, "-spd"));
 	check (arg_index (argv, "-spd") < arg_index (argv, "--"));
 	check (has_arg (argv, "-x!a*"));
 	g_strfreev (argv);
 
-	argv = nemo_archive_build_links_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-						 "/usr/bin/7z", "/tmp/out.7z", names);
+	argv = links_command_by ("/usr/bin/7z", NEMO_ARCHIVE_BACKEND_7Z, &options, names);
 	check (has_arg (argv, "-spd"));
 	g_strfreev (argv);
 	nemo_archive_options_clear (&options);
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_RAR;
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_RAR, options.format, &options,
-					   "/usr/bin/rar", "/tmp/out.rar", names, NULL);
+	argv = command_by ("/usr/bin/rar", NEMO_ARCHIVE_BACKEND_RAR, &options, names, NULL);
 	check (argv != NULL);
 	check (arg_index (argv, "-r0") > arg_index (argv, "-r"));
 	check (arg_index (argv, "-r0") < arg_index (argv, "--"));
@@ -1064,8 +1118,7 @@ check_edited_lines (void)
 
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
-	argv = nemo_archive_build_command (NEMO_ARCHIVE_BACKEND_7Z, options.format, &options,
-					   "/usr/bin/7z", "/tmp/out.7z", names, NULL);
+	argv = command_by ("/usr/bin/7z", NEMO_ARCHIVE_BACKEND_7Z, &options, names, NULL);
 	{
 		int seen = 0;
 		int i;
