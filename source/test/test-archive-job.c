@@ -328,6 +328,7 @@ check_each_nothing_to_name (const char *out_dir,
 
 static guint core_trashed;
 static guint core_errors;
+static char *core_details;
 
 static void
 core_trash (G_GNUC_UNUSED gpointer data,
@@ -337,11 +338,13 @@ core_trash (G_GNUC_UNUSED gpointer data,
 }
 
 static void
-core_error (G_GNUC_UNUSED gpointer data,
-	    G_GNUC_UNUSED const char *primary,
-	    G_GNUC_UNUSED const char *details)
+core_keep_error (G_GNUC_UNUSED gpointer data,
+		 G_GNUC_UNUSED const char *primary,
+		 const char *details)
 {
 	core_errors++;
+	g_free (core_details);
+	core_details = g_strdup (details);
 }
 
 /* Item 4, Code review 20261128: 2 archives of one job under one name, case aside, as a caller that doesn't number them would ask for. Neither is written, and no original goes, where the second would have replaced the first after its check passed. */
@@ -375,7 +378,7 @@ check_same_destination_refused (const char *tmp)
 
 		nemo_archive_host_init (&host);
 		host.deletes.trash_by_user = core_trash;
-		host.ask.error = core_error;
+		host.ask.error = core_keep_error;
 		arc_options_init (&options);
 		options.format = ARC_FORMAT_ZIP;
 		options.delete_sources = TRUE;
@@ -886,6 +889,26 @@ count_entries (const char *path)
 	return n;
 }
 
+/* What a folder has, by the start of the name. */
+static guint
+count_named (const char *dir,
+	     const char *prefix)
+{
+	GDir *listing = g_dir_open (dir, 0, NULL);
+	const char *name;
+	guint n = 0;
+
+	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
+		if (g_str_has_prefix (name, prefix)) {
+			n++;
+		}
+	}
+	if (listing != NULL) {
+		g_dir_close (listing);
+	}
+	return n;
+}
+
 static gboolean
 holds_text (const char *path,
 	    const char *text)
@@ -993,6 +1016,31 @@ count_glib_warning (const char     *domain,
 	g_log_default_handler (domain, level, message, data);
 }
 
+/* Runs one job and stops it once that many files in out_dir have something in them. What was there before is all that's left. */
+static void
+run_and_stop (GList                    *sources,
+	      GFile                    *destination,
+	      const NemoArchiveOptions *options,
+	      const char               *out_dir,
+	      guint                     files,
+	      GtkWidget                *window)
+{
+	guint before = count_named (out_dir, "");
+	CancelWatch watch = { nemo_progress_info_manager_new (), out_dir, files, FALSE };
+	guint watch_id = g_timeout_add (2, cancel_once_written, &watch);
+
+	check (!run_create (sources, destination, options, window));
+	if (!watch.cancelled) {
+		g_source_remove (watch_id);
+	}
+
+	/* Stopped while writing, or this proves nothing about what is left. */
+	check (watch.cancelled);
+	check (count_entries (out_dir) == before);
+	close_dialogs ();
+	g_object_unref (watch.manager);
+}
+
 /* With old, an archive is already under the name and Replace was picked. A stop leaves it as it was. */
 static void
 check_cancel (const char        *tmp,
@@ -1010,8 +1058,7 @@ check_cancel (const char        *tmp,
 	GFile *destination = g_file_new_for_path (path);
 	GList *sources;
 	NemoArchiveOptions options;
-	CancelWatch watch = { NULL, out_dir, 1, FALSE };
-	guint watch_id;
+	guint files = 1;
 
 	nemo_archive_options_init (&options);
 	options.format = format;
@@ -1031,34 +1078,21 @@ check_cancel (const char        *tmp,
 	g_mkdir_with_parents (out_dir, 0700);
 	sources = sources_in (source_dir, names);
 
-	/* Split, it stops a few volumes in, so the cleanup has more than the
-	   first volume to find. */
+	/* Split, it stops a few volumes in, so the cleanup has more than the first volume to find. */
 	if (split_size > 0) {
-		watch.files = 4;
+		files = 4;
 	}
 	if (old != NULL) {
 		check (g_file_set_contents (path, old, -1, NULL));
-		watch.files++;
+		files++;
 	}
 
-	watch.manager = nemo_progress_info_manager_new ();
-	watch_id = g_timeout_add (2, cancel_once_written, &watch);
-
-	check (!run_create (sources, destination, &options, window));
-
-	if (!watch.cancelled) {
-		g_source_remove (watch_id);
-	}
-
-	/* Stopped while writing, or this proves nothing about what is left. */
-	check (watch.cancelled);
-	check (count_entries (out_dir) == (old != NULL ? 1u : 0u));
+	run_and_stop (sources, destination, &options, out_dir, files, window);
 	if (old != NULL) {
+		check (count_named (out_dir, "") == 1);
 		check (holds_text (path, old));
 	}
-	close_dialogs ();
 
-	g_object_unref (watch.manager);
 	nemo_archive_options_clear (&options);
 	g_list_free_full (sources, g_object_unref);
  out:
@@ -1622,28 +1656,18 @@ time_up (gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
-/* Runs the main loop for a while. With since, says whether the pre-scan
-   bar ever showed sooner than half a second after it. */
-static gboolean
-run_for (guint       msec,
-	 GtkWidget  *bar,
-	 gint64      since)
+static void
+run_for (guint msec)
 {
 	gboolean done = FALSE;
-	gboolean early = FALSE;
 
 	g_timeout_add (msec, time_up, &done);
 	while (!done) {
 		g_main_context_iteration (NULL, TRUE);
-		if (since != 0 && gtk_widget_get_visible (bar) &&
-		    g_get_monotonic_time () - since < G_USEC_PER_SEC / 2) {
-			early = TRUE;
-		}
 	}
-	return early;
 }
 
-/* Runs the main loop until the bar is shown or hidden as wanted, or cap_ms pass. Same early flag as run_for. */
+/* Runs the main loop until the bar is shown or hidden as wanted, or cap_ms pass. With since, says whether the bar ever showed sooner than half a second after it. */
 static gboolean
 wait_bar (GtkWidget *bar,
 	  gboolean   want,
@@ -1714,7 +1738,7 @@ check_prescan_bar (void)
 	nemo_progress_info_start_prescan (info);
 	nemo_progress_info_set_prescan_found (info, 2, 10);
 	nemo_progress_info_end_prescan (info);
-	run_for (800, bar, 0);
+	run_for (800);
 	check (!gtk_widget_get_visible (bar));
 
 	/* Still going after half a second. */
@@ -1735,29 +1759,9 @@ check_prescan_bar (void)
 
  out:
 	nemo_progress_info_finish (info);
-	run_for (200, bar, 0);
+	run_for (200);
 	gtk_widget_destroy (window);
 	g_object_unref (info);
-}
-
-/* What a folder has, by the start of the name. */
-static guint
-count_named (const char *dir,
-	     const char *prefix)
-{
-	GDir *listing = g_dir_open (dir, 0, NULL);
-	const char *name;
-	guint n = 0;
-
-	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
-		if (g_str_has_prefix (name, prefix)) {
-			n++;
-		}
-	}
-	if (listing != NULL) {
-		g_dir_close (listing);
-	}
-	return n;
 }
 
 /* Past 999, 7-Zip's numbers get a fourth digit and rar's all have 4 from the start. Every volume gets its name, and a stop takes them all away. */
@@ -1781,8 +1785,6 @@ check_many_volumes (const char        *tmp,
 	GList *sources = sources_in (source_dir, names);
 	GList *more = sources_in (long_dir, names);
 	NemoArchiveOptions options;
-	CancelWatch watch = { NULL, stop_dir, 1050, FALSE };
-	guint watch_id;
 
 	nemo_archive_options_init (&options);
 	options.format = format;
@@ -1815,16 +1817,7 @@ check_many_volumes (const char        *tmp,
 		g_free (first);
 	}
 
-	watch.manager = nemo_progress_info_manager_new ();
-	watch_id = g_timeout_add (2, cancel_once_written, &watch);
-	check (!run_create (more, stopped, &options, window));
-	if (!watch.cancelled) {
-		g_source_remove (watch_id);
-	}
-	check (watch.cancelled);
-	check (count_named (stop_dir, "") == 0);
-	close_dialogs ();
-	g_object_unref (watch.manager);
+	run_and_stop (more, stopped, &options, stop_dir, 1050, window);
 
  out:
 	nemo_archive_options_clear (&options);
@@ -1894,18 +1887,6 @@ check_long_names (const char *tmp,
 }
 
 #endif
-
-static char *core_details;
-
-static void
-core_keep_error (G_GNUC_UNUSED gpointer data,
-		 G_GNUC_UNUSED const char *primary,
-		 const char *details)
-{
-	core_errors++;
-	g_free (core_details);
-	core_details = g_strdup (details);
-}
 
 /* One archive through the core, with no window. TRUE when it worked. */
 static gboolean
