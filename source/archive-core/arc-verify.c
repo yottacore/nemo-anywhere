@@ -269,6 +269,16 @@ verify_walk_directory (VerifyWalk *walk,
 	g_object_unref (children);
 }
 
+/* What a folder is told apart by, so one reached twice is known. NULL for anything else, or where there's no id. */
+static const char *
+folder_id (GFileInfo *info)
+{
+	if (g_file_info_get_file_type (info) != G_FILE_TYPE_DIRECTORY) {
+		return NULL;
+	}
+	return g_file_info_get_attribute_string (info, G_FILE_ATTRIBUTE_ID_FILE);
+}
+
 /* Once by a link is enough, and once by the plain path. The plain path is
    walked even after a link, as the job's walk does. A folder walked already
    is no miss, and nothing more is expected of it. */
@@ -277,13 +287,9 @@ walked_before (VerifyWalk *walk,
 	       GFileInfo  *effective,
 	       gboolean    via_link)
 {
-	const char *id;
+	const char *id = folder_id (effective);
 	guint seen;
 
-	if (g_file_info_get_file_type (effective) != G_FILE_TYPE_DIRECTORY) {
-		return FALSE;
-	}
-	id = g_file_info_get_attribute_string (effective, G_FILE_ATTRIBUTE_ID_FILE);
 	if (id == NULL) {
 		return FALSE;
 	}
@@ -302,7 +308,7 @@ verify_walk_found (VerifyWalk *walk,
 	GFileType type = g_file_info_get_file_type (effective);
 
 	if (type == G_FILE_TYPE_DIRECTORY) {
-		const char *id = g_file_info_get_attribute_string (effective, G_FILE_ATTRIBUTE_ID_FILE);
+		const char *id = folder_id (effective);
 
 		if (id != NULL) {
 			guint seen = GPOINTER_TO_UINT (g_hash_table_lookup (walk->seen_dirs, id));
@@ -653,6 +659,161 @@ mismatch_reason (guint   missing_folders,
 	return g_string_free (said, FALSE);
 }
 
+/* The selection, as it is on disk now. roots gets its own names. */
+static void
+walk_selection (VerifyWalk *walk,
+		GList      *sources,
+		GHashTable *roots)
+{
+	GList *l;
+
+	for (l = sources; l != NULL; l = l->next) {
+		GFile *file = G_FILE (l->data);
+		GFile *parent;
+		GFileInfo *info, *above;
+		char *name = g_file_get_basename (file);
+
+		g_hash_table_add (roots, name);
+		info = g_file_query_info (file, SCAN_ATTRIBUTES,
+					  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+					  walk->cancellable, NULL);
+		if (info == NULL) {
+			walk->whole = FALSE;
+			continue;
+		}
+
+		parent = g_file_get_parent (file);
+		above = parent != NULL
+			? g_file_query_info (parent, G_FILE_ATTRIBUTE_UNIX_DEVICE,
+					     G_FILE_QUERY_INFO_NONE, walk->cancellable, NULL)
+			: NULL;
+
+		verify_walk_item (walk, file, name, info,
+				  above != NULL ? g_file_info_get_attribute_uint32 (above, G_FILE_ATTRIBUTE_UNIX_DEVICE) : 0,
+				  FALSE);
+		g_clear_object (&above);
+		g_clear_object (&parent);
+		g_object_unref (info);
+	}
+}
+
+/* Whether an entry is under one of the selection's own names. The job writes
+   a new archive, so anything beside them came from another writer, and says
+   nothing about the originals. */
+static gboolean
+under_a_root (GHashTable *roots,
+	      const char *path)
+{
+	const char *slash = strchr (path, '/');
+	char *root = slash != NULL ? g_strndup (path, (gsize) (slash - path)) : g_strdup (path);
+	gboolean under = g_hash_table_contains (roots, root);
+
+	g_free (root);
+	return under;
+}
+
+/* What the walk found against what the archive has. Returns why they differ, for the caller to free, or NULL. */
+static char *
+compare_listing (VerifyWalk *walk,
+		 GHashTable *listing,
+		 GHashTable *folders,
+		 GHashTable *roots)
+{
+	GHashTableIter iter;
+	gpointer key;
+	gpointer value;
+	guint missing_folders = walk->left_folders;
+	guint missing_files = walk->left_files;
+	guint extra_folders = 0;
+	guint extra_files = 0;
+	guint64 selected_bytes = 0;
+	guint64 archived_bytes = 0;
+	guint resized = 0;
+	guint unlisted = 0;	/* links with a target too long to read back */
+
+	g_hash_table_iter_init (&iter, walk->expected);
+	while (g_hash_table_iter_next (&iter, &key, &value)) {
+		const char *rel_path = key;
+		const Expected *item = value;
+		const Listed *stored;
+
+		if (item->is_dir) {
+			if (!listing_holds_folder (listing, folders, rel_path)) {
+				missing_folders++;
+			}
+			continue;
+		}
+
+		stored = g_hash_table_lookup (listing, rel_path);
+		/* Listed or not, the reader can't be trusted past it. */
+		if (item->long_target) {
+			unlisted++;
+		} else if (stored == NULL) {
+			missing_files++;
+		} else if (item->size >= 0 && stored->size >= 0) {
+			selected_bytes += (guint64) item->size;
+			archived_bytes += (guint64) stored->size;
+			if (stored->size != item->size) {
+				resized++;
+			}
+		}
+	}
+
+	/* The listing stops at such a link, so nothing after it would
+	   count right either. */
+	if (unlisted > 0) {
+		return g_strdup_printf (ngettext ("%'u link has a target too long to read back from a rar, so the archive can't be checked.",
+						  "%'u links have targets too long to read back from a rar, so the archive can't be checked.",
+						  unlisted),
+					unlisted);
+	}
+
+	g_hash_table_iter_init (&iter, listing);
+	while (g_hash_table_iter_next (&iter, &key, &value)) {
+		const Listed *stored = value;
+
+		if (under_a_root (roots, key) && !g_hash_table_contains (walk->expected, key)) {
+			if (stored->is_dir) {
+				extra_folders++;
+			} else {
+				extra_files++;
+			}
+		}
+	}
+
+	return mismatch_reason (missing_folders, missing_files, extra_folders, extra_files,
+				selected_bytes, archived_bytes, resized);
+}
+
+/* The listing, or NULL with why in trouble. */
+static GHashTable *
+read_back (GFile            *archive_file,
+	   const ArcOptions *options,
+	   GHashTable      **folders,
+	   char            **trouble)
+{
+	GHashTable *listing;
+	char *path;
+
+	if (cannot_read_back (options) != NULL) {
+		*trouble = g_strdup (cannot_read_back (options));
+		return NULL;
+	}
+
+	path = g_file_get_path (archive_file);
+	if (path == NULL) {
+		*trouble = g_strdup (_("The archive isn't on this computer, so it can't be read back."));
+		return NULL;
+	}
+
+	listing = archive_listing (path, options->password, folders);
+	g_free (path);
+	if (listing == NULL) {
+		*trouble = g_strdup (_("The archive couldn't be read back."));
+	}
+	return listing;
+}
+
 gboolean
 arc_verify (const ArcHost    *host,
 	    GFile            *archive_file,
@@ -663,15 +824,11 @@ arc_verify (const ArcHost    *host,
 	    char            **reason)
 {
 	VerifyWalk walk = { 0 };
-	GHashTable *listing = NULL;
+	GHashTable *listing;
 	GHashTable *folders = NULL;
-	GHashTable *roots = NULL;	/* the selection's own names */
-	GHashTableIter iter;
-	gpointer key;
-	gpointer value;
-	char *path;
+	GHashTable *roots;	/* the selection's own names */
 	char *trouble = NULL;
-	GList *l;
+	gboolean good;
 
 	g_return_val_if_fail (G_IS_FILE (archive_file), FALSE);
 	g_return_val_if_fail (options != NULL, FALSE);
@@ -680,180 +837,51 @@ arc_verify (const ArcHost    *host,
 		*reason = NULL;
 	}
 
-	if (cannot_read_back (options) != NULL) {
-		trouble = g_strdup (cannot_read_back (options));
-		goto out;
-	}
-
-	path = g_file_get_path (archive_file);
-	if (path == NULL) {
-		trouble = g_strdup (_("The archive isn't on this computer, so it can't be read back."));
-		goto out;
-	}
-
-	listing = archive_listing (path, options->password, &folders);
-	g_free (path);
-
-	if (listing == NULL) {
-		trouble = g_strdup (_("The archive couldn't be read back."));
-		goto out;
-	}
-
-	walk.expected = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
-	walk.seen_dirs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
-	walk.host = host;
-	walk.cancellable = cancellable;
-	walk.whole = TRUE;
-	walk.links_locked = links_locked (options) &&
-		(arc_backend_caps (options->format, backend) & ARC_CAP_STORE_LINKS);
-	walk.reads_rar = options->format == ARC_FORMAT_RAR;
-	{
+	listing = read_back (archive_file, options, &folders, &trouble);
+	if (listing != NULL) {
 		guint stores = arc_backend_link_stores (options->format, backend);
 
+		walk.expected = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+		walk.seen_dirs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+		walk.host = host;
+		walk.cancellable = cancellable;
+		walk.whole = TRUE;
+		walk.links_locked = links_locked (options) &&
+			(arc_backend_caps (options->format, backend) & ARC_CAP_STORE_LINKS);
+		walk.reads_rar = options->format == ARC_FORMAT_RAR;
 		walk.symlinks = arc_link_options_symlinks (&options->links, stores);
 		walk.junctions = arc_link_options_junctions (&options->links, stores);
-	}
-	walk.listing = listing;
-	walk.folders = folders;
-	roots = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+		walk.listing = listing;
+		walk.folders = folders;
+		roots = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
-	for (l = sources; l != NULL; l = l->next) {
-		GFile *file = G_FILE (l->data);
-		GFile *parent;
-		GFileInfo *info, *above;
-		char *name;
+		walk_selection (&walk, sources, roots);
 
-		g_hash_table_add (roots, g_file_get_basename (file));
-		info = g_file_query_info (file, SCAN_ATTRIBUTES,
-					  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-					  cancellable, NULL);
-		if (info == NULL) {
-			walk.whole = FALSE;
-			continue;
-		}
-
-		name = g_file_get_basename (file);
-		parent = g_file_get_parent (file);
-		above = parent != NULL
-			? g_file_query_info (parent, G_FILE_ATTRIBUTE_UNIX_DEVICE,
-					     G_FILE_QUERY_INFO_NONE, cancellable, NULL)
-			: NULL;
-
-		verify_walk_item (&walk, file, name, info,
-				  above != NULL ? g_file_info_get_attribute_uint32 (above, G_FILE_ATTRIBUTE_UNIX_DEVICE) : 0,
-				  FALSE);
-		g_clear_object (&above);
-		g_clear_object (&parent);
-		g_free (name);
-		g_object_unref (info);
-	}
-
-	if (g_cancellable_is_cancelled (cancellable)) {
-		trouble = g_strdup (_("Checking the archive was stopped."));
-	} else if (walk.locked_link) {
-		trouble = g_strdup (_("A 7z with a password can't be checked when it keeps links as links."));
-	} else if (!walk.whole) {
-		trouble = g_strdup (_("Something in the selection couldn't go into an archive, so not all of it is in there."));
-	}
-
-	if (trouble == NULL) {
-		guint missing_folders = walk.left_folders;
-		guint missing_files = walk.left_files;
-		guint extra_folders = 0;
-		guint extra_files = 0;
-		guint64 selected_bytes = 0;
-		guint64 archived_bytes = 0;
-		guint resized = 0;
-		guint unlisted = 0;	/* links with a target too long to read back */
-
-		g_hash_table_iter_init (&iter, walk.expected);
-		while (g_hash_table_iter_next (&iter, &key, &value)) {
-			const char *rel_path = key;
-			const Expected *item = value;
-			const Listed *stored;
-
-			if (item->is_dir) {
-				if (!listing_holds_folder (listing, folders, rel_path)) {
-					missing_folders++;
-				}
-				continue;
-			}
-
-			stored = g_hash_table_lookup (listing, rel_path);
-			/* Listed or not, the reader can't be trusted past it. */
-			if (item->long_target) {
-				unlisted++;
-			} else if (stored == NULL) {
-				missing_files++;
-			} else if (item->size >= 0 && stored->size >= 0) {
-				selected_bytes += (guint64) item->size;
-				archived_bytes += (guint64) stored->size;
-				if (stored->size != item->size) {
-					resized++;
-				}
-			}
-		}
-
-		/* Under the selection's own names. The job writes a new
-		   archive, so anything beside them came from another writer,
-		   and says nothing about the originals. */
-		g_hash_table_iter_init (&iter, listing);
-		while (g_hash_table_iter_next (&iter, &key, &value)) {
-			const Listed *stored = value;
-			const char *slash = strchr (key, '/');
-			char *root = g_strndup (key, slash != NULL ? (gsize) (slash - (const char *) key) : strlen (key));
-			gboolean under = g_hash_table_contains (roots, root);
-
-			g_free (root);
-			if (under && !g_hash_table_contains (walk.expected, key)) {
-				if (stored->is_dir) {
-					extra_folders++;
-				} else {
-					extra_files++;
-				}
-			}
-		}
-
-		/* The listing stops at such a link, so nothing after it would
-		   count right either. */
-		if (unlisted > 0) {
-			trouble = g_strdup_printf (ngettext ("%'u link has a target too long to read back from a rar, so the archive can't be checked.",
-							     "%'u links have targets too long to read back from a rar, so the archive can't be checked.",
-							     unlisted),
-						   unlisted);
+		if (g_cancellable_is_cancelled (cancellable)) {
+			trouble = g_strdup (_("Checking the archive was stopped."));
+		} else if (walk.locked_link) {
+			trouble = g_strdup (_("A 7z with a password can't be checked when it keeps links as links."));
+		} else if (!walk.whole) {
+			trouble = g_strdup (_("Something in the selection couldn't go into an archive, so not all of it is in there."));
 		} else {
-			trouble = mismatch_reason (missing_folders, missing_files, extra_folders, extra_files,
-						   selected_bytes, archived_bytes, resized);
+			trouble = compare_listing (&walk, listing, folders, roots);
 		}
-	}
+		if (trouble == NULL && g_hash_table_size (walk.expected) == 0) {
+			trouble = g_strdup (_("There was nothing to check."));
+		}
 
-	if (trouble == NULL && g_hash_table_size (walk.expected) == 0) {
-		trouble = g_strdup (_("There was nothing to check."));
-	}
-
-	g_hash_table_destroy (listing);
-	g_hash_table_destroy (folders);
-
- out:
-	if (roots != NULL) {
 		g_hash_table_destroy (roots);
-	}
-	if (walk.expected != NULL) {
-		g_hash_table_destroy (walk.expected);
-	}
-	if (walk.seen_dirs != NULL) {
 		g_hash_table_destroy (walk.seen_dirs);
+		g_hash_table_destroy (walk.expected);
+		g_hash_table_destroy (folders);
+		g_hash_table_destroy (listing);
 	}
 
-	if (trouble != NULL) {
-		if (reason != NULL) {
-			*reason = trouble;
-		} else {
-			g_free (trouble);
-		}
-		return FALSE;
+	good = trouble == NULL;
+	if (reason != NULL) {
+		*reason = trouble;
+	} else {
+		g_free (trouble);
 	}
-
-	return TRUE;
+	return good;
 }
-
