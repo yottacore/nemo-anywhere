@@ -1810,6 +1810,111 @@ check_prescan_bar (void)
 	g_object_unref (info);
 }
 
+/* What a folder has, by the start of the name. */
+static guint
+count_named (const char *dir,
+	     const char *prefix)
+{
+	GDir *listing = g_dir_open (dir, 0, NULL);
+	const char *name;
+	guint n = 0;
+
+	while (listing != NULL && (name = g_dir_read_name (listing)) != NULL) {
+		if (g_str_has_prefix (name, prefix)) {
+			n++;
+		}
+	}
+	if (listing != NULL) {
+		g_dir_close (listing);
+	}
+	return n;
+}
+
+/* Past 999, 7-Zip's numbers get a fourth digit and rar's all have 4 from the start. Every volume gets its name, and a stop takes them all away. */
+static void
+check_many_volumes (const char        *tmp,
+		    NemoArchiveFormat  format,
+		    GtkWidget         *window)
+{
+	static const char * const names[] = { "noise.bin", NULL };
+	const char *id = nemo_archive_format_id (format);
+	const char *start = format == NEMO_ARCHIVE_FORMAT_RAR ? "many.part" : "many.7z.";
+	char *source_dir = g_build_filename (tmp, "noisy", NULL);
+	char *long_dir = g_build_filename (tmp, "noisier", NULL);
+	char *out_dir = g_strdup_printf ("%s/many-%s", tmp, id);
+	char *stop_dir = g_strdup_printf ("%s/many-stop-%s", tmp, id);
+	char *name = g_strdup_printf ("many%s", nemo_archive_format_extension (format));
+	char *path = g_build_filename (out_dir, name, NULL);
+	char *stop_path = g_build_filename (stop_dir, name, NULL);
+	GFile *destination = g_file_new_for_path (path);
+	GFile *stopped = g_file_new_for_path (stop_path);
+	GList *sources = sources_in (source_dir, names);
+	GList *more = sources_in (long_dir, names);
+	NemoArchiveOptions options;
+	CancelWatch watch = { NULL, stop_dir, 1050, FALSE };
+	guint watch_id;
+
+	nemo_archive_options_init (&options);
+	options.format = format;
+	options.level = 0;
+	options.split_size = 1024;
+	if (nemo_archive_pick_backend (format, &options) == NEMO_ARCHIVE_BACKEND_NONE) {
+		g_printerr ("note: nothing here writes %s in volumes, 1,000 of them not checked\n", id);
+		goto out;
+	}
+
+	g_mkdir_with_parents (source_dir, 0700);
+	g_mkdir_with_parents (long_dir, 0700);
+	g_mkdir_with_parents (out_dir, 0700);
+	g_mkdir_with_parents (stop_dir, 0700);
+	write_noise (source_dir, "noise.bin", 1100 * 1024);
+	write_noise (long_dir, "noise.bin", 12 * 1024 * 1024);
+
+	compress_to (sources, destination, &options, window);
+	close_dialogs ();
+	check (count_named (out_dir, start) > 1000);
+	check (count_named (out_dir, ".") == 0);
+	check (count_named (out_dir, "") == count_named (out_dir, start));
+	if (format == NEMO_ARCHIVE_FORMAT_7Z) {
+		char *first = g_strconcat (path, ".001", NULL);
+		char *argv[] = { (char *) arc_backend_program (ARC_BACKEND_7Z), (char *) "t", first, NULL };
+		int status = -1;
+
+		check (g_spawn_sync (NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
+		check (status == 0);
+		g_free (first);
+	}
+
+	watch.manager = nemo_progress_info_manager_new ();
+	watch_id = g_timeout_add (2, cancel_once_written, &watch);
+	job_finished = FALSE;
+	job_succeeded = TRUE;
+	nemo_archive_create (more, stopped, &options, GTK_WINDOW (window), archive_done, NULL);
+	wait_for_end ();
+	if (!watch.cancelled) {
+		g_source_remove (watch_id);
+	}
+	check (watch.cancelled);
+	check (!job_succeeded);
+	check (count_named (stop_dir, "") == 0);
+	close_dialogs ();
+	g_object_unref (watch.manager);
+
+ out:
+	nemo_archive_options_clear (&options);
+	g_list_free_full (more, g_object_unref);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (stopped);
+	g_object_unref (destination);
+	g_free (stop_path);
+	g_free (path);
+	g_free (name);
+	g_free (stop_dir);
+	g_free (out_dir);
+	g_free (long_dir);
+	g_free (source_dir);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1883,6 +1988,8 @@ main (int argc, char *argv[])
 	check_replaced (tmp, NEMO_ARCHIVE_FORMAT_RAR, 0, window);
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
+	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
+	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
 
 	nemo_config_shutdown ();
 	g_free (each_dir);

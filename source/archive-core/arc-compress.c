@@ -751,26 +751,8 @@ output_tail (GString *output)
 static gboolean
 archive_written (ArcCompress *job)
 {
-	guint digits;
-
-	if (g_file_query_exists (job->writing, NULL)) {
-		return TRUE;
-	}
-	if (job->options.split_size == 0) {
-		return FALSE;
-	}
-
-	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (job->writing, job->backend, 1, digits);
-		gboolean there = first != NULL && g_file_query_exists (first, NULL);
-
-		g_clear_object (&first);
-		if (there) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return g_file_query_exists (job->writing, NULL) ||
+	       (job->options.split_size > 0 && arc_volume_digits (job->writing, job->backend) > 0);
 }
 
 /* What a run left out on purpose, or knew it couldn't read, is passed over
@@ -1638,25 +1620,6 @@ remove_writing (ArcCompress *job)
 	}
 }
 
-/* The digit count rar chose, from volume 1, or 0 when there is none. */
-static guint
-volume_digits (GFile     *destination,
-	       ArcBackend backend)
-{
-	guint digits;
-
-	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (destination, backend, 1, digits);
-		gboolean there = first != NULL && g_file_query_exists (first, NULL);
-
-		g_clear_object (&first);
-		if (there) {
-			return digits;
-		}
-	}
-	return 0;
-}
-
 /* Moves a finished run onto the name asked for. A lone file replaces what's there, which was already asked about. Volumes never replace anything, since destination_trouble refuses that, and a plain file under the name is removed once they're in. Returns: (transfer full): the file the result is in, NULL on failure */
 static GFile *
 put_in_place (ArcCompress *job)
@@ -1683,9 +1646,9 @@ put_in_place (ArcCompress *job)
 	}
 	g_object_unref (lone);
 
-	digits = volume_digits (job->writing, job->backend);
+	digits = arc_volume_digits (job->writing, job->backend);
 	moved = g_ptr_array_new_with_free_func (g_object_unref);
-	for (v = 1; digits > 0 && v < 1000 && error == NULL; v++) {
+	for (v = 1; digits > 0 && error == NULL; v++) {
 		GFile *from = arc_volume_file (job->writing, job->backend, v, digits);
 		GFile *to;
 

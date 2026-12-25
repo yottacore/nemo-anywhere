@@ -315,50 +315,61 @@ arc_volume_file (GFile     *destination,
 	return file;
 }
 
-/* Renames a lone volume back to the name that was asked for. The digit count
-   is whatever the first volume turned out to be written with, since rar picks
-   it and 7z always uses 3. Answers the file the result is in either way.
+/* More than anyone's disk needs. */
+#define MOST_DIGITS 6
+
+static gboolean
+volume_exists (GFile     *destination,
+	       ArcBackend backend,
+	       guint      volume,
+	       guint      digits)
+{
+	GFile *file = arc_volume_file (destination, backend, volume, digits);
+	gboolean there = file != NULL && g_file_query_exists (file, NULL);
+
+	g_clear_object (&file);
+	return there;
+}
+
+guint
+arc_volume_digits (GFile     *destination,
+		   ArcBackend backend)
+{
+	guint digits;
+
+	for (digits = 1; digits <= MOST_DIGITS; digits++) {
+		if (volume_exists (destination, backend, 1, digits)) {
+			return digits;
+		}
+	}
+	return 0;
+}
+
+/* Renames a lone volume back to the name that was asked for. Answers the file the result is in either way.
    Returns: (transfer full): unref with g_object_unref */
 GFile *
 arc_collapse_volume (GFile     *destination,
 		     ArcBackend backend)
 {
-	guint digits;
+	guint digits = arc_volume_digits (destination, backend);
+	GFile *first;
 
-	for (digits = 1; digits <= 3; digits++) {
-		GFile *first = arc_volume_file (destination, backend, 1, digits);
-		GFile *second;
-
-		if (first == NULL) {
-			return g_object_ref (destination);
-		}
-
-		if (!g_file_query_exists (first, NULL)) {
-			g_object_unref (first);
-			continue;
-		}
-
-		second = arc_volume_file (destination, backend, 2, digits);
-		if (second != NULL && g_file_query_exists (second, NULL)) {
-			/* A real split. The first volume is where unpacking starts. */
-			g_object_unref (second);
-			return first;
-		}
-		g_clear_object (&second);
-
-		/* No overwrite flag: the job writes under a name nothing had, and the tool wrote the volume instead of it. */
-		if (g_file_move (first, destination, G_FILE_COPY_NONE,
-				 NULL, NULL, NULL, NULL)) {
-			g_object_unref (first);
-			return g_object_ref (destination);
-		}
-
-		/* The rename is a tidy-up, not the job. Leaving the volume named
-		   as the tool wrote it beats failing an archive that is fine. */
-		return first;
+	if (digits == 0) {
+		return g_object_ref (destination);
 	}
 
-	return g_object_ref (destination);
+	first = arc_volume_file (destination, backend, 1, digits);
+	/* With a second it's a real split. The first volume is where unpacking starts. */
+	/* No overwrite flag: the job writes under a name nothing had, and the tool wrote the volume instead of it. */
+	if (!volume_exists (destination, backend, 2, digits) &&
+	    g_file_move (first, destination, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL)) {
+		g_object_unref (first);
+		return g_object_ref (destination);
+	}
+
+	/* The rename is a tidy-up, not the job. Leaving the volume named
+	   as the tool wrote it beats failing an archive that is fine. */
+	return first;
 }
 
 /* 7z keeps the first volume, and the one it is writing, as "<volume>.tmp" until
@@ -379,7 +390,8 @@ unfinished_volume (GFile *file)
 }
 
 /* Walks the volumes a split left on disk, stopping at the first gap in
-   each digit width, since only one width was ever used. */
+   each digit width, since only one width was ever used. Every width is
+   tried, as a stopped 7-Zip may have left volume 1 as ".001.tmp" alone. */
 void
 arc_for_each_volume (GFile       *destination,
 		     ArcBackend   backend,
@@ -388,10 +400,10 @@ arc_for_each_volume (GFile       *destination,
 {
 	guint digits;
 
-	for (digits = 1; digits <= 3; digits++) {
+	for (digits = 1; digits <= MOST_DIGITS; digits++) {
 		guint volume;
 
-		for (volume = 1; volume < 1000; volume++) {
+		for (volume = 1; ; volume++) {
 			GFile *file = arc_volume_file (destination, backend, volume, digits);
 			GFile *unfinished;
 			gboolean there;
