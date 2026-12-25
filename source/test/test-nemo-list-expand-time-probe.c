@@ -43,6 +43,9 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+#include "test-probe-view.h"
+
 static FILE         *out;
 static int           files_wanted;
 static GtkWidget    *window;
@@ -55,6 +58,7 @@ static GtkTreeRowReference *opening;
 static char         *opening_name;
 static gint64        opened_at;
 static gint64        first_at;
+static int           start_ticks;
 static int           step_ticks;
 
 #define QUIET_US   (500 * 1000)
@@ -122,48 +126,11 @@ g_file_enumerator_next_files_async (GFileEnumerator *enumerator, int num_files, 
 	real (enumerator, num_files, io_priority, cancellable, callback, user_data);
 }
 
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *inside, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (inside, &find);
-	return find.found;
-}
-
+/* Closes the file too, since the hook looks at out. */
 static void
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	fclose (out);
 	out = NULL;
 }
@@ -258,23 +225,22 @@ tick (G_GNUC_UNUSED gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
-	if (window == NULL) {
-		GList *toplevels = gtk_window_list_toplevels (), *l;
+	/* Thirty seconds, for the first folder to be up and still. */
+	if (folders == NULL && ++start_ticks > test_probe_limit (600)) {
+		fprintf (out, "FAIL the list never settled\n");
+		finish ();
+		return G_SOURCE_REMOVE;
+	}
 
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+	if (window == NULL) {
+		window = test_probe_window ("NemoWindow");
 		return G_SOURCE_CONTINUE;
 	}
 
 	if (tree_view == NULL) {
-		GtkWidget *view = find_widget (window, "NemoView");
-		GtkWidget *found = view != NULL ? find_widget (view, "GtkTreeView") : NULL;
+		GtkWidget *found = test_probe_view (window, TRUE);
 
-		if (found == NULL || !is_a (gtk_tree_view_get_model (GTK_TREE_VIEW (found)), "NemoListModel")) {
+		if (found == NULL || !test_probe_is_a (gtk_tree_view_get_model (GTK_TREE_VIEW (found)), "NemoListModel")) {
 			return G_SOURCE_CONTINUE;
 		}
 		tree_view = GTK_TREE_VIEW (found);
@@ -310,7 +276,7 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	if (opening != NULL) {
 		/* Ten seconds is a hang rather than a slow box, held batches and all. */
-		if (++step_ticks > 200) {
+		if (++step_ticks > test_probe_limit (200)) {
 			fprintf (out, "FAIL a folder never showed all its rows\n");
 			finish ();
 			return G_SOURCE_REMOVE;
@@ -326,7 +292,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	/* Still for a while first, so no update already on its way is timed
 	 * with the next folder. Twenty seconds of rows changing is a fault. */
 	if (g_get_monotonic_time () - quiet_since < QUIET_US) {
-		if (++step_ticks > 400) {
+		if (++step_ticks > test_probe_limit (400)) {
 			fprintf (out, "FAIL the rows never stopped changing\n");
 			finish ();
 			return G_SOURCE_REMOVE;
@@ -341,21 +307,15 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_EXPAND_OUT");
 	const char *wanted = g_getenv ("NEMO_EXPAND_FILES");
 
-	if (path == NULL || wanted == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
+	if (wanted == NULL) {
 		return;
 	}
 	files_wanted = atoi (wanted);
-	/* Thumbnailers and helpers the program starts would open the file again
-	 * and wipe it. */
-	g_unsetenv ("NEMO_EXPAND_OUT");
-	g_unsetenv ("LD_PRELOAD");
+	out = test_probe_open ("NEMO_EXPAND_OUT");
+	if (out == NULL) {
+		return;
+	}
 	g_timeout_add (50, tick, NULL);
 }
