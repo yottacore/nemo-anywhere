@@ -83,9 +83,16 @@ focus_within (GtkWidget *window, GtkWidget *container)
 	return focus != NULL && (focus == container || gtk_widget_is_ancestor (focus, container));
 }
 
-/* Tab twice round the window. FALSE if it ever stopped inside tabs. */
+/* A notebook is an ancestor of its pages too, so only the notebook itself is a tab. */
 static gboolean
-tab_walk_skips (GtkWidget *window, GtkWidget *tabs, guint *visited)
+focus_on (GtkWidget *window, GtkWidget *notebook)
+{
+	return gtk_window_get_focus (GTK_WINDOW (window)) == notebook;
+}
+
+/* Tab twice round the window. FALSE if it ever stopped on the tabs, as on_tabs says. */
+static gboolean
+tab_walk_skips (GtkWidget *window, GtkWidget *tabs, gboolean (*on_tabs) (GtkWidget *, GtkWidget *), guint *visited)
 {
 	GHashTable *seen = g_hash_table_new (NULL, NULL);
 	gboolean skipped = TRUE;
@@ -96,12 +103,47 @@ tab_walk_skips (GtkWidget *window, GtkWidget *tabs, guint *visited)
 		if (!gtk_widget_child_focus (window, GTK_DIR_TAB_FORWARD)) {
 			continue;
 		}
-		skipped = !focus_within (window, tabs);
+		skipped = !on_tabs (window, tabs);
 		g_hash_table_add (seen, gtk_window_get_focus (GTK_WINDOW (window)));
 	}
 	*visited = g_hash_table_size (seen);
 	g_hash_table_destroy (seen);
 	return skipped;
+}
+
+/* count is how many buttons there are. */
+static gboolean
+any_can_focus (GtkWidget *switcher, guint *count)
+{
+	GList *buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
+	GList *l;
+	gboolean focusable = FALSE;
+
+	for (l = buttons; l != NULL; l = l->next) {
+		focusable |= gtk_widget_get_can_focus (l->data);
+	}
+	*count = g_list_length (buttons);
+	g_list_free (buttons);
+	return focusable;
+}
+
+static gboolean
+page_is (GtkWidget *stack, const char *name)
+{
+	return g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), name) == 0;
+}
+
+/* One page on and one back, from wherever the focus is. */
+static void
+check_steps_and_back (GtkWidget *window, GtkWidget *switcher)
+{
+	GtkWidget *stack = GTK_WIDGET (gtk_stack_switcher_get_stack (GTK_STACK_SWITCHER (switcher)));
+	const char *first = gtk_stack_get_visible_child_name (GTK_STACK (stack));
+
+	send_key (window, GDK_KEY_Page_Down);
+	check (!page_is (stack, first));
+	send_key (window, GDK_KEY_Page_Up);
+	check (page_is (stack, first));
 }
 
 static GtkWidget *
@@ -114,14 +156,52 @@ scrolled_button (const char *label, GtkWidget **button)
 	return scrolled;
 }
 
+/* Pages a, b with the inner notebook in it, c, and d, which is hidden. */
+static void
+check_switcher_keys (GtkWidget *window, GtkWidget *stack, GtkWidget *inner, GtkWidget *a_button, GtkWidget *inner_button, GtkWidget *close_button)
+{
+	/* From a scrolled window in a page, which scrolls sideways on these keys. */
+	gtk_stack_set_visible_child_name (GTK_STACK (stack), "a");
+	gtk_widget_grab_focus (a_button);
+	send_key (window, GDK_KEY_Page_Down);
+	check (page_is (stack, "b"));
+
+	/* A notebook in the page has them while the focus is in it. */
+	gtk_widget_grab_focus (inner_button);
+	if (send_key (window, GDK_KEY_Page_Down)) {
+		check (gtk_notebook_get_current_page (GTK_NOTEBOOK (inner)) == 1);
+	} else {
+		g_print ("SKIP: Ctrl+Page Down in the inner notebook, since the key has no keycode\n");
+	}
+	check (page_is (stack, "b"));
+
+	/* From outside the pages, wrapping both ways past the hidden one. */
+	gtk_widget_grab_focus (close_button);
+	send_key (window, GDK_KEY_Page_Down);
+	check (page_is (stack, "c"));
+	send_key (window, GDK_KEY_Page_Down);
+	check (page_is (stack, "a"));
+	send_key (window, GDK_KEY_Page_Up);
+	check (page_is (stack, "c"));
+	send_key (window, GDK_KEY_KP_Page_Up);
+	check (page_is (stack, "b"));
+
+	/* Ctrl+Tab and Ctrl+Shift+Tab, as in Settings. */
+	send_key_with (window, GDK_KEY_Tab, GDK_CONTROL_MASK);
+	check (page_is (stack, "c"));
+	send_key_with (window, GDK_KEY_ISO_Left_Tab, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
+	check (page_is (stack, "b"));
+	send_key_with (window, GDK_KEY_Page_Down, 0);
+	check (page_is (stack, "b"));
+}
+
 static void
 check_switcher (void)
 {
 	GtkWidget *window, *box, *entry, *switcher, *stack, *close_button;
 	GtkWidget *a_button, *inner, *inner_button, *hidden, *focus;
-	GList *buttons, *l;
-	gboolean focusable = FALSE;
-	guint visited;
+	GList *buttons;
+	guint visited, count;
 
 	stack = gtk_stack_new ();
 	gtk_stack_add_titled (GTK_STACK (stack), scrolled_button ("a", &a_button), "a", "A");
@@ -157,60 +237,25 @@ check_switcher (void)
 	gtk_widget_hide (hidden);
 	test_pump ();
 
-	buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
-	check (g_list_length (buttons) == 4);
-	g_assert (buttons != NULL);
-	for (l = buttons; l != NULL; l = l->next) {
-		focusable |= gtk_widget_get_can_focus (l->data);
-	}
-	check (!focusable);
+	check (!any_can_focus (switcher, &count));
+	check (count == 4);
 
 	/* What a click on a tab does first. */
+	buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
+	g_assert (buttons != NULL);
 	gtk_widget_grab_focus (a_button);
 	gtk_widget_grab_focus (buttons->data);
 	check (gtk_window_get_focus (GTK_WINDOW (window)) == a_button);
 	g_list_free (buttons);
 
 	if (test_take_keyboard (window)) {
-		check (tab_walk_skips (window, switcher, &visited));
+		check (tab_walk_skips (window, switcher, focus_within, &visited));
 		check (visited >= 3);
 	} else {
 		g_print ("SKIP: the stack switcher's Tab walk, since the window never got the keyboard\n");
 	}
 
-	/* From a scrolled window in a page, which scrolls sideways on these keys. */
-	gtk_stack_set_visible_child_name (GTK_STACK (stack), "a");
-	gtk_widget_grab_focus (a_button);
-	send_key (window, GDK_KEY_Page_Down);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "b") == 0);
-
-	/* A notebook in the page has them while the focus is in it. */
-	gtk_widget_grab_focus (inner_button);
-	if (send_key (window, GDK_KEY_Page_Down)) {
-		check (gtk_notebook_get_current_page (GTK_NOTEBOOK (inner)) == 1);
-	} else {
-		g_print ("SKIP: Ctrl+Page Down in the inner notebook, since the key has no keycode\n");
-	}
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "b") == 0);
-
-	/* From outside the pages, wrapping both ways past the hidden one. */
-	gtk_widget_grab_focus (close_button);
-	send_key (window, GDK_KEY_Page_Down);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "c") == 0);
-	send_key (window, GDK_KEY_Page_Down);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "a") == 0);
-	send_key (window, GDK_KEY_Page_Up);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "c") == 0);
-	send_key (window, GDK_KEY_KP_Page_Up);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "b") == 0);
-
-	/* Ctrl+Tab and Ctrl+Shift+Tab, as in Settings. */
-	send_key_with (window, GDK_KEY_Tab, GDK_CONTROL_MASK);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "c") == 0);
-	send_key_with (window, GDK_KEY_ISO_Left_Tab, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "b") == 0);
-	send_key_with (window, GDK_KEY_Page_Down, 0);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (GTK_STACK (stack)), "b") == 0);
+	check_switcher_keys (window, stack, inner, a_button, inner_button, close_button);
 
 	focus = gtk_window_get_focus (GTK_WINDOW (window));
 	check (focus == NULL || !gtk_widget_is_ancestor (focus, switcher));
@@ -223,6 +268,7 @@ static void
 check_notebook (void)
 {
 	GtkWidget *window, *box, *entry, *notebook, *close_button, *first, *scrolled;
+	guint visited;
 
 	notebook = gtk_notebook_new ();
 	scrolled = scrolled_button ("first", &first);
@@ -253,22 +299,8 @@ check_notebook (void)
 
 	if (test_take_keyboard (window)) {
 		/* Every stop is either the entry, the Close button or in the page. */
-		GHashTable *seen = g_hash_table_new (NULL, NULL);
-		GtkWidget *focus;
-		gboolean on_tabs = FALSE;
-		int i;
-
-		gtk_window_set_focus (GTK_WINDOW (window), NULL);
-		for (i = 0; i < 20; i++) {
-			if (gtk_widget_child_focus (window, GTK_DIR_TAB_FORWARD)) {
-				focus = gtk_window_get_focus (GTK_WINDOW (window));
-				on_tabs |= focus == notebook;
-				g_hash_table_add (seen, focus);
-			}
-		}
-		check (!on_tabs);
-		check (g_hash_table_size (seen) >= 3);
-		g_hash_table_destroy (seen);
+		check (tab_walk_skips (window, notebook, focus_on, &visited));
+		check (visited >= 3);
 	} else {
 		g_print ("SKIP: the notebook's Tab walk, since the window never got the keyboard\n");
 	}
@@ -307,10 +339,7 @@ static void
 check_about (void)
 {
 	GtkWidget *about, *switcher = NULL;
-	GtkStack *stack;
-	GList *buttons, *l;
-	gboolean focusable = FALSE;
-	const char *first;
+	guint count;
 
 	about = g_object_new (GTK_TYPE_ABOUT_DIALOG, "program-name", "Tabs", "license", "Some license text.",
 			      "wrap-license", TRUE, "use-header-bar", TRUE, NULL);
@@ -326,20 +355,9 @@ check_about (void)
 		return;
 	}
 
-	buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
-	check (g_list_length (buttons) >= 2);
-	for (l = buttons; l != NULL; l = l->next) {
-		focusable |= gtk_widget_get_can_focus (l->data);
-	}
-	check (!focusable);
-	g_list_free (buttons);
-
-	stack = gtk_stack_switcher_get_stack (GTK_STACK_SWITCHER (switcher));
-	first = gtk_stack_get_visible_child_name (stack);
-	send_key (about, GDK_KEY_Page_Down);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (stack), first) != 0);
-	send_key (about, GDK_KEY_Page_Up);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (stack), first) == 0);
+	check (!any_can_focus (switcher, &count));
+	check (count >= 2);
+	check_steps_and_back (about, switcher);
 
 	gtk_widget_destroy (about);
 	test_pump ();
@@ -357,10 +375,8 @@ check_shortcuts (void)
 				    "<property name=\"max-height\">8</property>");
 	GtkBuilder *builder;
 	GtkWidget *shortcuts, *switcher = NULL;
-	GtkStack *stack;
-	GList *buttons, *l;
-	gboolean focusable = FALSE;
-	const char *first;
+	gboolean focusable;
+	guint count;
 	int i, j;
 
 	/* Hidden groups take no room, so these have to say they show. */
@@ -394,26 +410,15 @@ check_shortcuts (void)
 	}
 
 	/* The pages are made once the window is up. */
-	buttons = NULL;
-	for (i = 0; i < 200 && g_list_length (buttons) < 2; i++) {
-		g_list_free (buttons);
+	focusable = any_can_focus (switcher, &count);
+	for (i = 0; i < 200 && count < 2; i++) {
 		g_usleep (10000);
 		test_pump ();
-		buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
+		focusable = any_can_focus (switcher, &count);
 	}
-	check (g_list_length (buttons) >= 2);
-	for (l = buttons; l != NULL; l = l->next) {
-		focusable |= gtk_widget_get_can_focus (l->data);
-	}
+	check (count >= 2);
 	check (!focusable);
-	g_list_free (buttons);
-
-	stack = gtk_stack_switcher_get_stack (GTK_STACK_SWITCHER (switcher));
-	first = gtk_stack_get_visible_child_name (stack);
-	send_key (shortcuts, GDK_KEY_Page_Down);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (stack), first) != 0);
-	send_key (shortcuts, GDK_KEY_Page_Up);
-	check (g_strcmp0 (gtk_stack_get_visible_child_name (stack), first) == 0);
+	check_steps_and_back (shortcuts, switcher);
 
 	/* GTK 3.24 loses its popover's window from the list if the window is
 	   destroyed while realized, which the leak check sees. */
