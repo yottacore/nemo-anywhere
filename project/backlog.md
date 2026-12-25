@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- On Windows, a call from another copy at quit can run on the wrong thread
+	- ID: 2026122511290689
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-112906
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-instances-win32.c hands calls over with g_main_context_invoke_full, which runs them on the pipe's own thread once the main loop has ended. Queue them instead. Found by reading.
+
 - 2 checks never run in the Linux test suite
 	- ID: 2026122503514200
 	- Type: Task
