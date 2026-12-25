@@ -54,8 +54,9 @@ answer_warnings (G_GNUC_UNUSED gpointer data)
 }
 
 static void
-run (const char *path, guint32 fperm, guint32 fmask, guint32 dperm, guint32 dmask)
+run (const char *base, const char *name, guint32 fperm, guint32 fmask, guint32 dperm, guint32 dmask)
 {
+	g_autofree char *path = g_build_filename (base, name, NULL);
 	g_autoptr (GFile) location = g_file_new_for_path (path);
 	g_autofree char *uri = g_file_get_uri (location);
 
@@ -95,6 +96,14 @@ expect_mode (const char *base, const char *name, guint want)
 }
 
 static void
+set_mode (const char *base, const char *name, guint mode)
+{
+	g_autofree char *path = g_build_filename (base, name, NULL);
+
+	check (g_chmod (path, mode) == 0);
+}
+
+static void
 make_dir (const char *base, const char *name, guint mode)
 {
 	g_autofree char *path = g_build_filename (base, name, NULL);
@@ -120,69 +129,68 @@ make_link (const char *base, const char *name, const char *target)
 	check (symlink (target, path) == 0);
 }
 
+/* A selected link to a folder, Others to None. */
 static void
-run_checks (const char *base)
+check_link (const char *base)
 {
-	char *path;
-
-	/* A selected link to a folder, Others to None. */
 	make_dir (base, "real", 0755);
 	make_file (base, "real/inside.txt", 0644);
 	make_file (base, "outside.txt", 0644);
 	make_link (base, "real/out", "../outside.txt");
 	make_link (base, "link", "real");
-	path = g_build_filename (base, "link", NULL);
-	run (path, 0, S_IROTH, 0, S_IROTH | S_IXOTH);
-	g_free (path);
+	run (base, "link", 0, S_IROTH, 0, S_IROTH | S_IXOTH);
 	check (last_success);
 	check (warnings->len == 0);
 	expect_mode (base, "real", 0750);
 	expect_mode (base, "real/inside.txt", 0640);
 	expect_mode (base, "outside.txt", 0644);
 	g_print ("ok link to a folder\n");
+}
 
-	/* A subfolder nobody can read. */
+/* A subfolder nobody can read. */
+static void
+check_locked_folder (const char *base)
+{
 	make_dir (base, "tree", 0755);
 	make_file (base, "tree/a.txt", 0644);
 	make_dir (base, "tree/locked", 0755);
 	make_file (base, "tree/locked/b.txt", 0644);
 	make_file (base, "tree/z.txt", 0644);
-	path = g_build_filename (base, "tree/locked", NULL);
-	check (g_chmod (path, 0) == 0);
-	g_free (path);
-	path = g_build_filename (base, "tree", NULL);
-	run (path, 0, S_IROTH, 0, S_IROTH | S_IXOTH);
-	g_free (path);
+	set_mode (base, "tree/locked", 0);
+	run (base, "tree", 0, S_IROTH, 0, S_IROTH | S_IXOTH);
 	check (!last_success);
 	check (strstr (warnings->str, "locked") != NULL);
 	expect_mode (base, "tree", 0750);
 	expect_mode (base, "tree/a.txt", 0640);
 	expect_mode (base, "tree/z.txt", 0640);
 	g_print ("ok warning for the unreadable subfolder\n");
-	path = g_build_filename (base, "tree/locked", NULL);
-	check (g_chmod (path, 0755) == 0);
-	g_free (path);
+	set_mode (base, "tree/locked", 0755);
+}
 
-	/* Owner: folders List files only, files Read-only. */
+/* Owner: folders List files only, files Read-only. */
+static void
+check_owner_search (const char *base)
+{
 	make_dir (base, "own", 0755);
 	make_dir (base, "own/sub", 0755);
 	make_file (base, "own/f.txt", 0644);
 	make_file (base, "own/sub/g.txt", 0644);
 	nemo_file_undo_manager_set_action (NULL);
-	path = g_build_filename (base, "own", NULL);
-	run (path, S_IRUSR, S_IRUSR | S_IWUSR, S_IRUSR, S_IRUSR | S_IWUSR | S_IXUSR);
-	g_free (path);
+	run (base, "own", S_IRUSR, S_IRUSR | S_IWUSR, S_IRUSR, S_IRUSR | S_IWUSR | S_IXUSR);
 	check (last_success);
 	check (warnings->len == 0);
 	expect_mode (base, "own", 0455);
-	path = g_build_filename (base, "own", NULL);
-	check (g_chmod (path, 0755) == 0);
+	/* Let in for a look at what's inside. */
+	set_mode (base, "own", 0755);
 	expect_mode (base, "own/sub", 0455);
-	check (g_chmod (path, 0455) == 0);
-	g_free (path);
+	set_mode (base, "own", 0455);
 	g_print ("ok owner's search taken off\n");
+}
 
-	/* Undo goes through those same folders. */
+/* Goes through the folders check_owner_search left. */
+static void
+check_undo (const char *base)
+{
 	if (nemo_file_undo_manager_get_state () == NEMO_FILE_UNDO_MANAGER_STATE_UNDO) {
 		nemo_file_undo_manager_undo (NULL);
 		while (g_main_context_iteration (NULL, FALSE)) {
@@ -198,9 +206,7 @@ run_checks (const char *base)
 	g_print ("ok undo\n");
 
 	/* So the exit cleanup can get in whatever failed. */
-	path = g_build_filename (base, "own", NULL);
-	check (g_chmod (path, 0755) == 0);
-	g_free (path);
+	set_mode (base, "own", 0755);
 }
 
 static int
@@ -218,7 +224,10 @@ checks_in (const char *base, int *argc, char ***argv)
 	warnings = g_string_new (NULL);
 	g_timeout_add (20, answer_warnings, NULL);
 
-	run_checks (base);
+	check_link (base);
+	check_locked_folder (base);
+	check_owner_search (base);
+	check_undo (base);
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
