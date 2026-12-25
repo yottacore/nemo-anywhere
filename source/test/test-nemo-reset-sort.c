@@ -139,8 +139,8 @@ run_view (const char *exe, const char *probe, const char *view, gboolean remembe
 		goto out;
 	}
 
-	/* The probe gives each step 10 seconds, and there are 3. */
-	for (i = 0; i < 400 && alive (pid) && !done; i++) {
+	/* The probe gives the start 20 seconds, and the 2 steps after it 10 each. */
+	for (i = 0; i < 500 && alive (pid) && !done; i++) {
 		g_usleep (100 * 1000);
 		g_free (text);
 		text = NULL;
