@@ -17,37 +17,12 @@
 
 #include <libnemo-private/nemo-cache-db.h>
 
+#include "test-cache-db.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #define SOURCE_BYTES 4096
 #define SOURCE_MTIME ((gint64) 1700000000 * G_USEC_PER_SEC)
-
-static GBytes *
-fake_image (char fill, gsize len)
-{
-	char *buf = g_malloc (len);
-
-	memset (buf, fill, len);
-
-	return g_bytes_new_take (buf, len);
-}
-
-static NemoFileId
-id_for (gint64 bytes, gint64 mtime, const guint8 *digest)
-{
-	NemoFileId id = { 0 };
-
-	id.bytes = bytes;
-	id.mtime = mtime;
-
-	if (digest != NULL) {
-		memcpy (id.digest, digest, sizeof (id.digest));
-		id.has_digest = TRUE;
-	}
-
-	return id;
-}
 
 static NemoThumbnailRecord
 record_for (int size)
@@ -63,26 +38,42 @@ record_for (int size)
 	return rec;
 }
 
+/* Whether that's the picture stored for the file. rec gets the record, and can be NULL. This is a lookup, which puts a missing row back, so it can't show that one is there. */
+static gboolean
+shows (NemoCacheDb *db, const char *uri, const NemoFileId *id, GBytes *image, NemoThumbnailRecord *rec)
+{
+	NemoThumbnailRecord unused = { 0 };
+	g_autoptr (GBytes) back = NULL;
+
+	return nemo_cache_db_thumbnail_lookup (db, uri, id, rec != NULL ? rec : &unused, &back) && back != NULL && g_bytes_equal (back, image);
+}
+
+/* Whether the checksum on record for the file is fill all through. */
+static gboolean
+digest_is (NemoCacheDb *db, const char *uri, gint64 bytes, gint64 mtime, guint8 fill)
+{
+	NemoFileId want = test_cache_id_digest (bytes, mtime, fill);
+	guint8 back[NEMO_CACHE_DIGEST_LEN];
+
+	return nemo_cache_db_lookup_digest (db, uri, bytes, mtime, back) && memcmp (back, want.digest, sizeof (back)) == 0;
+}
+
 /* Store one, read it back, and get the same bytes and the same numbers. */
 static void
 check_round_trip (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (SOURCE_BYTES, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (SOURCE_BYTES, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('a', 512);
-	GBytes *back = NULL;
+	g_autoptr (GBytes) image = test_cache_image ('a', 512);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///one.png", &id, &in, image));
 
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///one.png", &id, &out, &back));
-	check (back != NULL && g_bytes_equal (back, image));
+	check (shows (db, "file:///one.png", &id, image, &out));
 	check (out.size == 256);
 	check (out.width == 256 && out.height == 256);
 	check (out.format == NEMO_THUMBNAIL_FORMAT_JPEG);
 	check (out.stored == 1700000001);
-
-	g_bytes_unref (back);
 
 	/* Asking without wanting the image is how the draw path finds out what
 	 * size is stored before it decides to render a bigger one. */
@@ -95,12 +86,12 @@ check_round_trip (NemoCacheDb *db)
 static void
 check_stale_misses (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (SOURCE_BYTES, SOURCE_MTIME, NULL);
-	NemoFileId later = id_for (SOURCE_BYTES, SOURCE_MTIME + G_USEC_PER_SEC, NULL);
-	NemoFileId bigger = id_for (SOURCE_BYTES + 1, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (SOURCE_BYTES, SOURCE_MTIME);
+	NemoFileId later = test_cache_id (SOURCE_BYTES, SOURCE_MTIME + G_USEC_PER_SEC);
+	NemoFileId bigger = test_cache_id (SOURCE_BYTES + 1, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('b', 64);
+	g_autoptr (GBytes) image = test_cache_image ('b', 64);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///edited.png", &id, &in, image));
 
@@ -116,17 +107,14 @@ check_stale_misses (NemoCacheDb *db)
 static void
 check_moved_file_keeps_thumbnail (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (11111, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (11111, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('c', 128);
-	GBytes *back = NULL;
+	g_autoptr (GBytes) image = test_cache_image ('c', 128);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///before/pic.jpg", &id, &in, image));
 
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///after/pic.jpg", &id, &out, &back));
-	check (back != NULL && g_bytes_equal (back, image));
-	g_bytes_unref (back);
+	check (shows (db, "file:///after/pic.jpg", &id, image, NULL));
 
 	/* The new path is linked now, so it hits on its own without the
 	 * contents having to be searched for again. */
@@ -141,19 +129,12 @@ check_moved_file_keeps_thumbnail (NemoCacheDb *db)
 static void
 check_digest_finds_restamped_file (NemoCacheDb *db)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	guint8 other[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId id, moved, wrong;
+	NemoFileId id = test_cache_id_digest (22222, SOURCE_MTIME, 0x7e);
+	NemoFileId moved = test_cache_id_digest (22222, SOURCE_MTIME + 99 * G_USEC_PER_SEC, 0x7e);
+	NemoFileId wrong = test_cache_id_digest (22222, SOURCE_MTIME + 99 * G_USEC_PER_SEC, 0x01);
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('d', 96);
-
-	memset (digest, 0x7e, sizeof (digest));
-	memset (other, 0x01, sizeof (other));
-
-	id    = id_for (22222, SOURCE_MTIME, digest);
-	moved = id_for (22222, SOURCE_MTIME + 99 * G_USEC_PER_SEC, digest);
-	wrong = id_for (22222, SOURCE_MTIME + 99 * G_USEC_PER_SEC, other);
+	g_autoptr (GBytes) image = test_cache_image ('d', 96);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///stamped/a.jpg", &id, &in, image));
 
@@ -169,13 +150,12 @@ check_digest_finds_restamped_file (NemoCacheDb *db)
 static void
 check_restore_replaces_and_keeps_paths (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (33333, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (33333, SOURCE_MTIME);
 	NemoThumbnailRecord small = record_for (128);
 	NemoThumbnailRecord big   = record_for (640);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) small_image = fake_image ('e', 64);
-	g_autoptr (GBytes) big_image = fake_image ('f', 256);
-	GBytes *back = NULL;
+	g_autoptr (GBytes) small_image = test_cache_image ('e', 64);
+	g_autoptr (GBytes) big_image = test_cache_image ('f', 256);
 	gint64 before = 0, after = 0;
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///grow/one.jpg", &id, &small, small_image));
@@ -190,18 +170,13 @@ check_restore_replaces_and_keeps_paths (NemoCacheDb *db)
 	nemo_cache_db_usage (db, &after, NULL);
 	check (after == before);	/* replaced, not added */
 
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///grow/one.jpg", &id, &out, &back));
+	check (shows (db, "file:///grow/one.jpg", &id, big_image, &out));
 	check (out.size == 640);
-	check (back != NULL && g_bytes_equal (back, big_image));
-	g_bytes_unref (back);
-	back = NULL;
 
 	/* The other name didn't lose its row to the replacement. */
 	memset (&out, 0, sizeof (out));
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///grow/two.jpg", &id, &out, &back));
+	check (shows (db, "file:///grow/two.jpg", &id, big_image, &out));
 	check (out.size == 640);
-	check (back != NULL && g_bytes_equal (back, big_image));
-	g_bytes_unref (back);
 }
 
 /* What the replacement above has to protect is the draw history. A
@@ -212,12 +187,12 @@ check_restore_replaces_and_keeps_paths (NemoCacheDb *db)
 static void
 check_restore_keeps_draw_counts (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (88888, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (88888, SOURCE_MTIME);
 	NemoThumbnailRecord small = record_for (128);
 	NemoThumbnailRecord big   = record_for (640);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) small_image = fake_image ('k', 64);
-	g_autoptr (GBytes) big_image = fake_image ('l', 128);
+	g_autoptr (GBytes) small_image = test_cache_image ('k', 64);
+	g_autoptr (GBytes) big_image = test_cache_image ('l', 128);
 	gint64 renders = 0;
 	int i;
 
@@ -246,14 +221,10 @@ check_restore_keeps_draw_counts (NemoCacheDb *db)
 static void
 check_plain_file_is_recorded (NemoCacheDb *db)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
 	guint8 back[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId id = id_for (99001, SOURCE_MTIME, NULL);
-	NemoFileId with_digest;
+	NemoFileId id = test_cache_id (99001, SOURCE_MTIME);
+	NemoFileId with_digest = test_cache_id_digest (99001, SOURCE_MTIME, 0x33);
 	NemoThumbnailRecord out = { 0 };
-
-	memset (digest, 0x33, sizeof (digest));
-	with_digest = id_for (99001, SOURCE_MTIME, digest);
 
 	check (nemo_cache_db_note_file (db, "file:///notes/plain.txt", &id));
 
@@ -262,24 +233,18 @@ check_plain_file_is_recorded (NemoCacheDb *db)
 	check (!nemo_cache_db_thumbnail_stats (db, "file:///notes/plain.txt", NULL, NULL));
 
 	/* No checksum yet, then one. */
-	check (!nemo_cache_db_lookup_digest (db, "file:///notes/plain.txt",
-					     99001, SOURCE_MTIME, back));
+	check (!nemo_cache_db_lookup_digest (db, "file:///notes/plain.txt", 99001, SOURCE_MTIME, back));
 
 	check (nemo_cache_db_set_digest (db, "file:///notes/plain.txt", &with_digest));
 
-	memset (back, 0, sizeof (back));
-	check (nemo_cache_db_lookup_digest (db, "file:///notes/plain.txt",
-					    99001, SOURCE_MTIME, back));
-	check (memcmp (back, digest, sizeof (digest)) == 0);
+	check (digest_is (db, "file:///notes/plain.txt", 99001, SOURCE_MTIME, 0x33));
 
 	/* A file that changed under the name has no checksum any more. */
-	check (!nemo_cache_db_lookup_digest (db, "file:///notes/plain.txt",
-					     99001, SOURCE_MTIME + G_USEC_PER_SEC, back));
+	check (!nemo_cache_db_lookup_digest (db, "file:///notes/plain.txt", 99001, SOURCE_MTIME + G_USEC_PER_SEC, back));
 
 	/* A path nobody has recorded can still be given one. */
 	check (nemo_cache_db_set_digest (db, "file:///notes/fresh.txt", &with_digest));
-	check (nemo_cache_db_lookup_digest (db, "file:///notes/fresh.txt",
-					    99001, SOURCE_MTIME, back));
+	check (digest_is (db, "file:///notes/fresh.txt", 99001, SOURCE_MTIME, 0x33));
 }
 
 /* Two copies of one file that nothing has checksummed look like 2 unrelated
@@ -289,18 +254,15 @@ check_plain_file_is_recorded (NemoCacheDb *db)
 static void
 check_digest_folds_records (NemoCacheDb *db)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId plain = id_for (99002, SOURCE_MTIME, NULL);
-	NemoFileId drawn = id_for (99002, SOURCE_MTIME + 5 * G_USEC_PER_SEC, NULL);
-	NemoFileId plain_d, drawn_d;
+	guint8 back[NEMO_CACHE_DIGEST_LEN];
+	NemoFileId plain = test_cache_id (99002, SOURCE_MTIME);
+	NemoFileId drawn = test_cache_id (99002, SOURCE_MTIME + 5 * G_USEC_PER_SEC);
+	NemoFileId plain_d = test_cache_id_digest (99002, SOURCE_MTIME, 0x44);
+	NemoFileId drawn_d = test_cache_id_digest (99002, SOURCE_MTIME + 5 * G_USEC_PER_SEC, 0x44);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('m', 200);
+	g_autoptr (GBytes) image = test_cache_image ('m', 200);
 	gint64 before = 0, after = 0;
-
-	memset (digest, 0x44, sizeof (digest));
-	plain_d = id_for (99002, SOURCE_MTIME, digest);
-	drawn_d = id_for (99002, SOURCE_MTIME + 5 * G_USEC_PER_SEC, digest);
 
 	/* One copy with nothing but a record, one with an image and 2 names. */
 	check (nemo_cache_db_note_file (db, "file:///dup/a.jpg", &plain));
@@ -316,13 +278,8 @@ check_digest_folds_records (NemoCacheDb *db)
 	check (nemo_cache_db_set_digest (db, "file:///dup/b.jpg", &drawn_d));
 
 	/* c.jpg was never named in either call, so its row only survives if the fold moved it across. Its draw stats are the way to ask, since a thumbnail lookup would put a missing row back and hide it. c.jpg was linked by size and time alone, so it has no checksum to read back (2026112815520014). */
-	{
-		guint8 back[NEMO_CACHE_DIGEST_LEN];
-
-		check (nemo_cache_db_thumbnail_stats (db, "file:///dup/c.jpg", NULL, NULL));
-		check (!nemo_cache_db_lookup_digest (db, "file:///dup/c.jpg", 99002,
-						     SOURCE_MTIME + 5 * G_USEC_PER_SEC, back));
-	}
+	check (nemo_cache_db_thumbnail_stats (db, "file:///dup/c.jpg", NULL, NULL));
+	check (!nemo_cache_db_lookup_digest (db, "file:///dup/c.jpg", 99002, SOURCE_MTIME + 5 * G_USEC_PER_SEC, back));
 
 	/* The record that stays is a.jpg's, the one that had no image. Both of
 	 * these go through the checksum, so they only hit if the image
@@ -346,19 +303,15 @@ check_digest_folds_records (NemoCacheDb *db)
 static void
 check_late_checksum (NemoCacheDb *db)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
 	guint8 back[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId stale, fresh, copy, fresh_plain;
+	NemoFileId stale = test_cache_id_digest (1000, SOURCE_MTIME, 0x3c);
+	NemoFileId fresh = test_cache_id_digest (1200, SOURCE_MTIME + 7 * G_USEC_PER_SEC, 0x3c);
+	NemoFileId copy = test_cache_id_digest (1200, SOURCE_MTIME + 9 * G_USEC_PER_SEC, 0x3c);
+	NemoFileId fresh_plain = test_cache_id (1200, SOURCE_MTIME + 7 * G_USEC_PER_SEC);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('p', 96);
+	g_autoptr (GBytes) image = test_cache_image ('p', 96);
 	gint64 before = 0, after = 0;
-
-	memset (digest, 0x3c, sizeof (digest));
-	stale = id_for (1000, SOURCE_MTIME, digest);
-	fresh = id_for (1200, SOURCE_MTIME + 7 * G_USEC_PER_SEC, digest);
-	copy = id_for (1200, SOURCE_MTIME + 9 * G_USEC_PER_SEC, digest);
-	fresh_plain = id_for (1200, SOURCE_MTIME + 7 * G_USEC_PER_SEC, NULL);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///late/photo.jpg", &stale, &in, image));
 	nemo_cache_db_usage (db, &before, NULL);
@@ -367,11 +320,8 @@ check_late_checksum (NemoCacheDb *db)
 	check (nemo_cache_db_thumbnail_store (db, "file:///late/copy.jpg", &copy, &in, image));
 
 	/* Read without a lookup, which would link a missing row back in. */
-	check (nemo_cache_db_lookup_digest (db, "file:///late/photo.jpg", 1200,
-					    SOURCE_MTIME + 7 * G_USEC_PER_SEC, back));
-	check (memcmp (back, digest, sizeof (digest)) == 0);
-	check (nemo_cache_db_lookup_digest (db, "file:///late/copy.jpg", 1200,
-					    SOURCE_MTIME + 9 * G_USEC_PER_SEC, back));
+	check (digest_is (db, "file:///late/photo.jpg", 1200, SOURCE_MTIME + 7 * G_USEC_PER_SEC, 0x3c));
+	check (digest_is (db, "file:///late/copy.jpg", 1200, SOURCE_MTIME + 9 * G_USEC_PER_SEC, 0x3c));
 	check (!nemo_cache_db_lookup_digest (db, "file:///late/photo.jpg", 1000, SOURCE_MTIME, back));
 	check (nemo_cache_db_thumbnail_stats (db, "file:///late/copy.jpg", NULL, NULL));
 
@@ -409,13 +359,13 @@ on_disk (void)
 static void
 check_empty (NemoCacheDb *db)
 {
-	g_autoptr (GBytes) big = fake_image ('h', 512 * 1024);
-	NemoFileId big_id = id_for (44445, SOURCE_MTIME, NULL);
+	g_autoptr (GBytes) big = test_cache_image ('h', 512 * 1024);
+	NemoFileId big_id = test_cache_id (44445, SOURCE_MTIME);
 	NemoThumbnailRecord big_in = record_for (256);
-	NemoFileId id = id_for (44444, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (44444, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('g', 1024);
+	g_autoptr (GBytes) image = test_cache_image ('g', 1024);
 	gint64 rows = 0, bytes = 0;
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///gone.png", &id, &in, image));
@@ -446,10 +396,10 @@ check_empty (NemoCacheDb *db)
 static void
 check_note_render (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (55555, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (55555, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('h', 32);
+	g_autoptr (GBytes) image = test_cache_image ('h', 32);
 	gint64 renders = 0, rendered = 0;
 	int i;
 
@@ -496,7 +446,7 @@ store_in_thread (gpointer data)
 {
 	Storer *storer = data;
 	NemoThumbnailRecord in = record_for (256);
-	g_autoptr (GBytes) image = fake_image ('w', 64);
+	g_autoptr (GBytes) image = test_cache_image ('w', 64);
 
 	storer->stored = nemo_cache_db_thumbnail_store (storer->db, storer->uri, &storer->id,
 							&in, image);
@@ -510,12 +460,12 @@ store_in_thread (gpointer data)
 static void
 check_window_never_waits (NemoCacheDb *db)
 {
-	NemoFileId drawn_id = id_for (77001, SOURCE_MTIME, NULL);
-	NemoFileId gone_id = id_for (77002, SOURCE_MTIME, NULL);
+	NemoFileId drawn_id = test_cache_id (77001, SOURCE_MTIME);
+	NemoFileId gone_id = test_cache_id (77002, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('v', 64);
-	Storer storer = { db, "file:///wait/new.png", id_for (77003, SOURCE_MTIME, NULL), FALSE };
+	g_autoptr (GBytes) image = test_cache_image ('v', 64);
+	Storer storer = { db, "file:///wait/new.png", test_cache_id (77003, SOURCE_MTIME), FALSE };
 	struct sqlite3 *other;
 	GThread *thread;
 	gint64 held, t0, worst = 0, renders = 0;
@@ -571,9 +521,9 @@ check_window_never_waits (NemoCacheDb *db)
 static void
 check_draws_written_off_window (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (77101, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (77101, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
-	g_autoptr (GBytes) image = fake_image ('u', 64);
+	g_autoptr (GBytes) image = test_cache_image ('u', 64);
 	gint64 renders = 0, give_up;
 	int i;
 
@@ -601,12 +551,12 @@ check_forget_later_in_order (NemoCacheDb *db)
 {
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('t', 32);
+	g_autoptr (GBytes) image = test_cache_image ('t', 32);
 	int i, seen = 0;
 
 	for (i = 0; i < 200; i++) {
 		g_autofree char *uri = g_strdup_printf ("file:///order/%d.png", i);
-		NemoFileId id = id_for (78000 + i, SOURCE_MTIME, NULL);
+		NemoFileId id = test_cache_id (78000 + i, SOURCE_MTIME);
 
 		check (nemo_cache_db_thumbnail_store (db, uri, &id, &in, image));
 		nemo_cache_db_thumbnail_forget_later (uri);
@@ -625,10 +575,10 @@ check_corrupt_file_is_rebuilt (void)
 {
 	g_autofree char *path = NULL;
 	NemoCacheDb *db;
-	NemoFileId id = id_for (66666, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (66666, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('i', 48);
+	g_autoptr (GBytes) image = test_cache_image ('i', 48);
 
 	path = nemo_cache_db_path ();
 	check (path != NULL);
@@ -650,43 +600,29 @@ check_damage_seen_by_read (void)
 {
 	g_autofree char *path = nemo_cache_db_path ();
 	g_autofree char *marker = g_strconcat (path, ".damaged", NULL);
-	g_autoptr (GBytes) image = fake_image ('q', 32 * 1024);
+	g_autoptr (GBytes) image = test_cache_image ('q', 32 * 1024);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
 	NemoCacheDb *db = nemo_cache_db_get ();
-	GStatBuf info;
-	FILE *fp;
-	char junk[4096];
-	long at;
 	int i;
 
 	for (i = 0; i < 20; i++) {
 		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
-		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+		NemoFileId id = test_cache_id (4000 + i, SOURCE_MTIME);
 
 		check (nemo_cache_db_thumbnail_store (db, uri, &id, &in, image));
 	}
 	nemo_cache_db_close ();
 
-	/* The back half is thumbnails, away from the pages the tables start on. */
-	check (g_stat (path, &info) == 0);
-	memset (junk, 0x5a, sizeof (junk));
-	fp = g_fopen (path, "r+b");
-	check (fp != NULL);
-	if (fp == NULL)
+	if (!test_cache_damage (path))
 		return;
-	for (at = (long) info.st_size / 2; at + (long) sizeof (junk) < (long) info.st_size; at += 3 * (long) sizeof (junk)) {
-		check (fseek (fp, at, SEEK_SET) == 0);
-		check (fwrite (junk, 1, sizeof (junk), fp) == sizeof (junk));
-	}
-	fclose (fp);
 
 	db = nemo_cache_db_get ();
 	check (db != NULL);
 	check (!g_file_test (marker, G_FILE_TEST_EXISTS));
 	for (i = 0; i < 20; i++) {
 		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
-		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+		NemoFileId id = test_cache_id (4000 + i, SOURCE_MTIME);
 
 		nemo_cache_db_thumbnail_lookup (db, uri, &id, &out, NULL);
 	}
@@ -706,10 +642,10 @@ check_wrong_version_is_rebuilt (void)
 	g_autofree char *path = nemo_cache_db_path ();
 	g_autofree char *before = NULL;
 	NemoCacheDb *db;
-	NemoFileId id = id_for (67777, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (67777, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('n', 48);
+	g_autoptr (GBytes) image = test_cache_image ('n', 48);
 	gsize len = 0;
 	FILE *fp;
 	/* The schema version is at offset 60 of the file header, 4 bytes
@@ -749,10 +685,10 @@ static void
 check_second_process_sees_writes (void)
 {
 	NemoCacheDb *db = nemo_cache_db_get ();
-	NemoFileId id = id_for (77777, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (77777, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('j', 80);
+	g_autoptr (GBytes) image = test_cache_image ('j', 80);
 	g_autofree char *path = nemo_cache_db_path ();
 	g_autofree char *quoted = NULL;
 	g_autofree char *out_text = NULL;
@@ -838,12 +774,7 @@ static void
 check_unread_version_keeps_file (void)
 {
 	NemoCacheDb *db;
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	guint8 back[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId id;
-
-	memset (digest, 0x5c, sizeof (digest));
-	id = id_for (68888, SOURCE_MTIME, digest);
+	NemoFileId id = test_cache_id_digest (68888, SOURCE_MTIME, 0x5c);
 
 	db = nemo_cache_db_get ();
 	check (db != NULL);
@@ -866,14 +797,13 @@ check_unread_version_keeps_file (void)
 	nemo_cache_db_close ();
 
 	/* Not a lookup, which would put the row back. */
-	memset (back, 0, sizeof (back));
 	db = nemo_cache_db_get ();
 	check (db != NULL);
-	check (nemo_cache_db_lookup_digest (db, "file:///busy/kept.txt", 68888, SOURCE_MTIME, back));
-	check (memcmp (back, digest, sizeof (digest)) == 0);
+	check (digest_is (db, "file:///busy/kept.txt", 68888, SOURCE_MTIME, 0x5c));
 
-	sqlite3_vfs_unregister (&busy_vfs);
+	/* Its files go through the layer until it closes. */
 	nemo_cache_db_close ();
+	sqlite3_vfs_unregister (&busy_vfs);
 }
 
 /* A render that failed is stored with no image, so the next run knows not to
@@ -881,10 +811,10 @@ check_unread_version_keeps_file (void)
 static void
 check_failure_record (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (777, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (777, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('f', 32);
+	g_autoptr (GBytes) image = test_cache_image ('f', 32);
 	GBytes *back = NULL;
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///broken.png", &id, &in, NULL));
@@ -892,20 +822,18 @@ check_failure_record (NemoCacheDb *db)
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///broken.png", &id, &out, &back));
 	check (out.width == 0 && out.height == NEMO_THUMBNAIL_FAIL_GEN);
 	check (back == NULL);
+	g_clear_pointer (&back, g_bytes_unref);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///broken.png", &id, &in, image));
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///broken.png", &id, &out, &back));
+	check (shows (db, "file:///broken.png", &id, image, &out));
 	check (out.width == 256);
-	check (back != NULL && g_bytes_equal (back, image));
-
-	g_clear_pointer (&back, g_bytes_unref);
 }
 
 /* A failure stored before the readers last got better misses, so the file is tried once more, and the new failure sticks. */
 static void
 check_old_failure_retried (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (778, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (778, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
 	g_autofree char *sql = g_strdup_printf ("UPDATE thumbnails SET height = %d WHERE file_id = (SELECT file_id FROM paths WHERE uri = 'file:///webp-named-jpg.jpg')", NEMO_THUMBNAIL_FAIL_GEN - 1);
@@ -933,54 +861,44 @@ check_old_failure_retried (NemoCacheDb *db)
 static void
 check_forget (NemoCacheDb *db)
 {
-	NemoFileId id = id_for (888, SOURCE_MTIME, NULL);
+	NemoFileId id = test_cache_id (888, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('g', 32);
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId with_digest;
-
-	memset (digest, 0x5a, sizeof (digest));
-	with_digest = id_for (888, SOURCE_MTIME, digest);
+	g_autoptr (GBytes) image = test_cache_image ('g', 32);
+	NemoFileId with_digest = test_cache_id_digest (888, SOURCE_MTIME, 0x5a);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///refresh.png", &with_digest, &in, image));
 	check (nemo_cache_db_thumbnail_forget (db, "file:///refresh.png"));
 
 	check (!nemo_cache_db_thumbnail_lookup (db, "file:///refresh.png", &id, &out, NULL));
-	check (nemo_cache_db_lookup_digest (db, "file:///refresh.png", 888, SOURCE_MTIME, digest));
+	check (digest_is (db, "file:///refresh.png", 888, SOURCE_MTIME, 0x5a));
 }
 
 /* Same size and time is only a guess that 2 names are one file. A draw with no checksum may show the other's picture, but nothing after it may take the guess as fact: not the checksum read back for that name, not a store under it, and not a refresh of it (2026112815520014). */
 static void
 check_guess_stays_a_guess (NemoCacheDb *db)
 {
-	guint8 da[NEMO_CACHE_DIGEST_LEN], db_[NEMO_CACHE_DIGEST_LEN], dd[NEMO_CACHE_DIGEST_LEN];
 	guint8 back[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId plain = id_for (5150, SOURCE_MTIME, NULL);
-	NemoFileId a_d, b_d, d_plain, e_d, f_plain;
+	NemoFileId plain = test_cache_id (5150, SOURCE_MTIME);
+	NemoFileId a_d = test_cache_id_digest (5150, SOURCE_MTIME, 0xa1);
+	NemoFileId b_d = test_cache_id_digest (5150, SOURCE_MTIME, 0xb2);
+	NemoFileId d_plain = test_cache_id (5151, SOURCE_MTIME);
+	NemoFileId e_d = test_cache_id_digest (5151, SOURCE_MTIME, 0xd4);
+	NemoFileId f_plain = test_cache_id (5152, SOURCE_MTIME);
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord big = record_for (512);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image_a = fake_image ('A', 40);
-	g_autoptr (GBytes) image_b = fake_image ('B', 40);
-	g_autoptr (GBytes) image_b_big = fake_image ('b', 80);
-	g_autoptr (GBytes) image_d = fake_image ('D', 40);
-	g_autoptr (GBytes) image_f = fake_image ('F', 40);
-	g_autoptr (GBytes) image_g = fake_image ('G', 40);
-	GBytes *got = NULL;
-
-	memset (da, 0xa1, sizeof (da));
-	memset (db_, 0xb2, sizeof (db_));
-	memset (dd, 0xd4, sizeof (dd));
-	a_d = id_for (5150, SOURCE_MTIME, da);
-	b_d = id_for (5150, SOURCE_MTIME, db_);
+	g_autoptr (GBytes) image_a = test_cache_image ('A', 40);
+	g_autoptr (GBytes) image_b = test_cache_image ('B', 40);
+	g_autoptr (GBytes) image_b_big = test_cache_image ('b', 80);
+	g_autoptr (GBytes) image_d = test_cache_image ('D', 40);
+	g_autoptr (GBytes) image_f = test_cache_image ('F', 40);
+	g_autoptr (GBytes) image_g = test_cache_image ('G', 40);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/a.bmp", &a_d, &in, image_a));
 
 	/* The draw path's guess, as decided. */
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &plain, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_a));
-	g_clear_pointer (&got, g_bytes_unref);
+	check (shows (db, "file:///guess/b.bmp", &plain, image_a, NULL));
 
 	/* b's checksum was never taken, so there is none to read back. */
 	check (!nemo_cache_db_lookup_digest (db, "file:///guess/b.bmp", 5150, SOURCE_MTIME, back));
@@ -991,21 +909,13 @@ check_guess_stays_a_guess (NemoCacheDb *db)
 	/* b drawn from its own pixels, then zoomed, leaves a's picture alone. */
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/b.bmp", &b_d, &in, image_b));
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/b.bmp", &b_d, &big, image_b_big));
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/a.bmp", &a_d, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_a));
-	g_clear_pointer (&got, g_bytes_unref);
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/a.bmp", &plain, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_a));
-	g_clear_pointer (&got, g_bytes_unref);
-	check (nemo_cache_db_lookup_digest (db, "file:///guess/a.bmp", 5150, SOURCE_MTIME, back));
-	check (memcmp (back, da, sizeof (da)) == 0);
+	check (shows (db, "file:///guess/a.bmp", &a_d, image_a, NULL));
+	check (shows (db, "file:///guess/a.bmp", &plain, image_a, NULL));
+	check (digest_is (db, "file:///guess/a.bmp", 5150, SOURCE_MTIME, 0xa1));
 
 	/* And b now has its own, with or without the checksum. */
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &plain, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_b_big));
-	g_clear_pointer (&got, g_bytes_unref);
-	check (nemo_cache_db_lookup_digest (db, "file:///guess/b.bmp", 5150, SOURCE_MTIME, back));
-	check (memcmp (back, db_, sizeof (db_)) == 0);
+	check (shows (db, "file:///guess/b.bmp", &plain, image_b_big, NULL));
+	check (digest_is (db, "file:///guess/b.bmp", 5150, SOURCE_MTIME, 0xb2));
 
 	/* A refresh of a guessed name drops the guess, not the picture it borrowed. */
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/c.bmp", &plain, &out, NULL));
@@ -1015,23 +925,16 @@ check_guess_stays_a_guess (NemoCacheDb *db)
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/b.bmp", &b_d, &out, NULL));
 
 	/* A record with no checksum isn't adopted by one that has its own. */
-	d_plain = id_for (5151, SOURCE_MTIME, NULL);
-	e_d = id_for (5151, SOURCE_MTIME, dd);
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/d.bmp", &d_plain, &in, image_d));
 	check (!nemo_cache_db_thumbnail_lookup (db, "file:///guess/e.bmp", &e_d, &out, NULL));
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/e.bmp", &e_d, &in, image_b));
 	check (!nemo_cache_db_lookup_digest (db, "file:///guess/d.bmp", 5151, SOURCE_MTIME, back));
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/d.bmp", &d_plain, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_d));
-	g_clear_pointer (&got, g_bytes_unref);
+	check (shows (db, "file:///guess/d.bmp", &d_plain, image_d, NULL));
 
 	/* Nor is one stored with no checksum on either side. */
-	f_plain = id_for (5152, SOURCE_MTIME, NULL);
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/f.bmp", &f_plain, &in, image_f));
 	check (nemo_cache_db_thumbnail_store (db, "file:///guess/g.bmp", &f_plain, &in, image_g));
-	check (nemo_cache_db_thumbnail_lookup (db, "file:///guess/f.bmp", &f_plain, &out, &got));
-	check (got != NULL && g_bytes_equal (got, image_f));
-	g_clear_pointer (&got, g_bytes_unref);
+	check (shows (db, "file:///guess/f.bmp", &f_plain, image_f, NULL));
 }
 
 /* Changes another connection has committed, as sqlite counts them for this one. */
@@ -1053,17 +956,13 @@ data_version (sqlite3 *handle)
 static void
 check_digest_lookup_reads (NemoCacheDb *db)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	NemoFileId id;
+	NemoFileId id = test_cache_id_digest (4321, SOURCE_MTIME, 0x3c);
 	NemoThumbnailRecord in = record_for (128);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('h', 48);
+	g_autoptr (GBytes) image = test_cache_image ('h', 48);
 	sqlite3 *other;
 	gint64 before;
 	int i;
-
-	memset (digest, 0x3c, sizeof (digest));
-	id = id_for (4321, SOURCE_MTIME, digest);
 
 	check (nemo_cache_db_thumbnail_store (db, "file:///reads/a.jpg", &id, &in, image));
 
@@ -1090,14 +989,12 @@ check_digest_lookup_reads (NemoCacheDb *db)
 static void
 check_nothing_left_open (void)
 {
-	guint8 digest[NEMO_CACHE_DIGEST_LEN];
-	guint8 back[NEMO_CACHE_DIGEST_LEN];
 	NemoCacheDb *db = nemo_cache_db_get ();
-	NemoFileId plain = id_for (6161, SOURCE_MTIME, NULL);
-	NemoFileId with_digest;
+	NemoFileId plain = test_cache_id (6161, SOURCE_MTIME);
+	NemoFileId with_digest = test_cache_id_digest (6161, SOURCE_MTIME, 0x61);
 	NemoThumbnailRecord in = record_for (256);
 	NemoThumbnailRecord out = { 0 };
-	g_autoptr (GBytes) image = fake_image ('z', 512 * 1024);
+	g_autoptr (GBytes) image = test_cache_image ('z', 512 * 1024);
 	g_autofree char *path = nemo_cache_db_path ();
 	g_autofree char *wal = g_strconcat (path, "-wal", NULL);
 	const char *uri = "file:///open/a.jpg";
@@ -1105,8 +1002,6 @@ check_nothing_left_open (void)
 	GStatBuf info;
 	int round;
 
-	memset (digest, 0x61, sizeof (digest));
-	with_digest = id_for (6161, SOURCE_MTIME, digest);
 	check (db != NULL);
 
 	for (round = 0; round < 2; round++) {
@@ -1115,7 +1010,7 @@ check_nothing_left_open (void)
 		check (nemo_cache_db_thumbnail_lookup (db, borrower, &plain, &out, NULL));
 		check (nemo_cache_db_thumbnail_forget (db, borrower));
 		check (nemo_cache_db_set_digest (db, uri, &with_digest));
-		check (nemo_cache_db_lookup_digest (db, uri, 6161, SOURCE_MTIME, back));
+		check (digest_is (db, uri, 6161, SOURCE_MTIME, 0x61));
 		check (nemo_cache_db_thumbnail_lookup (db, uri, &with_digest, &out, NULL));
 		nemo_cache_db_note_render (db, uri);
 		nemo_cache_db_flush (db);

@@ -25,6 +25,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-share.h>
 
+#include "test-cache-db.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -84,6 +85,13 @@ query_int (const char *sql)
 	return value;
 }
 
+/* What the size limit goes by. */
+static gint64
+used_bytes (void)
+{
+	return (query_int ("PRAGMA page_count") - query_int ("PRAGMA freelist_count")) * query_int ("PRAGMA page_size");
+}
+
 static gint64
 paths_named (const char *uri)
 {
@@ -102,16 +110,9 @@ has_thumbnail (NemoCacheDb *db, const char *uri)
 static void
 store (NemoCacheDb *db, const char *uri, gint64 file_bytes, gint64 stored, gsize image_len)
 {
-	NemoFileId          id = { 0 };
+	NemoFileId          id = test_cache_id (file_bytes, MTIME);
 	NemoThumbnailRecord rec = { 0 };
-	char               *buf = g_malloc (image_len);
-	g_autoptr (GBytes)  image = NULL;
-
-	memset (buf, 'x', image_len);
-	image = g_bytes_new_take (buf, image_len);
-
-	id.bytes = file_bytes;
-	id.mtime = MTIME;
+	g_autoptr (GBytes)  image = test_cache_image ('x', image_len);
 
 	rec.size = rec.width = rec.height = 128;
 	rec.format = NEMO_THUMBNAIL_FORMAT_JPEG;
@@ -328,12 +329,7 @@ check_age (NemoCacheDb *db)
 static void
 name_with_digest (NemoCacheDb *db, const char *uri, gint64 file_bytes, guint8 fill)
 {
-	NemoFileId id = { 0 };
-
-	id.bytes = file_bytes;
-	id.mtime = MTIME;
-	memset (id.digest, fill, sizeof (id.digest));
-	id.has_digest = TRUE;
+	NemoFileId id = test_cache_id_digest (file_bytes, MTIME, fill);
 
 	check (nemo_cache_db_set_digest (db, uri, &id));
 }
@@ -421,10 +417,8 @@ check_bare_names (NemoCacheDb *db)
 	/* More than one write's worth. */
 	for (i = 0; i < 300; i++) {
 		g_autofree char *uri = g_strdup_printf ("file:///bare/many/%03d.txt", i);
-		NemoFileId id = { 0 };
+		NemoFileId id = test_cache_id (9100 + i, MTIME);
 
-		id.bytes = 9100 + i;
-		id.mtime = MTIME;
 		check (nemo_cache_db_note_file (db, uri, &id));
 	}
 	sql = g_strdup_printf ("UPDATE paths SET seen = %" G_GINT64_FORMAT
@@ -462,8 +456,7 @@ check_size (NemoCacheDb *db)
 	rules.max_bytes = limit;
 	check (nemo_cache_db_prune (&rules, NULL, &removed, NULL) == NEMO_CACHE_PRUNE_DONE);
 
-	used = (query_int ("PRAGMA page_count") - query_int ("PRAGMA freelist_count"))
-		* query_int ("PRAGMA page_size");
+	used = used_bytes ();
 	check (used > 0 && used <= limit);
 	check (removed > 0 && removed < 40);
 
@@ -562,8 +555,7 @@ check_batch_bytes (NemoCacheDb *db)
 		store (db, uri, 7200 + i, wall () - 2 * DAY + i, BIG_THUMBNAIL);
 	}
 	nemo_cache_db_flush (db);
-	used = (query_int ("PRAGMA page_count") - query_int ("PRAGMA freelist_count"))
-		* query_int ("PRAGMA page_size");
+	used = used_bytes ();
 	rules = rules_now ();
 	rules.max_bytes = used - 16 * BIG_THUMBNAIL;
 	check (nemo_cache_db_prune (&rules, NULL, &removed, NULL) == NEMO_CACHE_PRUNE_DONE);
@@ -646,8 +638,7 @@ check_waiting_writer (NemoCacheDb *db)
 		store (db, uri, 8000 + i, wall () - 3 * DAY + i, WAITING_THUMBNAIL);
 	}
 	nemo_cache_db_flush (db);
-	used = (query_int ("PRAGMA page_count") - query_int ("PRAGMA freelist_count"))
-		* query_int ("PRAGMA page_size");
+	used = used_bytes ();
 
 	rules = rules_now ();
 	rules.max_bytes = used - WAITING_THUMBNAILS * WAITING_THUMBNAIL + WAITING_THUMBNAIL / 2;
@@ -711,10 +702,6 @@ check_damage (void)
 	g_autofree char *marker = g_strconcat (path, ".damaged", NULL);
 	NemoCachePruneRules rules = rules_now ();
 	NemoCacheDb *db;
-	GStatBuf info;
-	FILE *fp;
-	char junk[4096];
-	long at;
 
 	db = nemo_cache_db_get ();
 	for (int i = 0; i < 20; i++) {
@@ -724,19 +711,8 @@ check_damage (void)
 	}
 	nemo_cache_db_close ();
 
-	/* The back half is thumbnails, well away from the pages the tables start
-	 * on, which is what lets it open at all. */
-	check (g_stat (path, &info) == 0);
-	memset (junk, 0x5a, sizeof (junk));
-	fp = g_fopen (path, "r+b");
-	check (fp != NULL);
-	if (fp == NULL)
+	if (!test_cache_damage (path))
 		return;
-	for (at = (long) info.st_size / 2; at + (long) sizeof (junk) < (long) info.st_size; at += 3 * (long) sizeof (junk)) {
-		check (fseek (fp, at, SEEK_SET) == 0);
-		check (fwrite (junk, 1, sizeof (junk), fp) == sizeof (junk));
-	}
-	fclose (fp);
 
 	check (nemo_cache_db_prune (&rules, NULL, NULL, NULL) == NEMO_CACHE_PRUNE_DAMAGED);
 	check (g_file_test (marker, G_FILE_TEST_EXISTS));
