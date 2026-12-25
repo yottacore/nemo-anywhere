@@ -8,12 +8,24 @@
 
 #include <string.h>
 #include <gtk/gtk.h>
+#include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
 #include <libnemo-private/nemo-query.h>
 
 #include "test-scratch.h"
 
 static gboolean done;
+static int criticals;
+
+/* The walk is on a thread of its own. */
+static void
+count_criticals (const char *domain, GLogLevelFlags level, const char *message, gpointer data)
+{
+	if ((level & G_LOG_LEVEL_CRITICAL) != 0) {
+		g_atomic_int_inc (&criticals);
+	}
+	g_log_default_handler (domain, level, message, data);
+}
 
 static gboolean
 put (const char *dir, const char *name, const char *text)
@@ -60,10 +72,14 @@ main (int argc, char *argv[])
 {
 	NemoSearchEngine *engine;
 	NemoQuery        *query;
-	char             *dir, *uri;
+	char             *home, *dir, *uri;
 	int               spins = 0;
 
+	/* Without the settings store the pattern is compiled with no format and the walk has no skip list, which the program never does. */
+	home = test_scratch_config_home ("nemo-search-regex-home-XXXXXX");
 	gtk_init_check (&argc, &argv);
+	nemo_global_preferences_init ();
+	g_log_set_default_handler (count_criticals, NULL);
 
 	/* A directory with a file or 2 to iterate over. */
 	dir = test_scratch_dir ("nemo-search-regex-XXXXXX", NULL);
@@ -95,12 +111,17 @@ main (int argc, char *argv[])
 
 	g_object_unref (engine);
 	g_free (dir);
+	g_free (home);
 
 	if (!done) {
 		g_printerr ("FAIL: search never finished\n");
 		return 1;
 	}
 	if (!bad_name_misses (FALSE) || !bad_name_misses (TRUE)) {
+		return 1;
+	}
+	if (g_atomic_int_get (&criticals) > 0) {
+		g_printerr ("FAIL: %d critical(s) from the search\n", criticals);
 		return 1;
 	}
 	g_print ("nemo-search-regex: all checks passed\n");
