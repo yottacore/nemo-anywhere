@@ -38,6 +38,7 @@
 #include <gdk/gdkkeysyms.h>
 #include <eel/eel-canvas.h>
 
+#include "test-probe-icons.h"
 #include "test-probe-view.h"
 #include "test-probe.h"
 
@@ -268,75 +269,15 @@ run_of (int lo, int hi, int skip)
 	return g_string_free (text, FALSE);
 }
 
-/* Nemo Anywhere's checkmarks are the list view's first column, the one with
-   no column-id. */
-static GtkTreeViewColumn *
-checkmark_column (void)
-{
-	GtkTreeViewColumn *first = gtk_tree_view_get_column (GTK_TREE_VIEW (pane), 0);
-
-	return first != NULL && g_object_get_data (G_OBJECT (first), "column-id") == NULL ? first : NULL;
-}
-
-/* The rows with a mark, as test_probe_selection puts them. */
-static char *
-marked_list (void)
-{
-	GtkTreeViewColumn *column = checkmark_column ();
-	GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-	GString *list = g_string_new (NULL);
-	GtkTreeIter iter;
-	GList *cells;
-	int row = 0;
-
-	if (column == NULL || model == NULL || !gtk_tree_model_get_iter_first (model, &iter)) {
-		return g_string_free (list, FALSE);
-	}
-	cells = gtk_cell_layout_get_cells (GTK_CELL_LAYOUT (column));
-	do {
-		char *text = NULL;
-
-		gtk_tree_view_column_cell_set_cell_data (column, model, &iter, FALSE, FALSE);
-		g_object_get (cells->data, "text", &text, NULL);
-		if (text != NULL && text[0] != '\0') {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", row);
-		}
-		g_free (text);
-		row++;
-	} while (gtk_tree_model_iter_next (model, &iter));
-	g_list_free (cells);
-	return g_string_free (list, FALSE);
-}
-
-static EelCanvasItem *canvas_item (int item);
-
-/* The icons with a mark, as test_probe_selection puts them. */
-static char *
-icon_marked_list (void)
-{
-	GString *list = g_string_new (NULL);
-	int i;
-
-	for (i = 0; i < test_probe_item_count (pane); i++) {
-		gboolean marked = FALSE;
-
-		g_object_get (canvas_item (i), "dim-checkmark", &marked, NULL);
-		if (marked) {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
-		}
-	}
-	return g_string_free (list, FALSE);
-}
-
 /* Under Nemo Anywhere the marks are part of every check in all 3 views, and
    under the other models the icon and compact views have none. */
 static char *
 marks (void)
 {
 	if (list_mode) {
-		return anywhere ? marked_list () : NULL;
+		return anywhere ? test_probe_marked_rows (pane) : NULL;
 	}
-	return icon_marked_list ();
+	return test_probe_marked_icons (pane);
 }
 
 static void
@@ -365,17 +306,6 @@ row_y (int row)
 	gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
 	gtk_tree_path_free (path);
 	return area.y + area.height / 2;
-}
-
-static EelCanvasItem *
-canvas_item (int item)
-{
-	AtkObject *child = atk_object_ref_accessible_child (gtk_widget_get_accessible (pane), item);
-	GObject *object = ATK_IS_GOBJECT_ACCESSIBLE (child) ?
-		atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child)) : NULL;
-
-	g_object_unref (child);
-	return (EelCanvasItem *) object;
 }
 
 /* The name an item shows: the name column's text in the list view, and the
@@ -442,7 +372,7 @@ item_point (int item, double *x, double *y)
 		*y = row_y (item);
 		return;
 	}
-	canvas = canvas_item (item);
+	canvas = test_probe_icon_item (pane, item);
 	*x = (canvas->x1 + canvas->x2) / 2;
 	*y = (canvas->y1 + canvas->y2) / 2;
 }
@@ -470,9 +400,9 @@ next_item (int item, int dx, int dy)
 		return dx == 0 && i >= 0 && i < test_probe_item_count (pane) ? i : -1;
 	}
 
-	from = canvas_item (item);
+	from = test_probe_icon_item (pane, item);
 	for (i = 0; i < test_probe_item_count (pane); i++) {
-		EelCanvasItem *other = canvas_item (i);
+		EelCanvasItem *other = test_probe_icon_item (pane, i);
 		double across = dy != 0 ? column_of (other) - column_of (from) : other->y1 - from->y1;
 		double along = dy != 0 ? (other->y1 - from->y1) * dy : (column_of (other) - column_of (from)) * dx;
 
@@ -504,38 +434,6 @@ click (int item, guint modifiers)
 	last_click_time = g_get_monotonic_time ();
 }
 
-/* The spot in sight nearest to (near_x, near_y) that is clear of every icon. */
-static gboolean
-icon_blank (double near_x, double near_y, double *x, double *y)
-{
-	int width = gtk_widget_get_allocated_width (pane);
-	int height = gtk_widget_get_allocated_height (pane);
-	double best = -1;
-	int px, py, i;
-
-	for (py = 8; py < height - 8; py += 8) {
-		for (px = 8; px < width - 8; px += 8) {
-			gboolean clear = TRUE;
-			double distance;
-
-			for (i = 0; i < test_probe_item_count (pane) && clear; i++) {
-				EelCanvasItem *item = canvas_item (i);
-
-				clear = px < item->x1 - 8 || px > item->x2 + 8 ||
-					py < item->y1 - 8 || py > item->y2 + 8;
-			}
-			distance = (px - near_x) * (px - near_x) + (py - near_y) * (py - near_y);
-			if (clear && (best < 0 || distance < best)) {
-				best = distance;
-				*x = px;
-				*y = py;
-			}
-		}
-	}
-
-	return best >= 0;
-}
-
 static gboolean
 click_blank (guint modifiers)
 {
@@ -556,7 +454,7 @@ click_blank (guint modifiers)
 		double near_x, near_y;
 
 		item_point (test_probe_item_count (pane) - 1, &near_x, &near_y);
-		if (!icon_blank (near_x, near_y, &x, &y)) {
+		if (!test_probe_icon_blank (pane, 8, near_x, near_y, &x, &y)) {
 			return FALSE;
 		}
 	}
@@ -634,19 +532,19 @@ tree_marked_rows (GtkTreeModel *model, GtkTreeViewColumn *column, GtkTreeIter *p
 static gboolean
 tree_marks_follow (GtkTreeView *tree, const char *selected)
 {
-	GtkTreeViewColumn *marks = gtk_tree_view_get_column (tree, 0);
+	GtkTreeViewColumn *column = gtk_tree_view_get_column (tree, 0);
 	GString *marked;
 	gboolean right;
 
 	if (!anywhere) {
 		return gtk_tree_view_get_n_columns (tree) == 1;
 	}
-	if (gtk_tree_view_get_n_columns (tree) != 2 || marks == gtk_tree_view_get_expander_column (tree) ||
-	    gtk_tree_view_column_get_width (marks) <= 0 || gtk_tree_view_column_get_width (marks) >= 40) {
+	if (gtk_tree_view_get_n_columns (tree) != 2 || column == gtk_tree_view_get_expander_column (tree) ||
+	    gtk_tree_view_column_get_width (column) <= 0 || gtk_tree_view_column_get_width (column) >= 40) {
 		return FALSE;
 	}
 	marked = g_string_new (NULL);
-	tree_marked_rows (gtk_tree_view_get_model (tree), marks, NULL, marked);
+	tree_marked_rows (gtk_tree_view_get_model (tree), column, NULL, marked);
 	right = strcmp (marked->str, selected) == 0;
 	if (!right) {
 		fprintf (out, "# tree marks on \"%s\", selected \"%s\"\n", marked->str, selected);
@@ -731,7 +629,7 @@ outline_shown (void)
 	for (i = 0; i < test_probe_item_count (pane); i++) {
 		gboolean outlined = FALSE;
 
-		g_object_get (canvas_item (i), "focus-outline", &outlined, NULL);
+		g_object_get (test_probe_icon_item (pane, i), "focus-outline", &outlined, NULL);
 		if (outlined) {
 			return TRUE;
 		}
@@ -1114,15 +1012,15 @@ rules_tick (void)
 	/* Mouse. */
 	case 1:
 		if (list_mode) {
-			GtkTreeViewColumn *marks = checkmark_column ();
-			int width = marks != NULL ? gtk_tree_view_column_get_width (marks) : 0;
+			GtkTreeViewColumn *column = test_probe_checkmark_column (pane);
+			int width = column != NULL ? gtk_tree_view_column_get_width (column) : 0;
 			char *line = g_strdup_printf ("%s (%d px)",
 				anywhere ? "the checkmark column is first and thin, with no expanders in it" :
 				"there is no checkmark column", width);
 
-			report ((marks != NULL) == anywhere &&
-				(marks == NULL ||
-				 (gtk_tree_view_get_expander_column (GTK_TREE_VIEW (pane)) != marks &&
+			report ((column != NULL) == anywhere &&
+				(column == NULL ||
+				 (gtk_tree_view_get_expander_column (GTK_TREE_VIEW (pane)) != column &&
 				  width > 0 && width < 40)),
 				line);
 			g_free (line);
