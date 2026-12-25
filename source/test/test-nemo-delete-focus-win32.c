@@ -39,6 +39,7 @@
 
 #include <libnemo-private/nemo-delete-guard.h>
 
+#include "test-scratch.h"
 #include "test-check.h"
 
 static gboolean too_soon;
@@ -85,7 +86,7 @@ pump (guint msec)
 static gboolean
 wait_focus (GtkWindow *window, gboolean want)
 {
-	gint64 until = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+	gint64 until = test_deadline (5);
 
 	while (g_get_monotonic_time () < until) {
 		while (gtk_events_pending ()) {

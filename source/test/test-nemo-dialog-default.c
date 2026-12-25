@@ -214,9 +214,9 @@ check_eel (void)
 static gboolean
 wait_for_conflict (GtkWidget *dialog)
 {
-	int spins;
+	gint64 end = test_deadline (10);
 
-	for (spins = 0; spins < 5000; spins++) {
+	while (g_get_monotonic_time () < end) {
 		char *name = nemo_file_conflict_dialog_get_new_name (NEMO_FILE_CONFLICT_DIALOG (dialog));
 		gboolean ready = name != NULL && *name != '\0';
 

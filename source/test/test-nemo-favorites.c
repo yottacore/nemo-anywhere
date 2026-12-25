@@ -762,13 +762,13 @@ static gint reentry_done;
 static int  reentry_calls;
 static char *reentry_seen;
 
-/* A deadlock never returns, so this ends the run instead. */
+/* A deadlock never returns, so this ends the run instead, at the time it's given. */
 static gpointer
-reentry_watchdog (G_GNUC_UNUSED gpointer data)
+reentry_watchdog (gpointer data)
 {
-	int i;
+	gint64 end = *(gint64 *) data;
 
-	for (i = 0; i < 200 && !g_atomic_int_get (&reentry_done); i++)
+	while (g_get_monotonic_time () < end && !g_atomic_int_get (&reentry_done))
 		g_usleep (100 * 1000);
 
 	if (!g_atomic_int_get (&reentry_done)) {
@@ -807,9 +807,10 @@ test_metadata_reentry (void)
 	GThread *watchdog;
 	GError *error = NULL;
 	gulong id;
+	gint64 end = test_deadline (20);
 
 	g_atomic_int_set (&reentry_done, 0);
-	watchdog = g_thread_new ("fav-reentry", reentry_watchdog, NULL);
+	watchdog = g_thread_new ("fav-reentry", reentry_watchdog, &end);
 	id = g_signal_connect (root_group, "changed::favorites-root-metadata",
 	                       G_CALLBACK (reentry_changed), NULL);
 

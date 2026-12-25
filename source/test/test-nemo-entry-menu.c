@@ -18,7 +18,6 @@
 
 static struct {
 	GtkWidget *menu;
-	GMainLoop *loop;
 	int focus_lost;
 	int grab_broken;
 } popup;
@@ -38,28 +37,17 @@ popup_seen (G_GNUC_UNUSED GtkEntry *entry, GtkWidget *menu, G_GNUC_UNUSED gpoint
 	popup.menu = menu;
 	/* The entry makes a new menu for each popup. */
 	g_signal_connect (menu, "grab-broken-event", G_CALLBACK (count_event), &popup.grab_broken);
-	g_main_loop_quit (popup.loop);
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_main_loop_quit (popup.loop);
-
-	return TRUE;
 }
 
 static GtkWidget *
 wait_for_menu (void)
 {
-	guint timeout;
+	gint64 end = test_deadline (5);
 
-	/* The clipboard can reply before the loop is even entered, when we
-	   own it. */
-	if (popup.menu == NULL) {
-		timeout = g_timeout_add_seconds (5, give_up, NULL);
-		g_main_loop_run (popup.loop);
-		g_source_remove (timeout);
+	while (popup.menu == NULL && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 
 	while (gtk_events_pending ()) {
@@ -244,7 +232,6 @@ main (int argc, char *argv[])
 	gtk_widget_grab_focus (entry);
 
 	use_key = menu_key_is_on_the_keymap (window);
-	popup.loop = g_main_loop_new (NULL, FALSE);
 	g_signal_connect (entry, "populate-popup", G_CALLBACK (popup_seen), NULL);
 	g_signal_connect (window, "focus-out-event", G_CALLBACK (count_event), &popup.focus_lost);
 
@@ -277,7 +264,6 @@ main (int argc, char *argv[])
 	check (all > bare);
 
 	gtk_widget_destroy (window);
-	g_main_loop_unref (popup.loop);
 
 	if (failures > 0) {
 		return 1;

@@ -401,7 +401,7 @@ fake_file_class_init (FakeFileClass *klass)
 /* The listing, read the way the folder code reads it */
 
 typedef struct {
-	GMainLoop *loop;
+	gboolean done;
 	GFileEnumerator *enumerator;
 	GHashTable *types;	/* name -> GFileType */
 	GError *error;
@@ -415,7 +415,7 @@ got_files (GObject *source, GAsyncResult *result, gpointer user_data)
 
 	infos = g_file_enumerator_next_files_finish (G_FILE_ENUMERATOR (source), result, &listing->error);
 	if (infos == NULL) {
-		g_main_loop_quit (listing->loop);
+		listing->done = TRUE;
 		return;
 	}
 
@@ -436,7 +436,7 @@ opened (GObject *source, GAsyncResult *result, gpointer user_data)
 
 	listing->enumerator = nemo_enumerate_children_finish (G_FILE (source), result, &listing->error);
 	if (listing->enumerator == NULL) {
-		g_main_loop_quit (listing->loop);
+		listing->done = TRUE;
 		return;
 	}
 
@@ -444,32 +444,25 @@ opened (GObject *source, GAsyncResult *result, gpointer user_data)
 					    got_files, listing);
 }
 
-static guint listing_limit;
-
-static gboolean
-give_up (gpointer user_data)
-{
-	g_printerr ("FAIL: the listing never finished\n");
-	failures++;
-	listing_limit = 0;
-	g_main_loop_quit (user_data);
-	return G_SOURCE_REMOVE;
-}
-
 static void
 check_listing (GFile *dir)
 {
 	Listing listing = { 0 };
+	gint64 end;
 
-	listing.loop = g_main_loop_new (NULL, FALSE);
 	listing.types = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
 	nemo_enumerate_listing_async (dir, G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE,
 				      G_PRIORITY_DEFAULT, NULL, opened, &listing);
-	listing_limit = g_timeout_add_seconds (20, give_up, listing.loop);
-	g_main_loop_run (listing.loop);
-	if (listing_limit != 0) {
-		g_source_remove (listing_limit);
+	end = test_deadline (20);
+	while (!listing.done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (!listing.done) {
+		g_printerr ("FAIL: the listing never finished\n");
+		failures++;
 	}
 
 	if (listing.error != NULL) {
@@ -488,7 +481,6 @@ check_listing (GFile *dir)
 	g_clear_error (&listing.error);
 	g_clear_object (&listing.enumerator);
 	g_hash_table_unref (listing.types);
-	g_main_loop_unref (listing.loop);
 }
 
 static void

@@ -134,7 +134,7 @@ static void
 page_open (Page *page, const char *path)
 {
 	GList one = { NULL, NULL, NULL };
-	int spins;
+	gint64 end;
 
 	page->file = loaded (path);
 	one.data = page->file;
@@ -143,7 +143,8 @@ page_open (Page *page, const char *path)
 	page->box = nemo_desktop_item_properties_make_box (gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL), &one);
 	gtk_container_add (GTK_CONTAINER (page->window), page->box);
 	gtk_widget_show_all (page->window);
-	for (spins = 0; spins < 2000 && find_named (page->box, "Exec") == NULL; spins++) {
+	end = test_deadline (4);
+	while (find_named (page->box, "Exec") == NULL && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}

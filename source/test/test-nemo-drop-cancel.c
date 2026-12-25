@@ -54,7 +54,6 @@ typedef struct {
 	gboolean asked;
 	gboolean done;
 	gboolean success;
-	GMainLoop *loop;
 } Drop;
 
 static void
@@ -64,9 +63,6 @@ drop_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean success, gpointer d
 
 	drop->done = TRUE;
 	drop->success = success;
-	if (g_main_loop_is_running (drop->loop)) {
-		g_main_loop_quit (drop->loop);
-	}
 }
 
 static gboolean
@@ -94,18 +90,6 @@ answer (gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
-static gboolean
-give_up (gpointer data)
-{
-	Drop *drop = data;
-
-	g_printerr ("FAIL the drop never finished\n");
-	failures++;
-	g_main_loop_quit (drop->loop);
-
-	return G_SOURCE_REMOVE;
-}
-
 /* What a drop of path onto folder does, with the question answered. A NULL
    folder is no target at all. */
 static Drop
@@ -117,30 +101,32 @@ run_drop (const char *path, const char *folder, GdkDragAction action,
 	Drop result;
 	GList *uris;
 	char *uri, *target;
-	guint answer_id, limit_id;
+	guint answer_id;
+	gint64 end;
 
 	drop->title = title;
 	drop->answer = reply;
-	drop->loop = g_main_loop_new (NULL, FALSE);
 	uri = g_filename_to_uri (path, NULL, NULL);
 	target = folder != NULL ? g_filename_to_uri (folder, NULL, NULL) : NULL;
 	uris = g_list_prepend (NULL, uri);
 
 	answer_id = g_timeout_add (50, answer, drop);
-	limit_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, drop);
+	end = test_deadline (JOB_TIMEOUT_SECONDS);
 
 	nemo_file_operations_copy_move (uris, NULL, target, action, NULL, drop_done, drop);
-	if (!drop->done) {
-		g_main_loop_run (drop->loop);
+	while (!drop->done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 
 	g_source_remove (answer_id);
 	result = *drop;
-	result.loop = NULL;
 	if (drop->done) {
-		g_source_remove (limit_id);
-		g_main_loop_unref (drop->loop);
 		g_free (drop);
+	} else {
+		g_printerr ("FAIL the drop never finished\n");
+		failures++;
 	}
 
 	g_list_free (uris);
@@ -261,13 +247,11 @@ check_empty (const char *tmp)
 	char *target = g_filename_to_uri (tmp, NULL, NULL);
 
 	for (gsize i = 0; i < G_N_ELEMENTS (actions); i++) {
-		Drop drop = { NULL, 0, FALSE, FALSE, FALSE, NULL };
+		Drop drop = { NULL, 0, FALSE, FALSE, FALSE };
 
-		drop.loop = g_main_loop_new (NULL, FALSE);
 		nemo_file_operations_copy_move (NULL, NULL, target, actions[i], NULL, drop_done, &drop);
 		check (drop.done);
 		check (!drop.success);
-		g_main_loop_unref (drop.loop);
 	}
 	g_free (target);
 }

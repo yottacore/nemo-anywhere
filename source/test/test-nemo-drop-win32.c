@@ -366,6 +366,7 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
       DWORD *entered, DWORD *done)
 {
 	DWORD effect = allowed;
+	gint64 end;
 
 	g_clear_pointer (&dropped, g_free);
 
@@ -388,7 +389,8 @@ drag (IDropTarget *target, IDataObject *data, DWORD allowed, POINTL pt,
 	check (IDropTarget_Drop (target, data, 0, pt, &effect) == S_OK);
 	*done = effect;
 	/* drag-data-received can come after 50 ms on a busy box */
-	for (int i = 0; i < 100 && dropped == NULL; i++) {
+	end = test_deadline (5);
+	while (dropped == NULL && g_get_monotonic_time () < end) {
 		spin (50);
 	}
 }
