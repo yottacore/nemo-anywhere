@@ -31,34 +31,47 @@ static gboolean fail_bookmarks_read = FALSE;
 static gint hold_next_load = 0;
 static gint load_parked = 0;
 static gint load_released = 0;
+/* Counted here and added to the failures at the end, since a parked thread is not the main one. */
+static gint never_released = 0;
+
+/* Every wait's limit, for a slow box. Worked out in main before any thread starts, since test_slowness isn't safe from 2 at once. */
+#define OP_TIMEOUT_SECONDS 30
+static gint64 op_timeout;
+
+/* Parks the thread it's called on until released, when armed. One wait only. */
+static void
+held (gint *armed, gint *parked, gint *released)
+{
+	gint64 give_up_at;
+
+	if (!g_atomic_int_compare_and_exchange (armed, 1, 0)) {
+		return;
+	}
+	give_up_at = g_get_monotonic_time () + op_timeout;
+	g_atomic_int_set (parked, 1);
+	while (!g_atomic_int_get (released) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (1000);
+	}
+	if (!g_atomic_int_get (released)) {
+		g_printerr ("FAIL: a load or a save held up was never let go\n");
+		g_atomic_int_inc (&never_released);
+	}
+}
 
 static gboolean
 test_load_contents (GFile *file, GCancellable *cancellable, char **contents,
 		    gsize *length, char **etag_out, GError **error)
 {
-	{
-		char *base = g_file_get_basename (file);
+	char *base = g_file_get_basename (file);
+	gboolean is_bookmarks = g_strcmp0 (base, "bookmarks") == 0;
 
-		if (g_strcmp0 (base, "bookmarks") == 0 && g_atomic_int_compare_and_exchange (&hold_next_load, 1, 0)) {
-			gint64 give_up_at = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
-
-			g_atomic_int_set (&load_parked, 1);
-			while (!g_atomic_int_get (&load_released) && g_get_monotonic_time () < give_up_at) {
-				g_usleep (1000);
-			}
-		}
-		g_free (base);
+	g_free (base);
+	if (is_bookmarks) {
+		held (&hold_next_load, &load_parked, &load_released);
 	}
-	if (fail_bookmarks_read) {
-		char *base = g_file_get_basename (file);
-		gboolean hit = g_strcmp0 (base, "bookmarks") == 0;
-
-		g_free (base);
-		if (hit) {
-			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED,
-					     "Permission denied");
-			return FALSE;
-		}
+	if (is_bookmarks && fail_bookmarks_read) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Permission denied");
+		return FALSE;
 	}
 	return g_file_load_contents (file, cancellable, contents, length, etag_out, error);
 }
@@ -106,14 +119,7 @@ test_replace_contents (GFile *file, const char *contents, gsize length, const ch
 		       gboolean make_backup, GFileCreateFlags flags, char **new_etag,
 		       GCancellable *cancellable, GError **error)
 {
-	if (g_atomic_int_compare_and_exchange (&hold_next_save, 1, 0)) {
-		gint64 give_up_at = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
-
-		g_atomic_int_set (&save_parked, 1);
-		while (!g_atomic_int_get (&save_released) && g_get_monotonic_time () < give_up_at) {
-			g_usleep (1000);
-		}
-	}
+	held (&hold_next_save, &save_parked, &save_released);
 	g_mutex_lock (&written_lock);
 	if (save_writes != NULL) {
 		g_ptr_array_add (save_writes, g_strndup (contents, length));
@@ -136,19 +142,19 @@ test_replace_contents (GFile *file, const char *contents, gsize length, const ch
 #undef nemo_bookmark_get_uri
 #undef nemo_bookmark_get_updated_metadata
 
-#define OP_TIMEOUT_SECONDS 30
+/* This program, for the second window. */
+static char *self;
 
 static const char *damaged = "[Scratch\nIconEmblems=emblem-important;\n";
 
 static void
 wait_for_ops (NemoBookmarkList *bookmarks)
 {
-	gint64 give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
+	gint64 give_up_at = g_get_monotonic_time () + op_timeout;
 
 	while (!g_queue_is_empty (bookmarks->pending_ops)) {
 		if (g_get_monotonic_time () > give_up_at) {
-			g_printerr ("FAIL: a bookmarks load or save didn't finish within %d seconds\n",
-				    OP_TIMEOUT_SECONDS);
+			g_printerr ("FAIL: a bookmarks load or save didn't finish within %d seconds\n", (int) (op_timeout / G_USEC_PER_SEC));
 			failures++;
 			return;
 		}
@@ -184,7 +190,7 @@ set_readable (const char *path, gboolean readable)
 }
 
 static void
-append_bookmark (NemoBookmarkList *bookmarks, const char *name)
+add_bookmark (NemoBookmarkList *bookmarks, const char *name)
 {
 	GFile *location = g_file_new_for_path (g_get_tmp_dir ());
 	NemoBookmark *bookmark = nemo_bookmark_new (location, name, NULL, NULL);
@@ -193,7 +199,46 @@ append_bookmark (NemoBookmarkList *bookmarks, const char *name)
 	nemo_bookmark_list_append (bookmarks, bookmark);
 	g_object_unref (bookmark);
 	g_object_unref (location);
+}
+
+/* And waits for its save. */
+static void
+append_bookmark (NemoBookmarkList *bookmarks, const char *name)
+{
+	add_bookmark (bookmarks, name);
 	wait_for_ops (bookmarks);
+}
+
+static void
+wait_flag (gint *flag)
+{
+	gint64 give_up_at = g_get_monotonic_time () + op_timeout;
+
+	while (!g_atomic_int_get (flag) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (1000);
+	}
+	check (g_atomic_int_get (flag));
+}
+
+/* For what the other window writes to say it got somewhere. */
+static void
+wait_for_file (const char *path)
+{
+	gint64 give_up_at = g_get_monotonic_time () + op_timeout;
+
+	while (!g_file_test (path, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
+		g_usleep (2000);
+	}
+	check (g_file_test (path, G_FILE_TEST_EXISTS));
+}
+
+static void
+remove_metadata (void)
+{
+	char *metadata = bookmark_metadata_path ();
+
+	g_remove (metadata);
+	g_free (metadata);
 }
 
 static void
@@ -236,7 +281,7 @@ check_unreadable (const char *path, const char *line)
 	check (text != NULL && strstr (text, "Scratch") != NULL && strstr (text, "Later") != NULL);
 	g_free (text);
 
-	g_remove (metadata);
+	remove_metadata ();
 	g_free (dir);
 	g_free (metadata);
 }
@@ -258,7 +303,6 @@ check_snapshot (const char *path, const char *line)
 	char *tmp_uri = tmp_dir_uri ();
 	char *held = g_strdup_printf ("%s%s B\n%s C\n", line, tmp_uri, tmp_uri);
 	char *after = g_strdup_printf ("%s C\n%s B\n", tmp_uri, tmp_uri);
-	gint64 give_up_at;
 	NemoBookmarkList *bookmarks;
 	char *text;
 
@@ -278,11 +322,7 @@ check_snapshot (const char *path, const char *line)
 	/* As 2 quick Delete presses and a drag in the Bookmarks window, with the first delete's save still going. */
 	g_atomic_int_set (&hold_next_save, 1);
 	nemo_bookmark_list_delete_item_at (bookmarks, 3);
-	give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
-	while (!g_atomic_int_get (&save_parked) && g_get_monotonic_time () < give_up_at) {
-		g_usleep (1000);
-	}
-	check (g_atomic_int_get (&save_parked));
+	wait_flag (&save_parked);
 	nemo_bookmark_list_delete_item_at (bookmarks, 0);
 	nemo_bookmark_list_move_item (bookmarks, 0, 2);
 	g_atomic_int_set (&save_released, 1);
@@ -306,23 +346,10 @@ check_snapshot (const char *path, const char *line)
 	check (g_strcmp0 (text, after) == 0);
 	g_free (text);
 
-	text = bookmark_metadata_path ();
-	g_remove (text);
-	g_free (text);
+	remove_metadata ();
 	g_free (after);
 	g_free (held);
 	g_free (tmp_uri);
-}
-
-static void
-wait_flag (gint *flag)
-{
-	gint64 give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
-
-	while (!g_atomic_int_get (flag) && g_get_monotonic_time () < give_up_at) {
-		g_usleep (1000);
-	}
-	check (g_atomic_int_get (flag));
 }
 
 static gboolean
@@ -353,15 +380,11 @@ static int
 child_add (const char *name, const char *loaded, const char *go)
 {
 	NemoBookmarkList *bookmarks = nemo_bookmark_list_get_default ();
-	gint64 give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
 
 	wait_for_ops (bookmarks);
 	check (g_file_set_contents (loaded, "", 0, NULL));
-	while (!g_file_test (go, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
-		g_usleep (2000);
-	}
 	/* Added any sooner, it isn't the late window's bookmark. */
-	check (g_file_test (go, G_FILE_TEST_EXISTS));
+	wait_for_file (go);
 	append_bookmark (bookmarks, name);
 
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
@@ -369,7 +392,7 @@ child_add (const char *name, const char *loaded, const char *go)
 
 /* Window B loaded before A saved its new bookmark, then adds one of its own. B's save used to write its list over A's, and A's watch, off during its save, took B's file as it was. */
 static void
-check_windows (const char *self, const char *path)
+check_windows (const char *path, G_GNUC_UNUSED const char *line)
 {
 	char *loaded = g_strconcat (path, ".loaded", NULL);
 	char *go = g_strconcat (path, ".go", NULL);
@@ -383,23 +406,12 @@ check_windows (const char *self, const char *path)
 	wait_for_ops (bookmarks);
 
 	g_atomic_int_set (&hold_next_save, 1);
-	{
-		GFile *location = g_file_new_for_path (g_get_tmp_dir ());
-		NemoBookmark *bookmark = nemo_bookmark_new (location, "A", NULL, NULL);
-
-		nemo_bookmark_list_append (bookmarks, bookmark);
-		g_object_unref (bookmark);
-		g_object_unref (location);
-	}
+	add_bookmark (bookmarks, "A");
 	wait_flag (&save_parked);
 
 	child = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, &error, self, "child-add", "B", loaded, go, NULL);
 	check (child != NULL);
-	give_up_at = g_get_monotonic_time () + OP_TIMEOUT_SECONDS * G_USEC_PER_SEC;
-	while (!g_file_test (loaded, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < give_up_at) {
-		g_usleep (2000);
-	}
-	check (g_file_test (loaded, G_FILE_TEST_EXISTS));
+	wait_for_file (loaded);
 
 	g_atomic_int_set (&save_released, 1);
 	wait_for_ops (bookmarks);
@@ -437,9 +449,7 @@ check_windows (const char *self, const char *path)
 	g_remove (go);
 	g_free (loaded);
 	g_free (go);
-	text = bookmark_metadata_path ();
-	g_remove (text);
-	g_free (text);
+	remove_metadata ();
 }
 
 /* Another window's save is read in while this window adds a bookmark. The load used to put the list it read over the one here. */
@@ -458,14 +468,7 @@ check_inflight (const char *path, const char *line)
 	g_atomic_int_set (&hold_next_load, 1);
 	nemo_bookmark_list_load_file (bookmarks);
 	wait_flag (&load_parked);
-	{
-		GFile *location = g_file_new_for_path (g_get_tmp_dir ());
-		NemoBookmark *bookmark = nemo_bookmark_new (location, "D", NULL, NULL);
-
-		nemo_bookmark_list_append (bookmarks, bookmark);
-		g_object_unref (bookmark);
-		g_object_unref (location);
-	}
+	add_bookmark (bookmarks, "D");
 	g_atomic_int_set (&load_released, 1);
 	wait_for_ops (bookmarks);
 
@@ -474,96 +477,25 @@ check_inflight (const char *path, const char *line)
 	check (has_name (text, "Scratch") && has_name (text, "X") && has_name (text, "D"));
 	g_free (text);
 
-	text = bookmark_metadata_path ();
-	g_remove (text);
-	g_free (text);
+	remove_metadata ();
 	g_free (theirs);
 	g_free (tmp_uri);
 }
 
-int
-main (int argc, char **argv)
+/* A metadata file that can't be read is set aside when the bookmarks are saved, or with fails, something is in the way and it stays where it is. */
+static void
+check_damaged (const char *path, gboolean fails)
 {
-	g_autofree char *tmpdir = NULL;
-	gboolean aside_fails, unreadable, snapshot;
+	g_autofree char *metadata = bookmark_metadata_path ();
+	g_autofree char *dir = g_path_get_dirname (metadata);
+	g_autofree char *aside = g_strconcat (metadata, ".bad", NULL);
+	g_autofree char *blocker = g_build_filename (aside, "in-the-way", NULL);
 	NemoBookmarkList *bookmarks;
-	GFile *file, *parent;
-	char *dir, *path, *uri, *line, *metadata, *aside, *blocker, *text;
+	char *text;
 
-	/* The second window of "windows", on the first one's config root. */
-	if (argc == 5 && strcmp (argv[1], "child-add") == 0) {
-		if (!gtk_init_check (&argc, &argv)) {
-			return EXIT_FAILURE;
-		}
-		nemo_global_preferences_init ();
-		return child_add (argv[2], argv[3], argv[4]);
-	}
-
-	if (argc < 2 || (strcmp (argv[1], "aside") != 0 && strcmp (argv[1], "aside-fails") != 0 &&
-			 strcmp (argv[1], "unreadable") != 0 && strcmp (argv[1], "snapshot") != 0 &&
-			 strcmp (argv[1], "windows") != 0 && strcmp (argv[1], "inflight") != 0)) {
-		g_printerr ("Syntax: %s aside|aside-fails|unreadable|snapshot|windows|inflight\n", argv[0]);
-		return EXIT_FAILURE;
-	}
-	aside_fails = strcmp (argv[1], "aside-fails") == 0;
-	unreadable = strcmp (argv[1], "unreadable") == 0;
-	snapshot = strcmp (argv[1], "snapshot") == 0;
-	main_thread = g_thread_self ();
-
-	tmpdir = test_scratch_config_home ("nemo-bookmark-metadata-XXXXXX");
-	g_assert (tmpdir != NULL);
-
-	/* A bookmark looks up its icon on the screen. */
-	if (!gtk_init_check (&argc, &argv)) {
-		g_print ("SKIP: no display\n");
-		return 77;
-	}
-	nemo_global_preferences_init ();
-
-	/* The metadata file is read only when there's a bookmarks file. */
-	file = nemo_bookmark_list_get_file ();
-	parent = g_file_get_parent (file);
-	dir = g_file_get_path (parent);
-	path = g_file_get_path (file);
-	uri = g_filename_to_uri (tmpdir, NULL, NULL);
-	line = g_strdup_printf ("%s Scratch\n", uri);
-	check (g_mkdir_with_parents (dir, 0700) == 0);
-	check (g_file_set_contents (path, line, -1, NULL));
-
-	if (unreadable || snapshot || strcmp (argv[1], "windows") == 0 || strcmp (argv[1], "inflight") == 0) {
-		if (unreadable) {
-			check_unreadable (path, line);
-		} else if (snapshot) {
-			check_snapshot (path, line);
-		} else if (strcmp (argv[1], "windows") == 0) {
-			char *self = g_canonicalize_filename (argv[0], NULL);
-
-			check_windows (self, path);
-			g_free (self);
-		} else {
-			check_inflight (path, line);
-		}
-		g_remove (path);
-		g_free (line);
-		g_free (uri);
-		g_free (path);
-		g_free (dir);
-		g_object_unref (parent);
-		g_object_unref (file);
-		if (failures == 0) {
-			g_print ("bookmark-metadata %s: all checks passed\n", argv[1]);
-		}
-		return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
-	}
-
-	metadata = bookmark_metadata_path ();
-	aside = g_strconcat (metadata, ".bad", NULL);
-	blocker = g_build_filename (aside, "in-the-way", NULL);
-	g_free (dir);
-	dir = g_path_get_dirname (metadata);
 	check (g_mkdir_with_parents (dir, 0700) == 0);
 	check (g_file_set_contents (metadata, damaged, -1, NULL));
-	if (aside_fails) {
+	if (fails) {
 		check (g_mkdir_with_parents (aside, 0700) == 0);
 		check (g_file_set_contents (blocker, "x", -1, NULL));
 	}
@@ -576,16 +508,13 @@ main (int argc, char **argv)
 	append_bookmark (bookmarks, "Added");
 	check (nemo_bookmark_list_length (bookmarks) == 2);
 
-	if (aside_fails) {
-		text = read_file (metadata);
-		check (g_strcmp0 (text, damaged) == 0);
-		g_free (text);
+	text = read_file (fails ? metadata : aside);
+	check (g_strcmp0 (text, damaged) == 0);
+	g_free (text);
+	if (fails) {
 		g_remove (blocker);
 		g_rmdir (aside);
 	} else {
-		text = read_file (aside);
-		check (g_strcmp0 (text, damaged) == 0);
-		g_free (text);
 		g_remove (aside);
 	}
 
@@ -594,20 +523,106 @@ main (int argc, char **argv)
 	check (text != NULL && strstr (text, "Added") != NULL);
 	g_free (text);
 
-	g_remove (metadata);
+	remove_metadata ();
+}
+
+static void
+check_aside (const char *path, G_GNUC_UNUSED const char *line)
+{
+	check_damaged (path, FALSE);
+}
+
+static void
+check_aside_fails (const char *path, G_GNUC_UNUSED const char *line)
+{
+	check_damaged (path, TRUE);
+}
+
+/* path is the bookmarks file, and line what it has to start with. */
+static const struct {
+	const char *name;
+	void      (*run) (const char *path, const char *line);
+} modes[] = {
+	{ "aside", check_aside },
+	{ "aside-fails", check_aside_fails },
+	{ "unreadable", check_unreadable },
+	{ "snapshot", check_snapshot },
+	{ "windows", check_windows },
+	{ "inflight", check_inflight },
+};
+
+/* The second window of "windows", on the first one's config root. */
+static int
+run_child (int argc, char **argv)
+{
+	op_timeout = (gint64) (OP_TIMEOUT_SECONDS * test_slowness () * G_USEC_PER_SEC);
+	if (!gtk_init_check (&argc, &argv)) {
+		return EXIT_FAILURE;
+	}
+	nemo_global_preferences_init ();
+	return child_add (argv[2], argv[3], argv[4]);
+}
+
+int
+main (int argc, char **argv)
+{
+	g_autofree char *tmpdir = NULL;
+	char slowness[G_ASCII_DTOSTR_BUF_SIZE];
+	GFile *file, *parent;
+	char *dir, *path, *uri, *line;
+	guint mode;
+
+	if (argc == 5 && strcmp (argv[1], "child-add") == 0) {
+		return run_child (argc, argv);
+	}
+
+	for (mode = 0; mode < G_N_ELEMENTS (modes) && g_strcmp0 (argv[1], modes[mode].name) != 0; mode++) {
+	}
+	if (mode == G_N_ELEMENTS (modes)) {
+		g_printerr ("Syntax: %s aside|aside-fails|unreadable|snapshot|windows|inflight\n", argv[0]);
+		return EXIT_FAILURE;
+	}
+	main_thread = g_thread_self ();
+
+	tmpdir = test_scratch_config_home ("nemo-bookmark-metadata-XXXXXX");
+	g_assert (tmpdir != NULL);
+	op_timeout = (gint64) (OP_TIMEOUT_SECONDS * test_slowness () * G_USEC_PER_SEC);
+
+	/* A bookmark looks up its icon on the screen. */
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
+	nemo_global_preferences_init ();
+
+	/* So the second window doesn't measure again. */
+	g_setenv ("NEMO_TEST_SLOWNESS", g_ascii_dtostr (slowness, sizeof slowness, test_slowness ()), TRUE);
+	self = g_canonicalize_filename (argv[0], NULL);
+
+	/* The metadata file is read only when there's a bookmarks file. */
+	file = nemo_bookmark_list_get_file ();
+	parent = g_file_get_parent (file);
+	dir = g_file_get_path (parent);
+	path = g_file_get_path (file);
+	uri = g_filename_to_uri (tmpdir, NULL, NULL);
+	line = g_strdup_printf ("%s Scratch\n", uri);
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_file_set_contents (path, line, -1, NULL));
+
+	modes[mode].run (path, line);
+	failures += g_atomic_int_get (&never_released);
+
 	g_remove (path);
-	g_free (blocker);
-	g_free (aside);
-	g_free (metadata);
 	g_free (line);
 	g_free (uri);
 	g_free (path);
 	g_free (dir);
+	g_free (self);
 	g_object_unref (parent);
 	g_object_unref (file);
 
 	if (failures == 0) {
-		g_print ("bookmark-metadata %s: all checks passed\n", argv[1]);
+		g_print ("bookmark-metadata %s: all checks passed\n", modes[mode].name);
 	}
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
