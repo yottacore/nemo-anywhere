@@ -75,7 +75,7 @@ static const char *line_7z;	/* in place of the default one */
 static guint programs_started;
 
 static gboolean
-host_remove_tree (gpointer      data,
+host_remove_tree (G_GNUC_UNUSED gpointer data,
 		  GFile        *file,
 		  GCancellable *cancellable)
 {
@@ -83,7 +83,6 @@ host_remove_tree (gpointer      data,
 	gboolean dir;
 	gboolean ok;
 
-	(void) data;
 	if (removals_fail) {
 		return FALSE;
 	}
@@ -104,21 +103,19 @@ host_remove_tree (gpointer      data,
 }
 
 static gboolean
-host_remove_own (gpointer data,
-		 GFile   *file)
+host_remove_own (G_GNUC_UNUSED gpointer data,
+		 GFile *file)
 {
-	(void) data;
 	return g_file_delete (file, NULL, NULL);
 }
 
 static void
-host_conflict (gpointer           data,
+host_conflict (G_GNUC_UNUSED gpointer data,
 	       const ArcConflict *question,
 	       ArcConflictAnswer *answer)
 {
 	const Answer *a;
 
-	(void) data;
 	conflicts_asked++;
 
 	for (a = answers; a != NULL && a->response != ARC_CONFLICT_CANCEL; a++) {
@@ -148,11 +145,9 @@ host_conflict (gpointer           data,
 }
 
 static char *
-host_password (gpointer    data,
-	       const char *name)
+host_password (G_GNUC_UNUSED gpointer data,
+	       G_GNUC_UNUSED const char *name)
 {
-	(void) data;
-	(void) name;
 	if (password_list != NULL && password_list[passwords_asked] != NULL) {
 		return g_strdup (password_list[passwords_asked++]);
 	}
@@ -161,12 +156,10 @@ host_password (gpointer    data,
 }
 
 static void
-host_error (gpointer    data,
-	    const char *primary,
+host_error (G_GNUC_UNUSED gpointer data,
+	    G_GNUC_UNUSED const char *primary,
 	    const char *details)
 {
-	(void) data;
-	(void) primary;
 	g_free (last_details);
 	last_details = g_strdup (details);
 	errors_shown++;
@@ -1824,8 +1817,8 @@ check_staged_junction (void)
 #endif
 
 int
-main (int    argc,
-      char **argv)
+main (G_GNUC_UNUSED int argc,
+      G_GNUC_UNUSED char **argv)
 {
 	GError *error = NULL;
 	char *made;
@@ -1834,9 +1827,6 @@ main (int    argc,
 	if (argc > 1 && strcmp (argv[1], "x") == 0) {
 		return stand_in_7z (argc, argv);
 	}
-#else
-	(void) argc;
-	(void) argv;
 #endif
 
 	made = test_scratch_dir ("arc-extract-safety-XXXXXX", &error);

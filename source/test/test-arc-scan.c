@@ -363,9 +363,8 @@ blind_finalize (GObject *object)
 }
 
 static void
-blind_init (Blind *self)
+blind_init (G_GNUC_UNUSED Blind *self)
 {
-	(void) self;
 }
 
 static void
@@ -1155,14 +1154,11 @@ check_list_canceled (void)
 }
 
 int
-main (int    argc,
-      char **argv)
+main (G_GNUC_UNUSED int argc,
+      G_GNUC_UNUSED char **argv)
 {
 	GError *error = NULL;
 	char *made;
-
-	(void) argc;
-	(void) argv;
 
 	made = test_scratch_dir ("arc-scan-XXXXXX", &error);
 	if (made == NULL) {
