@@ -39,7 +39,8 @@
 #ifdef GDK_WINDOWING_X11
 #include <signal.h>
 #include <gdk/gdkx.h>
-#include <X11/Xatom.h>
+
+#include "test-x11-window.h"
 #endif
 
 #include <libnemo-private/nemo-archive.h>
@@ -107,29 +108,6 @@ find_dialog (void)
 	return dialog;
 }
 
-#ifdef GDK_WINDOWING_X11
-static gboolean
-has_window_manager (Display *xdisplay)
-{
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean found;
-
-	found = XGetWindowProperty (xdisplay, DefaultRootWindow (xdisplay),
-				    XInternAtom (xdisplay, "_NET_SUPPORTING_WM_CHECK", False),
-				    0, 1, False, XA_WINDOW, &type, &format, &count, &after,
-				    &data) == Success &&
-		data != NULL && count == 1;
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return found;
-}
-#endif
-
 /* With no window manager the dialog has no frame, and a test that left the
    frame out would pass there and fail on every real desktop. So the private
    display gets one. */
@@ -147,7 +125,7 @@ start_window_manager (void)
 		return 0;
 	}
 	xdisplay = gdk_x11_display_get_xdisplay (display);
-	if (has_window_manager (xdisplay)) {
+	if (test_x11_has_window_manager (xdisplay)) {
 		return 0;
 	}
 	if (!g_spawn_async (NULL, argv, NULL,
@@ -156,10 +134,10 @@ start_window_manager (void)
 		g_print ("no openbox; the dialog has no frame here\n");
 		return 0;
 	}
-	for (i = 0; i < limit && !has_window_manager (xdisplay); i++) {
+	for (i = 0; i < limit && !test_x11_has_window_manager (xdisplay); i++) {
 		g_usleep (50000);
 	}
-	check (has_window_manager (xdisplay));
+	check (test_x11_has_window_manager (xdisplay));
 #endif
 	return pid;
 }

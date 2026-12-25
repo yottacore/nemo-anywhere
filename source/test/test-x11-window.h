@@ -97,6 +97,24 @@ test_x11_title (Display *display, Window window)
 	return title;
 }
 
+static inline gboolean
+test_x11_has_window_manager (Display *display)
+{
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char *data = NULL;
+	gboolean found;
+
+	found = XGetWindowProperty (display, DefaultRootWindow (display), XInternAtom (display, "_NET_SUPPORTING_WM_CHECK", False), 0, 1, False, XA_WINDOW,
+				    &type, &format, &count, &after, &data) == Success && data != NULL && count == 1;
+	if (data != NULL) {
+		XFree (data);
+	}
+
+	return found;
+}
+
 /* What the window manager sends when the close button is clicked. */
 static inline gboolean
 test_x11_close (Display *display, GPid pid)
