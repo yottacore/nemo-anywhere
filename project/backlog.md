@@ -35,6 +35,39 @@ Round target: rc.1
 
 ## Issues
 
+- About 40 tests build the environment for a program they start by hand
+	- ID: 2026122418400245
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-184002
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Most leave out the temp folder that test_scratch_tmp_environ is for. One test_scratch_environ in test-scratch.c would do it.
+
+- 24 tests have their own timer around the main loop
+	- ID: 2026122418400111
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-184001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Many have a fixed 20 or 30 seconds, which a loaded or emulated box can pass. Move them to test_main_until as each file is next worked on.
+
+- A rar with a read-only folder in it can't be extracted by rar
+	- ID: 2026122418395504
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183955
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It fails with Permission denied, since the files can't be moved out of the read-only copy in staging. A second try after a wrong password reuses that copy, and fails the same way with the right one.
+
 - A wrong password on a 7z with encrypted names ends in rar's message
 	- ID: 2026122418313397
 	- Type: Bug
