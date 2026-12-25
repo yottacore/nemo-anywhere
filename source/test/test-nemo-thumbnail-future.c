@@ -38,46 +38,11 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-static gboolean
-save_picture (const char *path, guint32 fill)
-{
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 300, 200);
-	gboolean saved;
-
-	gdk_pixbuf_fill (pixbuf, fill);
-	saved = gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL);
-	g_object_unref (pixbuf);
-
-	return saved;
-}
-
-static gboolean
-set_mtime (const char *path, gint64 secs_from_now)
-{
-	g_autoptr (GFile) location = g_file_new_for_path (path);
-
-	return g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-					    (guint64) (g_get_real_time () / G_USEC_PER_SEC + secs_from_now),
-					    G_FILE_QUERY_INFO_NONE, NULL, NULL);
-}
-
-/* The thumbnail thread alone, never the main loop, so a job put off for being
-   new isn't tried again in here. */
-static gboolean
-wait_until_stored (NemoCacheDb *db, const char *uri, int limit_ms)
-{
-	for (int waited = 0; waited < limit_ms; waited += 10) {
-		if (nemo_cache_db_thumbnail_stats (db, uri, NULL, NULL)) {
-			return TRUE;
-		}
-		g_usleep (10 * 1000);
-	}
-
-	return FALSE;
-}
 
 static NemoFile *
 loaded_file (const char *path)
@@ -92,7 +57,6 @@ main (int argc, char **argv)
 {
 	g_autofree char *tmp = NULL;
 	g_autofree char *dir = NULL;
-	g_autofree char *dir_uri = NULL;
 	g_autofree char *ahead = NULL;
 	g_autofree char *fresh = NULL;
 	g_autofree char *ahead_uri = NULL;
@@ -101,36 +65,23 @@ main (int argc, char **argv)
 	NemoFile *ahead_file, *fresh_file;
 	NemoCacheDb *db;
 	gint64 saved_at;
-	int client, i;
 
 	tmp = test_scratch_config_home ("nemo-thumbnail-future-XXXXXX");
 
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS, 1);
+	test_thumbnail_start (&argc, &argv, 1);
 
 	dir = g_build_filename (tmp, "pictures", NULL);
 	check (g_mkdir (dir, 0755) == 0);
 	ahead = g_build_filename (dir, "next year.png", NULL);
 	fresh = g_build_filename (dir, "just saved.png", NULL);
-	check (save_picture (ahead, 0x336699ff));
-	check (save_picture (fresh, 0x993366ff));
-	check (set_mtime (ahead, 365 * 24 * 3600));
+	test_picture_save (ahead, "png", 300, 200, 0x336699ff);
+	test_picture_save (fresh, "png", 300, 200, 0x993366ff);
+	check (test_set_mtime (ahead, g_get_real_time () / G_USEC_PER_SEC + 365 * 24 * 3600));
 	/* a second ahead, so it stays new 3 s rather than 2 */
-	check (set_mtime (fresh, 1));
+	check (test_set_mtime (fresh, g_get_real_time () / G_USEC_PER_SEC + 1));
 	saved_at = g_get_monotonic_time ();
 
-	dir_uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (dir_uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 
 	ahead_file = loaded_file (ahead);
 	fresh_file = loaded_file (fresh);
@@ -148,7 +99,7 @@ main (int argc, char **argv)
 
 		nemo_create_thumbnail (fresh_file, 128);
 		nemo_create_thumbnail (ahead_file, 128);
-		check (wait_until_stored (db, ahead_uri, 20000));
+		check (test_thumbnail_stored (db, ahead_uri, 20));
 		if (still_new) {
 			check (!nemo_cache_db_thumbnail_stats (db, fresh_uri, NULL, NULL));
 		} else {
@@ -158,8 +109,7 @@ main (int argc, char **argv)
 
 	nemo_file_unref (fresh_file);
 	nemo_file_unref (ahead_file);
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

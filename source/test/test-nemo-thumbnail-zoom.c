@@ -43,6 +43,10 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-main-loop.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -77,46 +81,17 @@ run_gated_thumbnailer (const char *gate_dir, const char *input, const char *outp
 }
 
 static gboolean
-spin_until_exists (const char *path, int limit_ms)
+wait_until_exists (const char *path, double seconds)
 {
-	int spins;
+	gint64 end = test_deadline (seconds);
 
-	for (spins = 0; spins < limit_ms && !g_file_test (path, G_FILE_TEST_EXISTS); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
+	while (!g_file_test (path, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 
 	return g_file_test (path, G_FILE_TEST_EXISTS);
-}
-
-static void
-spin (int ms)
-{
-	int spins;
-
-	for (spins = 0; spins < ms; spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-}
-
-static gboolean
-spin_until_held_at (NemoFile *file, int longest, int limit_ms)
-{
-	int spins;
-
-	for (spins = 0; spins < limit_ms; spins++) {
-		GdkPixbuf *held = file->details->thumbnail;
-
-		if (held != NULL && !file->details->is_thumbnailing &&
-		    MAX (gdk_pixbuf_get_width (held), gdk_pixbuf_get_height (held)) >= longest) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-
-	return FALSE;
 }
 
 static void
@@ -133,17 +108,17 @@ test_zoom_during_render (NemoFile *file, const char *gate_dir)
 
 	nemo_thumbnail_render_ahead (list, 128);
 	nemo_file_set_load_deferred_attrs (file, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-	check (spin_until_exists (started_small, 10000));
+	check (wait_until_exists (started_small, 10));
 
 	/* The view zooms in while the small one is still being made. The feeder
 	   is its own thread; give it the moment it needs to take the ask. */
 	nemo_thumbnail_render_ahead (list, 512);
-	spin (300);
+	test_main_run_for (300);
 
 	check (g_file_set_contents (open, "", 0, NULL));
 
-	check (spin_until_held_at (file, 512, 10000));
-	spin (300);
+	check (test_thumbnail_wait (file, 512, 10));
+	test_main_run_for (300);
 
 	nemo_thumbnail_file_id (file, &id);
 	check (nemo_cache_db_thumbnail_lookup (nemo_cache_db_get (), uri, &id, &record, NULL));
@@ -160,18 +135,14 @@ main (int argc, char **argv)
 	g_autofree char *tmp = NULL;
 	g_autofree char *dir = NULL;
 	g_autofree char *path = NULL;
-	g_autofree char *uri = NULL;
 	g_autofree char *file_uri = NULL;
 	g_autofree char *gate_dir = NULL;
 	g_autofree char *thumbnailers = NULL;
 	g_autofree char *self = NULL;
 	g_autofree char *entry = NULL;
 	g_autofree char *entry_path = NULL;
-	g_autoptr (GFile) location = NULL;
-	GdkPixbuf *pixbuf;
 	NemoDirectory *directory;
 	NemoFile *file;
-	int client, i;
 
 	if (argc == 6 && g_strcmp0 (argv[1], "--gate") == 0) {
 		return run_gated_thumbnailer (argv[2], argv[3], argv[4], argv[5]);
@@ -194,36 +165,15 @@ main (int argc, char **argv)
 	entry_path = g_build_filename (thumbnailers, "gate.thumbnailer", NULL);
 	check (g_file_set_contents (entry_path, entry, -1, NULL));
 
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
-
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS, 1);
+	test_thumbnail_start (&argc, &argv, 1);
 
 	/* Bigger than the zoomed size, or the small picture is all there is. */
 	path = g_build_filename (dir, "photo.png", NULL);
-	pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 1200, 800);
-	gdk_pixbuf_fill (pixbuf, 0x336699ff);
-	check (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
-	g_object_unref (pixbuf);
-
+	test_picture_save (path, "png", 1200, 800, 0x336699ff);
 	/* Or it is left alone for being changed in the last 2 seconds. */
-	location = g_file_new_for_path (path);
-	check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-					    (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 3600,
-					    G_FILE_QUERY_INFO_NONE, NULL, NULL));
+	check (test_set_mtime (path, g_get_real_time () / G_USEC_PER_SEC - 3600));
 
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 
 	file_uri = g_filename_to_uri (path, NULL, NULL);
 	file = nemo_file_get_by_uri (file_uri);
@@ -231,8 +181,7 @@ main (int argc, char **argv)
 	test_zoom_during_render (file, gate_dir);
 
 	nemo_file_unref (file);
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	if (failures == 0)
 		g_print ("nemo-thumbnail-zoom: all checks passed\n");

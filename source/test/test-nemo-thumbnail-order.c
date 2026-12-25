@@ -40,6 +40,10 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-main-loop.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -85,11 +89,12 @@ start_counting (void)
 static gboolean
 wait_for_all (void)
 {
-	int spins;
+	gint64 end = test_deadline (10);
 
-	for (spins = 0; spins < 10000 && finished_count < COUNT; spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
+	while (finished_count < COUNT && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 	counting = FALSE;
 
@@ -109,18 +114,6 @@ finished_in_order (void)
 	}
 
 	return finished_count == COUNT;
-}
-
-/* Big enough that making one takes a moment, and each one different, or the
- * store takes them for copies of one file. */
-static void
-write_image (const char *path, int n)
-{
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 600 + n, 400);
-
-	gdk_pixbuf_fill (pixbuf, 0x336699ff + (n << 8));
-	check (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
-	g_object_unref (pixbuf);
 }
 
 static GList *
@@ -189,22 +182,6 @@ test_zoomed_in (void)
 	check (finished_in_order ());
 }
 
-static gboolean
-spin_until_thumbnail (NemoFile *file, int limit_ms)
-{
-	int spins;
-
-	for (spins = 0; spins < limit_ms; spins++) {
-		if (file->details->thumbnail != NULL) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-
-	return file->details->thumbnail != NULL;
-}
-
 /* Stored on an earlier visit, but still waiting in the queue: scrolling to
  * it doesn't read it out of turn. */
 static void
@@ -217,28 +194,13 @@ test_stored_waits_its_turn (void)
 
 	nemo_file_set_is_thumbnailing (file, TRUE);
 	nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
-	check (!spin_until_thumbnail (file, 300));
+	test_main_run_for (300);
+	check (file->details->thumbnail == NULL);
 
 	/* Its turn came. */
 	nemo_file_set_is_thumbnailing (file, FALSE);
 	nemo_file_invalidate_attributes (file, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
-	check (spin_until_thumbnail (file, 5000));
-}
-
-static gboolean
-wait_for_thumbnail (NemoFile *file)
-{
-	int spins;
-
-	for (spins = 0; spins < 5000; spins++) {
-		if (file->details->thumbnail != NULL && !file->details->is_thumbnailing) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-
-	return FALSE;
+	check (test_thumbnail_wait (file, 0, 5));
 }
 
 static guint8
@@ -272,7 +234,7 @@ test_same_size_and_time (const char *dir_uri)
 	nemo_thumbnail_render_ahead (list, 128);
 	g_list_free (list);
 	nemo_file_set_load_deferred_attrs (red, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-	check (wait_for_thumbnail (red));
+	check (test_thumbnail_wait (red, 0, 5));
 
 	/* The draw path in a folder that isn't queued has no checksum, so it may show red's picture for blue. That guess mustn't stick (2026112815520014). */
 	nemo_thumbnail_file_id (blue, &id);
@@ -283,7 +245,7 @@ test_same_size_and_time (const char *dir_uri)
 	nemo_thumbnail_render_ahead (list, 128);
 	g_list_free (list);
 	nemo_file_set_load_deferred_attrs (blue, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-	check (wait_for_thumbnail (blue));
+	check (test_thumbnail_wait (blue, 0, 5));
 
 	check (red->details->thumbnail != NULL && red_of (red) > 200);
 	check (blue->details->thumbnail != NULL && red_of (blue) < 50);
@@ -302,53 +264,37 @@ test_same_size_and_time (const char *dir_uri)
 	nemo_file_unref (blue);
 }
 
-int
-main (int argc, char **argv)
+static void
+make_shots (const char *dir)
 {
-	g_autofree char *tmp = NULL;
-	g_autofree char *dir = NULL;
-	g_autofree char *uri = NULL;
-	NemoDirectory *directory;
-	guint64 twin_time;
-	int client, i;
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+	int i;
 
-	/* before GTK, which reads its settings through the cached config dir */
-	tmp = test_scratch_config_home ("nemo-thumbnail-order-XXXXXX");
-
-	gtk_init_check (&argc, &argv);
-
-	nemo_global_preferences_init ();
-
-	/* Or the first files are read before anything is drawn. */
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS, 1);
-
-	dir = g_build_filename (tmp, "pictures", NULL);
-	check (g_mkdir (dir, 0755) == 0);
-
-	/* Back-dated, or a picture changed in the last 2 seconds is left
-	   alone in case it is still being written. */
 	for (i = 0; i < COUNT; i++) {
 		g_autofree char *name = g_strdup_printf ("shot-%02d.png", i);
 		g_autofree char *path = g_build_filename (dir, name, NULL);
-		g_autoptr (GFile) location = g_file_new_for_path (path);
 
-		write_image (path, i);
-		check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-						    (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 3600 - i,
-						    G_FILE_QUERY_INFO_NONE, NULL, NULL));
+		/* Big enough that making one takes a moment, and each one different, or the store takes them for copies of one file. */
+		test_picture_save (path, "png", 600 + i, 400, 0x336699ff + ((guint32) i << 8));
+		/* Back-dated, or a picture changed in the last 2 seconds is left alone in case it is still being written. */
+		check (test_set_mtime (path, now - 3600 - i));
 	}
+}
 
-	/* Both get one time read up front, or a second can tick over between
-	   them. */
+/* For test_same_size_and_time. */
+static void
+make_twins (const char *dir)
+{
+	/* Both get one time read up front, or a second can tick over between them. */
+	gint64 twin_time = g_get_real_time () / G_USEC_PER_SEC - 7200;
+	int i;
+
 	if (!test_pixbuf_writes ("bmp")) {
 		twin_ext = "png";
 	}
-	twin_time = (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 7200;
 	for (i = 0; i < 2; i++) {
 		g_autofree char *name = g_strdup_printf ("twin-%c.%s", i == 0 ? 'a' : 'b', twin_ext);
 		g_autofree char *path = g_build_filename (dir, name, NULL);
-		g_autoptr (GFile) location = g_file_new_for_path (path);
 		GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 300, 200);
 
 		gdk_pixbuf_fill (pixbuf, i == 0 ? 0xff0000ff : 0x0000ffff);
@@ -358,21 +304,32 @@ main (int argc, char **argv)
 			check (gdk_pixbuf_save (pixbuf, path, "png", NULL, "compression", "0", NULL));
 		}
 		g_object_unref (pixbuf);
-		check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED, twin_time,
-						    G_FILE_QUERY_INFO_NONE, NULL, NULL));
+		check (test_set_mtime (path, twin_time));
 	}
+}
+
+int
+main (int argc, char **argv)
+{
+	g_autofree char *tmp = NULL;
+	g_autofree char *dir = NULL;
+	g_autofree char *uri = NULL;
+	NemoDirectory *directory;
+	int i;
+
+	/* before GTK, which reads its settings through the cached config dir */
+	tmp = test_scratch_config_home ("nemo-thumbnail-order-XXXXXX");
+
+	test_thumbnail_start (&argc, &argv, 1);
+
+	dir = g_build_filename (tmp, "pictures", NULL);
+	check (g_mkdir (dir, 0755) == 0);
+
+	make_shots (dir);
+	make_twins (dir);
 
 	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 
 	for (i = 0; i < COUNT; i++) {
 		g_autofree char *name = g_strdup_printf ("%s/shot-%02d.png", uri, i);
@@ -390,8 +347,7 @@ main (int argc, char **argv)
 		g_signal_handlers_disconnect_by_func (files[i], file_changed, GINT_TO_POINTER (i));
 		nemo_file_unref (files[i]);
 	}
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	if (failures == 0)
 		g_print ("nemo-thumbnail-order: all checks passed\n");

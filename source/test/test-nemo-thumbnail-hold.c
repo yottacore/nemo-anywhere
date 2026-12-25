@@ -43,23 +43,24 @@
 #include <libnemo-private/nemo-thumbnail-memory.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 static gboolean
 wait_until (gboolean (*done) (NemoFile *), NemoFile *file)
 {
-	int spins;
+	gint64 end = test_deadline (10);
 
-	for (spins = 0; spins < 5000; spins++) {
-		if (done (file)) {
-			return TRUE;
+	while (!done (file) && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
 		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
 	}
 
-	return FALSE;
+	return done (file);
 }
 
 static gboolean
@@ -74,15 +75,24 @@ has_thumbnail (NemoFile *file)
 	return file->details->thumbnail != NULL;
 }
 
-/* Each one different, or the store takes them for copies of one file. */
+/* The fifth keeps today's date. */
 static void
-write_image (const char *path, int n)
+make_shots (const char *dir)
 {
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 40 + n, 30);
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+	int i;
 
-	gdk_pixbuf_fill (pixbuf, 0x336699ff + (n << 8));
-	check (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
-	g_object_unref (pixbuf);
+	for (i = 0; i < 5; i++) {
+		g_autofree char *name = g_strdup_printf ("shot-%d.png", i);
+		g_autofree char *path = g_build_filename (dir, name, NULL);
+
+		/* Each one different, or the store takes them for copies of one file. */
+		test_picture_save (path, "png", 40 + i, 30, 0x336699ff + ((guint32) i << 8));
+		/* A picture changed in the last 2 seconds is left alone in case it is still being written. Back-dating them skips the wait. */
+		if (i < 4) {
+			check (test_set_mtime (path, now - 3600 - i));
+		}
+	}
 }
 
 /* Only this theme is searched, so what a file shows doesn't hang on what the
@@ -97,7 +107,6 @@ use_own_icon_theme (const char *tmp)
 	g_autofree char *picture = g_build_filename (dir, "image-x-generic.png", NULL);
 	g_autofree char *hicolor = g_build_filename (root, "hicolor", NULL);
 	g_autofree char *hicolor_index = g_build_filename (hicolor, "index.theme", NULL);
-	GdkPixbuf *pixbuf;
 
 	check (g_mkdir_with_parents (dir, 0755) == 0);
 	check (g_file_set_contents (index,
@@ -117,10 +126,7 @@ use_own_icon_theme (const char *tmp)
 	check (g_mkdir_with_parents (hicolor, 0755) == 0);
 	check (g_file_set_contents (hicolor_index, "[Icon Theme]\nName=Hicolor\nDirectories=\n", -1, NULL));
 
-	pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, TRUE, 8, 64, 64);
-	gdk_pixbuf_fill (pixbuf, 0x808080ff);
-	check (gdk_pixbuf_save (pixbuf, picture, "png", NULL, NULL));
-	g_object_unref (pixbuf);
+	test_picture_save (picture, "png", 64, 64, 0x808080ff);
 
 	gtk_icon_theme_set_search_path (gtk_icon_theme_get_default (), (const char **) &root, 1);
 	g_object_set (gtk_settings_get_default (), "gtk-icon-theme-name", "hold-test", NULL);
@@ -296,12 +302,6 @@ test_ahead (NemoFile *off_screen, NemoFile *scrolled_in)
 	nemo_file_forget_held_thumbnail (off_screen);
 }
 
-static gboolean
-holds_picture (NemoFile *file)
-{
-	return file->details->thumbnail != NULL && !nemo_file_is_thumbnailing (file);
-}
-
 /* With room, a file never on screen holds its picture as soon as it is made,
  * and one made on an earlier visit is read back in its turn. So scrolling
  * finds both drawn already. */
@@ -321,8 +321,8 @@ test_ahead_held (NemoFile *made_now, NemoFile *made_before)
 	nemo_thumbnail_render_ahead (files, 128);
 	g_list_free (files);
 
-	check (wait_until (holds_picture, made_before));
-	check (wait_until (holds_picture, made_now));
+	check (test_thumbnail_wait (made_before, 0, 10));
+	check (test_thumbnail_wait (made_now, 0, 10));
 	check (nemo_file_get_load_deferred_attrs (made_now) == NEMO_FILE_LOAD_DEFERRED_ATTRS_NO);
 	check (nemo_thumbnail_memory_bytes () > 0);
 }
@@ -359,52 +359,20 @@ main (int argc, char **argv)
 	NemoDirectory *directory;
 	NemoFile *files[4];
 	NemoFile *limited;
-	int client, i;
+	int i;
 
 	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-hold-XXXXXX");
 
-	gtk_init_check (&argc, &argv);
-
+	test_thumbnail_start (&argc, &argv, 0);
 	use_own_icon_theme (tmp);
-	nemo_global_preferences_init ();
-
-	/* Or the first files in a folder are asked about before anything is
-	   drawn, and none of them count as off screen. */
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
 
 	dir = g_build_filename (tmp, "pictures", NULL);
 	check (g_mkdir (dir, 0755) == 0);
-	for (i = 0; i < 5; i++) {
-		g_autofree char *name = g_strdup_printf ("shot-%d.png", i);
-		g_autofree char *path = g_build_filename (dir, name, NULL);
-
-		write_image (path, i);
-	}
-
-	/* A picture changed in the last 2 seconds is left alone in case it is
-	   still being written. Back-dating them skips the wait. */
-	for (i = 0; i < 4; i++) {
-		g_autofree char *name = g_strdup_printf ("shot-%d.png", i);
-		g_autofree char *path = g_build_filename (dir, name, NULL);
-		g_autoptr (GFile) location = g_file_new_for_path (path);
-
-		check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-						    (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 3600 - i,
-						    G_FILE_QUERY_INFO_NONE, NULL, NULL));
-	}
+	make_shots (dir);
 
 	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 
 	for (i = 0; i < 4; i++) {
 		g_autofree char *name = g_strdup_printf ("%s/shot-%d.png", uri, i);
@@ -429,8 +397,7 @@ main (int argc, char **argv)
 	for (i = 0; i < 4; i++) {
 		nemo_file_unref (files[i]);
 	}
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
 	if (failures == 0)
 		g_print ("nemo-thumbnail-hold: all checks passed\n");

@@ -17,6 +17,7 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -64,18 +65,11 @@ self_command (const char *self)
 static char *
 write_image (const char *name, int width, int height)
 {
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
-	char *path = g_build_filename (work_dir, name, NULL);
-	char *uri;
+	g_autofree char *path = g_build_filename (work_dir, name, NULL);
 
-	gdk_pixbuf_fill (pixbuf, 0x336699ff);
-	gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL);
-	g_object_unref (pixbuf);
+	test_picture_save (path, "png", width, height, 0x336699ff);
 
-	uri = g_filename_to_uri (path, NULL, NULL);
-	g_free (path);
-
-	return uri;
+	return g_filename_to_uri (path, NULL, NULL);
 }
 
 /* a helper that never exits */

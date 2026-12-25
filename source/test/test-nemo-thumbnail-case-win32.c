@@ -42,6 +42,7 @@
 #include <libnemo-private/nemo-file-private.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -66,19 +67,6 @@ seen_file (const char *path)
 	return file;
 }
 
-static gboolean
-write_image (const char *path, const char *format)
-{
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 4, 4);
-	gboolean ok;
-
-	gdk_pixbuf_fill (pixbuf, 0x336699ff);
-	ok = gdk_pixbuf_save (pixbuf, path, format, NULL, NULL);
-	g_object_unref (pixbuf);
-
-	return ok;
-}
-
 static void
 expect (const char *dir, const char *name, const char *format, gboolean want)
 {
@@ -86,7 +74,7 @@ expect (const char *dir, const char *name, const char *format, gboolean want)
 	NemoFile *file;
 
 	if (format != NULL) {
-		check (write_image (path, format));
+		test_picture_save (path, format, 4, 4, 0x336699ff);
 	} else {
 		check (g_file_set_contents (path, "not a picture", -1, NULL));
 	}
