@@ -102,8 +102,7 @@ add_hard_link_entry (struct archive *a,
 	archive_entry_free (entry);
 }
 
-/* A folder with a file at its root and one a level down, plus an entry whose
-   stored path climbs out of wherever it is unpacked. */
+/* A folder with a file at its root and one a level down, plus an entry whose stored path climbs out of wherever it is unpacked. */
 static void
 write_test_zip (const char *path)
 {
@@ -188,8 +187,7 @@ check_here_layout (const char *tmp,
 	g_mkdir_with_parents (dest, 0700);
 	run_job (archive_path, dest, NEMO_EXTRACT_HERE, window);
 
-	/* The archive has a folder, so unpacking here produces that folder
-	   rather than its contents loose. */
+	/* The archive has a folder, so unpacking here produces that folder rather than its contents loose. */
 	one = g_build_filename (dest, "photos", "one.txt", NULL);
 	two = g_build_filename (dest, "photos", "sub", "two.txt", NULL);
 	check (g_file_test (one, G_FILE_TEST_IS_REGULAR));
@@ -197,8 +195,7 @@ check_here_layout (const char *tmp,
 	check_contents (one, "first");
 	check_contents (two, "second");
 
-	/* The climbing entry stayed inside the folder that was picked, and
-	   nothing appeared beside it. */
+	/* The climbing entry stayed inside the folder that was picked, and nothing appeared beside it. */
 	escaped = g_build_filename (dest, "escape.txt", NULL);
 	outside = g_build_filename (tmp, "escape.txt", NULL);
 	check (g_file_test (escaped, G_FILE_TEST_IS_REGULAR));
@@ -254,10 +251,7 @@ check_subfolder_layout (const char *tmp,
 	g_mkdir_with_parents (dest, 0700);
 	run_job (archive_path, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
 
-	/* A folder named after the archive, containing what the archive does -
-	   here that is the archive's own "photos" folder, one level further in.
-	   The layout is literal on purpose: what it is for is an archive that
-	   would otherwise scatter, and guessing would make it unpredictable. */
+	/* A folder named after the archive, containing what the archive does - here that is the archive's own "photos" folder, one level further in. The layout is literal on purpose: what it is for is an archive that would otherwise scatter, and guessing would make it unpredictable. */
 	one = g_build_filename (dest, "photos", "photos", "one.txt", NULL);
 	check (g_file_test (one, G_FILE_TEST_IS_REGULAR));
 	check_contents (one, "first");
@@ -455,9 +449,7 @@ check_rar_volumes (const char *tmp,
 	g_free (rar);
 }
 
-/* A tar's hard link names a file it already unpacked, which gets copied. That
-   file is no conflict, so nothing is asked. When the file went in under
-   another name, the link is copied from that one. */
+/* A tar's hard link names a file it already unpacked, which gets copied. That file is no conflict, so nothing is asked. When the file went in under another name, the link is copied from that one. */
 static void
 check_hard_links (const char *tmp,
 		  GtkWidget  *window)
@@ -527,8 +519,7 @@ check_hard_links (const char *tmp,
 	g_free (archive);
 }
 
-/* Names that leave nothing once the archive suffix is off, each unpacked
-   beside itself into a folder of its own. */
+/* Names that leave nothing once the archive suffix is off, each unpacked beside itself into a folder of its own. */
 static void
 check_folder_fallback (const char *tmp,
 		       GtkWidget  *window)
@@ -596,8 +587,7 @@ rename_in (const char *dir, const char *from, const char *to)
 	g_free (from_path);
 }
 
-/* Fills in the password when it is asked for. Anything else but a message,
-   which take_messages reads, is refused. */
+/* Fills in the password when it is asked for. Anything else but a message, which take_messages reads, is refused. */
 static gboolean
 answer_password (gpointer data)
 {
@@ -780,8 +770,7 @@ main (int argc, char *argv[])
 	char *archive_path;
 	char *config_home;
 
-	/* Unpacking through a command clears its staging folder afterwards, and
-	   the delete test guard would stop to ask about that. */
+	/* Unpacking through a command clears its staging folder afterwards, and the delete test guard would stop to ask about that. */
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 
 	/* For the edited command line. First, as GTK's start can cache the real config dir. */

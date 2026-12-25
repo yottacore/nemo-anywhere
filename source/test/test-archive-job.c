@@ -166,8 +166,7 @@ sources_in (const char *dir,
 	return sources;
 }
 
-/* One archive containing the whole selection, which is what the dialog does with
-   the box unticked. */
+/* One archive containing the whole selection, which is what the dialog does with the box unticked. */
 static void
 check_one_archive (const char         *source_dir,
 		   const char         *out_dir,
@@ -198,8 +197,7 @@ check_one_archive (const char         *source_dir,
 	g_free (path);
 }
 
-/* The same selection with the box ticked: an archive apiece, each named after
-   its item and each containing only that item. */
+/* The same selection with the box ticked: an archive apiece, each named after its item and each containing only that item. */
 static void
 check_each_archive (const char         *source_dir,
 		    const char         *out_dir,
@@ -243,8 +241,7 @@ check_each_archive (const char         *source_dir,
 	g_strfreev (entries);
 	g_free (path);
 
-	/* Nothing was written under the name the whole selection would have
-	   used, so the 2 ways can't be confused for each other. */
+	/* Nothing was written under the name the whole selection would have used, so the 2 ways can't be confused for each other. */
 	path = g_build_filename (out_dir, "everything.zip", NULL);
 	check (!g_file_test (path, G_FILE_TEST_EXISTS));
 	g_free (path);
@@ -254,8 +251,7 @@ check_each_archive (const char         *source_dir,
 	g_object_unref (out);
 }
 
-/* An archive in the selection keeps its suffix rather than swapping it, or the
-   archive being written would overwrite the file being read. */
+/* An archive in the selection keeps its suffix rather than swapping it, or the archive being written would overwrite the file being read. */
 static void
 check_archive_of_archive (const char *out_dir,
 			  GtkWidget  *window)
@@ -765,13 +761,7 @@ check_verify_crossing (const char         *outside,
 	g_clear_pointer (&other_fs, g_free);
 }
 
-/* With links followed, the delete check compares the archive to what they led
-   to as well, under the links' own names: a followed file that changed, one
-   that's missing from the archive, and one added since all refuse. A link
-   back into the selection adds nothing, and is no miss. Ignore refuses the
-   same archive, since the links were never in. A followed link onto another
-   filesystem with that option off was left out, so it refuses too, without
-   reading what's there; with it on, it passes. */
+/* With links followed, the delete check compares the archive to what they led to as well, under the links' own names: a followed file that changed, one that's missing from the archive, and one added since all refuse. A link back into the selection adds nothing, and is no miss. Ignore refuses the same archive, since the links were never in. A followed link onto another filesystem with that option off was left out, so it refuses too, without reading what's there; with it on, it passes. */
 static void
 check_verify_followed (const char *tmp,
 		       GtkWidget  *window)
@@ -1127,8 +1117,7 @@ error_says (const char *words)
 	return found;
 }
 
-/* A password is a requirement, so a 7-Zip line edited past {{PASSWORD}} fails
-   the job and says why, rather than writing an archive anyone can open. */
+/* A password is a requirement, so a 7-Zip line edited past {{PASSWORD}} fails the job and says why, rather than writing an archive anyone can open. */
 static void
 check_edited_line (const char *tmp,
 		   const char *old,
@@ -1335,8 +1324,7 @@ check_older_volumes (const char        *tmp,
 }
 
 #ifndef G_OS_WIN32
-/* A source that can't be read fails the job, and the failure takes what was
-   written so far with it. */
+/* A source that can't be read fails the job, and the failure takes what was written so far with it. */
 static void
 check_unreadable (const char *label,
 		  GList      *sources,
@@ -1429,9 +1417,7 @@ remove_file (const char *dir,
 	g_free (path);
 }
 
-/* A failed delete check says what didn't match: how many selected folders
-   and files aren't in the archive, how many in it weren't selected, and
-   when those match, the sizes. */
+/* A failed delete check says what didn't match: how many selected folders and files aren't in the archive, how many in it weren't selected, and when those match, the sizes. */
 static void
 check_reasons (const char *tmp,
 	       GtkWidget  *window)
@@ -1589,9 +1575,7 @@ watch_prescan (NemoProgressInfo *info)
 	prescan_seen.bytes = bytes;
 }
 
-/* The pre-scan reports what it has found, through the core's walk, before
-   the first file is written, and is over once the job is. Enough files that
-   the walk reports midway too. */
+/* The pre-scan reports what it has found, through the core's walk, before the first file is written, and is over once the job is. Enough files that the walk reports midway too. */
 static void
 check_prescan_reports (const char        *tmp,
 		       NemoArchiveFormat  format,
@@ -1712,8 +1696,7 @@ find_named (GtkWidget  *widget,
 	return found;
 }
 
-/* The second bar shows only once the pre-scan has run half a second, so
-   one that's over sooner never flashes it, and it goes when the walk ends. */
+/* The second bar shows only once the pre-scan has run half a second, so one that's over sooner never flashes it, and it goes when the walk ends. */
 static void
 check_prescan_bar (void)
 {
