@@ -62,35 +62,10 @@ thread_cpu_us (void)
 }
 
 static void
-send_key_event (GdkEventType type, guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	GdkEvent *event;
-
-	event = gdk_event_new (type);
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval,
-					       &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = (guint16) keys[0].keycode;
-		event->key.group = (guint8) keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
 key (guint keyval, GdkModifierType state)
 {
-	send_key_event (GDK_KEY_PRESS, keyval, state);
-	send_key_event (GDK_KEY_RELEASE, keyval, state);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
 }
 
 static int

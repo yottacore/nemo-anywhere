@@ -208,38 +208,6 @@ go_to (const char *address)
 	g_signal_emit_by_name (entry, "activate");
 }
 
-/* Keys always arrive at the toplevel, so this is the path a real one takes. */
-static void
-press_key (guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkEvent *event = gdk_event_new (GDK_KEY_PRESS);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-					       keyval, &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-		event->key.group = keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
-press_escape (void)
-{
-	press_key (GDK_KEY_Escape, 0);
-}
-
 static int
 tab_count (void)
 {
@@ -573,7 +541,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		test_probe_report (out, view != NULL && gtk_widget_is_sensitive (view) && gtk_grab_get_current () == NULL && gtk_window_group_get_current_grab (gtk_window_get_group (GTK_WINDOW (window))) == NULL, "nothing is made insensitive, and no grab holds the app's other windows");
 		/* The click first, since a new tab would take the view away. */
 		click_view ();
-		press_key (GDK_KEY_t, GDK_CONTROL_MASK);
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_t, GDK_CONTROL_MASK);
 		break;
 	case 3:
 		/* A fade takes 2 s to go and come back, so 3 looks 0.3 s apart
@@ -590,7 +558,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		test_probe_report (out, tab_count () == tabs_before, "a shortcut does nothing while it waits");
 		test_probe_report (out, clicked && presses == 0, "a click in the window goes nowhere while it waits");
 		test_probe_report (out, clicked && no_drop_target, "a drop onto the window finds no target while it waits");
-		press_escape ();
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_Escape, 0);
 		break;
 	case 5:
 		if (held != NULL && !g_cancellable_is_cancelled (g_task_get_cancellable (held))) {

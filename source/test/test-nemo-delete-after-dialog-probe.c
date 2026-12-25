@@ -56,31 +56,6 @@ static int         waited;
 static int         step;
 static int         step_at;
 
-static void
-send_key (GtkWidget *toplevel, guint keyval, GdkModifierType state)
-{
-	GdkDisplay *display = gtk_widget_get_display (toplevel);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	GdkEvent *event;
-
-	event = gdk_event_new (GDK_KEY_PRESS);
-	event->key.window = g_object_ref (gtk_widget_get_window (toplevel));
-	event->key.send_event = TRUE;
-	event->key.time = GDK_CURRENT_TIME;
-	event->key.keyval = keyval;
-	event->key.state = state;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display), keyval,
-					       &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = (guint16) keys[0].keycode;
-		event->key.group = (guint8) keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
 static gboolean
 on_focus_in (G_GNUC_UNUSED GtkWidget *widget, G_GNUC_UNUSED GdkEvent *event,
 	     G_GNUC_UNUSED gpointer data)
@@ -190,7 +165,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		focus_back_at = 0;
-		send_key (props, GDK_KEY_Escape, 0);
+		test_probe_key (props, GDK_KEY_PRESS, GDK_KEY_Escape, 0);
 		break;
 	case 4:
 		/* The window manager hands the focus back. With none, do what it
@@ -207,7 +182,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		test_probe_report (out, test_probe_window ("NemoPropertiesWindow") == NULL, "Escape closed Properties");
-		send_key (window, GDK_KEY_Delete, GDK_SHIFT_MASK);
+		test_probe_key (window, GDK_KEY_PRESS, GDK_KEY_Delete, GDK_SHIFT_MASK);
 		key_at = g_get_monotonic_time ();
 		what = g_strdup_printf ("the key came %d ms after the focus did, inside the 1 s grace",
 					(int) ((key_at - focus_back_at) / 1000));
