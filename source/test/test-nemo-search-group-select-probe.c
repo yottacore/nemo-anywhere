@@ -32,85 +32,27 @@
 
 #define _GNU_SOURCE
 
-#include <stdio.h>
-
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 
 #include "test-probe-actions.h"
+#include "test-probe-search.h"
+#include "test-probe-view.h"
+#include "test-probe.h"
 
-static FILE       *out;
-static GtkWidget  *window;
-static GtkWidget  *pane;
-static const char *folder;
-static guint32     stamp = 1000;
-static int         step;
-static int         waited;
+static FILE      *out;
+static GtkWidget *window;
+static GtkWidget *pane;
+static char      *folder;
+static int        step;
+static int        waited;
 
+/* The grouped results, once the search has shown them. */
 static gboolean
-is_a (gpointer object, const char *type_name)
+grouped (void)
 {
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkWidget *
-query_entry (void)
-{
-	GtkWidget *editor = find_widget (window, "NemoQueryEditor");
-
-	return editor != NULL ? find_widget (editor, "GtkEntry") : NULL;
-}
-
-static gboolean
-find_pane (void)
-{
-	GtkWidget *view = find_widget (window, "NemoListView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	if (child == NULL || !GTK_IS_TREE_VIEW (child) || !gtk_widget_get_mapped (child)) {
-		return FALSE;
-	}
-	pane = child;
-	return TRUE;
-}
-
-static int
-top_rows (void)
-{
-	GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-
-	return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
+	pane = test_probe_view (window, TRUE);
+	return pane != NULL && test_probe_item_count (pane) >= 2;
 }
 
 /* Selected folder rows, and selected matches under them. */
@@ -137,67 +79,10 @@ count_selected (int *headings, int *matches)
 }
 
 static void
-key (guint keyval, guint modifiers)
+key (guint keyval, GdkModifierType state)
 {
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-	int i;
-
-	for (i = 0; i < 2; i++) {
-		GdkEvent *event = gdk_event_new (i == 0 ? GDK_KEY_PRESS : GDK_KEY_RELEASE);
-
-		stamp += 20;
-		event->key.window = g_object_ref (gtk_widget_get_window (window));
-		event->key.send_event = TRUE;
-		event->key.time = stamp;
-		event->key.keyval = keyval;
-		event->key.state = modifiers;
-		if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-						       gdk_keyval_to_lower (keyval), &keys, &n_keys) && n_keys > 0) {
-			event->key.hardware_keycode = (guint16) keys[0].keycode;
-			event->key.group = (guint8) keys[0].group;
-		}
-		g_free (keys);
-		keys = NULL;
-		gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-		gtk_main_do_event (event);
-		gdk_event_free (event);
-	}
-}
-
-static gboolean
-answer_delete_question (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l, *buttons;
-	GtkWidget *dialog = NULL;
-	char *text = NULL;
-	gboolean asked;
-
-	for (l = toplevels; l != NULL; l = l->next) {
-		if (GTK_IS_MESSAGE_DIALOG (l->data) && gtk_widget_get_mapped (l->data)) {
-			dialog = l->data;
-		}
-	}
-	g_list_free (toplevels);
-	if (dialog == NULL) {
-		return FALSE;
-	}
-	g_object_get (dialog, "text", &text, NULL);
-	asked = text != NULL && g_str_has_prefix (text, "Are you sure you want to permanently delete");
-	g_free (text);
-	if (!asked) {
-		return FALSE;
-	}
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	buttons = gtk_container_get_children (GTK_CONTAINER (gtk_dialog_get_action_area (GTK_DIALOG (dialog))));
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	if (buttons != NULL) {
-		gtk_button_clicked (GTK_BUTTON (g_list_last (buttons)->data));
-	}
-	g_list_free (buttons);
-	return TRUE;
+	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
 }
 
 static gboolean
@@ -213,15 +98,15 @@ on_disk (const char *relative)
 static void
 report (gboolean passed, const char *what, const char *how)
 {
-	fprintf (out, "%s %s: %s\n", passed ? "ok" : "FAIL", what, how);
-	fflush (out);
+	g_autofree char *line = g_strdup_printf ("%s: %s", what, how);
+
+	test_probe_report (out, passed, line);
 }
 
 static gboolean
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	return G_SOURCE_REMOVE;
 }
 
@@ -240,49 +125,38 @@ next_step (void)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	GtkWidget *entry;
 	int headings, matches;
 	char *how;
 
 	waited++;
 	switch (step) {
-	case 0: {
-		GList *toplevels, *l;
-
-		if (waited > 150) {
+	case 0:
+		if (waited > test_probe_limit (200)) {
 			report (FALSE, "start", "timed out waiting for the window");
 			return finish ();
 		}
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
+		pane = window != NULL ? test_probe_view (window, TRUE) : NULL;
 		/* Let the first load settle. */
-		if (window != NULL && waited >= 20 && find_pane ()) {
+		if (pane != NULL && waited >= 20) {
 			gtk_widget_grab_focus (pane);
 			gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_f, GDK_CONTROL_MASK);
 			return next_step ();
 		}
 		break;
-	}
 	case 1:
-		entry = query_entry ();
-		if (entry == NULL) {
-			if (waited > 50) {
+		if (test_probe_search_entry (window) == NULL) {
+			if (waited > test_probe_limit (50)) {
 				report (FALSE, "search", "no find box");
 				return finish ();
 			}
 			break;
 		}
-		gtk_entry_set_text (GTK_ENTRY (entry), "match");
-		g_signal_emit_by_name (entry, "activate");
+		test_probe_search (window, "match");
 		return next_step ();
 	case 2:
-		if (waited < 30 || !find_pane () || top_rows () < 2) {
-			if (waited > 150) {
+		if (waited < 30 || !grouped ()) {
+			if (waited > test_probe_limit (150)) {
 				report (FALSE, "search", "no grouped results");
 				return finish ();
 			}
@@ -326,8 +200,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited == 10) {
 			key (GDK_KEY_Delete, GDK_SHIFT_MASK);
 		}
-		if (waited <= 10 || !answer_delete_question ()) {
-			if (waited > 100) {
+		if (waited <= 10 || !test_probe_answer_delete ()) {
+			if (waited > test_probe_limit (100)) {
 				report (FALSE, "Delete", "no delete question came up");
 				return finish ();
 			}
@@ -336,7 +210,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		return next_step ();
 	case 7:
 		/* The delete is a job of its own, so a slow box gets longer. */
-		if (waited < 40 || (waited < 100 && (on_disk ("sub1/x_match.txt") || on_disk ("sub2/y_match.txt")))) {
+		if (waited < 40 || (waited < test_probe_limit (100) && (on_disk ("sub1/x_match.txt") || on_disk ("sub2/y_match.txt")))) {
 			break;
 		}
 		how = g_strdup_printf ("x_match %d, y_match %d, keep1 %d, keep2 %d, top_other %d",
@@ -347,17 +221,15 @@ tick (G_GNUC_UNUSED gpointer data)
 			on_disk ("sub1/keep1.txt") && on_disk ("sub2/keep2.txt") && on_disk ("top_other.txt"),
 			"Select All and Delete take the matches alone", how);
 		g_free (how);
-		entry = query_entry ();
-		if (entry == NULL) {
+		if (test_probe_search_entry (window) == NULL) {
 			report (FALSE, "Enter on a folder row", "no find box for the second search");
 			return finish ();
 		}
-		gtk_entry_set_text (GTK_ENTRY (entry), "keep");
-		g_signal_emit_by_name (entry, "activate");
+		test_probe_search (window, "keep");
 		return next_step ();
 	case 8:
-		if (waited < 30 || !find_pane () || top_rows () < 2) {
-			if (waited > 150) {
+		if (waited < 30 || !grouped ()) {
+			if (waited > test_probe_limit (150)) {
 				report (FALSE, "Enter on a folder row", "no grouped results for the second search");
 				return finish ();
 			}
@@ -380,7 +252,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		const char *title = gtk_window_get_title (GTK_WINDOW (window));
 
 		if (title == NULL || !g_str_has_prefix (title, "sub1")) {
-			if (waited > 100) {
+			if (waited > test_probe_limit (100)) {
 				how = g_strdup_printf ("the window shows '%s'", title != NULL ? title : "");
 				report (FALSE, "Enter on a folder row opens its folder", how);
 				g_free (how);
@@ -400,17 +272,9 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ACTSON_OUT");
-
-	folder = g_getenv ("NEMO_ACTSON_FOLDER");
-	if (path == NULL || folder == NULL) {
-		return;
-	}
-	/* Not into what the program starts, which would run this too. */
-	g_unsetenv ("LD_PRELOAD");
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "a");
-	if (out == NULL) {
+	folder = g_strdup (g_getenv ("NEMO_ACTSON_FOLDER"));
+	out = test_probe_open ("NEMO_ACTSON_OUT");
+	if (out == NULL || folder == NULL) {
 		return;
 	}
 	g_timeout_add (100, tick, NULL);
