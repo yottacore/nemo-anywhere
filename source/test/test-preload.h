@@ -42,6 +42,21 @@ test_stop (GPid pid)
 	g_spawn_close_pid (pid);
 }
 
+/* A window manager hands the focus back the way it does on a desktop. The probes do without one, so 0 is fine. Only for a display of the test's own. */
+static inline GPid
+test_preload_window_manager (void)
+{
+	char *argv[] = { (char *) "openbox", NULL };
+	GPid pid = 0;
+
+	if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, NULL)) {
+		return 0;
+	}
+	g_usleep (G_USEC_PER_SEC);
+
+	return pid;
+}
+
 /* For a program run with test_scratch_environ (root). */
 static inline void
 test_preload_settings (const char *root, const char *text)
