@@ -41,6 +41,8 @@
 #include <gdk/gdkkeysyms.h>
 #include <glib/gstdio.h>
 
+#include "test-probe.h"
+
 static FILE       *out;
 static const char *folder_name;
 static GtkWidget  *window;
@@ -48,7 +50,6 @@ static GtkTreeView *tree;
 static int         step;
 static int         changes;
 static int         waited;
-static guint32     stamp;
 static char       *title_before;
 
 static void
@@ -244,36 +245,10 @@ count_change (G_GNUC_UNUSED GtkTreeSelection *selection, G_GNUC_UNUSED gpointer 
 }
 
 static void
-send_key_event (GdkEventType type, guint keyval, guint modifiers)
+key (guint keyval, GdkModifierType modifiers)
 {
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkEvent *event = gdk_event_new (type);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-
-	stamp += 20;
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = stamp;
-	event->key.keyval = keyval;
-	event->key.state = modifiers;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-					       gdk_keyval_to_lower (keyval), &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-		event->key.group = keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
-key (guint keyval, guint modifiers)
-{
-	send_key_event (GDK_KEY_PRESS, keyval, modifiers);
-	send_key_event (GDK_KEY_RELEASE, keyval, modifiers);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, modifiers);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, modifiers);
 }
 
 static void
@@ -286,9 +261,9 @@ send (GdkWindow *window_for, GdkEventType type, double x, double y, guint state)
 	gdk_window_get_origin (window_for, &origin_x, &origin_y);
 	gdk_device_warp (gdk_seat_get_pointer (seat), gdk_window_get_screen (window_for),
 			 origin_x + (int) x, origin_y + (int) y);
-	stamp += 20;
 	event->button.window = g_object_ref (window_for);
-	event->button.time = stamp;
+	/* the server's clock, near enough: X reads a time far behind it as one ahead */
+	event->button.time = (guint32) (g_get_monotonic_time () / 1000);
 	event->button.x = x;
 	event->button.y = y;
 	event->button.x_root = origin_x + x;
@@ -312,10 +287,30 @@ click_tree_path (GtkTreePath *path)
 	}
 	gtk_tree_view_get_cell_area (tree, path, gtk_tree_view_get_expander_column (tree), &area);
 	gtk_tree_path_free (path);
-	stamp += 1000;
 	send (bin, GDK_BUTTON_PRESS, area.x + 30, area.y + area.height / 2, 0);
 	send (bin, GDK_BUTTON_RELEASE, area.x + 30, area.y + area.height / 2, GDK_BUTTON1_MASK);
 	return TRUE;
+}
+
+/* Whether the clipboard has that one file and nothing else. It says what's there when not. */
+static gboolean
+clipboard_has (const char *path)
+{
+	g_auto (GStrv) uris = gtk_clipboard_wait_for_uris (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD));
+	g_autoptr (GFile) wanted = g_file_new_for_path (path);
+	g_autoptr (GFile) copied = uris != NULL && g_strv_length (uris) == 1 ? g_file_new_for_uri (uris[0]) : NULL;
+
+	if (copied != NULL && g_file_equal (copied, wanted)) {
+		return TRUE;
+	}
+	if (uris == NULL || uris[0] == NULL) {
+		fprintf (out, "# no files on the clipboard, wanted %s\n", path);
+	} else {
+		g_autofree char *found = g_strjoinv (" ", uris);
+
+		fprintf (out, "# the clipboard has %s, wanted %s\n", found, path);
+	}
+	return FALSE;
 }
 
 static void
@@ -528,22 +523,13 @@ steps (void)
 		}
 		key (GDK_KEY_c, GDK_CONTROL_MASK);
 		break;
-	case 7: {
-		gchar **uris = gtk_clipboard_wait_for_uris (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD));
-		GFile *home = g_file_new_for_path (g_get_home_dir ());
-		GFile *copied = uris != NULL && g_strv_length (uris) == 1 ? g_file_new_for_uri (uris[0]) : NULL;
-
-		report (copied != NULL && g_file_equal (copied, home),
-			"Ctrl+C in the tree copies its folder, not the content view's selection");
-		g_clear_object (&copied);
-		g_object_unref (home);
-		g_strfreev (uris);
+	case 7:
+		report (clipboard_has (g_get_home_dir ()), "Ctrl+C in the tree copies its folder, not the content view's selection");
 		note_title ();
 		if (!click_tree_path (tree_row (folder_name))) {
 			report (FALSE, "the folder is in the tree again");
 		}
 		break;
-	}
 	case 8:
 		if (!title_changed () || list_count () < 3 || waited < 10 ||
 		    (path = folder_row_ready ()) == NULL) {
@@ -592,17 +578,9 @@ steps (void)
 		key (GDK_KEY_c, GDK_CONTROL_MASK);
 		break;
 	case 11: {
-		gchar **uris = gtk_clipboard_wait_for_uris (gtk_clipboard_get (GDK_SELECTION_CLIPBOARD));
-		char *top = g_build_filename (g_get_home_dir (), folder_name, NULL);
-		GFile *wanted = g_file_new_for_path (top);
-		GFile *copied = uris != NULL && g_strv_length (uris) == 1 ? g_file_new_for_uri (uris[0]) : NULL;
+		g_autofree char *top = g_build_filename (g_get_home_dir (), folder_name, NULL);
 
-		report (copied != NULL && g_file_equal (copied, wanted),
-			"Ctrl+C after a Ctrl move copies the selected folder, not the focused one");
-		g_clear_object (&copied);
-		g_object_unref (wanted);
-		g_free (top);
-		g_strfreev (uris);
+		report (clipboard_has (top), "Ctrl+C after a Ctrl move copies the selected folder, not the focused one");
 		note_title ();
 		key (GDK_KEY_space, GDK_CONTROL_MASK);
 		alpha = tree_row ("alpha");
