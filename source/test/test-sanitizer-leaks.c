@@ -231,7 +231,9 @@ check_themes (GList *widgets, const char *dropins)
 static void
 check_planted_patterns (void)
 {
-	g_thread_join (g_thread_new ("plant", plant_patterns, NULL));
+	GThread *thread = g_thread_new ("plant", plant_patterns, NULL);
+
+	g_thread_join (thread);
 	check (__lsan_do_recoverable_leak_check () != 0);
 	unplant ((GDestroyNotify) FcPatternDestroy);
 }
