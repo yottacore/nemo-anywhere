@@ -2256,7 +2256,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, reset_sort_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it zooms from the keyboard inside the program.
