@@ -98,9 +98,9 @@ release (Job *job)
 
 /* Turns the main loop until the condition is true, or for the time given. */
 static gboolean
-spin_until (Job *job, int runs, gboolean finished, int ms)
+spin_until (Job *job, int runs, gboolean finished, double seconds)
 {
-	gint64 end = g_get_monotonic_time () + ms * 1000;
+	gint64 end = test_deadline (seconds);
 
 	while (g_get_monotonic_time () < end) {
 		if (runs_of (job) == runs &&
@@ -119,7 +119,9 @@ check_duplicate_job (void)
 {
 	NemoJobQueue *queue = nemo_job_queue_get ();
 	NemoProgressInfo *again;
-	Job first = { 0 }, second = { 0 };
+	/* static: a job that outlived the wait still writes to its own */
+	static Job first, second;
+	gboolean ended;
 
 	g_mutex_init (&first.lock);
 	g_cond_init (&first.cond);
@@ -130,7 +132,7 @@ check_duplicate_job (void)
 	second.info = nemo_progress_info_new ();
 
 	nemo_job_queue_add_new_job (queue, job_func, &first, NULL, first.info, TRUE);
-	check (spin_until (&first, 1, FALSE, 5000));
+	check (spin_until (&first, 1, FALSE, 5));
 
 	/* The second waits behind the first, and asking for it again while it
 	   waits is refused. */
@@ -142,11 +144,14 @@ check_duplicate_job (void)
 	check (g_list_length (nemo_job_queue_get_all_jobs (queue)) == 1);
 
 	release (&first);
-	check (spin_until (&first, 1, TRUE, 5000));
-	check (spin_until (&second, 1, TRUE, 5000));
+	ended = spin_until (&first, 1, TRUE, 5) && spin_until (&second, 1, TRUE, 5);
+	check (ended);
+	if (!ended) {
+		return;
+	}
 
 	/* Long enough for a second copy to have started behind it. */
-	spin_until (&second, 2, FALSE, 500);
+	spin_until (&second, 2, FALSE, 0.5);
 	check (runs_of (&second) == 1);
 	check (nemo_job_queue_get_all_jobs (queue) == NULL);
 

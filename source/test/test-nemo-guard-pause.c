@@ -19,6 +19,7 @@
 #include <libnemo-private/nemo-progress-info.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -34,7 +35,6 @@ typedef struct {
 	gboolean seen_dialog;
 	gboolean paused_while_asking;
 	gboolean done;
-	GMainLoop *loop;
 } Run;
 
 static gboolean
@@ -44,7 +44,7 @@ job_done (gpointer user_data)
 
 	run->done = TRUE;
 	nemo_progress_info_finish (run->info);
-	g_main_loop_quit (run->loop);
+	gtk_main_quit ();
 
 	return G_SOURCE_REMOVE;
 }
@@ -112,57 +112,40 @@ answer_guard (gpointer user_data)
 	return G_SOURCE_REMOVE;
 }
 
-static gboolean
-give_up (gpointer user_data)
-{
-	Run *run = user_data;
-
-	g_printerr ("the job never finished\n");
-	g_main_loop_quit (run->loop);
-
-	return G_SOURCE_REMOVE;
-}
-
 static void
-run_case (const char *path,
-	  gboolean    user_paused)
+run_case (const char *path, gboolean user_paused)
 {
-	Run run = { 0 };
-	guint poll_id, limit_id;
+	Run *run = g_new0 (Run, 1);
+	guint poll_id;
 
 	check (nemo_job_queue_get_current_info () == NULL);
 
-	run.info = nemo_progress_info_new ();
-	run.file = g_file_new_for_path (path);
-	run.user_paused = user_paused;
-	run.loop = g_main_loop_new (NULL, FALSE);
+	run->info = nemo_progress_info_new ();
+	run->file = g_file_new_for_path (path);
+	run->user_paused = user_paused;
 
-	poll_id = g_timeout_add (50, answer_guard, &run);
-	limit_id = g_timeout_add_seconds (20, give_up, &run);
-
-	nemo_job_queue_add_new_job (nemo_job_queue_get (), guard_job, &run,
-				    NULL, run.info, TRUE);
-	g_main_loop_run (run.loop);
-
-	if (!run.seen_dialog) {
+	poll_id = g_timeout_add (50, answer_guard, run);
+	nemo_job_queue_add_new_job (nemo_job_queue_get (), guard_job, run, NULL, run->info, TRUE);
+	test_main_until (20, "the job");
+	if (!run->seen_dialog) {
 		g_source_remove (poll_id);
 	}
-	if (run.done) {
-		g_source_remove (limit_id);
-	}
 
-	check (run.done);
-	check (run.own_info);
-	check (run.seen_dialog);
-	check (run.paused_while_asking);
-	check (!run.go_ahead);
+	check (run->done);
+	check (run->own_info);
+	check (run->seen_dialog);
+	check (run->paused_while_asking);
+	check (!run->go_ahead);
 	/* The guard undoes its own pause and only that. */
-	check (run.paused_after == user_paused);
+	check (run->paused_after == user_paused);
 	check (g_file_test (path, G_FILE_TEST_EXISTS));
 
-	g_object_unref (run.file);
-	g_object_unref (run.info);
-	g_main_loop_unref (run.loop);
+	/* A job that's still there writes to it. */
+	if (run->done) {
+		g_object_unref (run->file);
+		g_object_unref (run->info);
+		g_free (run);
+	}
 }
 
 /* Every job question resumes only a pause it made itself, which rests on

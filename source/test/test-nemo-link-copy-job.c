@@ -23,32 +23,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
-#define COPY_TIMEOUT_SECONDS 20
-
-static gboolean copy_finished;
 static gboolean copy_succeeded;
 
 static void
-copy_done (G_GNUC_UNUSED GHashTable *debuting_uris,
-           gboolean success,
-           G_GNUC_UNUSED gpointer data)
+copy_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean success, G_GNUC_UNUSED gpointer data)
 {
 	copy_succeeded = success;
-	copy_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL: copy did not finish within %d seconds\n",
-		    COPY_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 static NemoLinkKind
@@ -66,15 +51,9 @@ kind_at (const char *dir, const char *name)
 static gboolean
 holds (const char *dir, const char *name, const char *want)
 {
-	char *path = g_build_filename (dir, name, NULL);
-	char *contents = NULL;
-	gboolean same;
+	g_autofree char *path = g_build_filename (dir, name, NULL);
 
-	same = g_file_get_contents (path, &contents, NULL, NULL) &&
-	       g_strcmp0 (contents, want) == 0;
-	g_free (contents);
-	g_free (path);
-	return same;
+	return test_reads_as (path, want);
 }
 
 static gboolean
@@ -113,7 +92,6 @@ make_targets (const char *root, gboolean with_junctions)
 {
 	char *away = g_build_filename (root, "away", NULL);
 	char *folder = g_build_filename (away, "folder", NULL);
-	char *payload = g_build_filename (away, "payload.txt", NULL);
 	char *inner = g_build_filename (folder, "inner.txt", NULL);
 
 	g_mkdir_with_parents (folder, 0700);
@@ -125,7 +103,6 @@ make_targets (const char *root, gboolean with_junctions)
 	}
 
 	g_free (inner);
-	g_free (payload);
 	g_free (folder);
 	g_free (away);
 }
@@ -176,26 +153,19 @@ static gboolean
 run_job (GList *sources, const char *to, gboolean is_move, GtkWidget *window)
 {
 	GFile *dest = g_file_new_for_path (to);
-	guint timeout_id;
+	gboolean ended;
 
-	copy_finished = FALSE;
 	copy_succeeded = FALSE;
 	if (is_move) {
-		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window),
-					   copy_done, NULL);
+		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window), copy_done, NULL);
 	} else {
-		nemo_file_operations_copy (sources, NULL, dest, GTK_WINDOW (window),
-					   copy_done, NULL);
+		nemo_file_operations_copy (sources, NULL, dest, GTK_WINDOW (window), copy_done, NULL);
 	}
 
-	timeout_id = g_timeout_add_seconds (COPY_TIMEOUT_SECONDS, give_up, NULL);
-	gtk_main ();
-	if (copy_finished) {
-		g_source_remove (timeout_id);
-	}
+	ended = test_main_until (20, is_move ? "the move" : "the copy");
 	g_object_unref (dest);
 
-	return copy_finished && copy_succeeded;
+	return ended && copy_succeeded;
 }
 
 static gboolean

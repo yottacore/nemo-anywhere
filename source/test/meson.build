@@ -241,7 +241,8 @@ test('dd2q6 Guard pauses the job test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dd5ev Job queue test',
@@ -297,8 +298,8 @@ leaks = executable('test-nemo-leaks',
 
 # On Windows each reading waits for the heap to sit still, COM traffic from
 # outside can keep it moving, and growth has to show 4 times there, so a case
-# can take twice its usual 15 s (2026101913541101).
-leakTimeout = is_windows ? 90 : 30
+# can take twice its usual 15 s (2026101913541101). The jobs' own wait is 30 s.
+leakTimeout = is_windows ? 90 : 60
 test('ddep6 Job progress leak test', leaks, args: [ 'progress' ],
   timeout: leakTimeout)
 test('ddep7 Move job leak test', leaks, args: [ 'move' ],
@@ -1091,11 +1092,11 @@ link_delete_job = executable('test-nemo-link-delete-job',
   c_args: nemo_definitions,
 )
 
-test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ])
-test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ])
-test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ])
-test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ])
-test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ])
+test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ], timeout: 60)
+test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ], timeout: 60)
+test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ], timeout: 60)
+test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ], timeout: 60)
+test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ], timeout: 60)
 
 # It stands in for GIO's trash, which the job calls everywhere but Windows.
 if not is_windows
@@ -1600,7 +1601,8 @@ test('dcwzb List expander test',
     dependencies: [ gtk, nemo_private, egg, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcr4f Tree folders test',
@@ -1676,7 +1678,8 @@ if not is_windows and not is_macos
       ] : []),
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 endif
 
@@ -1811,7 +1814,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, list_expand_time_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it goes into the folders from inside the program.
@@ -1994,7 +1997,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, icon_atk_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it presses F2 from inside the program.
@@ -2130,7 +2133,7 @@ if not is_windows
       dependencies: [ glib, gio, gtk, test_scratch ],
     ),
     args: [ nemo, icon_chooser_closed_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it deletes, copies and pastes by key from inside.
@@ -2449,7 +2452,7 @@ if not is_windows
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [ nemo ],
-    timeout: 120
+    timeout: 180
   )
 
   if not is_macos
@@ -2881,7 +2884,8 @@ test('dcx3q Image folder test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcyh0 Photoshop reader test',

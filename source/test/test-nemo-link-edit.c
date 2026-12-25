@@ -32,16 +32,6 @@ target_of (const char *path)
 	return target;
 }
 
-static gboolean
-reads_as (const char *path, const char *want)
-{
-	char *contents = NULL;
-	gboolean same = g_file_get_contents (path, &contents, NULL, NULL) && g_strcmp0 (contents, want) == 0;
-
-	g_free (contents);
-	return same;
-}
-
 /* Exact spelling, which a stat on a case-blind file system can't tell. */
 static gboolean
 has_entry (const char *dir, const char *name)
@@ -81,7 +71,7 @@ check_file_links (const char *dir)
 	target = target_of (link);
 	check (g_strcmp0 (target, "two.txt") == 0);
 	g_free (target);
-	check (reads_as (link, "2"));
+	check (test_reads_as (link, "2"));
 
 	/* A name only. */
 	check (nemo_link_edit_symlink (link, "renamed", "two.txt", NULL));
@@ -93,16 +83,16 @@ check_file_links (const char *dir)
 	/* Both, back again. */
 	check (nemo_link_edit_symlink (renamed, "link", "one.txt", NULL));
 	check (!g_file_test (renamed, G_FILE_TEST_IS_SYMLINK));
-	check (reads_as (link, "1"));
+	check (test_reads_as (link, "1"));
 
 	/* Neither target was touched along the way. */
-	check (reads_as (one, "1") && reads_as (two, "2"));
+	check (test_reads_as (one, "1") && test_reads_as (two, "2"));
 
 	/* Refused, and the link stays as it was. */
 	check (!nemo_link_edit_symlink (link, "taken", "two.txt", &error));
 	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
 	g_clear_error (&error);
-	check (reads_as (taken, "t"));
+	check (test_reads_as (taken, "t"));
 	check (!nemo_link_edit_symlink (link, "a/b", "two.txt", &error));
 	check (error != NULL);
 	g_clear_error (&error);
@@ -112,7 +102,7 @@ check_file_links (const char *dir)
 	check (!nemo_link_edit_symlink (one, "one.txt", "two.txt", &error));
 	check (error != NULL);
 	g_clear_error (&error);
-	check (reads_as (link, "1") && reads_as (one, "1"));
+	check (test_reads_as (link, "1") && test_reads_as (one, "1"));
 
 	/* A target that isn't there yet is allowed, as it is for any symlink. */
 	check (nemo_link_edit_symlink (link, "link", "later.txt", NULL));
@@ -173,10 +163,10 @@ check_folder_link (const char *dir, NemoLinkKind kind)
 	check (nemo_link_create (first, link, dir, kind, NULL));
 
 	check (nemo_link_edit_symlink (link, "folder-link", second, NULL));
-	check (reads_as (inside, "k"));
+	check (test_reads_as (inside, "k"));
 	check (nemo_link_edit_symlink (link, "folder-link-2", first, NULL));
-	check (reads_as (inside, "k"));
-	check (reads_as (through, "k"));
+	check (test_reads_as (inside, "k"));
+	check (test_reads_as (through, "k"));
 
 	file = g_file_new_for_path (moved);
 	check (nemo_link_kind (file, NULL) == kind);
@@ -193,6 +183,63 @@ check_folder_link (const char *dir, NemoLinkKind kind)
 	g_free (link);
 	g_free (moved);
 	g_free (through);
+}
+
+#ifndef G_OS_WIN32
+/* A save keeps the permissions the shortcut had. */
+static void
+check_shortcut_mode (const char *shortcut)
+{
+	GStatBuf info;
+
+	check (g_chmod (shortcut, 0604) == 0);
+	check (nemo_link_edit_shortcut (shortcut, "other", TRUE, "C:\\x\\z.txt", "", "", NULL));
+	check (g_stat (shortcut, &info) == 0 && (info.st_mode & 0777) == 0604);
+}
+#endif
+
+/* The name is shown without its extension; saving it back keeps the extension's case. */
+static void
+check_shortcut_case (const char *dir, const char *target)
+{
+	char *upper = g_build_filename (dir, "Doc.LNK", NULL);
+
+	check (nemo_lnk_write (upper, target, TRUE, NULL));
+	check (nemo_link_edit_shortcut (upper, "Doc", FALSE, NULL, NULL, NULL, NULL));
+	check (has_entry (dir, "Doc.LNK"));
+	check (!has_entry (dir, "Doc.lnk"));
+	g_free (upper);
+}
+
+/* "ss" and sharp s (U+00DF) are 2 names to the file system, though a full case fold makes them one. A case change alone is still the same file. */
+static void
+check_sharp_s (const char *dir, const char *target)
+{
+	char *strasse = g_build_filename (dir, "STRASSE.lnk", NULL);
+	char *sharp = g_build_filename (dir, "Stra\xc3\x9f" "e.lnk", NULL);
+	GError *error = NULL;
+
+	check (nemo_lnk_write (strasse, target, TRUE, NULL));
+	check (g_file_set_contents (sharp, "s", -1, NULL));
+	if (test_reads_as (strasse, "s")) {
+		/* APFS folds sharp s to "ss", so there the 2 names are one file and this case can't be set up. */
+		g_print ("SKIP: the sharp s case, since this file system takes both names as one file\n");
+	} else {
+		check (!nemo_link_edit_shortcut (strasse, "Stra\xc3\x9f" "e", FALSE, NULL, NULL, NULL, &error));
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
+		g_clear_error (&error);
+		check (test_reads_as (sharp, "s"));
+		check (has_entry (dir, "STRASSE.lnk"));
+
+		check (nemo_link_edit_shortcut (strasse, "Strasse", FALSE, NULL, NULL, NULL, &error));
+		g_clear_error (&error);
+		/* Wine finds the old spelling as the new name's file and leaves the name as it was. */
+		check (has_entry (dir, "Strasse.lnk") || (test_under_wine () && has_entry (dir, "STRASSE.lnk")));
+		check (!has_entry (dir, "STRASSE.lnk") || test_under_wine ());
+		check (test_reads_as (sharp, "s"));
+	}
+	g_free (strasse);
+	g_free (sharp);
 }
 
 static void
@@ -225,7 +272,7 @@ check_shortcut (const char *dir)
 	check (!nemo_link_edit_shortcut (renamed, "clash", FALSE, NULL, NULL, NULL, &error));
 	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
 	g_clear_error (&error);
-	check (reads_as (clash, "c"));
+	check (test_reads_as (clash, "c"));
 
 	/* A bad path change leaves the name as it was too. */
 	check (!nemo_link_edit_shortcut (renamed, "third", TRUE, "", "", "", &error));
@@ -233,54 +280,10 @@ check_shortcut (const char *dir)
 	check (g_file_test (renamed, G_FILE_TEST_EXISTS));
 
 #ifndef G_OS_WIN32
-	/* A save keeps the permissions the shortcut had. */
-	{
-		GStatBuf info;
-
-		check (g_chmod (renamed, 0604) == 0);
-		check (nemo_link_edit_shortcut (renamed, "other", TRUE, "C:\\x\\z.txt", "", "", NULL));
-		check (g_stat (renamed, &info) == 0 && (info.st_mode & 0777) == 0604);
-	}
+	check_shortcut_mode (renamed);
 #endif
-
-	/* The name is shown without its extension; saving it back keeps the extension's case. */
-	{
-		char *upper = g_build_filename (dir, "Doc.LNK", NULL);
-
-		check (nemo_lnk_write (upper, target, TRUE, NULL));
-		check (nemo_link_edit_shortcut (upper, "Doc", FALSE, NULL, NULL, NULL, NULL));
-		check (has_entry (dir, "Doc.LNK"));
-		check (!has_entry (dir, "Doc.lnk"));
-		g_free (upper);
-	}
-
-	/* "ss" and sharp s (U+00DF) are 2 names to the file system, though a full case fold makes them one. A case change alone is still the same file. */
-	{
-		char *strasse = g_build_filename (dir, "STRASSE.lnk", NULL);
-		char *sharp = g_build_filename (dir, "Stra\xc3\x9f" "e.lnk", NULL);
-
-		check (nemo_lnk_write (strasse, target, TRUE, NULL));
-		check (g_file_set_contents (sharp, "s", -1, NULL));
-		if (reads_as (strasse, "s")) {
-			/* APFS folds sharp s to "ss", so there the 2 names are one file and this case can't be set up. */
-			g_print ("SKIP: the sharp s case, since this file system takes both names as one file\n");
-		} else {
-			check (!nemo_link_edit_shortcut (strasse, "Stra\xc3\x9f" "e", FALSE, NULL, NULL, NULL, &error));
-			check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
-			g_clear_error (&error);
-			check (reads_as (sharp, "s"));
-			check (has_entry (dir, "STRASSE.lnk"));
-
-			check (nemo_link_edit_shortcut (strasse, "Strasse", FALSE, NULL, NULL, NULL, &error));
-			g_clear_error (&error);
-			/* Wine finds the old spelling as the new name's file and leaves the name as it was. */
-			check (has_entry (dir, "Strasse.lnk") || (test_under_wine () && has_entry (dir, "STRASSE.lnk")));
-			check (!has_entry (dir, "STRASSE.lnk") || test_under_wine ());
-			check (reads_as (sharp, "s"));
-		}
-		g_free (strasse);
-		g_free (sharp);
-	}
+	check_shortcut_case (dir, target);
+	check_sharp_s (dir, target);
 
 	g_free (target);
 	g_free (lnk);
@@ -433,7 +436,7 @@ check_other_spelling (const char *dir)
 	target = found != NULL ? target_of (found) : NULL;
 	check (g_strcmp0 (target, "sp-two.txt") == 0);
 	g_free (target);
-	check (reads_as (one, "1") && reads_as (two, "2"));
+	check (test_reads_as (one, "1") && test_reads_as (two, "2"));
 
 	if (found != NULL) {
 		g_remove (found);
@@ -467,7 +470,7 @@ check_guard_takes_only_links (const char *dir)
 	check (!nemo_delete_guard_remove_link (file, NULL));
 	g_object_unref (file);
 
-	check (reads_as (plain, "p"));
+	check (test_reads_as (plain, "p"));
 	check (g_file_test (folder, G_FILE_TEST_IS_DIR));
 
 	g_free (plain);

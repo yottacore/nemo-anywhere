@@ -79,8 +79,7 @@ sees_the_others (GDBusConnection **copies, int asker, gboolean show)
 static gboolean
 all_see_the_others (GDBusConnection **copies)
 {
-	gint64 end = g_get_monotonic_time () +
-	             (gint64) (WAIT_SECONDS * test_slowness () * G_USEC_PER_SEC);
+	gint64 end = test_deadline (WAIT_SECONDS);
 	gboolean right = FALSE;
 
 	while (!right && g_get_monotonic_time () < end) {

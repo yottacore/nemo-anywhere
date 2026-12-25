@@ -625,6 +625,14 @@ test_set_mtime (const char *path, gint64 secs)
 					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
 }
 
+gboolean
+test_reads_as (const char *path, const char *want)
+{
+	g_autofree char *contents = NULL;
+
+	return g_file_get_contents (path, &contents, NULL, NULL) && strcmp (contents, want) == 0;
+}
+
 #ifndef G_OS_WIN32
 static volatile pid_t kept_child = 0;
 

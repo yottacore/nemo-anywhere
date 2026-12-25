@@ -32,9 +32,11 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE       *out;
-static const char *folder_path;
-static const char *picture_path;
+static char       *folder_path;
+static char       *picture_path;
 static GtkWidget  *window;
 static GtkWidget  *props_alive;
 static GtkWidget  *chooser_alive;
@@ -42,45 +44,6 @@ static gboolean    chooser_run_ended;
 static int         waited;
 static int         step;
 static int         step_at;
-
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-static GtkWidget *
-find_toplevel (const char *type_name)
-{
-	GList *toplevels, *l;
-	GtkWidget *found = NULL;
-
-	toplevels = gtk_window_list_toplevels ();
-	for (l = toplevels; l != NULL; l = l->next) {
-		if (is_a (l->data, type_name) && gtk_widget_get_mapped (l->data)) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
 
 /* The icon button is the only button whose child is an image. */
 static GtkWidget *
@@ -122,15 +85,15 @@ tick (G_GNUC_UNUSED gpointer data)
 	gboolean showing;
 	GtkWidget *props, *button, *chooser;
 
-	if (++waited > 600) {
-		report (FALSE, "the steps finished in time");
-		finish ();
+	if (++waited > test_probe_limit (600)) {
+		test_probe_report (out, FALSE, "the steps finished in time");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
 	case 0:
-		window = find_toplevel ("NemoWindow");
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		base = g_path_get_basename (folder_path);
 		showing = title != NULL && g_str_has_prefix (title, base);
@@ -143,20 +106,20 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 20) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK), "Ctrl+A selects the file");
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_Return, GDK_MOD1_MASK), "Alt+Enter opens Properties");
+		test_probe_report (out, gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_a, GDK_CONTROL_MASK), "Ctrl+A selects the file");
+		test_probe_report (out, gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_Return, GDK_MOD1_MASK), "Alt+Enter opens Properties");
 		break;
 	case 2:
-		props = find_toplevel ("NemoPropertiesWindow");
+		props = test_probe_window ("NemoPropertiesWindow");
 		if (props == NULL) {
-			if (waited - step_at > 100) {
-				report (FALSE, "Properties opened");
-				finish ();
+			if (waited - step_at > test_probe_limit (100)) {
+				test_probe_report (out, FALSE, "Properties opened");
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "Properties opened");
+		test_probe_report (out, TRUE, "Properties opened");
 		props_alive = props;
 		g_object_add_weak_pointer (G_OBJECT (props), (gpointer *) &props_alive);
 		break;
@@ -165,24 +128,24 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		button = props_alive != NULL ? find_icon_button (props_alive) : NULL;
-		report (button != NULL, "Properties has the icon button");
+		test_probe_report (out, button != NULL, "Properties has the icon button");
 		if (button == NULL) {
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		g_idle_add (click_icon_button, button);
 		break;
 	case 4:
-		chooser = find_toplevel ("GtkFileChooserDialog");
+		chooser = test_probe_window ("GtkFileChooserDialog");
 		if (chooser == NULL) {
-			if (waited - step_at > 50) {
-				report (FALSE, "the icon chooser opened");
-				finish ();
+			if (waited - step_at > test_probe_limit (50)) {
+				test_probe_report (out, FALSE, "the icon chooser opened");
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "the icon chooser opened");
+		test_probe_report (out, TRUE, "the icon chooser opened");
 		chooser_alive = chooser;
 		g_object_add_weak_pointer (G_OBJECT (chooser), (gpointer *) &chooser_alive);
 		gtk_file_chooser_set_filename (GTK_FILE_CHOOSER (chooser), picture_path);
@@ -198,8 +161,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 5) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (props_alive == NULL, "Properties closed");
-		report (chooser_alive == NULL && find_toplevel ("GtkFileChooserDialog") == NULL, "the icon chooser closed with Properties");
+		test_probe_report (out, props_alive == NULL, "Properties closed");
+		test_probe_report (out, chooser_alive == NULL && test_probe_window ("GtkFileChooserDialog") == NULL, "the icon chooser closed with Properties");
 		if (chooser_alive != NULL) {
 			/* The answer the person gives the orphaned chooser goes to the freed window. */
 			gtk_dialog_response (GTK_DIALOG (chooser_alive), GTK_RESPONSE_OK);
@@ -209,9 +172,9 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited - step_at < 10) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (chooser_run_ended, "the chooser's run ended");
-		report (find_toplevel ("NemoWindow") == window, "the program is still running");
-		finish ();
+		test_probe_report (out, chooser_run_ended, "the chooser's run ended");
+		test_probe_report (out, test_probe_window ("NemoWindow") == window, "the program is still running");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -223,20 +186,9 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ICONCHOOSER_OUT");
-
 	folder_path = g_strdup (g_getenv ("NEMO_ICONCHOOSER_FOLDER"));
 	picture_path = g_strdup (g_getenv ("NEMO_ICONCHOOSER_PICTURE"));
-	if (path == NULL || folder_path == NULL || picture_path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* Anything the program starts loads this too, and would empty the file again. */
-	g_unsetenv ("NEMO_ICONCHOOSER_OUT");
-	g_unsetenv ("NEMO_ICONCHOOSER_FOLDER");
-	g_unsetenv ("NEMO_ICONCHOOSER_PICTURE");
-	if (out == NULL) {
+	if (folder_path == NULL || picture_path == NULL || (out = test_probe_open ("NEMO_ICONCHOOSER_OUT")) == NULL) {
 		return;
 	}
 	g_timeout_add (100, tick, NULL);

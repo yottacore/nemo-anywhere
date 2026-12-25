@@ -47,113 +47,36 @@
 
 #include <errno.h>
 #include <fcntl.h>
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <X11/Xlib.h>
-#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 
 /* The settings code has the one copy of the library. */
 #include "shcl.h"
 
+#include "test-preload.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
+/* The program under test, with its 2 tabs. */
+typedef struct {
+	const char *viewer;
+	GPid        pid;
+	char       *settings;
+	GString    *lines;	/* what settings.shcl was last given */
+	char       *report;	/* what the hooks write */
+} Tabs;
+
 static Display *display;
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-static int
-ignore_x_error (G_GNUC_UNUSED Display *d, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
-static gboolean
-window_of (Window window, Atom pid_atom, GPid pid)
-{
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
-
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-/* The mapped top-level windows of pid, and the first of them. */
-static int
-windows_of (GPid pid, Window *first)
-{
-	Window root, parent, *children = NULL;
-	unsigned int n = 0, i;
-	Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-	int found = 0;
-
-	XSync (display, False);
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		for (i = 0; i < n; i++) {
-			if (window_of (children[i], pid_atom, pid)) {
-				if (found == 0 && first != NULL) {
-					*first = children[i];
-				}
-				found++;
-			}
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-
-	return found;
-}
 
 /* The title starts with the folder's name; what follows is the program's. */
 static gboolean
@@ -260,54 +183,33 @@ destroyed_views (const char *path)
 	return n;
 }
 
-/* Every handler the hooks found left on a group, printed. */
+/* Every line of the report that starts so, printed. Returns how many. */
 static int
-report_hits (const char *path, const char *viewer)
+report_left (const char *path, const char *viewer, const char *start, const char *what)
 {
-	char *text = read_report (path);
-	char **lines = g_strsplit (text, "\n", -1);
-	int i, hits = 0;
+	g_autofree char *text = read_report (path);
+	g_auto (GStrv) lines = g_strsplit (text, "\n", -1);
+	int i, left = 0;
 
 	for (i = 0; lines[i] != NULL; i++) {
-		if (g_str_has_prefix (lines[i], "hit ")) {
-			g_printerr ("%s view: handler left after its tab closed: %s\n", viewer, lines[i] + 4);
-			hits++;
+		if (g_str_has_prefix (lines[i], start)) {
+			g_printerr ("%s view: %s: %s\n", viewer, what, lines[i] + strlen (start));
+			left++;
 		}
 	}
-	g_strfreev (lines);
-	g_free (text);
 
-	return hits;
-}
-
-static int
-report_lost (const char *path, const char *viewer)
-{
-	char *text = read_report (path);
-	char **lines = g_strsplit (text, "\n", -1);
-	int i, lost = 0;
-
-	for (i = 0; lines[i] != NULL; i++) {
-		if (g_str_has_prefix (lines[i], "lost ")) {
-			g_printerr ("%s view: a handler for the whole process went with the tab: %s\n",
-				    viewer, lines[i] + 5);
-			lost++;
-		}
-	}
-	g_strfreev (lines);
-	g_free (text);
-
-	return lost;
+	return left;
 }
 
 /* Waits for the count to stop moving, so a move after a change is the change. calm is FALSE when it never did, and then a move proves nothing. */
 static gint64
 settled (const char *path, const char *name, gboolean *calm)
 {
+	gint64 end = test_deadline (10);
 	gint64 last = -2, now;
-	int i, still = 0;
+	int still = 0;
 
-	for (i = 0; i < 100 && still < 10; i++) {
+	while (still < 10 && g_get_monotonic_time () < end) {
 		g_usleep (100 * 1000);
 		now = count_of (path, name);
 		still = now == last ? still + 1 : 0;
@@ -321,9 +223,9 @@ settled (const char *path, const char *name, gboolean *calm)
 static gboolean
 moved (const char *path, const char *name, gint64 before, GPid pid)
 {
-	int i;
+	gint64 end = test_deadline (10);
 
-	for (i = 0; i < 100 && alive (pid); i++) {
+	while (g_get_monotonic_time () < end && test_alive (pid)) {
 		if (count_of (path, name) > before) {
 			return TRUE;
 		}
@@ -388,50 +290,42 @@ reads_back (const char *text, const char *key, const char *value)
 	return same;
 }
 
-/* The whole file each time, as a person editing it would leave it. The
-   program's own debounced save can come between the write and the reload and
-   put the old value back, which is a lost edit and not what this test is
-   about, so that case writes again. A line still on disk that never got to
-   the tab is a failure. */
+/* The whole file each time, as a person editing it would leave it. The program's own debounced save can come between the write and the reload and put the old value back, which is a lost edit and not what this test is about, so that case writes again. A line still on disk that never got to the tab is a failure. */
 static void
-change_setting (const char *viewer, const char *settings, GString *lines, const char *key,
-		const char *value, const char *out, const char *count, GPid pid)
+change_setting (Tabs *tabs, const char *key, const char *value, const char *count)
 {
-	char *line = g_strdup_printf ("%s: %s\n", key, value);
+	g_autofree char *line = g_strdup_printf ("%s: %s\n", key, value);
 	gboolean reached = FALSE;
 	int tries;
 
-	set_line (lines, key, line);
-	if (!reads_back (lines->str, key, value)) {
-		g_printerr ("%s view: settings.shcl does not read back %s as %s\n", viewer, key, value);
+	set_line (tabs->lines, key, line);
+	if (!reads_back (tabs->lines->str, key, value)) {
+		g_printerr ("%s view: settings.shcl does not read back %s as %s\n", tabs->viewer, key, value);
 		failures++;
-		g_free (line);
 		return;
 	}
 	for (tries = 0; tries < 3 && !reached; tries++) {
 		gboolean calm;
-		gint64 before = settled (out, count, &calm);
+		gint64 before = settled (tabs->report, count, &calm);
 
 		if (!calm) {
-			g_printerr ("%s view: %s never stopped moving, so a change can't be told from it\n", viewer, count);
+			g_printerr ("%s view: %s never stopped moving, so a change can't be told from it\n", tabs->viewer, count);
 			failures++;
 			break;
 		}
-		check (g_file_set_contents (settings, lines->str, -1, NULL));
-		reached = moved (out, count, before, pid);
+		check (g_file_set_contents (tabs->settings, tabs->lines->str, -1, NULL));
+		reached = moved (tabs->report, count, before, tabs->pid);
 		if (!reached) {
-			if (!alive (pid) || file_has (settings, line)) {
+			if (!test_alive (tabs->pid) || file_has (tabs->settings, line)) {
 				break;
 			}
-			g_print ("%s view: settings.shcl was saved over by the program, writing it again\n",
-				 viewer);
+			g_print ("%s view: settings.shcl was saved over by the program, writing it again\n", tabs->viewer);
 		}
 	}
 	if (!reached) {
-		g_printerr ("%s view: \"%s: %s\" never reached the open tab\n", viewer, key, value);
+		g_printerr ("%s view: \"%s: %s\" never reached the open tab\n", tabs->viewer, key, value);
 		failures++;
 	}
-	g_free (line);
 }
 
 static GPid
@@ -441,23 +335,11 @@ launch (const char *exe, const char *module, const char *root, const char *out,
 	char *alpha = g_build_filename (root, "alpha", NULL);
 	char *beta = g_build_filename (root, "beta", NULL);
 	char *argv[] = { (char *) exe, "--geometry=800x600", "--tabs", alpha, beta, NULL };
-	char **envp = g_get_environ ();
-	char *path;
+	char **envp = test_scratch_environ (root);
 	GError *error = NULL;
 	GPid pid = 0;
 	int err_fd;
 
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
 	envp = g_environ_setenv (envp, "LD_PRELOAD", module, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_HELD_VIEW_OUT", out, TRUE);
 
@@ -480,119 +362,144 @@ launch (const char *exe, const char *module, const char *root, const char *out,
 	return pid;
 }
 
-static void
-check_held_view (const char *exe, const char *module, const char *viewer)
+/* The window, once it shows one of the folders. None, and a failure, when it never does. */
+static Window
+wait_for_window (const Tabs *tabs)
 {
-	char *root = test_scratch_dir ("nemo-held-view-XXXXXX", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "report.txt", NULL);
-	char *err_path = g_build_filename (root, "stderr.txt", NULL);
-	gboolean list = strcmp (viewer, "list") == 0;
-	GString *lines = g_string_new (list ? "list-view.row-shading: false\n"
-					    : "preferences.default-folder-viewer: icon-view\n");
+	gint64 end = test_deadline (30);
 	Window window = None;
-	int failed_before = failures;
-	GPid pid;
-	int i, tries;
 
-	make_folder (root, "alpha");
-	make_folder (root, "beta");
-	g_mkdir_with_parents (config, 0700);
-	check (g_file_set_contents (settings, lines->str, -1, NULL));
-
-	pid = launch (exe, module, root, out, err_path);
-	check (pid > 0);
-
-	for (i = 0; i < 300 && alive (pid) && windows_of (pid, &window) == 0; i++) {
+	while (g_get_monotonic_time () < end && test_alive (tabs->pid) && window == None) {
+		window = test_x11_window_of (display, tabs->pid);
+		if (window == None) {
+			g_usleep (100 * 1000);
+		}
+	}
+	end = test_deadline (10);
+	while (window != None && g_get_monotonic_time () < end && test_alive (tabs->pid)) {
+		if (title_shows (window, "alpha") || title_shows (window, "beta")) {
+			return window;
+		}
 		g_usleep (100 * 1000);
 	}
-	for (i = 0; i < 100 && window != None && alive (pid) &&
-		    !title_shows (window, "alpha") && !title_shows (window, "beta"); i++) {
-		g_usleep (100 * 1000);
-	}
-	if (window == None || i == 100 || !alive (pid)) {
-		g_printerr ("%s view: the window never showed either folder\n", viewer);
-		failures++;
-		goto out;
-	}
-	/* Both tabs are made before the window is shown, so this is only the
-	   loading settling down. */
-	g_usleep (1000 * 1000);
-	check (destroyed_views (out) == 0);
+
+	g_printerr ("%s view: the window never showed either folder\n", tabs->viewer);
+	failures++;
+	return None;
+}
+
+/* With Ctrl+W. FALSE, and a failure, unless that destroyed one view and left the window. */
+static gboolean
+close_one_tab (const Tabs *tabs, Window window)
+{
+	int tries;
 
 	XSetInputFocus (display, window, RevertToParent, CurrentTime);
 	XSync (display, False);
 	g_usleep (500 * 1000);
 
-	for (tries = 0; tries < 2 && destroyed_views (out) == 0 && alive (pid); tries++) {
+	for (tries = 0; tries < 2 && destroyed_views (tabs->report) == 0 && test_alive (tabs->pid); tries++) {
+		gint64 end;
+
 		press (XK_Control_L, XK_w);
-		for (i = 0; i < 100 && destroyed_views (out) == 0 && alive (pid); i++) {
+		end = test_deadline (10);
+		while (g_get_monotonic_time () < end && destroyed_views (tabs->report) == 0 && test_alive (tabs->pid)) {
 			g_usleep (100 * 1000);
 		}
 	}
-	if (destroyed_views (out) != 1) {
-		g_printerr ("%s view: closing a tab destroyed %d views, not one\n",
-			    viewer, destroyed_views (out));
+	if (destroyed_views (tabs->report) != 1) {
+		g_printerr ("%s view: closing a tab destroyed %d views, not one\n", tabs->viewer, destroyed_views (tabs->report));
 		failures++;
+		return FALSE;
+	}
+	if (!test_alive (tabs->pid) || test_x11_window_of (display, tabs->pid) == None) {
+		g_printerr ("%s view: the window went with the tab\n", tabs->viewer);
+		failures++;
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static void
+check_changes (Tabs *tabs)
+{
+	change_setting (tabs, "list-view.row-shading", "true", "shaded_rows");
+	change_setting (tabs, "list-view.row-shading-color", "red", "draws");
+	change_setting (tabs, "list-view.enable-folder-expansion", "false", "expander_sets");
+	/* It's the window rather than the view, but this is where a running window is. */
+	change_setting (tabs, "windows.path-separator", "slash", "pathbar_removes");
+	g_usleep (500 * 1000);
+	if (!test_alive (tabs->pid)) {
+		g_printerr ("%s view: the program died after the settings changed\n", tabs->viewer);
+		failures++;
+	}
+}
+
+static void
+check_held_view (const char *exe, const char *module, const char *viewer)
+{
+	g_autofree char *root = test_scratch_dir ("nemo-held-view-XXXXXX", NULL);
+	g_autofree char *err_path = g_build_filename (root, "stderr.txt", NULL);
+	gboolean list = strcmp (viewer, "list") == 0;
+	int failed_before = failures;
+	Window window;
+	Tabs tabs;
+
+	tabs.viewer = viewer;
+	tabs.settings = g_build_filename (root, "config", "nemo-anywhere", "settings.shcl", NULL);
+	tabs.lines = g_string_new (list ? "list-view.row-shading: false\n" : "preferences.default-folder-viewer: icon-view\n");
+	tabs.report = g_build_filename (root, "report.txt", NULL);
+
+	make_folder (root, "alpha");
+	make_folder (root, "beta");
+	test_preload_settings (root, tabs.lines->str);
+
+	tabs.pid = launch (exe, module, root, tabs.report, err_path);
+	check (tabs.pid > 0);
+
+	window = wait_for_window (&tabs);
+	if (window == None) {
 		goto out;
 	}
-	if (!alive (pid) || windows_of (pid, NULL) == 0) {
-		g_printerr ("%s view: the window went with the tab\n", viewer);
-		failures++;
+	/* Both tabs are made before the window is shown, so this is only the loading settling down. */
+	g_usleep (1000 * 1000);
+	check (destroyed_views (tabs.report) == 0);
+
+	if (!close_one_tab (&tabs, window)) {
 		goto out;
 	}
 
 	/* Read now, before any change can crash a build that still has them. */
-	failures += report_hits (out, viewer);
-
+	failures += report_left (tabs.report, viewer, "hit ", "handler left after its tab closed");
 	if (list) {
-		change_setting (viewer, settings, lines, "list-view.row-shading", "true",
-				out, "shaded_rows", pid);
-		change_setting (viewer, settings, lines, "list-view.row-shading-color", "red",
-				out, "draws", pid);
-		change_setting (viewer, settings, lines, "list-view.enable-folder-expansion", "false",
-				out, "expander_sets", pid);
-		/* It's the window rather than the view, but this is where a running window is. */
-		change_setting (viewer, settings, lines, "windows.path-separator", "slash",
-				out, "pathbar_removes", pid);
-		g_usleep (500 * 1000);
-		if (!alive (pid)) {
-			g_printerr ("list view: the program died after the settings changed\n");
-			failures++;
-		}
+		check_changes (&tabs);
 	}
 
 	/* A container can be freed a little after its view is destroyed. */
 	g_usleep (1000 * 1000);
-	failures += report_lost (out, viewer);
+	failures += report_left (tabs.report, viewer, "lost ", "a handler for the whole process went with the tab");
 
 out:
-	if (failures > failed_before && !alive (pid)) {
-		char *err = NULL;
+	if (failures > failed_before && !test_alive (tabs.pid)) {
+		g_autofree char *err = NULL;
 
 		if (g_file_get_contents (err_path, &err, NULL, NULL)) {
 			g_printerr ("%s", err);
 		}
-		g_free (err);
 	}
-	stop (pid);
-	g_string_free (lines, TRUE);
-	g_free (err_path);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (root);
+	test_stop (tabs.pid);
+	g_string_free (tabs.lines, TRUE);
+	g_free (tabs.settings);
+	g_free (tabs.report);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: keeps the view through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
@@ -614,7 +521,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	XSetErrorHandler (ignore_x_error);
+	XSetErrorHandler (test_x11_ignore_error);
 
 	check_held_view (argv[1], argv[2], "list");
 	check_held_view (argv[1], argv[2], "icon");
