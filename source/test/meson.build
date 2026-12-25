@@ -2767,7 +2767,7 @@ test('dbj6w Extract naming test',
   executable('test-nemo-extract',
     [ 'test-nemo-extract.c' ],
     include_directories: [ rootInclude, ],
-    dependencies: [ gtk, nemo_private, test_fence ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: []
 )

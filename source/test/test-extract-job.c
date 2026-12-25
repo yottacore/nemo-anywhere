@@ -435,6 +435,82 @@ check_split_volumes (const char *tmp,
 	g_free (seven);
 }
 
+/* The same for a rar's volumes. The small file is whole in the last one, so read by itself that one gives it a second time. */
+static void
+check_rar_volumes (const char *tmp,
+		   GtkWidget  *window)
+{
+	static const char * const files[] = { "large.bin", "small.bin" };
+	static const gsize sizes[] = { 110 * 1024, 5 * 1024 };
+	char *rar = g_find_program_in_path ("rar");
+	char *work = g_build_filename (tmp, "rar-volumes", NULL);
+	char *argv[] = { rar, (char *) "a", (char *) "-idq", (char *) "-m0", (char *) "-v50k", (char *) "set.rar",
+			 (char *) files[0], (char *) files[1], NULL };
+	char *contents[2];
+	int status = -1, first, i;
+
+	if (rar == NULL) {
+		g_printerr ("note: no rar command here, rar volumes not checked\n");
+		g_free (work);
+		return;
+	}
+
+	g_mkdir_with_parents (work, 0700);
+	for (i = 0; i < 2; i++) {
+		char *path = g_build_filename (work, files[i], NULL);
+
+		contents[i] = noise (sizes[i], (guint32) i + 9);
+		check (g_file_set_contents (path, contents[i], (gssize) sizes[i], NULL));
+		g_free (path);
+	}
+	check (g_spawn_sync (work, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
+	check (g_spawn_check_wait_status (status, NULL));
+
+	/* With part 1 picked too, and without. */
+	for (first = 1; first <= 2; first++) {
+		char *dest_name = g_strdup_printf ("unrared-%d", first);
+		char *dest = g_build_filename (tmp, dest_name, NULL);
+		GList *selected = NULL;
+		guint asked = 0, refuse_id;
+
+		g_mkdir_with_parents (dest, 0700);
+		for (i = first; i <= SPLIT_PARTS; i++) {
+			char *name = g_strdup_printf ("set.part%d.rar", i);
+			char *path = g_build_filename (work, name, NULL);
+
+			check (g_file_test (path, G_FILE_TEST_IS_REGULAR));
+			selected = g_list_append (selected, g_file_new_for_path (path));
+			g_free (path);
+			g_free (name);
+		}
+
+		refuse_id = g_timeout_add (100, refuse_dialogs, &asked);
+		run_job_on (selected, dest, NEMO_EXTRACT_HERE, window);
+		g_source_remove (refuse_id);
+		check (asked == 0);
+		check (count_entries (dest) == 2);
+		for (i = 0; i < 2; i++) {
+			char *path = g_build_filename (dest, files[i], NULL);
+			char *got = NULL;
+			gsize len = 0;
+
+			check (g_file_get_contents (path, &got, &len, NULL));
+			check (len == sizes[i] && got != NULL && memcmp (got, contents[i], len) == 0);
+			g_free (got);
+			g_free (path);
+		}
+
+		g_list_free_full (selected, g_object_unref);
+		g_free (dest);
+		g_free (dest_name);
+	}
+
+	g_free (contents[1]);
+	g_free (contents[0]);
+	g_free (work);
+	g_free (rar);
+}
+
 /* Answers every conflict with Keep both. */
 static gboolean
 keep_both (gpointer data)
@@ -861,6 +937,7 @@ main (int argc, char *argv[])
 	check_here_layout (tmp, archive_path, window);
 	check_subfolder_layout (tmp, archive_path, window);
 	check_split_volumes (tmp, window);
+	check_rar_volumes (tmp, window);
 	check_hard_links (tmp, window);
 	check_folder_fallback (tmp, window);
 #ifndef G_OS_WIN32

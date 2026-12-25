@@ -15,6 +15,7 @@
 #include <libnemo-private/nemo-file-utilities.h>
 #include "test-check.h"
 #include "test-argv.h"
+#include "test-scratch.h"
 
 static void
 check_recognition (void)
@@ -347,6 +348,51 @@ check_commands (void)
 					   "/tmp/photos.zip", "/tmp/out", NULL) == NULL);
 }
 
+/* Any volume stands for the first one, when that's there. */
+static void
+check_first_volume (void)
+{
+	static const char * const there[] = { "x.part01.rar", "x.part10.rar", "Y.PART1.RAR", "Y.PART3.RAR", "z.7z.001", "z.7z.002", NULL };
+	static const struct {
+		const char *name;
+		const char *first;
+	} cases[] = {
+		{ "x.part10.rar", "x.part01.rar" },
+		{ "x.part01.rar", "x.part01.rar" },
+		{ "x.part2.rar",  "x.part2.rar" },	/* no part 1 that wide */
+		{ "Y.PART3.RAR",  "Y.PART1.RAR" },
+		{ "z.7z.002",     "z.7z.001" },
+		{ "x.part.rar",   "x.part.rar" },
+		{ ".part2.rar",   ".part2.rar" },
+		{ "part2.rar",    "part2.rar" },
+	};
+	char *dir = test_scratch_dir ("nemo-extract-names-XXXXXX", NULL);
+	guint i;
+
+	for (i = 0; there[i] != NULL; i++) {
+		char *path = g_build_filename (dir, there[i], NULL);
+
+		check (g_file_set_contents (path, "x", 1, NULL));
+		g_free (path);
+	}
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *path = g_build_filename (dir, cases[i].name, NULL);
+		GFile *file = g_file_new_for_path (path);
+		GFile *first = arc_extract_first_volume (file);
+		char *name = g_file_get_basename (first);
+
+		if (g_strcmp0 (name, cases[i].first) != 0) {
+			g_printerr ("FAIL: %s starts at %s, not %s\n", cases[i].name, name, cases[i].first);
+			failures++;
+		}
+		g_free (name);
+		g_object_unref (first);
+		g_object_unref (file);
+		g_free (path);
+	}
+	g_free (dir);
+}
+
 int
 main (void)
 {
@@ -356,6 +402,7 @@ main (void)
 	check_unique_names ();
 	check_sanitize ();
 	check_commands ();
+	check_first_volume ();
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);

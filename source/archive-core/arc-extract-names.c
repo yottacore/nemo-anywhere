@@ -91,44 +91,76 @@ arc_extract_is_archive_name (const char *name)
 	return matching_extension (name) != NULL;
 }
 
+/* rar numbers a split "name.part1.rar", as wide as the last one needs. Returns where the number starts and sets its length, or 0 for any other name. */
+static gsize
+rar_part_digits (const char *name,
+		 gsize      *length)
+{
+	static const char part[] = ".part";
+	gsize end = strlen (name);
+	gsize start;
+
+	if (end < 4 || g_ascii_strcasecmp (name + end - 4, ".rar") != 0) {
+		return 0;
+	}
+	end -= 4;
+	for (start = end; start > 0 && g_ascii_isdigit (name[start - 1]); start--) {
+	}
+	/* Something has to be in front of ".part" too. */
+	if (start == end || start < sizeof part ||
+	    g_ascii_strncasecmp (name + start - strlen (part), part, strlen (part)) != 0) {
+		return 0;
+	}
+	*length = end - start;
+	return start;
+}
+
+/* The name of the first volume of the set name is in, or NULL when it's the first itself or no volume. Returns: (transfer full) */
+static char *
+first_volume_name (const char *name)
+{
+	gsize len = strlen (name);
+	gsize digits = 0;
+	gsize start = rar_part_digits (name, &digits);
+	char *first;
+
+	if (start > 0) {
+		first = g_strdup_printf ("%.*s%0*u%s", (int) start, name, (int) digits, 1u, name + start + digits);
+	} else if (volume_suffix_len (name, len) > 0) {
+		first = g_strdup_printf ("%.*s001", (int) (len - 3), name);
+	} else {
+		return NULL;
+	}
+
+	if (strcmp (first, name) == 0) {
+		g_clear_pointer (&first, g_free);
+	}
+	return first;
+}
+
 /* Where unpacking a split archive has to start. Any other volume returns
-   its ".001" sibling, and a name that isn't a volume returns itself. A
+   its first sibling, and a name that isn't a volume returns itself. A
    missing sibling is left alone, so the failure reads as the archive it was. */
 /* Returns: (transfer full) */
 GFile *
 arc_extract_first_volume (GFile *archive)
 {
 	char *name = g_file_get_basename (archive);
-	gsize len = name != NULL ? strlen (name) : 0;
-	GFile *parent;
+	char *wanted = name != NULL ? first_volume_name (name) : NULL;
+	GFile *parent = wanted != NULL ? g_file_get_parent (archive) : NULL;
 	GFile *first = NULL;
-	char *wanted;
 
-	if (name == NULL || volume_suffix_len (name, len) == 0 ||
-	    strcmp (name + len - 3, "001") == 0) {
-		g_free (name);
-		return g_object_ref (archive);
+	if (parent != NULL) {
+		first = g_file_get_child (parent, wanted);
+		if (!g_file_query_exists (first, NULL)) {
+			g_clear_object (&first);
+		}
+		g_object_unref (parent);
 	}
-
-	parent = g_file_get_parent (archive);
-	if (parent == NULL) {
-		g_free (name);
-		return g_object_ref (archive);
-	}
-
-	wanted = g_strdup_printf ("%.*s001", (int) (len - 3), name);
-	first = g_file_get_child (parent, wanted);
-
-	if (!g_file_query_exists (first, NULL)) {
-		g_clear_object (&first);
-		first = g_object_ref (archive);
-	}
-
 	g_free (wanted);
 	g_free (name);
-	g_object_unref (parent);
 
-	return first;
+	return first != NULL ? first : g_object_ref (archive);
 }
 
 static gboolean

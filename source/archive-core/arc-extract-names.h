@@ -52,7 +52,7 @@ char    *arc_extract_unique_name     (const char *name,
 char    *arc_extract_sanitize_path   (const char *entry_path);
 
 /* Where unpacking a split archive has to start: any volume returns its
-   ".001" sibling. */
+   ".001" sibling, or its ".part1.rar" one, with as many digits as it has. */
 GFile   *arc_extract_first_volume    (GFile      *archive);
 
 /* Whether the name is a rar, which goes to a rar program ahead of 7-Zip. */
