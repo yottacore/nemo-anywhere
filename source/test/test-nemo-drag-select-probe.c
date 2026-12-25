@@ -40,6 +40,7 @@
 #endif
 #include <eel/eel-canvas.h>
 
+#include "test-probe-icons.h"
 #include "test-probe-view.h"
 #include "test-probe.h"
 
@@ -83,16 +84,6 @@ finish (void)
 	finished = TRUE;
 }
 
-static void
-close_menu (void)
-{
-	GtkWidget *menu = test_probe_shown_menu ();
-
-	if (menu != NULL) {
-		gtk_menu_shell_deactivate (GTK_MENU_SHELL (menu));
-	}
-}
-
 /* The pointer goes where each event says too, since the icon view's band
    reads where the pointer is. */
 static void
@@ -134,23 +125,6 @@ send (GdkWindow *window_for, GdkEventType type, guint button, double x, double y
 	gdk_event_free (event);
 }
 
-/* GDK keeps a closed menu's grab on record until the X server has processed
-   the ungrab, and until then GTK sends each click to the menu's window, not
-   the view (#2026102413432024). A band's grab lasts while the button is down
-   from one step to the next and sends nothing elsewhere, so it is left alone
-   (#2026102507531487). */
-static gboolean
-grab_held (void)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkSeat *seat = gdk_display_get_default_seat (display);
-
-	return gtk_grab_get_current () != NULL ||
-	       (held == 0 &&
-		(gdk_display_device_is_grabbed (display, gdk_seat_get_pointer (seat)) ||
-		 gdk_display_device_is_grabbed (display, gdk_seat_get_keyboard (seat))));
-}
-
 /* The icon view sends a press to the item the pointer last moved over, as
    it always has by then, so the pointer gets there first. */
 static void
@@ -170,7 +144,7 @@ press_and_move (GdkWindow *window_for, guint button, guint modifiers,
 
 	drags = 0;
 	bands = 0;
-	close_menu ();
+	test_probe_close_menu ();
 	press (window_for, button, x0, y0, modifiers);
 	for (i = 1; i <= 4; i++) {
 		send (window_for, GDK_MOTION_NOTIFY, 0, x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * i / 4,
@@ -225,7 +199,7 @@ x_drag (G_GNUC_UNUSED guint button, G_GNUC_UNUSED double x0, G_GNUC_UNUSED doubl
 	if (part == 0) {
 		drags = 0;
 		bands = 0;
-		close_menu ();
+		test_probe_close_menu ();
 		fake_motion (xdisplay, -1, origin_x + (int) x0, origin_y + (int) y0, CurrentTime);
 	} else if (part == 1) {
 		fake_button (xdisplay, button, True, CurrentTime);
@@ -270,21 +244,6 @@ band_started_cb (void)
 	bands++;
 }
 
-/* "1,3,4" */
-static char *
-selected_list (void)
-{
-	GString *list = g_string_new (NULL);
-	int i;
-
-	for (i = 0; i < test_probe_item_count (pane); i++) {
-		if (test_probe_is_selected (pane, i)) {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
-		}
-	}
-	return g_string_free (list, FALSE);
-}
-
 /* Nemo Anywhere's checkmarks are the list view's first column, the one with
    no column-id. */
 static GtkTreeViewColumn *
@@ -295,7 +254,7 @@ checkmark_column (void)
 	return first != NULL && g_object_get_data (G_OBJECT (first), "column-id") == NULL ? first : NULL;
 }
 
-/* The rows with a mark, as selected_list puts them. */
+/* The rows with a mark, as test_probe_selection puts them. */
 static char *
 marked_list (void)
 {
@@ -336,7 +295,7 @@ canvas_item (int item)
 	return (EelCanvasItem *) object;
 }
 
-/* The icons with a mark, as selected_list puts them. */
+/* The icons with a mark, as test_probe_selection puts them. */
 static char *
 icon_marked_list (void)
 {
@@ -369,7 +328,7 @@ marks (void)
 static gboolean
 marks_follow (void)
 {
-	char *got = selected_list ();
+	char *got = test_probe_selection (pane);
 	char *marked = marks ();
 	gboolean follow = marked == NULL || strcmp (marked, anywhere ? got : "") == 0;
 
@@ -381,7 +340,7 @@ marks_follow (void)
 static void
 check_selection (const char *want, const char *what)
 {
-	char *got = selected_list ();
+	char *got = test_probe_selection (pane);
 	char *marked = marks ();
 	char *line = marked != NULL ?
 		g_strdup_printf ("%s (selected %s, marked %s, want %s)", what, got, marked, want) :
@@ -456,45 +415,6 @@ icon_center (int item, double *x, double *y)
 	g_assert (icon != NULL);
 	*x = (icon->x1 + icon->x2) / 2;
 	*y = (icon->y1 + icon->y2) / 2;
-}
-
-/* The spot in sight nearest to (near_x, near_y) that is clear of every icon. */
-static gboolean
-icon_blank (double near_x, double near_y, double *x, double *y)
-{
-	AtkObject *accessible = gtk_widget_get_accessible (pane);
-	int n = atk_object_get_n_accessible_children (accessible);
-	int left = (int) gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (pane)));
-	int top = (int) gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (pane)));
-	int width = gtk_widget_get_allocated_width (pane);
-	int height = gtk_widget_get_allocated_height (pane);
-	double best = -1;
-	int px, py, i;
-
-	for (py = top + 8; py < top + height - 8; py += 8) {
-		for (px = left + 8; px < left + width - 8; px += 8) {
-			gboolean clear = TRUE;
-			double distance;
-
-			for (i = 0; i < n && clear; i++) {
-				AtkObject *child = atk_object_ref_accessible_child (accessible, i);
-				EelCanvasItem *item = (EelCanvasItem *)
-					atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child));
-
-				clear = px < item->x1 - 8 || px > item->x2 + 8 ||
-					py < item->y1 - 8 || py > item->y2 + 8;
-				g_object_unref (child);
-			}
-			distance = (px - near_x) * (px - near_x) + (py - near_y) * (py - near_y);
-			if (clear && (best < 0 || distance < best)) {
-				best = distance;
-				*x = px;
-				*y = py;
-			}
-		}
-	}
-
-	return best >= 0;
 }
 
 static gboolean
@@ -665,7 +585,7 @@ row_drag (const RowDrag *drag)
 	report (drags == drag->drags && (!right || test_probe_shown_menu () == NULL), drag->what);
 	check_selection (drag->want, drag->then);
 	if (right) {
-		close_menu ();
+		test_probe_close_menu ();
 	}
 	return TRUE;
 }
@@ -734,7 +654,7 @@ right_press (double x, double y, const char *want, const char *then)
 {
 	switch (drag_part++) {
 	case 0:
-		close_menu ();
+		test_probe_close_menu ();
 		test_probe_select_items (pane, second);
 		press (bin, 3, x, y, 0);
 		return FALSE;
@@ -751,7 +671,7 @@ right_press (double x, double y, const char *want, const char *then)
 		}
 		report (TRUE, classic ? "and it stays open when the button comes up" :
 				       "the menu opens when the button comes up");
-		close_menu ();
+		test_probe_close_menu ();
 		return TRUE;
 	}
 }
@@ -777,7 +697,7 @@ list_right_drag (void)
 	}
 	report (test_probe_shown_menu () != NULL && drags == 0, "a right drag opens the menu and drags no files");
 	check_selection ("1", "and selects the row pressed alone");
-	close_menu ();
+	test_probe_close_menu ();
 	return TRUE;
 }
 
@@ -804,7 +724,7 @@ side_menu (const char *showing, gboolean at_once, const char *what)
 			return FALSE;
 		}
 		report (TRUE, "and opens it when the button comes up");
-		close_menu ();
+		test_probe_close_menu ();
 		return TRUE;
 	}
 }
@@ -1059,7 +979,7 @@ band_from_blank (int near, int to, guint button, guint modifiers)
 	double x, y;
 
 	icon_center (near, &x, &y);
-	if (!icon_blank (x, y, &x, &y)) {
+	if (!test_probe_icon_blank (pane, 8, x, y, &x, &y)) {
 		report (FALSE, "there is a spot clear of the icons");
 		return FALSE;
 	}
@@ -1183,7 +1103,7 @@ icon_right_blank (void)
 			"a right drag from the background bands and opens no menu");
 		report (has (7) && !has (0), "and the band replaces the selection");
 	}
-	close_menu ();
+	test_probe_close_menu ();
 	return TRUE;
 }
 
@@ -1216,7 +1136,7 @@ icon_band_anchor (void)
 	}
 	let_go ();
 	/* More than one, so the anchor isn't only the one icon picked. */
-	got = selected_list ();
+	got = test_probe_selection (pane);
 	line = g_strdup_printf ("a drag from the background to an icon bands over it and more (selected %s)", got);
 	report (drags == 0 && bands == 1 && has (2) && strchr (got, ',') != NULL && marks_follow (), line);
 	g_free (line);
@@ -1297,7 +1217,7 @@ icon_ctrl_shift (void)
 		return FALSE;
 	}
 	let_go ();
-	got = selected_list ();
+	got = test_probe_selection (pane);
 	line = g_strdup_printf ("Ctrl+Shift and a drag from an icon not selected bands, adding only what it touches (selected %s)", got);
 	report (drags == 0 && bands == 1 && has (0) && has (4) && has (6) && !has (1) && !has (2) && marks_follow (), line);
 	g_free (line);
@@ -1321,7 +1241,7 @@ icon_ctrl_right_blank (void)
 	default:
 		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (7) && marks_follow (),
 			"Ctrl and a right drag from the background bands, adding to the selection");
-		close_menu ();
+		test_probe_close_menu ();
 		return TRUE;
 	}
 }
@@ -1340,7 +1260,7 @@ icon_ctrl_right (void)
 	default:
 		report (test_probe_shown_menu () == NULL && drags == 0 && bands == 1 && has (0) && has (4) && has (6) && marks_follow (),
 			"Ctrl and a right drag from an icon not selected bands, adding to the selection");
-		close_menu ();
+		test_probe_close_menu ();
 		return TRUE;
 	}
 }
@@ -1389,7 +1309,7 @@ tick (G_GNUC_UNUSED gpointer data)
 
 		report (FALSE, line);
 		g_free (line);
-		close_menu ();
+		test_probe_close_menu ();
 		finish ();
 		return G_SOURCE_REMOVE;
 	}
@@ -1408,7 +1328,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		gtk_widget_grab_focus (pane);
 	} else if (test_probe_shown_menu () == NULL && drag_context == NULL &&
-		   (dragging || grab_held ())) {
+		   (dragging || test_probe_grab_held (window, held != 0))) {
 		/* A canceled drag takes a moment to let go, and so does a menu. */
 		return G_SOURCE_CONTINUE;
 	} else if (!(list_mode ? list_tick () : icon_tick ())) {

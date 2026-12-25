@@ -91,4 +91,42 @@ test_probe_shown_menu (void)
 	return found;
 }
 
+static inline void
+test_probe_close_menu (void)
+{
+	GtkWidget *menu = test_probe_shown_menu ();
+
+	if (menu != NULL) {
+		gtk_menu_shell_deactivate (GTK_MENU_SHELL (menu));
+	}
+}
+
+/* The selected items, as "1,3,4". Returns: (transfer full): free with g_free */
+static inline char *
+test_probe_selection (GtkWidget *view)
+{
+	GString *list = g_string_new (NULL);
+	int i;
+
+	for (i = 0; i < test_probe_item_count (view); i++) {
+		if (test_probe_is_selected (view, i)) {
+			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
+		}
+	}
+	return g_string_free (list, FALSE);
+}
+
+/* GDK keeps a closed menu's grab on record until the X server has processed the ungrab, and until then GTK sends each click to the menu's window, not the view (#2026102413432024, #2026102509541191). With a button down there's a grab of its own, which lasts from one step to the next and sends nothing elsewhere, so it's left alone (#2026102507531487). */
+static inline gboolean
+test_probe_grab_held (GtkWidget *window, gboolean button_down)
+{
+	GdkDisplay *display = gtk_widget_get_display (window);
+	GdkSeat *seat = gdk_display_get_default_seat (display);
+
+	return gtk_grab_get_current () != NULL ||
+	       (!button_down &&
+		(gdk_display_device_is_grabbed (display, gdk_seat_get_pointer (seat)) ||
+		 gdk_display_device_is_grabbed (display, gdk_seat_get_keyboard (seat))));
+}
+
 #endif /* TEST_PROBE_VIEW_H */
