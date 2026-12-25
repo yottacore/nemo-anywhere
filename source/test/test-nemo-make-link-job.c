@@ -26,11 +26,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 #include "test-wine.h"
 
-#define JOB_TIMEOUT_SECONDS 20
+#define JOB_SECONDS 20
 
 static gboolean job_finished;
 static gboolean job_succeeded;
@@ -43,15 +44,6 @@ job_done (G_GNUC_UNUSED GHashTable *debuting_uris,
 	job_succeeded = success;
 	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL: link job did not finish within %d seconds\n", JOB_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 static NemoLinkKind
@@ -150,15 +142,12 @@ static gboolean
 run_link_job (GList *uris, const char *dir, NemoLinkOptions *options, GtkWidget *window)
 {
 	char *dir_uri = uri_of (dir);
-	guint timeout_id;
 
 	job_finished = FALSE;
 	job_succeeded = FALSE;
 	nemo_file_operations_symlink (uris, NULL, dir_uri, options, window, job_done, NULL);
 
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
-	gtk_main ();
-	g_source_remove (timeout_id);
+	test_main_until (JOB_SECONDS, "the link job");
 	g_free (dir_uri);
 
 	return job_finished && job_succeeded;
@@ -535,8 +524,6 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 			int before = failures;
 
 			if (round == 1) {
-				guint timeout_id;
-
 				g_object_ref (info);
 				remove_made (to, "payload.txt", options->file_kind);
 				remove_made (to, "folder", options->folder_kind);
@@ -545,9 +532,7 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 				job_succeeded = FALSE;
 				nemo_file_undo_manager_push_flag ();
 				nemo_file_undo_info_apply_async (info, FALSE, GTK_WINDOW (window), redo_done, NULL);
-				timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
-				gtk_main ();
-				g_source_remove (timeout_id);
+				test_main_until (JOB_SECONDS, "the redo");
 				check (job_finished && job_succeeded);
 				g_object_unref (info);
 			}
@@ -589,7 +574,7 @@ main (int argc, char *argv[])
 	g_autofree char *tmp = NULL, *src_dir = NULL, *dst_dir = NULL;
 	g_autofree char *payload = NULL, *folder = NULL, *made_file = NULL, *made_folder = NULL;
 	char *text, *want, *contents = NULL;
-	guint supported, timeout_id;
+	guint supported;
 	gboolean with_file, with_folder, portable_run;
 	FILE *fp;
 
@@ -686,9 +671,7 @@ main (int argc, char *argv[])
 
 	nemo_file_operations_symlink (uris, NULL, dst_uri, &options, window, job_done, NULL);
 
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
-	gtk_main ();
-	g_source_remove (timeout_id);
+	test_main_until (JOB_SECONDS, "the link job");
 
 	check (job_finished);
 	check (job_succeeded);

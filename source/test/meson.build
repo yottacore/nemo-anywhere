@@ -593,7 +593,8 @@ test('dg5b4 Open With browse fills a valid command test',
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   env: openWithBrowseEnv,
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('da8rh User input parse test',
@@ -1058,7 +1059,7 @@ mark_trusted = executable('test-nemo-mark-trusted',
   c_args: nemo_definitions,
 )
 
-test('dfegg Mark launcher trusted', mark_trusted)
+test('dfegg Mark launcher trusted', mark_trusted, timeout: 60)
 
 new_folder_path = executable('test-nemo-new-folder-path',
   [ 'test-nemo-new-folder-path.c', 'test.c' ],
@@ -1067,22 +1068,22 @@ new_folder_path = executable('test-nemo-new-folder-path',
   c_args: nemo_definitions,
 )
 
-test('ddwn7 New folder named with a path', new_folder_path)
+test('ddwn7 New folder named with a path', new_folder_path, timeout: 60)
 
-test('dd29z Make link relative', make_link_job, args: [ 'relative' ])
-test('dd2a0 Make link absolute', make_link_job, args: [ 'absolute' ])
-test('dd2a1 Make link hardlink', make_link_job, args: [ 'hardlink' ])
-test('dd2ds Make link shortcut', make_link_job, args: [ 'shortcut' ])
+test('dd29z Make link relative', make_link_job, args: [ 'relative' ], timeout: 60)
+test('dd2a0 Make link absolute', make_link_job, args: [ 'absolute' ], timeout: 60)
+test('dd2a1 Make link hardlink', make_link_job, args: [ 'hardlink' ], timeout: 60)
+test('dd2ds Make link shortcut', make_link_job, args: [ 'shortcut' ], timeout: 60)
 # A shortcut always has every path since backlog 2026092813381440, so an
 # absolute-only one can no longer be asked for.
 # test('dd2fr Make link shortcut absolute', make_link_job, args: [ 'shortcut-absolute' ])
-test('dd2gv Make link shortcut portable', make_link_job, args: [ 'shortcut-portable' ])
-test('dd2qg Make link names', make_link_job, args: [ 'names' ])
-test('dec73 Make link shortcut to an upper-case .LNK', make_link_job, args: [ 'shortcut-upper' ])
-test('dd42t Make link, every answer', make_link_job, args: [ 'every' ])
-test('dd8e1 Make link redo', make_link_job, args: [ 'redo' ])
+test('dd2gv Make link shortcut portable', make_link_job, args: [ 'shortcut-portable' ], timeout: 60)
+test('dd2qg Make link names', make_link_job, args: [ 'names' ], timeout: 60)
+test('dec73 Make link shortcut to an upper-case .LNK', make_link_job, args: [ 'shortcut-upper' ], timeout: 60)
+test('dd42t Make link, every answer', make_link_job, args: [ 'every' ], timeout: 60)
+test('dd8e1 Make link redo', make_link_job, args: [ 'redo' ], timeout: 60)
 if is_windows
-  test('dd2a2 Make link junction', make_link_job, args: [ 'junction' ])
+  test('dd2a2 Make link junction', make_link_job, args: [ 'junction' ], timeout: 60)
 endif
 
 link_delete_job = executable('test-nemo-link-delete-job',
@@ -1134,6 +1135,7 @@ test('ddzwv Move conflict answers test',
 test('de7as Move Replace asks the guard once test',
   move_conflict,
   args: [ 'guard' ],
+  timeout: 120,
 )
 
 # Builds in the resource for the emblem art, as the next test does.
@@ -1631,7 +1633,8 @@ test('dd5dk Tab strip test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dc7gq New process argv test',

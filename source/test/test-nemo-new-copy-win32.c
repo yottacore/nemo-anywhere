@@ -149,7 +149,7 @@ static char **
 wait_for_report (const char *dir, const char *name)
 {
 	char *path = g_build_filename (dir, name, NULL);
-	gint64 until = g_get_monotonic_time () + WAIT_SECONDS * G_USEC_PER_SEC;
+	gint64 until = test_deadline (WAIT_SECONDS);
 	char *text = NULL;
 	char **lines = NULL;
 

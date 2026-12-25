@@ -348,7 +348,7 @@ test_two_windows (void)
 	shown = nemo_file_get_by_uri ("file:///tmp/e");
 	nemo_metadata_store_watch (seen);
 	run_window ("file:///tmp/e", NEMO_METADATA_KEY_ANNOTATION, "e");
-	until = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	until = test_deadline (10);
 	while (seen_uri == NULL && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10 * 1000);

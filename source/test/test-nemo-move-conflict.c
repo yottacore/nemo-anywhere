@@ -35,10 +35,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-#define JOB_TIMEOUT_SECONDS 30
 
 typedef struct {
 	const char *asked;	/* the name the dialog is about */
@@ -52,7 +51,6 @@ typedef struct {
 static const Answer *script;
 static int answered;
 static const char *case_name;
-static gboolean job_finished;
 static gboolean guard_mode;
 static int overwrite_asks;
 static const char *warning_expected;	/* answered with Skip */
@@ -63,18 +61,7 @@ job_done (G_GNUC_UNUSED GHashTable *debuting_uris,
 	  G_GNUC_UNUSED gboolean success,
 	  G_GNUC_UNUSED gpointer data)
 {
-	job_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL %s: the job did not finish within %d seconds\n",
-		    case_name, JOB_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 static void
@@ -279,7 +266,7 @@ run_job (GtkWidget *window, gboolean is_move, const char *from,
 {
 	GList *sources = NULL;
 	GFile *dest = g_file_new_for_path (to);
-	guint answer_id, timeout_id;
+	guint answer_id;
 
 	for (int i = 0; names[i] != NULL; i++) {
 		g_autofree char *path = g_build_filename (from, names[i], NULL);
@@ -290,10 +277,8 @@ run_job (GtkWidget *window, gboolean is_move, const char *from,
 
 	script = answers;
 	answered = 0;
-	job_finished = FALSE;
 
 	answer_id = g_timeout_add (50, answer_dialogs, NULL);
-	timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
 
 	if (is_move) {
 		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window), job_done, NULL);
@@ -301,10 +286,7 @@ run_job (GtkWidget *window, gboolean is_move, const char *from,
 		nemo_file_operations_copy (sources, NULL, dest, GTK_WINDOW (window), job_done, NULL);
 	}
 
-	gtk_main ();
-	if (job_finished) {
-		g_source_remove (timeout_id);
-	}
+	test_main_until (30, case_name);
 	g_source_remove (answer_id);
 
 	if (script[answered].asked != NULL) {

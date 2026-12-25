@@ -97,7 +97,7 @@ check_config_round_trip (const char *home)
 	NemoConfigGroup *prefs;
 	char *path, *text = NULL, *value;
 	FILE *narrow;
-	int spins = 0;
+	gint64 end;
 	const char *tool = "C:/Daten/Gr\xc3\xb6\xc3\x9f" "e/\xe8\xa8\xad\xe5\xae\x9a.exe";
 
 	nemo_config_init ();
@@ -125,7 +125,8 @@ check_config_round_trip (const char *home)
 	/* Live reload from the same folder, as an editor would save it. */
 	g_signal_connect (prefs, "changed::bulk-rename-tool", G_CALLBACK (on_changed), NULL);
 	check (g_file_set_contents (path, "preferences:\n\tbulk-rename-tool: C:/\xe6\x97\xa5\xe6\x9c\xac.exe\n", -1, NULL));
-	while (changed == 0 && spins++ < 500) {
+	end = test_deadline (5);
+	while (changed == 0 && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (10000);
 	}

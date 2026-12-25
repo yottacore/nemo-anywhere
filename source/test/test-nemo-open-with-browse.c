@@ -245,7 +245,7 @@ main (int argc, char **argv)
 	g_log_set_handler ("GLib-GIO", G_LOG_LEVEL_CRITICAL, count_critical, NULL);
 	g_log_set_handler ("GLib-GObject", G_LOG_LEVEL_CRITICAL, count_critical, NULL);
 	pick.program = program;
-	pick.until = g_get_monotonic_time () + PICK_SECONDS * G_USEC_PER_SEC;
+	pick.until = test_deadline (PICK_SECONDS);
 	source = g_timeout_add (100, pick_cb, &pick);
 	gtk_button_clicked (GTK_BUTTON (browse));
 	if (!pick.stopped) {

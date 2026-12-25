@@ -42,32 +42,20 @@
 #include <unistd.h>
 #endif
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-#define JOB_TIMEOUT_SECONDS 20
 
 static gboolean job_finished;
 static GFile   *job_top;
 static GError  *job_error;
+static gboolean undo_ok;	/* not on a stack, since the job still writes to it after a wait gives up */
 static char    *root;
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL: job did not finish within %d seconds\n", JOB_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
-}
 
 static void
 wait_for_job (void)
 {
-	guint timeout_id = g_timeout_add_seconds (JOB_TIMEOUT_SECONDS, give_up, NULL);
-
-	gtk_main ();
-	g_source_remove (timeout_id);
+	test_main_until (20, "the job");
 }
 
 static void
@@ -82,12 +70,11 @@ nest_done (GFile *top, GError *error, G_GNUC_UNUSED gpointer data)
 }
 
 static void
-apply_done (GObject *source, GAsyncResult *res, gpointer data)
+apply_done (GObject *source, GAsyncResult *res, G_GNUC_UNUSED gpointer data)
 {
 	gboolean user_cancel = FALSE;
 
-	*(gboolean *) data = nemo_file_undo_info_apply_finish (NEMO_FILE_UNDO_INFO (source), res,
-								&user_cancel, NULL);
+	undo_ok = nemo_file_undo_info_apply_finish (NEMO_FILE_UNDO_INFO (source), res, &user_cancel, NULL);
 	job_finished = TRUE;
 	gtk_main_quit ();
 }
@@ -96,18 +83,18 @@ static gboolean
 apply_undo (gboolean undo)
 {
 	NemoFileUndoInfo *info = nemo_file_undo_manager_get_action ();
-	gboolean ok = FALSE;
 
 	if (info == NULL) {
 		return FALSE;
 	}
 	g_object_ref (info);
 	job_finished = FALSE;
+	undo_ok = FALSE;
 	nemo_file_undo_manager_push_flag ();
-	nemo_file_undo_info_apply_async (info, undo, NULL, apply_done, &ok);
+	nemo_file_undo_info_apply_async (info, undo, NULL, apply_done, NULL);
 	wait_for_job ();
 	g_object_unref (info);
-	return job_finished && ok;
+	return job_finished && undo_ok;
 }
 
 static char *
