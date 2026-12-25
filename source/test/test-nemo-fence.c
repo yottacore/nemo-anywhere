@@ -484,6 +484,7 @@ check_overlong (void)
 	g_autofree wchar_t *wide_shorter = NULL;
 	GString *deep;
 	HANDLE handle;
+	gsize top_length = 0;
 	const size_t want = 4100;
 
 	if (test_under_wine ()) {
@@ -502,6 +503,7 @@ check_overlong (void)
 		check (CreateDirectoryW (made, NULL));
 		if (top == NULL) {
 			top = g_strdup (deep->str);
+			top_length = deep->len;
 		}
 	}
 	file = g_strconcat (deep->str, "\\f.txt", NULL);
@@ -519,7 +521,7 @@ check_overlong (void)
 	wide_top = g_utf8_to_utf16 (top, -1, NULL, NULL, NULL);
 	wide_shorter = g_utf8_to_utf16 (shorter, -1, NULL, NULL, NULL);
 	check (MoveFileExW (wide_top, wide_shorter, 0));
-	g_string_erase (deep, 0, strlen (top));
+	g_string_erase (deep, 0, top_length);
 	g_string_prepend (deep, shorter);
 	g_string_append (deep, "\\f.txt");
 	while (deep->len > strlen (base)) {
