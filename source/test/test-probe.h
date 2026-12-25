@@ -136,6 +136,39 @@ test_probe_button (GtkWidget *within, const char *action)
 	return lookup.found;
 }
 
+static inline void
+test_probe_menu_item_cb (GtkWidget *widget, gpointer data)
+{
+	TestProbeLookup *lookup = data;
+
+	if (lookup->found != NULL) {
+		return;
+	}
+	if (GTK_IS_MENU_ITEM (widget) && gtk_widget_get_visible (widget) && g_strcmp0 (gtk_menu_item_get_label (GTK_MENU_ITEM (widget)), lookup->text) == 0) {
+		lookup->found = widget;
+		return;
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		gtk_container_forall (GTK_CONTAINER (widget), test_probe_menu_item_cb, data);
+	}
+}
+
+/* The first menu item with that label, underlines included, or NULL. Menus hang off their own toplevels, shown or not. */
+static inline GtkWidget *
+test_probe_menu_item (const char *label)
+{
+	GList *toplevels = gtk_window_list_toplevels ();
+	TestProbeLookup lookup = { label, NULL };
+	GList *l;
+
+	for (l = toplevels; l != NULL && lookup.found == NULL; l = l->next) {
+		test_probe_menu_item_cb (l->data, &lookup);
+	}
+	g_list_free (toplevels);
+
+	return lookup.found;
+}
+
 /* Hands the program a key press or release the way a real one comes, which is always at the toplevel. */
 static inline void
 test_probe_key (GtkWidget *toplevel, GdkEventType type, guint keyval, GdkModifierType state)

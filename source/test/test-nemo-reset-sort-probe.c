@@ -33,6 +33,8 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
+
 static FILE       *out;
 static gboolean    list_view;
 static GtkWidget  *window;
@@ -124,49 +126,10 @@ list_sorted_by (const char *title, GtkSortType order)
 	       gtk_tree_view_column_get_sort_order (column) == order;
 }
 
-typedef struct {
-	const char *label;
-	GtkWidget  *found;
-} ItemSearch;
-
-static void
-find_item_cb (GtkWidget *widget, gpointer data)
-{
-	ItemSearch *search = data;
-
-	if (search->found != NULL) {
-		return;
-	}
-	if (GTK_IS_MENU_ITEM (widget) && gtk_widget_get_visible (widget) &&
-	    g_strcmp0 (gtk_menu_item_get_label (GTK_MENU_ITEM (widget)), search->label) == 0) {
-		search->found = widget;
-		return;
-	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_item_cb, data);
-	}
-}
-
-/* Menus hang off their own toplevels, shown or not. */
-static GtkWidget *
-menu_item (const char *label)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	ItemSearch search = { label, NULL };
-
-	for (l = toplevels; l != NULL && search.found == NULL; l = l->next) {
-		find_item_cb (l->data, &search);
-	}
-	g_list_free (toplevels);
-
-	return search.found;
-}
-
 static gboolean
 icon_sorted_by (const char *label)
 {
-	GtkWidget *item = menu_item (label);
+	GtkWidget *item = test_probe_menu_item (label);
 
 	return GTK_IS_CHECK_MENU_ITEM (item) && gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item));
 }
@@ -212,10 +175,10 @@ tick (G_GNUC_UNUSED gpointer data)
 			}
 		}
 		g_list_free (toplevels);
-		if (window == NULL || menu_item ("Reset view to _defaults") == NULL) {
+		if (window == NULL || test_probe_menu_item ("Reset view to _defaults") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
-		if (list_view ? column_titled ("Size") == NULL : menu_item ("By _size") == NULL) {
+		if (list_view ? column_titled ("Size") == NULL : test_probe_menu_item ("By _size") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		report (by_name (), "a new folder sorts by Name");
@@ -224,7 +187,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			gtk_tree_view_column_clicked (column_titled ("Size"));
 			gtk_tree_view_column_clicked (column_titled ("Size"));
 		} else {
-			gtk_menu_item_activate (GTK_MENU_ITEM (menu_item ("By _size")));
+			gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item ("By _size")));
 		}
 		break;
 	}
@@ -233,7 +196,7 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		report (TRUE, "sorted by Size");
-		gtk_menu_item_activate (GTK_MENU_ITEM (menu_item ("Reset view to _defaults")));
+		gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item ("Reset view to _defaults")));
 		break;
 	case 2:
 		/* The reset reloads the folder, so it must stay that way rather than pass by. */
