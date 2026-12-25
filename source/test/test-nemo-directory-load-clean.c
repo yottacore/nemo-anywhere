@@ -37,36 +37,39 @@ counting_writer (GLogLevelFlags   level,
 	return g_log_writer_default (level, fields, n_fields, user_data);
 }
 
-static gboolean done = FALSE;
+/* Zero until the listing is in, then its length with 1 added. */
+static guint listed;
 
 static void
-directory_ready (G_GNUC_UNUSED NemoDirectory *directory,
-		 GList         *files,
-		 G_GNUC_UNUSED gpointer       callback_data)
+directory_ready (G_GNUC_UNUSED NemoDirectory *directory, GList *files, G_GNUC_UNUSED gpointer callback_data)
 {
-	check (g_list_length (files) == 8);
-	done = TRUE;
+	listed = g_list_length (files) + 1;
 }
 
-#ifdef G_OS_WIN32
-static void
-root_ready (G_GNUC_UNUSED NemoDirectory *directory,
-	    G_GNUC_UNUSED GList         *files,
-	    G_GNUC_UNUSED gpointer       callback_data)
+/* How many files are in path, once it's listed, or -1 after that many seconds, which is a failure. So is anything logged on the way. */
+static int
+list_folder (const char *path, guint seconds)
 {
-	done = TRUE;
-}
-#endif
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	NemoDirectory *directory = nemo_directory_get_by_uri (uri);
+	gint64 end = test_deadline (seconds);
 
-/* zeroed so the caller skips the remove, which would log one more critical and count against logged */
-static gboolean
-give_up (gpointer data)
-{
-	*(guint *) data = 0;
-	g_printerr ("FAIL directory never became ready\n");
-	failures++;
-	done = TRUE;
-	return G_SOURCE_REMOVE;
+	g_assert_nonnull (directory);
+	listed = 0;
+	nemo_directory_call_when_ready (directory, NEMO_FILE_ATTRIBUTE_INFO, TRUE, directory_ready, NULL);
+	while (listed == 0 && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (listed == 0) {
+		g_printerr ("FAIL %s never became ready\n", path);
+		failures++;
+	}
+	check (logged == 0);
+	nemo_directory_unref (directory);
+
+	return (int) listed - 1;
 }
 
 int
@@ -74,9 +77,7 @@ main (int argc, char **argv)
 {
 	/* the directory engine reads prefs, and a run by hand mustn't read the real ones */
 	char *config_home = test_scratch_config_home ("nemo-dirload-home-XXXXXX");
-	char *tmp, *uri;
-	NemoDirectory *directory;
-	guint timeout;
+	char *tmp;
 	int i;
 
 	/* With no monitor GDK logs criticals of its own, which this would count. */
@@ -102,66 +103,18 @@ main (int argc, char **argv)
 	   Glib only allows this once, so there is no putting it back afterwards. */
 	g_log_set_writer_func (counting_writer, NULL, NULL);
 
-	uri = g_filename_to_uri (tmp, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_call_when_ready (directory,
-					NEMO_FILE_ATTRIBUTE_INFO,
-					TRUE,
-					directory_ready,
-					NULL);
-
-	timeout = g_timeout_add_seconds (20, give_up, &timeout);
-	while (!done) {
-		g_main_context_iteration (NULL, TRUE);
-	}
-	if (timeout != 0) {
-		g_source_remove (timeout);
-	}
-
-	check (logged == 0);
-
-	nemo_directory_unref (directory);
-	g_free (uri);
+	check (list_folder (tmp, 20) == 8);
 
 #ifdef G_OS_WIN32
 	/* A drive root has entries Windows won't stat, such as the page and swap
 	   files, and their info comes back with no type on it at all. */
 	{
-		char *root = g_strndup (tmp, 3);   /* "C:/" */
+		g_autofree char *root = g_strndup (tmp, 3);   /* "C:/" */
 
-		done = FALSE;
-		uri = g_filename_to_uri (root, NULL, NULL);
-		directory = nemo_directory_get_by_uri (uri);
-		g_assert_nonnull (directory);
-		nemo_directory_call_when_ready (directory,
-						NEMO_FILE_ATTRIBUTE_INFO,
-						TRUE,
-						root_ready,
-						NULL);
-
-		timeout = g_timeout_add_seconds (30, give_up, &timeout);
-		while (!done) {
-			g_main_context_iteration (NULL, TRUE);
-		}
-		if (timeout != 0) {
-			g_source_remove (timeout);
-		}
-
-		check (logged == 0);
-
-		nemo_directory_unref (directory);
-		g_free (uri);
-		g_free (root);
+		list_folder (root, 30);
 	}
 #endif
 
-	for (i = 0; i < 8; i++) {
-		char *path = g_strdup_printf ("%s/file-%d.txt", tmp, i);
-		g_unlink (path);
-		g_free (path);
-	}
-	g_rmdir (tmp);
 	g_free (tmp);
 	g_free (config_home);
 
