@@ -30,7 +30,7 @@ main (void)
 {
 	g_autofree char *root = NULL, *keep_dir = NULL, *precious = NULL;
 	g_autofree char *doomed = NULL, *inner = NULL, *inner_file = NULL, *link = NULL;
-	g_autofree char *stranger = NULL, *stranger_file = NULL, *beside = NULL, *beside_file = NULL, *decoy = NULL;
+	g_autofree char *base = NULL, *not_ours = NULL, *stranger = NULL, *stranger_file = NULL, *beside = NULL, *beside_file = NULL, *decoy = NULL;
 	g_autofree char *via = NULL, *kept_sub = NULL, *kept_file = NULL, *through = NULL;
 
 	root = test_scratch_dir ("nemo-scratch-guard-XXXXXX", NULL);
@@ -75,9 +75,11 @@ main (void)
 	check (!test_scratch_remove_tree (root));
 	check (g_file_test (precious, G_FILE_TEST_IS_REGULAR));
 
-	/* Anything outside a directory this process made is refused outright. These 2 are made by hand, since one from test_scratch_dir would be ours to remove, and thrown away by name below: if this guard ever breaks, the test shouldn't be the thing that takes out whatever it was pointed at. */
-	stranger = g_build_filename (g_get_tmp_dir (), "nemo-scratch-guard-not-ours-XXXXXX", NULL);
-	g_assert (g_mkdtemp (stranger) != NULL);
+	/* Anything outside a directory this process made is refused outright. These 2 are made by hand, since one from test_scratch_dir would be ours to remove, and thrown away by name below. The first has the scratch folder's own name in it, so 2 runs don't share it. If this guard ever breaks, the test shouldn't be the thing that takes out whatever it was pointed at. */
+	base = g_path_get_basename (root);
+	not_ours = g_strconcat ("not-ours-", base, NULL);
+	stranger = g_build_filename (g_get_tmp_dir (), not_ours, NULL);
+	g_assert (g_mkdir (stranger, 0700) == 0);
 	stranger_file = make_file (stranger, "still-here.txt");
 	check (!test_scratch_remove_tree (stranger));
 	check (g_file_test (stranger_file, G_FILE_TEST_IS_REGULAR));
