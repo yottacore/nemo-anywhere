@@ -638,6 +638,78 @@ test_list_columns_tabs (GtkWidget *dialog)
 	click_row (sidebar, "Default");
 }
 
+/* The row picked, and its text. */
+static gboolean
+combo_shows (GtkWidget *combo, int row, const char *text)
+{
+	g_autofree char *shown = NULL;
+	int active = gtk_combo_box_get_active (GTK_COMBO_BOX (combo));
+	GtkTreeIter iter;
+
+	if (gtk_combo_box_get_active_iter (GTK_COMBO_BOX (combo), &iter)) {
+		gtk_tree_model_get (gtk_combo_box_get_model (GTK_COMBO_BOX (combo)), &iter, 0, &shown, -1);
+	}
+	if (active != row || g_strcmp0 (shown, text) != 0) {
+		g_printerr ("%s shows row %d, %s, not row %d, %s\n", gtk_buildable_get_name (GTK_BUILDABLE (combo)), active, shown != NULL ? shown : "(none)", row, text);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static gboolean
+stored_is (NemoConfigGroup *group, const char *key, const char *value)
+{
+	g_autofree char *stored = nemo_config_get_string (group, key);
+
+	if (g_strcmp0 (stored, value) != 0) {
+		g_printerr ("%s is %s, not %s\n", key, stored != NULL ? stored : "(none)", value);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static gboolean
+tip_begins (GtkWidget *widget, const char *text)
+{
+	g_autofree char *tip = gtk_widget_get_tooltip_text (widget);
+
+	if (tip == NULL || !g_str_has_prefix (tip, text)) {
+		g_printerr ("%s's tip is \"%s\", which doesn't begin with \"%s\"\n", gtk_buildable_get_name (GTK_BUILDABLE (widget)), tip != NULL ? tip : "", text);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+typedef struct {
+	const char *label;
+	const char *value;
+	const char *tip;	/* how it begins while the row is picked, or NULL */
+} Choice;
+
+/* A dropdown with these rows and no others, in this order, each one writing its value. The first is the default, with nothing stored. */
+static void
+check_choices (GtkWidget *combo, const char *key, const Choice *choices, int count)
+{
+	int i;
+
+	check (gtk_tree_model_iter_n_children (gtk_combo_box_get_model (GTK_COMBO_BOX (combo)), NULL) == count);
+	check (!nemo_config_is_set (nemo_preferences, key));
+	check (combo_shows (combo, 0, choices[0].label));
+
+	for (i = 0; i < count; i++) {
+		gtk_combo_box_set_active (GTK_COMBO_BOX (combo), i);
+		check (combo_shows (combo, i, choices[i].label));
+		check (stored_is (nemo_preferences, key, choices[i].value));
+		check (choices[i].tip == NULL || tip_begins (combo, choices[i].tip));
+	}
+
+	nemo_config_reset (nemo_preferences, key);
+	check (combo_shows (combo, 0, choices[0].label));
+}
+
 /* The field shows the renamer found here, showing it writes nothing, and the
    label and the field both list the known ones. */
 static void
@@ -652,8 +724,8 @@ test_bulk_rename (GtkWidget *dialog)
 	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), found) == 0);
 	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_BULK_RENAME_TOOL));
 
+	check (tip_begins (entry, "Renamer programs need only accept a quoted list of files or folders."));
 	tip = gtk_widget_get_tooltip_text (entry);
-	check (tip != NULL && g_str_has_prefix (tip, "Renamer programs need only accept a quoted list of files or folders."));
 	check (tip != NULL && g_str_has_suffix (tip, known));
 	g_free (tip);
 	tip = gtk_widget_get_tooltip_text (label);
@@ -670,42 +742,29 @@ test_bulk_rename (GtkWidget *dialog)
 static void
 test_selection_model (GtkWidget *dialog)
 {
+	/* The design doc's order. */
+	static const Choice choices[] = {
+		{ "Nemo Anywhere", "nemo-anywhere", NULL },
+		{ "Nemo Classic", "nemo-classic", NULL },
+		{ "Nemo Anywhere v1", "nemo-anywhere-v1", NULL },
+	};
+	static const NemoSelectionModel models[] = { NEMO_SELECTION_MODEL_ANYWHERE, NEMO_SELECTION_MODEL_CLASSIC, NEMO_SELECTION_MODEL_ANYWHERE_V1 };
 	GtkWidget *combo = must_find (dialog, "selection_model_combobox");
-	GtkWidget *page = must_find (dialog, "advanced_scrolledwindow");
-	char *text;
+	guint i;
 
-	check (gtk_widget_is_ancestor (combo, page));
-	/* The design doc's order: Nemo Anywhere, Nemo Classic, Nemo Anywhere v1, with Nemo Anywhere the default. */
-	check (gtk_tree_model_iter_n_children (gtk_combo_box_get_model (GTK_COMBO_BOX (combo)), NULL) == 3);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "Nemo Anywhere") == 0);
-	g_free (text);
-	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL));
+	check (gtk_widget_is_ancestor (combo, must_find (dialog, "advanced_scrolledwindow")));
 	check (nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE);
-
-	gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "Nemo Classic") == 0);
-	g_free (text);
-	text = nemo_config_get_string (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL);
-	check (g_strcmp0 (text, "nemo-classic") == 0);
-	g_free (text);
-	check (nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_CLASSIC);
-
-	gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 2);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "Nemo Anywhere v1") == 0);
-	g_free (text);
-	check (nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE_V1);
-
+	check_choices (combo, NEMO_PREFERENCES_SELECTION_MODEL, choices, G_N_ELEMENTS (choices));
+	for (i = 0; i < G_N_ELEMENTS (models); i++) {
+		gtk_combo_box_set_active (GTK_COMBO_BOX (combo), (int) i);
+		check (nemo_global_preferences_get_selection_model () == models[i]);
+	}
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
 	check (nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE);
 
 	/* A settings file that names a model keeps it. */
 	nemo_config_set_string (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL, "nemo-anywhere-v1");
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 2);
+	check (combo_shows (combo, 2, "Nemo Anywhere v1"));
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_SELECTION_MODEL);
 	check (nemo_global_preferences_get_selection_model () == NEMO_SELECTION_MODEL_ANYWHERE);
 }
@@ -734,9 +793,9 @@ test_checksum_section (GtkWidget *dialog)
 
 	check (!gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (external)));
 	check (!gtk_widget_get_sensitive (external));
+	check (tip_begins (warning, "Not recommended."));
 	tip = gtk_widget_get_tooltip_text (warning);
-	check (tip != NULL && g_str_has_prefix (tip, "Not recommended.") &&
-	       strstr (tip, "still go in the local file cache") != NULL);
+	check (tip != NULL && strstr (tip, "still go in the local file cache") != NULL);
 	gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (external), TRUE);
 	check (nemo_config_get_boolean (group, NEMO_FILE_CACHE_SAVE_CHECKSUM_EXTERNAL));
 	nemo_config_reset (group, NEMO_FILE_CACHE_SAVE_CHECKSUM_EXTERNAL);
@@ -776,42 +835,14 @@ test_checksum_section (GtkWidget *dialog)
 static void
 test_default_view (GtkWidget *dialog)
 {
-	static const struct {
-		const char *label;
-		const char *value;
-	} rows[] = {
-		{ "Detailed view", "list-view" },
-		{ "Compact view", "compact-view" },
-		{ "Icon view", "icon-view" },
-		{ "Image thumbnail view", "image-view" },
+	static const Choice choices[] = {
+		{ "Detailed view", "list-view", NULL },
+		{ "Compact view", "compact-view", NULL },
+		{ "Icon view", "icon-view", NULL },
+		{ "Image thumbnail view", "image-view", NULL },
 	};
-	GtkWidget *combo = must_find (dialog, "default_view_combobox");
-	GtkTreeModel *model;
-	GtkTreeIter iter;
-	char *text;
-	guint i;
 
-	model = gtk_combo_box_get_model (GTK_COMBO_BOX (combo));
-	check (gtk_tree_model_iter_n_children (model, NULL) == (int) G_N_ELEMENTS (rows));
-	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER));
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
-
-	for (i = 0; i < G_N_ELEMENTS (rows); i++) {
-		text = NULL;
-		if (gtk_tree_model_iter_nth_child (model, &iter, NULL, (int) i)) {
-			gtk_tree_model_get (model, &iter, 0, &text, -1);
-		}
-		check (g_strcmp0 (text, rows[i].label) == 0);
-		g_free (text);
-
-		gtk_combo_box_set_active (GTK_COMBO_BOX (combo), (int) i);
-		text = nemo_config_get_string (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER);
-		check (g_strcmp0 (text, rows[i].value) == 0);
-		g_free (text);
-	}
-
-	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
+	check_choices (must_find (dialog, "default_view_combobox"), NEMO_PREFERENCES_DEFAULT_FOLDER_VIEWER, choices, G_N_ELEMENTS (choices));
 }
 
 /* Where pasted and new items go is on Advanced, under the selection model, with
@@ -819,53 +850,32 @@ test_default_view (GtkWidget *dialog)
 static void
 test_paste_target (GtkWidget *dialog)
 {
+	static const Choice choices[] = {
+		{ "Nemo Anywhere", "nemo-anywhere", "If a selected folder is expanded" },
+		{ "Nemo Classic", "nemo-classic", "Works like upstream Nemo." },
+		{ "macOS/Dolphin", "macos-dolphin", "New items always go in the viewed folder" },
+	};
+	static const NemoPasteTarget targets[] = { NEMO_PASTE_TARGET_ANYWHERE, NEMO_PASTE_TARGET_CLASSIC, NEMO_PASTE_TARGET_VIEWED_FOLDER };
 	GtkWidget *combo = must_find (dialog, "paste_target_combobox");
 	GtkWidget *above = must_find (dialog, "selection_model_combobox");
-	GtkWidget *page = must_find (dialog, "advanced_scrolledwindow");
 	GtkAllocation a, b;
-	char *text;
+	guint i;
 
-	check (gtk_widget_is_ancestor (combo, page));
+	check (gtk_widget_is_ancestor (combo, must_find (dialog, "advanced_scrolledwindow")));
 	check (gtk_widget_get_parent (gtk_widget_get_parent (gtk_widget_get_parent (combo))) ==
 	       gtk_widget_get_parent (gtk_widget_get_parent (gtk_widget_get_parent (above))));
 	gtk_widget_get_allocation (above, &a);
 	gtk_widget_get_allocation (combo, &b);
 	check (!gtk_widget_get_mapped (combo) || b.y > a.y);
 
-	check (gtk_tree_model_iter_n_children (gtk_combo_box_get_model (GTK_COMBO_BOX (combo)), NULL) == 3);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "Nemo Anywhere") == 0);
-	g_free (text);
-	text = gtk_widget_get_tooltip_text (combo);
-	check (text != NULL && g_str_has_prefix (text, "If a selected folder is expanded"));
-	g_free (text);
-	check (!nemo_config_is_set (nemo_preferences, NEMO_PREFERENCES_PASTE_TARGET));
+	check (tip_begins (combo, choices[0].tip));
 	check (nemo_global_preferences_get_paste_target () == NEMO_PASTE_TARGET_ANYWHERE);
-
-	gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 1);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "Nemo Classic") == 0);
-	g_free (text);
-	text = nemo_config_get_string (nemo_preferences, NEMO_PREFERENCES_PASTE_TARGET);
-	check (g_strcmp0 (text, "nemo-classic") == 0);
-	g_free (text);
-	text = gtk_widget_get_tooltip_text (combo);
-	check (text != NULL && g_str_has_prefix (text, "Works like upstream Nemo."));
-	g_free (text);
-	check (nemo_global_preferences_get_paste_target () == NEMO_PASTE_TARGET_CLASSIC);
-
-	gtk_combo_box_set_active (GTK_COMBO_BOX (combo), 2);
-	text = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (combo));
-	check (g_strcmp0 (text, "macOS/Dolphin") == 0);
-	g_free (text);
-	text = gtk_widget_get_tooltip_text (combo);
-	check (text != NULL && g_str_has_prefix (text, "New items always go in the viewed folder"));
-	g_free (text);
-	check (nemo_global_preferences_get_paste_target () == NEMO_PASTE_TARGET_VIEWED_FOLDER);
-
+	check_choices (combo, NEMO_PREFERENCES_PASTE_TARGET, choices, G_N_ELEMENTS (choices));
+	for (i = 0; i < G_N_ELEMENTS (targets); i++) {
+		gtk_combo_box_set_active (GTK_COMBO_BOX (combo), (int) i);
+		check (nemo_global_preferences_get_paste_target () == targets[i]);
+	}
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_PASTE_TARGET);
-	check (gtk_combo_box_get_active (GTK_COMBO_BOX (combo)) == 0);
 	check (nemo_global_preferences_get_paste_target () == NEMO_PASTE_TARGET_ANYWHERE);
 }
 
