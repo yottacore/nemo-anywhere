@@ -26,7 +26,7 @@
  * through the thumbnail factory. A thumbnailer and a search helper for these
  * types are installed, both this program run with --ran, which leaves a
  * mark. Nothing may leave one. Then damaged and lying files, which must
- * return quickly and never crash. Same layout as test-nemo-office.c. */
+ * return quickly and never crash. */
 
 #include <config.h>
 
@@ -40,16 +40,11 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-office.h>
 #include <libnemo-private/nemo-office-ole.h>
-#include <libnemo-private/nemo-query.h>
-#include <libnemo-private/nemo-search-engine-advanced.h>
 
+#include "test-office.h"
 #include "test-scratch.h"
 #include "test-check.h"
 #include "test-ole2-writer.h"
-
-#define MARK_ENV "NEMO_OFFICE_TEST_MARK"
-
-static char *files_dir;
 
 static void
 put16 (GByteArray *a, guint16 v)
@@ -522,50 +517,12 @@ write_sample (const char *file)
 	return path;
 }
 
-static char *
-mark_path (void)
-{
-	return g_build_filename (files_dir, "..", "helper-ran", NULL);
-}
-
-static gboolean
-helper_ran (void)
-{
-	g_autofree char *mark = mark_path ();
-
-	return g_file_test (mark, G_FILE_TEST_EXISTS);
-}
-
-static void
-forget_mark (void)
-{
-	g_autofree char *mark = mark_path ();
-
-	g_unlink (mark);
-}
-
-static char *
-content_type_of (const char *path)
-{
-	g_autoptr (GFile) file = g_file_new_for_path (path);
-	g_autoptr (GFileInfo) info = g_file_query_info (file, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE,
-							G_FILE_QUERY_INFO_NONE, NULL, NULL);
-
-	return info != NULL ? g_strdup (g_file_info_get_content_type (info)) : NULL;
-}
-
-static gboolean
-about (int a, int b)
-{
-	return ABS (a - b) <= 8;
-}
-
 static void
 test_sample (NemoDesktopThumbnailFactory *factory, const Sample *s)
 {
 	g_autofree char *path = write_sample (s->file);
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	g_autofree char *type = content_type_of (path);
+	g_autofree char *type = test_content_type_of (path);
 	g_autofree char *text = NULL;
 	g_autoptr (GFile) file = g_file_new_for_path (path);
 	GError *error = NULL;
@@ -576,36 +533,13 @@ test_sample (NemoDesktopThumbnailFactory *factory, const Sample *s)
 	check (nemo_office_type_ok (type));
 	check (nemo_desktop_thumbnail_factory_can_make (factory, uri, type));
 
-	/* With no bitmap, or a metafile, the reader gives nothing, and then the
-	   stand-in thumbnailer for these types gets its turn. It draws nothing. */
+	/* With no bitmap, or a metafile, there is no picture to read. */
 	if (s->rgb == 0) {
-		GdkPixbuf *none = nemo_office_thumbnail_uri (uri, 128, NULL);
-
-		check (none == NULL);
-		g_clear_object (&none);
-		none = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, type, 128, NULL);
-		check (none == NULL);
-		g_clear_object (&none);
-		check (helper_ran ());
-		forget_mark ();
+		test_office_no_picture (factory, path);
 	} else {
-		GdkPixbuf *pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, type, 128, NULL);
+		g_autoptr (GdkPixbuf) pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, type, 128, NULL);
 
-		check (pixbuf != NULL);
-		if (pixbuf != NULL) {
-			const guchar *px = gdk_pixbuf_read_pixels (pixbuf);
-			int stride = gdk_pixbuf_get_rowstride (pixbuf);
-			int w = gdk_pixbuf_get_width (pixbuf), h = gdk_pixbuf_get_height (pixbuf);
-			int longer = MAX (s->width, s->height);
-			const guchar *mid = px + (h / 2) * stride + (w / 2) * gdk_pixbuf_get_n_channels (pixbuf);
-
-			/* Fitted to the size asked for, up as well as down. */
-			check (w == MAX ((int) (s->width * 128.0 / longer + 0.5), 1) &&
-			       h == MAX ((int) (s->height * 128.0 / longer + 0.5), 1));
-			check (about (mid[0], (int) ((s->rgb >> 16) & 0xff)) && about (mid[1], (int) ((s->rgb >> 8) & 0xff)) &&
-			       about (mid[2], (int) (s->rgb & 0xff)));
-			g_object_unref (pixbuf);
-		}
+		check (test_office_picture_is (pixbuf, s->width, s->height, s->rgb, 8));
 	}
 
 	text = nemo_office_text_file (file, 1024 * 1024, NULL, &error);
@@ -621,100 +555,7 @@ test_sample (NemoDesktopThumbnailFactory *factory, const Sample *s)
 		check (s->absent == NULL || strstr (text, s->absent) == NULL);
 	}
 
-	check (!helper_ran ());
-}
-
-static gboolean search_done;
-static GList *found;
-
-static void
-hits_added (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	GList *l;
-
-	for (l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-
-		found = g_list_prepend (found, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static void
-finished (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	search_done = TRUE;
-}
-
-static void
-search_for (const Sample *s, guint want, gboolean helper_runs)
-{
-	NemoSearchEngine *engine = nemo_search_engine_advanced_new ();
-	NemoQuery *query = nemo_query_new ();
-	g_autofree char *uri = g_filename_to_uri (files_dir, NULL, NULL);
-	gint64 deadline = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
-
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished), NULL);
-
-	nemo_query_set_location (query, uri);
-	nemo_query_set_content_pattern (query, s->word);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-
-	search_done = FALSE;
-	found = NULL;
-	nemo_search_engine_start (engine);
-
-	while (!search_done && g_get_monotonic_time () < deadline) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	g_print ("search for %s: %u found\n", s->word, g_list_length (found));
-	check (search_done);
-	check (g_list_length (found) == want && (want == 0 || g_strcmp0 (found->data, s->file) == 0));
-
-	g_list_free_full (found, g_free);
-	found = NULL;
-	g_object_unref (engine);
-
-	check (helper_ran () == helper_runs);
-}
-
-/* Not a compound file at all, with the name of one. The app can't read it,
-   so the stand-in thumbnailer and search helper installed for these types get
-   their turn. Neither gives anything. */
-static const char junk[] = "\001\002\377\000 nothingreadsme \000\376\375";
-
-static void
-test_unreadable (NemoDesktopThumbnailFactory *factory, const char *file)
-{
-	g_autofree char *path = g_build_filename (files_dir, file, NULL);
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	g_autofree char *type = NULL;
-	const Sample none = { file, 0, 0, 0, "nothingreadsme", NULL, NULL };
-	GdkPixbuf *pixbuf;
-
-	/* Not text either, which Windows would search as text when nothing
-	   there has registered the extension. */
-	check (g_file_set_contents (path, junk, sizeof junk, NULL));
-	type = content_type_of (path);
-	g_print ("%s (%s), not a compound file\n", file, type != NULL ? type : "no type");
-	check (nemo_office_type_ok (type));
-
-	pixbuf = nemo_office_thumbnail_uri (uri, 128, NULL);
-	check (pixbuf == NULL);
-	g_clear_object (&pixbuf);
-	pixbuf = nemo_desktop_thumbnail_factory_generate_thumbnail_at_size (factory, uri, type, 128, NULL);
-	check (pixbuf == NULL);
-	g_clear_object (&pixbuf);
-	check (helper_ran ());
-	forget_mark ();
-
-	search_for (&none, 0, TRUE);
-	forget_mark ();
-	check (g_unlink (path) == 0);
+	check (!test_office_helper_ran ());
 }
 
 static void
@@ -866,130 +707,38 @@ test_surrogates (void)
 	check_units (pair, G_N_ELEMENTS (pair), 3, "ab\n");
 }
 
-/* A thumbnailer and a search helper for every type here, ahead of anything
-   else, that only leave a mark. */
-static void
-install_fake_helpers (const char *home, const char *self)
-{
-	g_autofree char *thumbs = g_build_filename (home, "thumbnailers", NULL);
-	g_autofree char *helpers = g_build_filename (home, NEMO_APP_SLUG, "search-helpers", NULL);
-	g_autofree char *absolute = g_canonicalize_filename (self, NULL);
-	g_autofree char *exe = NULL;
-	g_autofree char *thumb_entry = NULL;
-	g_autofree char *helper_entry = NULL;
-	g_autofree char *thumb_path = NULL;
-	g_autofree char *helper_path = NULL;
-	const char *mimes = "application/msword;application/vnd.ms-excel;application/vnd.ms-powerpoint;";
-
-#ifdef G_OS_WIN32
-	if (!g_str_has_suffix (absolute, ".exe")) {
-		exe = g_strconcat (absolute, ".exe", NULL);
-	} else {
-		exe = g_strdup (absolute);
-	}
-#else
-	exe = g_strdup (absolute);
-#endif
-
-	g_mkdir_with_parents (thumbs, 0755);
-	g_mkdir_with_parents (helpers, 0755);
-
-	thumb_entry = g_strdup_printf ("[Thumbnailer Entry]\nTryExec=%s\nExec=\"%s\" --ran %%i %%o\nMimeType=%s\n",
-				       exe, exe, mimes);
-	helper_entry = g_strdup_printf ("[Nemo Search Helper]\nTryExec=%s;\nExec=\"%s\" --ran %%s\nMimeType=%s\nPriority=500\n",
-					exe, exe, mimes);
-	thumb_path = g_build_filename (thumbs, "fake.thumbnailer", NULL);
-	helper_path = g_build_filename (helpers, "fake.nemo_search_helper", NULL);
-	check (g_file_set_contents (thumb_path, thumb_entry, -1, NULL));
-	check (g_file_set_contents (helper_path, helper_entry, -1, NULL));
-}
-
-#ifndef G_OS_WIN32
-/* Typing by name needs the shared mime database, hidden along with the box's
-   own thumbnailers. */
-static void
-link_mime_database (const char *home)
-{
-	const char *const dirs[] = { "/usr/local/share", "/usr/share", NULL };
-	g_autoptr (GFile) link = g_file_new_build_filename (home, "mime", NULL);
-	guint i;
-
-	for (i = 0; dirs[i] != NULL; i++) {
-		g_autofree char *probe = g_build_filename (dirs[i], "mime", "application", "msword.xml", NULL);
-		g_autofree char *from = g_build_filename (dirs[i], "mime", NULL);
-
-		if (g_file_test (probe, G_FILE_TEST_EXISTS) && g_file_make_symbolic_link (link, from, NULL, NULL)) {
-			return;
-		}
-	}
-
-	g_printerr ("no shared mime database found\n");
-}
-#endif
-
-static gboolean
-has_bmp_loader (void)
-{
-	GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type ("bmp", NULL);
-
-	if (loader == NULL) {
-		return FALSE;
-	}
-	gdk_pixbuf_loader_close (loader, NULL);
-	g_object_unref (loader);
-	return TRUE;
-}
-
 int
 main (int argc, char *argv[])
 {
 	g_autofree char *home = NULL;
-	g_autofree char *mark = NULL;
 	NemoDesktopThumbnailFactory *factory;
+	int status;
 	guint i;
 
-	/* The stand-in thumbnailer and search helper. */
-	if (argc > 1 && g_strcmp0 (argv[1], "--ran") == 0) {
-		const char *at = g_getenv (MARK_ENV);
-
-		if (at != NULL && !g_file_set_contents (at, "ran\n", -1, NULL)) {
-			return 1;
-		}
-		return 0;
+	if (test_office_stand_in (argc, argv, &status)) {
+		return status;
 	}
 
-	home = test_scratch_config_home ("nemo-office-ole-test-XXXXXX");
-	g_setenv ("XDG_DATA_HOME", home, TRUE);
-	g_setenv ("LOCALAPPDATA", home, TRUE);
-#ifndef G_OS_WIN32
-	link_mime_database (home);
-#endif
-	g_setenv ("XDG_DATA_DIRS", home, TRUE);
-	g_setenv ("XDG_CACHE_HOME", home, TRUE);
-
-	files_dir = g_build_filename (home, "files", NULL);
-	g_mkdir_with_parents (files_dir, 0755);
-	mark = mark_path ();
-	g_setenv (MARK_ENV, mark, TRUE);
+	home = test_office_home ("nemo-office-ole-test-XXXXXX", "msword.xml");
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
 		return 77;
 	}
-	if (!has_bmp_loader ()) {
+	if (!test_pixbuf_reads ("bmp")) {
 		g_print ("SKIP: no bmp loader\n");
 		return 77;
 	}
 	nemo_global_preferences_init ();
 
-	install_fake_helpers (home, argv[0]);
+	test_office_install_helpers (home, argv[0], "application/msword;application/vnd.ms-excel;application/vnd.ms-powerpoint;");
 	factory = nemo_desktop_thumbnail_factory_new ();
 
 	for (i = 0; i < G_N_ELEMENTS (samples); i++) {
 		test_sample (factory, &samples[i]);
 	}
 	for (i = 0; i < G_N_ELEMENTS (samples); i++) {
-		search_for (&samples[i], 1, FALSE);
+		test_office_search (samples[i].word, samples[i].file, 1, FALSE);
 	}
 
 	test_damaged ("t.doc");
@@ -999,9 +748,9 @@ main (int argc, char *argv[])
 	test_lies ();
 	test_piece_flood ();
 	test_surrogates ();
-	test_unreadable (factory, "junk.doc");
-	test_unreadable (factory, "junk.xls");
-	test_unreadable (factory, "junk.ppt");
+	test_office_junk (factory, "junk.doc");
+	test_office_junk (factory, "junk.xls");
+	test_office_junk (factory, "junk.ppt");
 
 	g_object_unref (factory);
 	g_free (files_dir);
