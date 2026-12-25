@@ -34,7 +34,9 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe.h"
 #include "test-probe-actions.h"
+#include "test-probe-view.h"
 
 static FILE      *out;
 static GtkWidget *window;
@@ -54,33 +56,9 @@ shown (const char *name)
 }
 
 static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-static GtkWidget *
-find_dialog (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		if (GTK_IS_DIALOG (l->data) && gtk_widget_get_visible (l->data)) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-	return found;
-}
-
-static gboolean
 select_by_pattern (const char *pattern)
 {
-	GtkWidget *dialog = find_dialog ();
+	GtkWidget *dialog = test_probe_window ("GtkDialog");
 	GtkWidget *entry;
 
 	if (dialog == NULL) {
@@ -95,63 +73,24 @@ select_by_pattern (const char *pattern)
 	return TRUE;
 }
 
-static void
-find_file_list (GtkWidget *widget, gpointer data)
-{
-	GtkTreeView **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (GTK_IS_TREE_VIEW (widget) && gtk_widget_get_mapped (widget) &&
-	    is_a (gtk_tree_view_get_model (GTK_TREE_VIEW (widget)), "NemoListModel")) {
-		*found = GTK_TREE_VIEW (widget);
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_file_list, data);
-	}
-}
-
 /* Whether any text column of the row at index is name. The list model's columns are made at run time, so none is looked up by number. */
 static gboolean
 row_is (int index, const char *name)
 {
-	GtkTreeView *list = NULL;
-	GtkTreeModel *model;
+	GtkWidget *list = test_probe_view (window, TRUE);
+	GtkTreeModel *model = list != NULL ? gtk_tree_view_get_model (GTK_TREE_VIEW (list)) : NULL;
 	GtkTreeIter iter;
-	gboolean found = FALSE;
-	int column;
 
-	find_file_list (window, &list);
-	if (list == NULL) {
-		return FALSE;
-	}
-	model = gtk_tree_view_get_model (list);
-	if (!gtk_tree_model_iter_nth_child (model, &iter, NULL, index)) {
-		return FALSE;
-	}
-	/* By the value's own type, since a column can be declared string and have something else in it. */
-	for (column = 0; column < gtk_tree_model_get_n_columns (model) && !found; column++) {
-		GValue value = G_VALUE_INIT;
-
-		gtk_tree_model_get_value (model, &iter, column, &value);
-		found = G_VALUE_HOLDS_STRING (&value) && g_strcmp0 (g_value_get_string (&value), name) == 0;
-		g_value_unset (&value);
-	}
-	return found;
+	return model != NULL && gtk_tree_model_iter_nth_child (model, &iter, NULL, index) && test_probe_row_has_text (model, &iter, name);
 }
 
 static void
 report (gboolean passed, const char *what, const char *how)
 {
-	fprintf (out, "%s %s: %s\n", passed ? "ok" : "FAIL", what, how);
-	fflush (out);
-}
+	char *line = g_strconcat (what, ": ", how, NULL);
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_report (out, passed, line);
+	g_free (line);
 }
 
 static void
@@ -173,21 +112,13 @@ tick (G_GNUC_UNUSED gpointer data)
 {
 	waited++;
 	if (step == 0) {
-		GList *toplevels, *l;
-
 		/* 30 s, as a sanitizer build on a busy box can take most of 10 to map */
-		if (waited > 300) {
+		if (waited > test_probe_limit (300)) {
 			report (FALSE, "start", "timed out waiting for the window");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		if (window != NULL && waited >= 20) {
 			step = 1;
 			waited = 0;
@@ -199,16 +130,16 @@ tick (G_GNUC_UNUSED gpointer data)
 	case 1:
 		if (waited == 1 && !test_probe_activate ("Select Pattern")) {
 			report (FALSE, "select", "no Select items matching action");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		if (waited < 5) {
 			break;
 		}
 		if (!select_by_pattern ("b.txt")) {
-			if (waited > 50) {
+			if (waited > test_probe_limit (50)) {
 				report (FALSE, "select", "Select items matching never opened");
-				finish ();
+				test_probe_finish (out);
 				return G_SOURCE_REMOVE;
 			}
 			break;
@@ -224,7 +155,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		look (step == 2 ? "before" : step == 4 ? "pinned" : "unpinned", step == 4);
 		if (step == 6) {
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		step++;
@@ -234,7 +165,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	case 5:
 		if (!test_probe_activate (step == 3 ? "Pin File" : "Unpin File")) {
 			report (FALSE, step == 3 ? "pin" : "unpin", "no action, or not sensitive");
-			finish ();
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
 		step++;
@@ -249,15 +180,7 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_ACTSON_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	/* Not into what the program starts, which would run this too. */
-	g_unsetenv ("LD_PRELOAD");
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "a");
+	out = test_probe_open ("NEMO_ACTSON_OUT");
 	if (out == NULL) {
 		return;
 	}
