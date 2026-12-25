@@ -1440,6 +1440,9 @@ arc_compress_free (ArcCompress *job)
 	g_free (job);
 }
 
+/* What the hidden name keeps of the real one. The rest of it, and what a volume adds, has to fit in 255 bytes too. */
+#define WRITING_STEM_BYTES 200
+
 /* A hidden name in the same folder, so the move onto the real one is a rename. The last suffix stays last: rar adds ".rar" to a name without it. Returns: (transfer full): NULL for a root */
 static GFile *
 writing_name (GFile     *destination,
@@ -1449,6 +1452,7 @@ writing_name (GFile     *destination,
 	GFile *parent = g_file_get_parent (destination);
 	char *base;
 	const char *dot;
+	gsize stem;
 	GFile *file = NULL;
 	guint tries;
 
@@ -1460,6 +1464,13 @@ writing_name (GFile     *destination,
 	dot = strrchr (base, '.');
 	if (dot == base) {
 		dot = NULL;
+	}
+	stem = dot != NULL ? (gsize) (dot - base) : strlen (base);
+	if (stem > WRITING_STEM_BYTES) {
+		stem = WRITING_STEM_BYTES;
+		while (stem > 0 && ((guchar) base[stem] & 0xC0) == 0x80) {
+			stem--;
+		}
 	}
 
 	for (tries = 0; tries < 100 && file == NULL; tries++) {
@@ -1473,8 +1484,7 @@ writing_name (GFile     *destination,
 		}
 		tag[6] = '\0';
 
-		name = g_strdup_printf (".%.*s.partial-%s%s", dot != NULL ? (int) (dot - base) : (int) strlen (base),
-					base, tag, dot != NULL ? dot : "");
+		name = g_strdup_printf (".%.*s.partial-%s%s", (int) stem, base, tag, dot != NULL ? dot : "");
 		file = g_file_get_child (parent, name);
 		first = arc_volume_file (file, backend, 1, 3);
 		if (g_file_query_exists (file, NULL) || (first != NULL && g_file_query_exists (first, NULL))) {

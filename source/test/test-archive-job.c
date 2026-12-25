@@ -1915,6 +1915,56 @@ check_many_volumes (const char        *tmp,
 	g_free (source_dir);
 }
 
+/* The hidden name an archive is written under is longer than the one asked for, and still has to fit. */
+static void
+check_long_names (const char *tmp,
+		  GtkWidget  *window)
+{
+	static const char * const names[] = { "one.txt", NULL };
+	char *source_dir = g_build_filename (tmp, "items", NULL);
+	char *out_dir = g_build_filename (tmp, "long-names", NULL);
+	GString *stems[2] = { g_string_new (NULL), g_string_new (NULL) };
+	NemoArchiveOptions options;
+	guint i;
+
+	for (i = 0; i < 241; i++) {
+		g_string_append_c (stems[0], 'n');
+	}
+	/* Of 2 bytes each, starting on an odd one, so a cut at an even length lands inside a letter. */
+	g_string_append_c (stems[1], 'n');
+	for (i = 0; i < 120; i++) {
+		g_string_append (stems[1], "\xc3\xa9");
+	}
+
+	nemo_archive_options_init (&options);
+	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
+	g_mkdir_with_parents (out_dir, 0700);
+	for (i = 0; i < G_N_ELEMENTS (stems); i++) {
+		GList *sources = sources_in (source_dir, names);
+		char *name = g_strconcat (stems[i]->str, ".zip", NULL);
+		char *path = g_build_filename (out_dir, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		char **entries;
+
+		check (strlen (name) == 245);
+		compress_to (sources, destination, &options, window);
+		close_dialogs ();
+		entries = archive_entries (path);
+		check (holds_entry (entries, "one.txt"));
+		g_strfreev (entries);
+		check (count_entries (out_dir) == i + 1);
+
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+		g_list_free_full (sources, g_object_unref);
+		g_string_free (stems[i], TRUE);
+	}
+	nemo_archive_options_clear (&options);
+	g_free (out_dir);
+	g_free (source_dir);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1990,6 +2040,7 @@ main (int argc, char *argv[])
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
+	check_long_names (tmp, window);
 
 	nemo_config_shutdown ();
 	g_free (each_dir);
