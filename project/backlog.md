@@ -61,24 +61,32 @@ Round target: rc.1
 - 11 tests count failures on their own
 	- ID: 2026122420172480
 	- Type: Task
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-201724
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- They can use the shared count, as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no test keeps its own count.
+	- Closed: 20261225-075135
 
 - 42 tests have their own copy of what starts and stops the program with a probe
 	- ID: 2026122420172344
 	- Type: Task
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-201723
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- 37 probes have their own is_a too. They can move to test-preload.h and test-probe.h as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no copy is left outside the shared headers.
+	- Closed: 20261225-075134
 
 - An overlong ANSI path gets past the Windows test fence
 	- ID: 2026122420065823
@@ -94,24 +102,32 @@ Round target: rc.1
 - About 40 tests build the environment for a program they start by hand
 	- ID: 2026122418400245
 	- Type: Task
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-184002
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- Most leave out the temp folder that test_scratch_tmp_environ is for. One test_scratch_environ in test-scratch.c would do it.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: they use test_scratch_environ, all but the crash test.
+	- Closed: 20261225-075134
 
 - 24 tests have their own timer around the main loop
 	- ID: 2026122418400111
 	- Type: Task
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-184001
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- Many have a fixed 20 or 30 seconds, which a loaded or emulated box can pass. Move them to test_main_until as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: the ones left scale with the box or are a probe's own.
+	- Closed: 20261225-075134
 
 - A rar with a read-only folder in it can't be extracted by rar
 	- ID: 2026122418395504
@@ -283,13 +299,17 @@ Round target: rc.1
 - Ctrl+C in the tree copies nothing
 	- ID: 2026122414151374
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261224-141513
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- 2 checks of df066 fail: Ctrl+C in the tree should copy the tree's folder, and after a Ctrl move the selected folder. Seen on dev 2148fd4a.
+	- Test case: df066
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: a fault in the test, not the program. Its made-up key times read as being in the future on a box that's been up over 25 days. They come from the clock now.
+	- Closed: 20261225-075134
 
 - The Windows delete guard test skips over its own failures
 	- ID: 2026122412494774
