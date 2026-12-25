@@ -135,45 +135,66 @@ contrast (guint32 a, guint32 b)
 	return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
 }
 
+/* The view with a drop spot on row, and where that row is in it. Returns: (transfer full) */
+static cairo_surface_t *
+draw_with_drop (GtkWidget *view, int row, GtkTreeViewDropPosition position, int *top, int *bottom)
+{
+	GtkTreePath *path = gtk_tree_path_new_from_indices (row, -1);
+	cairo_surface_t *marked;
+	GdkRectangle area;
+	int x;
+
+	gtk_tree_view_get_background_area (GTK_TREE_VIEW (view), path, NULL, &area);
+	gtk_tree_view_convert_bin_window_to_widget_coords (GTK_TREE_VIEW (view), area.x, area.y, &x, top);
+	*bottom = *top + area.height;
+
+	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), path, position);
+	settle ();
+	marked = render (view);
+	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), NULL, GTK_TREE_VIEW_DROP_BEFORE);
+	settle ();
+	gtk_tree_path_free (path);
+
+	return marked;
+}
+
+/* A line goes across; text or an icon redrawn doesn't. */
+static gboolean
+changed_across (cairo_surface_t *plain, cairo_surface_t *marked, int y)
+{
+	int width = cairo_image_surface_get_width (plain);
+	int changed = 0, x;
+
+	for (x = 0; x < width; x++) {
+		changed += pixel (plain, x, y) != pixel (marked, x, y);
+	}
+
+	return changed >= width / 2;
+}
+
 /* Draws the view with a drop spot on row, and checks what changed. */
 static void
 check_line (const char *theme, GtkWidget *view, cairo_surface_t *plain,
 	    int row, GtkTreeViewDropPosition pos)
 {
-	GtkTreePath *path = gtk_tree_path_new_from_indices (row, -1);
 	cairo_surface_t *marked;
-	GdkRectangle area;
 	int width = cairo_image_surface_get_width (plain);
 	int height = cairo_image_surface_get_height (plain);
-	int y, x, top, bottom, seen = 0, first = -1, last = -1;
+	/* Right of any text, so the row's own background is underneath. */
+	int x = width - width / 8;
+	int y, top, bottom, seen = 0, first = -1, last = -1;
 	gboolean stray = FALSE;
 	double weakest = 100.0;
 	const char *where = pos == GTK_TREE_VIEW_DROP_BEFORE ? "before" : "after";
 
-	gtk_tree_view_get_background_area (GTK_TREE_VIEW (view), path, NULL, &area);
-	gtk_tree_view_convert_bin_window_to_widget_coords (GTK_TREE_VIEW (view),
-							   area.x, area.y, &x, &top);
-	bottom = top + area.height;
-
-	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), path, pos);
-	settle ();
-	marked = render (view);
-	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), NULL, GTK_TREE_VIEW_DROP_BEFORE);
-	settle ();
+	marked = draw_with_drop (view, row, pos, &top, &bottom);
 
 	for (y = 0; y < height; y++) {
-		int changed = 0;
 		double strength;
 
-		for (x = 0; x < width; x++) {
-			changed += pixel (plain, x, y) != pixel (marked, x, y);
-		}
-		/* A line goes across; text or an icon redrawn doesn't. */
-		if (changed < width / 2) {
+		if (!changed_across (plain, marked, y)) {
 			continue;
 		}
-		/* Right of any text, so the row's own background is underneath. */
-		x = width - width / 8;
 		strength = contrast (pixel (plain, x, y), pixel (marked, x, y));
 		if (strength < 3.0) {
 			continue;
@@ -209,7 +230,6 @@ check_line (const char *theme, GtkWidget *view, cairo_surface_t *plain,
 	}
 
 	cairo_surface_destroy (marked);
-	gtk_tree_path_free (path);
 }
 
 static gboolean
@@ -224,33 +244,17 @@ stands_out (cairo_surface_t *plain, cairo_surface_t *marked, int x, int y)
 static void
 check_into (const char *theme, GtkWidget *view, cairo_surface_t *plain, int row)
 {
-	GtkTreePath *path = gtk_tree_path_new_from_indices (row, -1);
 	cairo_surface_t *marked;
-	GdkRectangle area;
 	int width = cairo_image_surface_get_width (plain);
 	int height = cairo_image_surface_get_height (plain);
-	int y, x, top, bottom, middle, topband = 0, bottomband = 0;
+	int y, top, bottom, middle, topband = 0, bottomband = 0;
 	gboolean stray = FALSE, sides;
 
-	gtk_tree_view_get_background_area (GTK_TREE_VIEW (view), path, NULL, &area);
-	gtk_tree_view_convert_bin_window_to_widget_coords (GTK_TREE_VIEW (view),
-							   area.x, area.y, &x, &top);
-	bottom = top + area.height;
+	marked = draw_with_drop (view, row, GTK_TREE_VIEW_DROP_INTO_OR_BEFORE, &top, &bottom);
 	middle = (top + bottom) / 2;
 
-	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), path, GTK_TREE_VIEW_DROP_INTO_OR_BEFORE);
-	settle ();
-	marked = render (view);
-	gtk_tree_view_set_drag_dest_row (GTK_TREE_VIEW (view), NULL, GTK_TREE_VIEW_DROP_BEFORE);
-	settle ();
-
 	for (y = 0; y < height; y++) {
-		int changed = 0;
-
-		for (x = 0; x < width; x++) {
-			changed += pixel (plain, x, y) != pixel (marked, x, y);
-		}
-		if (changed < width / 2 || !stands_out (plain, marked, width - width / 8, y)) {
+		if (!changed_across (plain, marked, y) || !stands_out (plain, marked, width - width / 8, y)) {
 			continue;
 		}
 		if (y < top || y >= bottom) {
@@ -283,7 +287,25 @@ check_into (const char *theme, GtkWidget *view, cairo_surface_t *plain, int row)
 	}
 
 	cairo_surface_destroy (marked);
-	gtk_tree_path_free (path);
+}
+
+/* Places, or a plain tree view for a drop into a row, which stands in for the list view and the tree pane. Returns: (transfer floating) */
+static GtkWidget *
+make_view (gboolean into)
+{
+	GtkWidget *view = into ? gtk_tree_view_new () : nemo_places_tree_view_new ();
+	GtkListStore *store = gtk_list_store_new (1, G_TYPE_STRING);
+	int i;
+
+	for (i = 0; i < ROWS; i++) {
+		gtk_list_store_insert_with_values (store, NULL, -1, 0, "Folder", -1);
+	}
+	gtk_tree_view_set_model (GTK_TREE_VIEW (view), GTK_TREE_MODEL (store));
+	gtk_tree_view_set_headers_visible (GTK_TREE_VIEW (view), FALSE);
+	gtk_tree_view_insert_column_with_attributes (GTK_TREE_VIEW (view), -1, NULL, gtk_cell_renderer_text_new (), "text", 0, NULL);
+	g_object_unref (store);
+
+	return view;
 }
 
 static void
@@ -291,10 +313,7 @@ check_theme (const Theme *theme, gboolean into)
 {
 	GtkCssProvider *provider = NULL;
 	GtkWidget *window, *view;
-	GtkListStore *store;
-	GtkTreeIter iter;
 	cairo_surface_t *plain;
-	int i;
 
 	g_object_set (gtk_settings_get_default (),
 		      "gtk-theme-name", "Adwaita",
@@ -319,19 +338,7 @@ check_theme (const Theme *theme, gboolean into)
 							   THEME_PRIORITY);
 	}
 
-	store = gtk_list_store_new (1, G_TYPE_STRING);
-	for (i = 0; i < ROWS; i++) {
-		gtk_list_store_insert_with_values (store, &iter, -1, 0, "Folder", -1);
-	}
-	/* A plain tree view stands in for the list view and the tree pane. */
-	view = into ? gtk_tree_view_new () : nemo_places_tree_view_new ();
-	gtk_tree_view_set_model (GTK_TREE_VIEW (view), GTK_TREE_MODEL (store));
-	gtk_tree_view_set_headers_visible (GTK_TREE_VIEW (view), FALSE);
-	gtk_tree_view_insert_column_with_attributes (GTK_TREE_VIEW (view), -1, NULL,
-						     gtk_cell_renderer_text_new (),
-						     "text", 0, NULL);
-	g_object_unref (store);
-
+	view = make_view (into);
 	window = gtk_offscreen_window_new ();
 	gtk_window_set_default_size (GTK_WINDOW (window), 240, 200);
 	gtk_container_add (GTK_CONTAINER (window), view);
