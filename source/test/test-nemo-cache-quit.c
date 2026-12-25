@@ -47,13 +47,13 @@
 #include <glib/gstdio.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <X11/Xlib.h>
-#include <X11/Xatom.h>
 
 #include <libnemo-private/nemo-cache-db.h>
 
 #include "test-preload.h"
 #include "test-bus.h"
 #include "test-scratch.h"
+#include "test-x11-window.h"
 #include "test-check.h"
 
 #define PICTURES 12
@@ -188,99 +188,19 @@ launch (const char *exe, const char *arg)
 	return pid;
 }
 
-/* Other tests share the display, so a window from the list can be gone before
- * it is read. Xlib's default handler exits on that BadWindow. */
-static int
-ignore_x_error (G_GNUC_UNUSED Display *display, G_GNUC_UNUSED XErrorEvent *event)
-{
-	return 0;
-}
-
-static gboolean
-window_of (Display *display, Window window, Atom pid_atom, GPid pid)
-{
-	XWindowAttributes attributes;
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
-	gboolean ours = FALSE;
-
-	if (XGetWindowProperty (display, window, pid_atom, 0, 1, False, XA_CARDINAL,
-				&type, &format, &count, &after, &data) == Success &&
-	    data != NULL && count == 1 && format == 32) {
-		ours = (GPid) *(unsigned long *) data == pid;
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return ours && XGetWindowAttributes (display, window, &attributes) &&
-	       attributes.map_state == IsViewable;
-}
-
-/* The mapped top-level window pid owns, or None. */
-static Window
-find_window (Display *display, GPid pid)
-{
-	Window root, parent, *children = NULL;
-	Window found = None;
-	unsigned int n = 0, i;
-
-	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-
-		for (i = 0; i < n && found == None; i++) {
-			if (window_of (display, children[i], pid_atom, pid)) {
-				found = children[i];
-			}
-		}
-		if (children != NULL) {
-			XFree (children);
-		}
-	}
-
-	return found;
-}
-
 static gboolean
 wait_window (Display *display, GPid pid, int seconds)
 {
 	gint64 end = test_deadline (seconds);
 
 	while (test_alive (pid) && g_get_monotonic_time () < end) {
-		if (find_window (display, pid) != None) {
+		if (test_x11_window_of (display, pid) != None) {
 			return TRUE;
 		}
 		g_usleep (100 * 1000);
 	}
 
 	return FALSE;
-}
-
-/* What the window manager sends when the close button is clicked. */
-static gboolean
-close_window (Display *display, GPid pid)
-{
-	Window window = find_window (display, pid);
-	XEvent event;
-
-	if (window == None) {
-		return FALSE;
-	}
-
-	memset (&event, 0, sizeof (event));
-	event.xclient.type = ClientMessage;
-	event.xclient.window = window;
-	event.xclient.message_type = XInternAtom (display, "WM_PROTOCOLS", False);
-	event.xclient.format = 32;
-	event.xclient.data.l[0] = (long) XInternAtom (display, "WM_DELETE_WINDOW", False);
-	event.xclient.data.l[1] = CurrentTime;
-
-	XSendEvent (display, window, False, NoEventMask, &event);
-	XFlush (display);
-
-	return TRUE;
 }
 
 /* Sizes and shades differ, so no 2 are the same file. Dated well back, since
@@ -443,7 +363,7 @@ main (int argc, char *argv[])
 		return EXIT_FAILURE;
 	}
 
-	XSetErrorHandler (ignore_x_error);
+	XSetErrorHandler (test_x11_ignore_error);
 	display = XOpenDisplay (NULL);
 	if (display == NULL) {
 		g_print ("SKIP: display will not open\n");
@@ -478,7 +398,7 @@ main (int argc, char *argv[])
 	check (wait_window (display, pid, 30));
 	check (wait_any_stored (db, busy_uris, 60));
 	check (!all_stored (db, busy_uris));
-	check (close_window (display, pid));
+	check (test_x11_close (display, pid));
 	check (wait_exit (pid, EXIT_SECS));
 	check (journal_empty (db_path));
 
@@ -489,7 +409,7 @@ main (int argc, char *argv[])
 	check (wait_window (display, pid, 30));
 	check (wait_stored (db, uris, 60));
 
-	check (close_window (display, pid));
+	check (test_x11_close (display, pid));
 	check (wait_exit (pid, EXIT_SECS));
 	check (journal_empty (db_path));
 	read_counts (db, uris, made);
@@ -501,7 +421,7 @@ main (int argc, char *argv[])
 	check (wait_window (display, pid, 30));
 	wait_for_draws ();
 
-	check (close_window (display, pid));
+	check (test_x11_close (display, pid));
 	check (wait_exit (pid, EXIT_SECS));
 	pid = 0;
 	check (journal_empty (db_path));
