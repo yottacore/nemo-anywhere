@@ -54,11 +54,43 @@ wait_for_end (void)
 	check (job_finished);
 }
 
-static void
-wait_for_job (void)
+/* Runs one job, and says whether it worked. */
+static gboolean
+run_create (GList                    *sources,
+	    GFile                    *destination,
+	    const NemoArchiveOptions *options,
+	    GtkWidget                *window)
 {
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_archive_create (sources, destination, options, GTK_WINDOW (window), archive_done, NULL);
 	wait_for_end ();
-	check (job_succeeded);
+
+	return job_succeeded;
+}
+
+/* The same, for an archive apiece in a folder. */
+static gboolean
+run_create_each (GList                    *sources,
+		 GFile                    *folder,
+		 const NemoArchiveOptions *options,
+		 GtkWidget                *window)
+{
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_archive_create_each (sources, folder, options, GTK_WINDOW (window), archive_done, NULL);
+	wait_for_end ();
+
+	return job_succeeded;
+}
+
+static void
+compress_to (GList                    *sources,
+	     GFile                    *destination,
+	     const NemoArchiveOptions *options,
+	     GtkWidget                *window)
+{
+	check (run_create (sources, destination, options, window));
 }
 
 static void
@@ -151,11 +183,7 @@ check_one_archive (const char         *source_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
+	compress_to (sources, destination, &options, window);
 
 	entries = archive_entries (path);
 	check (entries != NULL);
@@ -187,11 +215,7 @@ check_each_archive (const char         *source_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create_each (sources, out, &options, GTK_WINDOW (window),
-				  archive_done, NULL);
-	wait_for_job ();
+	check (run_create_each (sources, out, &options, window));
 
 	/* The item's whole name is kept, so a file keeps its extension. */
 	path = g_build_filename (out_dir, "one.txt.zip", NULL);
@@ -246,11 +270,7 @@ check_archive_of_archive (const char *out_dir,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create_each (sources, out, &options, GTK_WINDOW (window),
-				  archive_done, NULL);
-	wait_for_job ();
+	check (run_create_each (sources, out, &options, window));
 
 	path = g_build_filename (out_dir, "one.txt.zip.zip", NULL);
 	entries = archive_entries (path);
@@ -519,11 +539,7 @@ check_verify (const char *tmp,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, archive, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
+	compress_to (sources, archive, &options, window);
 
 	/* Everything went in, including the folder with nothing in it. */
 	check (nemo_archive_verify (archive, sources, &options,
@@ -640,11 +656,7 @@ check_verify (const char *tmp,
 		check (g_file_make_symbolic_link (link_file, "nowhere", NULL, NULL));
 		options.links.symlinks = ARC_LINK_IGNORE;
 
-		job_finished = FALSE;
-		job_succeeded = FALSE;
-		nemo_archive_create (sources, link_destination, &options, GTK_WINDOW (window),
-				     archive_done, NULL);
-		wait_for_job ();
+		compress_to (sources, link_destination, &options, window);
 
 		/* Ignore leaves the link out, so the archive comes up short. */
 		check (!nemo_archive_verify (link_destination, sources, &options,
@@ -669,11 +681,7 @@ check_verify (const char *tmp,
 
 			for (k = 0; k < G_N_ELEMENTS (keeping); k++) {
 				options.links.symlinks = keeping[k];
-				job_finished = FALSE;
-				job_succeeded = FALSE;
-				nemo_archive_create (sources, link_destination, &options, GTK_WINDOW (window),
-						     archive_done, NULL);
-				wait_for_job ();
+				compress_to (sources, link_destination, &options, window);
 				check (nemo_archive_verify (link_destination, sources, &options,
 							    NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
 				check (reason == NULL);
@@ -723,19 +731,6 @@ other_fs_mounts (void)
 				    FALSE
 #endif
 				    );
-}
-
-static void
-compress_to (GList                    *sources,
-	     GFile                    *destination,
-	     const NemoArchiveOptions *options,
-	     GtkWidget                *window)
-{
-	job_finished = FALSE;
-	job_succeeded = FALSE;
-	nemo_archive_create (sources, destination, options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_job ();
 }
 
 static void
@@ -1064,11 +1059,7 @@ check_cancel (const char        *tmp,
 	watch.manager = nemo_progress_info_manager_new ();
 	watch_id = g_timeout_add (2, cancel_once_written, &watch);
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
+	check (!run_create (sources, destination, &options, window));
 
 	if (!watch.cancelled) {
 		g_source_remove (watch_id);
@@ -1076,7 +1067,6 @@ check_cancel (const char        *tmp,
 
 	/* Stopped while writing, or this proves nothing about what is left. */
 	check (watch.cancelled);
-	check (!job_succeeded);
 	check (count_entries (out_dir) == (old != NULL ? 1u : 0u));
 	if (old != NULL) {
 		check (holds_text (path, old));
@@ -1153,13 +1143,7 @@ check_edited_line (const char *tmp,
 		check (g_file_set_contents (path, old, -1, NULL));
 	}
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == (old != NULL ? 1u : 0u));
 	if (old != NULL) {
 		check (holds_text (path, old));
@@ -1207,13 +1191,7 @@ check_over_itself (const char        *tmp,
 	check (g_file_set_contents (path, "the only copy of an older archive", -1, NULL));
 	sources = sources_in (out_dir, names_here);
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 1);
 	check (holds_text (path, "the only copy of an older archive"));
 	check (error_says ("is being compressed"));
@@ -1313,13 +1291,7 @@ check_older_volumes (const char        *tmp,
 		g_free (volume);
 	}
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 3);
 	for (v = 0; v < 3; v++) {
 		char *base = g_path_get_basename (volumes[v]);
@@ -1361,13 +1333,7 @@ check_unreadable (const char *label,
 	nemo_archive_options_init (&options);
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (sources, destination, &options, GTK_WINDOW (window),
-			     archive_done, NULL);
-	wait_for_end ();
-
-	check (!job_succeeded);
+	check (!run_create (sources, destination, &options, window));
 	check (count_entries (out_dir) == 0);
 	close_dialogs ();
 
@@ -1868,15 +1834,11 @@ check_many_volumes (const char        *tmp,
 
 	watch.manager = nemo_progress_info_manager_new ();
 	watch_id = g_timeout_add (2, cancel_once_written, &watch);
-	job_finished = FALSE;
-	job_succeeded = TRUE;
-	nemo_archive_create (more, stopped, &options, GTK_WINDOW (window), archive_done, NULL);
-	wait_for_end ();
+	check (!run_create (more, stopped, &options, window));
 	if (!watch.cancelled) {
 		g_source_remove (watch_id);
 	}
 	check (watch.cancelled);
-	check (!job_succeeded);
 	check (count_named (stop_dir, "") == 0);
 	close_dialogs ();
 	g_object_unref (watch.manager);
