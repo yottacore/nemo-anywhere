@@ -535,11 +535,10 @@ test_sub_tabs (GtkWidget *dialog)
 	test_settle ();
 	check (gtk_widget_get_visible (row_titled (sidebar, "Preview")));
 
-	/* Every page fits at the opening size, unless the screen kept the
-	   window back. */
+	/* Every page fits at the opening size, unless the screen kept the window back. The window grows with its tallest page, so on a display of the test's own, which is tall enough, being at the cap is no excuse. */
 	gtk_window_get_size (GTK_WINDOW (dialog), &width, &height);
 	nemo_desktop_utils_get_monitor_work_rect (nemo_desktop_utils_get_primary_monitor (), &work);
-	if (height < work.height * 9 / 10) {
+	if (height < work.height * 9 / 10 || (g_getenv ("NEMO_TEST_OWN_DISPLAY") != NULL && work.height >= 1200)) {
 		const char *const leaves[] = {
 			"views_default_page", "views_current_page", "scrolledwindow1",
 			"behavior_files_scrolledwindow", "behavior_programs_scrolledwindow",
@@ -2512,6 +2511,7 @@ test_keyboard (GtkWidget *dialog)
 	kb_click_reset (tree, model, "Rename");
 	check (kb_is (model, "Rename", GDK_KEY_F2, 0, FALSE));
 
+	test_take_keyboard (dialog);
 	gtk_widget_grab_focus (tree);
 	test_settle ();
 	if (!gtk_widget_has_focus (tree)) {
@@ -2917,6 +2917,9 @@ main (int argc, char *argv[])
 	GtkWidget *dialog;
 	char *tmp;
 
+	/* On a shorter screen the window opens at its cap, and then no page can be asked to fit. */
+	test_own_display (argc, argv, "1920x1200x24");
+
 	tmp = test_scratch_config_home ("nemo-prefs-dialog-test-XXXXXX");
 
 	if (!gtk_init_check (&argc, &argv)) {
@@ -2982,8 +2985,7 @@ main (int argc, char *argv[])
 	test_enter_closes ();
 	test_reopen ();
 
-	/* 100%, 115%, where the floor still fits a 1280 wide screen, and 200%,
-	   where only the cap keeps it on screen. */
+	/* 100%, 115%, where the floor still fits the screen, and 200%, where only the cap keeps it there. */
 	test_size (96 * 1024);
 	test_size (110 * 1024);
 	test_size (192 * 1024);
