@@ -1,0 +1,94 @@
+/* A folder view as a preloaded probe sees it, whether it's the list or the icons. Items go by number in view order, top level only: rows in the list, accessible children in the icons. */
+
+#ifndef TEST_PROBE_VIEW_H
+#define TEST_PROBE_VIEW_H
+
+#include <gtk/gtk.h>
+
+#include "test-probe.h"
+
+/* The widget with the items in the window's first folder view, or NULL until it's up and of the kind asked for. */
+static inline GtkWidget *
+test_probe_view (GtkWidget *window, gboolean list)
+{
+	GtkWidget *view = test_probe_find (window, "NemoView", TRUE);
+	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
+
+	if (child == NULL || !gtk_widget_get_mapped (child)) {
+		return NULL;
+	}
+
+	return (list ? GTK_IS_TREE_VIEW (child) : test_probe_is_a (child, "NemoIconContainer")) ? child : NULL;
+}
+
+static inline int
+test_probe_item_count (GtkWidget *view)
+{
+	if (GTK_IS_TREE_VIEW (view)) {
+		GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (view));
+
+		return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
+	}
+
+	return atk_object_get_n_accessible_children (gtk_widget_get_accessible (view));
+}
+
+static inline gboolean
+test_probe_is_selected (GtkWidget *view, int item)
+{
+	if (GTK_IS_TREE_VIEW (view)) {
+		GtkTreePath *path = gtk_tree_path_new_from_indices (item, -1);
+		gboolean selected = gtk_tree_selection_path_is_selected (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)), path);
+
+		gtk_tree_path_free (path);
+		return selected;
+	}
+
+	return atk_selection_is_child_selected (ATK_SELECTION (gtk_widget_get_accessible (view)), item);
+}
+
+/* Selects these and nothing else. The list ends with -1. */
+static inline void
+test_probe_select_items (GtkWidget *view, const int *items)
+{
+	if (GTK_IS_TREE_VIEW (view)) {
+		GtkTreeSelection *selection = gtk_tree_view_get_selection (GTK_TREE_VIEW (view));
+
+		gtk_tree_selection_unselect_all (selection);
+		for (; *items >= 0; items++) {
+			GtkTreePath *path = gtk_tree_path_new_from_indices (*items, -1);
+
+			gtk_tree_selection_select_path (selection, path);
+			gtk_tree_path_free (path);
+		}
+	} else {
+		AtkSelection *selection = ATK_SELECTION (gtk_widget_get_accessible (view));
+
+		atk_selection_clear_selection (selection);
+		for (; *items >= 0; items++) {
+			atk_selection_add_selection (selection, *items);
+		}
+	}
+}
+
+/* The menu that's up, or NULL. */
+static inline GtkWidget *
+test_probe_shown_menu (void)
+{
+	GList *toplevels = gtk_window_list_toplevels ();
+	GtkWidget *found = NULL;
+	GList *l;
+
+	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
+		GtkWidget *child = gtk_bin_get_child (GTK_BIN (l->data));
+
+		if (GTK_IS_MENU (child) && gtk_widget_get_mapped (child)) {
+			found = child;
+		}
+	}
+	g_list_free (toplevels);
+
+	return found;
+}
+
+#endif /* TEST_PROBE_VIEW_H */
