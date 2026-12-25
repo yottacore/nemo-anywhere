@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-gui.h"
 #include "test-scratch.h"
 #include "test-archive-tools.h"
 #include "test-check.h"
@@ -587,7 +588,7 @@ rename_in (const char *dir, const char *from, const char *to)
 	g_free (from_path);
 }
 
-/* Fills in the password when it is asked for. Anything else but a message, which take_messages reads, is refused. */
+/* Fills in the password when it is asked for. Anything else but a message, which test_take_messages reads, is refused. */
 static gboolean
 answer_password (gpointer data)
 {
@@ -628,33 +629,6 @@ answer_password (gpointer data)
 	g_list_free (windows);
 
 	return G_SOURCE_CONTINUE;
-}
-
-/* What the message dialogs a job left up said, closed as they are read. */
-static char *
-take_messages (void)
-{
-	GString *said = g_string_new (NULL);
-	GList *windows, *l;
-
-	while (g_main_context_iteration (NULL, FALSE)) {
-	}
-
-	windows = gtk_window_list_toplevels ();
-	for (l = windows; l != NULL; l = l->next) {
-		char *text = NULL;
-
-		if (!GTK_IS_MESSAGE_DIALOG (l->data)) {
-			continue;
-		}
-		g_object_get (l->data, "secondary-text", &text, NULL);
-		g_string_append_printf (said, "%s\n", text != NULL ? text : "");
-		g_free (text);
-		gtk_widget_destroy (GTK_WIDGET (l->data));
-	}
-	g_list_free (windows);
-
-	return g_string_free (said, FALSE);
 }
 
 /* The folder in the archive that was picked, and not the one from its neighbor. */
@@ -699,7 +673,7 @@ check_pattern_names_rar (const char *work,
 	unpacked = start_and_wait (archives, dest, NEMO_EXTRACT_TO_SUBFOLDER, window);
 	g_list_free_full (archives, g_object_unref);
 
-	said = take_messages ();
+	said = test_take_messages ();
 	check_unpacked_alone (dest, "r?", unpacked);
 	check (unpacked || strstr (said, "wildcard") != NULL);
 	g_free (said);

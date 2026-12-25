@@ -52,6 +52,7 @@
 #include <libnemo-private/nemo-query.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
 
+#include "test-gui.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -134,33 +135,6 @@ wait_for_job (void)
 		g_source_remove (timeout);
 	}
 	check (job_done);
-}
-
-/* What the error dialogs a job left up said, closed as they are read. */
-static char *
-take_messages (void)
-{
-	GString *said = g_string_new (NULL);
-	GList *windows, *l;
-
-	while (g_main_context_iteration (NULL, FALSE)) {
-	}
-
-	windows = gtk_window_list_toplevels ();
-	for (l = windows; l != NULL; l = l->next) {
-		char *text = NULL;
-
-		if (!GTK_IS_MESSAGE_DIALOG (l->data)) {
-			continue;
-		}
-		g_object_get (l->data, "secondary-text", &text, NULL);
-		g_string_append_printf (said, "%s\n", text != NULL ? text : "");
-		g_free (text);
-		gtk_widget_destroy (GTK_WIDGET (l->data));
-	}
-	g_list_free (windows);
-
-	return g_string_free (said, FALSE);
 }
 
 static gboolean
@@ -269,13 +243,13 @@ check_compress (void)
 	check (reported ("rar", cwd));
 	check (reported ("rar", "arg=a"));
 	check (ours ("rar"));
-	g_free (take_messages ());
+	g_free (test_take_messages ());
 
 	/* Both outputs end up in the error, which is all a tool has to say why. */
 	g_setenv ("NEMO_FAKE_TOOL_FAIL", "1", TRUE);
 	check (!compress ("two.rar"));
 	g_unsetenv ("NEMO_FAKE_TOOL_FAIL");
-	said = take_messages ();
+	said = test_take_messages ();
 	check (strstr (said, "fake out said no") != NULL);
 	check (strstr (said, "fake err said no") != NULL);
 	g_clear_pointer (&said, g_free);
@@ -284,11 +258,11 @@ check_compress (void)
 	forget_report ("rar");
 	check (compress_locked ("locked.rar", "a b\\"));
 	check (tool_reads ("rar", "-pa b\\"));
-	g_free (take_messages ());
+	g_free (test_take_messages ());
 
 	forget_report ("rar");
 	check (!compress_locked ("quoted.rar", "pa\"ss"));
-	said = take_messages ();
+	said = test_take_messages ();
 	check (strstr (said, "password") != NULL);
 	g_clear_pointer (&said, g_free);
 	said = report_of ("rar");
@@ -339,7 +313,7 @@ check_compress_stop (NemoProgressInfoManager *manager)
 		g_signal_handlers_disconnect_by_data (stopping, NULL);
 		g_clear_object (&stopping);
 	}
-	g_free (take_messages ());
+	g_free (test_take_messages ());
 }
 
 static void
@@ -362,7 +336,7 @@ check_extract (void)
 	nemo_extract_files (archives, dest, NEMO_EXTRACT_HERE, GTK_WINDOW (window), extract_done, NULL);
 	wait_for_job ();
 	g_list_free (archives);
-	g_free (take_messages ());
+	g_free (test_take_messages ());
 
 	check (reported ("unrar", "window=0"));
 	check (reported ("unrar", "bytes=0"));

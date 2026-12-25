@@ -1,4 +1,4 @@
-/* The main loop and the keyboard, for a test with a window. */
+/* The main loop, the keyboard, and message dialogs, for a test with a window. */
 
 #ifndef TEST_GUI_H
 #define TEST_GUI_H
@@ -59,6 +59,32 @@ test_take_keyboard (GtkWidget *window)
 	}
 
 	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));
+}
+
+/* What the message dialogs left up said, closed as they are read. Returns: (transfer full): free with g_free */
+static inline char *
+test_take_messages (void)
+{
+	GString *said = g_string_new (NULL);
+	GList *windows, *l;
+
+	test_pump ();
+
+	windows = gtk_window_list_toplevels ();
+	for (l = windows; l != NULL; l = l->next) {
+		char *text = NULL;
+
+		if (!GTK_IS_MESSAGE_DIALOG (l->data)) {
+			continue;
+		}
+		g_object_get (l->data, "secondary-text", &text, NULL);
+		g_string_append_printf (said, "%s\n", text != NULL ? text : "");
+		g_free (text);
+		gtk_widget_destroy (GTK_WIDGET (l->data));
+	}
+	g_list_free (windows);
+
+	return g_string_free (said, FALSE);
 }
 
 #endif /* TEST_GUI_H */
