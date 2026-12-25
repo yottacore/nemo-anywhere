@@ -155,45 +155,38 @@ answer_delete_question (void)
 	return TRUE;
 }
 
-/* Up to ninety seconds in all. */
 static gboolean
-tick (G_GNUC_UNUSED gpointer data)
+only_selected (int item)
 {
-	const char *title;
-	char *base, *sub;
-	gboolean found;
+	return test_probe_is_selected (pane, item) && selected_count () == 1;
+}
 
-	if (++waited > test_probe_limit (900)) {
-		report (FALSE, "the steps finished in time");
-		test_probe_finish (out);
-		return G_SOURCE_REMOVE;
+/* What a step came to. */
+typedef enum { WAIT, NEXT, END } Outcome;
+
+/* The step isn't done. Past its limit in ticks it's a failure, and the run ends. */
+static Outcome
+still_waiting (int limit, const char *what)
+{
+	if (waited - step_at <= test_probe_limit (limit)) {
+		return WAIT;
 	}
+	report (FALSE, what);
+	return END;
+}
 
+/* A moment for the view to finish a change, longer if it's slow to. */
+static gboolean
+selection_settled (int item)
+{
+	return waited - step_at >= 5 && (only_selected (item) || waited - step_at >= test_probe_limit (50));
+}
+
+/* bx.txt and cx.txt go together. */
+static Outcome
+delete_apart_step (void)
+{
 	switch (step) {
-	case 0:
-		window = test_probe_window ("NemoWindow");
-		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		base = g_path_get_basename (folder_path);
-		found = title != NULL && g_str_has_prefix (title, base);
-		g_free (base);
-		if (!found) {
-			return G_SOURCE_CONTINUE;
-		}
-		break;
-	case 1:
-		/* The window's own first second, and the 6 items listed. */
-		pane = test_probe_view (window, list_mode);
-		if (waited - step_at < 20 || pane == NULL || test_probe_item_count (pane) < 6) {
-			if (waited - step_at > test_probe_limit (200)) {
-				report (FALSE, "the folder listed its 6 items");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
-		}
-		report (TRUE, "the folder listed its 6 items");
-		gtk_widget_grab_focus (pane);
-		break;
 	case 2:
 		/* sub, a.txt, b.txt, bx.txt, c.txt, cx.txt. bx.txt and cx.txt, with the focus on cx.txt, as a click then a Ctrl+click leave it (2026112815520052). */
 		if (list_mode) {
@@ -206,191 +199,193 @@ tick (G_GNUC_UNUSED gpointer data)
 			put_cursor (3);
 			atk_selection_add_selection (ATK_SELECTION (gtk_widget_get_accessible (pane)), 5);
 		}
-		break;
+		return NEXT;
 	case 3:
 		if (waited - step_at < 5) {
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
 		report (test_probe_is_selected (pane, 3) && test_probe_is_selected (pane, 5) && selected_count () == 2, "bx.txt and cx.txt are selected");
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
-		break;
+		return NEXT;
 	case 4:
-		if (!answer_delete_question ()) {
-			if (waited - step_at > test_probe_limit (50)) {
-				report (FALSE, "Shift+Delete asks about both");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
-		}
-		break;
-	case 5:
+		return answer_delete_question () ? NEXT : still_waiting (50, "Shift+Delete asks about both");
+	default:
 		if (test_probe_item_count (pane) != 4) {
-			if (waited - step_at > test_probe_limit (100)) {
-				report (FALSE, "bx.txt and cx.txt left the view");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
+			return still_waiting (100, "bx.txt and cx.txt left the view");
 		}
-		/* A moment for the view to finish the change, longer if it's slow to. */
-		if (waited - step_at < 5 || (!(test_probe_is_selected (pane, 2) && selected_count () == 1) && waited - step_at < test_probe_limit (50))) {
-			return G_SOURCE_CONTINUE;
+		if (!selection_settled (2)) {
+			return WAIT;
 		}
-		report (test_probe_is_selected (pane, 2) && selected_count () == 1,
-			"deleting 2 apart left b.txt, the item before the first, selected");
-		break;
+		report (only_selected (2), "deleting 2 apart left b.txt, the item before the first, selected");
+		return NEXT;
+	}
+}
+
+/* Then b.txt. */
+static Outcome
+delete_one_step (void)
+{
+	switch (step) {
 	case 6:
 		/* sub, a.txt, b.txt, c.txt: folders first, so b.txt is third. */
 		put_cursor (2);
-		break;
+		return NEXT;
 	case 7:
 		if (waited - step_at < 5) {
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
-		report (test_probe_is_selected (pane, 2) && selected_count () == 1, "b.txt is selected");
+		report (only_selected (2), "b.txt is selected");
 		key (GDK_KEY_Delete, GDK_SHIFT_MASK);
-		break;
+		return NEXT;
 	case 8:
 		if (!answer_delete_question ()) {
-			if (waited - step_at > test_probe_limit (50)) {
-				report (FALSE, "Shift+Delete asks the delete question");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
+			return still_waiting (50, "Shift+Delete asks the delete question");
 		}
 		report (TRUE, "Shift+Delete asks the delete question");
-		break;
+		return NEXT;
 	case 9:
 		if (test_probe_item_count (pane) != 3) {
-			if (waited - step_at > test_probe_limit (100)) {
-				report (FALSE, "b.txt left the view");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
+			return still_waiting (100, "b.txt left the view");
 		}
 		report (TRUE, "b.txt left the view");
-		break;
-	case 10:
-		/* A moment for the view to finish the change, longer if it's slow to. */
-		if (waited - step_at < 5 || (!(test_probe_is_selected (pane, 1) && selected_count () == 1) && waited - step_at < test_probe_limit (50))) {
-			return G_SOURCE_CONTINUE;
+		return NEXT;
+	default:
+		if (!selection_settled (1)) {
+			return WAIT;
 		}
-		report (test_probe_is_selected (pane, 1) && selected_count () == 1,
-			"the delete left a.txt, the item before it, selected");
+		report (only_selected (1), "the delete left a.txt, the item before it, selected");
 		if (!list_mode) {
-			test_probe_finish (out);
-			return G_SOURCE_REMOVE;
+			return END;
 		}
-		/* Copy c.txt, then select sub and expand it, so a plain paste
-		   has somewhere other than the viewed folder to go. */
+		/* To c.txt, for the paste. */
 		key (GDK_KEY_End, 0);
-		break;
+		return NEXT;
+	}
+}
+
+/* c.txt is copied, then sub selected and expanded, so a plain paste has somewhere other than the viewed folder to go. */
+static Outcome
+paste_step (void)
+{
+	g_autofree char *sub = g_build_filename (folder_path, "sub", NULL);
+
+	switch (step) {
 	case 11:
 		if (waited - step_at < 5) {
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
 		report (test_probe_is_selected (pane, 2), "End selects c.txt");
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_c, GDK_CONTROL_MASK),
-			"Ctrl+C copies it");
+		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_c, GDK_CONTROL_MASK), "Ctrl+C copies it");
 		put_cursor (0);
 		key (GDK_KEY_Right, 0);
-		break;
+		return NEXT;
 	case 12:
 		if (waited - step_at < 10) {
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
 		report (test_probe_is_selected (pane, 0) && row_expanded (0), "sub is selected and Right expands it");
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK),
-			"Ctrl+V is bound");
-		break;
+		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK), "Ctrl+V is bound");
+		return NEXT;
 	case 13:
 		if (dolphin) {
 			if (entries_in (folder_path) < 4) {
-				if (waited - step_at > test_probe_limit (100)) {
-					report (FALSE, "Ctrl+V pasted into the viewed folder");
-					test_probe_finish (out);
-					return G_SOURCE_REMOVE;
-				}
-				return G_SOURCE_CONTINUE;
+				return still_waiting (100, "Ctrl+V pasted into the viewed folder");
 			}
 			report (TRUE, "Ctrl+V pasted into the viewed folder");
-			sub = g_build_filename (folder_path, "sub", NULL);
 			report (entries_in (sub) == 1, "Ctrl+V left the selected expanded folder alone");
-			g_free (sub);
-			break;
+			return NEXT;
 		}
 		if (!in_folder ("sub/c.txt")) {
-			if (waited - step_at > test_probe_limit (100)) {
-				report (FALSE, "Ctrl+V pasted into the selected expanded folder");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
+			return still_waiting (100, "Ctrl+V pasted into the selected expanded folder");
 		}
 		report (TRUE, "Ctrl+V pasted into the selected expanded folder");
-		break;
+		return NEXT;
 	case 14:
 		/* The paste left its copy selected, inside sub, so the plain
 		   target is still sub. */
 		if (waited - step_at < 10) {
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
 		/* That paste selected its copy, so sub is picked again first. */
 		if (dolphin && !reselected) {
 			put_cursor (0);
 			reselected = TRUE;
 			step_at = waited;
-			return G_SOURCE_CONTINUE;
+			return WAIT;
 		}
 		if (dolphin) {
-			report (test_probe_is_selected (pane, 0) && selected_count () == 1, "sub is selected again");
+			report (only_selected (0), "sub is selected again");
 		}
 		if (classic) {
-			report (!gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v,
-							    GDK_CONTROL_MASK | GDK_SHIFT_MASK),
+			report (!gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK | GDK_SHIFT_MASK),
 				"Ctrl+Shift+V does nothing under Nemo Classic");
-			test_probe_finish (out);
-			return G_SOURCE_REMOVE;
+			return END;
 		}
-		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v,
-						   GDK_CONTROL_MASK | GDK_SHIFT_MASK),
-			"Ctrl+Shift+V is bound");
-		break;
-	case 15:
+		report (gtk_accel_groups_activate (G_OBJECT (window), GDK_KEY_v, GDK_CONTROL_MASK | GDK_SHIFT_MASK), "Ctrl+Shift+V is bound");
+		return NEXT;
+	default:
 		if (dolphin) {
 			if (!in_folder ("sub/c.txt")) {
-				if (waited - step_at > test_probe_limit (100)) {
-					report (FALSE, "Ctrl+Shift+V pasted into the selected folder");
-					test_probe_finish (out);
-					return G_SOURCE_REMOVE;
-				}
-				return G_SOURCE_CONTINUE;
+				return still_waiting (100, "Ctrl+Shift+V pasted into the selected folder");
 			}
 			report (TRUE, "Ctrl+Shift+V pasted into the selected folder");
-			test_probe_finish (out);
-			return G_SOURCE_REMOVE;
+			return END;
 		}
 		if (entries_in (folder_path) < 4) {
-			if (waited - step_at > test_probe_limit (100)) {
-				report (FALSE, "Ctrl+Shift+V pasted into the viewed folder");
-				test_probe_finish (out);
-				return G_SOURCE_REMOVE;
-			}
-			return G_SOURCE_CONTINUE;
+			return still_waiting (100, "Ctrl+Shift+V pasted into the viewed folder");
 		}
 		report (TRUE, "Ctrl+Shift+V pasted into the viewed folder");
-		sub = g_build_filename (folder_path, "sub", NULL);
 		report (entries_in (sub) == 2, "Ctrl+Shift+V left sub alone");
-		g_free (sub);
+		return END;
+	}
+}
+
+static Outcome
+window_step (void)
+{
+	g_autofree char *base = g_path_get_basename (folder_path);
+	const char *title;
+
+	window = test_probe_window ("NemoWindow");
+	title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
+
+	return title != NULL && g_str_has_prefix (title, base) ? NEXT : WAIT;
+}
+
+static Outcome
+listed_step (void)
+{
+	pane = test_probe_view (window, list_mode);
+	/* The window's own first second, and the 6 items listed. */
+	if (waited - step_at < 20 || pane == NULL || test_probe_item_count (pane) < 6) {
+		return still_waiting (200, "the folder listed its 6 items");
+	}
+	report (TRUE, "the folder listed its 6 items");
+	gtk_widget_grab_focus (pane);
+	return NEXT;
+}
+
+/* Up to 90 seconds in all. */
+static gboolean
+tick (G_GNUC_UNUSED gpointer data)
+{
+	Outcome outcome;
+
+	if (++waited > test_probe_limit (900)) {
+		report (FALSE, "the steps finished in time");
 		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
-	step++;
-	step_at = waited;
+	outcome = step == 0 ? window_step () : step == 1 ? listed_step () : step <= 5 ? delete_apart_step () : step <= 10 ? delete_one_step () : paste_step ();
+	if (outcome == END) {
+		test_probe_finish (out);
+		return G_SOURCE_REMOVE;
+	}
+	if (outcome == NEXT) {
+		step++;
+		step_at = waited;
+	}
 	return G_SOURCE_CONTINUE;
 }
 
