@@ -22,7 +22,7 @@
 #include "test-scratch.h"
 #endif
 
-static int failures = 0;
+#include "test-check.h"
 
 static void
 set_owner (NemoFile *file, const char *owner, const char *owner_real)

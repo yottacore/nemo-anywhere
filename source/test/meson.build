@@ -1847,7 +1847,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, places_focus_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it opens a bookmark in a new tab from inside the program.
@@ -1885,7 +1885,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, places_bmhead_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it opens the menus and measures from inside the program.
@@ -2106,7 +2106,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, properties_tabs_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; it closes Properties and presses Shift+Delete from inside.

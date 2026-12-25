@@ -180,10 +180,19 @@ check_share_skipped (const char *dir)
 	g_free (text);
 }
 
+static void
+check_source (const char *path, NemoWin32PermSource source, const char *text)
+{
+	g_autofree char *shown = column_text (path);
+
+	check (nemo_security_win32_permissions_source (path) == source);
+	check (g_strcmp0 (shown, text) == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
-	char *dir, *plain, *local, *mixed, *text;
+	char *dir, *plain, *local, *mixed;
 
 	gtk_init_check (&argc, &argv);
 
@@ -209,24 +218,14 @@ main (int argc, char *argv[])
 	make_file (local);
 	make_file (mixed);
 
-	/* The temp folder is in the profile, whose entries every new file
-	   takes on. */
-	check (nemo_security_win32_permissions_source (plain) == NEMO_WIN32_PERM_SOURCE_INHERITED);
-	text = column_text (plain);
-	check (g_strcmp0 (text, "Inherited") == 0);
-	g_free (text);
+	/* The temp folder is in the profile, whose entries every new file takes on. */
+	check_source (plain, NEMO_WIN32_PERM_SOURCE_INHERITED, "Inherited");
 
 	check (add_own_entry (local, FALSE));
-	check (nemo_security_win32_permissions_source (local) == NEMO_WIN32_PERM_SOURCE_LOCAL);
-	text = column_text (local);
-	check (g_strcmp0 (text, "Local") == 0);
-	g_free (text);
+	check_source (local, NEMO_WIN32_PERM_SOURCE_LOCAL, "Local");
 
 	check (add_own_entry (mixed, TRUE));
-	check (nemo_security_win32_permissions_source (mixed) == NEMO_WIN32_PERM_SOURCE_MIXED);
-	text = column_text (mixed);
-	check (g_strcmp0 (text, "Mixed") == 0);
-	g_free (text);
+	check_source (mixed, NEMO_WIN32_PERM_SOURCE_MIXED, "Mixed");
 
 	check (nemo_security_win32_permissions_source (NULL) == NEMO_WIN32_PERM_SOURCE_NONE);
 

@@ -10,17 +10,48 @@
 
 #include <libnemo-private/nemo-file-utilities.h>
 
-static int failures = 0;
+#include "test-check.h"
+
+/* The narrowest a tab gets, and the most a tab behind the front one does. */
+#define TAB_MIN 50
+#define TAB_CAP 400
+
+typedef struct {
+	const char *path;
+	char        separator;
+	const char *home;
+	const char *want[5];
+} FormsCase;
+
+static const FormsCase forms_cases[] = {
+	{ "C:\\Users\\somebody\\data\\prs\\dev", '\\', NULL,
+	  { "C:\\Users\\somebody\\data\\prs\\dev", "C:\\Users\\somebody\\...\\dev", "C:\\Users\\...\\dev", "C:\\...\\dev" } },
+	/* A hidden folder keeps the letter after its dot, and a path under home reads as ~ once it is being shortened. */
+	{ "/home/somebody/.config/nemo-anywhere/x", '/', "/home/somebody",
+	  { "/home/somebody/.config/nemo-anywhere/x", "~/.config/nemo-anywhere/x", "~/.config/.../x", "~/.../x" } },
+	/* A folder that only shares home's prefix isn't under it. */
+	{ "/home/somebodyelse/a", '/', "/home/somebody", { "/home/somebodyelse/a", "/home/.../a", "/.../a" } },
+	{ "/home/somebody", '/', "/home/somebody/", { "/home/somebody", "~" } },
+	/* Two folders can't be beaten by an ellipsis. */
+	{ "C:\\a\\project", '\\', NULL, { "C:\\a\\project" } },
+	{ "C:\\", '\\', NULL, { "C:\\" } },
+	/* A share's root is the server and the share together. */
+	{ "\\\\box\\share\\team\\docs\\old", '\\', NULL,
+	  { "\\\\box\\share\\team\\docs\\old", "\\\\box\\share\\team\\...\\old", "\\\\box\\share\\...\\old" } },
+	/* Initials only turn up where the folder names are shorter than the ellipsis that would replace them. */
+	{ "/home/somebody", '/', NULL, { "/home/somebody", "/.../somebody", "/h/somebody" } },
+	{ NULL, '/', NULL, { NULL } },
+};
 
 static void
-check_forms (const char *path, char separator, const char *home, const char *const *expected)
+check_forms (const FormsCase *test)
 {
-	gchar **got = nemo_path_forms (path, separator, home);
+	gchar **got = nemo_path_forms (test->path, test->separator, test->home);
 	gchar *got_text = g_strjoinv (" | ", got);
-	gchar *want_text = g_strjoinv (" | ", (gchar **) expected);
+	gchar *want_text = g_strjoinv (" | ", (gchar **) test->want);
 
 	if (g_strcmp0 (got_text, want_text) != 0) {
-		g_printerr ("FAIL: %s\n  got:    %s\n  wanted: %s\n", path, got_text, want_text);
+		g_printerr ("FAIL: %s\n  got:    %s\n  wanted: %s\n", test->path != NULL ? test->path : "(none)", got_text, want_text);
 		failures++;
 	}
 
@@ -57,85 +88,78 @@ check_invariants (const char *path, char separator, const char *home,
 	g_strfreev (got);
 }
 
-static void
-check_fit (guint count, const gint *const *widths, const guint *form_counts, guint active,
-	   gint min_px, gint max_px, gint avail, const guint *expected, const char *what)
-{
-	guint chosen[8];
-	guint i;
+/* counts is how many forms each tab has, with their widths in the same place. Up to the first 0. */
+typedef struct {
+	const char *name;
+	gint        widths[3][3];
+	guint       counts[4];
+	guint       front;
+	gint        room;
+	guint       want[3];
+} FitCase;
 
-	nemo_path_forms_fit (count, widths, form_counts, active, min_px, max_px, avail, chosen);
+static const FitCase fit_cases[] = {
+	/* Each tab keeps its full path. */
+	{ "room for all", { { 300, 120, 60 }, { 200, 100, 50 } }, { 3, 3 }, 0, 1000, { 0, 0 } },
+	/* A tab behind the front one is capped whatever room the row has. */
+	{ "behind and over the cap", { { 300, 120, 60 }, { 500, 100, 50 } }, { 3, 3 }, 0, 1000, { 0, 1 } },
+	/* The tab in front isn't capped: its whole path stands while the row has room for it. */
+	{ "in front and over the cap", { { 500, 120, 60 }, { 200, 100, 50 } }, { 3, 3 }, 0, 1000, { 0, 0 } },
+	/* The 2 behind shorten together, and stop as soon as the one in front can show its whole path. */
+	{ "crowded", { { 600, 200, 80 }, { 300, 120, 60 }, { 350, 130, 70 } }, { 3, 3, 3 }, 0, 900, { 0, 1, 1 } },
+	{ "more crowded", { { 600, 200, 80 }, { 300, 120, 60 }, { 350, 130, 70 } }, { 3, 3, 3 }, 0, 800, { 0, 2, 2 } },
+	/* The tabs behind take the same step, so one of them being over the cap shortens the other as well. */
+	{ "behind in step", { { 600, 200, 80 }, { 300, 130, 70 }, { 500, 120, 60 } }, { 3, 3, 3 }, 0, 5000, { 0, 1, 1 } },
+	/* Tighter still: the tab in front gives way once the others have nothing left to give. */
+	{ "front gives way last", { { 600, 200, 80 }, { 300, 120, 60 } }, { 3, 3 }, 0, 300, { 1, 2 } },
+	/* The front tab is wherever the user left it, not always the first. */
+	{ "front is the second tab", { { 300, 120, 60 }, { 600, 200, 80 } }, { 3, 3 }, 1, 700, { 2, 0 } },
+	/* No cap, and nothing to shorten but itself. */
+	{ "one tab", { { 300, 120, 60 } }, { 3 }, 0, 100, { 2 } },
+	/* Nothing short enough: every tab ends at its last form and the row scrolls. */
+	{ "no room at all", { { 300, 120, 60 }, { 40 } }, { 3, 1 }, 0, 10, { 2, 0 } },
+	/* A tab already at the narrowest a tab gets would save nothing by being shortened, so it keeps its whole path. */
+	{ "already narrow", { { 300, 120, 60 }, { 45, 30 } }, { 3, 2 }, 0, 10, { 2, 0 } },
+};
+
+static void
+check_fit (const FitCase *test)
+{
+	const gint *widths[3];
+	guint chosen[3];
+	guint count, i;
+
+	for (count = 0; test->counts[count] != 0; count++) {
+		widths[count] = test->widths[count];
+	}
+	nemo_path_forms_fit (count, widths, test->counts, test->front, TAB_MIN, TAB_CAP, test->room, chosen);
 	for (i = 0; i < count; i++) {
-		if (chosen[i] != expected[i]) {
-			g_printerr ("FAIL: %s: tab %u took form %u (wanted %u)\n",
-				    what, i, chosen[i], expected[i]);
+		if (chosen[i] != test->want[i]) {
+			g_printerr ("FAIL: %s: tab %u took form %u (wanted %u)\n", test->name, i, chosen[i], test->want[i]);
 			failures++;
 		}
 	}
 }
 
+/* What the window title asks: the longest that fits, or the shortest when none of them does. */
+static void
+check_title_width (void)
+{
+	const gint widths[] = { 300, 120, 60 };
+
+	check (nemo_path_form_for_width (widths, 3, 1000) == 0);
+	check (nemo_path_form_for_width (widths, 3, 200) == 1);
+	check (nemo_path_form_for_width (widths, 3, 60) == 2);
+	check (nemo_path_form_for_width (widths, 3, 10) == 2);
+}
+
 int
 main (void)
 {
-	{
-		const char *want[] = {
-			"C:\\Users\\somebody\\data\\prs\\dev",
-			"C:\\Users\\somebody\\...\\dev",
-			"C:\\Users\\...\\dev",
-			"C:\\...\\dev",
-			NULL };
-		check_forms ("C:\\Users\\somebody\\data\\prs\\dev", '\\', NULL, want);
-	}
+	guint i;
 
-	/* A hidden folder keeps the letter after its dot, and a path under home
-	   reads as ~ once it is being shortened. */
-	{
-		const char *want[] = {
-			"/home/somebody/.config/nemo-anywhere/x",
-			"~/.config/nemo-anywhere/x",
-			"~/.config/.../x",
-			"~/.../x",
-			NULL };
-		check_forms ("/home/somebody/.config/nemo-anywhere/x", '/', "/home/somebody", want);
-	}
-
-	/* A folder that only shares home's prefix isn't under it. */
-	{
-		const char *want[] = { "/home/somebodyelse/a", "/home/.../a", "/.../a", NULL };
-		check_forms ("/home/somebodyelse/a", '/', "/home/somebody", want);
-	}
-
-	{
-		const char *want[] = { "/home/somebody", "~", NULL };
-		check_forms ("/home/somebody", '/', "/home/somebody/", want);
-	}
-
-	/* Two folders can't be beaten by an ellipsis. */
-	{
-		const char *want[] = { "C:\\a\\project", NULL };
-		check_forms ("C:\\a\\project", '\\', NULL, want);
-	}
-
-	{
-		const char *want[] = { "C:\\", NULL };
-		check_forms ("C:\\", '\\', NULL, want);
-	}
-
-	/* A share's root is the server and the share together. */
-	{
-		const char *want[] = {
-			"\\\\box\\share\\team\\docs\\old",
-			"\\\\box\\share\\team\\...\\old",
-			"\\\\box\\share\\...\\old",
-			NULL };
-		check_forms ("\\\\box\\share\\team\\docs\\old", '\\', NULL, want);
-	}
-
-	/* Initials only turn up where the folder names are shorter than the ellipsis
-	   that would replace them. */
-	{
-		const char *want[] = { "/home/somebody", "/.../somebody", "/h/somebody", NULL };
-		check_forms ("/home/somebody", '/', NULL, want);
+	for (i = 0; i < G_N_ELEMENTS (forms_cases); i++) {
+		check_forms (&forms_cases[i]);
 	}
 
 	/* Windows spelled with forward slashes, which the separator preference allows. */
@@ -145,121 +169,10 @@ main (void)
 			  '/', NULL, "/", "/nemo-anywhere");
 	check_invariants ("/\xc3\xa9t\xc3\xa9/\xc3\xa0/b/c/d/\xc3\xa9t\xc3\xa9", '/', NULL, "/", "/\xc3\xa9t\xc3\xa9");
 
-	{
-		const char *want[] = { NULL };
-		check_forms (NULL, '/', NULL, want);
+	for (i = 0; i < G_N_ELEMENTS (fit_cases); i++) {
+		check_fit (&fit_cases[i]);
 	}
-
-	/* Room for everything: each tab keeps its full path. */
-	{
-		const gint a[] = { 300, 120, 60 }, b[] = { 200, 100, 50 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 3 };
-		const guint want[] = { 0, 0 };
-		check_fit (2, widths, counts, 0, 50, 400, 1000, want, "room for all");
-	}
-
-	/* A tab behind the front one is capped whatever room the row has. */
-	{
-		const gint a[] = { 300, 120, 60 }, b[] = { 500, 100, 50 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 3 };
-		const guint want[] = { 0, 1 };
-		check_fit (2, widths, counts, 0, 50, 400, 1000, want, "behind and over the cap");
-	}
-
-	/* The tab in front isn't capped: its whole path stands while the row has
-	   room for it. */
-	{
-		const gint a[] = { 500, 120, 60 }, b[] = { 200, 100, 50 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 3 };
-		const guint want[] = { 0, 0 };
-		check_fit (2, widths, counts, 0, 50, 400, 1000, want, "in front and over the cap");
-	}
-
-	/* Crowded: the 2 behind shorten together, and stop as soon as the one in
-	   front can show its whole path. */
-	{
-		const gint a[] = { 600, 200, 80 }, b[] = { 300, 120, 60 }, c[] = { 350, 130, 70 };
-		const gint *const widths[] = { a, b, c };
-		const guint counts[] = { 3, 3, 3 };
-		const guint want[] = { 0, 1, 1 };
-		const guint tighter[] = { 0, 2, 2 };
-		check_fit (3, widths, counts, 0, 50, 400, 900, want, "crowded");
-		check_fit (3, widths, counts, 0, 50, 400, 800, tighter, "more crowded");
-	}
-
-	/* The tabs behind take the same step, so one of them being over the cap
-	   shortens the other as well. */
-	{
-		const gint a[] = { 600, 200, 80 }, c[] = { 300, 130, 70 }, b[] = { 500, 120, 60 };
-		const gint *const widths[] = { a, c, b };
-		const guint counts[] = { 3, 3, 3 };
-		const guint want[] = { 0, 1, 1 };
-		check_fit (3, widths, counts, 0, 50, 400, 5000, want, "behind in step");
-	}
-
-	/* Tighter still: the tab in front gives way once the others have nothing
-	   left to give. */
-	{
-		const gint a[] = { 600, 200, 80 }, b[] = { 300, 120, 60 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 3 };
-		const guint want[] = { 1, 2 };
-		check_fit (2, widths, counts, 0, 50, 400, 300, want, "front gives way last");
-	}
-
-	/* The front tab is wherever the user left it, not always the first. */
-	{
-		const gint a[] = { 300, 120, 60 }, b[] = { 600, 200, 80 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 3 };
-		const guint want[] = { 2, 0 };
-		check_fit (2, widths, counts, 1, 50, 400, 700, want, "front is the second tab");
-	}
-
-	/* One tab: no cap, and nothing to shorten but itself. */
-	{
-		const gint a[] = { 300, 120, 60 };
-		const gint *const widths[] = { a };
-		const guint counts[] = { 3 };
-		const guint want[] = { 2 };
-		check_fit (1, widths, counts, 0, 50, 400, 100, want, "one tab");
-	}
-
-	/* Nothing short enough: every tab ends at its last form and the row scrolls. */
-	{
-		const gint a[] = { 300, 120, 60 }, b[] = { 40 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 1 };
-		const guint want[] = { 2, 0 };
-		check_fit (2, widths, counts, 0, 50, 400, 10, want, "no room at all");
-	}
-
-	/* A tab already at the narrowest a tab gets would save nothing by being
-	   shortened, so it keeps its whole path. */
-	{
-		const gint a[] = { 300, 120, 60 }, b[] = { 45, 30 };
-		const gint *const widths[] = { a, b };
-		const guint counts[] = { 3, 2 };
-		const guint want[] = { 2, 0 };
-		check_fit (2, widths, counts, 0, 50, 400, 10, want, "already narrow");
-	}
-
-	/* What the window title asks: the longest that fits, or the shortest when
-	   none of them does. */
-	{
-		const gint w[] = { 300, 120, 60 };
-
-		if (nemo_path_form_for_width (w, 3, 1000) != 0 ||
-		    nemo_path_form_for_width (w, 3, 200) != 1 ||
-		    nemo_path_form_for_width (w, 3, 60) != 2 ||
-		    nemo_path_form_for_width (w, 3, 10) != 2) {
-			g_printerr ("FAIL: a title took the wrong form for its width\n");
-			failures++;
-		}
-	}
+	check_title_width ();
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

@@ -184,6 +184,48 @@ test_probe_menu_item (const char *label)
 	return lookup.found;
 }
 
+/* Whether any column of the row is exactly that text. By the value's own type, since a column can be declared string and have something else in it. */
+static inline gboolean
+test_probe_row_has_text (GtkTreeModel *model, GtkTreeIter *iter, const char *text)
+{
+	gboolean found = FALSE;
+	int column;
+
+	for (column = 0; column < gtk_tree_model_get_n_columns (model) && !found; column++) {
+		GValue value = G_VALUE_INIT;
+
+		gtk_tree_model_get_value (model, iter, column, &value);
+		found = G_VALUE_HOLDS_STRING (&value) && g_strcmp0 (g_value_get_string (&value), text) == 0;
+		g_value_unset (&value);
+	}
+
+	return found;
+}
+
+/* Hands the program a button press or release at a place in one of its GDK windows. Every event gets its own time, so 2 clicks never read as a double. */
+static inline void
+test_probe_click (GdkWindow *window, GdkEventType type, guint button, int x, int y)
+{
+	GdkSeat *seat = gdk_display_get_default_seat (gdk_window_get_display (window));
+	GdkEvent *event = gdk_event_new (type);
+	int origin_x, origin_y;
+
+	gdk_window_get_origin (window, &origin_x, &origin_y);
+	event->button.window = g_object_ref (window);
+	event->button.time = (guint32) (g_get_monotonic_time () / 1000);
+	event->button.x = x;
+	event->button.y = y;
+	event->button.x_root = origin_x + x;
+	event->button.y_root = origin_y + y;
+	event->button.button = button;
+	if (type == GDK_BUTTON_RELEASE) {
+		event->button.state = GDK_BUTTON1_MASK << (button - 1);
+	}
+	gdk_event_set_device (event, gdk_seat_get_pointer (seat));
+	gtk_main_do_event (event);
+	gdk_event_free (event);
+}
+
 /* Hands the program a key press or release the way a real one comes, which is always at the toplevel. */
 static inline void
 test_probe_key (GtkWidget *toplevel, GdkEventType type, guint keyval, GdkModifierType state)

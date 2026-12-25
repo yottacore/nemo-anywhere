@@ -34,6 +34,7 @@
 #include <gtk/gtk.h>
 
 #include "test-probe.h"
+#include "test-probe-view.h"
 
 static FILE       *out;
 static gboolean    list_view;
@@ -42,70 +43,17 @@ static int         step;
 static int         waited;
 static int         steady;
 
-static void
-report (gboolean passed, const char *what)
-{
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (window, &find);
-	return find.found;
-}
-
-static GtkTreeView *
-tree_view (void)
-{
-	GtkWidget *view = find_widget ("NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	return GTK_IS_TREE_VIEW (child) ? GTK_TREE_VIEW (child) : NULL;
-}
-
 static GtkTreeViewColumn *
 column_titled (const char *title)
 {
-	GtkTreeView *tree = tree_view ();
+	GtkWidget *view = test_probe_view (window, TRUE);
 	GtkTreeViewColumn *found = NULL;
 	GList *columns, *l;
 
-	if (tree == NULL) {
+	if (view == NULL) {
 		return NULL;
 	}
-	columns = gtk_tree_view_get_columns (tree);
+	columns = gtk_tree_view_get_columns (GTK_TREE_VIEW (view));
 	for (l = columns; l != NULL && found == NULL; l = l->next) {
 		if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0) {
 			found = l->data;
@@ -146,42 +94,27 @@ by_name (void)
 	return list_view ? list_sorted_by ("Name", GTK_SORT_ASCENDING) : icon_sorted_by ("By _name");
 }
 
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-/* Each step waits for what the one before set going. Up to 10 seconds each. */
+/* Each step waits for what the one before set going. Up to 10 seconds each, or more on a slow box, and 20 for the program to start. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (++waited > 100) {
-		report (FALSE, step == 2 ? "the reset goes back to Name" :
+	if (++waited > test_probe_limit (step == 0 ? 200 : 100)) {
+		test_probe_report (out, FALSE, step == 2 ? "the reset goes back to Name" :
 			step == 1 ? "sorted by Size" : "timed out waiting for the folder");
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+	case 0:
+		window = test_probe_window ("NemoWindow");
 		if (window == NULL || test_probe_menu_item ("Reset view to _defaults") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		if (list_view ? column_titled ("Size") == NULL : test_probe_menu_item ("By _size") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (by_name (), "a new folder sorts by Name");
+		test_probe_report (out, by_name (), "a new folder sorts by Name");
 		if (list_view) {
 			/* The first click sorts smallest first, the second turns it. */
 			gtk_tree_view_column_clicked (column_titled ("Size"));
@@ -190,12 +123,11 @@ tick (G_GNUC_UNUSED gpointer data)
 			gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item ("By _size")));
 		}
 		break;
-	}
 	case 1:
 		if (!by_size ()) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "sorted by Size");
+		test_probe_report (out, TRUE, "sorted by Size");
 		gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item ("Reset view to _defaults")));
 		break;
 	case 2:
@@ -204,8 +136,8 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (steady < 10) {
 			return G_SOURCE_CONTINUE;
 		}
-		report (TRUE, "the reset goes back to Name");
-		finish ();
+		test_probe_report (out, TRUE, "the reset goes back to Name");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -217,19 +149,10 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_RESET_OUT");
-
-	if (path == NULL) {
-		return;
-	}
 	list_view = g_strcmp0 (g_getenv ("NEMO_RESET_VIEW"), "list-view") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_RESET_OUT");
 	if (out == NULL) {
 		return;
 	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_RESET_OUT");
-	g_unsetenv ("LD_PRELOAD");
 	g_timeout_add (100, tick, NULL);
 }

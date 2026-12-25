@@ -83,6 +83,28 @@ test_find_named (GtkWidget *widget, const char *name)
 	return found;
 }
 
+/* The same by the id a widget has in its layout file. */
+static inline GtkWidget *
+test_find_built (GtkWidget *widget, const char *id)
+{
+	GList *children, *l;
+	GtkWidget *found = NULL;
+
+	if (g_strcmp0 (gtk_buildable_get_name (GTK_BUILDABLE (widget)), id) == 0) {
+		return widget;
+	}
+	if (!GTK_IS_CONTAINER (widget)) {
+		return NULL;
+	}
+	children = gtk_container_get_children (GTK_CONTAINER (widget));
+	for (l = children; l != NULL && found == NULL; l = l->next) {
+		found = test_find_built (l->data, id);
+	}
+	g_list_free (children);
+
+	return found;
+}
+
 /* What the message dialogs left up said, closed as they are read. Returns: (transfer full): free with g_free */
 static inline char *
 test_take_messages (void)

@@ -17,27 +17,36 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
-static GList *
-file_list_for_paths (const char * const *paths,
-		     guint               count)
+/* For a selection of one file, or 2. */
+static gboolean
+can_show (const char *first, const char *second)
 {
+	const char *paths[] = { first, second };
 	GList *files = NULL;
+	gboolean can;
 	guint i;
 
-	for (i = 0; i < count; i++) {
+	for (i = 0; i < G_N_ELEMENTS (paths) && paths[i] != NULL; i++) {
 		GFile *location = g_file_new_for_path (paths[i]);
 
 		files = g_list_append (files, nemo_file_get (location));
 		g_object_unref (location);
 	}
+	can = nemo_properties_win32_can_show (files);
+	nemo_file_list_free (files);
 
-	return files;
+	return can;
 }
 
-static GList *
-file_list_for_uri (const char *uri)
+static gboolean
+can_show_uri (const char *uri)
 {
-	return g_list_append (NULL, nemo_file_get_by_uri (uri));
+	GList *files = g_list_append (NULL, nemo_file_get_by_uri (uri));
+	gboolean can = nemo_properties_win32_can_show (files);
+
+	nemo_file_list_free (files);
+
+	return can;
 }
 
 static char *
@@ -55,12 +64,13 @@ write_file (const char *dir,
 int
 main (void)
 {
-	char *root, *nest;
-	char *alpha, *beta, *deep, *missing;
-	const char *pair[2];
-	GList *files;
+	g_autofree char *root = test_scratch_dir ("nemo-props-XXXXXX", NULL);
+	g_autofree char *nest = NULL;
+	g_autofree char *alpha = NULL;
+	g_autofree char *beta = NULL;
+	g_autofree char *deep = NULL;
+	g_autofree char *missing = NULL;
 
-	root = test_scratch_dir ("nemo-props-XXXXXX", NULL);
 	g_assert (root != NULL);
 
 	nest = g_build_filename (root, "nest", NULL);
@@ -72,64 +82,26 @@ main (void)
 	missing = g_build_filename (root, "never-written.txt", NULL);
 
 	/* One real file is the ordinary case, and the whole point of the item. */
-	pair[0] = alpha;
-	files = file_list_for_paths (pair, 1);
-	check (nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	check (can_show (alpha, NULL));
 
-	/* Several, as long as they're all in one folder, since the shell's
-	 * multi-item sheet only takes that. */
-	pair[0] = alpha;
-	pair[1] = beta;
-	files = file_list_for_paths (pair, 2);
-	check (nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	/* Several, as long as they're all in one folder, since the shell's multi-item sheet only takes that. */
+	check (can_show (alpha, beta));
 
 	/* A folder is an object like any other. */
-	pair[0] = nest;
-	files = file_list_for_paths (pair, 1);
-	check (nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	check (can_show (nest, NULL));
 
-	/* Two folders deep is where a search result set sits, and the sheet
-	 * can't show it - ours has to. */
-	pair[0] = alpha;
-	pair[1] = deep;
-	files = file_list_for_paths (pair, 2);
-	check (!nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	/* Two folders deep is where a search result set sits, and the sheet can't show it - ours has to. */
+	check (!can_show (alpha, deep));
 
-	/* Gone between the click and the sheet: ours reports it, the shell would
-	 * refuse from a worker thread with nowhere to say so. */
-	pair[0] = missing;
-	files = file_list_for_paths (pair, 1);
-	check (!nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	/* Gone between the click and the sheet: ours reports it, the shell would refuse from a worker thread with nowhere to say so. */
+	check (!can_show (missing, NULL));
 
 	/* Virtual locations have no path at all. */
-	files = file_list_for_uri ("trash:///");
-	check (!nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
-
-	files = file_list_for_uri ("network:///");
-	check (!nemo_properties_win32_can_show (files));
-	nemo_file_list_free (files);
+	check (!can_show_uri ("trash:///"));
+	check (!can_show_uri ("network:///"));
 
 	/* Nothing selected isn't something to hand the shell either. */
 	check (!nemo_properties_win32_can_show (NULL));
-
-	g_unlink (alpha);
-	g_unlink (beta);
-	g_unlink (deep);
-	g_rmdir (nest);
-	g_rmdir (root);
-
-	g_free (missing);
-	g_free (deep);
-	g_free (beta);
-	g_free (alpha);
-	g_free (nest);
-	g_free (root);
 
 	if (failures > 0) {
 		g_printerr ("%d check(s) failed\n", failures);
