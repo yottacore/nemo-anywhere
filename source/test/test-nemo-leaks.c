@@ -1091,8 +1091,15 @@ teardown_self_check (SelfCheck *self)
 	}
 }
 
-/* HEAP_READINGS in test-heap.c, less the first. */
-#define BUSY_READINGS 7
+/* Readings before the threads start, always fewer than it takes to call it a leak. On Windows the first is often lost to an idle thread that ends. */
+#ifdef G_OS_WIN32
+#define QUIET_READINGS 3
+#else
+#define QUIET_READINGS 1
+#endif
+
+/* HEAP_READINGS in test-heap.c, less the quiet ones. */
+#define BUSY_READINGS (8 - QUIET_READINGS)
 
 typedef struct {
 	SelfCheck leak;
@@ -1100,7 +1107,7 @@ typedef struct {
 	guint n_workers;
 } BusyCheck;
 
-/* Leaks as above, with nothing else going on in the first reading and a thread started in each one after. */
+/* Leaks as above, with nothing else going on in the quiet readings and a thread started in each one after. */
 static void
 busy_check_round (gpointer data)
 {
@@ -1111,13 +1118,13 @@ busy_check_round (gpointer data)
 	*block = busy->leak.leaked;
 	busy->leak.leaked = block;
 
-	if (round >= WARMUP_ROUNDS + COUNTED_ROUNDS && (round - WARMUP_ROUNDS) % COUNTED_ROUNDS == 0 &&
+	if (round >= WARMUP_ROUNDS + QUIET_READINGS * COUNTED_ROUNDS && (round - WARMUP_ROUNDS) % COUNTED_ROUNDS == 0 &&
 	    busy->n_workers < BUSY_READINGS) {
 		worker_start (&busy->workers[busy->n_workers++]);
 	}
 }
 
-/* Growth seen in 1 settled reading isn't a leak yet. */
+/* Growth seen in too few settled readings isn't a leak yet. */
 static void
 check_seen_once (void)
 {
@@ -1127,6 +1134,9 @@ check_seen_once (void)
 
 	check (test_heap_growth (busy_check_round, &busy, WARMUP_ROUNDS, COUNTED_ROUNDS,
 				 (gint64) COUNTED_ROUNDS * ANY_LEAK, &growth) == TEST_HEAP_UNSETTLED);
+	if (growth == 0) {
+		g_print ("no reading settled, so growth seen too few times wasn't tried\n");
+	}
 	for (i = 0; i < busy.n_workers; i++) {
 		worker_end (&busy.workers[i]);
 	}
