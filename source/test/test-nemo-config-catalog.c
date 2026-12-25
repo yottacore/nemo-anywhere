@@ -17,22 +17,9 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-config.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-static char *
-read_file (void)
-{
-	char *path = nemo_config_get_path ();
-	char *text = NULL;
-
-	if (!g_file_get_contents (path, &text, NULL, NULL)) {
-		text = NULL;
-	}
-	g_free (path);
-
-	return text != NULL ? text : g_strdup ("");
-}
 
 static int
 count_of (const char *text, const char *needle)
@@ -48,20 +35,6 @@ count_of (const char *text, const char *needle)
 	return seen;
 }
 
-/* Everything up to the list, which names every key there is. */
-static char *
-read_settings (void)
-{
-	char *text = read_file ();
-	char *rule = strstr (text, "\n# ------");
-
-	if (rule != NULL) {
-		*rule = '\0';
-	}
-
-	return text;
-}
-
 static void
 test_list_written (NemoConfigGroup *prefs)
 {
@@ -71,7 +44,7 @@ test_list_written (NemoConfigGroup *prefs)
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "# Uncomment a line to change one.") != NULL);
 	check (strstr (text, "\n#preferences.click-policy: double\n") != NULL);
 	check (strstr (text, "\n# One click or two to open a file\n"
@@ -91,7 +64,7 @@ test_list_written (NemoConfigGroup *prefs)
 static void
 test_remembered_keys_left_out (void)
 {
-	char *text = read_file ();
+	char *text = test_config_text ();
 
 	check (strstr (text, "#window-state.geometry") == NULL);
 	check (strstr (text, "#window-state.sidebar-width") == NULL);
@@ -112,7 +85,7 @@ test_set_key_drops_out (NemoConfigGroup *prefs)
 	nemo_config_set_enum (prefs, "click-policy", NEMO_CLICK_POLICY_SINGLE);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "#preferences.click-policy: ") == NULL);
 	check (strstr (text, "click-policy: single") != NULL);
 	g_free (text);
@@ -120,7 +93,7 @@ test_set_key_drops_out (NemoConfigGroup *prefs)
 	nemo_config_reset (prefs, "click-policy");
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "\n#preferences.click-policy: double\n") != NULL);
 	g_free (text);
 }
@@ -135,12 +108,12 @@ test_save_is_a_fixed_point (NemoConfigGroup *prefs)
 
 	nemo_config_set_int (prefs, "tab-width-max-percent", 30);
 	nemo_config_flush ();
-	first = read_file ();
+	first = test_config_text ();
 
 	nemo_config_set_int (prefs, "tab-width-max-percent", 31);
 	nemo_config_set_int (prefs, "tab-width-max-percent", 30);
 	nemo_config_flush ();
-	second = read_file ();
+	second = test_config_text ();
 
 	check (g_strcmp0 (first, second) == 0);
 	check (count_of (second, "# Uncomment a line to change one.") == 1);
@@ -154,45 +127,13 @@ test_save_is_a_fixed_point (NemoConfigGroup *prefs)
 	nemo_config_flush ();
 }
 
-static int changed_count;
-
-static void
-on_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer data)
-{
-	changed_count++;
-}
-
-/* Put text on disk the way an editor would and wait for the store to notice.
- * The monitor is async, so the wait is on the change arriving. */
-static void
-write_and_wait (const char *text, NemoConfigGroup *group, const char *key)
-{
-	char   *path   = nemo_config_get_path ();
-	char   *detail = g_strdup_printf ("changed::%s", key);
-	gulong  id     = g_signal_connect (group, detail, G_CALLBACK (on_changed), NULL);
-	gint64  until  = test_deadline (10);
-
-	changed_count = 0;
-	check (g_file_set_contents (path, text, -1, NULL));
-
-	while (changed_count == 0 && g_get_monotonic_time () < until) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-	check (changed_count >= 1);
-
-	g_signal_handler_disconnect (group, id);
-	g_free (detail);
-	g_free (path);
-}
-
 /* Uncomment a line and it is set - the whole point of the list. The path is
  * dotted and the group may be nested, which is the part worth proving. */
 static void
 test_uncommenting_takes_effect (NemoConfigGroup *prefs, NemoConfigGroup *menus,
                                 NemoConfigGroup *appearance)
 {
-	char  *text = read_file ();
+	char  *text = test_config_text ();
 	char **lines = g_strsplit (text, "\n", -1);
 	char  *edited;
 	int    i;
@@ -217,7 +158,7 @@ test_uncommenting_takes_effect (NemoConfigGroup *prefs, NemoConfigGroup *menus,
 	edited = g_strjoinv ("\n", lines);
 	g_strfreev (lines);
 
-	write_and_wait (edited, prefs, "click-policy");
+	test_config_rewrite (prefs, "click-policy", edited, -1);
 	g_free (edited);
 
 	check (nemo_config_get_enum (prefs, "click-policy") == NEMO_CLICK_POLICY_SINGLE);
@@ -236,7 +177,7 @@ test_uncommenting_takes_effect (NemoConfigGroup *prefs, NemoConfigGroup *menus,
 	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (count_of (text, "# Uncomment a line to change one.") == 1);
 	check (count_of (text, "#preferences.click-policy: ") == 0);
 	check (count_of (text, "click-policy: single") == 1);
@@ -254,7 +195,7 @@ test_uncommenting_takes_effect (NemoConfigGroup *prefs, NemoConfigGroup *menus,
 static void
 test_indented_copy_removed (NemoConfigGroup *prefs)
 {
-	char  *text = read_file ();
+	char  *text = test_config_text ();
 	char  *list = strstr (text, "# ------");
 	GString *edited;
 	char **lines;
@@ -278,13 +219,13 @@ test_indented_copy_removed (NemoConfigGroup *prefs)
 	g_strfreev (lines);
 	g_free (text);
 
-	write_and_wait (edited->str, prefs, "start-with-dual-pane");
+	test_config_rewrite (prefs, "start-with-dual-pane", edited->str, -1);
 	g_string_free (edited, TRUE);
 
 	nemo_config_set_int (prefs, "tab-width-max-percent", 26);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (count_of (text, "# Uncomment a line to change one.") == 1);
 	check (count_of (text, "#windows.allow-slash-input: true") == 1);
 	check (count_of (text, "##    Format   3") == 1);
@@ -301,7 +242,7 @@ test_indented_copy_removed (NemoConfigGroup *prefs)
 static void
 test_older_banner_replaced (NemoConfigGroup *prefs)
 {
-	char *settings = read_settings ();
+	char *settings = test_config_settings_text ();
 	char *edited = g_strconcat (settings,
 	                            "\npreferences:\n\tstart-with-dual-pane: true\n\n"
 	                            "##\n"
@@ -313,13 +254,13 @@ test_older_banner_replaced (NemoConfigGroup *prefs)
 	char *text;
 
 	g_free (settings);
-	write_and_wait (edited, prefs, "start-with-dual-pane");
+	test_config_rewrite (prefs, "start-with-dual-pane", edited, -1);
 	g_free (edited);
 
 	nemo_config_set_int (prefs, "tab-width-min-percent", 12);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (count_of (text, "##    Format   3") == 1);
 	check (count_of (text, "##    Syntax") == 1);
 	check (strstr (text, "example.invalid") == NULL);
@@ -337,18 +278,18 @@ test_older_banner_replaced (NemoConfigGroup *prefs)
 static void
 test_line_after_banner (NemoConfigGroup *prefs)
 {
-	char *settings = read_file ();
+	char *settings = test_config_text ();
 	char *edited = g_strconcat (settings, "preferences.start-with-dual-pane: true\n", NULL);
 	char *text;
 
 	g_free (settings);
-	write_and_wait (edited, prefs, "start-with-dual-pane");
+	test_config_rewrite (prefs, "start-with-dual-pane", edited, -1);
 	g_free (edited);
 
 	nemo_config_set_int (prefs, "tab-width-min-percent", 13);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (count_of (text, "This config file format is SHCL.") == 1);
 	check (count_of (text, "##    Format   3") == 1);
 	check (g_str_has_suffix (text, "No warranty.\n##\n"));
@@ -364,19 +305,19 @@ test_line_after_banner (NemoConfigGroup *prefs)
 static void
 test_own_comment_kept (NemoConfigGroup *prefs)
 {
-	char *settings = read_settings ();
+	char *settings = test_config_settings_text ();
 	char *edited = g_strconcat ("# notes of my own\n##\n", settings,
 	                            "\npreferences:\n\tstart-with-dual-pane: true\n", NULL);
 	char *text;
 
 	g_free (settings);
-	write_and_wait (edited, prefs, "start-with-dual-pane");
+	test_config_rewrite (prefs, "start-with-dual-pane", edited, -1);
 	g_free (edited);
 
 	nemo_config_set_int (prefs, "tab-width-min-percent", 11);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "# notes of my own\n##\n") != NULL);
 	g_free (text);
 }
@@ -387,35 +328,35 @@ test_own_comment_kept (NemoConfigGroup *prefs)
 static void
 test_banner_like_comment_kept (NemoConfigGroup *prefs)
 {
-	char *settings = read_settings ();
+	char *settings = test_config_settings_text ();
 	char *edited = g_strconcat ("##\n##    Aligned   like the info block\n##\n",
 	                            settings,
 	                            "\npreferences.always-show-tabs: true\n", NULL);
 	char *text;
 
 	g_free (settings);
-	write_and_wait (edited, prefs, "always-show-tabs");
+	test_config_rewrite (prefs, "always-show-tabs", edited, -1);
 	g_free (edited);
 
 	nemo_config_set_int (prefs, "tab-width-min-percent", 14);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "##\n##    Aligned   like the info block\n##\n") != NULL);
 	check (count_of (text, "This config file format is SHCL.") == 1);
 	g_free (text);
 
 	/* A note added below the block, then a key under it. */
-	text = read_file ();
+	text = test_config_text ();
 	edited = g_strconcat (text, "## my note\npreferences.show-full-path-titles: true\n", NULL);
 	g_free (text);
-	write_and_wait (edited, prefs, "show-full-path-titles");
+	test_config_rewrite (prefs, "show-full-path-titles", edited, -1);
 	g_free (edited);
 
 	nemo_config_set_int (prefs, "tab-width-min-percent", 15);
 	nemo_config_flush ();
 
-	text = read_file ();
+	text = test_config_text ();
 	check (strstr (text, "## my note\n") != NULL);
 	check (count_of (text, "This config file format is SHCL.") == 1);
 	check (count_of (text, "##    Format   3") == 1);
