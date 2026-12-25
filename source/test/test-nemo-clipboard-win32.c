@@ -188,6 +188,27 @@ check_files (GtkWidget *window, const char *dir, gboolean cut)
 	g_free (two);
 }
 
+/* Windows takes no blocks on a clipboard opened with no window, which is what a widget outside one gives. The answer has to say so, since the caller goes to the toolkit on FALSE. Wine takes them all the same. */
+static void
+check_files_without_window (const char *dir)
+{
+	GtkWidget *loose = g_object_ref_sink (gtk_label_new ("x"));
+	char *path = g_build_filename (dir, "one.txt", NULL);
+	GList *uris = g_list_append (NULL, g_filename_to_uri (path, NULL, NULL));
+	gboolean taken;
+
+	nemo_clipboard_win32_clear ();
+	taken = nemo_clipboard_win32_set_files (loose, uris, FALSE);
+	check (taken == nemo_clipboard_win32_has_files ());
+	if (taken) {
+		g_print ("untried: a refused copy, since this clipboard needs no window\n");
+	}
+
+	g_list_free_full (uris, g_free);
+	g_free (path);
+	g_object_unref (loose);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -248,6 +269,7 @@ main (int argc, char *argv[])
 
 		nemo_clipboard_win32_clear ();
 		check (!nemo_clipboard_win32_has_files ());
+		check_files_without_window (dir);
 
 		g_rmdir (dir);
 		g_free (dir);
