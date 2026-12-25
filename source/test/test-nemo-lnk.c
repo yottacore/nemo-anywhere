@@ -38,6 +38,7 @@
 #include <libnemo-private/nemo-lnk.h>
 
 #include "test-alarm.h"
+#include "test-bytes.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -62,31 +63,6 @@ typedef struct {
 } Spec;
 
 static void
-put16 (GByteArray *out, guint v)
-{
-	guint8 b[2] = { v, v >> 8 };
-
-	g_byte_array_append (out, b, 2);
-}
-
-static void
-put32 (GByteArray *out, guint32 v)
-{
-	guint8 b[4] = { v, v >> 8, v >> 16, v >> 24 };
-
-	g_byte_array_append (out, b, 4);
-}
-
-static void
-set32 (GByteArray *out, guint at, guint32 v)
-{
-	out->data[at] = v;
-	out->data[at + 1] = v >> 8;
-	out->data[at + 2] = v >> 16;
-	out->data[at + 3] = v >> 24;
-}
-
-static void
 put_ansi (GByteArray *out, const char *text)
 {
 	g_byte_array_append (out, (const guint8 *) text, strlen (text) + 1);
@@ -95,16 +71,10 @@ put_ansi (GByteArray *out, const char *text)
 static void
 put_wide (GByteArray *out, const char *text, gboolean terminated)
 {
-	glong units, i;
-	gunichar2 *wide = g_utf8_to_utf16 (text, -1, NULL, &units, NULL);
-
-	for (i = 0; i < units; i++) {
-		put16 (out, wide[i]);
-	}
+	test_put_utf16 (out, text);
 	if (terminated) {
-		put16 (out, 0);
+		test_put16 (out, 0);
 	}
-	g_free (wide);
 }
 
 /* The number of characters, then the text, with no end mark. */
@@ -113,7 +83,7 @@ put_string (GByteArray *out, const char *text, gboolean ansi)
 {
 	guint at = out->len, count;
 
-	put16 (out, 0);
+	test_put16 (out, 0);
 	if (ansi) {
 		count = (guint) strlen (text);
 		g_byte_array_append (out, (const guint8 *) text, count);
@@ -121,8 +91,7 @@ put_string (GByteArray *out, const char *text, gboolean ansi)
 		put_wide (out, text, FALSE);
 		count = (out->len - at - 2) / 2;
 	}
-	out->data[at] = (guint8) count;
-	out->data[at + 1] = (guint8) (count >> 8);
+	test_set16 (out->data + at, count);
 }
 
 /* An environment variable or icon block: 260 ANSI characters, then 260 UTF-16 ones. */
@@ -131,8 +100,8 @@ put_env_block (GByteArray *out, guint32 signature, const char *text)
 {
 	guint start;
 
-	put32 (out, 0x314);
-	put32 (out, signature);
+	test_put32 (out, 0x314);
+	test_put32 (out, signature);
 	start = out->len;
 	put_ansi (out, text);
 	g_byte_array_set_size (out, start + 260);
@@ -153,47 +122,47 @@ put_link_info (GByteArray *out, const Spec *spec)
 	guint32 i, info_flags = (spec->local_base ? 1 : 0) | (spec->net_share ? 2 : 0);
 
 	for (i = 0; i < header; i += 4) {
-		put32 (info, 0);
+		test_put32 (info, 0);
 	}
-	set32 (info, 4, header);
-	set32 (info, 8, info_flags);
+	test_set32 (info->data + 4, header);
+	test_set32 (info->data + 8, info_flags);
 
 	if (spec->local_base) {
-		set32 (info, 12, info->len);
-		put32 (info, 0x11);
-		put32 (info, 3);            /* fixed drive */
-		put32 (info, spec->serial);
-		put32 (info, 0x10);
+		test_set32 (info->data + 12, info->len);
+		test_put32 (info, 0x11);
+		test_put32 (info, 3);            /* fixed drive */
+		test_put32 (info, spec->serial);
+		test_put32 (info, 0x10);
 		g_byte_array_append (info, (const guint8 *) "", 1);
 
-		set32 (info, 16, info->len);
+		test_set32 (info->data + 16, info->len);
 		put_ansi (info, spec->local_base);
 	}
 
 	if (spec->net_share) {
 		guint start = info->len;
 
-		set32 (info, 20, start);
-		put32 (info, 0);            /* size, set below */
-		put32 (info, 0);
-		put32 (info, 0x14);
-		put32 (info, 0);
-		put32 (info, 0);
+		test_set32 (info->data + 20, start);
+		test_put32 (info, 0);            /* size, set below */
+		test_put32 (info, 0);
+		test_put32 (info, 0x14);
+		test_put32 (info, 0);
+		test_put32 (info, 0);
 		put_ansi (info, spec->net_share);
-		set32 (info, start, info->len - start);
+		test_set32 (info->data + start, info->len - start);
 	}
 
-	set32 (info, 24, info->len);
+	test_set32 (info->data + 24, info->len);
 	put_ansi (info, spec->suffix ? spec->suffix : "");
 
 	if (wide) {
-		set32 (info, 28, info->len);
+		test_set32 (info->data + 28, info->len);
 		put_wide (info, spec->local_base_wide, TRUE);
-		set32 (info, 32, info->len);
+		test_set32 (info->data + 32, info->len);
 		put_wide (info, spec->suffix ? spec->suffix : "", TRUE);
 	}
 
-	set32 (info, 0, info->len);
+	test_set32 (info->data, info->len);
 	g_byte_array_append (out, info->data, info->len);
 	g_byte_array_free (info, TRUE);
 }
@@ -220,27 +189,27 @@ build (const Spec *spec)
 	if (spec->env && !spec->env_unflagged)     flags |= 0x200;
 	if (spec->icon_env && !spec->icon_env_unflagged) flags |= 0x4000;
 
-	put32 (out, 0x4c);
+	test_put32 (out, 0x4c);
 	g_byte_array_append (out, clsid, 16);
-	put32 (out, flags);
-	put32 (out, spec->attributes);
+	test_put32 (out, flags);
+	test_put32 (out, spec->attributes);
 	for (i = 0; i < 6; i++) {
-		put32 (out, 0);            /* 3 FILETIMEs */
+		test_put32 (out, 0);            /* 3 FILETIMEs */
 	}
-	put32 (out, 0);                    /* size */
-	put32 (out, 0);                    /* icon index */
-	put32 (out, 1);                    /* show command */
-	put16 (out, 0);                    /* hot key */
-	put16 (out, 0);
-	put32 (out, 0);
-	put32 (out, 0);
+	test_put32 (out, 0);                    /* size */
+	test_put32 (out, 0);                    /* icon index */
+	test_put32 (out, 1);                    /* show command */
+	test_put16 (out, 0);                    /* hot key */
+	test_put16 (out, 0);
+	test_put32 (out, 0);
+	test_put32 (out, 0);
 	g_assert (out->len == 0x4c);
 
 	if (spec->id_list) {
-		put16 (out, 6);
-		put16 (out, 4);            /* one item of nothing */
-		put16 (out, 0);
-		put16 (out, 0);            /* end of list */
+		test_put16 (out, 6);
+		test_put16 (out, 4);            /* one item of nothing */
+		test_put16 (out, 0);
+		test_put16 (out, 0);            /* end of list */
 	}
 
 	if (flags & 0x02) {
@@ -254,17 +223,17 @@ build (const Spec *spec)
 	if (spec->icon)        put_string (out, spec->icon, spec->ansi_strings);
 
 	/* Another block first, which the reader has to step over. */
-	put32 (out, 0x10);
-	put32 (out, 0xA0000005);
-	put32 (out, 0);
-	put32 (out, 0);
+	test_put32 (out, 0x10);
+	test_put32 (out, 0xA0000005);
+	test_put32 (out, 0);
+	test_put32 (out, 0);
 	if (spec->icon_env) {
 		put_env_block (out, 0xA0000007, spec->icon_env);
 	}
 	if (spec->env) {
 		put_env_block (out, 0xA0000001, spec->env);
 	}
-	put32 (out, 0);                    /* end of extra data */
+	test_put32 (out, 0);                    /* end of extra data */
 
 	return out;
 }
@@ -1418,11 +1387,11 @@ write_editable (gboolean ansi)
 	char *path = g_build_filename (home, "edit.lnk", NULL);
 
 	g_byte_array_set_size (bytes, bytes->len - 4);
-	put32 (bytes, 0x10);
-	put32 (bytes, 0xA0000008);
-	put32 (bytes, 0x11111111);
-	put32 (bytes, 0x22222222);
-	put32 (bytes, 0);
+	test_put32 (bytes, 0x10);
+	test_put32 (bytes, 0xA0000008);
+	test_put32 (bytes, 0x11111111);
+	test_put32 (bytes, 0x22222222);
+	test_put32 (bytes, 0);
 	check (g_file_set_contents (path, (const char *) bytes->data, bytes->len, NULL));
 	g_byte_array_free (bytes, TRUE);
 

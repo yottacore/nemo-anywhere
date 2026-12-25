@@ -41,66 +41,11 @@
 #include <libnemo-private/nemo-office.h>
 #include <libnemo-private/nemo-office-ole.h>
 
+#include "test-bytes.h"
 #include "test-office.h"
 #include "test-scratch.h"
 #include "test-check.h"
 #include "test-ole2-writer.h"
-
-static void
-put16 (GByteArray *a, guint16 v)
-{
-	guint8 b[2] = { (guint8) (v & 0xff), (guint8) (v >> 8) };
-
-	g_byte_array_append (a, b, 2);
-}
-
-static void
-put32 (GByteArray *a, guint32 v)
-{
-	guint8 b[4] = { (guint8) (v & 0xff), (guint8) ((v >> 8) & 0xff), (guint8) ((v >> 16) & 0xff), (guint8) (v >> 24) };
-
-	g_byte_array_append (a, b, 4);
-}
-
-static void
-set32 (guint8 *p, guint32 v)
-{
-	p[0] = (guint8) (v & 0xff);
-	p[1] = (guint8) ((v >> 8) & 0xff);
-	p[2] = (guint8) ((v >> 16) & 0xff);
-	p[3] = (guint8) (v >> 24);
-}
-
-static void
-set16 (guint8 *p, guint16 v)
-{
-	p[0] = (guint8) (v & 0xff);
-	p[1] = (guint8) (v >> 8);
-}
-
-static void
-put_utf16 (GByteArray *a, const char *utf8)
-{
-	glong n = 0, i;
-	g_autofree gunichar2 *units = g_utf8_to_utf16 (utf8, -1, NULL, &n, NULL);
-
-	for (i = 0; i < n; i++) {
-		put16 (a, units[i]);
-	}
-}
-
-static void
-zeros (GByteArray *a, gsize n)
-{
-	static const guint8 nothing[64] = { 0 };
-
-	while (n > 0) {
-		gsize take = MIN (n, sizeof nothing);
-
-		g_byte_array_append (a, nothing, (guint) take);
-		n -= take;
-	}
-}
 
 /* Where FAT entry @sector is in the written file. */
 static gsize
@@ -128,11 +73,11 @@ word97_stream (const char *wide_text, const char *narrow_text, gsize len)
 	g_autoptr (GByteArray) wide = g_byte_array_new ();
 
 	g_assert (narrow != NULL);
-	put_utf16 (wide, wide_text);
-	zeros (a, len);
-	set16 (a->data, 0xa5ec);
-	set16 (a->data + 2, 0x00c1);
-	set16 (a->data + 0x0a, 0x0200);	/* the table is 1Table */
+	test_put_utf16 (wide, wide_text);
+	test_put_zeros (a, len);
+	test_set16 (a->data, 0xa5ec);
+	test_set16 (a->data + 2, 0x00c1);
+	test_set16 (a->data + 0x0a, 0x0200);	/* the table is 1Table */
 	memcpy (a->data + 0x800, wide->data, wide->len);
 	memcpy (a->data + 0x1000, narrow, strlen (narrow));
 
@@ -151,20 +96,20 @@ word97_table (GBytes *word, const char *wide_text, const char *narrow_text)
 
 	g_byte_array_append (a, (const guint8 *) "\001\002\000\252\273", 5);
 	g_byte_array_append (a, (const guint8 *) "\002", 1);
-	put32 (a, 3 * 4 + 2 * 8);
-	put32 (a, 0);
-	put32 (a, wide_units);
-	put32 (a, wide_units + narrow_len);
-	put16 (a, 0);
-	put32 (a, 0x800);
-	put16 (a, 0);
-	put16 (a, 0);
-	put32 (a, (0x1000 * 2) | 0x40000000);
-	put16 (a, 0);
+	test_put32 (a, 3 * 4 + 2 * 8);
+	test_put32 (a, 0);
+	test_put32 (a, wide_units);
+	test_put32 (a, wide_units + narrow_len);
+	test_put16 (a, 0);
+	test_put32 (a, 0x800);
+	test_put16 (a, 0);
+	test_put16 (a, 0);
+	test_put32 (a, (0x1000 * 2) | 0x40000000);
+	test_put16 (a, 0);
 
 	/* fcClx 0, lcbClx */
-	set32 (doc + 0x1a2, 0);
-	set32 (doc + 0x1a6, a->len);
+	test_set32 (doc + 0x1a2, 0);
+	test_set32 (doc + 0x1a6, a->len);
 
 	return g_byte_array_free_to_bytes (g_steal_pointer (&a));
 }
@@ -176,11 +121,11 @@ word95_stream (const char *text)
 	g_autoptr (GByteArray) a = g_byte_array_new ();
 	gsize len = strlen (text);
 
-	zeros (a, 0x200 + len + 0x40);
-	set16 (a->data, 0xa5ec);
-	set16 (a->data + 2, 0x0065);
-	set32 (a->data + 0x18, 0x200);
-	set32 (a->data + 0x1c, (guint32) (0x200 + len));
+	test_put_zeros (a, 0x200 + len + 0x40);
+	test_set16 (a->data, 0xa5ec);
+	test_set16 (a->data + 2, 0x0065);
+	test_set32 (a->data + 0x18, 0x200);
+	test_set32 (a->data + 0x1c, (guint32) (0x200 + len));
 	memcpy (a->data + 0x200, text, len);
 
 	return g_byte_array_free_to_bytes (g_steal_pointer (&a));
@@ -189,8 +134,8 @@ word95_stream (const char *text)
 static void
 biff_record (GByteArray *a, guint16 type, const GByteArray *payload)
 {
-	put16 (a, type);
-	put16 (a, (guint16) payload->len);
+	test_put16 (a, type);
+	test_put16 (a, (guint16) payload->len);
 	g_byte_array_append (a, payload->data, payload->len);
 }
 
@@ -201,35 +146,35 @@ workbook_stream (void)
 	g_autoptr (GByteArray) r = g_byte_array_new ();
 	guint i;
 
-	put16 (r, 0x0600);
-	put16 (r, 0x0005);
-	zeros (r, 12);
+	test_put16 (r, 0x0600);
+	test_put16 (r, 0x0005);
+	test_put_zeros (r, 12);
 	biff_record (a, 0x0809, r);
 
 	/* Over 109 FAT sectors' worth of records nothing reads, so the text
 	   after them is found through the DIFAT chain. */
 	g_byte_array_set_size (r, 0);
-	zeros (r, 8000);
+	test_put_zeros (r, 8000);
 	for (i = 0; i < 920; i++) {
 		biff_record (a, 0x1234, r);
 	}
 
 	g_byte_array_set_size (r, 0);
-	put32 (r, 0);
-	put16 (r, 0);
+	test_put32 (r, 0);
+	test_put16 (r, 0);
 	g_byte_array_append (r, (const guint8 *) "\011\000Sheet One", 11);
 	biff_record (a, 0x0085, r);
 
 	/* 2 shared strings. The second is UTF-16 and runs on into a CONTINUE,
 	   which picks one-byte text for the rest. */
 	g_byte_array_set_size (r, 0);
-	put32 (r, 2);
-	put32 (r, 2);
-	put16 (r, 11);
+	test_put32 (r, 2);
+	test_put32 (r, 2);
+	test_put16 (r, 11);
 	g_byte_array_append (r, (const guint8 *) "\000xray yankee", 12);
-	put16 (r, 12);
+	test_put16 (r, 12);
 	g_byte_array_append (r, (const guint8 *) "\001", 1);
-	put_utf16 (r, "Unico");
+	test_put_utf16 (r, "Unico");
 	biff_record (a, 0x00fc, r);
 
 	g_byte_array_set_size (r, 0);
@@ -237,9 +182,9 @@ workbook_stream (void)
 	biff_record (a, 0x003c, r);
 
 	g_byte_array_set_size (r, 0);
-	put16 (r, 0);
-	put16 (r, 0);
-	put16 (r, 15);
+	test_put16 (r, 0);
+	test_put16 (r, 0);
+	test_put16 (r, 15);
 	{
 		double v = 3.25;
 		guint8 b[8];
@@ -250,10 +195,10 @@ workbook_stream (void)
 	biff_record (a, 0x0203, r);
 
 	g_byte_array_set_size (r, 0);
-	put16 (r, 1);
-	put16 (r, 0);
-	put16 (r, 15);
-	put32 (r, (4242u << 2) | 2);
+	test_put16 (r, 1);
+	test_put16 (r, 0);
+	test_put16 (r, 15);
+	test_put32 (r, (4242u << 2) | 2);
 	biff_record (a, 0x027e, r);
 
 	g_byte_array_set_size (r, 0);
@@ -269,16 +214,16 @@ bare_workbook (void)
 	g_autoptr (GByteArray) a = g_byte_array_new ();
 	g_autoptr (GByteArray) r = g_byte_array_new ();
 
-	put16 (r, 0x0500);
-	put16 (r, 0x0005);
-	zeros (r, 4);
+	test_put16 (r, 0x0500);
+	test_put16 (r, 0x0005);
+	test_put_zeros (r, 4);
 	biff_record (a, 0x0809, r);
 
 	g_byte_array_set_size (r, 0);
-	put16 (r, 0);
-	put16 (r, 0);
-	put16 (r, 15);
-	put16 (r, 10);
+	test_put16 (r, 0);
+	test_put16 (r, 0);
+	test_put16 (r, 15);
+	test_put16 (r, 10);
 	g_byte_array_append (r, (const guint8 *) "oscar papa", 10);
 	biff_record (a, 0x0204, r);
 
@@ -291,9 +236,9 @@ bare_workbook (void)
 static void
 ppt_record (GByteArray *a, guint16 ver_inst, guint16 type, const guint8 *payload, gsize len)
 {
-	put16 (a, ver_inst);
-	put16 (a, type);
-	put32 (a, (guint32) len);
+	test_put16 (a, ver_inst);
+	test_put16 (a, type);
+	test_put32 (a, (guint32) len);
 	g_byte_array_append (a, payload, (guint) len);
 }
 
@@ -305,7 +250,7 @@ presentation_stream (void)
 	g_autoptr (GByteArray) inner = g_byte_array_new ();
 	g_autoptr (GByteArray) chars = g_byte_array_new ();
 
-	put_utf16 (chars, "quebec romeo");
+	test_put_utf16 (chars, "quebec romeo");
 	ppt_record (doc, 0, 0x0fa0, chars->data, chars->len);
 	ppt_record (inner, 0, 0x0fa8, (const guint8 *) "sierra tango", 12);
 	ppt_record (doc, 0x000f, 0x0ff0, inner->data, inner->len);
@@ -323,14 +268,14 @@ dib (guint32 rgb, int width, int height, int bits, gboolean top_down)
 	gsize row = (((gsize) width * (gsize) bits / 8) + 3) & ~(gsize) 3;
 	int x, y;
 
-	put32 (a, 40);
-	put32 (a, (guint32) width);
-	put32 (a, (guint32) (top_down ? -height : height));
-	put16 (a, 1);
-	put16 (a, (guint16) bits);
-	put32 (a, 0);
-	put32 (a, (guint32) (row * (gsize) height));
-	zeros (a, 16);
+	test_put32 (a, 40);
+	test_put32 (a, (guint32) width);
+	test_put32 (a, (guint32) (top_down ? -height : height));
+	test_put16 (a, 1);
+	test_put16 (a, (guint16) bits);
+	test_put32 (a, 0);
+	test_put32 (a, (guint32) (row * (gsize) height));
+	test_put_zeros (a, 16);
 
 	for (y = 0; y < height; y++) {
 		gsize begin = a->len;
@@ -340,7 +285,7 @@ dib (guint32 rgb, int width, int height, int bits, gboolean top_down)
 
 			g_byte_array_append (a, px, (guint) bits / 8);
 		}
-		zeros (a, row - (a->len - begin));
+		test_put_zeros (a, row - (a->len - begin));
 	}
 
 	return g_byte_array_free_to_bytes (g_steal_pointer (&a));
@@ -359,36 +304,36 @@ summary_stream (guint32 clip_format, GBytes *payload)
 	const guint8 *p = g_bytes_get_data (payload, &len);
 
 	title_at = 8 + 2 * 8;
-	put16 (props, 0x1e);
-	put16 (props, 0);
-	put32 (props, 8);
+	test_put16 (props, 0x1e);
+	test_put16 (props, 0);
+	test_put32 (props, 8);
 	g_byte_array_append (props, (const guint8 *) "A title", 8);
 
 	thumb_at = title_at + props->len;
-	put16 (props, 0x47);
-	put16 (props, 0);
-	put32 (props, (guint32) (len + 8));
-	put32 (props, 0xffffffffu);
-	put32 (props, clip_format);
+	test_put16 (props, 0x47);
+	test_put16 (props, 0);
+	test_put32 (props, (guint32) (len + 8));
+	test_put32 (props, 0xffffffffu);
+	test_put32 (props, clip_format);
 	g_byte_array_append (props, p, (guint) len);
 	while (props->len % 4 != 0) {
-		zeros (props, 1);
+		test_put_zeros (props, 1);
 	}
 
-	put16 (a, 0xfffe);
-	put16 (a, 0);
-	put32 (a, 0x00020006);
-	zeros (a, 16);
-	put32 (a, 1);
+	test_put16 (a, 0xfffe);
+	test_put16 (a, 0);
+	test_put32 (a, 0x00020006);
+	test_put_zeros (a, 16);
+	test_put32 (a, 1);
 	g_byte_array_append (a, fmtid, 16);
-	put32 (a, 0x30);
+	test_put32 (a, 0x30);
 
-	put32 (a, (guint32) (title_at + props->len));
-	put32 (a, 2);
-	put32 (a, 2);
-	put32 (a, (guint32) title_at);
-	put32 (a, 0x11);
-	put32 (a, (guint32) thumb_at);
+	test_put32 (a, (guint32) (title_at + props->len));
+	test_put32 (a, 2);
+	test_put32 (a, 2);
+	test_put32 (a, (guint32) title_at);
+	test_put32 (a, 0x11);
+	test_put32 (a, (guint32) thumb_at);
 	g_byte_array_append (a, props->data, props->len);
 
 	return g_byte_array_free_to_bytes (g_steal_pointer (&a));
@@ -611,26 +556,26 @@ test_lies (void)
 
 	/* The document stream's first sector links back to itself, and it
 	   claims to be nearly 4 GB. */
-	set32 (copy + fat_entry_at (&lay, word_start), word_start);
-	set32 (copy + dir_entry_at (&lay, 5) + 0x78, 0xfffffff0u);
+	test_set32 (copy + fat_entry_at (&lay, word_start), word_start);
+	test_set32 (copy + dir_entry_at (&lay, 5) + 0x78, 0xfffffff0u);
 	read_both (copy, len, 4096, &text_len);
 	memcpy (copy, bytes, len);
 
 	/* A sibling link loop through the top storage's children, and the
 	   storage's child pointing back at the top. */
-	set32 (copy + dir_entry_at (&lay, 3) + 0x48, 2);
-	set32 (copy + dir_entry_at (&lay, 2) + 0x44, 3);
-	set32 (copy + dir_entry_at (&lay, 1) + 0x4c, 0);
+	test_set32 (copy + dir_entry_at (&lay, 3) + 0x48, 2);
+	test_set32 (copy + dir_entry_at (&lay, 2) + 0x44, 3);
+	test_set32 (copy + dir_entry_at (&lay, 1) + 0x4c, 0);
 	read_both (copy, len, 4096, NULL);
 	memcpy (copy, bytes, len);
 
 	/* Huge FAT, directory and mini FAT counts, and a sector size that
 	   isn't one. */
-	set32 (copy + 0x2c, 0x7fffffffu);
-	set32 (copy + 0x40, 0x7fffffffu);
+	test_set32 (copy + 0x2c, 0x7fffffffu);
+	test_set32 (copy + 0x40, 0x7fffffffu);
 	read_both (copy, len, 4096, &text_len);
 	check (text_len > 0);
-	set16 (copy + 0x1e, 30);
+	test_set16 (copy + 0x1e, 30);
 	read_both (copy, len, 4096, &text_len);
 	check (text_len == 0);
 	memcpy (copy, bytes, len);
@@ -651,16 +596,16 @@ test_piece_flood (void)
 	char *text;
 
 	g_byte_array_append (table, (const guint8 *) "\002", 1);
-	put32 (table, (n + 1) * 4 + n * 8);
+	test_put32 (table, (n + 1) * 4 + n * 8);
 	for (i = 0; i <= n; i++) {
-		put32 (table, i * 0x1000);
+		test_put32 (table, i * 0x1000);
 	}
 	for (i = 0; i < n; i++) {
-		put16 (table, 0);
-		put32 (table, 0);
-		put16 (table, 0);
+		test_put16 (table, 0);
+		test_put32 (table, 0);
+		test_put16 (table, 0);
 	}
-	set32 (doc + 0x1a6, table->len);
+	test_set32 (doc + 0x1a6, table->len);
 
 	began = g_get_monotonic_time ();
 	text = nemo_office_word_text (doc, g_bytes_get_size (word), table->data, table->len, 64 * 1024);
@@ -679,7 +624,7 @@ check_units (const guint16 *units, gsize n, gsize max_len, const char *want)
 	gsize i;
 
 	for (i = 0; i < n; i++) {
-		put16 (chars, units[i]);
+		test_put16 (chars, units[i]);
 	}
 	ppt_record (record, 0, 0x0fa0, chars->data, chars->len);
 
