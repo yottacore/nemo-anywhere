@@ -1814,11 +1814,9 @@ check_edited_lines (const char *tmp)
 	g_free (edited);
 }
 
-/* On Windows the delete goes to the real Recycle Bin, not the scratch trash, and
-   every run used to leave some hundreds of items there. Take back out whatever
-   came from under this run's home. */
+/* On Windows the delete goes to the real Recycle Bin, not the scratch trash, and every run used to leave some hundreds of items there. Take back out whatever came from under this run's home. */
 static void
-purge_recycled (const char *home)
+purge_recycled (G_GNUC_UNUSED const char *home)
 {
 #ifdef G_OS_WIN32
 	GFile *root;
@@ -1868,8 +1866,6 @@ purge_recycled (const char *home)
 	g_free (prefix);
 	g_object_unref (children);
 	g_object_unref (root);
-#else
-	(void) home;
 #endif
 }
 

@@ -176,15 +176,13 @@ read_file (const char *path)
 }
 
 static void
-set_readable (const char *path, gboolean readable)
+set_readable (G_GNUC_UNUSED const char *path, gboolean readable)
 {
 #ifdef G_OS_UNIX
 	if (geteuid () != 0) {
 		check (g_chmod (path, readable ? 0600 : 0) == 0);
 		return;
 	}
-#else
-	(void) path;
 #endif
 	fail_bookmarks_read = !readable;
 }
