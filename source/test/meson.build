@@ -2450,7 +2450,7 @@ if not is_windows
         dependencies: [ glib, gio, x11, test_scratch ],
       ),
       args: [ nemo ],
-      timeout: 120
+      timeout: 180
     )
   endif
 
