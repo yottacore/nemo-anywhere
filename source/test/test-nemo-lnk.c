@@ -107,20 +107,22 @@ put_wide (GByteArray *out, const char *text, gboolean terminated)
 	g_free (wide);
 }
 
+/* The number of characters, then the text, with no end mark. */
 static void
 put_string (GByteArray *out, const char *text, gboolean ansi)
 {
-	if (ansi) {
-		put16 (out, strlen (text));
-		g_byte_array_append (out, (const guint8 *) text, strlen (text));
-	} else {
-		glong units;
-		gunichar2 *wide = g_utf8_to_utf16 (text, -1, NULL, &units, NULL);
+	guint at = out->len, count;
 
-		put16 (out, units);
-		g_free (wide);
+	put16 (out, 0);
+	if (ansi) {
+		count = (guint) strlen (text);
+		g_byte_array_append (out, (const guint8 *) text, count);
+	} else {
 		put_wide (out, text, FALSE);
+		count = (out->len - at - 2) / 2;
 	}
+	out->data[at] = (guint8) count;
+	out->data[at + 1] = (guint8) (count >> 8);
 }
 
 /* An environment variable or icon block: 260 ANSI characters, then 260 UTF-16 ones. */
@@ -139,6 +141,61 @@ put_env_block (GByteArray *out, guint32 signature, const char *text)
 	put_wide (out, text, TRUE);
 	g_byte_array_set_size (out, start + 520);
 	memset (out->data + start + 2 * g_utf8_strlen (text, -1) + 2, 0, 520 - 2 * g_utf8_strlen (text, -1) - 2);
+}
+
+/* Where the target is: a volume and a path, a share, or both. */
+static void
+put_link_info (GByteArray *out, const Spec *spec)
+{
+	GByteArray *info = g_byte_array_new ();
+	gboolean wide = spec->local_base_wide != NULL;
+	guint32 header = wide ? 0x24 : 0x1c;
+	guint32 i, info_flags = (spec->local_base ? 1 : 0) | (spec->net_share ? 2 : 0);
+
+	for (i = 0; i < header; i += 4) {
+		put32 (info, 0);
+	}
+	set32 (info, 4, header);
+	set32 (info, 8, info_flags);
+
+	if (spec->local_base) {
+		set32 (info, 12, info->len);
+		put32 (info, 0x11);
+		put32 (info, 3);            /* fixed drive */
+		put32 (info, spec->serial);
+		put32 (info, 0x10);
+		g_byte_array_append (info, (const guint8 *) "", 1);
+
+		set32 (info, 16, info->len);
+		put_ansi (info, spec->local_base);
+	}
+
+	if (spec->net_share) {
+		guint start = info->len;
+
+		set32 (info, 20, start);
+		put32 (info, 0);            /* size, set below */
+		put32 (info, 0);
+		put32 (info, 0x14);
+		put32 (info, 0);
+		put32 (info, 0);
+		put_ansi (info, spec->net_share);
+		set32 (info, start, info->len - start);
+	}
+
+	set32 (info, 24, info->len);
+	put_ansi (info, spec->suffix ? spec->suffix : "");
+
+	if (wide) {
+		set32 (info, 28, info->len);
+		put_wide (info, spec->local_base_wide, TRUE);
+		set32 (info, 32, info->len);
+		put_wide (info, spec->suffix ? spec->suffix : "", TRUE);
+	}
+
+	set32 (info, 0, info->len);
+	g_byte_array_append (out, info->data, info->len);
+	g_byte_array_free (info, TRUE);
 }
 
 static GByteArray *
@@ -187,55 +244,7 @@ build (const Spec *spec)
 	}
 
 	if (flags & 0x02) {
-		GByteArray *info = g_byte_array_new ();
-		gboolean wide = spec->local_base_wide != NULL;
-		guint32 header = wide ? 0x24 : 0x1c;
-		guint32 info_flags = (spec->local_base ? 1 : 0) | (spec->net_share ? 2 : 0);
-
-		for (i = 0; i < (int) header; i += 4) {
-			put32 (info, 0);
-		}
-		set32 (info, 4, header);
-		set32 (info, 8, info_flags);
-
-		if (spec->local_base) {
-			set32 (info, 12, info->len);
-			put32 (info, 0x11);
-			put32 (info, 3);            /* fixed drive */
-			put32 (info, spec->serial);
-			put32 (info, 0x10);
-			g_byte_array_append (info, (const guint8 *) "", 1);
-
-			set32 (info, 16, info->len);
-			put_ansi (info, spec->local_base);
-		}
-
-		if (spec->net_share) {
-			guint start = info->len;
-
-			set32 (info, 20, start);
-			put32 (info, 0);            /* size, set below */
-			put32 (info, 0);
-			put32 (info, 0x14);
-			put32 (info, 0);
-			put32 (info, 0);
-			put_ansi (info, spec->net_share);
-			set32 (info, start, info->len - start);
-		}
-
-		set32 (info, 24, info->len);
-		put_ansi (info, spec->suffix ? spec->suffix : "");
-
-		if (wide) {
-			set32 (info, 28, info->len);
-			put_wide (info, spec->local_base_wide, TRUE);
-			set32 (info, 32, info->len);
-			put_wide (info, spec->suffix ? spec->suffix : "", TRUE);
-		}
-
-		set32 (info, 0, info->len);
-		g_byte_array_append (out, info->data, info->len);
-		g_byte_array_free (info, TRUE);
+		put_link_info (out, spec);
 	}
 
 	if (spec->name)        put_string (out, spec->name, spec->ansi_strings);
@@ -295,6 +304,35 @@ uri_of (const char *dir, const char *name)
 	return uri;
 }
 
+/* Whether uri is that file, or nothing at all with a NULL dir. Takes uri, and says what it was when it's wrong. */
+static gboolean
+is_at (char *uri, const char *dir, const char *name)
+{
+	g_autofree char *got = uri;
+	g_autofree char *want = dir != NULL ? uri_of (dir, name) : NULL;
+
+	if (g_strcmp0 (got, want) != 0) {
+		g_printerr ("  it's %s, not %s\n", got != NULL ? got : "nowhere", want != NULL ? want : "nowhere");
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* The same for a text. */
+static gboolean
+text_is (char *text, const char *want)
+{
+	g_autofree char *got = text;
+
+	if (g_strcmp0 (got, want) != 0) {
+		g_printerr ("  it's %s, not %s\n", got != NULL ? got : "nothing", want != NULL ? want : "nothing");
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
 static gboolean
 parse (const Spec *spec, NemoLnk *lnk)
 {
@@ -316,7 +354,6 @@ test_parse_local (void)
 		.arguments = "/q",
 	};
 	NemoLnk lnk;
-	char *shown;
 
 	check (parse (&spec, &lnk));
 	check (g_strcmp0 (lnk.local_path, "C:\\Data\\Report.txt") == 0);
@@ -327,9 +364,7 @@ test_parse_local (void)
 	check (lnk.net_share == NULL);
 	check (!nemo_lnk_is_dir (&lnk));
 
-	shown = nemo_lnk_display_target (&lnk);
-	check (g_strcmp0 (shown, "C:\\Data\\Report.txt") == 0);
-	g_free (shown);
+	check (text_is (nemo_lnk_display_target (&lnk), "C:\\Data\\Report.txt"));
 	nemo_lnk_clear (&lnk);
 
 	/* No suffix, and a folder. */
@@ -373,16 +408,13 @@ test_parse_network (void)
 {
 	Spec spec = { .net_share = "\\\\srv\\Share", .suffix = "Dir\\a.txt" };
 	NemoLnk lnk;
-	char *shown;
 
 	check (parse (&spec, &lnk));
 	check (g_strcmp0 (lnk.net_share, "\\\\srv\\Share") == 0);
 	check (g_strcmp0 (lnk.net_path, "Dir\\a.txt") == 0);
 	check (lnk.local_path == NULL);
 
-	shown = nemo_lnk_display_target (&lnk);
-	check (g_strcmp0 (shown, "\\\\srv\\Share\\Dir\\a.txt") == 0);
-	g_free (shown);
+	check (text_is (nemo_lnk_display_target (&lnk), "\\\\srv\\Share\\Dir\\a.txt"));
 	nemo_lnk_clear (&lnk);
 }
 
@@ -409,8 +441,7 @@ test_damaged (void)
 		if (nemo_lnk_parse (copy != NULL ? copy : (const guint8 *) "", cut, &lnk)) {
 			nemo_lnk_clear (&lnk);
 		}
-		g_free (copy);
-	}
+		}
 	check (!nemo_lnk_parse (bytes->data, 0x4b, &lnk));
 
 	for (round = 0; round < 4000; round++) {
@@ -424,8 +455,7 @@ test_damaged (void)
 		if (nemo_lnk_parse (copy, bytes->len, &lnk)) {
 			nemo_lnk_clear (&lnk);
 		}
-		g_free (copy);
-	}
+		}
 
 	bytes->data[4] ^= 1;
 	check (!nemo_lnk_parse (bytes->data, bytes->len, &lnk));
@@ -494,6 +524,29 @@ machine_add_drive (Machine *machine, const char *uuid, const char *fstype)
 	return mount;
 }
 
+/* 2 shares: \\SRV\\share, and the Live folder in \\other\\music. */
+static void
+add_shares (Machine *machine, char **cifs, char **sub)
+{
+	*cifs = g_build_filename (machine->root, "cifs", NULL);
+	*sub = g_build_filename (machine->root, "cifs-sub", NULL);
+	g_mkdir (*cifs, 0700);
+	g_mkdir (*sub, 0700);
+	g_string_append_printf (machine->table, "50 22 0:60 / %s rw - cifs //SRV/share rw\n", *cifs);
+	g_string_append_printf (machine->table, "51 22 0:61 / %s rw - cifs //other/music/Live rw\n", *sub);
+}
+
+/* gvfs has its own folder of mounts, one folder by that name for each. This makes one with a file in it. */
+static char *
+gvfs_share (const Machine *machine, const char *name, const char *file)
+{
+	char *share = g_build_filename (machine->gvfs, name, NULL);
+
+	touch (share, file);
+
+	return share;
+}
+
 static void
 machine_clear (Machine *machine)
 {
@@ -522,7 +575,7 @@ static void
 test_resolve_volume (void)
 {
 	Machine machine;
-	char *ntfs, *fat, *uri, *want, *lnk_path, *twin;
+	char *ntfs, *fat, *uri, *lnk_path, *twin;
 	Spec spec = { .local_base = "C:\\DATA\\report.TXT", .serial = 0x89abcdef };
 
 	machine_init (&machine);
@@ -536,26 +589,16 @@ test_resolve_volume (void)
 	lnk_path = g_build_filename (machine.root, "x.lnk", NULL);
 
 	/* Matched by serial, then by name ignoring case. */
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (ntfs, "Data/Report.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), ntfs, "Data/Report.txt"));
 
 	spec.local_base = "E:\\photos\\ONE.jpg";
 	spec.serial = 0xabcd1234;
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (fat, "Photos/one.jpg");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), fat, "Photos/one.jpg"));
 
 	/* No drive with that serial: no result, even though the path would fit. */
 	spec.local_base = "C:\\Data\\Report.txt";
 	spec.serial = 0x12345678;
-	uri = resolve (&spec, lnk_path);
-	check (uri == NULL);
-	g_free (uri);
+	check (is_at (resolve (&spec, lnk_path), NULL, NULL));
 
 	/* Two names that differ only in case, and neither spelled as asked. A
 	   volume that ignores case keeps only one, which is the result, spelled
@@ -577,17 +620,11 @@ test_resolve_volume (void)
 	g_free (twin);
 
 	spec.local_base = "C:\\Twin\\Pair.txt";
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (ntfs, "Twin/Pair.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), ntfs, "Twin/Pair.txt"));
 
 	/* A missing file is missing. */
 	spec.local_base = "C:\\Data\\Gone.txt";
-	uri = resolve (&spec, lnk_path);
-	check (uri == NULL);
-	g_free (uri);
+	check (is_at (resolve (&spec, lnk_path), NULL, NULL));
 
 	g_free (lnk_path);
 	g_free (ntfs);
@@ -599,7 +636,7 @@ static void
 test_resolve_relative (void)
 {
 	Machine machine;
-	char *links, *uri, *want, *lnk_path;
+	char *links, *lnk_path;
 	Spec spec = {
 		.local_base = "C:\\Elsewhere\\b.txt", .serial = 0x1,
 		.relative = "..\\Target\\B.TXT",
@@ -613,11 +650,7 @@ test_resolve_relative (void)
 	lnk_path = g_build_filename (links, "b.lnk", NULL);
 
 	/* The absolute path finds nothing, so the relative one is used. */
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (machine.root, "target/b.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), machine.root, "target/b.txt"));
 
 	g_free (lnk_path);
 	g_free (links);
@@ -628,62 +661,37 @@ static void
 test_resolve_share (void)
 {
 	Machine machine;
-	char *cifs, *sub, *gvfs_share, *uri, *want, *lnk_path;
+	char *cifs, *sub, *nas, *lnk_path;
 	Spec spec = { .net_share = "\\\\srv\\Share", .suffix = "Dir\\A.txt" };
 	const gchar * const *schemes;
 	gboolean smb;
 
 	machine_init (&machine);
-	cifs = g_build_filename (machine.root, "cifs", NULL);
-	sub = g_build_filename (machine.root, "cifs-sub", NULL);
-	g_mkdir (cifs, 0700);
-	g_mkdir (sub, 0700);
-	g_string_append_printf (machine.table, "50 22 0:60 / %s rw - cifs //SRV/share rw\n", cifs);
-	g_string_append_printf (machine.table, "51 22 0:61 / %s rw - cifs //other/music/Live rw\n", sub);
+	add_shares (&machine, &cifs, &sub);
 	machine_apply (&machine);
 	touch (cifs, "dir/a.txt");
 	touch (sub, "set.flac");
 	lnk_path = g_build_filename (machine.root, "x.lnk", NULL);
 
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (cifs, "dir/a.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), cifs, "dir/a.txt"));
 
 	/* A mount of a folder inside the share. */
 	spec.net_share = "\\\\other\\music";
 	spec.suffix = "live\\set.flac";
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (sub, "set.flac");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), sub, "set.flac"));
 
 	/* gvfs has its own folder of mounts. */
-	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=media", NULL);
-	g_mkdir (gvfs_share, 0700);
-	touch (gvfs_share, "Movies/m.mkv");
+	nas = gvfs_share (&machine, "smb-share:server=nas,share=media", "Movies/m.mkv");
 	spec.net_share = "\\\\NAS\\Media";
 	spec.suffix = "movies\\m.mkv";
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (gvfs_share, "Movies/m.mkv");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), nas, "Movies/m.mkv"));
 
 	/* It escapes what's in the folder's name. */
-	g_free (gvfs_share);
-	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
-	g_mkdir (gvfs_share, 0700);
-	touch (gvfs_share, "a b.txt");
+	g_free (nas);
+	nas = gvfs_share (&machine, "smb-share:server=nas,share=my%20docs", "a b.txt");
 	spec.net_share = "\\\\nas\\My Docs";
 	spec.suffix = "a b.txt";
-	uri = resolve (&spec, lnk_path);
-	want = uri_of (gvfs_share, "a b.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (resolve (&spec, lnk_path), nas, "a b.txt"));
 
 	/* Mounted nowhere: an smb:// address when gvfs can open one, and
 	   nothing when it can't. Not checked for, since that would mean going
@@ -692,16 +700,10 @@ test_resolve_share (void)
 	smb = schemes != NULL && g_strv_contains (schemes, "smb");
 	spec.net_share = "\\\\far\\docs";
 	spec.suffix = "a b.txt";
-	uri = resolve (&spec, lnk_path);
-	if (smb) {
-		check (g_strcmp0 (uri, "smb://far/docs/a%20b.txt") == 0);
-	} else {
-		check (uri == NULL);
-	}
-	g_free (uri);
+	check (text_is (resolve (&spec, lnk_path), smb ? "smb://far/docs/a%20b.txt" : NULL));
 
 	g_free (lnk_path);
-	g_free (gvfs_share);
+	g_free (nas);
 	g_free (cifs);
 	g_free (sub);
 	machine_clear (&machine);
@@ -711,7 +713,7 @@ static void
 test_resolve_dir (void)
 {
 	Machine machine;
-	char *ntfs, *dir, *want;
+	char *ntfs, *want;
 	Spec spec = { .local_base = "C:\\Data\\a.txt", .serial = 0x89abcdef };
 	NemoLnk lnk;
 
@@ -723,27 +725,16 @@ test_resolve_dir (void)
 
 	g_assert (parse (&spec, &lnk));
 
-	dir = nemo_lnk_resolve_dir (&lnk, "c:\\work");
 	want = g_build_filename (ntfs, "Work", NULL);
-	check (g_strcmp0 (dir, want) == 0);
-	g_free (dir);
+	check (text_is (nemo_lnk_resolve_dir (&lnk, "c:\\work"), want));
 	g_free (want);
 
 	/* Another drive, a variable, a file, and a missing folder. */
-	dir = nemo_lnk_resolve_dir (&lnk, "D:\\Work");
-	check (dir == NULL);
-	g_free (dir);
-	dir = nemo_lnk_resolve_dir (&lnk, "%USERPROFILE%");
-	check (dir == NULL);
-	g_free (dir);
-	dir = nemo_lnk_resolve_dir (&lnk, "C:\\Data\\a.txt");
-	check (dir == NULL);
-	g_free (dir);
-	dir = nemo_lnk_resolve_dir (&lnk, "C:\\Nope");
-	check (dir == NULL);
-	g_free (dir);
-	dir = nemo_lnk_resolve_dir (&lnk, NULL);
-	check (dir == NULL);
+	check (text_is (nemo_lnk_resolve_dir (&lnk, "D:\\Work"), NULL));
+	check (text_is (nemo_lnk_resolve_dir (&lnk, "%USERPROFILE%"), NULL));
+	check (text_is (nemo_lnk_resolve_dir (&lnk, "C:\\Data\\a.txt"), NULL));
+	check (text_is (nemo_lnk_resolve_dir (&lnk, "C:\\Nope"), NULL));
+	check (text_is (nemo_lnk_resolve_dir (&lnk, NULL), NULL));
 
 	nemo_lnk_clear (&lnk);
 	g_free (ntfs);
@@ -758,7 +749,7 @@ test_follow (void)
 	Spec to_file = { .relative = ".\\target.txt", .working_dir = "C:\\" };
 	Spec to_a = { .relative = ".\\a.lnk" };
 	Spec to_fake = { .relative = ".\\fake.lnk" };
-	char *a, *b, *uri, *want;
+	char *a, *b;
 	NemoLnk last;
 
 	machine_init (&machine);
@@ -767,37 +758,27 @@ test_follow (void)
 
 	a = write_lnk (machine.root, "a.lnk", &to_b);
 	b = write_lnk (machine.root, "b.lnk", &to_file);
-	uri = nemo_lnk_follow (a, &last);
-	want = uri_of (machine.root, "target.txt");
-	check (g_strcmp0 (uri, want) == 0);
+	check (is_at (nemo_lnk_follow (a, &last), machine.root, "target.txt"));
 	check (g_strcmp0 (last.working_dir, "C:\\") == 0);
 	nemo_lnk_clear (&last);
-	g_free (uri);
-	g_free (want);
 	g_free (b);
 
 	/* a -> b -> a */
 	b = write_lnk (machine.root, "b.lnk", &to_a);
-	uri = nemo_lnk_follow (a, &last);
-	check (uri == NULL);
+	check (is_at (nemo_lnk_follow (a, &last), NULL, NULL));
 	nemo_lnk_clear (&last);
 	g_free (b);
 
 	/* A file named like a shortcut that isn't one ends the chain. */
 	b = write_lnk (machine.root, "b.lnk", &to_fake);
 	touch (machine.root, "fake.lnk");
-	uri = nemo_lnk_follow (a, &last);
-	want = uri_of (machine.root, "fake.lnk");
-	check (g_strcmp0 (uri, want) == 0);
+	check (is_at (nemo_lnk_follow (a, &last), machine.root, "fake.lnk"));
 	nemo_lnk_clear (&last);
-	g_free (uri);
-	g_free (want);
 
 	/* ...but the first one has to be a shortcut. */
 	g_free (a);
 	a = g_build_filename (machine.root, "fake.lnk", NULL);
-	uri = nemo_lnk_follow (a, &last);
-	check (uri == NULL);
+	check (is_at (nemo_lnk_follow (a, &last), NULL, NULL));
 	nemo_lnk_clear (&last);
 
 	g_free (a);
@@ -813,19 +794,14 @@ write_parts (const char *dir, const char *name, const char *lnk_name, gboolean w
 {
 	char *target = g_build_filename (dir, name, NULL);
 	char *lnk_path = g_build_filename (dir, lnk_name, NULL);
-	char *uri, *want;
 	GError *error = NULL;
 
 	check (nemo_lnk_write (lnk_path, target, with_portable, &error));
 	g_clear_error (&error);
 	check (nemo_lnk_read (lnk_path, lnk));
-	uri = nemo_lnk_resolve (lnk_path, lnk);
-	want = uri_of (dir, name);
-	check (g_strcmp0 (uri, want) == 0);
+	check (is_at (nemo_lnk_resolve (lnk_path, lnk), dir, name));
 	check (nemo_lnk_is_dir (lnk) == g_file_test (target, G_FILE_TEST_IS_DIR));
 
-	g_free (uri);
-	g_free (want);
 	g_free (lnk_path);
 	g_free (target);
 }
@@ -853,7 +829,7 @@ test_write (void)
 {
 	Machine machine;
 	NemoLnk lnk;
-	char *root, *cifs, *sub, *gvfs_share, *lnk_path, *target, *before, *after, *windows;
+	char *root, *cifs, *sub, *nas, *lnk_path, *target, *before, *after, *windows;
 	gsize before_length, after_length;
 	GError *error = NULL;
 
@@ -977,11 +953,11 @@ test_write (void)
 	nemo_lnk_clear (&lnk);
 
 	/* gvfs has its own folder of mounts. */
-	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=media", NULL);
-	g_mkdir (gvfs_share, 0700);
-	touch (gvfs_share, "Movies/m.mkv");
+	nas = g_build_filename (machine.gvfs, "smb-share:server=nas,share=media", NULL);
+	g_mkdir (nas, 0700);
+	touch (nas, "Movies/m.mkv");
 	lnk_path = g_build_filename (root, "m.lnk", NULL);
-	target = g_build_filename (gvfs_share, "Movies", "m.mkv", NULL);
+	target = g_build_filename (nas, "Movies", "m.mkv", NULL);
 	check (nemo_lnk_write (lnk_path, target, FALSE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.net_share, "\\\\nas\\media") == 0);
@@ -1001,12 +977,12 @@ test_write (void)
 	g_free (target);
 
 	/* A share with a space, which gvfs escapes in the folder's name. */
-	g_free (gvfs_share);
-	gvfs_share = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
-	g_mkdir (gvfs_share, 0700);
-	touch (gvfs_share, "a b.txt");
+	g_free (nas);
+	nas = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
+	g_mkdir (nas, 0700);
+	touch (nas, "a b.txt");
 	lnk_path = g_build_filename (root, "space.lnk", NULL);
-	target = g_build_filename (gvfs_share, "a b.txt", NULL);
+	target = g_build_filename (nas, "a b.txt", NULL);
 	check (nemo_lnk_write (lnk_path, target, FALSE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.net_share, "\\\\nas\\my docs") == 0);
@@ -1037,7 +1013,7 @@ test_write (void)
 	g_free (lnk_path);
 	g_free (target);
 
-	g_free (gvfs_share);
+	g_free (nas);
 	g_free (cifs);
 	g_free (sub);
 	free (root);
@@ -1052,7 +1028,7 @@ test_portable (void)
 {
 	Machine machine;
 	NemoLnk lnk;
-	char *outside, *lnk_path, *target, *uri, *want;
+	char *outside, *lnk_path, *target;
 
 	machine_init (&machine);
 	machine_apply (&machine);
@@ -1067,10 +1043,7 @@ test_portable (void)
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\Documents\\p.txt") == 0);
-	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (home, "Documents/p.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
+	check (is_at (nemo_lnk_resolve (lnk_path, &lnk), home, "Documents/p.txt"));
 	nemo_lnk_clear (&lnk);
 
 	/* All 3: the variable is tried first, so a link copied to where the
@@ -1080,11 +1053,8 @@ test_portable (void)
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (lnk.env_path != NULL && lnk.local_path != NULL && lnk.relative_path != NULL);
-	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
+	check (is_at (nemo_lnk_resolve (lnk_path, &lnk), home, "Documents/p.txt"));
 	nemo_lnk_clear (&lnk);
-	g_free (want);
 	g_free (target);
 
 	/* Home itself, and a name past ASCII under it. */
@@ -1103,11 +1073,7 @@ test_portable (void)
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\" UNICODE_NAME) == 0);
-	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (home, UNICODE_NAME);
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (nemo_lnk_resolve (lnk_path, &lnk), home, UNICODE_NAME));
 	nemo_lnk_clear (&lnk);
 	g_free (target);
 
@@ -1142,41 +1108,29 @@ test_portable (void)
 static void
 test_expand (void)
 {
-	char *text, *want;
+	char *want;
 
 	want = g_build_filename (home, "a", "b.txt", NULL);
-	text = nemo_lnk_expand ("%USERPROFILE%\\a\\b.txt");
-	check (g_strcmp0 (text, want) == 0);
-	g_free (text);
+	check (text_is (nemo_lnk_expand ("%USERPROFILE%\\a\\b.txt"), want));
 	/* Windows names aren't case sensitive. */
-	text = nemo_lnk_expand ("%UserProfile%\\a\\b.txt");
-	check (g_strcmp0 (text, want) == 0);
-	g_free (text);
+	check (text_is (nemo_lnk_expand ("%UserProfile%\\a\\b.txt"), want));
 	g_free (want);
 
 	/* A variable this machine has, in the Windows spelling only. */
 	g_setenv ("NEMO_LNK_TEST", "/srv/v", TRUE);
-	text = nemo_lnk_expand ("%NEMO_LNK_TEST%\\q");
-	check (g_strcmp0 (text, "/srv/v/q") == 0);
-	g_free (text);
-	text = nemo_lnk_expand ("$NEMO_LNK_TEST\\q");
-	check (g_strcmp0 (text, "$NEMO_LNK_TEST/q") == 0);
-	g_free (text);
+	check (text_is (nemo_lnk_expand ("%NEMO_LNK_TEST%\\q"), "/srv/v/q"));
+	check (text_is (nemo_lnk_expand ("$NEMO_LNK_TEST\\q"), "$NEMO_LNK_TEST/q"));
 
 	/* One it doesn't have: nothing, rather than a guess. */
-	check (nemo_lnk_expand ("%NEMO_LNK_NOT_SET%\\q") == NULL);
+	check (text_is (nemo_lnk_expand ("%NEMO_LNK_NOT_SET%\\q"), NULL));
 
 	/* A lone percent sign is text. */
-	text = nemo_lnk_expand ("\\\\srv\\share\\100%");
-	check (g_strcmp0 (text, "//srv/share/100%") == 0);
-	g_free (text);
+	check (text_is (nemo_lnk_expand ("\\\\srv\\share\\100%"), "//srv/share/100%"));
 
-	text = nemo_lnk_portable_path (home);
-	check (g_strcmp0 (text, "%USERPROFILE%") == 0);
-	g_free (text);
-	check (nemo_lnk_portable_path ("/") == NULL);
+	check (text_is (nemo_lnk_portable_path (home), "%USERPROFILE%"));
+	check (text_is (nemo_lnk_portable_path ("/"), NULL));
 	want = g_strconcat (home, "x", NULL);
-	check (nemo_lnk_portable_path (want) == NULL);
+	check (text_is (nemo_lnk_portable_path (want), NULL));
 	g_free (want);
 }
 
@@ -1192,15 +1146,13 @@ test_parse_env (void)
 			   .env = "%USERPROFILE%\\n.txt", .env_unflagged = TRUE };
 	Machine machine;
 	NemoLnk lnk;
-	char *lnk_path, *uri, *want, *shown, *copy;
+	char *lnk_path;
 
 	check (parse (&spec, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\Documents\\n.txt") == 0);
 	check (g_strcmp0 (lnk.description, "Notes") == 0);
 	check (g_strcmp0 (lnk.working_dir, "C:\\Temp") == 0);
-	shown = nemo_lnk_display_target (&lnk);
-	check (g_strcmp0 (shown, "%USERPROFILE%\\Documents\\n.txt") == 0);
-	g_free (shown);
+	check (text_is (nemo_lnk_display_target (&lnk), "%USERPROFILE%\\Documents\\n.txt"));
 	nemo_lnk_clear (&lnk);
 
 	/* Windows ignores the block unless the flag says to read it. */
@@ -1216,24 +1168,15 @@ test_parse_env (void)
 	touch (home, "Documents/n.txt");
 	lnk_path = write_lnk (machine.root, "n.lnk", &spec);
 	check (nemo_lnk_read (lnk_path, &lnk));
-	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (home, "Documents/n.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (nemo_lnk_resolve (lnk_path, &lnk), home, "Documents/n.txt"));
 	nemo_lnk_clear (&lnk);
 
 	touch (machine.root, "n.txt");
-	copy = g_strdup (spec.env);
 	spec.env = "%USERPROFILE%\\gone\\n.txt";
 	g_free (lnk_path);
 	lnk_path = write_lnk (machine.root, "n.lnk", &spec);
 	check (nemo_lnk_read (lnk_path, &lnk));
-	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (machine.root, "n.txt");
-	check (g_strcmp0 (uri, want) == 0);
-	g_free (uri);
-	g_free (want);
+	check (is_at (nemo_lnk_resolve (lnk_path, &lnk), machine.root, "n.txt"));
 	nemo_lnk_clear (&lnk);
 
 	/* Dropping the relative path went with the path choice, per backlog 2026092813381440.
@@ -1246,7 +1189,6 @@ test_parse_env (void)
 	nemo_lnk_clear (&lnk);
 	*/
 
-	g_free (copy);
 	g_free (lnk_path);
 	machine_clear (&machine);
 }
@@ -1400,7 +1342,7 @@ test_fifo (void)
 	Machine machine;
 	NemoLnk lnk;
 	NemoLnk followed;
-	char *path, *uri;
+	char *path;
 	GIcon *icon;
 
 	machine_init (&machine);
@@ -1416,9 +1358,7 @@ test_fifo (void)
 	check (icon == NULL);
 	g_clear_object (&icon);
 	check (!nemo_lnk_target_is_dir_for_path (path, 2));
-	uri = nemo_lnk_follow (path, &followed);
-	check (uri == NULL);
-	g_free (uri);
+	check (is_at (nemo_lnk_follow (path, &followed), NULL, NULL));
 	nemo_lnk_clear (&followed);
 
 	test_alarm_stop ();
