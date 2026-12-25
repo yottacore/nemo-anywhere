@@ -27,6 +27,7 @@
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-archive-host.h>
+#include "test-archive-tools.h"
 #include "test-check.h"
 #include "test-scratch.h"
 
@@ -928,20 +929,20 @@ check_cancel_midway (const char *dest_rel,
 
 #endif
 
+/* Text for a file that has to span volumes even when packed. Caller frees. */
 static char *
-find_seven_zip (void)
+noise_text (gsize len)
 {
-	static const char *const names[] = { "7z", "7zz", "7za", NULL };
-	guint i;
+	GRand *rand = g_rand_new_with_seed (24);
+	char *text = g_malloc (len + 1);
+	gsize i;
 
-	for (i = 0; names[i] != NULL; i++) {
-		char *found = g_find_program_in_path (names[i]);
-
-		if (found != NULL) {
-			return found;
-		}
+	for (i = 0; i < len; i++) {
+		text[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
 	}
-	return NULL;
+	text[len] = '\0';
+	g_rand_free (rand);
+	return text;
 }
 
 /* The staged move from a command's own folder: Replace over an old file still replaces, and leaves nothing of its own behind. libarchive can't read a split 7z, so 7z unpacks it. */
@@ -952,12 +953,10 @@ check_staged_replace (void)
 		{ "data.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
 		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
 	};
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *src = at ("split-src");
 	char *first = at ("split-src/split.7z.001");
 	char *contents;
-	GRand *rand;
-	gsize i;
 	gboolean ok;
 
 	if (seven == NULL) {
@@ -968,22 +967,14 @@ check_staged_replace (void)
 	}
 
 	/* Noise, so stored it still spans 3 volumes. */
-	rand = g_rand_new_with_seed (23);
-	contents = g_malloc (120 * 1024 + 1);
-	for (i = 0; i < 120 * 1024; i++) {
-		contents[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
-	}
-	contents[120 * 1024] = '\0';
-	g_rand_free (rand);
+	contents = noise_text (120 * 1024);
 
 	make_dir ("split-src");
 	put ("split-src/data.txt", contents);
 	{
 		char *argv[] = { seven, (char *) "a", (char *) "-mx0", (char *) "-v50k", (char *) "split.7z", (char *) "data.txt", NULL };
-		int status = -1;
 
-		check (g_spawn_sync (src, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
-		check (status == 0);
+		check (test_run_in (src, argv));
 	}
 
 	make_dir ("dest12");
@@ -1170,8 +1161,7 @@ run_in (const char *rel,
 	char      **argv)
 {
 	char *cwd = at (rel);
-	int status = -1;
-	gboolean ok = g_spawn_sync (cwd, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL) && status == 0;
+	gboolean ok = test_run_in (cwd, argv);
 
 	g_free (cwd);
 	return ok;
@@ -1252,27 +1242,11 @@ check_locked_one (char       *program,
 	g_free (locked);
 }
 
-/* Text for a file that has to span volumes even when packed. Caller frees. */
-static char *
-noise_text (gsize len)
-{
-	GRand *rand = g_rand_new_with_seed (24);
-	char *text = g_malloc (len + 1);
-	gsize i;
-
-	for (i = 0; i < len; i++) {
-		text[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
-	}
-	text[len] = '\0';
-	g_rand_free (rand);
-	return text;
-}
-
 /* A 7z or rar whose names read fine but whose data the library can't, over a password or a volume that ends partway. A program takes over then. */
 static void
 check_data_needs_program (void)
 {
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *rar = g_find_program_in_path ("rar");
 
 	if (seven != NULL) {
@@ -1344,7 +1318,7 @@ check_folder_not_made (void)
 	char *tar = at ("long-folder.tar");
 	char *name = g_strnfill (300, 'n');	/* past what a file system takes */
 	char *entry = g_strconcat (name, "/f.txt", NULL);
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	struct archive *a;
 
 	a = tar_open (tar);
@@ -1708,7 +1682,7 @@ check_cpio_hard_links (void)
 static void
 check_program_error_reads (void)
 {
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *locked;
 
 	if (seven == NULL) {

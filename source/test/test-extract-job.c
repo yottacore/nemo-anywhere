@@ -20,7 +20,6 @@
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-global-preferences.h>
-#include <libnemo-private/nemo-dir-enum.h>
 #include <libnemo-private/nemo-extract.h>
 #include <libnemo-private/nemo-file-conflict-dialog.h>
 
@@ -31,6 +30,7 @@
 #include <string.h>
 
 #include "test-scratch.h"
+#include "test-archive-tools.h"
 #include "test-check.h"
 #include "test-main-loop.h"
 
@@ -257,58 +257,6 @@ check_subfolder_layout (const char *tmp,
 	g_free (dest);
 }
 
-static char *
-find_seven_zip (void)
-{
-	static const char * const names[] = { "7z", "7zz", "7za", NULL };
-	char *found = NULL;
-	int i;
-
-	for (i = 0; names[i] != NULL && found == NULL; i++) {
-		found = g_find_program_in_path (names[i]);
-	}
-
-	return found;
-}
-
-/* Bytes that don't compress, so the volumes come out the size asked for. */
-static char *
-noise (gsize len, guint32 seed)
-{
-	GRand *rand = g_rand_new_with_seed (seed);
-	char *bytes = g_malloc (len);
-	gsize i;
-
-	for (i = 0; i < len; i++) {
-		bytes[i] = (char) g_rand_int_range (rand, 0, 256);
-	}
-	g_rand_free (rand);
-
-	return bytes;
-}
-
-static guint
-count_entries (const char *path)
-{
-	GFile *dir = g_file_new_for_path (path);
-	GFileEnumerator *children;
-	GFileInfo *info;
-	guint n = 0;
-
-	children = nemo_enumerate_children (dir, G_FILE_ATTRIBUTE_STANDARD_NAME,
-					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
-	if (children != NULL) {
-		while ((info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
-			n++;
-			g_object_unref (info);
-		}
-		g_object_unref (children);
-	}
-	g_object_unref (dir);
-
-	return n;
-}
-
 /* Once from the first volume asks nothing. A second pass over the same volumes
    would stop to ask about the folder the first one made, and with nobody to
    answer, the run would sit there. */
@@ -337,14 +285,14 @@ static void
 check_split_volumes (const char *tmp,
 		     GtkWidget  *window)
 {
-	char *seven = find_seven_zip ();
-	char *work, *source, *dest, *archive, *out = NULL, *err = NULL;
+	char *seven = test_find_seven_zip ();
+	char *work, *source, *dest, *archive;
 	char *argv[] = { seven, (char *) "a", (char *) "-mx0", (char *) "-v50k",
 			 (char *) "split.7z", (char *) "split", NULL };
 	char *contents[SPLIT_PARTS];
 	GList *selected = NULL;
 	guint asked = 0, refuse_id;
-	int status = -1, i;
+	int i;
 
 	if (seven == NULL) {
 		g_printerr ("note: no 7z command here, split volumes not checked\n");
@@ -361,15 +309,13 @@ check_split_volumes (const char *tmp,
 		char *name = g_strdup_printf ("part%d.bin", i);
 		char *path = g_build_filename (source, name, NULL);
 
-		contents[i] = noise (SPLIT_PART_BYTES, (guint32) i + 1);
+		contents[i] = test_noise (SPLIT_PART_BYTES, (guint32) i + 1);
 		check (g_file_set_contents (path, contents[i], SPLIT_PART_BYTES, NULL));
 		g_free (path);
 		g_free (name);
 	}
 
-	check (g_spawn_sync (work, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-			     &out, &err, &status, NULL));
-	check (g_spawn_check_wait_status (status, NULL));
+	check (test_run_in (work, argv));
 
 	/* Three volumes and no fourth, or the case isn't the one meant. */
 	for (i = 1; i <= SPLIT_PARTS + 1; i++) {
@@ -390,7 +336,7 @@ check_split_volumes (const char *tmp,
 	check (asked == 0);
 
 	/* Once: one folder, named for the archive, with every part whole. */
-	check (count_entries (dest) == 1);
+	check (test_count_entries (dest) == 1);
 	for (i = 0; i < SPLIT_PARTS; i++) {
 		char *name = g_strdup_printf ("part%d.bin", i);
 		char *path = g_build_filename (dest, "split", "split", name, NULL);
@@ -407,8 +353,6 @@ check_split_volumes (const char *tmp,
 	}
 
 	g_list_free_full (selected, g_object_unref);
-	g_free (out);
-	g_free (err);
 	g_free (dest);
 	g_free (source);
 	g_free (work);
@@ -427,7 +371,7 @@ check_rar_volumes (const char *tmp,
 	char *argv[] = { rar, (char *) "a", (char *) "-idq", (char *) "-m0", (char *) "-v50k", (char *) "set.rar",
 			 (char *) files[0], (char *) files[1], NULL };
 	char *contents[2];
-	int status = -1, first, i;
+	int first, i;
 
 	if (rar == NULL) {
 		g_printerr ("note: no rar command here, rar volumes not checked\n");
@@ -439,12 +383,11 @@ check_rar_volumes (const char *tmp,
 	for (i = 0; i < 2; i++) {
 		char *path = g_build_filename (work, files[i], NULL);
 
-		contents[i] = noise (sizes[i], (guint32) i + 9);
+		contents[i] = test_noise (sizes[i], (guint32) i + 9);
 		check (g_file_set_contents (path, contents[i], (gssize) sizes[i], NULL));
 		g_free (path);
 	}
-	check (g_spawn_sync (work, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL));
-	check (g_spawn_check_wait_status (status, NULL));
+	check (test_run_in (work, argv));
 
 	/* With part 1 picked too, and without. */
 	for (first = 1; first <= 2; first++) {
@@ -468,7 +411,7 @@ check_rar_volumes (const char *tmp,
 		run_job_on (selected, dest, NEMO_EXTRACT_HERE, window);
 		g_source_remove (refuse_id);
 		check (asked == 0);
-		check (count_entries (dest) == 2);
+		check (test_count_entries (dest) == 2);
 		for (i = 0; i < 2; i++) {
 			char *path = g_build_filename (dest, files[i], NULL);
 			char *got = NULL;
@@ -590,9 +533,9 @@ check_hard_links (const char *tmp,
 			g_free (path);
 		}
 	}
-	check (count_entries (taken) == 4);
+	check (test_count_entries (taken) == 4);
 	path = g_build_filename (taken, "d", NULL);
-	check (count_entries (path) == 3);
+	check (test_count_entries (path) == 3);
 	g_free (path);
 
 	g_free (taken);
@@ -640,7 +583,7 @@ check_folder_fallback (const char *tmp,
 
 	check (asked == 0);
 	/* Only the archives and their folders: nothing went in above. */
-	check (count_entries (work) == 2 * G_N_ELEMENTS (cases));
+	check (test_count_entries (work) == 2 * G_N_ELEMENTS (cases));
 	check (!g_file_test (above, G_FILE_TEST_EXISTS));
 
 	g_free (above);
@@ -661,25 +604,6 @@ find_rar (void)
 	}
 
 	return found;
-}
-
-static gboolean
-run_in (const char *dir, char **argv)
-{
-	char *out = NULL, *err = NULL;
-	int status = -1;
-	gboolean ok;
-
-	ok = g_spawn_sync (dir, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-			   &out, &err, &status, NULL) &&
-	     g_spawn_check_wait_status (status, NULL);
-	if (!ok) {
-		g_printerr ("%s said: %s%s\n", argv[0], out != NULL ? out : "", err != NULL ? err : "");
-	}
-	g_free (out);
-	g_free (err);
-
-	return ok;
 }
 
 static void
@@ -784,7 +708,7 @@ static void
 check_pattern_names (const char *tmp,
 		     GtkWidget  *window)
 {
-	char *seven = find_seven_zip ();
+	char *seven = test_find_seven_zip ();
 	char *rar = find_rar ();
 	char *work, *dest, *path, *wanted, *stray;
 	guint other = 0, answer_id;
@@ -810,8 +734,8 @@ check_pattern_names (const char *tmp,
 				  (char *) "sq.7z", (char *) "one", NULL };
 		char *second[] = { seven, (char *) "a", (char *) "sx.7z", (char *) "two", NULL };
 
-		check (run_in (work, first));
-		check (run_in (work, second));
+		check (test_run_in (work, first));
+		check (test_run_in (work, second));
 		rename_in (work, "sq.7z", "s?.7z");
 	}
 
@@ -857,8 +781,8 @@ check_pattern_names (const char *tmp,
 		gboolean unpacked;
 		char *said;
 
-		check (run_in (work, first));
-		check (run_in (work, second));
+		check (test_run_in (work, first));
+		check (test_run_in (work, second));
 		rename_in (work, "rq.rar", "r?.rar");
 
 		path = g_build_filename (work, "r?.rar", NULL);

@@ -51,6 +51,7 @@
 #include <glib/gstdio.h>
 
 #include "test-scratch.h"
+#include "test-archive-tools.h"
 #include "test-check.h"
 #include "test-main-loop.h"
 
@@ -149,25 +150,6 @@ take_messages (void)
 	return g_string_free (said, FALSE);
 }
 
-static gboolean
-run_in (const char *dir, char **argv)
-{
-	char *out = NULL, *err = NULL;
-	int status = -1;
-	gboolean ok;
-
-	ok = g_spawn_sync (dir, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
-			   &out, &err, &status, NULL) &&
-	     g_spawn_check_wait_status (status, NULL);
-	if (!ok) {
-		g_printerr ("%s said: %s%s\n", argv[0], out != NULL ? out : "", err != NULL ? err : "");
-	}
-	g_free (out);
-	g_free (err);
-
-	return ok;
-}
-
 /* Writes an archive with rar, then lists it back. On 20261019 a loaded box
    got archives with no z.txt in them and nothing said, which read as an
    unpacking fault (2026101916300276). One that comes up short is written
@@ -185,7 +167,7 @@ write_rar (const char *dir, char **argv)
 		char **names;
 
 		g_unlink (path);
-		if (!run_in (dir, argv) ||
+		if (!test_run_in (dir, argv) ||
 		    !g_spawn_sync (dir, list_argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
 				   &listed, NULL, NULL, NULL)) {
 			break;
