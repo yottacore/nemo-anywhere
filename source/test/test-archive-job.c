@@ -766,7 +766,8 @@ check_verify_followed (const char *tmp,
 	char *outside = g_build_filename (dir, "outside", NULL);
 	char *out_link = g_build_filename (sel, "out", NULL);
 	char *file_link = g_build_filename (sel, "f", NULL);
-	char *target = g_build_filename (outside, "f.txt", NULL);
+	/* Never read.
+	char *target = g_build_filename (outside, "f.txt", NULL); */
 	char *path = g_build_filename (dir, "sel.zip", NULL);
 	char *dropped_path = g_build_filename (dir, "dropped.zip", NULL);
 	GFile *archive = g_file_new_for_path (path);
@@ -870,7 +871,7 @@ check_verify_followed (const char *tmp,
 	g_object_unref (archive);
 	g_free (dropped_path);
 	g_free (path);
-	g_free (target);
+	/* g_free (target); */
 	g_free (file_link);
 	g_free (out_link);
 	g_free (outside);
