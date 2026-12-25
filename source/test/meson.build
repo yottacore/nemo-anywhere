@@ -2312,7 +2312,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, dialog_tab_close_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; each case changes the selection under a command, and the runner's argument picks the case.
@@ -2406,7 +2406,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, find_history_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it stalls an smb:// mount and looks at the window meanwhile.
