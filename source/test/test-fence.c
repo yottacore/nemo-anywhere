@@ -512,8 +512,7 @@ check_in_front (void)
 #else /* _WIN32 */
 
 /* Paths are compared in their final form, junctions and 8.3 names resolved,
-   with no \\?\ in front. A long path past this is let through to fail on its
-   own, as it would without the fence. */
+   with no \\?\ in front. A path past this can't be checked, so it's refused. A \\?\ one can have 32767 characters, and Windows takes it. */
 #define FENCE_PATH 4096
 
 static wchar_t *roots[MAX_ROOTS];
@@ -527,6 +526,7 @@ static wchar_t *own_sid;
 static wchar_t **binned;
 static size_t n_binned, binned_room;
 
+/* 1 when found, 0 when it can't be opened, -1 when its real path doesn't fit. */
 static int
 final_path (const wchar_t *path, wchar_t *out, DWORD size)
 {
@@ -540,8 +540,11 @@ final_path (const wchar_t *path, wchar_t *out, DWORD size)
 	}
 	n = GetFinalPathNameByHandleW (handle, out, size, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
 	CloseHandle (handle);
-	if (n == 0 || n >= size) {
+	if (n == 0) {
 		return 0;
+	}
+	if (n >= size) {
+		return -1;
 	}
 
 	if (wcsncmp (out, L"\\\\?\\UNC\\", 8) == 0) {
@@ -565,7 +568,7 @@ add_root_w (const wchar_t *dir)
 	if (n == 0 || n >= FENCE_PATH) {
 		return;
 	}
-	use = final_path (full, canon, FENCE_PATH) ? canon : full;
+	use = final_path (full, canon, FENCE_PATH) == 1 ? canon : full;
 	len = wcslen (use);
 	while (len > 0 && (use[len - 1] == L'\\' || use[len - 1] == L'/')) {
 		len--;
@@ -596,6 +599,7 @@ widen (UINT code_page, const char *text, wchar_t *out, int size)
 	return text != NULL && MultiByteToWideChar (code_page, 0, text, -1, out, size) > 0;
 }
 
+/* Answers as the POSIX resolve does: 1 when found, 0 when the folder isn't there, -1 when the path or its folder's real one is too long to check. out is only set on 1. */
 static int
 resolve_w (const wchar_t *path, wchar_t out[FENCE_PATH])
 {
@@ -603,11 +607,14 @@ resolve_w (const wchar_t *path, wchar_t out[FENCE_PATH])
 	wchar_t *cut, *name;
 	DWORD n;
 	size_t len;
-	int written;
+	int found, written;
 
 	n = GetFullPathNameW (path, FENCE_PATH, full, NULL);
-	if (n == 0 || n >= FENCE_PATH) {
+	if (n == 0) {
 		return 0;
+	}
+	if (n >= FENCE_PATH) {
+		return -1;
 	}
 	len = wcslen (full);
 	while (len > 3 && (full[len - 1] == L'\\' || full[len - 1] == L'/') && full[len - 2] != L':') {
@@ -623,13 +630,14 @@ resolve_w (const wchar_t *path, wchar_t out[FENCE_PATH])
 	len = (size_t) (cut - full) + (cut > full && cut[-1] == L':' ? 1 : 0);
 	memcpy (out, full, len * sizeof (wchar_t));
 	out[len] = L'\0';
-	if (!final_path (out, dir, FENCE_PATH)) {
-		return 0;
+	found = final_path (out, dir, FENCE_PATH);
+	if (found != 1) {
+		return found;
 	}
 	len = wcslen (dir);
 	written = _snwprintf (out, FENCE_PATH, L"%ls%ls%ls", dir,
 			      len > 0 && dir[len - 1] == L'\\' ? L"" : L"\\", name);
-	return written > 0 && written < FENCE_PATH;
+	return written > 0 && written < FENCE_PATH ? 1 : -1;
 }
 
 static int
@@ -752,13 +760,14 @@ static void
 fence_w (FenceKind kind, const wchar_t *path)
 {
 	wchar_t canon[FENCE_PATH];
+	int found;
 
 	fence_init ();
-	if (path == NULL || resolve_w (path, canon) == 0 || inside_w (canon) ||
-	    (kind == FENCE_DELETE && is_gone_w (path)) || (kind == FENCE_ONTO && recycled_w (canon))) {
+	if (path == NULL || (found = resolve_w (path, canon)) == 0 || (found == 1 && inside_w (canon)) ||
+	    (kind == FENCE_DELETE && is_gone_w (path)) || (found == 1 && kind == FENCE_ONTO && recycled_w (canon))) {
 		return;
 	}
-	refuse_w (kind_name[kind], path, canon);
+	refuse_w (kind_name[kind], path, found == 1 ? canon : NULL);
 }
 
 static void
@@ -1159,7 +1168,7 @@ test_fence_allows (const char *path)
 	wchar_t wide[FENCE_PATH], canon[FENCE_PATH];
 
 	fence_init ();
-	return widen (CP_UTF8, path, wide, FENCE_PATH) && resolve_w (wide, canon) && inside_w (canon);
+	return widen (CP_UTF8, path, wide, FENCE_PATH) && resolve_w (wide, canon) == 1 && inside_w (canon);
 }
 
 #endif /* _WIN32 */
