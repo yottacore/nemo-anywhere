@@ -1,9 +1,8 @@
 /* Filename search through the front door - nemo_search_engine_new(), whichever
  * backend that picks. Content search is covered separately.
  *
- * On Windows that front door can be the search index rather than a walk, and an
- * index doesn't see a file created a moment ago, so these checks want another
- * look before the Windows suite is switched on.
+ * On Windows that front door can be the search index, which doesn't see a file
+ * created a moment ago. The index is off by default, so here it walks there too.
  *
  * The engine walks the tree itself where there is no index, so a query with no
  * location starts at the filesystem root and takes as long as the box is big.
@@ -12,7 +11,6 @@
 
 #include <config.h>
 
-#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
 #include <libnemo-private/nemo-global-preferences.h>
@@ -43,15 +41,6 @@ write_file (const char *dir, const char *name)
 		failures++;
 	}
 
-	g_free (path);
-}
-
-static void
-remove_file (const char *dir, const char *name)
-{
-	char *path = g_build_filename (dir, name, NULL);
-
-	g_unlink (path);
 	g_free (path);
 }
 
@@ -91,12 +80,6 @@ main (int argc, char *argv[])
 	names = search (dir, "no-such-file-anywhere", TRUE);
 	check (names != NULL && test_search_count (names) == 0);
 	g_strfreev (names);
-
-	remove_file (dir, "needle-top.txt");
-	remove_file (dir, "haystack.txt");
-	remove_file (sub, "needle-deep.txt");
-	g_rmdir (sub);
-	g_rmdir (dir);
 
 	g_free (sub);
 	g_free (dir);
