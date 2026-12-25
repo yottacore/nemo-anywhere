@@ -688,6 +688,39 @@ step_or_stay (int item, int dx, int dy)
 	return next >= 0 ? next : item;
 }
 
+/* A click, a run made with Shift and one key, then a plain key, which has to select wanted alone. */
+static void
+after_run (int item, guint shift_key, guint plain_key, int wanted, const char *what)
+{
+	click (item, 0);
+	key (shift_key, GDK_SHIFT_MASK);
+	key (plain_key, 0);
+	want (items (wanted, -1), what);
+}
+
+/* start_key is the one tried with nothing selected and no focus. */
+static void
+check_escape_and_space (guint start_key, const char *start_name)
+{
+	g_autofree char *starts = g_strdup_printf ("and %s then starts at the first item", start_name);
+
+	key (GDK_KEY_Escape, 0);
+	want (g_strdup (""), "Escape clears the selection");
+	report (!outline_shown (), "and shows no focus outline");
+	key (GDK_KEY_Escape, 0);
+	want (g_strdup (""), "a second Escape changes nothing");
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	want (g_strdup (""), "nor does Ctrl+Space with no focus");
+	report (!outline_shown (), "and it shows no outline");
+	key (start_key, 0);
+	want (items (0, -1), starts);
+
+	click (3, 0);
+	key (GDK_KEY_space, 0);
+	want (items (3, -1), "Space leaves the selection alone");
+	report (!typeahead_shown (), "and starts no type-ahead");
+}
+
 /* Nemo Anywhere's own icon view keys (#2026102412041969). The compact view
    shares them, in its own layout, below. */
 static void
@@ -712,26 +745,11 @@ anywhere_icon_keys (void)
 	report (!outline_shown (), "nor does Shift+Down");
 	key (GDK_KEY_Up, 0);
 	want (items (1, -1), "Up counts from the first item of a run");
-	click (b1, 0);
-	key (GDK_KEY_Up, GDK_SHIFT_MASK);
-	key (GDK_KEY_Down, 0);
-	want (items (c1, -1), "and Down from the last");
-	click (r3, 0);
-	key (GDK_KEY_Left, GDK_SHIFT_MASK);
-	key (GDK_KEY_Right, 0);
-	want (items (r4, -1), "Right counts from the last item of a run");
-	click (r2, 0);
-	key (GDK_KEY_Right, GDK_SHIFT_MASK);
-	key (GDK_KEY_Left, 0);
-	want (items (1, -1), "and Left from the first");
-	click (b2, 0);
-	key (GDK_KEY_Left, GDK_SHIFT_MASK);
-	key (GDK_KEY_Page_Down, 0);
-	want (items (page_end (b2, 1), -1), "Page Down counts from the last item of a run");
-	click (b1, 0);
-	key (GDK_KEY_Right, GDK_SHIFT_MASK);
-	key (GDK_KEY_Page_Up, 0);
-	want (items (1, -1), "and Page Up from the first");
+	after_run (b1, GDK_KEY_Up, GDK_KEY_Down, c1, "and Down from the last");
+	after_run (r3, GDK_KEY_Left, GDK_KEY_Right, r4, "Right counts from the last item of a run");
+	after_run (r2, GDK_KEY_Right, GDK_KEY_Left, 1, "and Left from the first");
+	after_run (b2, GDK_KEY_Left, GDK_KEY_Page_Down, page_end (b2, 1), "Page Down counts from the last item of a run");
+	after_run (b1, GDK_KEY_Right, GDK_KEY_Page_Up, 1, "and Page Up from the first");
 
 	click (1, 0);
 	key (GDK_KEY_Down, GDK_CONTROL_MASK);
@@ -790,21 +808,7 @@ anywhere_icon_keys (void)
 	key (GDK_KEY_Right, GDK_SHIFT_MASK);
 	want (run_of (1, r2, -1), "a click on an icon of a run moves the focus there, for Shift+Right");
 
-	key (GDK_KEY_Escape, 0);
-	want (g_strdup (""), "Escape clears the selection");
-	report (!outline_shown (), "and shows no focus outline");
-	key (GDK_KEY_Escape, 0);
-	want (g_strdup (""), "a second Escape changes nothing");
-	key (GDK_KEY_space, GDK_CONTROL_MASK);
-	want (g_strdup (""), "nor does Ctrl+Space with no focus");
-	report (!outline_shown (), "and it shows no outline");
-	key (GDK_KEY_Right, 0);
-	want (items (0, -1), "and Right then starts at the first item");
-
-	click (3, 0);
-	key (GDK_KEY_space, 0);
-	want (items (3, -1), "Space leaves the selection alone");
-	report (!typeahead_shown (), "and starts no type-ahead");
+	check_escape_and_space (GDK_KEY_Right, "Right");
 }
 
 /* The icon view's keys in the compact view (#2026102412041971). Items run
@@ -836,34 +840,13 @@ anywhere_compact_keys (void)
 	report (!outline_shown (), "nor does Shift+Down");
 	key (GDK_KEY_Up, 0);
 	want (items (1, -1), "Up counts from the first item of a run");
-	click (2, 0);
-	key (GDK_KEY_Up, GDK_SHIFT_MASK);
-	key (GDK_KEY_Down, 0);
-	want (items (3, -1), "and Down from the last");
-	click (foot - 1, 0);
-	key (GDK_KEY_Down, GDK_SHIFT_MASK);
-	key (GDK_KEY_Down, 0);
-	want (items (head, -1), "Down from the last item of a run at a column's foot goes on to the next column's head");
-	click (head, 0);
-	key (GDK_KEY_Down, GDK_SHIFT_MASK);
-	key (GDK_KEY_Up, 0);
-	want (items (foot, -1), "and Up from the first back to the foot");
-	click (r2, 0);
-	key (GDK_KEY_Left, GDK_SHIFT_MASK);
-	key (GDK_KEY_Right, 0);
-	want (items (r3, -1), "Right counts from the last item of a run");
-	click (r2, 0);
-	key (GDK_KEY_Right, GDK_SHIFT_MASK);
-	key (GDK_KEY_Left, 0);
-	want (items (1, -1), "and Left from the first");
-	click (3, 0);
-	key (GDK_KEY_Up, GDK_SHIFT_MASK);
-	key (GDK_KEY_Page_Down, 0);
-	want (items (page_end (3, 1), -1), "Page Down counts from the last item of a run");
-	click (r2, 0);
-	key (GDK_KEY_Down, GDK_SHIFT_MASK);
-	key (GDK_KEY_Page_Up, 0);
-	want (items (page_end (r2, -1), -1), "and Page Up from the first");
+	after_run (2, GDK_KEY_Up, GDK_KEY_Down, 3, "and Down from the last");
+	after_run (foot - 1, GDK_KEY_Down, GDK_KEY_Down, head, "Down from the last item of a run at a column's foot goes on to the next column's head");
+	after_run (head, GDK_KEY_Down, GDK_KEY_Up, foot, "and Up from the first back to the foot");
+	after_run (r2, GDK_KEY_Left, GDK_KEY_Right, r3, "Right counts from the last item of a run");
+	after_run (r2, GDK_KEY_Right, GDK_KEY_Left, 1, "and Left from the first");
+	after_run (3, GDK_KEY_Up, GDK_KEY_Page_Down, page_end (3, 1), "Page Down counts from the last item of a run");
+	after_run (r2, GDK_KEY_Down, GDK_KEY_Page_Up, page_end (r2, -1), "and Page Up from the first");
 
 	click (1, 0);
 	key (GDK_KEY_Down, GDK_CONTROL_MASK);
@@ -906,21 +889,7 @@ anywhere_compact_keys (void)
 	key (GDK_KEY_Down, GDK_SHIFT_MASK);
 	want (run_of (2, 3, -1), "Shift+Down after a Shift+click runs from the anchor to the item below the one clicked");
 
-	key (GDK_KEY_Escape, 0);
-	want (g_strdup (""), "Escape clears the selection");
-	report (!outline_shown (), "and shows no focus outline");
-	key (GDK_KEY_Escape, 0);
-	want (g_strdup (""), "a second Escape changes nothing");
-	key (GDK_KEY_space, GDK_CONTROL_MASK);
-	want (g_strdup (""), "nor does Ctrl+Space with no focus");
-	report (!outline_shown (), "and it shows no outline");
-	key (GDK_KEY_Down, 0);
-	want (items (0, -1), "and Down then starts at the first item");
-
-	click (3, 0);
-	key (GDK_KEY_space, 0);
-	want (items (3, -1), "Space leaves the selection alone");
-	report (!typeahead_shown (), "and starts no type-ahead");
+	check_escape_and_space (GDK_KEY_Down, "Down");
 }
 
 /* Nemo Anywhere's own list keys (#2026102412041967). */
