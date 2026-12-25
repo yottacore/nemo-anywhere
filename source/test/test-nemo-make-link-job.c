@@ -33,8 +33,21 @@
 
 #define JOB_SECONDS 20
 
+/* Where links are made from and to, which can be one folder. */
+typedef struct {
+	char *root;
+	char *from;
+	char *to;
+	char *payload;	/* a file and a folder in from */
+	char *folder;
+} Place;
+
 static gboolean job_finished;
 static gboolean job_succeeded;
+static GtkWidget *window;
+static guint supported;		/* the kinds of link there can be in the place */
+static Place place;		/* the run's own. The ones with many cases make more in its root */
+static gboolean portable;	/* a variable covers the place, so a shortcut has that path too */
 
 static void
 job_done (G_GNUC_UNUSED GHashTable *debuting_uris,
@@ -138,19 +151,61 @@ check_shortcut (const char *lnk_path, const char *want, gboolean check_env)
 	}
 }
 
-static gboolean
-run_link_job (GList *uris, const char *dir, NemoLinkOptions *options, GtkWidget *window)
+static void
+make_place (const char *root, gboolean beside, Place *made)
 {
-	char *dir_uri = uri_of (dir);
+	made->root = g_strdup (root);
+	made->from = g_build_filename (root, "from", NULL);
+	made->to = beside ? g_strdup (made->from) : g_build_filename (root, "to", NULL);
+	made->payload = g_build_filename (made->from, "payload.txt", NULL);
+	made->folder = g_build_filename (made->from, "folder", NULL);
+	check (g_mkdir_with_parents (made->folder, 0700) == 0);
+	check (g_mkdir_with_parents (made->to, 0700) == 0);
+	check (g_file_set_contents (made->payload, "payload", -1, NULL));
+}
+
+/* The files stay, for the scratch folder's own cleanup. */
+static void
+clear_place (Place *made)
+{
+	g_free (made->root);
+	g_free (made->from);
+	g_free (made->to);
+	g_free (made->payload);
+	g_free (made->folder);
+}
+
+static gboolean
+run_link_job (GList *uris, const char *dir, const NemoLinkOptions *options)
+{
+	g_autofree char *dir_uri = uri_of (dir);
+	NemoLinkOptions asked = *options;
 
 	job_finished = FALSE;
 	job_succeeded = FALSE;
-	nemo_file_operations_symlink (uris, NULL, dir_uri, options, window, job_done, NULL);
-
+	nemo_file_operations_symlink (uris, NULL, dir_uri, &asked, window, job_done, NULL);
 	test_main_until (JOB_SECONDS, "the link job");
-	g_free (dir_uri);
 
 	return job_finished && job_succeeded;
+}
+
+/* One job for either or both of the pair. */
+static gboolean
+link_pair (const Place *at, const NemoLinkOptions *options, gboolean with_file, gboolean with_folder)
+{
+	GList *uris = NULL;
+	gboolean made;
+
+	if (with_file) {
+		uris = g_list_append (uris, uri_of (at->payload));
+	}
+	if (with_folder) {
+		uris = g_list_append (uris, uri_of (at->folder));
+	}
+	made = run_link_job (uris, at->to, options);
+	g_list_free_full (uris, g_free);
+
+	return made;
 }
 
 static void
@@ -169,49 +224,43 @@ check_named (const char *dir, const char *name)
    last except on a shortcut. Elsewhere the name is kept, which the other
    runs check. */
 static void
-check_names (const char *src_dir, const char *payload, const char *folder,
-	     guint supported, GtkWidget *window)
+check_names (void)
 {
 	NemoLinkOptions options = { NEMO_MAKE_SYMLINK, NEMO_MAKE_SYMLINK, TRUE };
-	GList *both = NULL, *file_only = NULL;
+	const char *dir = place.from;
+	Place beside = place;
 
-	both = g_list_append (both, uri_of (payload));
-	both = g_list_append (both, uri_of (folder));
-	file_only = g_list_append (file_only, uri_of (payload));
-
+	beside.to = place.from;
 	if (supported & NEMO_LINK_FILE_SYMLINK) {
-		check (run_link_job (both, src_dir, &options, window));
-		check_named (src_dir, "payload - symlink.txt");
-		check_named (src_dir, "folder - symlink");
+		check (link_pair (&beside, &options, TRUE, TRUE));
+		check_named (dir, "payload - symlink.txt");
+		check_named (dir, "folder - symlink");
 
-		check (run_link_job (both, src_dir, &options, window));
-		check_named (src_dir, "payload - symlink 2.txt");
-		check_named (src_dir, "folder - symlink 2");
+		check (link_pair (&beside, &options, TRUE, TRUE));
+		check_named (dir, "payload - symlink 2.txt");
+		check_named (dir, "folder - symlink 2");
 	} else {
 		g_printerr ("note: no symlinks here, only hardlink and shortcut names checked\n");
 	}
 
 	options.file_kind = NEMO_MAKE_HARDLINK;
-	check (run_link_job (file_only, src_dir, &options, window));
-	check_named (src_dir, "payload - hardlink.txt");
+	check (link_pair (&beside, &options, TRUE, FALSE));
+	check_named (dir, "payload - hardlink.txt");
 
 	options.file_kind = NEMO_MAKE_SHORTCUT;
 	options.folder_kind = NEMO_MAKE_SHORTCUT;
-	check (run_link_job (both, src_dir, &options, window));
-	check_named (src_dir, "payload.txt - shortcut.lnk");
-	check_named (src_dir, "folder - shortcut.lnk");
+	check (link_pair (&beside, &options, TRUE, TRUE));
+	check_named (dir, "payload.txt - shortcut.lnk");
+	check_named (dir, "folder - shortcut.lnk");
 
-	check (run_link_job (file_only, src_dir, &options, window));
-	check_named (src_dir, "payload.txt - shortcut 2.lnk");
-
-	g_list_free_full (both, g_free);
-	g_list_free_full (file_only, g_free);
+	check (link_pair (&beside, &options, TRUE, FALSE));
+	check_named (dir, "payload.txt - shortcut 2.lnk");
 }
 
 /* Made in another folder a shortcut keeps the whole name, and one already
    ending in .lnk in any case gets no second one. */
 static void
-check_upper_lnk (const char *src_dir, const char *dst_dir, GtkWidget *window)
+check_upper_lnk (void)
 {
 	NemoLinkOptions options = { NEMO_MAKE_SHORTCUT, NEMO_MAKE_SHORTCUT, TRUE };
 	const char *names[] = { "notes.LNK", "old.Lnk" };
@@ -219,21 +268,21 @@ check_upper_lnk (const char *src_dir, const char *dst_dir, GtkWidget *window)
 	guint i;
 
 	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		char *path = g_build_filename (src_dir, names[i], NULL);
+		char *path = g_build_filename (place.from, names[i], NULL);
 
-		check (nemo_lnk_write (path, src_dir, FALSE, NULL));
+		check (nemo_lnk_write (path, place.from, FALSE, NULL));
 		uris = g_list_append (uris, uri_of (path));
 		g_free (path);
 	}
 
-	check (run_link_job (uris, dst_dir, &options, window));
+	check (run_link_job (uris, place.to, &options));
 
 	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		char *made = g_build_filename (dst_dir, names[i], NULL);
+		char *made = g_build_filename (place.to, names[i], NULL);
 		char *doubled = g_strconcat (made, ".lnk", NULL);
-		char *original = g_build_filename (src_dir, names[i], NULL);
+		char *original = g_build_filename (place.from, names[i], NULL);
 
-		check_named (dst_dir, names[i]);
+		check_named (place.to, names[i]);
 		if (g_file_test (doubled, G_FILE_TEST_EXISTS)) {
 			g_printerr ("FAIL: \"%s\" got a second .lnk\n", names[i]);
 			failures++;
@@ -296,6 +345,21 @@ made_name (const char *name, NemoMakeLink kind, gboolean beside)
 	return made;
 }
 
+/* A hardlink is a second name: written through it, seen through the original. */
+static gboolean
+written_through (const char *path, const char *original)
+{
+	// codeql[cpp/world-writable-file-creation] a test's own scratch file
+	FILE *fp = g_fopen (path, "ab");
+
+	if (fp == NULL) {
+		return FALSE;
+	}
+	fputs (" more", fp);
+
+	return fclose (fp) == 0 && test_reads_as (original, "payload more");
+}
+
 /* One link, whatever kind was asked for, checked against what it was made
    from. */
 static void
@@ -303,8 +367,7 @@ check_made (const char *dir, const char *made, const char *original,
 	    NemoMakeLink kind, gboolean is_dir, const NemoLinkOptions *options)
 {
 	char *path = g_build_filename (dir, made, NULL);
-	char *target, *contents = NULL;
-	FILE *fp;
+	char *target;
 
 	if (!g_file_test (path, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK)) {
 		g_printerr ("FAIL: no \"%s\"\n", made);
@@ -322,8 +385,7 @@ check_made (const char *dir, const char *made, const char *original,
 		if (is_dir) {
 			check (g_file_test (path, G_FILE_TEST_IS_DIR));
 		} else {
-			check (g_file_get_contents (path, &contents, NULL, NULL) &&
-			       g_strcmp0 (contents, "payload") == 0);
+			check (test_reads_as (path, "payload"));
 		}
 		break;
 	case NEMO_MAKE_JUNCTION:
@@ -331,32 +393,55 @@ check_made (const char *dir, const char *made, const char *original,
 		check (g_file_test (path, G_FILE_TEST_IS_DIR));
 		break;
 	case NEMO_MAKE_HARDLINK:
-		/* A second name: written through it, seen through the original. */
 		check (kind_of (path) == NEMO_LINK_NONE);
-		// codeql[cpp/world-writable-file-creation] a test's own scratch file
-		fp = g_fopen (path, "ab");
-		check (fp != NULL);
-		if (fp != NULL) {
-			fputs (" more", fp);
-			fclose (fp);
-		}
-		check (g_file_get_contents (original, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "payload more") == 0);
+		check (written_through (path, original));
 		break;
 	default:
 		check_shortcut (path, original, FALSE);
 		break;
 	}
 
-	g_free (contents);
 	g_free (path);
+}
+
+/* What link_pair made, by the names it should have. */
+static void
+check_pair (const Place *at, const NemoLinkOptions *options, gboolean beside, gboolean with_file, gboolean with_folder)
+{
+	if (with_file) {
+		g_autofree char *made = made_name ("payload.txt", options->file_kind, beside);
+
+		check_made (at->to, made, at->payload, options->file_kind, FALSE, options);
+	}
+	if (with_folder) {
+		g_autofree char *made = made_name ("folder", options->folder_kind, beside);
+
+		check_made (at->to, made, at->folder, options->folder_kind, TRUE, options);
+	}
+}
+
+/* FALSE when it can't be made here, or gives nothing new: a kind that isn't in the selection, or a path choice with no symlink made. */
+static gboolean
+is_new_case (gboolean with_file, gboolean with_folder, int fo, int fi, const NemoLinkOptions *options)
+{
+	gboolean symlink = (with_folder && options->folder_kind == NEMO_MAKE_SYMLINK) ||
+			   (with_file && options->file_kind == NEMO_MAKE_SYMLINK);
+
+	if ((!with_folder && fo > 0) || (!with_file && fi > 0) || (!symlink && options->relative)) {
+		return FALSE;
+	}
+	if (symlink && !(supported & NEMO_LINK_FILE_SYMLINK)) {
+		return FALSE;
+	}
+
+	return !with_folder || options->folder_kind != NEMO_MAKE_JUNCTION || (supported & NEMO_LINK_JUNCTION);
 }
 
 /* Every answer that changes what comes out. The path choice only matters
    while a symlink is made, so it is only varied then. Each one in its own
    folder, since a hardlink check writes to the original. */
 static void
-check_every (const char *tmp, guint supported, GtkWidget *window)
+check_every (void)
 {
 	static const NemoMakeLink folder_kinds[] = {
 		NEMO_MAKE_SYMLINK, NEMO_MAKE_JUNCTION, NEMO_MAKE_SHORTCUT
@@ -376,59 +461,24 @@ check_every (const char *tmp, guint supported, GtkWidget *window)
 		gboolean with_file = (pick & 1) != 0;
 		gboolean with_folder = (pick & 2) != 0;
 		NemoLinkOptions options = { folder_kinds[fo], file_kinds[fi], rel };
-		gboolean symlink = (with_folder && options.folder_kind == NEMO_MAKE_SYMLINK) ||
-				   (with_file && options.file_kind == NEMO_MAKE_SYMLINK);
-		char *name, *root, *from, *to, *payload, *folder, *made;
-		GList *uris = NULL;
+		g_autofree char *name = NULL;
+		g_autofree char *root = NULL;
+		Place at;
 		int before = failures;
 
-		/* Nothing new from a kind that isn't in the selection, or from a
-		   choice that changes nothing for what is made. */
-		if ((!with_folder && fo > 0) || (!with_file && fi > 0) ||
-		    (!symlink && rel > 0)) {
-			continue;
-		}
-		if (symlink && !(supported & NEMO_LINK_FILE_SYMLINK)) {
-			continue;
-		}
-		if (with_folder && options.folder_kind == NEMO_MAKE_JUNCTION &&
-		    !(supported & NEMO_LINK_JUNCTION)) {
+		if (!is_new_case (with_file, with_folder, fo, fi, &options)) {
 			continue;
 		}
 
 		name = g_strdup_printf ("case-%03d", number++);
-		root = g_build_filename (tmp, name, NULL);
-		from = g_build_filename (root, "from", NULL);
-		to = beside ? g_strdup (from) : g_build_filename (root, "to", NULL);
-		payload = g_build_filename (from, "payload.txt", NULL);
-		folder = g_build_filename (from, "folder", NULL);
-		g_mkdir_with_parents (folder, 0700);
-		g_mkdir_with_parents (to, 0700);
-		check (g_file_set_contents (payload, "payload", -1, NULL));
-
-		if (with_file) {
-			uris = g_list_append (uris, uri_of (payload));
-		}
-		if (with_folder) {
-			uris = g_list_append (uris, uri_of (folder));
-		}
-
-		check (run_link_job (uris, to, &options, window));
-
-		if (with_file) {
-			made = made_name ("payload.txt", options.file_kind, beside);
-			check_made (to, made, payload, options.file_kind, FALSE, &options);
-			g_free (made);
-		}
-		if (with_folder) {
-			made = made_name ("folder", options.folder_kind, beside);
-			check_made (to, made, folder, options.folder_kind, TRUE, &options);
-			g_free (made);
-		}
+		root = g_build_filename (place.root, name, NULL);
+		make_place (root, beside, &at);
+		check (link_pair (&at, &options, with_file, with_folder));
+		check_pair (&at, &options, beside, with_file, with_folder);
 
 		/* The originals are still what they were. */
-		check (kind_of (payload) == NEMO_LINK_NONE);
-		check (kind_of (folder) == NEMO_LINK_NONE && g_file_test (folder, G_FILE_TEST_IS_DIR));
+		check (kind_of (at.payload) == NEMO_LINK_NONE);
+		check (kind_of (at.folder) == NEMO_LINK_NONE && g_file_test (at.folder, G_FILE_TEST_IS_DIR));
 
 		if (failures > before) {
 			g_printerr ("  in %s: %s%s%s, %s, %s\n", name,
@@ -439,18 +489,10 @@ check_every (const char *tmp, guint supported, GtkWidget *window)
 				    beside ? "beside" : "elsewhere");
 		}
 
-		g_list_free_full (uris, g_free);
-		g_free (folder);
-		g_free (payload);
-		g_free (to);
-		g_free (from);
-		g_free (root);
-		g_free (name);
+		clear_place (&at);
 	}
 
-	if (failures == 0) {
-		g_print ("make link job (every): %d combinations, all checks passed\n", number);
-	}
+	g_print ("make link job (every): %d combinations\n", number);
 }
 
 static void
@@ -480,11 +522,28 @@ remove_made (const char *dir, const char *name, NemoMakeLink kind)
 	g_free (made);
 }
 
+/* The links go, and the redo makes them again. */
+static void
+redo_links (NemoFileUndoInfo *info, const Place *at, const NemoLinkOptions *options)
+{
+	g_object_ref (info);
+	remove_made (at->to, "payload.txt", options->file_kind);
+	remove_made (at->to, "folder", options->folder_kind);
+	check (g_file_set_contents (at->payload, "payload", -1, NULL));
+	job_finished = FALSE;
+	job_succeeded = FALSE;
+	nemo_file_undo_manager_push_flag ();
+	nemo_file_undo_info_apply_async (info, FALSE, GTK_WINDOW (window), redo_done, NULL);
+	test_main_until (JOB_SECONDS, "the redo");
+	check (job_finished && job_succeeded);
+	g_object_unref (info);
+}
+
 /* A redo makes the same kind of link the dialog asked for the first time. */
 static void
-check_redo (const char *tmp, guint supported, GtkWidget *window)
+check_redo (void)
 {
-	NemoLinkOptions sets[] = {
+	static const NemoLinkOptions sets[] = {
 		{ NEMO_MAKE_SHORTCUT, NEMO_MAKE_HARDLINK, FALSE },
 		{ NEMO_MAKE_SYMLINK, NEMO_MAKE_SYMLINK, TRUE },
 		{ NEMO_MAKE_JUNCTION, NEMO_MAKE_SHORTCUT, FALSE },
@@ -493,9 +552,10 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 
 	for (i = 0; i < G_N_ELEMENTS (sets); i++) {
 		const NemoLinkOptions *options = &sets[i];
-		char *name, *root, *from, *to, *payload, *folder, *made;
+		g_autofree char *name = g_strdup_printf ("redo-%u", i);
+		g_autofree char *root = g_build_filename (place.root, name, NULL);
 		NemoFileUndoInfo *info;
-		GList *uris = NULL;
+		Place at;
 		int round;
 
 		if ((options->file_kind == NEMO_MAKE_SYMLINK && !(supported & NEMO_LINK_FILE_SYMLINK)) ||
@@ -503,19 +563,8 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 			continue;
 		}
 
-		name = g_strdup_printf ("redo-%u", i);
-		root = g_build_filename (tmp, name, NULL);
-		from = g_build_filename (root, "from", NULL);
-		to = g_build_filename (root, "to", NULL);
-		payload = g_build_filename (from, "payload.txt", NULL);
-		folder = g_build_filename (from, "folder", NULL);
-		g_mkdir_with_parents (folder, 0700);
-		g_mkdir_with_parents (to, 0700);
-		check (g_file_set_contents (payload, "payload", -1, NULL));
-		uris = g_list_append (uris, uri_of (payload));
-		uris = g_list_append (uris, uri_of (folder));
-
-		check (run_link_job (uris, to, sets + i, window));
+		make_place (root, FALSE, &at);
+		check (link_pair (&at, options, TRUE, TRUE));
 		info = nemo_file_undo_manager_get_action ();
 		check (info != NULL);
 
@@ -524,26 +573,9 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 			int before = failures;
 
 			if (round == 1) {
-				g_object_ref (info);
-				remove_made (to, "payload.txt", options->file_kind);
-				remove_made (to, "folder", options->folder_kind);
-				check (g_file_set_contents (payload, "payload", -1, NULL));
-				job_finished = FALSE;
-				job_succeeded = FALSE;
-				nemo_file_undo_manager_push_flag ();
-				nemo_file_undo_info_apply_async (info, FALSE, GTK_WINDOW (window), redo_done, NULL);
-				test_main_until (JOB_SECONDS, "the redo");
-				check (job_finished && job_succeeded);
-				g_object_unref (info);
+				redo_links (info, &at, options);
 			}
-
-			made = made_name ("payload.txt", options->file_kind, FALSE);
-			check_made (to, made, payload, options->file_kind, FALSE, options);
-			g_free (made);
-			made = made_name ("folder", options->folder_kind, FALSE);
-			check_made (to, made, folder, options->folder_kind, TRUE, options);
-			g_free (made);
-
+			check_pair (&at, options, FALSE, TRUE, TRUE);
 			if (failures > before) {
 				g_printerr ("  in %s, %s: file %s, folder %s, %s\n", name,
 					    round == 0 ? "first run" : "redo",
@@ -551,218 +583,188 @@ check_redo (const char *tmp, guint supported, GtkWidget *window)
 					    options->relative ? "relative" : "absolute");
 			}
 		}
-
-		g_list_free_full (uris, g_free);
-		g_free (folder);
-		g_free (payload);
-		g_free (to);
-		g_free (from);
-		g_free (root);
-		g_free (name);
+		clear_place (&at);
 	}
+}
+
+static void
+check_relative (void)
+{
+	g_autofree char *file = g_build_filename (place.to, "payload.txt", NULL);
+	g_autofree char *folder = g_build_filename (place.to, "folder", NULL);
+	g_autofree char *want_file = g_build_filename ("..", "from", "payload.txt", NULL);
+	g_autofree char *want_folder = g_build_filename ("..", "from", "folder", NULL);
+	g_autofree char *file_target = target_of (file);
+	g_autofree char *folder_target = target_of (folder);
+
+	check (g_strcmp0 (file_target, want_file) == 0);
+	check (g_strcmp0 (folder_target, want_folder) == 0);
+	check (kind_of (folder) == NEMO_LINK_DIR_SYMLINK);
+	/* And it leads where it should. */
+	check (test_reads_as (file, "payload"));
+}
+
+static void
+check_absolute (void)
+{
+	g_autofree char *file = g_build_filename (place.to, "payload.txt", NULL);
+	g_autofree char *folder = g_build_filename (place.to, "folder", NULL);
+	g_autofree char *target = target_of (file);
+
+	check (target != NULL && g_path_is_absolute (target));
+	check (g_strcmp0 (target, place.payload) == 0);
+	check (kind_of (folder) == NEMO_LINK_DIR_SYMLINK);
+}
+
+static void
+check_hardlink (void)
+{
+	g_autofree char *file = g_build_filename (place.to, "payload.txt", NULL);
+
+	/* Not a link at all to look at. */
+	check (kind_of (file) == NEMO_LINK_NONE);
+	check (written_through (file, place.payload));
+}
+
+/* The pair moved together still finds its way on the relative path. Windows needs its own resolve for that, so only here. */
+static void
+check_moved_pair (void)
+{
+#ifndef G_OS_WIN32
+	g_autofree char *moved = g_build_filename (place.root, "moved", NULL);
+	g_autofree char *from = g_build_filename (moved, "from", NULL);
+	g_autofree char *to = g_build_filename (moved, "to", NULL);
+	g_autofree char *lnk = g_build_filename (to, "payload.txt.lnk", NULL);
+	g_autofree char *payload = g_build_filename (from, "payload.txt", NULL);
+
+	check (g_mkdir (moved, 0700) == 0);
+	check (g_rename (place.from, from) == 0);
+	check (g_rename (place.to, to) == 0);
+	check_shortcut (lnk, payload, portable);
+	check (g_rename (from, place.from) == 0);
+	check (g_rename (to, place.to) == 0);
+#endif
+}
+
+static void
+check_shortcuts (void)
+{
+	g_autofree char *file = g_build_filename (place.to, "payload.txt", NULL);
+	g_autofree char *folder = g_build_filename (place.to, "folder", NULL);
+	g_autofree char *lnk_file = g_strconcat (file, ".lnk", NULL);
+	g_autofree char *lnk_folder = g_strconcat (folder, ".lnk", NULL);
+
+	/* Only the .lnk files, under their own names. */
+	check (!g_file_test (file, G_FILE_TEST_EXISTS));
+	check (!g_file_test (folder, G_FILE_TEST_EXISTS));
+	check_shortcut (lnk_file, place.payload, portable);
+	check_shortcut (lnk_folder, place.folder, portable);
+	check_moved_pair ();
+}
+
+static void
+check_junction (void)
+{
+	g_autofree char *folder = g_build_filename (place.to, "folder", NULL);
+
+	check (kind_of (folder) == NEMO_LINK_JUNCTION);
+}
+
+/* The arguments for one job of one kind. needs is what the place has to take, or it's a skip. */
+static const struct {
+	const char     *how;
+	NemoLinkOptions options;
+	gboolean        with_file;
+	gboolean        with_folder;
+	guint           needs;
+	void          (*look) (void);
+} plain[] = {
+	{ "relative", { NEMO_MAKE_SYMLINK, NEMO_MAKE_SYMLINK, TRUE }, TRUE, TRUE, NEMO_LINK_FILE_SYMLINK, check_relative },
+	{ "absolute", { NEMO_MAKE_SYMLINK, NEMO_MAKE_SYMLINK, FALSE }, TRUE, TRUE, NEMO_LINK_FILE_SYMLINK, check_absolute },
+	{ "hardlink", { NEMO_MAKE_SYMLINK, NEMO_MAKE_HARDLINK, TRUE }, TRUE, FALSE, 0, check_hardlink },
+	{ "shortcut", { NEMO_MAKE_SHORTCUT, NEMO_MAKE_SHORTCUT, TRUE }, TRUE, TRUE, 0, check_shortcuts },
+	{ "shortcut-portable", { NEMO_MAKE_SHORTCUT, NEMO_MAKE_SHORTCUT, TRUE }, TRUE, TRUE, 0, check_shortcuts },
+	{ "junction", { NEMO_MAKE_JUNCTION, NEMO_MAKE_SYMLINK, TRUE }, FALSE, TRUE, NEMO_LINK_JUNCTION, check_junction },
+};
+
+/* And the ones with jobs of their own. */
+static const struct {
+	const char *how;
+	void      (*run) (void);
+} scenes[] = {
+	{ "every", check_every },
+	{ "redo", check_redo },
+	{ "shortcut-upper", check_upper_lnk },
+	{ "names", check_names },
+};
+
+/* What main returns, or -1 when there's no such argument. */
+static int
+run (const char *how)
+{
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (scenes); i++) {
+		if (strcmp (how, scenes[i].how) == 0) {
+			scenes[i].run ();
+			return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+		}
+	}
+
+	for (i = 0; i < G_N_ELEMENTS (plain); i++) {
+		if (strcmp (how, plain[i].how) != 0) {
+			continue;
+		}
+		if ((supported & plain[i].needs) != plain[i].needs) {
+			g_printerr ("note: that kind of link cannot be made here, nothing to check\n");
+			return 77;
+		}
+		check (link_pair (&place, &plain[i].options, plain[i].with_file, plain[i].with_folder));
+		plain[i].look ();
+		/* The originals are where they were. */
+		check (kind_of (place.payload) == NEMO_LINK_NONE);
+		check (g_file_test (place.folder, G_FILE_TEST_IS_DIR));
+		return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
+	}
+
+	return -1;
 }
 
 int
 main (int argc, char *argv[])
 {
-	NemoLinkOptions options = { NEMO_MAKE_SYMLINK, NEMO_MAKE_SYMLINK, TRUE };
-	GtkWidget *window;
-	GList *uris = NULL;
+	g_autofree char *home = test_scratch_config_home ("nemo-make-link-home-XXXXXX");
+	g_autofree char *root = NULL;
 	const char *how;
-	char *home, *dst_uri;
-	/* Freed on every return, the early ones too. */
-	g_autofree char *tmp = NULL, *src_dir = NULL, *dst_dir = NULL;
-	g_autofree char *payload = NULL, *folder = NULL, *made_file = NULL, *made_folder = NULL;
-	char *text, *want, *contents = NULL;
-	guint supported;
-	gboolean with_file, with_folder, portable_run;
-	FILE *fp;
+	int status;
 
-	home = test_scratch_config_home ("nemo-make-link-home-XXXXXX");
 	nemo_global_preferences_init ();
 	test_init (&argc, &argv);
-	how = (argc > 1) ? argv[1] : "relative";
-	portable_run = g_strcmp0 (how, "shortcut-portable") == 0;
+	how = argc > 1 ? argv[1] : "relative";
+	portable = strcmp (how, "shortcut-portable") == 0;
 
 	/* Portable needs the files where a variable covers them, and home is
 	   the one there is off Windows. */
-	if (portable_run || g_strcmp0 (how, "every") == 0) {
-		tmp = test_scratch_dir_in (g_get_home_dir (), "nemo-make-link-XXXXXX", NULL);
+	if (portable || strcmp (how, "every") == 0) {
+		root = test_scratch_dir_in (g_get_home_dir (), "nemo-make-link-XXXXXX", NULL);
 	} else {
-		tmp = test_scratch_dir ("nemo-make-link-XXXXXX", NULL);
+		root = test_scratch_dir ("nemo-make-link-XXXXXX", NULL);
 	}
-	g_free (home);
-	src_dir = g_build_filename (tmp, "from", NULL);
-	dst_dir = g_build_filename (tmp, "to", NULL);
-	g_mkdir_with_parents (src_dir, 0700);
-	g_mkdir_with_parents (dst_dir, 0700);
-
-	payload = g_build_filename (src_dir, "payload.txt", NULL);
-	folder = g_build_filename (src_dir, "folder", NULL);
-	made_file = g_build_filename (dst_dir, "payload.txt", NULL);
-	made_folder = g_build_filename (dst_dir, "folder", NULL);
-	check (g_file_set_contents (payload, "payload", -1, NULL));
-	g_mkdir_with_parents (folder, 0700);
-
-	supported = nemo_link_kinds_supported (dst_dir);
-
-	if (g_strcmp0 (how, "every") == 0) {
-		window = test_window_new ("make link test", 5);
-		gtk_widget_show (window);
-		check_every (tmp, supported, window);
-		return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
-	}
-	if (g_strcmp0 (how, "redo") == 0) {
-		window = test_window_new ("make link test", 5);
-		gtk_widget_show (window);
-		check_redo (tmp, supported, window);
-		if (failures == 0) {
-			g_print ("make link job (redo): all checks passed\n");
-		}
-		return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
-	}
-	if (g_strcmp0 (how, "shortcut-upper") == 0) {
-		window = test_window_new ("make link test", 5);
-		gtk_widget_show (window);
-		check_upper_lnk (src_dir, dst_dir, window);
-		if (failures == 0) {
-			g_print ("make link job (shortcut-upper): all checks passed\n");
-		}
-		return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
-	}
-	if (g_strcmp0 (how, "names") == 0) {
-		window = test_window_new ("make link test", 5);
-		gtk_widget_show (window);
-		check_names (src_dir, payload, folder, supported, window);
-		return failures > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
-	}
-	with_file = g_strcmp0 (how, "junction") != 0;
-	with_folder = g_strcmp0 (how, "hardlink") != 0;
-
-	if (g_strcmp0 (how, "absolute") == 0) {
-		options.relative = FALSE;
-	} else if (g_strcmp0 (how, "hardlink") == 0) {
-		options.file_kind = NEMO_MAKE_HARDLINK;
-	} else if (g_strcmp0 (how, "junction") == 0) {
-		options.folder_kind = NEMO_MAKE_JUNCTION;
-	} else if (g_str_has_prefix (how, "shortcut")) {
-		options.folder_kind = NEMO_MAKE_SHORTCUT;
-		options.file_kind = NEMO_MAKE_SHORTCUT;
-	}
-
-	if (g_strcmp0 (how, "junction") == 0
-	    ? !(supported & NEMO_LINK_JUNCTION)
-	    : (g_strcmp0 (how, "hardlink") != 0 && !g_str_has_prefix (how, "shortcut") &&
-	       !(supported & NEMO_LINK_FILE_SYMLINK))) {
-		g_printerr ("note: that kind of link cannot be made here, nothing to check\n");
-		return 77;
-	}
-
-	if (with_file) {
-		uris = g_list_append (uris, uri_of (payload));
-	}
-	if (with_folder) {
-		uris = g_list_append (uris, uri_of (folder));
-	}
-	dst_uri = uri_of (dst_dir);
-
+	g_assert_nonnull (root);
+	make_place (root, FALSE, &place);
+	supported = nemo_link_kinds_supported (place.to);
 	window = test_window_new ("make link test", 5);
 	gtk_widget_show (window);
 
-	nemo_file_operations_symlink (uris, NULL, dst_uri, &options, window, job_done, NULL);
-
-	test_main_until (JOB_SECONDS, "the link job");
-
-	check (job_finished);
-	check (job_succeeded);
-
-	if (g_strcmp0 (how, "relative") == 0) {
-		want = g_build_filename ("..", "from", "payload.txt", NULL);
-		text = target_of (made_file);
-		check (g_strcmp0 (text, want) == 0);
-		g_free (text);
-		g_free (want);
-
-		want = g_build_filename ("..", "from", "folder", NULL);
-		text = target_of (made_folder);
-		check (g_strcmp0 (text, want) == 0);
-		check (kind_of (made_folder) == NEMO_LINK_DIR_SYMLINK);
-		g_free (text);
-		g_free (want);
-
-		/* And it leads where it should. */
-		check (g_file_get_contents (made_file, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "payload") == 0);
-		g_clear_pointer (&contents, g_free);
-	} else if (g_strcmp0 (how, "absolute") == 0) {
-		text = target_of (made_file);
-		check (text != NULL && g_path_is_absolute (text));
-		check (g_strcmp0 (text, payload) == 0);
-		g_free (text);
-		check (kind_of (made_folder) == NEMO_LINK_DIR_SYMLINK);
-	} else if (g_strcmp0 (how, "hardlink") == 0) {
-		/* Not a link at all to look at: a second name for the same file. */
-		check (kind_of (made_file) == NEMO_LINK_NONE);
-		// codeql[cpp/world-writable-file-creation] a test's own scratch file
-		fp = g_fopen (made_file, "ab");
-		check (fp != NULL);
-		if (fp != NULL) {
-			fputs (" more", fp);
-			fclose (fp);
-		}
-		check (g_file_get_contents (payload, &contents, NULL, NULL) &&
-		       g_strcmp0 (contents, "payload more") == 0);
-		g_clear_pointer (&contents, g_free);
-	} else if (g_str_has_prefix (how, "shortcut")) {
-		char *lnk_file = g_strconcat (made_file, ".lnk", NULL);
-		char *lnk_folder = g_strconcat (made_folder, ".lnk", NULL);
-
-		/* Only the .lnk files, under their own names. */
-		check (!g_file_test (made_file, G_FILE_TEST_EXISTS));
-		check (!g_file_test (made_folder, G_FILE_TEST_EXISTS));
-		check_shortcut (lnk_file, payload, portable_run);
-		check_shortcut (lnk_folder, folder, portable_run);
-
-		/* The pair moved together still finds its way on the relative path.
-		   Windows needs its own resolve for that, so only here. */
-#ifndef G_OS_WIN32
-		{
-			char *moved = g_build_filename (tmp, "moved", NULL);
-			char *moved_from = g_build_filename (moved, "from", NULL);
-			char *moved_to = g_build_filename (moved, "to", NULL);
-			char *moved_lnk = g_build_filename (moved_to, "payload.txt.lnk", NULL);
-			char *moved_payload = g_build_filename (moved_from, "payload.txt", NULL);
-
-			g_mkdir_with_parents (moved, 0700);
-			check (g_rename (src_dir, moved_from) == 0);
-			check (g_rename (dst_dir, moved_to) == 0);
-			check_shortcut (moved_lnk, moved_payload, portable_run);
-			check (g_rename (moved_from, src_dir) == 0);
-			check (g_rename (moved_to, dst_dir) == 0);
-			g_free (moved_payload);
-			g_free (moved_lnk);
-			g_free (moved_to);
-			g_free (moved_from);
-			g_free (moved);
-		}
-#endif
-		g_free (lnk_folder);
-		g_free (lnk_file);
-	} else {
-		check (kind_of (made_folder) == NEMO_LINK_JUNCTION);
-	}
-
-	/* The originals are where they were. */
-	check (kind_of (payload) == NEMO_LINK_NONE);
-	check (g_file_test (folder, G_FILE_TEST_IS_DIR));
-
-	g_list_free_full (uris, g_free);
-	g_free (dst_uri);
-
-	if (failures > 0) {
+	status = run (how);
+	clear_place (&place);
+	if (status == -1) {
+		g_printerr ("FAIL: no test by the name \"%s\"\n", how);
 		return EXIT_FAILURE;
 	}
+	if (status == EXIT_SUCCESS) {
+		g_print ("make link job (%s): all checks passed\n", how);
+	}
 
-	g_print ("make link job (%s): all checks passed\n", how);
-	return EXIT_SUCCESS;
+	return status;
 }
