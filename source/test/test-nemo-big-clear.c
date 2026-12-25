@@ -27,14 +27,13 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
+
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -46,56 +45,78 @@
 #define CLEAR_CPU_MS 500
 #define RESULTS 8
 
-static gboolean
-alive (GPid pid)
+/* Varied names and sizes, so the sort has work to do. No pictures, so no thumbnailer starts. */
+static void
+make_folder (const char *folder)
 {
-	int status;
+	static const char *const suffixes[] = { "txt", "c", "md", "log" };
+	g_autofree char *sub = g_build_filename (folder, "aaa_sub", NULL);
+	char body[97];
+	int i;
 
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
+	check (g_mkdir_with_parents (sub, 0700) == 0);
+	memset (body, 'y', sizeof body);
+	for (i = 0; i < ROWS; i++) {
+		g_autofree char *name = g_strdup_printf ("file_%05d_%.*s.%s", (i * 7919) % ROWS, i % 13, "xxxxxxxxxxxxx", suffixes[i % 4]);
+		g_autofree char *path = g_build_filename (folder, name, NULL);
+
+		check (g_file_set_contents (path, body, i % 97, NULL));
+	}
+	for (i = 0; i < KIDS; i++) {
+		g_autofree char *name = g_strdup_printf ("kid_%05d.txt", i);
+		g_autofree char *path = g_build_filename (sub, name, NULL);
+
+		check (g_file_set_contents (path, body, i % 97, NULL));
+	}
+}
+
+/* Returns: (transfer full): envp, which may have moved, as g_environ_setenv */
+static char **
+set_number (char **envp, const char *variable, int number)
+{
+	g_autofree char *text = g_strdup_printf ("%d", number);
+
+	return g_environ_setenv (envp, variable, text, TRUE);
 }
 
 static void
-stop (GPid pid)
+run_big_clear (const char *exe, const char *probe)
 {
-	int i;
+	g_autofree char *root = test_scratch_dir ("nemo-big-clear-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "bigclear", NULL);
+	g_autofree char *out = g_build_filename (root, "bigclear.txt", NULL);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
-	if (pid <= 0) {
+	make_folder (folder);
+	test_preload_settings (root, "preferences.default-folder-viewer: list-view\n");
+
+	envp = test_scratch_environ (root);
+	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_OUT", out, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_FOLDER", folder, TRUE);
+	envp = set_number (envp, "NEMO_BIGCLEAR_ROWS", ROWS + 1);
+	envp = set_number (envp, "NEMO_BIGCLEAR_KIDS", KIDS);
+	envp = set_number (envp, "NEMO_BIGCLEAR_CPU_MS", (int) (CLEAR_CPU_MS * test_slowness ()));
+	pid = test_preload_start (exe, probe, "900x600", folder, envp);
+	if (pid == 0) {
 		return;
 	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
+
+	text = test_preload_wait (pid, out, 290);
+	test_preload_results (NULL, text, RESULTS);
+	test_stop (pid);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
-	char *root, *folder, *sub, *config, *settings, *out, *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	char number[32];
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	char body[97];
-	int i, results = 0;
-
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
 		return 1;
@@ -107,98 +128,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	root = test_scratch_dir ("nemo-big-clear-XXXXXX", NULL);
-	folder = g_build_filename (root, "bigclear", NULL);
-	sub = g_build_filename (folder, "aaa_sub", NULL);
-	config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	settings = g_build_filename (config, "settings.shcl", NULL);
-	out = g_build_filename (root, "bigclear.txt", NULL);
-	g_mkdir_with_parents (sub, 0700);
-	g_mkdir_with_parents (config, 0700);
-	memset (body, 'y', sizeof body);
-	/* Varied names and sizes, so the sort has work to do. No pictures, so no thumbnailer starts. */
-	for (i = 0; i < ROWS; i++) {
-		char *name = g_strdup_printf ("file_%05d_%.*s.%s", (i * 7919) % ROWS, i % 13, "xxxxxxxxxxxxx",
-					      (const char *[]) { "txt", "c", "md", "log" }[i % 4]);
-
-		path = g_build_filename (folder, name, NULL);
-		check (g_file_set_contents (path, body, i % 97, NULL));
-		g_free (path);
-		g_free (name);
-	}
-	for (i = 0; i < KIDS; i++) {
-		char *name = g_strdup_printf ("kid_%05d.txt", i);
-
-		path = g_build_filename (sub, name, NULL);
-		check (g_file_set_contents (path, body, i % 97, NULL));
-		g_free (path);
-		g_free (name);
-	}
-	check (g_file_set_contents (settings, "preferences.default-folder-viewer: list-view\n", -1, NULL));
-
-	envp = test_scratch_environ (root);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
-	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_OUT", out, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_FOLDER", folder, TRUE);
-	g_snprintf (number, sizeof number, "%d", ROWS + 1);
-	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_ROWS", number, TRUE);
-	g_snprintf (number, sizeof number, "%d", KIDS);
-	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_KIDS", number, TRUE);
-	g_snprintf (number, sizeof number, "%d", (int) (CLEAR_CPU_MS * test_slowness ()));
-	envp = g_environ_setenv (envp, "NEMO_BIGCLEAR_CPU_MS", number, TRUE);
-
-	spawn_argv[0] = argv[1];
-	spawn_argv[1] = (char *) "--geometry=900x600";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
-	}
-
-	for (i = 0; i < 2900 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL the probe never finished (%s)\n",
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s\n", lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s\n", lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != RESULTS) {
-		g_printerr ("FAIL %d results, expected %d\n", results, RESULTS);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (sub);
-	g_free (folder);
-	g_free (root);
+	run_big_clear (argv[1], argv[2]);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

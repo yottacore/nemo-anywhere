@@ -26,143 +26,52 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
 static void
 run_alt_open (const char *exe, const char *probe)
 {
-	char *root = test_scratch_dir ("nemo-alt-open-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "start", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "altopen.txt", NULL);
-	const char *label = "icon view";
-	char *body, *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	int i, results = 0;
+	g_autofree char *root = test_scratch_dir ("nemo-alt-open-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "start", NULL);
+	g_autofree char *inner = g_build_filename (folder, "inner-folder", NULL);
+	g_autofree char *out = g_build_filename (root, "altopen.txt", NULL);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
-	path = g_build_filename (folder, "inner-folder", NULL);
-	g_mkdir_with_parents (path, 0700);
-	g_free (path);
-	g_mkdir_with_parents (config, 0700);
-	body = g_strdup ("preferences.default-folder-viewer: icon-view\n"
-			 "preferences.always-use-browser: true\n");
-	check (g_file_set_contents (settings, body, -1, NULL));
-	g_free (body);
+	check (g_mkdir_with_parents (inner, 0700) == 0);
+	test_preload_settings (root, "preferences.default-folder-viewer: icon-view\npreferences.always-use-browser: true\n");
 
 	envp = test_scratch_environ (root);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ALTOPEN_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_ALTOPEN_NAME", "inner-folder", TRUE);
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=640x480";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("%s: spawn: %s\n", label, error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	pid = test_preload_start (exe, probe, "640x480", folder, envp);
+	if (pid == 0) {
+		return;
 	}
 
 	/* The probe gives each of its 2 steps 10 seconds. */
-	for (i = 0; i < 300 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL %s: the probe never finished (%s)\n", label,
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s: %s\n", label, lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s: %s\n", label, lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != 1) {
-		g_printerr ("FAIL %s: %d results, expected 1\n", label, results);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (folder);
-	g_free (root);
+	text = test_preload_wait (pid, out, 30);
+	test_preload_results ("icon view", text, 1);
+	test_stop (pid);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
@@ -181,7 +90,6 @@ main (int argc, char *argv[])
 		g_printerr ("%d failure(s)\n", failures);
 		return EXIT_FAILURE;
 	}
-
 	g_print ("OK\n");
 	return EXIT_SUCCESS;
 #endif

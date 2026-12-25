@@ -32,48 +32,17 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
 
 /* A space, a percent sign and a quote, so the quoting shows. */
 static const char *const names[] = { "100% done.txt", "it's here.txt", "plain.txt" };
@@ -84,86 +53,44 @@ compare_names (gconstpointer a, gconstpointer b)
 	return g_strcmp0 (*(const char *const *) a, *(const char *const *) b);
 }
 
-#endif
-
-int
-main (int argc, char *argv[])
+static void
+make_folder (const char *folder)
 {
-#if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
-	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
-	return 77;
-#else
-	char *root, *folder, *config, *settings, *out, *got, *renamer, *path, *line;
-	char *text = NULL, *args = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
 	guint i;
+
+	check (g_mkdir_with_parents (folder, 0700) == 0);
+	for (i = 0; i < G_N_ELEMENTS (names); i++) {
+		g_autofree char *path = g_build_filename (folder, names[i], NULL);
+
+		check (g_file_set_contents (path, names[i], -1, NULL));
+	}
+}
+
+/* A stand-in that writes what it was handed to got, all at once, and the settings that name it. */
+static void
+make_renamer (const char *root, const char *got)
+{
+	g_autofree char *renamer = g_build_filename (root, "renamer.sh", NULL);
+	g_autofree char *script = g_strdup_printf ("#!/bin/sh\nfor a in \"$@\"; do printf '%%s\\n' \"$a\"; done > '%s.part'\nmv '%s.part' '%s'\n", got, got, got);
+	g_autofree char *settings = g_strdup_printf ("preferences.default-folder-viewer: list-view\npreferences.bulk-rename-tool: %s --flag\n", renamer);
+
+	check (g_file_set_contents (renamer, script, -1, NULL));
+	check (g_chmod (renamer, 0755) == 0);
+	test_preload_settings (root, settings);
+}
+
+/* What the renamer was handed, or NULL and a failure. Returns: (transfer full) (nullable): free with g_free */
+static char *
+wait_for_renamer (GPid pid, const char *out, const char *got)
+{
+	int limit = (int) (400 * test_slowness ());
+	char *args = NULL;
 	int tries;
 
-	if (argc < 3) {
-		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 1;
-	}
+	for (tries = 0; tries < limit && test_alive (pid) && args == NULL; tries++) {
+		g_autofree char *text = NULL;
 
-	test_own_display (argc, argv, "1280x900x24");
-
-	if (g_getenv ("DISPLAY") == NULL) {
-		g_print ("SKIP: no display\n");
-		return 77;
-	}
-
-	root = test_scratch_dir ("nemo-bulk-rename-run-XXXXXX", NULL);
-	folder = g_build_filename (root, "my notes", NULL);
-	config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	settings = g_build_filename (config, "settings.shcl", NULL);
-	out = g_build_filename (root, "probe.txt", NULL);
-	got = g_build_filename (root, "got.txt", NULL);
-	renamer = g_build_filename (root, "renamer.sh", NULL);
-
-	g_mkdir_with_parents (folder, 0700);
-	for (i = 0; i < G_N_ELEMENTS (names); i++) {
-		path = g_build_filename (folder, names[i], NULL);
-		check (g_file_set_contents (path, names[i], -1, NULL));
-		g_free (path);
-	}
-	text = g_strdup_printf ("#!/bin/sh\nfor a in \"$@\"; do printf '%%s\\n' \"$a\"; done > '%s.part'\nmv '%s.part' '%s'\n",
-				got, got, got);
-	check (g_file_set_contents (renamer, text, -1, NULL));
-	check (g_chmod (renamer, 0755) == 0);
-	g_free (text);
-	text = NULL;
-
-	g_mkdir_with_parents (config, 0700);
-	line = g_strdup_printf ("preferences.default-folder-viewer: list-view\npreferences.bulk-rename-tool: %s --flag\n",
-				renamer);
-	check (g_file_set_contents (settings, line, -1, NULL));
-	g_free (line);
-
-	envp = test_scratch_environ (root);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
-	envp = g_environ_setenv (envp, "NEMO_BRUN_OUT", out, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_BRUN_FOLDER", "my notes", TRUE);
-
-	spawn_argv[0] = argv[1];
-	spawn_argv[1] = (char *) "--geometry=900x600";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
-	}
-
-	for (tries = 0; tries < 400 && alive (pid) && args == NULL; tries++) {
 		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
 		if (g_file_get_contents (out, &text, NULL, NULL) && g_str_has_prefix (text, "FAIL")) {
 			g_printerr ("%s", text);
 			failures++;
@@ -174,47 +101,92 @@ main (int argc, char *argv[])
 		}
 	}
 	if (args == NULL) {
-		g_printerr ("FAIL the renamer never ran (%s)\n", alive (pid) ? "still running" : "the program exited");
+		g_printerr ("FAIL the renamer never ran (%s)\n", test_alive (pid) ? "still running" : "the program exited");
 		failures++;
-		goto out;
 	}
 
-	lines = g_strsplit (args, "\n", -1);
+	return args;
+}
+
+static void
+check_handed (const char *args, const char *folder)
+{
+	char **lines = g_strsplit (args, "\n", -1);
+	guint i;
+
 	check (g_strv_length (lines) == G_N_ELEMENTS (names) + 2);
 	if (g_strv_length (lines) == G_N_ELEMENTS (names) + 2) {
 		check (g_strcmp0 (lines[0], "--flag") == 0);
 		qsort (lines + 1, G_N_ELEMENTS (names), sizeof (char *), compare_names);
 		for (i = 0; i < G_N_ELEMENTS (names); i++) {
-			path = g_build_filename (folder, names[i], NULL);
+			g_autofree char *path = g_build_filename (folder, names[i], NULL);
+
 			if (g_strcmp0 (lines[i + 1], path) != 0) {
 				g_printerr ("FAIL file %u went as \"%s\", wanted \"%s\"\n", i, lines[i + 1], path);
 				failures++;
 			} else {
 				g_print ("ok %s\n", path);
 			}
-			g_free (path);
 		}
 	}
 	g_strfreev (lines);
+}
 
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (args);
-	g_free (text);
-	g_free (renamer);
-	g_free (got);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (folder);
-	g_free (root);
+static void
+run_bulk_rename (const char *exe, const char *probe)
+{
+	g_autofree char *root = test_scratch_dir ("nemo-bulk-rename-run-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "my notes", NULL);
+	g_autofree char *out = g_build_filename (root, "probe.txt", NULL);
+	g_autofree char *got = g_build_filename (root, "got.txt", NULL);
+	g_autofree char *args = NULL;
+	char **envp;
+	GPid pid;
+
+	make_folder (folder);
+	make_renamer (root, got);
+
+	envp = test_scratch_environ (root);
+	envp = g_environ_setenv (envp, "NEMO_BRUN_OUT", out, TRUE);
+	envp = g_environ_setenv (envp, "NEMO_BRUN_FOLDER", "my notes", TRUE);
+	pid = test_preload_start (exe, probe, "900x600", folder, envp);
+	if (pid == 0) {
+		return;
+	}
+
+	args = wait_for_renamer (pid, out, got);
+	if (args != NULL) {
+		check_handed (args, folder);
+	}
+	test_stop (pid);
+}
+
+#endif
+
+int
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
+{
+#if !defined (__linux__) && !defined (__FreeBSD__)
+	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
+	return 77;
+#else
+	if (argc < 3) {
+		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
+		return 1;
+	}
+
+	test_own_display (argc, argv, "1280x900x24");
+	if (g_getenv ("DISPLAY") == NULL) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
+
+	run_bulk_rename (argv[1], argv[2]);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);
 		return EXIT_FAILURE;
 	}
-
 	g_print ("OK\n");
 	return EXIT_SUCCESS;
 #endif
