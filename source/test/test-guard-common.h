@@ -57,4 +57,51 @@ exists (const char *path)
 	return g_lstat (path, &st) == 0;
 }
 
+static void
+make_files (const char *dir, const char *prefix, int from, int to)
+{
+	int i;
+
+	for (i = from; i < to; i++) {
+		char *name = g_strdup_printf ("%s%d", prefix, i);
+
+		g_free (make_file (dir, name));
+		g_free (name);
+	}
+}
+
+/* Whether the guard takes a delete of the first count of those files as most of home. */
+static gboolean
+sweeps (const char *dir, const char *prefix, int count)
+{
+	GList *list = NULL;
+	gboolean swept;
+	int i;
+
+	for (i = 0; i < count; i++) {
+		char *name = g_strdup_printf ("%s%d", prefix, i);
+		char *path = g_build_filename (dir, name, NULL);
+
+		list = g_list_prepend (list, g_file_new_for_path (path));
+		g_free (path);
+		g_free (name);
+	}
+
+	swept = nemo_delete_guard_sweeps_home (list);
+	g_list_free_full (list, g_object_unref);
+
+	return swept;
+}
+
+/* Whether the guard's own tree removal took it. */
+static gboolean
+removes (const char *path)
+{
+	GFile *file = g_file_new_for_path (path);
+	gboolean removed = nemo_delete_guard_remove_tree (file, NULL);
+
+	g_object_unref (file);
+	return removed;
+}
+
 #endif /* TEST_GUARD_COMMON_H */
