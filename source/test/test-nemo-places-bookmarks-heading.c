@@ -35,49 +35,19 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
+#define RESULTS 3
+
 #if defined (__linux__) || defined (__FreeBSD__)
-
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
 
 static gboolean
 file_has (const char *path, const char *needle)
@@ -87,6 +57,21 @@ file_has (const char *path, const char *needle)
 
 	g_free (text);
 	return found;
+}
+
+/* Until the file has that text. FALSE after that many seconds, or more on a slow box, or when the program ends first. */
+static gboolean
+wait_text (GPid pid, const char *path, const char *text, double seconds)
+{
+	gint64 end = test_deadline (seconds);
+
+	while (!file_has (path, text)) {
+		if (!test_alive (pid) || g_get_monotonic_time () > end) {
+			return FALSE;
+		}
+		g_usleep (100 * 1000);
+	}
+	return TRUE;
 }
 
 /* In place, as an editor saving over the file does. */
@@ -107,26 +92,24 @@ hand_edit (const char *path, const char *text)
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
-	char *root, *home, *out, *settings, *path;
-	char *text = NULL;
-	char **envp, **lines;
-	char *spawn_argv[4];
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean ready = FALSE, saved = FALSE, done = FALSE;
-	int i, results = 0;
+	g_autofree char *root = NULL;
+	g_autofree char *home = NULL;
+	g_autofree char *desktop = NULL;
+	g_autofree char *out = NULL;
+	g_autofree char *settings = NULL;
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	test_own_display (argc, argv, NULL);
 	if (g_getenv ("DISPLAY") == NULL) {
@@ -135,99 +118,35 @@ main (int argc, char *argv[])
 	}
 
 	root = test_scratch_dir ("nemo-places-bmhead-XXXXXX", NULL);
+	g_assert_nonnull (root);
 	home = g_build_filename (root, "home", NULL);
 	/* A home with a Desktop, since Places lists none for a home without one. */
-	path = g_build_filename (home, "Desktop", NULL);
-	g_mkdir_with_parents (path, 0700);
-	g_free (path);
+	desktop = g_build_filename (home, "Desktop", NULL);
+	check (g_mkdir_with_parents (desktop, 0700) == 0);
 	out = g_build_filename (root, "places.txt", NULL);
 	settings = g_build_filename (root, "config", "nemo-anywhere", "settings.shcl", NULL);
 
-	envp = g_get_environ ();
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "HOME", home, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
 	envp = g_environ_setenv (envp, "NEMO_BMHEAD_OUT", out, TRUE);
-
-	spawn_argv[0] = argv[1];
-	spawn_argv[1] = (char *) "--geometry=800x600";
-	spawn_argv[2] = home;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
-	}
-
-	for (i = 0; i < 300 && alive (pid) && !ready; i++) {
-		g_usleep (100 * 1000);
-		ready = file_has (out, "ready\n");
-	}
-	/* Edited before the save, the program would put the line back itself. */
-	for (i = 0; i < 100 && alive (pid) && ready && !saved; i++) {
-		saved = file_has (settings, "sidebar-bookmark-breakpoint");
-		if (!saved) {
-			g_usleep (100 * 1000);
+	pid = test_preload_start (argv[1], argv[2], "800x600", home, envp);
+	if (pid != 0) {
+		/* Edited before the save, the program would put the line back itself. */
+		if (!wait_text (pid, out, "ready\n", 30)) {
+			g_printerr ("FAIL: Places never listed Desktop\n");
+			failures++;
+		} else if (!wait_text (pid, settings, "sidebar-bookmark-breakpoint", 10)) {
+			g_printerr ("FAIL: the program never saved where its Bookmarks section starts\n");
+			failures++;
+		} else if (!hand_edit (settings, "preferences:\n\tdesktop-is-home-dir: true\nlist-view:\n\trow-shading: true\n")) {
+			g_printerr ("FAIL: could not edit %s\n", settings);
+			failures++;
 		}
-	}
-	if (!ready || !saved) {
-		g_printerr ("FAIL: %s\n", !ready ? "Places never listed Desktop" :
-			    "the program never saved where its Bookmarks section starts");
-		failures++;
-	} else if (!hand_edit (settings, "preferences:\n\tdesktop-is-home-dir: true\n"
-					 "list-view:\n\trow-shading: true\n")) {
-		g_printerr ("FAIL: could not edit %s\n", settings);
-		failures++;
-	}
 
-	for (i = 0; i < 300 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		done = file_has (out, "done\n");
+		text = test_preload_wait (pid, out, 30);
+		test_preload_results (NULL, text, RESULTS);
+		test_stop (pid);
 	}
-	if (!done) {
-		g_printerr ("FAIL: the probe never finished (%s)\n",
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (g_file_get_contents (out, &text, NULL, NULL)) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s\n", lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s\n", lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != 3) {
-		g_printerr ("FAIL: %d results, expected 3\n", results);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (settings);
-	g_free (out);
-	g_free (home);
-	g_free (root);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);
