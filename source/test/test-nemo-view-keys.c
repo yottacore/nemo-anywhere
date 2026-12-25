@@ -26,182 +26,74 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <gio/gio.h>
-#include <glib/gstdio.h>
-
+#include "test-preload.h"
+#include "test-fake-png.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
+/* One text file is always there. The other 5 are pictures when images is set, which is mostly images. */
 static void
-stop (GPid pid)
+make_files (const char *folder, gboolean images)
 {
 	int i;
 
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
+	check (g_mkdir_with_parents (folder, 0700) == 0);
+	for (i = 0; i < 6; i++) {
+		gboolean picture = images && i > 0;
+		g_autofree char *name = g_strdup_printf (picture ? "shot-%d.png" : "file-%d.txt", i);
+		g_autofree char *path = g_build_filename (folder, name, NULL);
 
-/* A 1x1 PNG. */
-static const guchar png[] = {
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-	0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-	0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-	0x42, 0x60, 0x82
-};
+		if (picture) {
+			check (g_file_set_contents (path, (const char *) fake_png, sizeof fake_png, NULL));
+		} else {
+			check (g_file_set_contents (path, name, -1, NULL));
+		}
+	}
+}
 
 static void
 run (const char *exe, const char *probe, gboolean images)
 {
-	char *root = test_scratch_dir ("nemo-view-keys-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "viewme", NULL);
-	char *config = g_build_filename (root, "config", "nemo-anywhere", NULL);
-	char *settings = g_build_filename (config, "settings.shcl", NULL);
-	char *out = g_build_filename (root, "keys.txt", NULL);
-	const char *label = images ? "image folder" : "view keys";
-	char *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	int i, results = 0;
+	g_autofree char *root = test_scratch_dir ("nemo-view-keys-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "viewme", NULL);
+	g_autofree char *out = g_build_filename (root, "keys.txt", NULL);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
-	g_mkdir_with_parents (folder, 0700);
-	for (i = 0; i < 6; i++) {
-		char *name = g_strdup_printf (images && i > 0 ? "shot-%d.png" : "file-%d.txt", i);
+	make_files (folder, images);
+	test_preload_settings (root, "preferences.default-folder-viewer: list-view\n");
 
-		path = g_build_filename (folder, name, NULL);
-		if (images && i > 0) {
-			check (g_file_set_contents (path, (const char *) png, sizeof png, NULL));
-		} else {
-			check (g_file_set_contents (path, name, -1, NULL));
-		}
-		g_free (path);
-		g_free (name);
-	}
-	g_mkdir_with_parents (config, 0700);
-	check (g_file_set_contents (settings, "preferences.default-folder-viewer: list-view\n", -1, NULL));
-
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	/* A thumbnail helper's output file outlives the stopped app. */
-	envp = test_scratch_tmp_environ (envp, root);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
+	envp = test_scratch_environ (root);
 	envp = g_environ_setenv (envp, "NEMO_VIEWKEYS_OUT", out, TRUE);
 	if (images) {
 		envp = g_environ_setenv (envp, "NEMO_VIEWKEYS_IMAGES", "1", TRUE);
 	}
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=640x480";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("%s: spawn: %s\n", label, error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	pid = test_preload_start (exe, probe, "640x480", folder, envp);
+	if (pid != 0) {
+		/* The probe gives each step 10 seconds, and there are 5. */
+		text = test_preload_wait (pid, out, 70);
+		test_preload_results (images ? "image folder" : "view keys", text, images ? 3 : 7);
+		test_stop (pid);
 	}
-
-	/* The probe gives each step 10 seconds, and there are 5. */
-	for (i = 0; i < 600 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL %s: the probe never finished (%s)\n", label,
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s: %s\n", label, lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "laid out ")) {
-				g_printerr ("%s: %s\n", label, lines[i]);
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s: %s\n", label, lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != (images ? 3 : 7)) {
-		g_printerr ("FAIL %s: %d results, expected %d\n", label, results, images ? 3 : 7);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (out);
-	g_free (settings);
-	g_free (config);
-	g_free (folder);
-	g_free (root);
 }
 
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return 77;
 #else
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	if (g_getenv ("DISPLAY") == NULL) {
 		g_print ("SKIP: no display\n");
