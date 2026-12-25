@@ -177,23 +177,6 @@ wait_for_font_setup (void)
 	g_free (families);
 }
 
-/* TRUE while canon sits inside one of the directories this process made. */
-static gboolean
-inside_a_made_dir (const char *canon)
-{
-	guint i;
-
-	for (i = 0; made != NULL && i < made->len; i++) {
-		const char *root = g_ptr_array_index (made, i);
-		gsize len = strlen (root);
-
-		if (strncmp (canon, root, len) == 0 && G_IS_DIR_SEPARATOR (canon[len])) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
 /* Which made directory canon is, or is inside, or -1. */
 static int
 made_dir_holding (const char *canon)
@@ -278,38 +261,33 @@ reached_without_links (const char *root, const char *canon, guint32 *device)
 gboolean
 test_scratch_remove_tree (const char *path)
 {
-	GFile *file;
+	g_autofree char *canon = g_canonicalize_filename (path, NULL);
+	g_autoptr (GFile) file = NULL;
+	int holding = made_dir_holding (canon);
+	const char *root = holding >= 0 ? g_ptr_array_index (made, holding) : NULL;
 	GStatBuf st;
-	char *canon;
 	guint32 device;
-	gboolean ok = FALSE;
 
-	canon = g_canonicalize_filename (path, NULL);
-	if (!inside_a_made_dir (canon)) {
+	/* The made directory itself is the exit cleanup's to take. */
+	if (root == NULL || strcmp (canon, root) == 0) {
 		g_printerr ("scratch: refused to remove %s, it is not in a scratch directory\n", path);
-		g_free (canon);
 		return FALSE;
 	}
 
 	if (g_lstat (canon, &st) != 0) {
-		g_free (canon);
 		return FALSE;
 	}
 
 	wait_for_font_setup ();
-	if (!reached_without_links (g_ptr_array_index (made, made_dir_holding (canon)), canon, &device)) {
+	if (!reached_without_links (root, canon, &device)) {
 		g_printerr ("scratch: refused to remove %s, since the path to it isn't all plain directories\n", path);
-		g_free (canon);
 		return FALSE;
 	}
 
 	file = g_file_new_for_path (canon);
 	remove_tree_waiting (file, device);
-	ok = !g_file_query_exists (file, NULL);
 
-	g_object_unref (file);
-	g_free (canon);
-	return ok;
+	return !g_file_query_exists (file, NULL);
 }
 
 void
