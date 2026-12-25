@@ -37,17 +37,16 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <X11/Xlib.h>
 
 #include "test-bus.h"
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-x11-window.h"
 #include "test-check.h"
@@ -57,21 +56,14 @@
 static GMutex     seen_lock;
 static GPtrArray *seen;	/* "add <id>" and "remove <id>", in order */
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
 /* TRUE when it went away inside the time with a clean exit. */
 static gboolean
 wait_exit (GPid pid, int seconds)
 {
-	int i, status = 0;
+	gint64 end = test_deadline (seconds);
+	int status = 0;
 
-	for (i = 0; i < seconds * 10; i++) {
+	while (g_get_monotonic_time () < end) {
 		pid_t got = waitpid (pid, &status, WNOHANG);
 
 		if (got == pid) {
@@ -86,46 +78,13 @@ wait_exit (GPid pid, int seconds)
 	return FALSE;
 }
 
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0 || !alive (pid)) {
-		return;
-	}
-	kill (pid, SIGTERM);
-	for (i = 0; i < 50 && alive (pid); i++) {
-		g_usleep (100 * 1000);
-	}
-	if (alive (pid)) {
-		kill (pid, SIGKILL);
-		waitpid (pid, NULL, 0);
-	}
-}
-
-static GPid
-launch (const char *exe, const char *folder, char **envp)
-{
-	char *argv[] = { (char *) exe, (char *) folder, NULL };
-	GError *error = NULL;
-	GPid pid = 0;
-
-	if (!g_spawn_async (NULL, argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_error_free (error);
-	}
-
-	return pid;
-}
-
 /* What the hooks wrote, once they have written it, or NULL. */
 static char *
 wait_hooks (const char *out, GPid pid, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10 && alive (pid); i++) {
+	while (test_alive (pid) && g_get_monotonic_time () < end) {
 		char *text = NULL;
 
 		if (g_file_get_contents (out, &text, NULL, NULL) && strchr (text, '\n') != NULL) {
@@ -157,9 +116,9 @@ was_seen (const char *what)
 static gboolean
 wait_seen (const char *what, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10; i++) {
+	while (g_get_monotonic_time () < end) {
 		if (was_seen (what)) {
 			return TRUE;
 		}
@@ -276,45 +235,68 @@ has_shortcut (const char *accel_file, const char *key)
 	return found;
 }
 
-static char *
-accel_file_in (const char *root)
+typedef struct {
+	const char *hooks;
+	char       *root;
+	char       *folder;
+	char       *out;	/* what the hooks write */
+	char       *accel_file;
+	char      **envp;
+} Home;
+
+/* The settings are right in the root, and the session bus stays, so not test_scratch_environ. No ~/.gnome2 is made, since the program must not need one. */
+static void
+make_home (Home *home, const char *tmpl, const char *hooks)
 {
-	return g_build_filename (root, NEMO_APP_SLUG, "accels", NULL);
+	home->hooks = hooks;
+	home->root = test_scratch_dir (tmpl, NULL);
+	g_assert_nonnull (home->root);
+	home->folder = g_build_filename (home->root, "folder", NULL);
+	check (g_mkdir_with_parents (home->folder, 0700) == 0);
+	home->out = g_build_filename (home->root, "hooks.out", NULL);
+	home->accel_file = g_build_filename (home->root, NEMO_APP_SLUG, "accels", NULL);
+
+	test_scratch_point_config_at (home->root);
+	home->envp = test_scratch_tmp_environ (g_get_environ (), home->root);
+	home->envp = g_environ_setenv (home->envp, "NEMO_QUIT_OUT", home->out, TRUE);
+	home->envp = g_environ_unsetenv (home->envp, "GNOME22_USER_DIR");
 }
 
-static char **
-start_env (const char *root, const char *hooks, const char *out)
+static void
+clear_home (Home *home)
 {
-	char **envp;
+	g_strfreev (home->envp);
+	g_free (home->accel_file);
+	g_free (home->out);
+	g_free (home->folder);
+	g_free (home->root);
+}
 
-	test_scratch_point_config_at (root);
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "LD_PRELOAD", hooks, TRUE);
-	envp = g_environ_setenv (envp, "NEMO_QUIT_OUT", out, TRUE);
-	envp = g_environ_unsetenv (envp, "GNOME22_USER_DIR");
+static GPid
+start (const char *exe, const Home *home)
+{
+	g_unlink (home->out);
 
-	return envp;
+	return test_preload_start (exe, home->hooks, "800x600", home->folder, g_strdupv (home->envp));
 }
 
 /* One start: what the hooks wrote, then the window closed the way a user
  * closes it. NULL when either part failed. */
 static char *
-run_once (Display *display, const char *exe, const char *folder, char **envp, const char *out)
+run_once (Display *display, const char *exe, const Home *home)
 {
-	GPid pid;
+	GPid pid = start (exe, home);
 	char *text;
 
-	g_unlink (out);
-	pid = launch (exe, folder, envp);
 	if (pid <= 0) {
 		return NULL;
 	}
-	text = wait_hooks (out, pid, 30);
+	text = wait_hooks (home->out, pid, 30);
 	if (!test_x11_close (display, pid) || !wait_exit (pid, 30)) {
 		g_printerr ("the program did not quit cleanly\n");
 		g_clear_pointer (&text, g_free);
 	}
-	stop (pid);
+	test_stop (pid);
 
 	return text;
 }
@@ -351,83 +333,56 @@ static void
 carry_over (Display *display, const char *exe, const char *hooks)
 {
 	const char *upstream = "(gtk_accel_path \"<nemo-test>/Probe\" \"<Control>F11\")\n";
-	char *root, *folder, *out, *accel_file, *legacy, *legacy_dir, *gnome2, *text = NULL;
-	char **envp;
+	char *legacy, *legacy_dir, *gnome2, *text;
+	Home home;
 
-	root = test_scratch_dir ("nemo-accels-new-XXXXXX", NULL);
-	folder = g_build_filename (root, "folder", NULL);
-	g_mkdir_with_parents (folder, 0700);
-	out = g_build_filename (root, "hooks.out", NULL);
-	accel_file = accel_file_in (root);
-	gnome2 = g_build_filename (root, ".gnome2", NULL);
-	envp = start_env (root, hooks, out);
+	make_home (&home, "nemo-accels-new-XXXXXX", hooks);
+	gnome2 = g_build_filename (home.root, ".gnome2", NULL);
 
-	text = run_once (display, exe, folder, envp, out);
+	text = run_once (display, exe, &home);
 	check (g_strcmp0 (text, "changed") == 0);
 	g_free (text);
-	check (has_shortcut (accel_file, "F12"));
+	check (has_shortcut (home.accel_file, "F12"));
 	check (!g_file_test (gnome2, G_FILE_TEST_EXISTS));
 
-	g_strfreev (envp);
 	g_free (gnome2);
-	g_free (accel_file);
-	g_free (out);
-	g_free (folder);
-	g_free (root);
+	clear_home (&home);
 
-	root = test_scratch_dir ("nemo-accels-old-XXXXXX", NULL);
-	folder = g_build_filename (root, "folder", NULL);
-	g_mkdir_with_parents (folder, 0700);
-	out = g_build_filename (root, "hooks.out", NULL);
-	accel_file = accel_file_in (root);
-	legacy = g_build_filename (root, ".gnome2", "accels", "nemo", NULL);
+	make_home (&home, "nemo-accels-old-XXXXXX", hooks);
+	legacy = g_build_filename (home.root, ".gnome2", "accels", "nemo", NULL);
 	legacy_dir = g_path_get_dirname (legacy);
 	g_mkdir_with_parents (legacy_dir, 0700);
 	check (g_file_set_contents (legacy, upstream, -1, NULL));
-	envp = start_env (root, hooks, out);
-	envp = g_environ_setenv (envp, "NEMO_QUIT_CHECK", "1", TRUE);
+	home.envp = g_environ_setenv (home.envp, "NEMO_QUIT_CHECK", "1", TRUE);
 
 	/* First start: upstream's shortcut is used and copied into ours. */
-	check (answer_has (run_once (display, exe, folder, envp, out), "F11"));
-	check (has_shortcut (accel_file, "F11"));
-	check (g_file_get_contents (legacy, &text, NULL, NULL) && g_strcmp0 (text, upstream) == 0);
-	g_free (text);
+	check (answer_has (run_once (display, exe, &home), "F11"));
+	check (has_shortcut (home.accel_file, "F11"));
+	check (test_reads_as (legacy, upstream));
 
 	/* Ours is there now, so a later change to upstream's isn't read. */
 	check (g_file_set_contents (legacy, "(gtk_accel_path \"<nemo-test>/Probe\" \"<Control>F10\")\n", -1, NULL));
-	check (answer_has (run_once (display, exe, folder, envp, out), "F11"));
+	check (answer_has (run_once (display, exe, &home), "F11"));
 
-	check (run_reset (exe, envp));
-	check (g_file_test (accel_file, G_FILE_TEST_IS_REGULAR));
-	check (!has_shortcut (accel_file, ""));
-	check (answer_has (run_once (display, exe, folder, envp, out), "none"));
+	check (run_reset (exe, home.envp));
+	check (g_file_test (home.accel_file, G_FILE_TEST_IS_REGULAR));
+	check (!has_shortcut (home.accel_file, ""));
+	check (answer_has (run_once (display, exe, &home), "none"));
 
-	g_strfreev (envp);
 	g_free (legacy_dir);
 	g_free (legacy);
-	g_free (accel_file);
-	g_free (out);
-	g_free (folder);
-	g_free (root);
+	clear_home (&home);
 }
 
 static void
 quit_saves (Display *display, const char *exe, const char *hooks, gboolean with_bus)
 {
-	char *root, *folder, *out, *accel_file, *text;
-	char **envp;
+	Home home;
+	char *text;
 	gboolean serving = FALSE;
-	GPid pid = 0;
+	GPid pid;
 
-	/* The program inherits this, so its settings and saved shortcuts are in
-	 * the scratch dir too. No ~/.gnome2 is made, since the program must not
-	 * need one. */
-	root = test_scratch_config_home ("nemo-quit-saves-XXXXXX");
-	folder = g_build_filename (root, "folder", NULL);
-	g_mkdir_with_parents (folder, 0700);
-	out = g_build_filename (root, "hooks.out", NULL);
-	accel_file = accel_file_in (root);
-	envp = start_env (root, hooks, out);
+	make_home (&home, "nemo-quit-saves-XXXXXX", hooks);
 
 	seen = g_ptr_array_new_with_free_func (g_free);
 	if (with_bus) {
@@ -441,53 +396,34 @@ quit_saves (Display *display, const char *exe, const char *hooks, gboolean with_
 
 	/* First start: the hooks change the shortcut and put the notice up, and
 	 * the window is closed well inside the 30 s. */
-	pid = launch (exe, folder, envp);
-	check (pid > 0);
-	text = wait_hooks (out, pid, 30);
+	pid = start (exe, &home);
+	text = wait_hooks (home.out, pid, 30);
 	check (g_strcmp0 (text, "changed") == 0);
 	g_free (text);
-	check (!has_shortcut (accel_file, "F12"));
+	check (!has_shortcut (home.accel_file, "F12"));
 	if (serving) {
 		check (wait_seen ("add " PENDING_ID, 10));
 	}
 
 	check (test_x11_close (display, pid));
 	check (wait_exit (pid, 30));
-	stop (pid);
+	test_stop (pid);
 
-	if (!has_shortcut (accel_file, "F12")) {
-		g_printerr ("%s has no line for the changed shortcut\n", accel_file);
+	if (!has_shortcut (home.accel_file, "F12")) {
+		g_printerr ("%s has no line for the changed shortcut\n", home.accel_file);
 		failures++;
 	}
 	if (serving) {
 		check (wait_seen ("remove " PENDING_ID, 10));
-	}
-
-	/* Second start: the shortcut is the changed one. */
-	g_unlink (out);
-	envp = g_environ_setenv (envp, "NEMO_QUIT_CHECK", "1", TRUE);
-	pid = launch (exe, folder, envp);
-	check (pid > 0);
-	text = wait_hooks (out, pid, 30);
-	if (text == NULL || strstr (text, "F12") == NULL) {
-		g_printerr ("shortcut on the next start: %s\n", text != NULL ? text : "(no answer)");
-	}
-	check (text != NULL && strstr (text, "F12") != NULL);
-	g_free (text);
-
-	check (test_x11_close (display, pid));
-	check (wait_exit (pid, 30));
-	stop (pid);
-
-	if (!serving) {
+	} else {
 		g_print ("no session bus: the notice was not checked\n");
 	}
 
-	g_strfreev (envp);
-	g_free (accel_file);
-	g_free (out);
-	g_free (folder);
-	g_free (root);
+	/* Second start: the shortcut is the changed one. */
+	home.envp = g_environ_setenv (home.envp, "NEMO_QUIT_CHECK", "1", TRUE);
+	check (answer_has (run_once (display, exe, &home), "F12"));
+
+	clear_home (&home);
 }
 
 int
@@ -499,7 +435,7 @@ main (int argc, char *argv[])
 
 	if (argc < 3) {
 		g_printerr ("usage: %s <nemo-anywhere> <hooks.so> [carry-over]\n", argv[0]);
-		return 77;
+		return 1;
 	}
 	exe = argv[1];
 	hooks = argv[2];
