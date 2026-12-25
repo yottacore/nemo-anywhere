@@ -247,7 +247,7 @@ run_extract_file (const char       *archive_path,
 	arc_extract_finish (job);
 	ok = arc_extract_succeeded (job);
 	arc_extract_free (job);
-	if (feed != NULL) {
+	if (thread != NULL) {
 		g_thread_join (thread);
 		feed->cancelled = g_cancellable_is_cancelled (job_cancellable);
 	}
