@@ -644,6 +644,60 @@ check_corrupt_file_is_rebuilt (void)
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///after-wipe.png", &id, &out, NULL));
 }
 
+/* A damaged page deep in the file doesn't stop it opening. The read that runs into one leaves the marker, so the next launch starts over. */
+static void
+check_damage_seen_by_read (void)
+{
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *marker = g_strconcat (path, ".damaged", NULL);
+	g_autoptr (GBytes) image = fake_image ('q', 32 * 1024);
+	NemoThumbnailRecord in = record_for (256);
+	NemoThumbnailRecord out = { 0 };
+	NemoCacheDb *db = nemo_cache_db_get ();
+	GStatBuf info;
+	FILE *fp;
+	char junk[4096];
+	long at;
+	int i;
+
+	for (i = 0; i < 20; i++) {
+		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
+		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+
+		check (nemo_cache_db_thumbnail_store (db, uri, &id, &in, image));
+	}
+	nemo_cache_db_close ();
+
+	/* The back half is thumbnails, away from the pages the tables start on. */
+	check (g_stat (path, &info) == 0);
+	memset (junk, 0x5a, sizeof (junk));
+	fp = g_fopen (path, "r+b");
+	check (fp != NULL);
+	if (fp == NULL)
+		return;
+	for (at = (long) info.st_size / 2; at + (long) sizeof (junk) < (long) info.st_size; at += 3 * (long) sizeof (junk)) {
+		check (fseek (fp, at, SEEK_SET) == 0);
+		check (fwrite (junk, 1, sizeof (junk), fp) == sizeof (junk));
+	}
+	fclose (fp);
+
+	db = nemo_cache_db_get ();
+	check (db != NULL);
+	check (!g_file_test (marker, G_FILE_TEST_EXISTS));
+	for (i = 0; i < 20; i++) {
+		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
+		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+
+		nemo_cache_db_thumbnail_lookup (db, uri, &id, &out, NULL);
+	}
+	check (g_file_test (marker, G_FILE_TEST_EXISTS));
+	nemo_cache_db_close ();
+
+	db = nemo_cache_db_get ();
+	check (db != NULL);
+	check (!g_file_test (marker, G_FILE_TEST_EXISTS));
+}
+
 /* A file some other version of the schema wrote is thrown away the same way,
  * since nothing in here can't be worked out again. */
 static void
@@ -1032,6 +1086,52 @@ check_digest_lookup_reads (NemoCacheDb *db)
 	sqlite3_close (other);
 }
 
+/* A read left open by any of the calls before it would stop the VACUUM in the first, and the journal's fold in the second, and neither says so. Last, since no writer starts after the quit. */
+static void
+check_nothing_left_open (void)
+{
+	guint8 digest[NEMO_CACHE_DIGEST_LEN];
+	guint8 back[NEMO_CACHE_DIGEST_LEN];
+	NemoCacheDb *db = nemo_cache_db_get ();
+	NemoFileId plain = id_for (6161, SOURCE_MTIME, NULL);
+	NemoFileId with_digest;
+	NemoThumbnailRecord in = record_for (256);
+	NemoThumbnailRecord out = { 0 };
+	g_autoptr (GBytes) image = fake_image ('z', 512 * 1024);
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *wal = g_strconcat (path, "-wal", NULL);
+	const char *uri = "file:///open/a.jpg";
+	const char *borrower = "file:///open/b.jpg";
+	GStatBuf info;
+	int round;
+
+	memset (digest, 0x61, sizeof (digest));
+	with_digest = id_for (6161, SOURCE_MTIME, digest);
+	check (db != NULL);
+
+	for (round = 0; round < 2; round++) {
+		check (nemo_cache_db_thumbnail_store (db, uri, &plain, &in, image));
+		check (nemo_cache_db_thumbnail_lookup (db, uri, &plain, &out, NULL));
+		check (nemo_cache_db_thumbnail_lookup (db, borrower, &plain, &out, NULL));
+		check (nemo_cache_db_thumbnail_forget (db, borrower));
+		check (nemo_cache_db_set_digest (db, uri, &with_digest));
+		check (nemo_cache_db_lookup_digest (db, uri, 6161, SOURCE_MTIME, back));
+		check (nemo_cache_db_thumbnail_lookup (db, uri, &with_digest, &out, NULL));
+		nemo_cache_db_note_render (db, uri);
+		nemo_cache_db_flush (db);
+		check (nemo_cache_db_thumbnail_stats (db, uri, NULL, NULL));
+
+		check (nemo_cache_db_empty (db));
+		check (on_disk () < 200 * 1024);
+	}
+
+	check (nemo_cache_db_thumbnail_store (db, uri, &plain, &in, image));
+	check (nemo_cache_db_thumbnail_lookup (db, uri, &plain, &out, NULL));
+	check (g_stat (wal, &info) == 0 && info.st_size > 0);
+	nemo_cache_db_quit ();
+	check (g_stat (wal, &info) == 0 && info.st_size == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -1071,9 +1171,11 @@ main (int argc, char *argv[])
 	check_forget_later_in_order (db);
 
 	check_corrupt_file_is_rebuilt ();
+	check_damage_seen_by_read ();
 	check_wrong_version_is_rebuilt ();
 	check_second_process_sees_writes ();
 	check_unread_version_keeps_file ();
+	check_nothing_left_open ();
 
 	nemo_cache_db_close ();
 

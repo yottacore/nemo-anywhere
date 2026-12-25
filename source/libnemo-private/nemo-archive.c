@@ -140,12 +140,10 @@ archive_job_done (gpointer user_data)
 
 static gboolean
 archive_job (GIOSchedulerJob *io_job,
-	     GCancellable    *cancellable,
+	     G_GNUC_UNUSED GCancellable    *cancellable,
 	     gpointer         user_data)
 {
 	ArchiveJob *job = user_data;
-
-	(void) cancellable;
 
 	nemo_progress_info_start (job->on.progress);
 	arc_compress_run (job->work);

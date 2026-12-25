@@ -94,9 +94,14 @@ static gboolean         applying;
  * separately, refreshed only when the change came from outside. */
 static gboolean         desktop_dark;
 
-/* Whether we set the name, which pins it over the platform's. */
-static gboolean         gtk_theme_pinned;
-static gboolean         icon_theme_pinned;
+static struct {
+	const char *key;	/* our setting */
+	const char *prop;	/* what GTK reads */
+	gboolean    pinned;	/* we set the property, which puts it over the platform's */
+} theme_names[] = {
+	[NEMO_THEME_KIND_WIDGET] = { NEMO_PREFERENCES_APPEARANCE_GTK_THEME, "gtk-theme-name", FALSE },
+	[NEMO_THEME_KIND_ICON]   = { NEMO_PREFERENCES_APPEARANCE_ICON_THEME, "gtk-icon-theme-name", FALSE },
+};
 
 /* Where the widget theme in force came from - installed, drop-in, or inside
  * the binary. Reported in the one debug line this box can check a launch by. */
@@ -210,30 +215,57 @@ strip_variant_suffix (const char *name, const char *word)
 	}
 }
 
-/* Same separator and capitalization as @sibling_of, so a guessed counterpart
- * matches how the theme's own author spelled it. */
-static char *
-variant_sibling (const char *name, const char *word, gboolean capitalize)
+/* What the other half of a light/dark pair may be called, going by @name alone, best guess first. @fits is what the name says it was drawn for, both when it says nothing.
+ * Returns: (transfer full): free with g_strfreev */
+static char **
+other_names (const char *name, guint *fits)
 {
-	char *suffix = capitalize ? g_strdup (word) : g_ascii_strdown (word, -1);
-	char *out;
+	GPtrArray  *names = g_ptr_array_new ();
+	const char *lower = "dark";
+	const char *capital = "Dark";
+	char        separator = '-';
+	gboolean    capitalized = FALSE;
+	char       *stem;
 
-	if (capitalize) {
-		suffix[0] = g_ascii_toupper (suffix[0]);
+	*fits = NEMO_THEME_FITS_BOTH;
+
+	stem = strip_variant_suffix (name, "dark");
+	if (stem != NULL) {
+		*fits = NEMO_THEME_FITS_DARK;
+		g_ptr_array_add (names, g_strdup (stem));
+		lower = "light";
+		capital = "Light";
+	} else {
+		stem = strip_variant_suffix (name, "light");
+		if (stem != NULL) {
+			*fits = NEMO_THEME_FITS_LIGHT;
+		} else {
+			stem = g_strdup (name);
+		}
 	}
 
-	out = g_strconcat (name, "-", suffix, NULL);
-	g_free (suffix);
+	if (*fits != NEMO_THEME_FITS_BOTH) {
+		const char *suffix = name + strlen (stem);
 
-	return out;
+		separator = suffix[0];
+		capitalized = g_ascii_isupper (suffix[1]);
+	}
+
+	g_ptr_array_add (names, g_strdup_printf ("%s%c%s", stem, separator, capitalized ? capital : lower));
+	g_ptr_array_add (names, g_strdup_printf ("%s%c%s", stem, separator, capitalized ? lower : capital));
+	g_ptr_array_add (names, NULL);
+	g_free (stem);
+
+	return (char **) g_ptr_array_free (names, FALSE);
 }
 
 /* Enumeration */
 
 typedef struct {
-	NemoThemeKind kind;
-	GHashTable   *by_name;		/* name -> NemoThemeInfo*, first wins */
-	GPtrArray    *order;		/* NemoThemeInfo*, discovery order */
+	NemoThemeKind       kind;
+	const char * const *only;	/* the names to look for, or NULL for all of them */
+	GHashTable         *by_name;	/* name -> NemoThemeInfo*, first wins */
+	GPtrArray          *order;	/* NemoThemeInfo*, discovery order */
 } ScanState;
 
 void
@@ -249,6 +281,29 @@ nemo_theme_info_free (NemoThemeInfo *info)
 	g_free (info->dir);
 	g_free (info->counterpart);
 	g_free (info);
+}
+
+static void
+state_init (ScanState *state, NemoThemeKind kind)
+{
+	state->kind = kind;
+	state->only = NULL;
+	state->by_name = g_hash_table_new (g_str_hash, g_str_equal);
+	state->order = g_ptr_array_new_with_free_func ((GDestroyNotify) nemo_theme_info_free);
+}
+
+static void
+state_clear (ScanState *state)
+{
+	g_hash_table_destroy (state->by_name);
+	g_ptr_array_free (state->order, TRUE);
+}
+
+/* Reading a theme's index is most of the time, so a name nobody asked for, or one a folder before this had, is passed over first. */
+static gboolean
+scan_wants (const ScanState *state, const char *name)
+{
+	return (state->only == NULL || g_strv_contains (state->only, name)) && !g_hash_table_contains (state->by_name, name);
 }
 
 static gboolean
@@ -440,10 +495,9 @@ scan_bundled (ScanState *state)
 			name[len - 1] = '\0';
 		}
 
-		/* The legacy set is a shim with the two dozen names Adwaita
-		 * dropped, not something anyone would choose to look at. */
-		if (state->kind == NEMO_THEME_KIND_ICON &&
-		    g_strcmp0 (name, "AdwaitaLegacy") == 0) {
+		/* The legacy set is a shim with the two dozen names Adwaita dropped, not something anyone would choose to look at. */
+		if (!scan_wants (state, name) ||
+		    (state->kind == NEMO_THEME_KIND_ICON && strcmp (name, "AdwaitaLegacy") == 0)) {
 			g_free (name);
 			continue;
 		}
@@ -508,22 +562,48 @@ push_bundled_icon_paths (const char *chosen)
 	g_free (path);
 }
 
+/* Everywhere GTK itself would look, in GTK's own order.
+ * Returns: (transfer full): free with g_strfreev */
+static char **
+gtk_theme_dirs (NemoThemeKind kind)
+{
+	const gchar * const *sys;
+	GPtrArray           *dirs;
+	int                  i;
+
+	if (kind == NEMO_THEME_KIND_ICON) {
+		gchar **paths = NULL;
+
+		gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, NULL);
+		return paths;
+	}
+
+	dirs = g_ptr_array_new ();
+	g_ptr_array_add (dirs, g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL));
+	g_ptr_array_add (dirs, g_build_filename (g_get_home_dir (), ".themes", NULL));
+	sys = nemo_get_system_data_dirs ();
+	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
+		g_ptr_array_add (dirs, g_build_filename (sys[i], THEME_SUBDIR, NULL));
+	}
+	g_ptr_array_add (dirs, NULL);
+
+	return (char **) g_ptr_array_free (dirs, FALSE);
+}
+
 static gboolean
 gtk_finds_icon_theme (const char *name)
 {
-	gchar    **paths = NULL;
-	gint       n_paths = 0;
+	char     **dirs = gtk_theme_dirs (NEMO_THEME_KIND_ICON);
 	gboolean   found = FALSE;
 	int        i;
 
-	gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, &n_paths);
-	for (i = 0; i < n_paths && !found; i++) {
-		char *index = g_build_filename (paths[i], name, "index.theme", NULL);
+	for (i = 0; dirs != NULL && dirs[i] != NULL && !found; i++) {
+		char *index = g_build_filename (dirs[i], name, "index.theme", NULL);
 
 		found = g_file_test (index, G_FILE_TEST_IS_REGULAR);
 		g_free (index);
 	}
-	g_strfreev (paths);
+	g_strfreev (dirs);
 
 	return found;
 }
@@ -557,8 +637,7 @@ scan_dir (ScanState *state, const char *dir, gboolean bundled)
 		gboolean  has_dark_css = FALSE;
 		GKeyFile *keys = NULL;
 
-		/* First wins in scan_add anyway, so skip the stats and the index read. */
-		if (g_hash_table_contains (state->by_name, name)) {
+		if (!scan_wants (state, name)) {
 			continue;
 		}
 
@@ -602,45 +681,33 @@ scan_dir (ScanState *state, const char *dir, gboolean bundled)
 	g_dir_close (handle);
 }
 
-/* Everywhere GTK itself would look, in GTK's own order. */
+/* Every place a theme can be, for the names in @only or for all of them. Ours first so a drop-in shadows a same-named system theme. */
 static void
-scan_gtk_dirs (ScanState *state)
+scan_themes (ScanState *state, const char * const *only)
 {
-	const gchar * const *sys;
-	char  *dir;
+	char **dirs;
 	int    i;
 
-	if (state->kind == NEMO_THEME_KIND_ICON) {
-		gchar **paths = NULL;
-		gint    n_paths = 0;
+	build_theme_roots ();
+	state->only = only;
 
-		gtk_icon_theme_get_search_path (gtk_icon_theme_get_default (), &paths, &n_paths);
-		for (i = 0; i < n_paths; i++) {
-			scan_dir (state, paths[i], FALSE);
-		}
-		g_strfreev (paths);
-		return;
-	}
+	for (i = 0; theme_roots != NULL && theme_roots[i] != NULL; i++) {
+		char *dir = g_build_filename (theme_roots[i], state->kind == NEMO_THEME_KIND_ICON ? ICON_SUBDIR : THEME_SUBDIR, NULL);
 
-	dir = g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL);
-	scan_dir (state, dir, FALSE);
-	g_free (dir);
-
-	dir = g_build_filename (g_get_home_dir (), ".themes", NULL);
-	scan_dir (state, dir, FALSE);
-	g_free (dir);
-
-	sys = nemo_get_system_data_dirs ();
-	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
-		dir = g_build_filename (sys[i], THEME_SUBDIR, NULL);
-		scan_dir (state, dir, FALSE);
+		scan_dir (state, dir, i > 0);
 		g_free (dir);
 	}
+
+	scan_bundled (state);
+
+	dirs = gtk_theme_dirs (state->kind);
+	for (i = 0; dirs != NULL && dirs[i] != NULL; i++) {
+		scan_dir (state, dirs[i], FALSE);
+	}
+	g_strfreev (dirs);
 }
 
-/* Themes that never said which background they were drawn for get judged by
- * their name: an explicit -dark or -light suffix, or the existence of a -dark
- * sibling, which makes this one the light half of a pair. */
+/* Themes that never said which background they were drawn for get judged by their name: an explicit dark or light suffix, or a dark sibling, which makes this one the light half of a pair. */
 static void
 infer_fits (ScanState *state)
 {
@@ -648,59 +715,27 @@ infer_fits (ScanState *state)
 
 	for (i = 0; i < state->order->len; i++) {
 		NemoThemeInfo *info = g_ptr_array_index (state->order, i);
-		char          *stem;
-		char          *sibling;
-		gboolean       capitalized;
+		char         **names;
+		guint          fits;
+		int            n = 0;
 
-		/* A theme that answered for itself isn't second-guessed. Naming is
-		 * only ever the fallback: "Foo-dark" that declares itself fit for
-		 * both really is fit for both. */
+		/* A theme that answered for itself isn't second-guessed. Naming is only ever the fallback: "Foo-dark" that declares itself fit for both really is fit for both. */
 		if (info->declared || info->counterpart != NULL) {
 			continue;
 		}
 
-		stem = strip_variant_suffix (info->name, "dark");
-		if (stem != NULL) {
-			info->fits = NEMO_THEME_FITS_DARK;
-			if (g_hash_table_contains (state->by_name, stem)) {
-				info->counterpart = stem;
-			} else {
-				sibling = g_strconcat (stem, "-light", NULL);
-				if (g_hash_table_contains (state->by_name, sibling)) {
-					info->counterpart = sibling;
-					sibling = NULL;
-				}
-				g_free (sibling);
-				g_free (stem);
-			}
-			continue;
+		names = other_names (info->name, &fits);
+		while (names[n] != NULL && !g_hash_table_contains (state->by_name, names[n])) {
+			n++;
 		}
+		info->counterpart = g_strdup (names[n]);
 
-		stem = strip_variant_suffix (info->name, "light");
-		if (stem != NULL) {
+		if (fits != NEMO_THEME_FITS_BOTH) {
+			info->fits = fits;
+		} else if (info->counterpart != NULL) {
 			info->fits = NEMO_THEME_FITS_LIGHT;
-			capitalized = g_ascii_isupper (info->name[strlen (info->name) - 5]);
-			sibling = variant_sibling (stem, "dark", capitalized);
-			if (g_hash_table_contains (state->by_name, sibling)) {
-				info->counterpart = sibling;
-				sibling = NULL;
-			}
-			g_free (sibling);
-			g_free (stem);
-			continue;
 		}
-
-		sibling = g_strconcat (info->name, "-dark", NULL);
-		if (!g_hash_table_contains (state->by_name, sibling)) {
-			g_free (sibling);
-			sibling = g_strconcat (info->name, "-Dark", NULL);
-		}
-		if (g_hash_table_contains (state->by_name, sibling)) {
-			info->fits = NEMO_THEME_FITS_LIGHT;
-			info->counterpart = sibling;
-		} else {
-			g_free (sibling);
-		}
+		g_strfreev (names);
 	}
 }
 
@@ -724,26 +759,9 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 	ScanState  state;
 	GList     *out = NULL;
 	guint      i;
-	int        r;
 
-	build_theme_roots ();
-
-	state.kind = kind;
-	state.by_name = g_hash_table_new (g_str_hash, g_str_equal);
-	state.order = g_ptr_array_new ();
-
-	/* Ours first so a drop-in shadows a same-named system theme. */
-	for (r = 0; theme_roots != NULL && theme_roots[r] != NULL; r++) {
-		char *dir = g_build_filename (theme_roots[r],
-					      kind == NEMO_THEME_KIND_ICON
-						? ICON_SUBDIR : THEME_SUBDIR,
-					      NULL);
-		scan_dir (&state, dir, r > 0);
-		g_free (dir);
-	}
-
-	scan_bundled (&state);
-	scan_gtk_dirs (&state);
+	state_init (&state, kind);
+	scan_themes (&state, NULL);
 	infer_fits (&state);
 
 	for (i = 0; i < state.order->len; i++) {
@@ -751,13 +769,11 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 
 		if ((info->fits & fits) != 0) {
 			out = g_list_prepend (out, info);
-		} else {
-			nemo_theme_info_free (info);
+			g_ptr_array_index (state.order, i) = NULL;
 		}
 	}
 
-	g_ptr_array_free (state.order, TRUE);
-	g_hash_table_destroy (state.by_name);
+	state_clear (&state);
 
 	return g_list_sort (out, compare_display);
 }
@@ -766,37 +782,37 @@ nemo_appearance_list_themes (NemoThemeKind kind, guint fits)
 char *
 nemo_appearance_theme_for_mode (NemoThemeKind kind, const char *name)
 {
-	GList    *themes;
-	GList    *node;
-	char     *out = NULL;
-	gboolean  dark;
-	guint     wanted;
+	ScanState      state;
+	NemoThemeInfo *info;
+	char          *out = NULL;
+	guint          wanted;
 
 	if (name == NULL || name[0] == '\0') {
 		return NULL;
 	}
 
-	dark = nemo_appearance_is_dark ();
-	wanted = dark ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT;
+	wanted = nemo_appearance_is_dark () ? NEMO_THEME_FITS_DARK : NEMO_THEME_FITS_LIGHT;
 
-	themes = nemo_appearance_list_themes (kind, NEMO_THEME_FITS_BOTH);
+	/* Only this one and what could be its other half, since every window asks before it shows. */
+	state_init (&state, kind);
+	scan_themes (&state, (const char * const []) { name, NULL });
 
-	for (node = themes; node != NULL; node = node->next) {
-		NemoThemeInfo *info = node->data;
+	info = g_hash_table_lookup (state.by_name, name);
+	if (info != NULL) {
+		guint  unused;
+		char **guesses = other_names (name, &unused);
 
-		if (strcmp (info->name, name) != 0) {
-			continue;
-		}
+		scan_themes (&state, info->counterpart != NULL ? (const char * const []) { info->counterpart, NULL } : (const char * const *) guesses);
+		infer_fits (&state);
+		g_strfreev (guesses);
 
-		if ((info->fits & wanted) != 0 || info->counterpart == NULL) {
-			out = g_strdup (info->name);
-		} else {
+		/* A half the theme only says it has may not be installed. */
+		if ((info->fits & wanted) == 0 && info->counterpart != NULL && g_hash_table_contains (state.by_name, info->counterpart)) {
 			out = g_strdup (info->counterpart);
 		}
-		break;
 	}
 
-	g_list_free_full (themes, (GDestroyNotify) nemo_theme_info_free);
+	state_clear (&state);
 
 	return out != NULL ? out : g_strdup (name);
 }
@@ -857,11 +873,10 @@ nemo_appearance_icons_for_widget_theme (const char *widget_name)
 static gboolean
 gtk_knows_widget_theme (const char *name)
 {
-	const gchar * const *sys;
-	gboolean  unused;
-	char     *dir;
-	gboolean  found;
-	int       i;
+	char     **dirs;
+	gboolean   unused;
+	gboolean   found = FALSE;
+	int        i;
 
 	/* GTK has this one in its own resources, so it resolves everywhere and
 	 * is never on disk. Searching for it finds nothing and warns about a theme
@@ -870,31 +885,13 @@ gtk_knows_widget_theme (const char *name)
 		return TRUE;
 	}
 
-	dir = g_build_filename (g_get_user_data_dir (), THEME_SUBDIR, NULL);
-	found = widget_theme_at (dir, name, &unused);
-	g_free (dir);
-	if (found) {
-		return TRUE;
+	dirs = gtk_theme_dirs (NEMO_THEME_KIND_WIDGET);
+	for (i = 0; dirs[i] != NULL && !found; i++) {
+		found = widget_theme_at (dirs[i], name, &unused);
 	}
+	g_strfreev (dirs);
 
-	dir = g_build_filename (g_get_home_dir (), ".themes", NULL);
-	found = widget_theme_at (dir, name, &unused);
-	g_free (dir);
-	if (found) {
-		return TRUE;
-	}
-
-	sys = nemo_get_system_data_dirs ();
-	for (i = 0; sys != NULL && sys[i] != NULL; i++) {
-		dir = g_build_filename (sys[i], THEME_SUBDIR, NULL);
-		found = widget_theme_at (dir, name, &unused);
-		g_free (dir);
-		if (found) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return found;
 }
 
 static void
@@ -909,6 +906,15 @@ clear_dropin_provider (void)
 	g_clear_object (&dropin_provider);
 }
 
+/* Takes over @provider, in place of the last sheet. */
+static void
+use_sheet (GtkCssProvider *provider)
+{
+	clear_dropin_provider ();
+	dropin_provider = provider;
+	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (provider), DROPIN_THEME_PRIORITY);
+}
+
 /* Find @name among our roots and load its sheet directly. */
 static gboolean
 load_dropin_widget_theme (const char *name, gboolean dark)
@@ -918,8 +924,9 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 	build_theme_roots ();
 
 	for (r = 0; theme_roots != NULL && theme_roots[r] != NULL; r++) {
-		char     *css;
-		gboolean  ok;
+		GtkCssProvider *provider;
+		char           *css;
+		gboolean        ok;
 
 		css = g_build_filename (theme_roots[r], THEME_SUBDIR, name, "gtk-3.0",
 					dark ? "gtk-dark.css" : "gtk.css", NULL);
@@ -935,19 +942,16 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 			continue;
 		}
 
-		clear_dropin_provider ();
-		dropin_provider = gtk_css_provider_new ();
-		ok = gtk_css_provider_load_from_path (dropin_provider, css, NULL);
+		provider = gtk_css_provider_new ();
+		ok = gtk_css_provider_load_from_path (provider, css, NULL);
 		g_free (css);
 
 		if (!ok) {
-			g_clear_object (&dropin_provider);
+			g_object_unref (provider);
 			return FALSE;
 		}
 
-		gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-							   GTK_STYLE_PROVIDER (dropin_provider),
-							   DROPIN_THEME_PRIORITY);
+		use_sheet (provider);
 		return TRUE;
 	}
 
@@ -960,7 +964,8 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 static gboolean
 load_bundled_widget_theme (const char *name, gboolean dark)
 {
-	char *path;
+	GtkCssProvider *provider;
+	char           *path;
 
 	path = g_strconcat (BUNDLE_WIDGETS "/", name, "/gtk-3.0/",
 			    dark ? "gtk-dark.css" : "gtk.css", NULL);
@@ -975,14 +980,11 @@ load_bundled_widget_theme (const char *name, gboolean dark)
 		return FALSE;
 	}
 
-	clear_dropin_provider ();
-	dropin_provider = gtk_css_provider_new ();
-	gtk_css_provider_load_from_resource (dropin_provider, path);
+	provider = gtk_css_provider_new ();
+	gtk_css_provider_load_from_resource (provider, path);
 	g_free (path);
 
-	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-						   GTK_STYLE_PROVIDER (dropin_provider),
-						   DROPIN_THEME_PRIORITY);
+	use_sheet (provider);
 	return TRUE;
 }
 
@@ -1043,24 +1045,97 @@ reset_without_leak (GtkSettings *settings, const char *prop)
 	gtk_settings_reset_property (settings, prop);
 }
 
-/* What the platform names for @prop - the Windows bundle in its settings.ini,
- * a desktop through XSETTINGS or its own store. Setting the property ourselves
- * pins it above all of those, so GTK stops following the desktop. Resetting it
- * hands it back, and the read that follows is the desktop's answer right now.
- * Only when pinned, since a reset reloads the theme even for the same name.
+/* The theme to apply for @kind, the picked one or else what the platform names: the Windows bundle in its settings.ini, a desktop through XSETTINGS or its own store. Setting the property ourselves pins it above all of those, so GTK stops following the desktop. Resetting it hands it back, and the read that follows is the desktop's answer right now. Only when pinned, since a reset reloads the theme even for the same name.
  * Returns: (transfer full): free with g_free */
 static char *
-platform_theme_name (GtkSettings *settings, const char *prop, gboolean *pinned)
+name_to_apply (GtkSettings *settings, NemoThemeKind kind, gboolean *picked)
 {
+	char *wanted = nemo_config_get_string (nemo_appearance_preferences, theme_names[kind].key);
 	char *name = NULL;
 
-	if (*pinned) {
-		reset_without_leak (settings, prop);
-		*pinned = FALSE;
+	*picked = wanted != NULL && wanted[0] != '\0';
+	if (*picked) {
+		name = nemo_appearance_theme_for_mode (kind, wanted);
+	} else {
+		if (theme_names[kind].pinned) {
+			reset_without_leak (settings, theme_names[kind].prop);
+			theme_names[kind].pinned = FALSE;
+		}
+		g_object_get (settings, theme_names[kind].prop, &name, NULL);
 	}
-	g_object_get (settings, prop, &name, NULL);
+	g_free (wanted);
 
 	return name;
+}
+
+static void
+pin_name (GtkSettings *settings, NemoThemeKind kind, const char *name)
+{
+	g_object_set (settings, theme_names[kind].prop, name, NULL);
+	theme_names[kind].pinned = TRUE;
+}
+
+/* The app's own default isn't "do nothing": the Windows bundle names a theme of its own in settings.ini, and that theme lives inside the binary. So the platform's answer goes through exactly the same loaders as an explicit choice - on a desktop that already has its theme installed the first of them matches and nothing changes. */
+static void
+apply_widget_theme (GtkSettings *settings, gboolean dark)
+{
+	gboolean  picked;
+	char     *name = name_to_apply (settings, NEMO_THEME_KIND_WIDGET, &picked);
+
+	widget_theme_source = "none";
+	if (name == NULL || name[0] == '\0') {
+		clear_dropin_provider ();
+	} else if (gtk_knows_widget_theme (name)) {
+		clear_dropin_provider ();
+		if (picked) {
+			pin_name (settings, NEMO_THEME_KIND_WIDGET, name);
+		}
+		widget_theme_source = "installed";
+	} else if (load_dropin_widget_theme (name, dark)) {
+		widget_theme_source = "drop-in";
+	} else if (load_bundled_widget_theme (name, dark)) {
+		widget_theme_source = "bundled";
+	} else {
+		/* Without this the sheet from the last choice that did resolve stays on screen, so a bad name looks like nothing happened. */
+		clear_dropin_provider ();
+		g_warning ("appearance: widget theme \"%s\" not found", name);
+	}
+
+	if (strcmp (widget_theme_source, "installed") != 0) {
+		pin_name (settings, NEMO_THEME_KIND_WIDGET, BASE_WIDGET_THEME);
+	}
+	g_free (name);
+}
+
+static void
+apply_icon_theme (GtkSettings *settings)
+{
+	gboolean  picked;
+	char     *name = name_to_apply (settings, NEMO_THEME_KIND_ICON, &picked);
+
+	/* Our folders are on the icon search path, so any name works unpinned. */
+	push_bundled_icon_paths (name);
+	if (picked && name != NULL && name[0] != '\0') {
+		pin_name (settings, NEMO_THEME_KIND_ICON, gtk_name_for_icon_theme (name));
+	}
+	g_free (name);
+}
+
+/* What GTK was handed, which is the only way to check the chain on a box that can't show a window. G_MESSAGES_DEBUG="Nemo Anywhere" to see it. */
+static void
+log_applied (GtkSettings *settings, gboolean dark)
+{
+	char *gtk_theme = NULL;
+	char *icon_theme = NULL;
+
+	g_object_get (settings, theme_names[NEMO_THEME_KIND_WIDGET].prop, &gtk_theme, theme_names[NEMO_THEME_KIND_ICON].prop, &icon_theme, NULL);
+	g_debug ("appearance: %s, widget theme \"%s\" (%s), icon theme \"%s\"",
+		 dark ? "dark" : "light",
+		 gtk_theme != NULL ? gtk_theme : "",
+		 widget_theme_source,
+		 icon_theme != NULL ? icon_theme : "");
+	g_free (gtk_theme);
+	g_free (icon_theme);
 }
 
 static void
@@ -1068,99 +1143,21 @@ apply_appearance (void)
 {
 	GtkSettings *settings = gtk_settings_get_default ();
 	gboolean     dark;
-	char        *wanted;
-	char        *resolved;
-	gboolean     picked;
 
 	if (settings == NULL || applying) {
 		return;
 	}
 
-	/* system_prefers_dark () reads back the property we are about to write,
-	 * so settle the mode before touching it. */
+	/* system_prefers_dark () reads back the property we are about to write, so settle the mode before touching it. */
 	dark = nemo_appearance_is_dark ();
 
 	applying = TRUE;
-
 	g_object_set (settings, "gtk-application-prefer-dark-theme", dark, NULL);
-
-	/* The app's own default isn't "do nothing": the Windows bundle names a theme
-	 * of its own in settings.ini, and that theme lives inside the binary. So
-	 * the platform's answer goes through exactly the same loaders as an
-	 * explicit choice - on a desktop that already has its theme installed the
-	 * first of them matches and nothing changes. */
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 NEMO_PREFERENCES_APPEARANCE_GTK_THEME);
-	picked = wanted != NULL && wanted[0] != '\0';
-	resolved = picked
-		? nemo_appearance_theme_for_mode (NEMO_THEME_KIND_WIDGET, wanted)
-		: platform_theme_name (settings, "gtk-theme-name", &gtk_theme_pinned);
-
-	widget_theme_source = "none";
-	if (resolved == NULL || resolved[0] == '\0') {
-		clear_dropin_provider ();
-	} else if (gtk_knows_widget_theme (resolved)) {
-		clear_dropin_provider ();
-		if (picked) {
-			g_object_set (settings, "gtk-theme-name", resolved, NULL);
-			gtk_theme_pinned = TRUE;
-		}
-		widget_theme_source = "installed";
-	} else if (load_dropin_widget_theme (resolved, dark)) {
-		widget_theme_source = "drop-in";
-	} else if (load_bundled_widget_theme (resolved, dark)) {
-		widget_theme_source = "bundled";
-	} else {
-		/* Without this the sheet from the last choice that did resolve
-		 * stays on screen, so a bad name looks like nothing happened. */
-		clear_dropin_provider ();
-		g_warning ("appearance: widget theme \"%s\" not found", resolved);
-	}
-
-	if (strcmp (widget_theme_source, "installed") != 0) {
-		g_object_set (settings, "gtk-theme-name", BASE_WIDGET_THEME, NULL);
-		gtk_theme_pinned = TRUE;
-	}
-	g_free (resolved);
-	g_free (wanted);
-
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 NEMO_PREFERENCES_APPEARANCE_ICON_THEME);
-	picked = wanted != NULL && wanted[0] != '\0';
-	resolved = picked
-		? nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, wanted)
-		: platform_theme_name (settings, "gtk-icon-theme-name", &icon_theme_pinned);
-
-	/* Our folders are on the icon search path, so any name works unpinned. */
-	push_bundled_icon_paths (resolved);
-	if (picked && resolved != NULL && resolved[0] != '\0') {
-		g_object_set (settings, "gtk-icon-theme-name", gtk_name_for_icon_theme (resolved), NULL);
-		icon_theme_pinned = TRUE;
-	}
-	g_free (resolved);
-	g_free (wanted);
-
+	apply_widget_theme (settings, dark);
+	apply_icon_theme (settings);
 	applying = FALSE;
 
-	/* What GTK was handed, which is the only way to check the chain on a
-	 * box that can't show a window. G_MESSAGES_DEBUG="Nemo Anywhere" to see it. */
-	{
-		char *gtk_theme = NULL;
-		char *icon_theme = NULL;
-
-		g_object_get (settings,
-			      "gtk-theme-name", &gtk_theme,
-			      "gtk-icon-theme-name", &icon_theme,
-			      NULL);
-		g_debug ("appearance: %s, widget theme \"%s\" (%s), icon theme \"%s\"",
-			 dark ? "dark" : "light",
-			 gtk_theme != NULL ? gtk_theme : "",
-			 widget_theme_source,
-			 icon_theme != NULL ? icon_theme : "");
-		g_free (gtk_theme);
-		g_free (icon_theme);
-	}
-
+	log_applied (settings, dark);
 	gtk_style_context_reset_widgets (gdk_screen_get_default ());
 }
 
@@ -1198,17 +1195,15 @@ prefer_dark_notify_cb (GObject *settings, G_GNUC_UNUSED GParamSpec *pspec, G_GNU
 static void
 desktop_theme_notify_cb (GObject *settings, GParamSpec *pspec, G_GNUC_UNUSED gpointer user_data)
 {
-	gboolean  icons = strcmp (pspec->name, "gtk-icon-theme-name") == 0;
-	char     *wanted;
-	char     *name = NULL;
+	NemoThemeKind  kind = strcmp (pspec->name, theme_names[NEMO_THEME_KIND_ICON].prop) == 0 ? NEMO_THEME_KIND_ICON : NEMO_THEME_KIND_WIDGET;
+	char          *wanted;
+	char          *name = NULL;
 
 	if (applying) {
 		return;
 	}
 
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 icons ? NEMO_PREFERENCES_APPEARANCE_ICON_THEME
-					       : NEMO_PREFERENCES_APPEARANCE_GTK_THEME);
+	wanted = nemo_config_get_string (nemo_appearance_preferences, theme_names[kind].key);
 	if (wanted != NULL && wanted[0] != '\0') {
 		g_free (wanted);
 		return;
@@ -1216,7 +1211,7 @@ desktop_theme_notify_cb (GObject *settings, GParamSpec *pspec, G_GNUC_UNUSED gpo
 	g_free (wanted);
 
 	g_object_get (settings, pspec->name, &name, NULL);
-	if (icons) {
+	if (kind == NEMO_THEME_KIND_ICON) {
 		push_bundled_icon_paths (name);
 	} else if (name != NULL && name[0] != '\0' && !gtk_knows_widget_theme (name)) {
 		apply_appearance ();

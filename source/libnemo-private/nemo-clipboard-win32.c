@@ -111,11 +111,22 @@ paths_from_uris (GList *uris)
 	return (gchar **) g_ptr_array_free (paths, FALSE);
 }
 
-/* A block the clipboard refused is still ours to free. */
-static void
+/* FALSE when the clipboard refused the block, which is then still ours to free. It refuses every one when it was opened with no window. */
+static gboolean
 put_block (UINT format, HGLOBAL block)
 {
 	if (SetClipboardData (format, block) == NULL) {
+		GlobalFree (block);
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+static void
+drop_block (HGLOBAL block)
+{
+	if (block != NULL) {
 		GlobalFree (block);
 	}
 }
@@ -145,6 +156,7 @@ nemo_clipboard_win32_set_text (GtkWidget  *widget,
 	gunichar2 *wide;
 	glong wide_len = 0;
 	HGLOBAL block;
+	gboolean taken;
 
 	wide = g_utf8_to_utf16 (text, -1, NULL, &wide_len, NULL);
 	if (wide == NULL) {
@@ -166,14 +178,10 @@ nemo_clipboard_win32_set_text (GtkWidget  *widget,
 
 	EmptyClipboard ();
 
-	if (SetClipboardData (CF_UNICODETEXT, block) == NULL) {
-		CloseClipboard ();
-		GlobalFree (block);
-		return FALSE;
-	}
+	taken = put_block (CF_UNICODETEXT, block);
+	CloseClipboard ();
 
-	CloseClipboard ();	/* the clipboard owns the block now */
-	return TRUE;
+	return taken;
 }
 
 /* An entry or text view copies the way the toolkit always has: it claims the
@@ -274,6 +282,7 @@ nemo_clipboard_win32_set_files (GtkWidget *widget,
 	gsize payload_len = 0;
 	DWORD effect;
 	HGLOBAL drop, effect_block, text_block, nemo_block;
+	gboolean taken;
 
 	if (uris == NULL) {
 		return FALSE;
@@ -312,29 +321,21 @@ nemo_clipboard_win32_set_files (GtkWidget *widget,
 
 	EmptyClipboard ();
 
-	put_block (CF_HDROP, drop);
+	taken = put_block (CF_HDROP, drop);
 	put_block (drop_effect_format (), effect_block);
 	put_block (RegisterClipboardFormatW (NEMO_FILES_FORMAT), nemo_block);
 	if (text_block != NULL) {
 		put_block (CF_UNICODETEXT, text_block);
 	}
 
-	CloseClipboard ();	/* the clipboard owns the blocks now */
-	return TRUE;
+	CloseClipboard ();
+	return taken;
 
 give_up:
-	if (drop != NULL) {
-		GlobalFree (drop);
-	}
-	if (effect_block != NULL) {
-		GlobalFree (effect_block);
-	}
-	if (text_block != NULL) {
-		GlobalFree (text_block);
-	}
-	if (nemo_block != NULL) {
-		GlobalFree (nemo_block);
-	}
+	drop_block (drop);
+	drop_block (effect_block);
+	drop_block (text_block);
+	drop_block (nemo_block);
 	return FALSE;
 }
 

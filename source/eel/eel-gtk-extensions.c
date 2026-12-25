@@ -29,29 +29,17 @@
 #include <config.h>
 #include "eel-gtk-extensions.h"
 
-#include "eel-glib-extensions.h"
-#include "eel-gnome-extensions.h"
 #include "eel-gdk-extensions.h"
-#include "eel-string.h"
 
 #ifdef GDK_WINDOWING_X11
-#include <X11/Xlib.h>
-#include <X11/Xatom.h>
 #include <gdk/gdkx.h>
 #endif
 #include <gdk/gdk.h>
-#include <gdk/gdkprivate.h>
 #ifdef GDK_WINDOWING_WAYLAND
 #include <gdk/gdkwayland.h>
 #endif
 #include <gtk/gtk.h>
 #include <glib/gi18n-lib.h>
-#include <math.h>
-
-/* This number is fairly arbitrary. Long enough to show a pretty long
- * menu title, but not so long to make a menu grotesquely wide.
- */
-#define MAXIMUM_MENU_TITLE_LENGTH	48
 
 /* Used for window position & size sanity-checking. The sizes are big enough to prevent
  * at least normal-sized gnome panels from obscuring the window at the screen edges.
@@ -465,18 +453,11 @@ eel_gtk_menu_destroy_on_close (GtkMenu *menu)
 GtkMenuItem *
 eel_gtk_menu_append_separator (GtkMenu *menu)
 {
-	return eel_gtk_menu_insert_separator (menu, -1);
-}
-
-/* Returns: (transfer none): owned by @menu */
-GtkMenuItem *
-eel_gtk_menu_insert_separator (GtkMenu *menu, int index)
-{
 	GtkWidget *menu_item;
 
 	menu_item = gtk_separator_menu_item_new ();
 	gtk_widget_show (menu_item);
-	gtk_menu_shell_insert (GTK_MENU_SHELL (menu), menu_item, index);
+	gtk_menu_shell_append (GTK_MENU_SHELL (menu), menu_item);
 
 	return GTK_MENU_ITEM (menu_item);
 }
@@ -523,8 +504,8 @@ eel_gtk_get_window_xid (GtkWindow *window)
 #endif
 }
 
-gboolean
-eel_gtk_get_treeview_pointer_location (GtkTreeView *treeview,
+static gboolean
+get_treeview_pointer_location (GtkTreeView *treeview,
                                gint *x, gint *y)
 {
     GdkWindow *bin_window;
@@ -684,7 +665,7 @@ eel_gtk_get_treeview_row_text_is_under_pointer (GtkTreeView *tree_view)
 {
     gint x, y;
 
-    if (eel_gtk_get_treeview_pointer_location (tree_view, &x, &y)) {
+    if (get_treeview_pointer_location (tree_view, &x, &y)) {
         return eel_gtk_get_treeview_row_text_at_pos (tree_view, x, y);
     }
 
@@ -767,11 +748,11 @@ eel_gtk_notebook_keep_focus_off_tabs (GtkNotebook *notebook)
 }
 
 static void
-list_box_row_added_cb (G_GNUC_UNUSED GtkContainer *box,
-                       GtkWidget    *row,
-                       G_GNUC_UNUSED gpointer      user_data)
+child_added_refuses_focus_cb (G_GNUC_UNUSED GtkContainer *container,
+                              GtkWidget                  *child,
+                              G_GNUC_UNUSED gpointer      user_data)
 {
-    eel_gtk_widget_refuse_focus (row);
+    eel_gtk_widget_refuse_focus (child);
 }
 
 static gboolean
@@ -800,7 +781,7 @@ eel_gtk_list_box_keep_focus_off_rows (GtkListBox *box)
     }
     g_list_free (rows);
 
-    g_signal_connect_after (box, "add", G_CALLBACK (list_box_row_added_cb), NULL);
+    g_signal_connect_after (box, "add", G_CALLBACK (child_added_refuses_focus_cb), NULL);
     g_signal_connect (box, "focus", G_CALLBACK (list_box_focus_cb), NULL);
 }
 
@@ -942,14 +923,6 @@ refuse_focus_each (GtkWidget *button, G_GNUC_UNUSED gpointer user_data)
 }
 
 static void
-tab_button_added_cb (G_GNUC_UNUSED GtkContainer *strip,
-                     GtkWidget    *button,
-                     G_GNUC_UNUSED gpointer      user_data)
-{
-    eel_gtk_widget_refuse_focus (button);
-}
-
-static void
 refuse_focus_within (GtkWidget *widget, G_GNUC_UNUSED gpointer data)
 {
     if (GTK_IS_LIST_BOX (widget)) {
@@ -987,7 +960,7 @@ eel_gtk_tabs_keep_focus_off (GtkWidget *tabs)
     } else if (GTK_IS_STACK_SWITCHER (tabs)) {
         // A button per page, made as pages come and go.
         gtk_container_forall (GTK_CONTAINER (tabs), refuse_focus_each, NULL);
-        g_signal_connect_after (tabs, "add", G_CALLBACK (tab_button_added_cb), NULL);
+        g_signal_connect_after (tabs, "add", G_CALLBACK (child_added_refuses_focus_cb), NULL);
     } else {
         refuse_focus_within (tabs, NULL);
     }
