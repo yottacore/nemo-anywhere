@@ -668,15 +668,15 @@ pass_on (int sig)
 	}
 }
 
-/* Xvfb picks a free number itself through -displayfd. Returns the end of the pipe it writes that to, or -1 when it didn't start. */
-static int
-start_xvfb (const char *screen, pid_t *server)
+/* Xvfb picks a free number itself through -displayfd. number_fd is the end of the pipe it writes that to. FALSE, with nothing left open, when it didn't start. */
+static gboolean
+start_xvfb (const char *screen, pid_t *server, int *number_fd)
 {
 	g_autofree char *xvfb = g_find_program_in_path ("Xvfb");
 	int fds[2];
 
 	if (xvfb == NULL || pipe (fds) != 0) {
-		return -1;
+		return FALSE;
 	}
 
 	*server = fork ();
@@ -696,10 +696,11 @@ start_xvfb (const char *screen, pid_t *server)
 	close (fds[1]);
 	if (*server < 0) {
 		close (fds[0]);
-		return -1;
+		return FALSE;
 	}
+	*number_fd = fds[0];
 
-	return fds[0];
+	return TRUE;
 }
 
 static void
@@ -767,9 +768,9 @@ own_display_by_hand (const char *screen)
 	g_autofree char *display = NULL;
 	gboolean listening;
 	pid_t server = -1, child;
-	int fd = start_xvfb (screen, &server);
+	int fd = -1;
 
-	if (fd < 0) {
+	if (!start_xvfb (screen, &server, &fd)) {
 		return;
 	}
 	listening = read_display_number (fd, number, sizeof number);
