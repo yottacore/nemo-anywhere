@@ -148,7 +148,8 @@ look_ahead_at (const char *base, const char *name)
 	NemoDirectory *directory;
 	char *dir, *uri;
 	gboolean done = FALSE;
-	int client, spins;
+	gint64 end;
+	int client;
 
 	dir = g_build_filename (base, name, NULL);
 	uri = g_filename_to_uri (dir, NULL, NULL);
@@ -160,7 +161,8 @@ look_ahead_at (const char *base, const char *name)
 	check (wait_for_directory (directory));
 
 	nemo_image_folders_look_ahead_full (directory, set_true, &done);
-	for (spins = 0; spins < 5000 && !done; spins++) {
+	end = test_deadline (10);
+	while (!done && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
@@ -237,6 +239,7 @@ test_wants_icon_view (const char *base)
 	int client;
 	NemoFile *search_file;
 	GFile *location;
+	gint64 end;
 	int i;
 
 	check (g_mkdir (pics, 0755) == 0);
@@ -276,7 +279,8 @@ test_wants_icon_view (const char *base)
 	g_signal_connect_swapped (search, "done-loading", G_CALLBACK (set_true), &searched);
 	nemo_directory_file_monitor_add (search, &client, TRUE,
 					 NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	for (i = 0; i < 5000 && !searched; i++) {
+	end = test_deadline (10);
+	while (!searched && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
@@ -287,7 +291,8 @@ test_wants_icon_view (const char *base)
 	for (l = hits; l != NULL; l = l->next) {
 		nemo_file_invalidate_attributes (l->data, NEMO_FILE_ATTRIBUTE_INFO);
 		nemo_file_monitor_add (l->data, &client, NEMO_FILE_ATTRIBUTE_INFO);
-		for (i = 0; i < 5000 && !nemo_file_check_if_ready (l->data, NEMO_FILE_ATTRIBUTE_INFO); i++) {
+		end = test_deadline (10);
+		while (!nemo_file_check_if_ready (l->data, NEMO_FILE_ATTRIBUTE_INFO) && g_get_monotonic_time () < end) {
 			g_main_context_iteration (NULL, FALSE);
 			g_usleep (2000);
 		}

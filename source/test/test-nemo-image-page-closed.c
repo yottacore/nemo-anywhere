@@ -439,7 +439,7 @@ close_window (Shown *shown)
 static void
 wait_until_freed (Shown *shown)
 {
-	gint64 end = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (10);
 
 	while ((!shown->page_freed || !stream_freed) && g_get_monotonic_time () < end) {
 		spin (1);

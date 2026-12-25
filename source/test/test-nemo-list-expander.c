@@ -38,11 +38,11 @@ file_at (const char *root, const char *relative)
 static gboolean
 wait_for_count (NemoFile *file, guint want)
 {
+	gint64 end = test_deadline (6);
 	guint count;
 	gboolean unreadable;
-	int spins;
 
-	for (spins = 0; spins < 3000; spins++) {
+	while (g_get_monotonic_time () < end) {
 		if (nemo_file_get_directory_item_count (file, &count, &unreadable)
 		    && count == want) {
 			return TRUE;

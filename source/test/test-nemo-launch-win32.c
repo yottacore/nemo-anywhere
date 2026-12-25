@@ -81,7 +81,7 @@ marker_appears (const char *marker,
 		gboolean  (*route) (const char *, const char *),
 		const char *line)
 {
-	int waited;
+	gint64 end;
 
 	g_remove (marker);
 
@@ -89,7 +89,8 @@ marker_appears (const char *marker,
 		return FALSE;
 	}
 
-	for (waited = 0; waited < 10000; waited += 200) {
+	end = test_deadline (10);
+	while (g_get_monotonic_time () < end) {
 		if (g_file_test (marker, G_FILE_TEST_EXISTS)) {
 			return TRUE;
 		}

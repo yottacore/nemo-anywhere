@@ -47,7 +47,7 @@ wait_for_load (void)
 static gboolean
 wait_for_mtime (NemoFile *folder, time_t old, gboolean want_old)
 {
-	gint64 deadline = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+	gint64 deadline = test_deadline (5);
 
 	while (g_get_monotonic_time () < deadline) {
 		if ((nemo_file_get_mtime (folder) == old) == want_old) {

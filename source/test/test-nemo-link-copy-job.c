@@ -23,32 +23,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
-#define COPY_TIMEOUT_SECONDS 20
-
-static gboolean copy_finished;
 static gboolean copy_succeeded;
 
 static void
-copy_done (G_GNUC_UNUSED GHashTable *debuting_uris,
-           gboolean success,
-           G_GNUC_UNUSED gpointer data)
+copy_done (G_GNUC_UNUSED GHashTable *debuting_uris, gboolean success, G_GNUC_UNUSED gpointer data)
 {
 	copy_succeeded = success;
-	copy_finished = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	g_printerr ("FAIL: copy did not finish within %d seconds\n",
-		    COPY_TIMEOUT_SECONDS);
-	failures++;
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
 }
 
 static NemoLinkKind
@@ -176,26 +161,19 @@ static gboolean
 run_job (GList *sources, const char *to, gboolean is_move, GtkWidget *window)
 {
 	GFile *dest = g_file_new_for_path (to);
-	guint timeout_id;
+	gboolean ended;
 
-	copy_finished = FALSE;
 	copy_succeeded = FALSE;
 	if (is_move) {
-		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window),
-					   copy_done, NULL);
+		nemo_file_operations_move (sources, NULL, dest, GTK_WINDOW (window), copy_done, NULL);
 	} else {
-		nemo_file_operations_copy (sources, NULL, dest, GTK_WINDOW (window),
-					   copy_done, NULL);
+		nemo_file_operations_copy (sources, NULL, dest, GTK_WINDOW (window), copy_done, NULL);
 	}
 
-	timeout_id = g_timeout_add_seconds (COPY_TIMEOUT_SECONDS, give_up, NULL);
-	gtk_main ();
-	if (copy_finished) {
-		g_source_remove (timeout_id);
-	}
+	ended = test_main_until (20, is_move ? "the move" : "the copy");
 	g_object_unref (dest);
 
-	return copy_finished && copy_succeeded;
+	return ended && copy_succeeded;
 }
 
 static gboolean

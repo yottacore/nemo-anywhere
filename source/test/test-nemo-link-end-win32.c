@@ -107,7 +107,7 @@ expect_broken (const char *name, gboolean broken)
 		failures++;
 	}
 	/* Nothing it reads is more than a folder listing away. */
-	check (g_get_monotonic_time () - started < G_USEC_PER_SEC);
+	check (g_get_monotonic_time () - started < (gint64) (test_slowness () * G_USEC_PER_SEC));
 
 	if (broken) {
 		char *type = nemo_file_get_type_as_string (file);

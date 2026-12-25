@@ -55,7 +55,7 @@
 static char **
 wait_for_dump (const char *path)
 {
-	gint64 until = g_get_monotonic_time () + WAIT_SECONDS * G_USEC_PER_SEC;
+	gint64 until = test_deadline (WAIT_SECONDS);
 	char *text = NULL;
 	char **lines;
 

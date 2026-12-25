@@ -104,7 +104,7 @@ read_dump (const char *out, const char *name)
 {
 	char *path = g_build_filename (out, name, NULL);
 	char *text = NULL;
-	gint64 until = g_get_monotonic_time () + 20 * G_USEC_PER_SEC;
+	gint64 until = test_deadline (20);
 
 	while (!g_file_get_contents (path, &text, NULL, NULL) && g_get_monotonic_time () < until) {
 		while (g_main_context_iteration (NULL, FALSE)) {
