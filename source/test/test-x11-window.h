@@ -1,4 +1,4 @@
-/* Finding and closing a started program's window through X. */
+/* Finding, reading and closing a started program's window through X. */
 
 #ifndef TEST_X11_WINDOW_H
 #define TEST_X11_WINDOW_H
@@ -39,20 +39,23 @@ test_x11_owns (Display *display, Window window, Atom pid_atom, GPid pid)
 	       attributes.map_state == IsViewable;
 }
 
-/* The mapped top-level window pid owns, or None. */
-static inline Window
-test_x11_window_of (Display *display, GPid pid)
+/* How many mapped top-level windows pid has, a menu on show among them. first gets the first of them, and can be NULL. */
+static inline int
+test_x11_windows_of (Display *display, GPid pid, Window *first)
 {
 	Window root, parent, *children = NULL;
-	Window found = None;
+	Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
 	unsigned int n = 0, i;
+	int found = 0;
 
+	XSync (display, False);
 	if (XQueryTree (display, DefaultRootWindow (display), &root, &parent, &children, &n)) {
-		Atom pid_atom = XInternAtom (display, "_NET_WM_PID", False);
-
-		for (i = 0; i < n && found == None; i++) {
+		for (i = 0; i < n; i++) {
 			if (test_x11_owns (display, children[i], pid_atom, pid)) {
-				found = children[i];
+				if (found == 0 && first != NULL) {
+					*first = children[i];
+				}
+				found++;
 			}
 		}
 		if (children != NULL) {
@@ -61,6 +64,37 @@ test_x11_window_of (Display *display, GPid pid)
 	}
 
 	return found;
+}
+
+/* The mapped top-level window pid owns, or None. */
+static inline Window
+test_x11_window_of (Display *display, GPid pid)
+{
+	Window found = None;
+
+	test_x11_windows_of (display, pid, &found);
+	return found;
+}
+
+/* The window's title, or NULL. Returns: (transfer full) (nullable): free with g_free */
+static inline char *
+test_x11_title (Display *display, Window window)
+{
+	Atom type;
+	int format;
+	unsigned long count, after;
+	unsigned char *data = NULL;
+	char *title = NULL;
+
+	if (XGetWindowProperty (display, window, XInternAtom (display, "_NET_WM_NAME", False), 0, 1024, False, XInternAtom (display, "UTF8_STRING", False),
+				&type, &format, &count, &after, &data) == Success && data != NULL) {
+		title = g_strndup ((const char *) data, count);
+	}
+	if (data != NULL) {
+		XFree (data);
+	}
+
+	return title;
 }
 
 /* What the window manager sends when the close button is clicked. */

@@ -40,6 +40,10 @@
 #include <gtk/gtk.h>
 #include <eel/eel-canvas.h>
 
+#include "test-probe-icons.h"
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 /* Long enough for the first tooltip's delay, with room to spare. */
 #define HOVER_TICKS 15
 /* A tip that should show gets this long on a loaded box, hovered again each HOVER_TICKS. */
@@ -51,8 +55,6 @@ typedef enum {
 	TIP_ICON,
 	TIP_ROW,
 } Tip;
-
-static const char *tip_names[] = { "a toolbar button", "a place", "an icon", "a list row" };
 
 static FILE       *out;
 static char       *folder_name;
@@ -67,65 +69,29 @@ static int         asks;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	gboolean    with_tooltip;
-	GtkWidget  *found;
-} Find;
-
+/* The first button on screen that has a tooltip of its own, or NULL. */
 static void
-find_cb (GtkWidget *widget, gpointer data)
+button_with_tip (GtkWidget *widget, gpointer data)
 {
-	Find *find = data;
-	char *text;
+	GtkWidget **found = data;
 
-	if (find->found != NULL) {
+	if (*found != NULL) {
 		return;
 	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		text = find->with_tooltip ? gtk_widget_get_tooltip_text (widget) : NULL;
-		if (!find->with_tooltip || (text != NULL && *text != '\0')) {
-			find->found = widget;
-		}
-		g_free (text);
-		if (find->found != NULL) {
+	if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget)) {
+		g_autofree char *text = gtk_widget_get_tooltip_text (widget);
+
+		if (text != NULL && *text != '\0') {
+			*found = widget;
 			return;
 		}
 	}
 	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
+		gtk_container_forall (GTK_CONTAINER (widget), button_with_tip, data);
 	}
-}
-
-static GtkWidget *
-find_in (GtkWidget *top, const char *type_name, gboolean with_tooltip)
-{
-	Find find = { type_name, with_tooltip, NULL };
-
-	if (top != NULL) {
-		find_cb (top, &find);
-	}
-	return find.found;
-}
-
-static GtkWidget *
-view_child (void)
-{
-	GtkWidget *view = find_in (window, "NemoView", FALSE);
-
-	return view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
 }
 
 static gboolean
@@ -173,78 +139,84 @@ tree_row_point (GtkTreeView *tree, const char *path_text, int *x, int *y)
 	return TRUE;
 }
 
+/* Each gives the widget to point at and the place in it, or NULL when there's none. */
+
+static GtkWidget *
+button_point (int *x, int *y)
+{
+	GtkWidget *toolbar = test_probe_find (window, "GtkToolbar", TRUE);
+	GtkWidget *button = NULL;
+
+	if (toolbar != NULL) {
+		button_with_tip (toolbar, &button);
+	}
+	if (button != NULL) {
+		*x = gtk_widget_get_allocated_width (button) / 2;
+		*y = gtk_widget_get_allocated_height (button) / 2;
+	}
+	return button;
+}
+
+/* The first place under the first heading. */
+static GtkWidget *
+place_point (int *x, int *y)
+{
+	GtkWidget *side = test_probe_find (window, "NemoPlacesSidebar", TRUE);
+	GtkWidget *places = side != NULL ? test_probe_find (side, "GtkTreeView", TRUE) : NULL;
+
+	return places != NULL && tree_row_point (GTK_TREE_VIEW (places), "0:0", x, y) ? places : NULL;
+}
+
+static GtkWidget *
+icon_point (int *x, int *y)
+{
+	GtkWidget *pane = test_probe_view (window, FALSE);
+	EelCanvasItem *item = pane != NULL ? test_probe_icon_item (pane, 0) : NULL;
+
+	if (item == NULL) {
+		return NULL;
+	}
+	*x = (int) ((item->x1 + item->x2) / 2) - (int) gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (pane)));
+	*y = (int) (item->y1 + (item->y2 - item->y1) / 3) - (int) gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (pane)));
+	return pane;
+}
+
+static GtkWidget *
+row_point (int *x, int *y)
+{
+	GtkWidget *list = test_probe_view (window, TRUE);
+
+	return list != NULL && tree_row_point (GTK_TREE_VIEW (list), "0", x, y) ? list : NULL;
+}
+
+/* By Tip. */
+static const struct {
+	const char *name;
+	GtkWidget *(*point) (int *x, int *y);
+} tips[] = {
+	{ "a toolbar button", button_point },
+	{ "a place", place_point },
+	{ "an icon", icon_point },
+	{ "a list row", row_point },
+};
+
 /* Puts the pointer over the thing, or says why not. */
-static gboolean
+static void
 hover (Tip tip)
 {
-	GtkWidget *widget = NULL;
 	int x = 0, y = 0;
-	char *line;
-
-	switch (tip) {
-	case TIP_BUTTON:
-		widget = find_in (find_in (window, "GtkToolbar", FALSE), "GtkButton", TRUE);
-		if (widget != NULL) {
-			x = gtk_widget_get_allocated_width (widget) / 2;
-			y = gtk_widget_get_allocated_height (widget) / 2;
-		}
-		break;
-	case TIP_PLACE:
-		widget = find_in (find_in (window, "NemoPlacesSidebar", FALSE), "GtkTreeView", FALSE);
-		/* The first place under the first heading. */
-		if (widget != NULL && !tree_row_point (GTK_TREE_VIEW (widget), "0:0", &x, &y)) {
-			widget = NULL;
-		}
-		break;
-	case TIP_ICON: {
-		GtkWidget *pane = view_child ();
-		AtkObject *accessible, *child;
-		GObject *object;
-
-		if (pane == NULL || !is_a (pane, "NemoIconContainer")) {
-			break;
-		}
-		accessible = gtk_widget_get_accessible (pane);
-		if (atk_object_get_n_accessible_children (accessible) < 1) {
-			break;
-		}
-		child = atk_object_ref_accessible_child (accessible, 0);
-		object = ATK_IS_GOBJECT_ACCESSIBLE (child) ?
-			atk_gobject_accessible_get_object (ATK_GOBJECT_ACCESSIBLE (child)) : NULL;
-		if (object != NULL && g_type_is_a (G_OBJECT_TYPE (object), g_type_from_name ("EelCanvasItem"))) {
-			EelCanvasItem *item = (EelCanvasItem *) object;
-			int sx = (int) gtk_adjustment_get_value (gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (pane)));
-			int sy = (int) gtk_adjustment_get_value (gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (pane)));
-
-			widget = pane;
-			x = (int) ((item->x1 + item->x2) / 2) - sx;
-			y = (int) (item->y1 + (item->y2 - item->y1) / 3) - sy;
-		}
-		g_object_unref (child);
-		break;
-	}
-	case TIP_ROW:
-		widget = find_in (view_child (), "GtkTreeView", FALSE);
-		if (widget == NULL && is_a (view_child (), "GtkTreeView")) {
-			widget = view_child ();
-		}
-		if (widget != NULL && !tree_row_point (GTK_TREE_VIEW (widget), "0", &x, &y)) {
-			widget = NULL;
-		}
-		break;
-	}
+	GtkWidget *widget = tips[tip].point (&x, &y);
 
 	if (widget == NULL) {
-		line = g_strdup_printf ("found %s to point at", tip_names[tip]);
+		g_autofree char *line = g_strdup_printf ("found %s to point at", tips[tip].name);
+
 		report (FALSE, line);
-		g_free (line);
-		return FALSE;
+		return;
 	}
 
 	/* From one side then the other, so it is a move GTK sees. */
 	warp_to (widget, x - 2, y);
 	warp_to (widget, x, y);
-	return TRUE;
 }
 
 static void
@@ -253,10 +225,10 @@ check_tip (Tip tip, gboolean focused)
 	char *line;
 
 	if (focused) {
-		line = g_strdup_printf ("%s shows its tooltip with the window focused", tip_names[tip]);
+		line = g_strdup_printf ("%s shows its tooltip with the window focused", tips[tip].name);
 		report (tooltip_showing (), line);
 	} else {
-		line = g_strdup_printf ("%s shows no tooltip with another program focused", tip_names[tip]);
+		line = g_strdup_printf ("%s shows no tooltip with another program focused", tips[tip].name);
 		report (!tooltip_showing (), line);
 	}
 	g_free (line);
@@ -281,13 +253,9 @@ shown_yet (Tip tip, int since)
 static gboolean
 list_has_rows (void)
 {
-	GtkWidget *tree = find_in (view_child (), "GtkTreeView", FALSE);
 	int x, y;
 
-	if (tree == NULL && is_a (view_child (), "GtkTreeView")) {
-		tree = view_child ();
-	}
-	return tree != NULL && tree_row_point (GTK_TREE_VIEW (tree), "0", &x, &y);
+	return row_point (&x, &y) != NULL;
 }
 
 static void
@@ -304,8 +272,7 @@ static void
 finish (void)
 {
 	stop_thief ();
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 }
 
 static gboolean
@@ -352,12 +319,11 @@ next_step (void)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	GList *toplevels, *l;
 	const char *title;
 	int since = waited - step_at;
 	GtkWidget *pane;
 
-	if (++waited > 800) {
+	if (++waited > test_probe_limit (800)) {
 		report (FALSE, "the steps finished in time");
 		finish ();
 		return G_SOURCE_REMOVE;
@@ -365,18 +331,10 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	switch (step) {
 	case WAIT_WINDOW:
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		pane = view_child ();
-		if (title == NULL || !g_str_has_prefix (title, folder_name) || pane == NULL ||
-		    !is_a (pane, "NemoIconContainer") ||
-		    atk_object_get_n_accessible_children (gtk_widget_get_accessible (pane)) < 3) {
+		pane = window != NULL ? test_probe_view (window, FALSE) : NULL;
+		if (title == NULL || !g_str_has_prefix (title, folder_name) || pane == NULL || test_probe_item_count (pane) < 3) {
 			return G_SOURCE_CONTINUE;
 		}
 		next_step ();
@@ -498,21 +456,13 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_TIP_OUT");
-
 	folder_name = g_strdup (g_getenv ("NEMO_TIP_FOLDER"));
 	thief = g_strdup (g_getenv ("NEMO_TIP_THIEF"));
-	if (path == NULL || folder_name == NULL || thief == NULL) {
+	if (folder_name == NULL || thief == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* Anything the program starts loads this too. */
-	g_unsetenv ("NEMO_TIP_OUT");
-	g_unsetenv ("NEMO_TIP_FOLDER");
-	g_unsetenv ("LD_PRELOAD");
-	if (out == NULL) {
-		return;
+	out = test_probe_open ("NEMO_TIP_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	g_timeout_add (100, tick, NULL);
 }

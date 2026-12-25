@@ -63,6 +63,7 @@
 #include "test-preload.h"
 #include "test-scratch.h"
 #include "test-x11-window.h"
+#include "test-xtest.h"
 #include "test-check.h"
 
 #if defined (__linux__) || defined (__FreeBSD__)
@@ -82,42 +83,10 @@ static Display *display;
 static gboolean
 title_shows (Window window, const char *folder)
 {
-	Atom type;
-	int format;
-	unsigned long count, after;
-	unsigned char *data = NULL;
+	g_autofree char *title = test_x11_title (display, window);
 	size_t len = strlen (folder);
-	gboolean shows = FALSE;
 
-	if (XGetWindowProperty (display, window, XInternAtom (display, "_NET_WM_NAME", False),
-				0, 1024, False, XInternAtom (display, "UTF8_STRING", False),
-				&type, &format, &count, &after, &data) == Success && data != NULL) {
-		shows = count >= len && strncmp ((const char *) data, folder, len) == 0 &&
-			(count == len || data[len] == ' ');
-	}
-	if (data != NULL) {
-		XFree (data);
-	}
-
-	return shows;
-}
-
-static void
-press (KeySym modifier, KeySym key)
-{
-	KeyCode mod_code = modifier != NoSymbol ? XKeysymToKeycode (display, modifier) : 0;
-	KeyCode key_code = XKeysymToKeycode (display, key);
-
-	if (mod_code != 0) {
-		XTestFakeKeyEvent (display, mod_code, True, CurrentTime);
-	}
-	XTestFakeKeyEvent (display, key_code, True, CurrentTime);
-	XTestFakeKeyEvent (display, key_code, False, CurrentTime);
-	if (mod_code != 0) {
-		XTestFakeKeyEvent (display, mod_code, False, CurrentTime);
-	}
-	XFlush (display);
-	g_usleep (300 * 1000);
+	return title != NULL && strncmp (title, folder, len) == 0 && (title[len] == '\0' || title[len] == ' ');
 }
 
 static void
@@ -401,7 +370,7 @@ close_one_tab (const Tabs *tabs, Window window)
 	for (tries = 0; tries < 2 && destroyed_views (tabs->report) == 0 && test_alive (tabs->pid); tries++) {
 		gint64 end;
 
-		press (XK_Control_L, XK_w);
+		test_xtest_press (display, XK_Control_L, XK_w);
 		end = test_deadline (10);
 		while (g_get_monotonic_time () < end && destroyed_views (tabs->report) == 0 && test_alive (tabs->pid)) {
 			g_usleep (100 * 1000);

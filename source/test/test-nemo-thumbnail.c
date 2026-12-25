@@ -17,6 +17,8 @@
 #include <libnemo-private/nemo-config.h>
 #include <libnemo-private/nemo-desktop-thumbnail.h>
 
+#include "test-mime.h"
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -45,40 +47,23 @@ write_thumbnailer (const char *name, const char *contents)
 static char *
 self_command (const char *self)
 {
-	char *absolute = g_canonicalize_filename (self, NULL);
-	char *command;
-	gsize i;
+	g_autofree char *absolute = g_canonicalize_filename (self, NULL);
 
-	for (i = 0; absolute[i] != '\0'; i++) {
-		if (absolute[i] == '\\')
-			absolute[i] = '/';
-	}
+	g_strdelimit (absolute, "\\", '/');
 
-	command = g_strdup_printf ("\"%s\" --hang %%i %%o", absolute);
-	g_free (absolute);
-
-	return command;
+	return g_strdup_printf ("\"%s\" --hang %%i %%o", absolute);
 }
 
 /* Writes a png of the given size and hands back its uri. */
 static char *
 write_image (const char *name, int width, int height)
 {
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
-	char *path = g_build_filename (work_dir, name, NULL);
-	char *uri;
+	g_autofree char *path = g_build_filename (work_dir, name, NULL);
 
-	gdk_pixbuf_fill (pixbuf, 0x336699ff);
-	gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL);
-	g_object_unref (pixbuf);
+	test_picture_save (path, "png", width, height, 0x336699ff);
 
-	uri = g_filename_to_uri (path, NULL, NULL);
-	g_free (path);
-
-	return uri;
+	return g_filename_to_uri (path, NULL, NULL);
 }
-
-/* a helper that never exits */
 
 static void
 test_hung_thumbnailer (const char *self)
@@ -124,8 +109,6 @@ test_hung_thumbnailer (const char *self)
 	g_free (entry);
 }
 
-/* an image whose short side rounds to zero */
-
 static void
 test_thin_image (void)
 {
@@ -152,8 +135,6 @@ test_thin_image (void)
 	g_object_unref (factory);
 }
 
-/* a .thumbnailer that goes bad under the monitor */
-
 static void
 test_thumbnailer_reload (void)
 {
@@ -174,7 +155,7 @@ test_thumbnailer_reload (void)
 	 * node is freed underneath the walk that found it. */
 	write_thumbnailer ("reload.thumbnailer", "not a key file at all\n");
 
-	deadline = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
+	deadline = test_deadline (10);
 	while (g_get_monotonic_time () < deadline) {
 		g_main_context_iteration (NULL, FALSE);
 
@@ -196,7 +177,6 @@ test_thumbnailer_reload (void)
    not doubled, is no reason to skip the check. On Windows that path is read
    as written, so it is skipped for naming no program, and one naming a real
    program the same way is used. */
-
 static void
 test_unreadable_try_exec (const char *self)
 {
@@ -246,80 +226,6 @@ test_unreadable_try_exec (const char *self)
 	g_free (uri);
 }
 
-/* gdk-pixbuf sniffs image types through GIO here, so an untyped loader needs the
- * shared mime database. Hiding that away along with the box's own thumbnailers
- * made the one image this test reads back fail to load, which read as a
- * thumbnailer defect. Windows has no such database and doesn't want one.
- */
-#ifndef G_OS_WIN32
-static void
-link_mime_database (const char *tmp)
-{
-	const char *dirs = g_getenv ("XDG_DATA_DIRS");
-	char *link = g_build_filename (tmp, "mime", NULL);
-	GError *error = NULL;
-	char *search;
-	char **list;
-	gboolean linked = FALSE;
-	int i;
-
-	search = g_strjoin (G_SEARCHPATH_SEPARATOR_S,
-			    dirs != NULL ? dirs : "",
-			    "/usr/local/share", "/usr/share", NULL);
-	list = g_strsplit (search, G_SEARCHPATH_SEPARATOR_S, -1);
-
-	for (i = 0; list[i] != NULL && !linked; i++) {
-		char *probe, *from;
-		GFile *at;
-
-		if (list[i][0] == '\0') {
-			continue;
-		}
-
-		/* Ask for the one type this test needs rather than for the
-		   database as a whole. Half a database is a real thing to find -
-		   installing anything from source leaves one under
-		   /usr/local/share - and it satisfies every weaker test. */
-		probe = g_build_filename (list[i], "mime", "image", "png.xml", NULL);
-		if (g_file_test (probe, G_FILE_TEST_EXISTS)) {
-			from = g_build_filename (list[i], "mime", NULL);
-			at = g_file_new_for_path (link);
-			g_clear_error (&error);
-			linked = g_file_make_symbolic_link (at, from, NULL, &error);
-			g_object_unref (at);
-			g_free (from);
-		}
-		g_free (probe);
-	}
-
-	if (!linked) {
-		g_printerr ("no shared mime database reached (%s); images will not load\n",
-			    error != NULL ? error->message : "none found");
-	}
-
-	g_clear_error (&error);
-	g_strfreev (list);
-	g_free (search);
-	g_free (link);
-}
-#endif
-
-static gboolean
-want (const char *name, int argc, char *argv[])
-{
-	int i;
-
-	if (argc < 2)
-		return TRUE;
-
-	for (i = 1; i < argc; i++) {
-		if (g_strcmp0 (argv[i], name) == 0)
-			return TRUE;
-	}
-
-	return FALSE;
-}
-
 int
 main (int argc, char *argv[])
 {
@@ -334,30 +240,25 @@ main (int argc, char *argv[])
 
 	/* Set before any glib call that would cache the real ones. */
 	tmp = test_scratch_config_home ("nemo-thumbnail-test-XXXXXX");
-	g_setenv ("XDG_DATA_HOME", tmp, TRUE);
-#ifndef G_OS_WIN32
-	link_mime_database (tmp);
-#endif
+	test_mime_link (tmp, "image/png.xml");
 	g_setenv ("XDG_DATA_DIRS", tmp, TRUE);
-	g_setenv ("XDG_CACHE_HOME", tmp, TRUE);
 
 	thumbnailers_dir = g_build_filename (tmp, "thumbnailers", NULL);
 	work_dir = g_build_filename (tmp, "files", NULL);
 	g_mkdir_with_parents (thumbnailers_dir, 0755);
 	g_mkdir_with_parents (work_dir, 0755);
 
-	gtk_init (&argc, &argv);
+	if (!gtk_init_check (&argc, &argv)) {
+		g_print ("SKIP: no display\n");
+		return 77;
+	}
 	g_log_set_always_fatal (G_LOG_LEVEL_CRITICAL);
 	nemo_config_init ();
 
-	if (want ("hang", argc, argv))
-		test_hung_thumbnailer (self);
-	if (want ("thin", argc, argv))
-		test_thin_image ();
-	if (want ("reload", argc, argv))
-		test_thumbnailer_reload ();
-	if (want ("badtry", argc, argv))
-		test_unreadable_try_exec (self);
+	test_hung_thumbnailer (self);
+	test_thin_image ();
+	test_thumbnailer_reload ();
+	test_unreadable_try_exec (self);
 
 	nemo_config_shutdown ();
 	g_free (thumbnailers_dir);
@@ -365,8 +266,9 @@ main (int argc, char *argv[])
 	g_free (tmp);
 	g_free (self);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail: all checks passed\n");
+	}
 
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -49,18 +49,18 @@
 #include <libnemo-private/nemo-launch-win32.h>
 #include <libnemo-private/nemo-progress-info.h>
 #include <libnemo-private/nemo-progress-info-manager.h>
-#include <libnemo-private/nemo-query.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
 
 #include "test-gui.h"
+#include "test-main-loop.h"
 #include "test-scratch.h"
+#include "test-search.h"
 #include "test-check.h"
 
 #define JOB_SECONDS 20
 
 static char *scratch;
 static GtkWidget *window;
-static gboolean job_done;
 static gboolean job_ok;
 static NemoProgressInfo *stopping;
 static gint64 stopped_at;
@@ -93,6 +93,20 @@ ours (const char *tool)
 	return reported (tool, started_here);
 }
 
+/* No window for it, no bytes on its stdin, and started by this program. */
+static gboolean
+ran_quietly (const char *tool)
+{
+	g_autofree char *text = NULL;
+
+	if (reported (tool, "window=0") && reported (tool, "bytes=0") && ours (tool)) {
+		return TRUE;
+	}
+	text = report_of (tool);
+	g_printerr ("  wanted window=0, bytes=0 and %s, %s said:\n%s", started_here, tool, text);
+	return FALSE;
+}
+
 static void
 forget_report (const char *tool)
 {
@@ -106,7 +120,6 @@ static void
 archive_done (G_GNUC_UNUSED GFile *file, gboolean success, G_GNUC_UNUSED gpointer data)
 {
 	job_ok = success;
-	job_done = TRUE;
 	gtk_main_quit ();
 }
 
@@ -114,27 +127,7 @@ static void
 extract_done (G_GNUC_UNUSED GFile *dir, gboolean success, G_GNUC_UNUSED gpointer data)
 {
 	job_ok = success;
-	job_done = TRUE;
 	gtk_main_quit ();
-}
-
-static gboolean
-give_up (G_GNUC_UNUSED gpointer data)
-{
-	gtk_main_quit ();
-	return G_SOURCE_REMOVE;
-}
-
-static void
-wait_for_job (void)
-{
-	guint timeout = g_timeout_add_seconds (JOB_SECONDS, give_up, NULL);
-
-	gtk_main ();
-	if (job_done) {
-		g_source_remove (timeout);
-	}
-	check (job_done);
 }
 
 static gboolean
@@ -152,9 +145,9 @@ compress_locked (const char *name, const char *password)
 	options.password = g_strdup (password);
 	check (nemo_archive_pick_backend (options.format, &options) == NEMO_ARCHIVE_BACKEND_RAR);
 
-	job_done = job_ok = FALSE;
+	job_ok = FALSE;
 	nemo_archive_create (sources, to, &options, GTK_WINDOW (window), archive_done, NULL);
-	wait_for_job ();
+	test_main_until (JOB_SECONDS, name);
 
 	nemo_archive_options_clear (&options);
 	g_list_free (sources);
@@ -238,11 +231,9 @@ check_compress (void)
 
 	forget_report ("rar");
 	check (compress ("one.rar"));
-	check (reported ("rar", "window=0"));
-	check (reported ("rar", "bytes=0"));
+	check (ran_quietly ("rar"));
 	check (reported ("rar", cwd));
 	check (reported ("rar", "arg=a"));
-	check (ours ("rar"));
 	g_free (test_take_messages ());
 
 	/* Both outputs end up in the error, which is all a tool has to say why. */
@@ -332,36 +323,13 @@ check_extract (void)
 	archives = g_list_append (NULL, archive);
 
 	forget_report ("unrar");
-	job_done = FALSE;
 	nemo_extract_files (archives, dest, NEMO_EXTRACT_HERE, GTK_WINDOW (window), extract_done, NULL);
-	wait_for_job ();
+	test_main_until (JOB_SECONDS, "unpacking");
 	g_list_free (archives);
 	g_free (test_take_messages ());
 
-	check (reported ("unrar", "window=0"));
-	check (reported ("unrar", "bytes=0"));
+	check (ran_quietly ("unrar"));
 	check (reported ("unrar", "arg=x"));
-	check (ours ("unrar"));
-}
-
-static gboolean search_done;
-static GList *found;
-
-static void
-hits_added (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	for (GList *l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-
-		found = g_list_prepend (found, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static void
-search_finished (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	search_done = TRUE;
 }
 
 /* The converter's output is what the search reads, so finding the word
@@ -372,40 +340,22 @@ check_search (const char *ext, const char *tool)
 	g_autofree char *docs = g_build_filename (scratch, ext, NULL);
 	g_autofree char *base = g_strconcat ("t.", ext, NULL);
 	g_autofree char *doc = g_build_filename (docs, base, NULL);
-	g_autofree char *uri = g_filename_to_uri (docs, NULL, NULL);
-	NemoSearchEngine *engine = nemo_search_engine_advanced_new ();
-	NemoQuery *query = nemo_query_new ();
-	int spins = 0;
+	g_auto (GStrv) found = NULL;
+	NemoQuery *query;
 
-	search_done = FALSE;
 	check (g_mkdir (docs, 0755) == 0);
 	/* Not text, or it would be read without the converter. A type no
 	   bundled converter handles, so only ours is tried. */
 	check (g_file_set_contents (doc, "\xd0\xcf\x11\xe0\0\0\0\0", 8, NULL));
 	g_setenv ("NEMO_FAKE_TOOL_SAYS", "alpha november zulu", TRUE);
 
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (search_finished), NULL);
-	nemo_query_set_location (query, uri);
+	query = test_search_query (docs);
 	nemo_query_set_content_pattern (query, "november");
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
+	found = test_search_run (nemo_search_engine_advanced_new (), query, 20);
 
-	nemo_search_engine_start (engine);
-	while (!search_done && spins++ < 2000) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
+	check (test_search_count (found) == 1 && test_search_found (found, base));
+	check (ran_quietly (tool));
 
-	check (search_done);
-	check (g_list_length (found) == 1 && g_strcmp0 (found->data, base) == 0);
-	check (reported (tool, "window=0"));
-	check (reported (tool, "bytes=0"));
-	check (ours (tool));
-
-	g_list_free_full (found, g_free);
-	found = NULL;
-	g_object_unref (engine);
 	g_unsetenv ("NEMO_FAKE_TOOL_SAYS");
 }
 
@@ -487,14 +437,67 @@ write_text (const char *dir, const char *name, const char *text)
 	check (g_file_set_contents (path, text, -1, NULL));
 }
 
+/* The stand-ins, first on PATH. */
+typedef struct {
+	char *rar;
+	char *converter, *converter2;
+	char *thumb, *thumb2;
+} Tools;
+
+static void
+place_tools (Tools *tools, const char *fake)
+{
+	/* A space in the folder, so each program's path has to be quoted. */
+	g_autofree char *bin = g_build_filename (scratch, "tool bin", NULL);
+	g_autofree char *path = g_strconcat (bin, ";", g_getenv ("PATH"), NULL);
+
+	check (g_mkdir (bin, 0755) == 0);
+	tools->rar = place_tool (fake, bin, "rar");
+	/* Unpacking looks for this one first, and a real one may be on PATH. */
+	g_free (place_tool (fake, bin, "unrar"));
+	tools->converter = place_tool (fake, bin, "nemo-fake-to-txt");
+	tools->converter2 = place_tool (fake, bin, "nemo-fake2-to-txt");
+	tools->thumb = place_tool (fake, bin, "fake-thumb");
+	tools->thumb2 = place_tool (fake, bin, "fake-thumb2");
+	g_setenv ("PATH", path, TRUE);
+}
+
+static void
+write_search_helpers (const Tools *tools)
+{
+	/* A Windows path as written there, in TryExec and in Exec. The folder has
+	   a space, so Exec quotes it. */
+	g_autofree char *dir = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "search-helpers", NULL);
+	g_autofree char *plain = g_strdup_printf ("[Nemo Search Helper]\nTryExec=%s;\nExec=\"%s\" %%s\n"
+						  "MimeType=application/x-ext-nemofake;\nPriority=100\n", tools->converter, tools->converter);
+	/* One already written with each backslash doubled, as GKeyFile wants. */
+	g_auto (GStrv) parts = g_strsplit (tools->converter2, "\\", -1);
+	g_autofree char *doubled = g_strjoinv ("\\\\", parts);
+	g_autofree char *second = g_strdup_printf ("[Nemo Search Helper]\nTryExec=%s;\nExec=\"%s\" %%s\n"
+						   "MimeType=application/x-ext-nemofake2;\nPriority=100\n", doubled, doubled);
+
+	write_text (dir, "fake.nemo_search_helper", plain);
+	write_text (dir, "fake2.nemo_search_helper", second);
+}
+
+/* A bare name, as the bundled thumbnailers have, and a full path. */
+static void
+write_thumbnailers (const Tools *tools)
+{
+	g_autofree char *dir = g_build_filename (g_get_user_data_dir (), "thumbnailers", NULL);
+	g_autofree char *by_path = g_strdup_printf ("[Thumbnailer Entry]\nTryExec=%s\nExec=\"%s\" %%i %%o\n"
+						    "MimeType=application/x-nemo-fake2;\n", tools->thumb2, tools->thumb2);
+
+	write_text (dir, "fake.thumbnailer", "[Thumbnailer Entry]\nExec=fake-thumb %i %o\nMimeType=application/x-nemo-fake;\n");
+	write_text (dir, "fake2.thumbnailer", by_path);
+}
+
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *bin = NULL, *rar = NULL, *converter = NULL, *thumb = NULL;
-	g_autofree char *converter2 = NULL, *thumb2 = NULL, *doubled = NULL;
-	g_autofree char *path = NULL, *dir = NULL, *text = NULL, *files = NULL;
-	g_auto (GStrv) parts = NULL;
+	g_autofree char *files = NULL;
 	g_autofree char *self = NULL;
+	Tools tools = { 0 };
 	NemoProgressInfoManager *manager;
 
 	if (argc < 2) {
@@ -508,57 +511,15 @@ main (int argc, char *argv[])
 
 	/* Before anything caches the real data folders. */
 	scratch = test_scratch_config_home ("nemo-tool-start-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("FAIL: no scratch folder\n");
-		return 1;
-	}
-	/* GLib's user data folder on Windows is the real Local AppData unless
-	   this is set, and the helper and thumbnailer files go there. */
-	g_setenv ("XDG_DATA_HOME", scratch, TRUE);
 	g_setenv ("NEMO_FAKE_TOOL_DIR", scratch, TRUE);
 	/* Unpacking clears its own staging folder, which the guard would ask about. */
 	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
 
-	/* A space in the folder, so each program's path has to be quoted. */
-	bin = g_build_filename (scratch, "tool bin", NULL);
-	check (g_mkdir (bin, 0755) == 0);
-	rar = place_tool (argv[1], bin, "rar");
-	/* Unpacking looks for this one first, and a real one may be on PATH. */
-	g_free (place_tool (argv[1], bin, "unrar"));
-	converter = place_tool (argv[1], bin, "nemo-fake-to-txt");
-	converter2 = place_tool (argv[1], bin, "nemo-fake2-to-txt");
-	thumb = place_tool (argv[1], bin, "fake-thumb");
-	thumb2 = place_tool (argv[1], bin, "fake-thumb2");
-	path = g_strconcat (bin, ";", g_getenv ("PATH"), NULL);
-	g_setenv ("PATH", path, TRUE);
-
+	place_tools (&tools, argv[1]);
 	files = g_build_filename (scratch, "files", NULL);
 	write_text (files, "a.txt", "some text");
-
-	/* A Windows path as written there, in TryExec and in Exec. The folder has
-	   a space, so Exec quotes it. */
-	dir = g_build_filename (g_get_user_data_dir (), NEMO_APP_SLUG, "search-helpers", NULL);
-	text = g_strdup_printf ("[Nemo Search Helper]\nTryExec=%s;\nExec=\"%s\" %%s\n"
-				"MimeType=application/x-ext-nemofake;\nPriority=100\n", converter, converter);
-	write_text (dir, "fake.nemo_search_helper", text);
-	g_free (text);
-
-	/* One already written with each backslash doubled, as GKeyFile wants. */
-	parts = g_strsplit (converter2, "\\", -1);
-	doubled = g_strjoinv ("\\\\", parts);
-	text = g_strdup_printf ("[Nemo Search Helper]\nTryExec=%s;\nExec=\"%s\" %%s\n"
-				"MimeType=application/x-ext-nemofake2;\nPriority=100\n", doubled, doubled);
-	write_text (dir, "fake2.nemo_search_helper", text);
-	g_free (text);
-	g_free (dir);
-
-	/* A bare name, as the bundled thumbnailers have, and a full path. */
-	dir = g_build_filename (g_get_user_data_dir (), "thumbnailers", NULL);
-	write_text (dir, "fake.thumbnailer",
-		    "[Thumbnailer Entry]\nExec=fake-thumb %i %o\nMimeType=application/x-nemo-fake;\n");
-	text = g_strdup_printf ("[Thumbnailer Entry]\nTryExec=%s\nExec=\"%s\" %%i %%o\n"
-				"MimeType=application/x-nemo-fake2;\n", thumb2, thumb2);
-	write_text (dir, "fake2.thumbnailer", text);
+	write_search_helpers (&tools);
+	write_thumbnailers (&tools);
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
@@ -586,11 +547,16 @@ main (int argc, char *argv[])
 	g_print ("thumbnailer by full path\n");
 	check_thumbnailer ("application/x-nemo-fake2", "fake-thumb2");
 	g_print ("a helper that will not start\n");
-	check_failed_start (thumb);
+	check_failed_start (tools.thumb);
 
 	/* Only goes once nothing runs from it, so the stopped one has ended. */
-	check (g_remove (rar) == 0);
+	check (g_remove (tools.rar) == 0);
 
+	g_free (tools.rar);
+	g_free (tools.converter);
+	g_free (tools.converter2);
+	g_free (tools.thumb);
+	g_free (tools.thumb2);
 	gtk_widget_destroy (window);
 	g_object_unref (manager);
 

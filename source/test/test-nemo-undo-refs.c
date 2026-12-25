@@ -14,36 +14,14 @@
 #include <libnemo-private/nemo-file-undo-manager.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
-static gboolean finished;
-
+/* What's queued behind a callback, where the record's last ref can go. */
 static void
-op_done (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED GFile *result, GError *error,
-	 G_GNUC_UNUSED gpointer data)
+run_queued (void)
 {
-	if (error != NULL) {
-		g_printerr ("  op failed: %s\n", error->message);
-	}
-	finished = TRUE;
-}
-
-static void
-info_ready (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
-{
-	finished = TRUE;
-}
-
-static void
-spin (void)
-{
-	for (int spins = 0; !finished && spins < 5000; spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (finished);
-	/* Let anything queued behind the callback run too. */
 	while (g_main_context_iteration (NULL, FALSE)) {
 	}
 }
@@ -54,9 +32,8 @@ loaded_file (const char *path)
 	g_autoptr (GFile) location = g_file_new_for_path (path);
 	NemoFile *file = nemo_file_get (location);
 
-	finished = FALSE;
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO, info_ready, NULL);
-	spin ();
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO);
+	run_queued ();
 	return file;
 }
 
@@ -113,10 +90,11 @@ main (int argc, char **argv)
 	g_autofree char *path = NULL;
 	g_autofree char *renamed = NULL;
 	char *id;
+	TestFileChange *change;
 	NemoFile *file;
 	gid_t gid;
 
-	if (home == NULL || root == NULL) {
+	if (root == NULL) {
 		g_printerr ("FAIL: could not make a temp dir\n");
 		return EXIT_FAILURE;
 	}
@@ -129,24 +107,26 @@ main (int argc, char **argv)
 
 	file = loaded_file (path);
 	nemo_file_undo_manager_set_action (NULL);
-	finished = FALSE;
-	nemo_file_rename (file, "after.txt", op_done, NULL);
-	spin ();
+	check (test_file_rename (file, "after.txt"));
+	run_queued ();
 	check_record ("rename");
 	nemo_file_unref (file);
 
 	file = loaded_file (renamed);
 	nemo_file_undo_manager_set_action (NULL);
-	finished = FALSE;
-	nemo_file_set_permissions (file, 0600, op_done, NULL);
-	spin ();
+	change = g_new0 (TestFileChange, 1);
+	nemo_file_set_permissions (file, 0600, test_file_change_cb, change);
+	check (test_file_change_wait (file, change, "the permissions"));
+	run_queued ();
 	check_record ("permissions");
 
 	if (geteuid () == 0) {
 		nemo_file_undo_manager_set_action (NULL);
-		finished = FALSE;
-		nemo_file_set_owner (file, "1", op_done, NULL);
-		spin ();
+		change = g_new0 (TestFileChange, 1);
+		nemo_file_set_owner (file, "1", test_file_change_cb, change);
+		/* Root in the test jail can't give a file away. It leaves a record all the same. */
+		test_file_change_wait (file, change, "the owner");
+		run_queued ();
 		check_record ("owner");
 	} else {
 		g_print ("not root, owner not checked\n");
@@ -158,9 +138,10 @@ main (int argc, char **argv)
 		file = loaded_file (renamed);
 		id = g_strdup_printf ("%u", (unsigned) gid);
 		nemo_file_undo_manager_set_action (NULL);
-		finished = FALSE;
-		nemo_file_set_group (file, id, op_done, NULL);
-		spin ();
+		change = g_new0 (TestFileChange, 1);
+		nemo_file_set_group (file, id, test_file_change_cb, change);
+		test_file_change_wait (file, change, "the group");
+		run_queued ();
 		check_record ("group");
 		g_free (id);
 	} else {

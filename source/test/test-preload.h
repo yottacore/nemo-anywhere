@@ -104,6 +104,12 @@ test_preload_wait (GPid pid, const char *out, guint seconds)
 		text = NULL;
 		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
 	}
+	/* The last lines can be written at exit, after the look above. */
+	if (!done) {
+		g_free (text);
+		text = NULL;
+		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
+	}
 	if (!done) {
 		g_printerr ("FAIL the probe never finished (%s)\n", test_alive (pid) ? "still running" : "the program exited");
 		failures++;
@@ -112,7 +118,7 @@ test_preload_wait (GPid pid, const char *out, guint seconds)
 	return text;
 }
 
-/* Prints the probe's "ok" and "FAIL" lines, and counts them once it's done. label can be NULL. */
+/* Prints the probe's "ok" and "FAIL" lines, and counts them once it's done. A "# " line is printed as well, and isn't a result. label can be NULL. */
 static inline void
 test_preload_results (const char *label, const char *text, int expected)
 {
@@ -129,6 +135,8 @@ test_preload_results (const char *label, const char *text, int expected)
 			g_printerr ("%s%s\n", start, lines[i]);
 			failures++;
 			results++;
+		} else if (g_str_has_prefix (lines[i], "# ")) {
+			g_printerr ("%s%s\n", start, lines[i]);
 		} else if (g_str_has_prefix (lines[i], "ok ")) {
 			g_print ("%s%s\n", start, lines[i]);
 			results++;

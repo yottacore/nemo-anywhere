@@ -1,9 +1,22 @@
-/* What a picture looks like, for the tests that load one. */
+/* A picture of one color for a test to load, and what one looks like once loaded. */
 
 #ifndef TEST_PIXBUF_H
 #define TEST_PIXBUF_H
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
+
+#include "test-check.h"
+
+/* Writes one, of a type gdk-pixbuf can save. It's a failure when that doesn't work. */
+static inline void
+test_picture_save (const char *path, const char *type, int width, int height, guint32 rgba)
+{
+	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
+
+	gdk_pixbuf_fill (pixbuf, rgba);
+	check (gdk_pixbuf_save (pixbuf, path, type, NULL, NULL));
+	g_object_unref (pixbuf);
+}
 
 /* Whether the pixel in the middle is that color, give or take slack in each part. It says what it is when not. */
 static inline gboolean

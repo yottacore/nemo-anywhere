@@ -72,33 +72,11 @@ wait_gone (GPid pid, int seconds)
 	return TRUE;
 }
 
-/* Asks the bus itself. Returns: (transfer full) (nullable): unref with g_variant_unref */
-static GVariant *
-ask_bus (const char *method, const char *argument, const char *reply_type)
-{
-	return g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, g_variant_new ("(s)", argument), G_VARIANT_TYPE (reply_type), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-}
-
-/* Pid behind a unique bus name, or 0. */
-static GPid
-owner_pid (const char *unique)
-{
-	GVariant *reply = ask_bus ("GetConnectionUnixProcessID", unique, "(u)");
-	guint32 pid = 0;
-
-	if (reply != NULL) {
-		g_variant_get (reply, "(u)", &pid);
-		g_variant_unref (reply);
-	}
-
-	return (GPid) pid;
-}
-
 /* Unique name owning org.NemoAnywhere, or NULL if nobody does. */
 static char *
 name_owner (void)
 {
-	GVariant *reply = ask_bus ("GetNameOwner", "org.NemoAnywhere", "(s)");
+	GVariant *reply = test_bus_ask (bus, "GetNameOwner", "org.NemoAnywhere", "(s)");
 	char *owner = NULL;
 
 	if (reply != NULL) {
@@ -197,7 +175,7 @@ static void
 check_open_hints (const char *held)
 {
 	const char *hints[] = { "no-equals-sign", "", "=", "EXISTING_WINDOW", NULL };
-	GPid holder = owner_pid (held);
+	GPid holder = test_bus_pid (bus, held);
 	int i;
 
 	for (i = 0; hints[i] != NULL; i++) {
@@ -224,7 +202,7 @@ static GPid
 check_crash_spares_the_other (const char *held)
 {
 	g_autofree char *owner = NULL;
-	GPid doomed = owner_pid (held), survivor;
+	GPid doomed = test_bus_pid (bus, held), survivor;
 
 	/* Anything but one of ours has to stop here: pid 0 is the whole process group, this test included. */
 	check (doomed == first || doomed == second);
@@ -242,7 +220,7 @@ check_crash_spares_the_other (const char *held)
 
 	/* And the survivor picks up the name the dead one owned. */
 	owner = wait_owner_change (held, 20);
-	check (owner != NULL && owner_pid (owner) == survivor);
+	check (owner != NULL && test_bus_pid (bus, owner) == survivor);
 
 	return survivor;
 }

@@ -34,10 +34,13 @@
 
 #include <gtk/gtk.h>
 
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 static FILE       *out;
-static const char *place_uri;
-static const char *first_name;
-static const char *second_name;
+static char       *place_uri;
+static char       *first_name;
+static char       *second_name;
 static int         second_rows;
 static GtkWidget  *window;
 static GtkWidget  *places;
@@ -49,54 +52,7 @@ static int         tab_width;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	gboolean    mapped_only;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) &&
-	    (!find->mapped_only || gtk_widget_get_mapped (widget))) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_in (GtkWidget *root, const char *type_name, gboolean mapped_only)
-{
-	Find find = { type_name, mapped_only, NULL };
-
-	find_cb (root, &find);
-	return find.found;
+	test_probe_report (out, passed, what);
 }
 
 /* The tree view of the list view in one tab, mapped or not. */
@@ -109,7 +65,7 @@ tab_tree (int page)
 		return NULL;
 	}
 	child = gtk_notebook_get_nth_page (GTK_NOTEBOOK (notebook), page);
-	view = find_in (child, "NemoListView", FALSE);
+	view = test_probe_find (child, "NemoListView", FALSE);
 	tree = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
 
 	return GTK_IS_TREE_VIEW (tree) ? GTK_TREE_VIEW (tree) : NULL;
@@ -151,84 +107,22 @@ title_starts (const char *name)
 	return title != NULL && g_str_has_prefix (title, name);
 }
 
-typedef struct {
-	const char  *uri;
-	GtkTreePath *path;
-} RowSearch;
-
-static gboolean
-row_cb (GtkTreeModel *model, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
-{
-	RowSearch *search = data;
-	int column;
-
-	for (column = 0; column < gtk_tree_model_get_n_columns (model); column++) {
-		GValue value = G_VALUE_INIT;
-		gboolean match;
-
-		if (gtk_tree_model_get_column_type (model, column) != G_TYPE_STRING) {
-			continue;
-		}
-		gtk_tree_model_get_value (model, iter, column, &value);
-		match = g_strcmp0 (g_value_get_string (&value), search->uri) == 0;
-		g_value_unset (&value);
-		if (match) {
-			search->path = gtk_tree_path_copy (path);
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
-static void
-send_button (GdkEventType type, guint button, int x, int y)
-{
-	GdkWindow *bin = gtk_tree_view_get_bin_window (GTK_TREE_VIEW (places));
-	GdkSeat   *seat = gdk_display_get_default_seat (gtk_widget_get_display (places));
-	GdkEvent  *event = gdk_event_new (type);
-	int        origin_x, origin_y;
-
-	gdk_window_get_origin (bin, &origin_x, &origin_y);
-	event->button.window = g_object_ref (bin);
-	/* Every click gets its own time, so 2 of them never read as a double. */
-	event->button.time = (guint32) (g_get_monotonic_time () / 1000);
-	event->button.x = x;
-	event->button.y = y;
-	event->button.x_root = origin_x + x;
-	event->button.y_root = origin_y + y;
-	event->button.button = button;
-	if (type == GDK_BUTTON_RELEASE) {
-		event->button.state = button == 1 ? GDK_BUTTON1_MASK : GDK_BUTTON2_MASK;
-	}
-	gdk_event_set_device (event, gdk_seat_get_pointer (seat));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
 /* FALSE when the place isn't listed. */
 static gboolean
 click_place (guint button)
 {
-	RowSearch    search = { place_uri, NULL };
-	GdkRectangle area;
-	int          x, y;
+	GdkWindow *bin = gtk_tree_view_get_bin_window (GTK_TREE_VIEW (places));
+	int        x, y;
 
-	gtk_tree_model_foreach (gtk_tree_view_get_model (GTK_TREE_VIEW (places)), row_cb, &search);
-	if (search.path == NULL) {
+	if (!test_probe_place_point (places, place_uri, &x, &y)) {
 		return FALSE;
 	}
-	gtk_tree_view_get_cell_area (GTK_TREE_VIEW (places), search.path, NULL, &area);
-	gtk_tree_path_free (search.path);
-
-	/* Mid-row, clear of the eject column at the right edge. */
-	x = gtk_widget_get_allocated_width (places) / 3;
-	y = area.y + area.height / 2;
-	send_button (GDK_BUTTON_PRESS, button, x, y);
-	send_button (GDK_BUTTON_RELEASE, button, x, y);
+	test_probe_click (bin, GDK_BUTTON_PRESS, button, x, y);
+	test_probe_click (bin, GDK_BUTTON_RELEASE, button, x, y);
 	return TRUE;
 }
 
-/* Each step waits for what the one before set going. Up to 30 seconds each, since the sanitizer build under load has passed 10, and a few ticks more once it is there, so the widths have settled. */
+/* Each step waits for what the one before set going. Up to 20 seconds each, since the sanitizer build under load has passed 10, and a few ticks more once it is there, so the widths have settled. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
@@ -238,31 +132,23 @@ tick (G_GNUC_UNUSED gpointer data)
 	char *line;
 	int width;
 
-	if (++waited > 300) {
+	if (++waited > test_probe_limit (200)) {
 		char *what = g_strdup_printf ("timed out waiting at step %d", step);
 
 		report (FALSE, what);
 		g_free (what);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+	case 0:
+		window = test_probe_window ("NemoWindow");
 		if (window == NULL || !title_starts (first_name)) {
 			return G_SOURCE_CONTINUE;
 		}
-		places = find_in (window, "NemoPlacesTreeView", TRUE);
-		view = find_in (window, "NemoListView", TRUE);
+		places = test_probe_find (window, "NemoPlacesTreeView", TRUE);
+		view = test_probe_find (window, "NemoListView", TRUE);
 		notebook = view != NULL ? gtk_widget_get_ancestor (view, GTK_TYPE_NOTEBOOK) : NULL;
 		if (places == NULL || notebook == NULL || rows_in (tab_tree (0)) < 3) {
 			return G_SOURCE_CONTINUE;
@@ -272,7 +158,6 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		break;
-	}
 	case 1:
 		tree = tab_tree (1);
 		if (rows_in (tree) < second_rows || ++settled < 10) {
@@ -308,7 +193,7 @@ tick (G_GNUC_UNUSED gpointer data)
 					tab_width, width);
 		report (tab_width > 0 && tab_width == width, line);
 		g_free (line);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
@@ -320,24 +205,17 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_TABCOL_OUT");
 	const char *rows = g_getenv ("NEMO_TABCOL_ROWS");
 
-	place_uri = g_getenv ("NEMO_TABCOL_PLACE");
-	first_name = g_getenv ("NEMO_TABCOL_FIRST");
-	second_name = g_getenv ("NEMO_TABCOL_SECOND");
-	if (path == NULL || place_uri == NULL || first_name == NULL || second_name == NULL ||
-	    rows == NULL) {
+	place_uri = g_strdup (g_getenv ("NEMO_TABCOL_PLACE"));
+	first_name = g_strdup (g_getenv ("NEMO_TABCOL_FIRST"));
+	second_name = g_strdup (g_getenv ("NEMO_TABCOL_SECOND"));
+	if (place_uri == NULL || first_name == NULL || second_name == NULL || rows == NULL) {
 		return;
 	}
 	second_rows = (int) g_ascii_strtoll (rows, NULL, 10);
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
-		return;
+	out = test_probe_open ("NEMO_TABCOL_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_TABCOL_OUT");
-	g_unsetenv ("LD_PRELOAD");
-	g_timeout_add (100, tick, NULL);
 }

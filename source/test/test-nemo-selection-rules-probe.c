@@ -39,6 +39,7 @@
 #include <eel/eel-canvas.h>
 
 #include "test-probe-icons.h"
+#include "test-probe-tree.h"
 #include "test-probe-view.h"
 #include "test-probe.h"
 
@@ -489,15 +490,6 @@ find_pane (void)
 	bin = list_mode ? gtk_tree_view_get_bin_window (GTK_TREE_VIEW (pane))
 			: gtk_layout_get_bin_window (GTK_LAYOUT (pane));
 	return TRUE;
-}
-
-static GtkTreeView *
-folder_tree (void)
-{
-	GtkWidget *side = test_probe_find (window, "FMTreeView", TRUE);
-	GtkWidget *tree = side != NULL ? test_probe_find (side, "GtkTreeView", TRUE) : NULL;
-
-	return GTK_IS_TREE_VIEW (tree) ? GTK_TREE_VIEW (tree) : NULL;
 }
 
 /* "0:2", or "" with nothing selected. */
@@ -1550,7 +1542,7 @@ typed_name_selected (void)
 static Outcome
 focus_from_tree (void)
 {
-	GtkTreeView *tree = folder_tree ();
+	GtkTreeView *tree = test_probe_folder_tree (window);
 
 	if (tree == NULL) {
 		report (FALSE, "the folder tree is showing");
@@ -1566,7 +1558,7 @@ focus_from_tree (void)
 static Outcome
 tree_click (void)
 {
-	GtkTreeView *tree = folder_tree ();
+	GtkTreeView *tree = test_probe_folder_tree (window);
 
 	glib_handler = g_log_set_handler ("GLib", G_LOG_LEVEL_CRITICAL, count_glib_critical, NULL);
 	note_title ();
@@ -1585,7 +1577,7 @@ tree_down (void)
 	report (TRUE, "and opens its folder");
 	note_title ();
 	key (GDK_KEY_Down, 0);
-	want_tree (folder_tree (), "0:0", "Down in the tree selects the next row");
+	want_tree (test_probe_folder_tree (window), "0:0", "Down in the tree selects the next row");
 	return NEXT;
 }
 
@@ -1598,7 +1590,7 @@ tree_up (void)
 	report (TRUE, "and opens its folder");
 	note_title ();
 	key (GDK_KEY_Up, 0);
-	want_tree (folder_tree (), "0", "Up in the tree selects the row above");
+	want_tree (test_probe_folder_tree (window), "0", "Up in the tree selects the row above");
 	return NEXT;
 }
 
@@ -1611,14 +1603,14 @@ tree_shift_down (void)
 	report (TRUE, "and opens its folder");
 	note_title ();
 	key (GDK_KEY_Down, GDK_SHIFT_MASK);
-	want_tree (folder_tree (), "0:0", "Shift+Down in the tree moves the one selected row");
+	want_tree (test_probe_folder_tree (window), "0:0", "Shift+Down in the tree moves the one selected row");
 	return NEXT;
 }
 
 static Outcome
 tree_ctrl_click (void)
 {
-	GtkTreeView *tree = folder_tree ();
+	GtkTreeView *tree = test_probe_folder_tree (window);
 
 	if (!title_changed ()) {
 		return WAIT;
@@ -1633,7 +1625,7 @@ static Outcome
 back_to_home (void)
 {
 	note_title ();
-	click_tree_row (folder_tree (), "0", 0);
+	click_tree_row (test_probe_folder_tree (window), "0", 0);
 	return NEXT;
 }
 
@@ -1655,7 +1647,7 @@ tree_menu (GtkTreeView *tree)
 static Outcome
 tree_sideways_and_menu (void)
 {
-	GtkTreeView *tree = folder_tree ();
+	GtkTreeView *tree = test_probe_folder_tree (window);
 	GtkTreePath *home;
 
 	if (!title_changed ()) {
@@ -1695,7 +1687,7 @@ check_all_marked (void)
 	char *line = g_strdup_printf ("with the tree focused on the viewed folder, every item is marked "
 				      "(marked %s, want %s)", marked != NULL ? marked : "none", all);
 
-	report (gtk_widget_has_focus (GTK_WIDGET (folder_tree ())) && g_strcmp0 (marked, all) == 0, line);
+	report (gtk_widget_has_focus (GTK_WIDGET (test_probe_folder_tree (window))) && g_strcmp0 (marked, all) == 0, line);
 	g_free (line);
 	g_free (marked);
 	g_free (all);
@@ -1734,7 +1726,7 @@ go_back (void)
 	if (anywhere) {
 		key (GDK_KEY_Up, GDK_MOD1_MASK);
 	} else {
-		click_tree_row (folder_tree (), "0", 0);
+		click_tree_row (test_probe_folder_tree (window), "0", 0);
 	}
 	return NEXT;
 }

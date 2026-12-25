@@ -46,6 +46,9 @@
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 #if defined (__has_feature)
 #if __has_feature (address_sanitizer)
 #define PROBE_SANITIZED 1
@@ -58,7 +61,8 @@
 #define POISON 0xa5
 
 static FILE       *out;
-static const char *folder_path;
+static char       *folder_path;
+static char       *trash_path;
 static GtkWidget  *window;
 static GtkWidget  *pane;
 static GtkWidget  *guard;
@@ -115,8 +119,7 @@ free (void *p)
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 static gboolean
@@ -152,8 +155,7 @@ finish (void)
 		report (g_file_test (victim, G_FILE_TEST_EXISTS), "the canceled trash left the file");
 		g_free (victim);
 	}
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 }
 
 /* Runs as GObject's finalize clears the view's data, just before its block is freed. */
@@ -172,46 +174,10 @@ view_gone (gpointer view)
 static GFile *
 stand_in_trash (G_GNUC_UNUSED GVfs *vfs, G_GNUC_UNUSED const char *identifier, G_GNUC_UNUSED gpointer data)
 {
-	return g_file_new_for_path (g_getenv ("NEMO_TRASHCLOSED_TRASH"));
+	return g_file_new_for_path (trash_path);
 }
 
-static gboolean
-is_a (gpointer object, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && object != NULL && g_type_is_a (G_OBJECT_TYPE (object), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
+/* The last mapped one of that type with that title, or NULL. */
 static GtkWidget *
 find_toplevel (const char *type_name, const char *title)
 {
@@ -220,8 +186,7 @@ find_toplevel (const char *type_name, const char *title)
 
 	toplevels = gtk_window_list_toplevels ();
 	for (l = toplevels; l != NULL; l = l->next) {
-		if (is_a (l->data, type_name) && gtk_widget_get_mapped (l->data) &&
-		    (title == NULL || g_strcmp0 (gtk_window_get_title (l->data), title) == 0)) {
+		if (test_probe_is_a (l->data, type_name) && gtk_widget_get_mapped (l->data) && g_strcmp0 (gtk_window_get_title (l->data), title) == 0) {
 			found = l->data;
 		}
 	}
@@ -259,27 +224,6 @@ find_menu_item (GtkWidget *widget, const char *action_name)
 	return found;
 }
 
-static gboolean
-find_pane (void)
-{
-	GtkWidget *view = find_widget (window, "NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	if (child == NULL || !GTK_IS_TREE_VIEW (child) || !gtk_widget_get_mapped (child)) {
-		return FALSE;
-	}
-	pane = child;
-	return TRUE;
-}
-
-static int
-item_count (void)
-{
-	GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-
-	return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
-}
-
 /* Up to 60 seconds in all. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
@@ -288,12 +232,12 @@ tick (G_GNUC_UNUSED gpointer data)
 	char *base;
 	gboolean found;
 	GtkTreePath *path;
-	GtkWidget *trash_item;
+	GtkWidget *trash_item, *view;
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 	GtkAction *action;
 	G_GNUC_END_IGNORE_DEPRECATIONS
 
-	if (++waited > 600) {
+	if (++waited > test_probe_limit (600)) {
 		report (FALSE, "the steps finished in time");
 		finish ();
 		return G_SOURCE_REMOVE;
@@ -301,7 +245,7 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	switch (step) {
 	case 0:
-		window = find_toplevel ("NemoWindow", NULL);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		base = g_path_get_basename (folder_path);
 		found = title != NULL && g_str_has_prefix (title, base);
@@ -316,8 +260,9 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 1:
 		/* Past the delete key's grace after the window takes focus, too. */
-		if (waited - step_at < 20 || !find_pane () || item_count () < 1) {
-			if (waited - step_at > 200) {
+		pane = test_probe_view (window, TRUE);
+		if (waited - step_at < 20 || pane == NULL || test_probe_item_count (pane) < 1) {
+			if (waited - step_at > test_probe_limit (200)) {
 				report (FALSE, "the folder listed its file");
 				finish ();
 				return G_SOURCE_REMOVE;
@@ -325,8 +270,8 @@ tick (G_GNUC_UNUSED gpointer data)
 			return G_SOURCE_CONTINUE;
 		}
 		report (TRUE, "the folder listed its file");
-		g_object_set_data_full (G_OBJECT (find_widget (window, "NemoView")),
-					"trash-closed-probe", find_widget (window, "NemoView"), view_gone);
+		view = test_probe_find (window, "NemoView", TRUE);
+		g_object_set_data_full (G_OBJECT (view), "trash-closed-probe", view, view_gone);
 		gtk_widget_grab_focus (pane);
 		path = gtk_tree_path_new_from_indices (0, -1);
 		gtk_tree_view_set_cursor (GTK_TREE_VIEW (pane), path, NULL, FALSE);
@@ -338,7 +283,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 		action = trash_item != NULL ? gtk_activatable_get_related_action (GTK_ACTIVATABLE (trash_item)) : NULL;
 		if (action == NULL || !gtk_action_is_sensitive (action) || !gtk_action_is_visible (action)) {
-			if (waited - step_at > 100) {
+			if (waited - step_at > test_probe_limit (100)) {
 				fprintf (out, "FAIL Move to Trash can be picked (%s)\n",
 					 action == NULL ? "no item" : !gtk_action_is_visible (action) ? "hidden" : "grayed");
 				fflush (out);
@@ -353,7 +298,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	case 3:
 		guard = find_toplevel ("GtkDialog", "Delete/overwrite test guard");
 		if (guard == NULL) {
-			if (waited - step_at > 100) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "the trash stopped at the test guard");
 				finish ();
 				return G_SOURCE_REMOVE;
@@ -367,14 +312,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 4:
 		if (!view_finalized) {
-			if (waited - step_at > 100) {
+			if (waited - step_at > test_probe_limit (100)) {
 				report (FALSE, "the closed window's view was freed");
 				finish ();
 				return G_SOURCE_REMOVE;
 			}
 			return G_SOURCE_CONTINUE;
 		}
-		report (find_toplevel ("NemoWindow", NULL) == NULL, "the window closed");
+		report (test_probe_window ("NemoWindow") == NULL, "the window closed");
 		report (TRUE, "the closed window's view was freed");
 		gtk_dialog_response (GTK_DIALOG (guard), GTK_RESPONSE_CANCEL);
 		break;
@@ -403,16 +348,13 @@ stop (void)
 __attribute__((constructor)) static void
 start (void)
 {
-	const char *path = g_getenv ("NEMO_TRASHCLOSED_OUT");
-
-	folder_path = g_getenv ("NEMO_TRASHCLOSED_FOLDER");
-	if (path == NULL || folder_path == NULL) {
+	folder_path = g_strdup (g_getenv ("NEMO_TRASHCLOSED_FOLDER"));
+	trash_path = g_strdup (g_getenv ("NEMO_TRASHCLOSED_TRASH"));
+	if (folder_path == NULL || trash_path == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
-		return;
+	out = test_probe_open ("NEMO_TRASHCLOSED_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	g_timeout_add (100, tick, NULL);
 }

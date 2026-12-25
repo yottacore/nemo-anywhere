@@ -172,15 +172,11 @@ main (int argc, char *argv[])
 	(void) argv;
 
 	scratch = test_scratch_config_home ("nemo-thumbstore-XXXXXX");
-	if (scratch == NULL) {
-		g_printerr ("could not make a scratch dir\n");
-		return 77;
-	}
 
 	db = nemo_cache_db_get ();
 	if (db == NULL) {
-		g_printerr ("could not open a file cache in %s\n", scratch);
-		return 77;
+		g_printerr ("FAIL: could not open a file cache in %s\n", scratch);
+		return 1;
 	}
 
 	check_format_choice ();

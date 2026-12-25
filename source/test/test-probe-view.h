@@ -136,6 +136,45 @@ test_probe_marked_rows (GtkWidget *view)
 	return g_string_free (list, FALSE);
 }
 
+typedef struct {
+	const char  *uri;
+	GtkTreePath *path;
+} TestProbePlace;
+
+static inline gboolean
+test_probe_place_cb (GtkTreeModel *model, GtkTreePath *path, GtkTreeIter *iter, gpointer data)
+{
+	TestProbePlace *place = data;
+
+	if (!test_probe_row_has_text (model, iter, place->uri)) {
+		return FALSE;
+	}
+	place->path = gtk_tree_path_copy (path);
+
+	return TRUE;
+}
+
+/* Where to click a place in the Places list, in its bin window. FALSE when it isn't listed. */
+static inline gboolean
+test_probe_place_point (GtkWidget *places, const char *uri, int *x, int *y)
+{
+	TestProbePlace place = { uri, NULL };
+	GdkRectangle area;
+
+	gtk_tree_model_foreach (gtk_tree_view_get_model (GTK_TREE_VIEW (places)), test_probe_place_cb, &place);
+	if (place.path == NULL) {
+		return FALSE;
+	}
+	gtk_tree_view_get_cell_area (GTK_TREE_VIEW (places), place.path, NULL, &area);
+	gtk_tree_path_free (place.path);
+
+	/* Mid-row, clear of the eject column at the right edge. */
+	*x = gtk_widget_get_allocated_width (places) / 3;
+	*y = area.y + area.height / 2;
+
+	return TRUE;
+}
+
 /* The menu that's up, or NULL. */
 static inline GtkWidget *
 test_probe_shown_menu (void)

@@ -42,6 +42,9 @@
 #include <libnemo-private/nemo-file-attributes.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
+#include "test-main-loop.h"
+#include "test-pixbuf.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -114,37 +117,60 @@ count_ready (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
 	count_in = TRUE;
 }
 
-static gboolean
-spin_until (gboolean *flag, int *counter, int wanted, int limit_ms)
-{
-	int spins;
-
-	for (spins = 0; spins < limit_ms; spins++) {
-		if ((flag != NULL && *flag) || (counter != NULL && *counter >= wanted)) {
-			return TRUE;
-		}
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-	return (flag != NULL && *flag) || (counter != NULL && *counter >= wanted);
-}
-
 /* Each one different, or the store takes them for copies of one file. */
 static void
-write_image (const char *path, int n)
+make_pictures (const char *dir)
 {
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 64 + n, 48);
-	g_autoptr (GFile) location = g_file_new_for_path (path);
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
+	int i;
 
-	gdk_pixbuf_fill (pixbuf, 0x336699ff + (n << 8));
-	check (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
-	g_object_unref (pixbuf);
+	for (i = 0; i < PICTURES; i++) {
+		g_autofree char *name = g_strdup_printf ("pic-%d.png", i);
+		g_autofree char *path = g_build_filename (dir, name, NULL);
 
-	/* Back-dated, or a picture changed in the last 2 seconds is left
-	   alone in case it's still being written. */
-	check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-					    (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 3600 - n,
-					    G_FILE_QUERY_INFO_NONE, NULL, NULL));
+		test_picture_save (path, "png", 64 + i, 48, 0x336699ff + ((guint32) i << 8));
+		/* Back-dated, or a picture changed in the last 2 seconds is left alone in case it's still being written. */
+		check (test_set_mtime (path, now - 3600 - i));
+	}
+}
+
+/* The pictures are looked up while the sub-folder is still being counted. */
+static void
+check_count_held (NemoFile *slow, NemoFile **pictures)
+{
+	guint count = 0;
+	gboolean unreadable = FALSE;
+	gint64 end;
+	int i;
+
+	/* The count goes on the queue first and sticks in its listing. */
+	holding = TRUE;
+	nemo_file_call_when_ready (slow, NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_COUNT, count_ready, NULL);
+	test_main_wait (&held, 5, "the start of the sub-folder's listing");
+
+	for (i = 0; i < PICTURES; i++) {
+		nemo_file_call_when_ready (pictures[i], NEMO_FILE_ATTRIBUTE_THUMBNAIL, thumbnail_ready, NULL);
+	}
+
+	/* The first lookup in a process opens the store, so up to a second or
+	   so on a busy box. Nothing's looked up at all when they wait. */
+	end = test_deadline (10);
+	while (thumbnails_in < PICTURES && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (thumbnails_in < PICTURES) {
+		g_printerr ("  %d of %d pictures looked up while the count was held\n", thumbnails_in, PICTURES);
+	}
+	check (thumbnails_in == PICTURES);
+	check (!count_in);
+
+	/* And the count still comes in once its listing does. */
+	release_held ();
+	test_main_wait (&count_in, 5, "the count");
+	check (nemo_file_get_directory_item_count (slow, &count, &unreadable));
+	check (count == 1 && !unreadable);
 }
 
 int
@@ -159,16 +185,10 @@ main (int argc, char **argv)
 	NemoFile *pictures[PICTURES];
 	NemoDirectory *directory;
 	NemoFile *slow;
-	guint count = 0;
-	gboolean unreadable = FALSE;
-	int client, i;
+	int i;
 
 	/* before GTK, which reads its settings through the cached config dir */
 	tmp = test_scratch_config_home ("nemo-thumbnail-count-wait-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
 
 	gtk_init_check (&argc, &argv);
 
@@ -179,22 +199,10 @@ main (int argc, char **argv)
 	inner = g_build_filename (slow_dir, "one.txt", NULL);
 	check (g_mkdir_with_parents (slow_dir, 0755) == 0);
 	check (g_file_set_contents (inner, "1", -1, NULL));
-	for (i = 0; i < PICTURES; i++) {
-		g_autofree char *name = g_strdup_printf ("pic-%d.png", i);
-		g_autofree char *path = g_build_filename (dir, name, NULL);
-
-		write_image (path, i);
-	}
+	make_pictures (dir);
 
 	uri = g_filename_to_uri (dir, NULL, NULL);
-	directory = nemo_directory_get_by_uri (uri);
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, &client, TRUE, NEMO_FILE_ATTRIBUTE_INFO, NULL, NULL);
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-	check (nemo_directory_are_all_files_seen (directory));
+	directory = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTE_INFO);
 
 	slow_uri = g_filename_to_uri (slow_dir, NULL, NULL);
 	slow = nemo_file_get_by_uri (slow_uri);
@@ -206,29 +214,7 @@ main (int argc, char **argv)
 		check (!nemo_file_check_if_ready (pictures[i], NEMO_FILE_ATTRIBUTE_THUMBNAIL));
 	}
 
-	/* The count goes on the queue first and sticks in its listing. */
-	holding = TRUE;
-	nemo_file_call_when_ready (slow, NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_COUNT, count_ready, NULL);
-	check (spin_until (&held, NULL, 0, 5000));
-
-	for (i = 0; i < PICTURES; i++) {
-		nemo_file_call_when_ready (pictures[i], NEMO_FILE_ATTRIBUTE_THUMBNAIL, thumbnail_ready, NULL);
-	}
-
-	/* The first lookup in a process opens the store, so up to a second or
-	   so on a busy box. Nothing's looked up at all when they wait. */
-	if (!spin_until (NULL, &thumbnails_in, PICTURES, 10000 * (int) test_slowness ())) {
-		g_printerr ("  %d of %d pictures looked up while the count was held\n",
-			    thumbnails_in, PICTURES);
-	}
-	check (thumbnails_in == PICTURES);
-	check (!count_in);
-
-	/* And the count still comes in once its listing does. */
-	release_held ();
-	check (spin_until (&count_in, NULL, 0, 5000));
-	check (nemo_file_get_directory_item_count (slow, &count, &unreadable));
-	check (count == 1 && !unreadable);
+	check_count_held (slow, pictures);
 
 	for (i = 0; i < PICTURES; i++) {
 		if (thumbnails_in < PICTURES) {
@@ -240,11 +226,11 @@ main (int argc, char **argv)
 		nemo_file_cancel_call_when_ready (slow, count_ready, NULL);
 	}
 	nemo_file_unref (slow);
-	nemo_directory_file_monitor_remove (directory, &client);
-	nemo_directory_unref (directory);
+	test_directory_release (directory);
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-count-wait: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

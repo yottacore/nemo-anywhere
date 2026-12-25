@@ -29,161 +29,30 @@
  * at the end. */
 
 #include <stdio.h>
-#include <string.h>
 
 #include <gtk/gtk.h>
+
+#include "test-probe-tree.h"
+#include "test-probe.h"
 
 static FILE        *out;
 static GtkWidget   *window;
 static GtkTreeView *tree;
 static int          step;
 static int          waited;
-static guint32      stamp;
 
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 static gboolean
-is_a (GtkWidget *widget, const char *type_name)
+title_starts (const char *name)
 {
-	GType type = g_type_from_name (type_name);
+	const char *title = gtk_window_get_title (GTK_WINDOW (window));
 
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkTreeView *
-folder_tree (void)
-{
-	GtkWidget *side = find_widget (window, "FMTreeView");
-	GtkWidget *found = side != NULL ? find_widget (side, "GtkTreeView") : NULL;
-
-	return GTK_IS_TREE_VIEW (found) ? GTK_TREE_VIEW (found) : NULL;
-}
-
-/* The first row named so, depth first; the display name is column 0. */
-static gboolean
-find_row (GtkTreeModel *model, GtkTreeIter *parent, const char *name, GtkTreeIter *found)
-{
-	GtkTreeIter iter;
-	gboolean more;
-
-	for (more = gtk_tree_model_iter_children (model, &iter, parent); more;
-	     more = gtk_tree_model_iter_next (model, &iter)) {
-		char *text = NULL;
-		gboolean match;
-
-		gtk_tree_model_get (model, &iter, 0, &text, -1);
-		match = g_strcmp0 (text, name) == 0;
-		g_free (text);
-		if (match) {
-			*found = iter;
-			return TRUE;
-		}
-		if (find_row (model, &iter, name, found)) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
-static GtkTreePath *
-tree_row (const char *name)
-{
-	GtkTreeModel *model = gtk_tree_view_get_model (tree);
-	GtkTreeIter iter;
-
-	if (model == NULL || !find_row (model, NULL, name, &iter)) {
-		return NULL;
-	}
-	return gtk_tree_model_get_path (model, &iter);
-}
-
-static gboolean
-tree_selected_is (GtkTreePath *path)
-{
-	return path != NULL && gtk_tree_selection_path_is_selected (gtk_tree_view_get_selection (tree), path);
-}
-
-static void
-send (GdkWindow *window_for, GdkEventType type, double x, double y, guint state)
-{
-	GdkSeat *seat = gdk_display_get_default_seat (gdk_window_get_display (window_for));
-	GdkEvent *event = gdk_event_new (type);
-	int origin_x, origin_y;
-
-	gdk_window_get_origin (window_for, &origin_x, &origin_y);
-	gdk_device_warp (gdk_seat_get_pointer (seat), gdk_window_get_screen (window_for),
-			 origin_x + (int) x, origin_y + (int) y);
-	stamp += 20;
-	event->button.window = g_object_ref (window_for);
-	event->button.time = stamp;
-	event->button.x = x;
-	event->button.y = y;
-	event->button.x_root = origin_x + x;
-	event->button.y_root = origin_y + y;
-	event->button.button = 1;
-	event->button.state = state;
-	gdk_event_set_device (event, gdk_seat_get_pointer (seat));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-/* Frees path. */
-static gboolean
-click_tree_path (GtkTreePath *path)
-{
-	GdkWindow *bin = gtk_tree_view_get_bin_window (tree);
-	GdkRectangle area;
-
-	if (path == NULL) {
-		return FALSE;
-	}
-	gtk_tree_view_get_cell_area (tree, path, gtk_tree_view_get_expander_column (tree), &area);
-	gtk_tree_path_free (path);
-	stamp += 1000;
-	send (bin, GDK_BUTTON_PRESS, area.x + 30, area.y + area.height / 2, 0);
-	send (bin, GDK_BUTTON_RELEASE, area.x + 30, area.y + area.height / 2, GDK_BUTTON1_MASK);
-	return TRUE;
+	return title != NULL && g_str_has_prefix (title, name);
 }
 
 /* The row's icon and name sit inside what the pane shows. The name's width is
@@ -192,7 +61,7 @@ static gboolean
 in_view (const char *name)
 {
 	GtkAdjustment *adjustment = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (tree));
-	GtkTreePath *path = tree_row (name);
+	GtkTreePath *path = test_probe_tree_row (tree, name);
 	PangoLayout *layout;
 	GdkRectangle area;
 	double value = gtk_adjustment_get_value (adjustment);
@@ -216,6 +85,17 @@ in_view (const char *name)
 	return inside;
 }
 
+static void
+click_row (const char *name)
+{
+	GtkTreePath *path = test_probe_tree_row (tree, name);
+
+	if (path != NULL) {
+		test_probe_click_tree (tree, path);
+	}
+	gtk_tree_path_free (path);
+}
+
 static gboolean
 steps (void)
 {
@@ -223,46 +103,34 @@ steps (void)
 	GtkTreePath *path;
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-		const char *title;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		if (title == NULL || !g_str_has_prefix (title, "n6") ||
-		    (tree = folder_tree ()) == NULL || waited < 10) {
+	case 0:
+		window = test_probe_window ("NemoWindow");
+		if (window == NULL || !title_starts ("n6") || (tree = test_probe_folder_tree (window)) == NULL || waited < 10) {
 			return FALSE;
 		}
-		path = tree_row ("n6");
-		if (!tree_selected_is (path)) {
+		path = test_probe_tree_row (tree, "n6");
+		if (!test_probe_tree_selected (tree, path)) {
 			gtk_tree_path_free (path);
 			return FALSE;
 		}
 		gtk_tree_view_expand_row (tree, path, FALSE);
 		gtk_tree_path_free (path);
 		break;
-	}
 	case 1:
 		/* The child turns up in the background, then the layout. */
-		path = tree_row ("the-child-folder");
-		gtk_tree_path_free (path);
+		path = test_probe_tree_row (tree, "the-child-folder");
 		if (path == NULL || waited < 15) {
+			gtk_tree_path_free (path);
 			return FALSE;
 		}
+		gtk_tree_path_free (path);
 		report (in_view ("n6"), "the deep selected folder's name is in view");
 		report (in_view ("the-child-folder"), "and so is its child's");
-		click_tree_path (tree_row ("top"));
+		click_row ("top");
 		break;
 	case 2:
-		path = tree_row ("top");
-		if (!tree_selected_is (path) || !g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "top") ||
-		    waited < 15) {
+		path = test_probe_tree_row (tree, "top");
+		if (!test_probe_tree_selected (tree, path) || !title_starts ("top") || waited < 15) {
 			gtk_tree_path_free (path);
 			return FALSE;
 		}
@@ -270,7 +138,7 @@ steps (void)
 		adjustment = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (tree));
 		report (gtk_adjustment_get_value (adjustment) == 0 && in_view ("n1"),
 			"selecting a shallow folder scrolls the tree back to its left edge");
-		return TRUE;
+		break;
 	}
 	return TRUE;
 }
@@ -279,19 +147,19 @@ steps (void)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (++waited > 100) {
+	if (++waited > test_probe_limit (100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
 		g_free (line);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	if (!steps ()) {
 		return G_SOURCE_CONTINUE;
 	}
 	if (step == 2) {
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	step++;
@@ -302,18 +170,8 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_TREE_SCROLL_OUT");
-
-	if (path == NULL) {
-		return;
+	out = test_probe_open ("NEMO_TREE_SCROLL_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
-		return;
-	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_TREE_SCROLL_OUT");
-	g_unsetenv ("LD_PRELOAD");
-	g_timeout_add (100, tick, NULL);
 }

@@ -34,6 +34,7 @@
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-global-preferences.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -52,12 +53,6 @@ check_in_system_dir (const char *root, const char *rel, gboolean want)
 }
 
 #ifndef G_OS_WIN32
-static void
-ready_cb (G_GNUC_UNUSED NemoFile *file, gpointer data)
-{
-	g_main_loop_quit (data);
-}
-
 static char *
 write_launcher (const char *root, const char *rel)
 {
@@ -81,10 +76,8 @@ check_trusted_launcher (const char *root, const char *rel, gboolean want)
 	char *path = write_launcher (root, rel);
 	GFile *location = g_file_new_for_path (path);
 	NemoFile *file = nemo_file_get (location);
-	GMainLoop *loop = g_main_loop_new (NULL, FALSE);
 
-	nemo_file_call_when_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO, ready_cb, loop);
-	g_main_loop_run (loop);
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO);
 
 	if (!nemo_file_is_launcher (file)) {
 		g_printerr ("FAIL: %s isn't read as a launcher\n", rel);
@@ -94,7 +87,6 @@ check_trusted_launcher (const char *root, const char *rel, gboolean want)
 		failures++;
 	}
 
-	g_main_loop_unref (loop);
 	nemo_file_unref (file);
 	g_object_unref (location);
 	g_free (path);

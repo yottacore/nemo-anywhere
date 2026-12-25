@@ -57,6 +57,10 @@
 #include <libnemo-private/nemo-magick.h>
 #include <libnemo-private/nemo-thumbnails.h>
 
+#include "test-file.h"
+#include "test-main-loop.h"
+#include "test-pixbuf.h"
+#include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -85,40 +89,6 @@ run_hung (const char *pid_file)
 	g_usleep (60 * G_USEC_PER_SEC);
 
 	return 0;
-}
-
-static void
-spin (int ms)
-{
-	int spins;
-
-	for (spins = 0; spins < ms; spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (1000);
-	}
-}
-
-static gboolean
-spin_until_exists (const char *path, int limit_ms)
-{
-	int spins;
-
-	for (spins = 0; spins < limit_ms && !g_file_test (path, G_FILE_TEST_EXISTS); spins++) {
-		g_usleep (1000);
-	}
-
-	return g_file_test (path, G_FILE_TEST_EXISTS);
-}
-
-static void
-set_old_mtime (const char *path)
-{
-	g_autoptr (GFile) location = g_file_new_for_path (path);
-
-	/* Or it is left alone for being changed in the last 2 seconds. */
-	check (g_file_set_attribute_uint64 (location, G_FILE_ATTRIBUTE_TIME_MODIFIED,
-					    (guint64) (g_get_real_time () / G_USEC_PER_SEC) - 3600,
-					    G_FILE_QUERY_INFO_NONE, NULL, NULL));
 }
 
 static void
@@ -187,40 +157,57 @@ write_big_psd (const char *path)
 	return fclose (out) == 0;
 }
 
+/* What scrolling to one file in the folder does. */
 static void
-write_png (const char *path, int width, int height)
+ask_for_picture (NemoFile *file)
 {
-	GdkPixbuf *pixbuf = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, width, height);
+	GList *list = g_list_append (NULL, file);
 
-	gdk_pixbuf_fill (pixbuf, 0x336699ff);
-	check (gdk_pixbuf_save (pixbuf, path, "png", NULL, NULL));
-	g_object_unref (pixbuf);
+	nemo_thumbnail_render_ahead (list, 128);
+	nemo_file_set_load_deferred_attrs (file, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
+	g_list_free (list);
 }
 
-static NemoDirectory *
-watch_folder (const char *path, gpointer client)
+/* The view lets go, and the file goes with it. */
+static void
+leave_folder (NemoDirectory *folder, NemoFile **file)
 {
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoDirectory *directory = nemo_directory_get_by_uri (uri);
-	int i;
+	gint64 end = test_deadline (2);
 
-	g_assert_nonnull (directory);
-	nemo_directory_file_monitor_add (directory, client, TRUE,
-					 NEMO_FILE_ATTRIBUTES_FOR_ICON, NULL, NULL);
-
-	for (i = 0; i < 5000 && !nemo_directory_are_all_files_seen (directory); i++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
+	g_object_add_weak_pointer (G_OBJECT (*file), (gpointer *) file);
+	nemo_file_unref (*file);
+	test_directory_release (folder);
+	while (*file != NULL && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
-	check (nemo_directory_are_all_files_seen (directory));
-
-	return directory;
+	check (*file == NULL);
+	if (*file != NULL) {
+		g_object_remove_weak_pointer (G_OBJECT (*file), (gpointer *) file);
+	}
 }
 
-static gboolean
-held (NemoFile *file)
+/* One thread, so this one waits until the big one, dropped at that time, lets go of it. */
+static void
+check_next_picture (gint64 dropped)
 {
-	return file->details->thumbnail != NULL && !file->details->is_thumbnailing;
+	g_autofree char *dir = g_build_filename (tmp_dir, "small", NULL);
+	g_autofree char *path = g_build_filename (dir, "small.png", NULL);
+	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
+	NemoDirectory *folder = test_directory_loaded (dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
+	NemoFile *small = nemo_file_get_by_uri (uri);
+	gint64 took;
+
+	ask_for_picture (small);
+	test_thumbnail_wait (small, 0, 30);
+	took = g_get_monotonic_time () - dropped;
+	g_print ("  next picture made %.2f s after the drop\n", took / 1e6);
+	check (test_thumbnail_ready (small, 0));
+	check (took < STOP_LIMIT_US * test_slowness ());
+
+	nemo_file_unref (small);
+	test_directory_release (folder);
 }
 
 /* The case the item was filed for, through the queue the window uses. */
@@ -232,85 +219,54 @@ check_dropped_mid_read (void)
 	g_autofree char *big_path = g_build_filename (big_dir, "big.psd", NULL);
 	g_autofree char *small_path = g_build_filename (small_dir, "small.png", NULL);
 	g_autofree char *big_uri = g_filename_to_uri (big_path, NULL, NULL);
-	g_autofree char *small_uri = g_filename_to_uri (small_path, NULL, NULL);
+	gint64 now = g_get_real_time () / G_USEC_PER_SEC;
 	NemoThumbnailRecord record = { 0 };
-	NemoDirectory *big_folder, *small_folder;
-	NemoFile *big, *small;
+	NemoDirectory *folder;
+	NemoFile *big;
 	NemoFileId big_id;
-	GList *list;
-	gint64 dropped, took;
-	int big_client, small_client, spins;
+	gint64 end;
 
 	check (g_mkdir (big_dir, 0755) == 0);
 	check (g_mkdir (small_dir, 0755) == 0);
 	check (write_big_psd (big_path));
-	write_png (small_path, 640, 480);
-	set_old_mtime (big_path);
-	set_old_mtime (small_path);
+	test_picture_save (small_path, "png", 640, 480, 0x336699ff);
+	/* Or they are left alone for being changed in the last 2 seconds. */
+	check (test_set_mtime (big_path, now - 3600));
+	check (test_set_mtime (small_path, now - 3600));
 
-	big_folder = watch_folder (big_dir, &big_client);
+	folder = test_directory_loaded (big_dir, NEMO_FILE_ATTRIBUTES_FOR_ICON);
 	big = nemo_file_get_by_uri (big_uri);
 	check (nemo_file_wants_thumbnail_ahead (big));
 	nemo_thumbnail_file_id (big, &big_id);
+	ask_for_picture (big);
 
-	list = g_list_append (NULL, big);
-	nemo_thumbnail_render_ahead (list, 128);
-	nemo_file_set_load_deferred_attrs (big, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-	g_list_free (list);
-
-	for (spins = 0; spins < 10000 && nemo_thumbnail_running_jobs () == 0; spins++) {
-		spin (1);
+	end = test_deadline (10);
+	while (nemo_thumbnail_running_jobs () == 0 && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
 	}
 	check (nemo_thumbnail_running_jobs () == 1);
 
 	/* Well into the read, and nowhere near its end. */
-	spin (300);
+	test_main_run_for (300);
 	check (nemo_thumbnail_running_jobs () == 1);
 
-	/* The folder is left: the view lets go, and the file goes with it. */
-	g_object_add_weak_pointer (G_OBJECT (big), (gpointer *) &big);
-	nemo_file_unref (big);
-	nemo_directory_file_monitor_remove (big_folder, &big_client);
-	nemo_directory_unref (big_folder);
-	for (spins = 0; spins < 2000 && big != NULL; spins++) {
-		spin (1);
-	}
-	check (big == NULL);
-	if (big != NULL) {
-		g_object_remove_weak_pointer (G_OBJECT (big), (gpointer *) &big);
-	}
-	dropped = g_get_monotonic_time ();
-
-	/* One thread, so this one waits until the big one lets go of it. */
-	small_folder = watch_folder (small_dir, &small_client);
-	small = nemo_file_get_by_uri (small_uri);
-	list = g_list_append (NULL, small);
-	nemo_thumbnail_render_ahead (list, 128);
-	nemo_file_set_load_deferred_attrs (small, NEMO_FILE_LOAD_DEFERRED_ATTRS_YES);
-	g_list_free (list);
-
-	for (spins = 0; spins < 30000 && !held (small); spins++) {
-		spin (1);
-	}
-	took = g_get_monotonic_time () - dropped;
-	g_print ("  next picture made %.2f s after the drop\n", took / 1e6);
-	check (held (small));
-	check (took < STOP_LIMIT_US * test_slowness ());
+	leave_folder (folder, &big);
+	check_next_picture (g_get_monotonic_time ());
 
 	/* Neither a picture nor a failure, or it never gets one later. */
-	spin (200);
+	test_main_run_for (200);
 	check (!nemo_cache_db_thumbnail_lookup (nemo_cache_db_get (), big_uri, &big_id, &record, NULL));
 	check (nemo_thumbnail_running_jobs () == 0);
 
-	nemo_file_unref (small);
-	nemo_directory_file_monitor_remove (small_folder, &small_client);
-	nemo_directory_unref (small_folder);
 	g_remove (big_path);
 }
 
 typedef struct {
 	GCancellable *cancellable;
-	char         *started;	/* a file to wait for, or NULL */
+	const char   *started;	/* a file to wait for */
+	gint64        give_up;	/* when to stop waiting for it */
 	int           delay_ms;
 	gint64        cancelled_at;
 } Canceller;
@@ -320,8 +276,8 @@ cancel_later (gpointer data)
 {
 	Canceller *canceller = data;
 
-	if (canceller->started != NULL) {
-		spin_until_exists (canceller->started, 10000);
+	while (!g_file_test (canceller->started, G_FILE_TEST_EXISTS) && g_get_monotonic_time () < canceller->give_up) {
+		g_usleep (1000);
 	}
 	g_usleep ((gulong) canceller->delay_ms * 1000);
 	canceller->cancelled_at = g_get_monotonic_time ();
@@ -384,7 +340,7 @@ generate_and_cancel (NemoDesktopThumbnailFactory *factory, const char *uri, cons
 		     const char *started, int delay_ms, gint64 *past_cancel)
 {
 	g_autoptr (GCancellable) cancellable = g_cancellable_new ();
-	Canceller canceller = { cancellable, (char *) started, delay_ms, 0 };
+	Canceller canceller = { cancellable, started, test_deadline (10), delay_ms, 0 };
 	GThread *thread;
 	GdkPixbuf *pixbuf;
 	gint64 start, end;
@@ -406,23 +362,31 @@ generate_and_cancel (NemoDesktopThumbnailFactory *factory, const char *uri, cons
 	return pixbuf;
 }
 
+/* The reader gives its thread back soon after the cancel, and no picture. */
+static void
+check_stopped (NemoDesktopThumbnailFactory *factory, const char *uri, const char *mime,
+	       const char *started, int delay_ms, const char *what)
+{
+	gint64 took;
+	GdkPixbuf *pixbuf = generate_and_cancel (factory, uri, mime, started, delay_ms, &took);
+
+	g_print ("  %s stopped after %.2f s\n", what, took / 1e6);
+	check (pixbuf == NULL);
+	check (took < STOP_LIMIT_US * test_slowness ());
+	g_clear_object (&pixbuf);
+}
+
 static void
 check_helper_ended (NemoDesktopThumbnailFactory *factory)
 {
 	g_autofree char *pid_file = g_build_filename (tmp_dir, "hang.pid", NULL);
 	g_autofree char *path = g_build_filename (tmp_dir, "hang.png", NULL);
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	GdkPixbuf *pixbuf;
-	gint64 took;
 
-	write_png (path, 64, 64);
+	test_picture_save (path, "png", 64, 64, 0x336699ff);
 
-	pixbuf = generate_and_cancel (factory, uri, HANG_MIME, pid_file, 200, &took);
-	g_print ("  thumbnailer program stopped after %.2f s\n", took / 1e6);
-	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US * test_slowness ());
+	check_stopped (factory, uri, HANG_MIME, pid_file, 200, "thumbnailer program");
 	check (process_gone (pid_file));
-	g_clear_object (&pixbuf);
 }
 
 static void
@@ -431,18 +395,12 @@ check_magick_ended (NemoDesktopThumbnailFactory *factory)
 	g_autofree char *pid_file = g_build_filename (tmp_dir, "magick.pid", NULL);
 	g_autofree char *path = g_build_filename (tmp_dir, "slow.jp2", NULL);
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	GdkPixbuf *pixbuf;
-	gint64 took;
 
 	check (g_file_set_contents (path, "not really a jp2", -1, NULL));
 	check (nemo_magick_type_ok (uri));
 
-	pixbuf = generate_and_cancel (factory, uri, "image/jp2", pid_file, 200, &took);
-	g_print ("  ImageMagick stopped after %.2f s\n", took / 1e6);
-	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US * test_slowness ());
+	check_stopped (factory, uri, "image/jp2", pid_file, 200, "ImageMagick");
 	check (process_gone (pid_file));
-	g_clear_object (&pixbuf);
 }
 
 #ifndef G_OS_WIN32
@@ -503,8 +461,6 @@ check_pixbuf_read_stops (NemoDesktopThumbnailFactory *factory)
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
 	SlowFeed feed = { path, opened, FALSE };
 	GThread *feeder;
-	GdkPixbuf *pixbuf;
-	gint64 took;
 
 	/* gdk-pixbuf 2.44 as FreeBSD builds it has no BMP loader. The read then
 	   fails before it opens the pipe, and the feeder waits on it forever. */
@@ -516,10 +472,7 @@ check_pixbuf_read_stops (NemoDesktopThumbnailFactory *factory)
 	check (mkfifo (path, 0644) == 0);
 	feeder = g_thread_new ("feed-slowly", feed_slowly, &feed);
 
-	pixbuf = generate_and_cancel (factory, uri, "image/bmp", opened, 300, &took);
-	g_print ("  gdk-pixbuf read stopped after %.2f s\n", took / 1e6);
-	check (pixbuf == NULL);
-	check (took < STOP_LIMIT_US * test_slowness ());
+	check_stopped (factory, uri, "image/bmp", opened, 300, "gdk-pixbuf read");
 
 	/* Nobody read the pipe, so the feeder still waits to open it. */
 	if (!g_file_test (opened, G_FILE_TEST_EXISTS)) {
@@ -533,7 +486,6 @@ check_pixbuf_read_stops (NemoDesktopThumbnailFactory *factory)
 	}
 	g_thread_join (feeder);
 	check (feed.gave_up);
-	g_clear_object (&pixbuf);
 }
 #endif
 
@@ -556,18 +508,57 @@ write_thumbnailer (const char *dir, const char *name, const char *contents)
 	check (g_file_set_contents (path, contents, -1, NULL));
 }
 
+/* A stand-in ImageMagick that never finishes, found before any real one. */
+static void
+install_magick (const char *self)
+{
+	g_autofree char *bin = g_build_filename (tmp_dir, "bin", NULL);
+	g_autofree char *magick_pid = g_build_filename (tmp_dir, "magick.pid", NULL);
+	g_autofree char *magick = NULL;
+	g_autofree char *path = NULL;
+
+	check (g_mkdir (bin, 0755) == 0);
+#ifdef G_OS_WIN32
+	/* The DLLs are found on the PATH the test runs with. */
+	magick = g_build_filename (bin, "magick.exe", NULL);
+	{
+		g_autoptr (GFile) from = g_file_new_for_path (self);
+		g_autoptr (GFile) to = g_file_new_for_path (magick);
+
+		check (g_file_copy (from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
+	}
+#else
+	/* A link, since a copy loses the libraries found beside the original. */
+	magick = g_build_filename (bin, "magick", NULL);
+	check (symlink (self, magick) == 0);
+#endif
+	g_setenv ("NEMO_TEST_MAGICK_PID", magick_pid, TRUE);
+	path = g_strdup_printf ("%s%c%s", bin, G_SEARCHPATH_SEPARATOR, g_getenv ("PATH") != NULL ? g_getenv ("PATH") : "");
+	g_setenv ("PATH", path, TRUE);
+}
+
+/* One that hangs, and one that fails: the pipe case is about gdk-pixbuf, so the BMP thumbnailer the system has fails at once and hands over to it. */
+static void
+install_thumbnailers (const char *self)
+{
+	g_autofree char *thumbnailers = g_build_filename (tmp_dir, "thumbnailers", NULL);
+	g_autofree char *self_exec = forward_slashes (self);
+	g_autofree char *tmp_exec = forward_slashes (tmp_dir);
+	g_autofree char *entry = NULL;
+
+	check (g_mkdir (thumbnailers, 0755) == 0);
+	entry = g_strdup_printf ("[Thumbnailer Entry]\nExec=\"%s\" --hang \"%s/hang.pid\" %%i %%o\nMimeType=%s;\n",
+				 self_exec, tmp_exec, HANG_MIME);
+	write_thumbnailer (thumbnailers, "hang.thumbnailer", entry);
+	g_free (entry);
+	entry = g_strdup_printf ("[Thumbnailer Entry]\nExec=\"%s\" --fail %%i %%o\nMimeType=image/bmp;\n", self_exec);
+	write_thumbnailer (thumbnailers, "fail.thumbnailer", entry);
+}
+
 int
 main (int argc, char **argv)
 {
-	g_autofree char *thumbnailers = NULL;
-	g_autofree char *bin = NULL;
 	g_autofree char *self = NULL;
-	g_autofree char *self_exec = NULL;
-	g_autofree char *tmp_exec = NULL;
-	g_autofree char *entry = NULL;
-	g_autofree char *magick = NULL;
-	g_autofree char *magick_pid = NULL;
-	g_autofree char *path = NULL;
 	NemoDesktopThumbnailFactory *factory;
 
 	{
@@ -586,59 +577,17 @@ main (int argc, char **argv)
 
 	/* Set before any glib call that would cache the real ones. */
 	tmp_dir = test_scratch_config_home ("nemo-thumbnail-stop-XXXXXX");
-	if (tmp_dir == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
-	g_setenv ("XDG_DATA_HOME", tmp_dir, TRUE);
 
-	/* A stand-in ImageMagick that never finishes, found before any real one. */
 	self = g_canonicalize_filename (argv[0], NULL);
-	bin = g_build_filename (tmp_dir, "bin", NULL);
-	check (g_mkdir (bin, 0755) == 0);
-#ifdef G_OS_WIN32
-	/* The DLLs are found on the PATH the test runs with. */
-	magick = g_build_filename (bin, "magick.exe", NULL);
-	{
-		g_autoptr (GFile) from = g_file_new_for_path (self);
-		g_autoptr (GFile) to = g_file_new_for_path (magick);
-
-		check (g_file_copy (from, to, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL));
-	}
-#else
-	/* A link, since a copy loses the libraries found beside the original. */
-	magick = g_build_filename (bin, "magick", NULL);
-	check (symlink (self, magick) == 0);
-#endif
-	magick_pid = g_build_filename (tmp_dir, "magick.pid", NULL);
-	g_setenv ("NEMO_TEST_MAGICK_PID", magick_pid, TRUE);
-	path = g_strdup_printf ("%s%c%s", bin, G_SEARCHPATH_SEPARATOR,
-				g_getenv ("PATH") != NULL ? g_getenv ("PATH") : "");
-	g_setenv ("PATH", path, TRUE);
-
-	/* The pipe case is about gdk-pixbuf, so the BMP thumbnailer the system
-	   has fails at once and hands over to it. */
-	thumbnailers = g_build_filename (tmp_dir, "thumbnailers", NULL);
-	check (g_mkdir (thumbnailers, 0755) == 0);
-	self_exec = forward_slashes (self);
-	tmp_exec = forward_slashes (tmp_dir);
-	entry = g_strdup_printf ("[Thumbnailer Entry]\nExec=\"%s\" --hang \"%s/hang.pid\" %%i %%o\nMimeType=%s;\n",
-				 self_exec, tmp_exec, HANG_MIME);
-	write_thumbnailer (thumbnailers, "hang.thumbnailer", entry);
-	g_free (entry);
-	entry = g_strdup_printf ("[Thumbnailer Entry]\nExec=\"%s\" --fail %%i %%o\nMimeType=image/bmp;\n", self_exec);
-	write_thumbnailer (thumbnailers, "fail.thumbnailer", entry);
+	install_magick (self);
+	install_thumbnailers (self);
 
 #ifndef G_OS_WIN32
 	/* A reader that has gone away closes the pipe under the feeder. */
 	signal (SIGPIPE, SIG_IGN);
 #endif
 
-	gtk_init_check (&argc, &argv);
-	nemo_global_preferences_init ();
-
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT, 0);
-	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_MAX_THUMBNAIL_THREADS, 1);
+	test_thumbnail_start (&argc, &argv, 1);
 
 	factory = nemo_desktop_thumbnail_factory_new ();
 	check_helper_ended (factory);
@@ -650,8 +599,9 @@ main (int argc, char **argv)
 
 	check_dropped_mid_read ();
 
-	if (failures == 0)
+	if (failures == 0) {
 		g_print ("nemo-thumbnail-stop: all checks passed\n");
+	}
 
 	return failures == 0 ? 0 : 1;
 }

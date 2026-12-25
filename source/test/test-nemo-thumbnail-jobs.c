@@ -201,14 +201,8 @@ test_rendered_never_ahead (void)
 int
 main (int argc, char **argv)
 {
-	g_autofree char *tmp = NULL;
-
 	/* before GTK, which reads its settings through the cached config dir */
-	tmp = test_scratch_config_home ("nemo-thumbnail-jobs-XXXXXX");
-	if (tmp == NULL) {
-		g_printerr ("FAIL could not make a temp dir\n");
-		return EXIT_FAILURE;
-	}
+	g_free (test_scratch_config_home ("nemo-thumbnail-jobs-XXXXXX"));
 
 	gtk_init_check (&argc, &argv);
 
