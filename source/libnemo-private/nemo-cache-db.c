@@ -2038,6 +2038,51 @@ local_file_is_gone (const char *uri, GHashTable *folders)
 	return state == FOLDER_THERE && !g_file_test (path, G_FILE_TEST_EXISTS);
 }
 
+/* Ends one of the prune's transactions. One that went well is committed and makes way for anyone waiting, the rest is rolled back. */
+static gboolean
+end_step (NemoCacheDb *db, gboolean ok, GCancellable *cancellable)
+{
+	if (!ok) {
+		rollback (db);
+		return FALSE;
+	}
+
+	if (!commit (db))
+		return FALSE;
+
+	make_way (db, cancellable);
+
+	return TRUE;
+}
+
+/* Runs `sql` for each row number, in one transaction. `cutoff` is for a query that takes one. */
+static gboolean
+drop_names (NemoCacheDb  *db,
+	    GCancellable *cancellable,
+	    const char   *sql,
+	    GArray       *rowids,
+	    gint64        cutoff,
+	    const char   *what)
+{
+	sqlite3_stmt *stmt;
+	gboolean      ok;
+	guint         i;
+
+	if (!begin_step (db))
+		return FALSE;
+
+	stmt = still_ours (db) ? prep (db, sql, what) : NULL;
+	ok = stmt != NULL;
+	for (i = 0; ok && i < rowids->len; i++) {
+		sqlite3_bind_int64 (stmt, 1, g_array_index (rowids, gint64, i));
+		if (sqlite3_bind_parameter_count (stmt) > 1)
+			sqlite3_bind_int64 (stmt, 2, cutoff);
+		ok = run (db, stmt, what);
+	}
+
+	return end_step (db, ok, cancellable);
+}
+
 /* Forgets the names of local files that are gone. What they pointed at goes in
  * the next step, once nothing points at it. The files are asked about with no
  * transaction open, since that part can be slow. */
@@ -2054,7 +2099,6 @@ drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 	g_autoptr (GArray)     rowids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	sqlite3_stmt          *stmt;
 	gint64                 after = 0;
-	gboolean               ok = TRUE;
 	guint                  i;
 	int                    rc;
 
@@ -2092,28 +2136,8 @@ drop_missing_walk (NemoCacheDb *db, GCancellable *cancellable)
 				g_array_append_val (gone, g_array_index (rowids, gint64, i));
 		}
 
-		if (gone->len > 0) {
-			if (!begin_step (db))
-				return FALSE;
-			ok = still_ours (db);
-
-			stmt = ok ? prep (db, drop_sql, "drop path") : NULL;
-			ok = ok && stmt != NULL;
-			for (i = 0; ok && i < gone->len; i++) {
-				sqlite3_bind_int64 (stmt, 1, g_array_index (gone, gint64, i));
-				ok = run (db, stmt, "drop path");
-			}
-
-			if (ok)
-				ok = commit (db);
-			else
-				rollback (db);
-
-			if (!ok)
-				return FALSE;
-
-			make_way (db, cancellable);
-		}
+		if (gone->len > 0 && !drop_names (db, cancellable, drop_sql, gone, 0, "drop path"))
+			return FALSE;
 
 		if (rowids->len < PRUNE_BATCH)
 			break;
@@ -2160,8 +2184,6 @@ drop_bare_paths (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff)
 	g_autoptr (GArray) rowids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	sqlite3_stmt      *stmt;
 	gint64             after = 0;
-	gboolean           ok;
-	guint              i;
 	int                rc;
 
 	for (;;) {
@@ -2190,27 +2212,8 @@ drop_bare_paths (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff)
 
 		after = g_array_index (rowids, gint64, rowids->len - 1);
 
-		if (!begin_step (db))
+		if (!drop_names (db, cancellable, drop_sql, rowids, cutoff, "drop bare path"))
 			return FALSE;
-		ok = still_ours (db);
-
-		stmt = ok ? prep (db, drop_sql, "drop bare path") : NULL;
-		ok = ok && stmt != NULL;
-		for (i = 0; ok && i < rowids->len; i++) {
-			sqlite3_bind_int64 (stmt, 1, g_array_index (rowids, gint64, i));
-			sqlite3_bind_int64 (stmt, 2, cutoff);
-			ok = run (db, stmt, "drop bare path");
-		}
-
-		if (ok)
-			ok = commit (db);
-		else
-			rollback (db);
-
-		if (!ok)
-			return FALSE;
-
-		make_way (db, cancellable);
 
 		if (rowids->len < PRUNE_BATCH)
 			return TRUE;
@@ -2223,6 +2226,13 @@ typedef struct {
 	gint64   bytes;
 	gboolean full;
 } Batch;
+
+/* One of the prune's rules for thumbnails: what to take next, the word for messages, and whether the file records go too. */
+typedef struct {
+	const char *sql;
+	const char *what;
+	gboolean    records;
+} Pick;
 
 /* Steps a pick whose rows are a file id and the size of its thumbnail, until
  * the batch is full: PRUNE_BATCH rows or `max_bytes` of thumbnails. A full
@@ -2280,21 +2290,34 @@ delete_each (NemoCacheDb *db, const char *sql, const Batch *batch, gint64 *chang
 	return ok;
 }
 
-/* Commits a batch that went well and makes way for anyone waiting, or rolls
- * it back. */
+/* Picks and deletes one batch, in one transaction. `bound` is for a query that takes one. */
 static gboolean
-end_batch (NemoCacheDb *db, gboolean ok, const Batch *batch, GCancellable *cancellable)
+take_batch (NemoCacheDb  *db,
+	    GCancellable *cancellable,
+	    const Pick   *pick,
+	    gint64        bound,
+	    gint64        max_bytes,
+	    Batch        *batch,
+	    gint64       *removed)
 {
-	if (!ok) {
-		rollback (db);
-		return FALSE;
-	}
+	sqlite3_stmt *stmt;
+	gboolean      ok;
 
-	if (!commit (db))
+	if (!begin_step (db))
+		return FALSE;
+
+	stmt = still_ours (db) ? prep (db, pick->sql, pick->what) : NULL;
+	if (stmt != NULL && sqlite3_bind_parameter_count (stmt) > 0)
+		sqlite3_bind_int64 (stmt, 1, bound);
+
+	ok = stmt != NULL && pick_batch (db, stmt, max_bytes, batch, pick->what)
+		&& delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", batch, removed, pick->what)
+		&& (!pick->records || delete_each (db, "DELETE FROM files WHERE id = ?", batch, NULL, pick->what));
+
+	if (!end_step (db, ok, cancellable))
 		return FALSE;
 
 	db->largest_batch = MAX (db->largest_batch, batch->bytes);
-	make_way (db, cancellable);
 
 	return TRUE;
 }
@@ -2307,29 +2330,19 @@ drop_orphans (NemoCacheDb *db, GCancellable *cancellable, gint64 *removed)
 {
 	/* By id from where the last batch stopped, so a batch doesn't walk again
 	 * past every record the ones before it kept. */
-	static const char pick_sql[] =
+	static const Pick orphans = {
 		"SELECT f.id, IFNULL ((SELECT LENGTH (image) FROM thumbnails t WHERE t.file_id = f.id), 0)"
 		" FROM files f WHERE f.id > ? AND NOT EXISTS (SELECT 1 FROM paths p WHERE p.file_id = f.id)"
-		" ORDER BY f.id LIMIT " G_STRINGIFY (PRUNE_BATCH);
+		" ORDER BY f.id LIMIT " G_STRINGIFY (PRUNE_BATCH),
+		"orphans", TRUE
+	};
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
 	gint64             after = 0;
-	gboolean           ok;
 
 	do {
-		if (g_cancellable_is_cancelled (cancellable) || !begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, pick_sql, "orphans") : NULL;
-		if (stmt != NULL)
-			sqlite3_bind_int64 (stmt, 1, after);
-		ok = stmt != NULL && pick_batch (db, stmt, PRUNE_BATCH_BYTES, &batch, "orphans");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, removed, "orphans");
-		ok = ok && delete_each (db, "DELETE FROM files WHERE id = ?", &batch, NULL, "orphans");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (g_cancellable_is_cancelled (cancellable)
+		    || !take_batch (db, cancellable, &orphans, after, PRUNE_BATCH_BYTES, &batch, removed))
 			return FALSE;
 		if (batch.ids->len > 0)
 			after = g_array_index (batch.ids, gint64, batch.ids->len - 1);
@@ -2343,23 +2356,13 @@ drop_orphans (NemoCacheDb *db, GCancellable *cancellable, gint64 *removed)
 static gboolean
 drop_old (NemoCacheDb *db, GCancellable *cancellable, gint64 cutoff, gint64 *removed)
 {
+	static const Pick  old = { OLDER_THAN_SQL, "drop old", FALSE };
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
-	gboolean           ok;
 
 	do {
-		if (g_cancellable_is_cancelled (cancellable) || !begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, OLDER_THAN_SQL, "drop old") : NULL;
-		if (stmt != NULL)
-			sqlite3_bind_int64 (stmt, 1, cutoff);
-		ok = stmt != NULL && pick_batch (db, stmt, PRUNE_BATCH_BYTES, &batch, "drop old");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, removed, "drop old");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (g_cancellable_is_cancelled (cancellable)
+		    || !take_batch (db, cancellable, &old, cutoff, PRUNE_BATCH_BYTES, &batch, removed))
 			return FALSE;
 	} while (batch.full);
 
@@ -2392,11 +2395,10 @@ used_bytes (NemoCacheDb *db)
 static gboolean
 drop_to_size (NemoCacheDb *db, GCancellable *cancellable, gint64 max_bytes, gint64 *removed)
 {
+	static const Pick  oldest = { OLDEST_SQL, "drop oldest", FALSE };
 	g_autoptr (GArray) ids = g_array_new (FALSE, FALSE, sizeof (gint64));
 	Batch              batch = { ids, 0, FALSE };
-	sqlite3_stmt      *stmt;
 	gint64             used;
-	gboolean           ok;
 
 	for (;;) {
 		if (g_cancellable_is_cancelled (cancellable))
@@ -2408,16 +2410,7 @@ drop_to_size (NemoCacheDb *db, GCancellable *cancellable, gint64 max_bytes, gint
 		if (used <= max_bytes)
 			return TRUE;
 
-		if (!begin_step (db))
-			return FALSE;
-
-		ok = still_ours (db);
-		stmt = ok ? prep (db, OLDEST_SQL, "pick oldest") : NULL;
-		ok = stmt != NULL
-			&& pick_batch (db, stmt, MIN (used - max_bytes, PRUNE_BATCH_BYTES), &batch, "pick oldest");
-		ok = ok && delete_each (db, "DELETE FROM thumbnails WHERE file_id = ?", &batch, NULL, "drop oldest");
-
-		if (!end_batch (db, ok, &batch, cancellable))
+		if (!take_batch (db, cancellable, &oldest, 0, MIN (used - max_bytes, PRUNE_BATCH_BYTES), &batch, NULL))
 			return FALSE;
 
 		/* Nothing left to take, and what is over is names and records. */
