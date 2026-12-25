@@ -47,6 +47,7 @@ static const char * const *password_list;	/* one per ask, ahead of password_give
 static guint passwords_asked;
 static guint conflicts_asked;
 static guint errors_shown;
+static char *last_details;	/* of the last error shown */
 static guint renames_used;	/* a bit per script row */
 
 static gboolean
@@ -139,7 +140,8 @@ host_error (gpointer    data,
 {
 	(void) data;
 	(void) primary;
-	(void) details;
+	g_free (last_details);
+	last_details = g_strdup (details);
 	errors_shown++;
 }
 
@@ -168,9 +170,10 @@ at (const char *rel)
 
 /* dest is relative to root. */
 static gboolean
-run_extract (const char   *archive,
-	     const char   *dest,
-	     const Answer *script)
+run_extract_as (const char       *archive,
+		const char       *dest,
+		const Answer     *script,
+		ArcExtractLayout  layout)
 {
 	ArcHost host;
 	ArcSettings settings;
@@ -188,7 +191,7 @@ run_extract (const char   *archive,
 	renames_used = 0;
 	job_cancellable = g_cancellable_new ();
 
-	job = arc_extract_new (&host, &settings, list, dest_file, ARC_EXTRACT_HERE, job_cancellable);
+	job = arc_extract_new (&host, &settings, list, dest_file, layout, job_cancellable);
 	arc_extract_run (job);
 	arc_extract_finish (job);
 	ok = arc_extract_succeeded (job);
@@ -199,6 +202,14 @@ run_extract (const char   *archive,
 	g_object_unref (dest_file);
 
 	return ok;
+}
+
+static gboolean
+run_extract (const char   *archive,
+	     const char   *dest,
+	     const Answer *script)
+{
+	return run_extract_as (archive, dest, script, ARC_EXTRACT_HERE);
 }
 
 /* Paths and files */
@@ -1110,6 +1121,175 @@ check_wrong_password_asked_again (void)
 	g_free (locked);
 }
 
+/* Runs a program in a folder under root. */
+static gboolean
+run_in (const char *rel,
+	char      **argv)
+{
+	char *cwd = at (rel);
+	int status = -1;
+	gboolean ok = g_spawn_sync (cwd, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, NULL) && status == 0;
+
+	g_free (cwd);
+	return ok;
+}
+
+/* A folder, an empty file, and one with text, packed under a password with the names left readable. */
+static char *
+pack_locked (char       *program,
+	     const char *name)
+{
+	char *rel = g_strconcat ("locked-src/", name, NULL);
+	char *path = at (rel);
+	char *argv[] = { program, (char *) "a", (char *) "-psecret", (char *) name, (char *) "d", (char *) "empty.txt", NULL };
+
+	make_dir ("locked-src/d");
+	put ("locked-src/d/in.txt", "locked text");
+	put ("locked-src/empty.txt", "");
+	check (run_in ("locked-src", argv));
+	g_free (rel);
+	return path;
+}
+
+static void
+check_locked_one (char       *program,
+		  const char *name)
+{
+	static const char * const wrong_then_right[] = { "wrong", "secret", NULL };
+	static const Answer replace[] = {
+		{ "in.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL },
+		{ NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL },
+	};
+	char *locked = pack_locked (program, name);
+	char *dest = g_strconcat ("locked-", name, NULL);
+	char *in_txt = g_strconcat (dest, "/d/in.txt", NULL);
+	char *again = g_strconcat ("again-", name, NULL);
+	char *again_dir = g_strconcat (again, "/d", NULL);
+	char *again_txt = g_strconcat (again_dir, "/in.txt", NULL);
+	char *never = g_strconcat ("never-", name, NULL);
+
+	make_dir (dest);
+	password_given = "secret";
+	passwords_asked = 0;
+	check (run_extract (locked, dest, NULL));
+	password_given = NULL;
+	check (passwords_asked == 1);
+	check (conflicts_asked == 0);
+	check (errors_shown == 0);
+	check (holds (in_txt, "locked text"));
+	check (lists (dest, "d empty.txt"));
+
+	/* Asked again after a wrong one, and about the old file only once. */
+	make_dir (again_dir);
+	put (again_txt, "the only copy of the old file");
+	password_list = wrong_then_right;
+	passwords_asked = 0;
+	check (run_extract (locked, again, replace));
+	password_list = NULL;
+	check (passwords_asked == 2);
+	check (conflicts_asked == 1);
+	check (holds (again_txt, "locked text"));
+	check (lists (again, "d empty.txt"));
+
+	/* 3 asks, then it gives up. */
+	make_dir (never);
+	password_given = "wrong";
+	passwords_asked = 0;
+	check (!run_extract (locked, never, NULL));
+	password_given = NULL;
+	check (passwords_asked == 3);
+	check (errors_shown == 1);
+
+	g_free (never);
+	g_free (again_txt);
+	g_free (again_dir);
+	g_free (again);
+	g_free (in_txt);
+	g_free (dest);
+	g_free (locked);
+}
+
+/* Text for a file that has to span volumes even when packed. Caller frees. */
+static char *
+noise_text (gsize len)
+{
+	GRand *rand = g_rand_new_with_seed (24);
+	char *text = g_malloc (len + 1);
+	gsize i;
+
+	for (i = 0; i < len; i++) {
+		text[i] = (char) ('a' + g_rand_int_range (rand, 0, 26));
+	}
+	text[len] = '\0';
+	g_rand_free (rand);
+	return text;
+}
+
+/* A 7z or rar whose names read fine but whose data the library can't, over a password or a volume that ends partway. A program takes over then. */
+static void
+check_data_needs_program (void)
+{
+	char *seven = find_seven_zip ();
+	char *rar = g_find_program_in_path ("rar");
+
+	if (seven != NULL) {
+		char *locked;
+
+		check_locked_one (seven, "l.7z");
+
+		/* With no program to go to, the library's own words. */
+		locked = at ("locked-src/l.7z");
+		make_dir ("no-program");
+		arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+		arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+		check (!run_extract (locked, "no-program", NULL));
+		arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+		arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+		check (errors_shown == 1);
+		check (last_details != NULL && strstr (last_details, "encrypted") != NULL);
+		g_free (locked);
+	} else {
+		g_print ("# no 7z command here, a locked 7z isn't checked\n");
+	}
+
+	if (rar != NULL) {
+		char *argv[] = { rar, (char *) "a", (char *) "-m0", (char *) "-v50k", (char *) "v.rar", (char *) "data.txt", NULL };
+		char *text = noise_text (120 * 1024);
+		char *first = at ("vol-src/v.part1.rar");
+		char *alone = at ("alone.part1.rar");
+		char *part = NULL;
+		gsize part_len = 0;
+
+		check_locked_one (rar, "l.rar");
+
+		make_dir ("vol-src");
+		make_dir ("vol-dest");
+		put ("vol-src/data.txt", text);
+		check (run_in ("vol-src", argv));
+		check (run_extract (first, "vol-dest", NULL));
+		check (errors_shown == 0);
+		check (holds ("vol-dest/data.txt", text));
+		check (lists ("vol-dest", "data.txt"));
+
+		/* Alone, part 1 has no way to be whole. */
+		make_dir ("vol-alone");
+		check (g_file_get_contents (first, &part, &part_len, NULL));
+		check (g_file_set_contents (alone, part, (gssize) part_len, NULL));
+		check (!run_extract (alone, "vol-alone", NULL));
+		check (errors_shown == 1);
+		check (lists ("vol-alone", ""));
+		g_free (part);
+		g_free (alone);
+		g_free (first);
+		g_free (text);
+	} else {
+		g_print ("# no rar command here, a locked rar and one in volumes aren't checked\n");
+	}
+
+	g_free (rar);
+	g_free (seven);
+}
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1252,7 +1432,9 @@ main (int    argc,
 	check_backslash_in_name ();
 #endif
 	check_wrong_password_asked_again ();
+	check_data_needs_program ();
 
+	g_free (last_details);
 	g_free (root);
 
 	if (failures > 0) {

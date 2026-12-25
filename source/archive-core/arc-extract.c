@@ -103,10 +103,10 @@ struct _ArcExtract {
 	   backend can often still open it, given one. */
 	gboolean            maybe_encrypted;
 
-	/* Where libarchive stopped at a rar link it can't read, and what it
-	   had placed and passed by then. A command then unpacks the whole
-	   archive, and only what libarchive never got to is placed from it. */
-	char               *long_link;
+	/* Where libarchive stopped, at a rar link or an entry's data it can't read, and what it had placed and passed by then. A command then unpacks the whole archive, and only what libarchive never got to is placed from it. */
+	char               *stopped_at;
+	gboolean            long_link;		/* it was a link, which has a message of its own */
+	char               *library_error;	/* what it said about the data */
 	guint               placed;
 	GHashTable         *handled;		/* entry paths, cleaned */
 
@@ -233,6 +233,16 @@ ask_password (ExtractJob *job)
 	} else {
 		g_free (password);
 		job->password_declined = TRUE;
+	}
+}
+
+/* Drops a password that failed. One more is asked for while there are tries left. */
+static void
+password_was_wrong (ExtractJob *job)
+{
+	g_clear_pointer (&job->password, g_free);
+	if (job->password_misses++ < PASSWORD_RETRIES && !job->password_declined) {
+		job->password_asked = FALSE;
 	}
 }
 
@@ -730,11 +740,8 @@ passphrase_cb (struct archive *a,
 
 	/* libarchive asks again only once every password it holds has failed, so a second call for the one handed over means it was wrong. Handing the same one back has it try 10,000 times (2026112815520077). */
 	if (job->password_handed) {
-		g_clear_pointer (&job->password, g_free);
 		job->password_handed = FALSE;
-		if (job->password_misses++ < PASSWORD_RETRIES && !job->password_declined) {
-			job->password_asked = FALSE;
-		}
+		password_was_wrong (job);
 	}
 	if (job->password == NULL && !job->password_declined) {
 		ask_password (job);
@@ -854,9 +861,44 @@ copy_into_place (ExtractJob *job,
 	return ok;
 }
 
+/* A block of an entry's data, as the library gave it. */
+typedef struct {
+	int         result;
+	const void *bytes;
+	size_t      size;
+	la_int64_t  offset;
+	guint64     still;	/* bytes a rar says are to come, 0 for anything else */
+} DataBlock;
+
+static void
+read_block (struct archive *a,
+	    DataBlock      *block)
+{
+	block->bytes = NULL;
+	block->size = 0;
+	block->offset = 0;
+	block->result = archive_read_data_block (a, &block->bytes, &block->size, &block->offset);
+
+	/* The library ends a file that goes on in the next rar volume with no word of it. */
+	if (block->result == ARCHIVE_EOF && block->still > 0) {
+		archive_set_error (a, EIO, "%s", _("The file's data ends too early. Part of the archive may be in another volume."));
+		block->result = ARCHIVE_FAILED;
+	}
+	block->still -= MIN (block->still, block->size);
+}
+
+/* A warning too: 7z and lha report a bad CRC as one, with the damaged last block (2026112815520024). */
+static gboolean
+block_unreadable (const DataBlock *block)
+{
+	return block->result != ARCHIVE_OK && block->result != ARCHIVE_EOF;
+}
+
+/* block has the entry's first one, already read. On a failure it's left as it was, so the caller can tell a bad read from a bad write. */
 static gboolean
 write_entry_data (ExtractJob     *job,
 		  struct archive *a,
+		  DataBlock      *block,
 		  GFile          *target,
 		  GError        **error)
 {
@@ -870,19 +912,8 @@ write_entry_data (ExtractJob     *job,
 		return FALSE;
 	}
 
-	for (;;) {
-		const void *block;
-		size_t size;
-		la_int64_t offset;
-		int result;
-
-		result = archive_read_data_block (a, &block, &size, &offset);
-
-		if (result == ARCHIVE_EOF) {
-			break;
-		}
-		/* A warning too: 7z and lha report a bad CRC as one, with the damaged last block (2026112815520024). */
-		if (result != ARCHIVE_OK) {
+	for (; block->result != ARCHIVE_EOF; read_block (a, block)) {
+		if (block_unreadable (block)) {
 			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 					     archive_error_string (a));
 			ok = FALSE;
@@ -891,16 +922,16 @@ write_entry_data (ExtractJob     *job,
 
 		/* A sparse file arrives as blocks with gaps between them. Skip
 		   the gap where the stream can, and pad it where it can't. */
-		if ((guint64) offset > written) {
+		if ((guint64) block->offset > written) {
 			if (g_seekable_can_seek (G_SEEKABLE (out))) {
-				if (!g_seekable_seek (G_SEEKABLE (out), offset, G_SEEK_SET,
+				if (!g_seekable_seek (G_SEEKABLE (out), block->offset, G_SEEK_SET,
 						      job->cancellable, error)) {
 					ok = FALSE;
 					break;
 				}
 			} else {
 				static const char zeros[4096] = { 0 };
-				guint64 gap = (guint64) offset - written;
+				guint64 gap = (guint64) block->offset - written;
 
 				while (gap > 0 && ok) {
 					gsize chunk = MIN (gap, sizeof (zeros));
@@ -913,16 +944,16 @@ write_entry_data (ExtractJob     *job,
 					break;
 				}
 			}
-			written = (guint64) offset;
+			written = (guint64) block->offset;
 		}
 
-		if (!g_output_stream_write_all (G_OUTPUT_STREAM (out), block, size, NULL,
+		if (!g_output_stream_write_all (G_OUTPUT_STREAM (out), block->bytes, block->size, NULL,
 						job->cancellable, error)) {
 			ok = FALSE;
 			break;
 		}
 
-		written += size;
+		written += block->size;
 	}
 
 	if (!g_output_stream_close (G_OUTPUT_STREAM (out), NULL, ok ? error : NULL)) {
@@ -948,10 +979,51 @@ stopped_at_long_link (ExtractJob           *job,
 	if (path == NULL) {
 		path = archive_entry_pathname (entry);
 	}
-	job->long_link = path != NULL ? arc_extract_sanitize_path (path) : NULL;
-	if (job->long_link == NULL) {
-		job->long_link = g_strdup ("");
+	job->stopped_at = path != NULL ? arc_extract_sanitize_path (path) : NULL;
+	if (job->stopped_at == NULL) {
+		job->stopped_at = g_strdup ("");
 	}
+	job->long_link = TRUE;
+
+	return EXTRACT_UNSUPPORTED;
+}
+
+static gboolean
+is_rar_format (struct archive *a)
+{
+	int format = archive_format (a) & ARCHIVE_FORMAT_BASE_MASK;
+
+	return format == ARCHIVE_FORMAT_RAR || format == ARCHIVE_FORMAT_RAR_V5;
+}
+
+/* Whether a program may get data the library couldn't. One does no better with a tar or a bare compressor, nor when it's the archive's own file that can't be read. */
+static gboolean
+program_may_read (ExtractJob           *job,
+		  struct archive       *a,
+		  struct archive_entry *entry,
+		  const StreamSource   *src)
+{
+	int format = archive_format (a) & ARCHIVE_FORMAT_BASE_MASK;
+
+	if (job_cancelled (job) || src->error != NULL ||
+	    (job->password_declined && archive_entry_is_data_encrypted (entry))) {
+		return FALSE;
+	}
+
+	return format == ARCHIVE_FORMAT_7ZIP || format == ARCHIVE_FORMAT_ZIP || is_rar_format (a);
+}
+
+/* The same as at a long link, for data that's locked, goes on in another volume, or is packed in a way the library doesn't know. The entry wasn't placed, so the program's copy is. */
+static ExtractResult
+stopped_at_data (ExtractJob           *job,
+		 struct archive       *a,
+		 struct archive_entry *entry,
+		 const char           *rel)
+{
+	job->stopped_at = g_strdup (rel);
+	job->library_error = g_strdup (archive_error_string (a));
+	job->maybe_encrypted = archive_entry_is_data_encrypted (entry) != 0;
+	g_hash_table_remove (job->handled, rel);
 
 	return EXTRACT_UNSUPPORTED;
 }
@@ -970,7 +1042,7 @@ long_link_text (ExtractJob *job,
 		g_string_append_printf (text, ngettext ("Unpacking stopped at \"%s\", after %'u file.",
 							"Unpacking stopped at \"%s\", after %'u files.",
 							job->placed),
-					job->long_link, job->placed);
+					job->stopped_at, job->placed);
 	}
 	if (!installed) {
 		g_string_append_c (text, ' ');
@@ -1031,6 +1103,7 @@ extract_with_libarchive (ExtractJob *job,
 		gint64 mtime;
 		guint64 size;
 		GFile *target;
+		DataBlock block = { 0 };
 		int next;
 
 		if (job_aborted (job)) {
@@ -1140,6 +1213,17 @@ extract_with_libarchive (ExtractJob *job,
 			continue;
 		}
 
+		/* Before anything is asked about the name, since a program that takes over would ask again. */
+		if (archive_entry_hardlink (entry) == NULL) {
+			block.still = is_rar_format (a) ? size : 0;
+			read_block (a, &block);
+			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
+				result = stopped_at_data (job, a, entry, rel);
+				g_free (rel);
+				break;
+			}
+		}
+
 		target = target_for_entry (job, rel, ENTRY_FILE, size, mtime);
 		if (target == NULL) {
 			g_free (rel);
@@ -1165,8 +1249,10 @@ extract_with_libarchive (ExtractJob *job,
 				g_object_unref (source);
 			}
 			g_free (link_rel);
-		} else if (!write_entry_data (job, a, target, &error)) {
-			if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+		} else if (!write_entry_data (job, a, &block, target, &error)) {
+			if (block_unreadable (&block) && program_may_read (job, a, entry, &src)) {
+				result = stopped_at_data (job, a, entry, rel);
+			} else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
 				job_fail (job, _("The archive couldn't be unpacked."),
 					  error != NULL ? error->message : NULL);
 				result = EXTRACT_FAILED;
@@ -1206,12 +1292,12 @@ extract_with_libarchive (ExtractJob *job,
  * Reading with a command
  */
 
-/* Placed, or asked about, before libarchive stopped at a link it can't read. */
+/* Placed, or asked about, before libarchive stopped at something it can't read. */
 static gboolean
 handled_before_stop (ExtractJob *job,
 		     const char *rel)
 {
-	return job->long_link != NULL && g_hash_table_contains (job->handled, rel);
+	return job->stopped_at != NULL && g_hash_table_contains (job->handled, rel);
 }
 
 /* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. A link is moved as itself and never walked into. */
@@ -1410,7 +1496,6 @@ extract_with_command (ExtractJob         *job,
 	char **argv = NULL;
 	GString *tail;
 	guint counter;
-	guint attempt;
 	ExtractResult result = EXTRACT_FAILED;
 
 	archive_path = g_file_get_path (archive);
@@ -1461,8 +1546,9 @@ extract_with_command (ExtractJob         *job,
 	staging_path = g_file_get_path (staging);
 	tail = g_string_new (NULL);
 
-	for (attempt = 0; attempt < 2; attempt++) {
+	for (;;) {
 		GError *unfit = NULL;
+		gboolean locked;
 
 		if (job->password != NULL && !arc_password_fits_command (job->password, &unfit)) {
 			*out_details = g_strdup (unfit->message);
@@ -1486,12 +1572,16 @@ extract_with_command (ExtractJob         *job,
 
 		/* A locked archive is a question rather than a failure - but it
 		   is only worth asking when the tool says that is what stopped
-		   it, and ask_password only ever asks once per job anyway. */
+		   it. A wrong password is asked about again, as often as the
+		   library's side does, and then ask_password is done asking. */
 		/* The tools don't always get a word in - launched from a window
 		   with no console, unrar's complaint reaches nobody - so what
 		   libarchive made of the archive counts too. */
-		if (attempt == 0 && job->password == NULL && !job->password_declined &&
-		    (job->maybe_encrypted || looks_like_password_trouble (tail->str))) {
+		locked = looks_like_password_trouble (tail->str) || (job->password == NULL && job->maybe_encrypted);
+		if (locked && !job->password_declined) {
+			if (job->password != NULL) {
+				password_was_wrong (job);
+			}
 			ask_password (job);
 
 			if (job->password != NULL) {
@@ -1549,7 +1639,9 @@ extract_one (ExtractJob *job,
 	job->archive_failed = FALSE;
 	job->wrote_anything = FALSE;
 	job->maybe_encrypted = FALSE;
-	g_clear_pointer (&job->long_link, g_free);
+	job->long_link = FALSE;
+	g_clear_pointer (&job->stopped_at, g_free);
+	g_clear_pointer (&job->library_error, g_free);
 	job->placed = 0;
 	g_hash_table_remove_all (job->handled);
 
@@ -1619,9 +1711,9 @@ extract_one (ExtractJob *job,
 		if (result != EXTRACT_OK && !job_cancelled (job)) {
 			char *text = passed != NULL && details != NULL
 				? g_strconcat (passed, "\n\n", details, NULL)
-				: g_strdup (passed != NULL ? passed : details);
+				: g_strdup (passed != NULL ? passed : details != NULL ? details : job->library_error);
 
-			if (job->long_link != NULL) {
+			if (job->long_link) {
 				char *note = long_link_text (job, count > 0);
 				char *both = text != NULL ? g_strconcat (note, "\n\n", text, NULL)
 							  : g_strdup (note);
@@ -1717,7 +1809,8 @@ arc_extract_free (ArcExtract *job)
 	g_clear_pointer (&job->file_map, g_hash_table_destroy);
 	g_clear_pointer (&job->handled, g_hash_table_destroy);
 	g_clear_pointer (&job->dir_stamps, g_ptr_array_unref);
-	g_free (job->long_link);
+	g_free (job->stopped_at);
+	g_free (job->library_error);
 	g_free (job->current_name);
 	g_free (job->password);
 	g_free (job->error_message);

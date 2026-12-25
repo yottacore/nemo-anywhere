@@ -22,9 +22,9 @@
  * zip, 7z, rar, cab, lha, cpio, xar, and iso families and the bare compressors
  * on their own, so most of what a person double-clicks needs nothing installed.
  * A 7z or rar command is still used where libarchive won't open the
- * file at all - a multi-volume set, or headers it can't decrypt - and that
- * path stages into a temporary folder so the same collision handling applies
- * to both.
+ * file, or can't read what's in it - a multi-volume set, or a password on
+ * anything but a zip - and that path stages into a temporary folder so the
+ * same collision handling applies to both.
  *
  * The app queues the job and calls arc_extract_run on the job's thread, then
  * arc_extract_finish on the main thread. What's already there is asked about
