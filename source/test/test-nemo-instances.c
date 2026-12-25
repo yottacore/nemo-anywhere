@@ -13,21 +13,25 @@
 #include <glib/gstdio.h>
 
 #include <string.h>
-#include <unistd.h>
 
+#include "test-bus.h"
 #include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
+static const char *exe;
+static char *folder;	/* the config home, and what the copies open */
+static GDBusConnection *bus;
+static GPid first, second, third;
+
 static GPid
-launch (const char *exe, const char *arg)
+launch (const char *arg)
 {
 	char *argv[] = { (char *) exe, (char *) arg, NULL };
 	GPid pid = 0;
 	GError *error = NULL;
 
-	if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
-	                    NULL, NULL, &pid, &error)) {
+	if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL, &pid, &error)) {
 		g_printerr ("spawn: %s\n", error->message);
 		g_error_free (error);
 	}
@@ -37,14 +41,13 @@ launch (const char *exe, const char *arg)
 
 /* Runs to the end; the exit status, or -1 when it wouldn't start. */
 static int
-run (const char *exe, const char *arg)
+run (const char *arg)
 {
 	char *argv[] = { (char *) exe, (char *) arg, NULL };
 	int status = -1;
 	GError *error = NULL;
 
-	if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-			   NULL, NULL, NULL, NULL, &status, &error)) {
+	if (!g_spawn_sync (NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, NULL, NULL, &status, &error)) {
 		g_printerr ("spawn: %s\n", error->message);
 		g_error_free (error);
 		return -1;
@@ -69,82 +72,66 @@ wait_gone (GPid pid, int seconds)
 	return TRUE;
 }
 
+/* Asks the bus itself. Returns: (transfer full) (nullable): unref with g_variant_unref */
+static GVariant *
+ask_bus (const char *method, const char *argument, const char *reply_type)
+{
+	return g_dbus_connection_call_sync (bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method, g_variant_new ("(s)", argument), G_VARIANT_TYPE (reply_type), G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+}
+
 /* Pid behind a unique bus name, or 0. */
 static GPid
-owner_pid (GDBusConnection *bus, const char *unique)
+owner_pid (const char *unique)
 {
-	GVariant *reply;
+	GVariant *reply = ask_bus ("GetConnectionUnixProcessID", unique, "(u)");
 	guint32 pid = 0;
 
-	reply = g_dbus_connection_call_sync (bus,
-	                                     "org.freedesktop.DBus", "/org/freedesktop/DBus",
-	                                     "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-	                                     g_variant_new ("(s)", unique),
-	                                     G_VARIANT_TYPE ("(u)"),
-	                                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-	if (reply == NULL) {
-		return 0;
+	if (reply != NULL) {
+		g_variant_get (reply, "(u)", &pid);
+		g_variant_unref (reply);
 	}
-
-	g_variant_get (reply, "(u)", &pid);
-	g_variant_unref (reply);
 
 	return (GPid) pid;
 }
 
 /* Unique name owning org.NemoAnywhere, or NULL if nobody does. */
 static char *
-name_owner (GDBusConnection *bus)
+name_owner (void)
 {
-	GVariant *reply;
+	GVariant *reply = ask_bus ("GetNameOwner", "org.NemoAnywhere", "(s)");
 	char *owner = NULL;
 
-	reply = g_dbus_connection_call_sync (bus,
-	                                     "org.freedesktop.DBus", "/org/freedesktop/DBus",
-	                                     "org.freedesktop.DBus", "GetNameOwner",
-	                                     g_variant_new ("(s)", "org.NemoAnywhere"),
-	                                     G_VARIANT_TYPE ("(s)"),
-	                                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-	if (reply == NULL) {
-		return NULL;
+	if (reply != NULL) {
+		g_variant_get (reply, "(s)", &owner);
+		g_variant_unref (reply);
 	}
-
-	g_variant_get (reply, "(s)", &owner);
-	g_variant_unref (reply);
 
 	return owner;
 }
 
 /* Poll for the name to move somewhere other than was, up to seconds. */
 static char *
-wait_owner_change (GDBusConnection *bus, const char *was, int seconds)
+wait_owner_change (const char *was, int seconds)
 {
 	gint64 end = test_deadline (seconds);
-	char *owner = name_owner (bus);
+	char *owner = name_owner ();
 
 	while ((owner == NULL || g_strcmp0 (owner, was) == 0) && g_get_monotonic_time () < end) {
 		g_usleep (100 * 1000);
 		g_free (owner);
-		owner = name_owner (bus);
+		owner = name_owner ();
 	}
 
 	return owner;
 }
 
-/* meson sets DBUS_SESSION_BUS_ADDRESS=disabled: for every test, so the bus
- * halves used to skip on each run and still say OK. Start a real bus and come
- * back in, rather than report a pass on a test that mostly didn't happen.
- * The variable being set proves nothing, so this asks the bus instead. */
 static char *
-introspect (GDBusConnection *bus, const char *unique, const char *path)
+introspect (const char *unique, const char *path)
 {
 	GVariant *reply;
 	char *xml = NULL;
 
-	reply = g_dbus_connection_call_sync (bus, unique, path,
-					     "org.freedesktop.DBus.Introspectable", "Introspect",
-					     NULL, G_VARIANT_TYPE ("(s)"),
-					     G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
+	reply = g_dbus_connection_call_sync (bus, unique, path, "org.freedesktop.DBus.Introspectable", "Introspect", NULL, G_VARIANT_TYPE ("(s)"), G_DBUS_CALL_FLAGS_NONE, 5000, NULL, NULL);
 	if (reply != NULL) {
 		g_variant_get (reply, "(s)", &xml);
 		g_variant_unref (reply);
@@ -152,10 +139,9 @@ introspect (GDBusConnection *bus, const char *unique, const char *path)
 	return xml;
 }
 
-/* The Open hint used to be split on "=" with no check, so one without took the
-   running copy down. */
+/* The Open hint used to be split on "=" with no check, so one without took the running copy down. */
 static void
-open_with_hint (GDBusConnection *bus, const char *unique, const char *folder, const char *hint)
+open_with_hint (const char *unique, const char *hint)
 {
 	char *uri = g_filename_to_uri (folder, NULL, NULL);
 	const char *uris[] = { uri, NULL };
@@ -176,12 +162,6 @@ open_with_hint (GDBusConnection *bus, const char *unique, const char *folder, co
 	g_free (uri);
 }
 
-static char *
-config_file (const char *root, const char *dir, const char *name)
-{
-	return g_build_filename (root, dir, name, NULL);
-}
-
 static void
 write_config_file (const char *path, const char *text)
 {
@@ -192,55 +172,141 @@ write_config_file (const char *path, const char *text)
 	g_free (dir);
 }
 
+/* The file operations interface left over from the Nemo desktop let any program copy, move or empty the trash. Only asked about, never called, so a build that still has it can't empty a trash here. */
 static void
-ensure_session_bus (int argc, char *argv[])
+check_no_file_operations (const char *held)
 {
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
+	const char *paths[] = { "/org/Nemo", "/org/NemoAnywhere", "/", NULL };
 	int i;
 
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
+	for (i = 0; paths[i] != NULL; i++) {
+		char *xml = introspect (held, paths[i]);
+
+		check (xml == NULL || strstr (xml, "FileOperations") == NULL);
+		check (xml == NULL || strstr (xml, "EmptyTrash") == NULL);
+		check (xml == NULL || strstr (xml, "MoveURIs") == NULL);
+		/* Open is called on it next. */
+		if (g_str_equal (paths[i], "/org/NemoAnywhere")) {
+			check (xml != NULL);
+		}
+		g_free (xml);
+	}
+}
+
+static void
+check_open_hints (const char *held)
+{
+	const char *hints[] = { "no-equals-sign", "", "=", "EXISTING_WINDOW", NULL };
+	GPid holder = owner_pid (held);
+	int i;
+
+	for (i = 0; hints[i] != NULL; i++) {
+		open_with_hint (held, hints[i]);
+	}
+	g_usleep (2 * G_USEC_PER_SEC);
+	check (holder == first || holder == second);
+	check (test_alive (holder));
+}
+
+/* Refused, and says so, while a copy has the settings in memory. */
+static void
+check_reset_refused (void)
+{
+	g_autofree char *settings = g_build_filename (folder, "nemo-anywhere", "settings.shcl", NULL);
+
+	write_config_file (settings, "hand.written: yes\n");
+	check (run ("--reset") != 0);
+	check (g_file_test (settings, G_FILE_TEST_EXISTS));
+}
+
+/* Crashes the copy owning the bus name. It is the one the others have something to inherit from, and the crash handler runs in it either way. Returns the copy left, or 0 when there was nothing safe to signal. */
+static GPid
+check_crash_spares_the_other (const char *held)
+{
+	g_autofree char *owner = NULL;
+	GPid doomed = owner_pid (held), survivor;
+
+	/* Anything but one of ours has to stop here: pid 0 is the whole process group, this test included. */
+	check (doomed == first || doomed == second);
+	if (doomed <= 0 || (doomed != first && doomed != second)) {
+		return 0;
+	}
+	survivor = (doomed == first) ? second : first;
+
+	kill (doomed, SIGSEGV);
+	check (wait_gone (doomed, 20));
+
+	/* Long enough for a sibling to have followed it down. */
+	g_usleep (5 * G_USEC_PER_SEC);
+	check (test_alive (survivor));
+
+	/* And the survivor picks up the name the dead one owned. */
+	owner = wait_owner_change (held, 20);
+	check (owner != NULL && owner_pid (owner) == survivor);
+
+	return survivor;
+}
+
+static void
+check_quit_ends_all (GPid survivor)
+{
+	GPid quitter;
+
+	/* Back to 2, so --quit still has more than one to take down. */
+	third = launch (folder);
+	check (third > 0);
+	g_usleep (4 * G_USEC_PER_SEC);
+	check (test_alive (third));
+	check (test_alive (survivor));
+
+	quitter = launch ("--quit");
+	check (quitter > 0 && wait_gone (quitter, 20));
+	check (wait_gone (survivor, 20));
+	check (wait_gone (third, 20));
+}
+
+/* With nothing running it goes ahead, hand-written lines and all. */
+static void
+check_reset_clears (void)
+{
+	g_autofree char *settings = g_build_filename (folder, "nemo-anywhere", "settings.shcl", NULL);
+	g_autofree char *bookmarks = g_build_filename (folder, "gtk-3.0", "bookmarks", NULL);
+	g_autofree char *bookmark_metadata = g_build_filename (folder, "nemo-anywhere", "bookmark-metadata", NULL);
+
+	write_config_file (settings, "hand.written: yes\n");
+	write_config_file (bookmarks, "file:///tmp\n");
+	write_config_file (bookmark_metadata, "[file:///tmp]\nemblems=\n");
+	check (run ("--reset") == 0);
+	check (!g_file_test (settings, G_FILE_TEST_EXISTS));
+	check (!g_file_test (bookmarks, G_FILE_TEST_EXISTS));
+	check (!g_file_test (bookmark_metadata, G_FILE_TEST_EXISTS));
+}
+
+static void
+check_over_the_bus (void)
+{
+	g_autofree char *held = name_owner ();
+	GPid survivor;
+
+	check (held != NULL);
+	if (held == NULL) {
 		return;
 	}
-
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
+	check_no_file_operations (held);
+	check_open_hints (held);
+	check_reset_refused ();
+	survivor = check_crash_spares_the_other (held);
+	if (survivor == 0) {
 		return;
 	}
-
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return;
-	}
-
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
-	}
-
-	execv (dbus_run, relaunch);
-
-	/* Only here if the exec failed, and then the bus halves skip as before. */
-	g_free (relaunch);
-	g_free (dbus_run);
+	check_quit_ends_all (survivor);
+	check_reset_clears ();
 }
 
 int
 main (int argc, char *argv[])
 {
-	const char *exe;
-	char *tmp;
-	GPid first, second, third = 0, quitter, doomed, survivor;
-	GDBusConnection *bus;
-	char *held = NULL, *owner = NULL;
-	char *settings, *bookmarks, *bookmark_metadata;
-	gboolean no_bus = FALSE;
+	gboolean has_bus;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere>\n", argv[0]);
@@ -253,136 +319,37 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	ensure_session_bus (argc, argv);
+	has_bus = test_session_bus (argc, argv);
 
-	tmp = test_scratch_config_home ("nemo-instances-test-XXXXXX");
-	test_scratch_point_tmp_at (tmp);
-	settings = config_file (tmp, "nemo-anywhere", "settings.shcl");
-	bookmarks = config_file (tmp, "gtk-3.0", "bookmarks");
-	bookmark_metadata = config_file (tmp, "nemo-anywhere", "bookmark-metadata");
+	folder = test_scratch_config_home ("nemo-instances-test-XXXXXX");
+	test_scratch_point_tmp_at (folder);
 
-	first = launch (exe, tmp);
-	second = launch (exe, tmp);
+	first = launch (folder);
+	second = launch (folder);
 	check (first > 0 && second > 0);
 
-	/* A second copy that handed its arguments over would be gone well inside
-	 * this; both are meant to stay. */
+	/* A second copy that handed its arguments over would be gone well inside this; both are meant to stay. */
 	g_usleep (4 * G_USEC_PER_SEC);
 	check (test_alive (first));
 	check (test_alive (second));
 
-	bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (bus == NULL) {
-		g_print ("no session bus: crash isolation and --quit not checked\n");
-		no_bus = TRUE;
-		goto out;
+	if (has_bus) {
+		bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+		check (bus != NULL);
 	}
-
-	/* Crash the copy owning the bus name. It is the one the others have
-	 * something to inherit from, and the crash handler runs in it either way. */
-	held = name_owner (bus);
-	check (held != NULL);
-	if (held == NULL) {
-		goto out;
+	if (bus != NULL) {
+		check_over_the_bus ();
 	}
-
-	/* The file operations interface left over from the Nemo desktop let any
-	 * program copy, move or empty the trash. Only asked about, never called,
-	 * so a build that still has it can't empty a trash here. */
-	{
-		const char *paths[] = { "/org/Nemo", "/org/NemoAnywhere", "/", NULL };
-		int i;
-
-		for (i = 0; paths[i] != NULL; i++) {
-			char *xml = introspect (bus, held, paths[i]);
-
-			check (xml == NULL || strstr (xml, "FileOperations") == NULL);
-			check (xml == NULL || strstr (xml, "EmptyTrash") == NULL);
-			check (xml == NULL || strstr (xml, "MoveURIs") == NULL);
-			/* Open is called on it next. */
-			if (g_str_equal (paths[i], "/org/NemoAnywhere")) {
-				check (xml != NULL);
-			}
-			g_free (xml);
-		}
-	}
-
-	{
-		const char *hints[] = { "no-equals-sign", "", "=", "EXISTING_WINDOW", NULL };
-		GPid holder = owner_pid (bus, held);
-		int i;
-
-		for (i = 0; hints[i] != NULL; i++) {
-			open_with_hint (bus, held, tmp, hints[i]);
-		}
-		g_usleep (2 * G_USEC_PER_SEC);
-		check (holder == first || holder == second);
-		check (test_alive (holder));
-	}
-
-	/* Refused, and says so, while a copy has the settings in memory. */
-	write_config_file (settings, "hand.written: yes\n");
-	check (run (exe, "--reset") != 0);
-	check (g_file_test (settings, G_FILE_TEST_EXISTS));
-
-	/* Anything but one of ours and there is nothing safe to signal: pid 0 is
-	 * the whole process group, this test included. */
-	doomed = owner_pid (bus, held);
-	check (doomed == first || doomed == second);
-	if (doomed != first && doomed != second) {
-		goto out;
-	}
-	survivor = (doomed == first) ? second : first;
-
-	kill (doomed, SIGSEGV);
-	check (wait_gone (doomed, 20));
-
-	/* Long enough for a sibling to have followed it down. */
-	g_usleep (5 * G_USEC_PER_SEC);
-	check (test_alive (survivor));
-
-	/* And the survivor picks up the name the dead one owned. */
-	owner = wait_owner_change (bus, held, 20);
-	check (owner != NULL && owner_pid (bus, owner) == survivor);
-
-	/* Back to 2, so --quit still has more than one to take down. */
-	third = launch (exe, tmp);
-	check (third > 0);
-	g_usleep (4 * G_USEC_PER_SEC);
-	check (test_alive (third));
-	check (test_alive (survivor));
-
-	quitter = launch (exe, "--quit");
-	check (quitter > 0 && wait_gone (quitter, 20));
-	check (wait_gone (survivor, 20));
-	check (wait_gone (third, 20));
-
-	/* With nothing running it goes ahead, hand-written lines and all. */
-	write_config_file (settings, "hand.written: yes\n");
-	write_config_file (bookmarks, "file:///tmp\n");
-	write_config_file (bookmark_metadata, "[file:///tmp]\nemblems=\n");
-	check (run (exe, "--reset") == 0);
-	check (!g_file_test (settings, G_FILE_TEST_EXISTS));
-	check (!g_file_test (bookmarks, G_FILE_TEST_EXISTS));
-	check (!g_file_test (bookmark_metadata, G_FILE_TEST_EXISTS));
-
-out:
 	g_clear_object (&bus);
-	g_free (held);
-	g_free (owner);
 
 	test_stop (first);
 	test_stop (second);
 	test_stop (third);
-
-	g_free (bookmark_metadata);
-	g_free (bookmarks);
-	g_free (settings);
-	g_free (tmp);
+	g_free (folder);
 
 	/* most of the test is the bus halves, so without them it's a skip, not a pass */
-	if (failures == 0 && no_bus) {
-		g_print ("SKIP: no session bus\n");
+	if (failures == 0 && !has_bus) {
+		g_print ("SKIP: no session bus, so crash isolation and --quit weren't checked\n");
 		return 77;
 	}
 	if (failures == 0) {
