@@ -1930,7 +1930,7 @@ check_long_names (const char *tmp,
 	for (i = 0; i < 241; i++) {
 		g_string_append_c (stems[0], 'n');
 	}
-	/* Of 2 bytes each, starting on an odd one, so a cut at an even length lands inside a letter. */
+	/* Of 2 bytes each, starting on an odd one, so a cut at an even length would split a letter. */
 	g_string_append_c (stems[1], 'n');
 	for (i = 0; i < 120; i++) {
 		g_string_append (stems[1], "\xc3\xa9");
