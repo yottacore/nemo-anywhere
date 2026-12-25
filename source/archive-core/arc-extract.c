@@ -905,6 +905,27 @@ block_unreadable (const DataBlock *block)
 	return block->result != ARCHIVE_OK && block->result != ARCHIVE_EOF;
 }
 
+/* A hole, for a stream that can't skip one. */
+static gboolean
+fill_gap (GOutputStream *out,
+	  guint64        from,
+	  guint64        to,
+	  GCancellable  *cancellable,
+	  GError       **error)
+{
+	static const char zeros[4096] = { 0 };
+
+	while (from < to) {
+		gsize chunk = (gsize) MIN (to - from, sizeof (zeros));
+
+		if (!g_output_stream_write_all (out, zeros, chunk, NULL, cancellable, error)) {
+			return FALSE;
+		}
+		from += chunk;
+	}
+	return TRUE;
+}
+
 /* block has the entry's first one, already read. On a failure it's left as it was, so the caller can tell a bad read from a bad write. */
 static gboolean
 write_entry_data (ExtractJob     *job,
@@ -940,20 +961,9 @@ write_entry_data (ExtractJob     *job,
 					ok = FALSE;
 					break;
 				}
-			} else {
-				static const char zeros[4096] = { 0 };
-				guint64 gap = (guint64) block->offset - written;
-
-				while (gap > 0 && ok) {
-					gsize chunk = MIN (gap, sizeof (zeros));
-
-					ok = g_output_stream_write_all (G_OUTPUT_STREAM (out), zeros,
-									chunk, NULL, job->cancellable, error);
-					gap -= chunk;
-				}
-				if (!ok) {
-					break;
-				}
+			} else if (!fill_gap (G_OUTPUT_STREAM (out), written, (guint64) block->offset, job->cancellable, error)) {
+				ok = FALSE;
+				break;
 			}
 			written = (guint64) block->offset;
 		}
@@ -965,6 +975,13 @@ write_entry_data (ExtractJob     *job,
 		}
 
 		written += block->size;
+	}
+
+	/* A hole at the very end has no block after it, only the offset that comes with the end. */
+	if (ok && (guint64) block->offset > written) {
+		ok = g_seekable_can_truncate (G_SEEKABLE (out))
+			? g_seekable_truncate (G_SEEKABLE (out), block->offset, job->cancellable, error)
+			: fill_gap (G_OUTPUT_STREAM (out), written, (guint64) block->offset, job->cancellable, error);
 	}
 
 	if (!g_output_stream_close (G_OUTPUT_STREAM (out), NULL, ok ? error : NULL)) {

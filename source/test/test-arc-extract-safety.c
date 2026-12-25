@@ -1384,6 +1384,43 @@ check_read_only_folder (void)
 
 #endif
 
+/* A sparse file whose last part is a hole comes out at its full length. */
+static void
+check_hole_at_end (void)
+{
+	const gsize full = 1024 * 1024;
+	char *tar = at ("hole-at-end.tar");
+	char *path = at ("hole-dest/disk.img");
+	char *bytes = g_malloc0 (full);
+	char *got = NULL;
+	gsize len = 0;
+	struct archive *a;
+	struct archive_entry *e = archive_entry_new ();
+
+	memset (bytes, 'd', 4096);
+	a = tar_open (tar);
+	archive_entry_set_pathname (e, "disk.img");
+	archive_entry_set_size (e, (la_int64_t) full);
+	archive_entry_set_filetype (e, AE_IFREG);
+	archive_entry_set_perm (e, 0644);
+	archive_entry_sparse_add_entry (e, 0, 4096);
+	check (archive_write_header (a, e) == ARCHIVE_OK);
+	check (archive_write_data (a, bytes, full) >= 0);
+	archive_entry_free (e);
+	archive_done (a);
+
+	make_dir ("hole-dest");
+	check (run_extract (tar, "hole-dest", NULL));
+	check (g_file_get_contents (path, &got, &len, NULL));
+	check (len == full);
+	check (len == full && memcmp (got, bytes, full) == 0);
+
+	g_free (got);
+	g_free (bytes);
+	g_free (path);
+	g_free (tar);
+}
+
 #ifdef G_OS_WIN32
 
 /* Stands in for 7z, which the job runs on the file it was given. That file names a folder, and a junction to it goes in the staging folder the way a tool that restores links leaves one, with a plain file beside it. */
@@ -1531,6 +1568,7 @@ main (int    argc,
 #ifndef G_OS_WIN32
 	check_read_only_folder ();
 #endif
+	check_hole_at_end ();
 
 	g_free (last_details);
 	g_free (root);
