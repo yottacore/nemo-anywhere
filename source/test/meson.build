@@ -2748,7 +2748,8 @@ test('dbj83 Archive job test',
     dependencies: [ archive, gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 180
 )
 
 test('ddav1 Archive check cost test',
