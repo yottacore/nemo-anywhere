@@ -429,9 +429,7 @@ ask (const char *op, char *primary, char *detail)
 	g_mutex_init (&data->lock);
 	g_cond_init (&data->done);
 
-	/* Owning the default context means this is the thread running the GTK
-	   loop, so the dialog can go up here. */
-	if (g_main_context_is_owner (g_main_context_default ())) {
+	if (nemo_config_on_main_thread ()) {
 		data->refs++;
 		show_dialog (data);
 
@@ -453,7 +451,8 @@ ask (const char *op, char *primary, char *detail)
 		}
 
 		data->refs++;
-		g_main_context_invoke (NULL, show_dialog, data);
+		/* Always queued. g_main_context_invoke runs it right here on the job's thread when the main thread isn't in its loop, say while quitting, and macOS aborts on a window made off the main thread. */
+		g_idle_add_full (G_PRIORITY_DEFAULT, show_dialog, data, NULL);
 
 		g_mutex_lock (&data->lock);
 		while (!data->answered) {

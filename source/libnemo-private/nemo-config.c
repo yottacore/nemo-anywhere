@@ -2417,6 +2417,12 @@ nemo_config_is_ready (void)
 }
 
 gboolean
+nemo_config_on_main_thread (void)
+{
+	return config_thread == NULL || g_thread_self () == config_thread;
+}
+
+gboolean
 nemo_config_get_default_boolean (const char *group, const char *key)
 {
 	const NemoConfigKey *k = find_key (group, key);
@@ -2508,7 +2514,7 @@ emit_changed (const char *group, const char *key)
 	 * aren't already there. Always queued: g_main_context_invoke would run
 	 * the handler on the worker itself whenever the main thread is outside
 	 * the loop at that moment. */
-	if (config_thread == NULL || g_thread_self () == config_thread) {
+	if (nemo_config_on_main_thread ()) {
 		emit_changed_now (group, key);
 		return;
 	}

@@ -114,6 +114,8 @@ NemoConfigGroup *nemo_config_get_group       (const char *group);
 /* Whether nemo_config_init() has run - callers reached from local_command_line
  * can run before it and must not cache what they read. */
 gboolean         nemo_config_is_ready        (void);
+/* Whether this is the thread that called nemo_config_init(), which is the one GTK runs on. TRUE before that. */
+gboolean         nemo_config_on_main_thread  (void);
 /* Absolute path of the settings file, for diagnostics. Free with g_free. */
 char            *nemo_config_get_path        (void);
 
