@@ -40,6 +40,7 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
+/* NULL when the system has no list to copy, or with a failure when the copy couldn't be written. */
 static char *
 png_only_loaders (const char *dir)
 {
@@ -47,6 +48,7 @@ png_only_loaders (const char *dir)
 	g_autofree char *text = NULL;
 	g_auto (GStrv) blocks = NULL;
 	g_autoptr (GString) kept = g_string_new (NULL);
+	GError *error = NULL;
 	char *path;
 	guint i;
 
@@ -72,7 +74,10 @@ png_only_loaders (const char *dir)
 	}
 
 	path = g_build_filename (dir, "loaders.cache", NULL);
-	if (!g_file_set_contents (path, kept->str, -1, NULL)) {
+	if (!g_file_set_contents (path, kept->str, -1, &error)) {
+		g_printerr ("FAIL: the loader list wasn't written: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
 		g_free (path);
 		return NULL;
 	}
@@ -177,6 +182,9 @@ main (void)
 	g_autofree char *loaders = png_only_loaders (home);
 	const char *program;
 
+	if (loaders == NULL && failures > 0) {
+		return 1;
+	}
 	if (loaders == NULL) {
 		g_print ("nemo-magick-extras: no gdk-pixbuf loader list to copy, skipping\n");
 		return 77;

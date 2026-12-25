@@ -121,13 +121,15 @@ main (int argc, char **argv)
 		} else {
 			g_print ("%s isn't the unknown type here, open with not checked\n", unknown);
 		}
-	} else {
-		g_print ("no display, open with not checked\n");
 	}
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);
 		return 1;
+	}
+	if (!shown) {
+		g_print ("SKIP: no display, open with not checked\n");
+		return 77;
 	}
 	g_print ("OK\n");
 	return 0;

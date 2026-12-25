@@ -369,12 +369,17 @@ test_burst (void)
 {
 	GSubprocess *procs[2];
 	const char *names[2] = { "x", "y" };
-	GError *error = NULL;
 	int i, n;
 
 	for (i = 0; i < 2; i++) {
+		GError *error = NULL;
+
 		procs[i] = g_subprocess_new (G_SUBPROCESS_FLAGS_NONE, &error, self_path, "child-burst", names[i], NULL);
 		check (procs[i] != NULL);
+		if (error != NULL) {
+			g_printerr ("  window %s: %s\n", names[i], error->message);
+			g_clear_error (&error);
+		}
 	}
 	for (i = 0; i < 2; i++) {
 		if (procs[i] != NULL) {
@@ -382,7 +387,6 @@ test_burst (void)
 			g_object_unref (procs[i]);
 		}
 	}
-	g_clear_error (&error);
 
 	for (i = 0; i < 2; i++) {
 		int missing = 0;

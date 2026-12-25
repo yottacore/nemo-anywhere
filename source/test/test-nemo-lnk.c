@@ -1548,8 +1548,15 @@ test_set_paths (void)
 int
 main (void)
 {
-	g_autofree char *scratch = test_scratch_dir ("nemo-lnk-home-XXXXXX", NULL);
+	GError *error = NULL;
+	g_autofree char *scratch = test_scratch_dir ("nemo-lnk-home-XXXXXX", &error);
 	char *real;
+
+	if (scratch == NULL) {
+		g_printerr ("FAIL: no scratch folder: %s\n", error->message);
+		g_clear_error (&error);
+		return 1;
+	}
 
 	/* Real, since the writer reads the target with links resolved. */
 	real = realpath (scratch, NULL);
@@ -1559,8 +1566,8 @@ main (void)
 	g_setenv ("HOME", home, TRUE);
 	g_unsetenv ("USERPROFILE");
 	if (g_strcmp0 (g_get_home_dir (), home) != 0) {
-		g_printerr ("SKIP: the home folder was read before HOME could be moved\n");
-		return 77;
+		g_printerr ("FAIL: the home folder was read before HOME could be moved\n");
+		return 1;
 	}
 
 	test_parse_local ();
