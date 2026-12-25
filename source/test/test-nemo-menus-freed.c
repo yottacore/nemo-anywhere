@@ -36,61 +36,34 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
-#include <glib.h>
 #include <glib/gstdio.h>
 
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #define TIMES 5
 
-static gboolean
-alive (GPid pid)
-{
-	int status;
+#if defined (__linux__) || defined (__FreeBSD__)
 
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-/* The probe's file for the copy, once it has written one. */
+/* What the probe wrote to path, once that has text in it, or once there's a file at all with NULL. After that many seconds, or more on a slow box, or when the program ends first, it's what there is by then. Returns: (transfer full) (nullable): free with g_free */
 static char *
-wait_file (const char *path, int seconds)
+wait_text (GPid pid, const char *path, const char *text, double seconds)
 {
-	char *text = NULL;
-	int i;
+	gint64 end = test_deadline (seconds);
+	char *got = NULL;
 
-	for (i = 0; i < seconds * 10; i++) {
-		if (g_file_get_contents (path, &text, NULL, NULL)) {
-			return text;
+	while (test_alive (pid) && g_get_monotonic_time () < end) {
+		g_free (got);
+		got = NULL;
+		if (g_file_get_contents (path, &got, NULL, NULL) && (text == NULL || strstr (got, text) != NULL)) {
+			break;
 		}
 		g_usleep (100 * 1000);
 	}
 
-	return NULL;
+	return got;
 }
 
 static int
@@ -132,24 +105,72 @@ check_menu (const char *report, const char *name, const char *what, int want_sho
 	g_free (left_key);
 }
 
-int
-main (int argc, char *argv[])
+static void
+check_menus (const char *exe, const char *probe)
 {
-	char *home, *tmp, *folder, *probe_dir, *state_path, *do_path, *menus_path;
-	char *state, *report, *command;
+	const char *shows_folder = "title=folder - Nemo Anywhere\nview=list\n";
+	g_autofree char *root = test_scratch_dir ("nemo-menus-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "folder", NULL);
+	g_autofree char *probe_dir = g_build_filename (root, "probe", NULL);
+	g_autofree char *state_path = NULL;
+	g_autofree char *do_path = NULL;
+	g_autofree char *menus_path = NULL;
+	g_autofree char *state = NULL;
+	g_autofree char *command = g_strdup_printf ("menus %d", TIMES);
+	g_autofree char *report = NULL;
 	char **envp;
-	GPid pid = 0;
-	GError *error = NULL;
+	GPid pid;
 
-	if (argc < 3) {
-		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
-		return 77;
+	check (g_mkdir (folder, 0755) == 0);
+	check (g_mkdir (probe_dir, 0700) == 0);
+	envp = g_environ_setenv (test_scratch_environ (root), "NEMO_TABMOVE_OUT", probe_dir, TRUE);
+	pid = test_preload_start (exe, probe, "800x500", folder, envp);
+	if (pid == 0) {
+		return;
+	}
+	state_path = g_strdup_printf ("%s/%d", probe_dir, (int) pid);
+	do_path = g_strdup_printf ("%s/%d.do", probe_dir, (int) pid);
+	menus_path = g_strdup_printf ("%s/%d.menus", probe_dir, (int) pid);
+
+	/* The window is up once the probe sees it showing the folder. */
+	state = wait_text (pid, state_path, shows_folder, 20);
+	if (state == NULL || strstr (state, shows_folder) == NULL) {
+		g_printerr ("FAIL the window never showed the folder in the list view:\n%s", state != NULL ? state : "nothing\n");
+		failures++;
+		test_stop (pid);
+		return;
 	}
 
-#if !defined (__linux__) && !defined (__FreeBSD__)
-	g_print ("SKIP: the probe is preloaded, which is done on Linux and FreeBSD only\n");
-	return 77;
+	check (g_file_set_contents (do_path, command, -1, NULL));
+	check (kill (pid, SIGUSR2) == 0);
+	report = wait_text (pid, menus_path, NULL, 60);
+	if (report != NULL) {
+		check_menu (report, "tab", "tab menu", TIMES);
+		check_menu (report, "back", "Back history menu", TIMES);
+		check_menu (report, "up", "right-click on Up", 0);
+		check_menu (report, "columns", "column menu", TIMES);
+		check (test_alive (pid));
+	} else {
+		g_printerr ("FAIL the probe never reported on the menus\n");
+		failures++;
+	}
+	test_stop (pid);
+}
+
 #endif
+
+int
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
+{
+#if !defined (__linux__) && !defined (__FreeBSD__)
+	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
+	return 77;
+#else
+	if (argc < 3) {
+		g_printerr ("usage: %s <nemo-anywhere> <probe module>\n", argv[0]);
+		return 1;
+	}
+
 	test_own_display (argc, argv, "1280x900x24");
 
 	if (g_getenv ("DISPLAY") == NULL) {
@@ -157,93 +178,14 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	home = test_scratch_config_home ("nemo-menus-home-XXXXXX");
-	tmp = test_scratch_dir ("nemo-menus-XXXXXX", NULL);
-	probe_dir = test_scratch_dir ("nemo-menus-probe-XXXXXX", NULL);
-	g_assert_nonnull (probe_dir);
-	folder = g_build_filename (tmp, "folder", NULL);
-	check (g_mkdir (folder, 0755) == 0);
-
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "NEMO_TABMOVE_OUT", probe_dir, TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", argv[2], TRUE);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
-	{
-		char *args[] = { argv[1], (char *) "--geometry=800x500", folder, NULL };
-
-		if (!g_spawn_async (NULL, args, envp, G_SPAWN_DO_NOT_REAP_CHILD,
-		                    NULL, NULL, &pid, &error)) {
-			g_printerr ("spawn: %s\n", error->message);
-			g_clear_error (&error);
-		}
-	}
-	g_strfreev (envp);
-	check (pid > 0);
-	if (pid <= 0) {
-		goto out;
-	}
-
-	state_path = g_strdup_printf ("%s/%d", probe_dir, (int) pid);
-	do_path = g_strdup_printf ("%s/%d.do", probe_dir, (int) pid);
-	menus_path = g_strdup_printf ("%s/%d.menus", probe_dir, (int) pid);
-
-	/* The window is up once the probe sees it showing the folder. */
-	state = NULL;
-	{
-		int i;
-
-		for (i = 0; i < 200 && (state == NULL || strstr (state, "title=folder\n") == NULL); i++) {
-			g_free (state);
-			g_usleep (100 * 1000);
-			state = NULL;
-			(void) g_file_get_contents (state_path, &state, NULL, NULL);
-		}
-	}
-	if (state == NULL || strstr (state, "view=list\n") == NULL) {
-		g_printerr ("FAIL the window never showed the folder in the list view:\n%s",
-		            state != NULL ? state : "nothing\n");
-		failures++;
-		g_free (state);
-		goto done;
-	}
-	g_free (state);
-
-	command = g_strdup_printf ("menus %d", TIMES);
-	check (g_file_set_contents (do_path, command, -1, NULL));
-	g_free (command);
-	check (kill (pid, SIGUSR2) == 0);
-	report = wait_file (menus_path, 60);
-	if (report == NULL) {
-		g_printerr ("FAIL the probe never reported on the menus\n");
-		failures++;
-		goto done;
-	}
-	check_menu (report, "tab", "tab menu", TIMES);
-	check_menu (report, "back", "Back history menu", TIMES);
-	check_menu (report, "up", "right-click on Up", 0);
-	check_menu (report, "columns", "column menu", TIMES);
-	g_free (report);
-	check (alive (pid));
-
-done:
-	g_unlink (menus_path);
-	g_unlink (do_path);
-	g_unlink (state_path);
-	g_free (menus_path);
-	g_free (do_path);
-	g_free (state_path);
-out:
-	stop (pid);
-	g_rmdir (folder);
-	g_free (folder);
-	g_free (probe_dir);
-	g_free (tmp);
-	g_free (home);
+	check_menus (argv[1], argv[2]);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);
 		return EXIT_FAILURE;
 	}
+
 	g_print ("OK\n");
 	return EXIT_SUCCESS;
+#endif
 }
