@@ -167,11 +167,10 @@ offer_vendored_themes (void)
 }
 
 static gpointer
-plant_patterns (gpointer data)
+plant_patterns (G_GNUC_UNUSED gpointer data)
 {
 	guint i;
 
-	(void) data;
 	for (i = 0; i < PLANTS; i++) {
 		FcPattern *pattern = FcPatternCreate ();
 
@@ -183,11 +182,8 @@ plant_patterns (gpointer data)
 }
 
 static gboolean
-leaky_frame (GtkWidget *widget, GdkFrameClock *clock, gpointer data)
+leaky_frame (G_GNUC_UNUSED GtkWidget *widget, G_GNUC_UNUSED GdkFrameClock *clock, G_GNUC_UNUSED gpointer data)
 {
-	(void) widget;
-	(void) clock;
-	(void) data;
 	if (n_planted < PLANTS) {
 		planted[n_planted++] = (uintptr_t) g_strdup ("planted") ^ HIDE;
 	}
@@ -206,16 +202,60 @@ unplant (GDestroyNotify free_func)
 	check (__lsan_do_recoverable_leak_check () == 0);
 }
 
+/* GTK's own theme first, then each one that comes with the app. */
+static void
+check_themes (GList *widgets, const char *dropins)
+{
+	GList *themes, *l;
+	guint tried = 0;
+
+	flicker (widgets, 8);
+	themes = nemo_appearance_list_themes (NEMO_THEME_KIND_WIDGET, NEMO_THEME_FITS_BOTH);
+	for (l = themes; l != NULL; l = l->next) {
+		NemoThemeInfo *info = l->data;
+
+		if (!info->bundled && (info->dir == NULL || !g_str_has_prefix (info->dir, dropins))) {
+			continue;
+		}
+		nemo_config_set_string (nemo_appearance_preferences, NEMO_PREFERENCES_APPEARANCE_GTK_THEME, info->name);
+		flicker (widgets, 8);
+		tried++;
+	}
+	g_list_free_full (themes, (GDestroyNotify) nemo_theme_info_free);
+	g_print ("transitions run under GTK's theme and %u of the app's\n", tried);
+	check (tried > 0);
+	check (__lsan_do_recoverable_leak_check () == 0);
+}
+
+/* Off the main thread, so no copy of a planted pointer is left on a stack the check reads. */
+static void
+check_planted_patterns (void)
+{
+	g_thread_join (g_thread_new ("plant", plant_patterns, NULL));
+	check (__lsan_do_recoverable_leak_check () != 0);
+	unplant ((GDestroyNotify) FcPatternDestroy);
+}
+
+static void
+check_planted_frames (GList *widgets)
+{
+	GtkWidget *widget = widgets->data;
+	guint tick = gtk_widget_add_tick_callback (widget, leaky_frame, NULL, NULL);
+
+	flicker (widgets, 8);
+	gtk_widget_remove_tick_callback (widget, tick);
+	check (n_planted > 0);
+	check (__lsan_do_recoverable_leak_check () != 0);
+	unplant (g_free);
+}
+
 int
 main (int argc, char *argv[])
 {
 	const char *options = g_getenv ("ASAN_OPTIONS");
 	GtkWidget *window;
 	GList *widgets;
-	GList *themes, *l;
-	GThread *thread;
-	guint tick;
-	guint tried = 0;
+	gint64 give_up;
 	char *tmp;
 	char *dropins;
 
@@ -239,48 +279,16 @@ main (int argc, char *argv[])
 	window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
 	widgets = make_widgets (window);
 	add_mixed_unit_transition (widgets->data);
-	{
-		gint64 give_up = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
-
-		while (!gtk_widget_get_mapped (window) && g_get_monotonic_time () < give_up) {
-			g_main_context_iteration (NULL, FALSE);
-			g_usleep (10000);
-		}
+	give_up = test_deadline (10);
+	while (!gtk_widget_get_mapped (window) && g_get_monotonic_time () < give_up) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (10000);
 	}
 	check (gtk_widget_get_mapped (window));
 
-	/* GTK's own theme first, then each one that comes with the app. */
-	flicker (widgets, 8);
-	themes = nemo_appearance_list_themes (NEMO_THEME_KIND_WIDGET, NEMO_THEME_FITS_BOTH);
-	for (l = themes; l != NULL; l = l->next) {
-		NemoThemeInfo *info = l->data;
-
-		if (!info->bundled && (info->dir == NULL || !g_str_has_prefix (info->dir, dropins))) {
-			continue;
-		}
-		nemo_config_set_string (nemo_appearance_preferences,
-					NEMO_PREFERENCES_APPEARANCE_GTK_THEME, info->name);
-		flicker (widgets, 8);
-		tried++;
-	}
-	g_list_free_full (themes, (GDestroyNotify) nemo_theme_info_free);
-	g_print ("transitions run under GTK's theme and %u of the app's\n", tried);
-	check (tried > 0);
-	check (__lsan_do_recoverable_leak_check () == 0);
-
-	/* Off the main thread, so no copy of a planted pointer is left on a
-	   stack the check reads. */
-	thread = g_thread_new ("plant", plant_patterns, NULL);
-	g_thread_join (thread);
-	check (__lsan_do_recoverable_leak_check () != 0);
-	unplant ((GDestroyNotify) FcPatternDestroy);
-
-	tick = gtk_widget_add_tick_callback (g_list_first (widgets)->data, leaky_frame, NULL, NULL);
-	flicker (widgets, 8);
-	gtk_widget_remove_tick_callback (g_list_first (widgets)->data, tick);
-	check (n_planted > 0);
-	check (__lsan_do_recoverable_leak_check () != 0);
-	unplant (g_free);
+	check_themes (widgets, dropins);
+	check_planted_patterns ();
+	check_planted_frames (widgets);
 
 	g_list_free (widgets);
 	gtk_widget_destroy (window);
