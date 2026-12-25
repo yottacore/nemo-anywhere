@@ -30,12 +30,12 @@
 
 #define _GNU_SOURCE
 
-#include <dlfcn.h>
 #include <stdio.h>
 
 #include <gtk/gtk.h>
 
 #include "test-probe.h"
+#include "test-probe-actions.h"
 
 typedef struct {
 	const char *action;
@@ -51,7 +51,6 @@ static const Case cases[] = {
 };
 
 static FILE      *out;
-static GList     *managers;
 static GtkWidget *window;
 static GtkWidget *chooser;
 static const char *folder;
@@ -59,49 +58,6 @@ static const char *dest;
 static guint      which;
 static int        step;
 static int        waited;
-
-typedef GtkUIManager *(*UiManagerNewFunc) (void);
-
-static void
-manager_gone_cb (G_GNUC_UNUSED gpointer data, GObject *gone)
-{
-	managers = g_list_remove (managers, gone);
-}
-
-GtkUIManager *
-gtk_ui_manager_new (void)
-{
-	static UiManagerNewFunc real;
-	GtkUIManager *manager;
-
-	if (real == NULL) {
-		*(void **) &real = dlsym (RTLD_NEXT, "gtk_ui_manager_new");
-	}
-	manager = real ();
-	managers = g_list_prepend (managers, manager);
-	g_object_weak_ref (G_OBJECT (manager), manager_gone_cb, NULL);
-	return manager;
-}
-
-static gboolean
-activate (const char *name)
-{
-	GList *m, *g;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	for (m = managers; m != NULL; m = m->next) {
-		for (g = gtk_ui_manager_get_action_groups (m->data); g != NULL; g = g->next) {
-			GtkAction *action = gtk_action_group_get_action (g->data, name);
-
-			if (action != NULL && gtk_action_is_sensitive (action)) {
-				gtk_action_activate (action);
-				return TRUE;
-			}
-		}
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return FALSE;
-}
 
 static GtkWidget *
 find_dialog (gboolean want_chooser)
@@ -224,7 +180,7 @@ tick (G_GNUC_UNUSED gpointer data)
 	switch (step) {
 	case 1:
 	case 3:
-		if (waited == 1 && !activate ("Select Pattern")) {
+		if (waited == 1 && !test_probe_activate ("Select Pattern")) {
 			report (FALSE, c->what, "no Select items matching action");
 			next_case ();
 			break;
@@ -247,7 +203,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (waited < 10) {
 			break;
 		}
-		if (waited == 10 && !activate (c->action)) {
+		if (waited == 10 && !test_probe_activate (c->action)) {
 			report (FALSE, c->what, "no action, or not sensitive");
 			next_case ();
 			break;

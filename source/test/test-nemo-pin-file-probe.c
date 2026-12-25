@@ -29,75 +29,22 @@
 
 #define _GNU_SOURCE
 
-#include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
 
+#include "test-probe-actions.h"
+
 static FILE      *out;
-static GList     *managers;
 static GtkWidget *window;
 static int        step;
 static int        waited;
 
-typedef GtkUIManager *(*UiManagerNewFunc) (void);
-
-static void
-manager_gone_cb (G_GNUC_UNUSED gpointer data, GObject *gone)
-{
-	managers = g_list_remove (managers, gone);
-}
-
-GtkUIManager *
-gtk_ui_manager_new (void)
-{
-	static UiManagerNewFunc real;
-	GtkUIManager *manager;
-
-	if (real == NULL) {
-		*(void **) &real = dlsym (RTLD_NEXT, "gtk_ui_manager_new");
-	}
-	manager = real ();
-	managers = g_list_prepend (managers, manager);
-	g_object_weak_ref (G_OBJECT (manager), manager_gone_cb, NULL);
-	return manager;
-}
-
-static GtkAction *
-find_action (const char *name)
-{
-	GList *m, *g;
-	GtkAction *action = NULL;
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	for (m = managers; m != NULL && action == NULL; m = m->next) {
-		for (g = gtk_ui_manager_get_action_groups (m->data); g != NULL && action == NULL; g = g->next) {
-			action = gtk_action_group_get_action (g->data, name);
-		}
-	}
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return action;
-}
-
-static gboolean
-activate (const char *name)
-{
-	GtkAction *action = find_action (name);
-
-	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-	if (action == NULL || !gtk_action_is_sensitive (action)) {
-		return FALSE;
-	}
-	gtk_action_activate (action);
-	G_GNUC_END_IGNORE_DEPRECATIONS
-	return TRUE;
-}
-
 static gboolean
 shown (const char *name)
 {
-	GtkAction *action = find_action (name);
+	GtkAction *action = test_probe_action (name);
 	gboolean visible;
 
 	G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -250,7 +197,7 @@ tick (G_GNUC_UNUSED gpointer data)
 
 	switch (step) {
 	case 1:
-		if (waited == 1 && !activate ("Select Pattern")) {
+		if (waited == 1 && !test_probe_activate ("Select Pattern")) {
 			report (FALSE, "select", "no Select items matching action");
 			finish ();
 			return G_SOURCE_REMOVE;
@@ -285,7 +232,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		break;
 	case 3:
 	case 5:
-		if (!activate (step == 3 ? "Pin File" : "Unpin File")) {
+		if (!test_probe_activate (step == 3 ? "Pin File" : "Unpin File")) {
 			report (FALSE, step == 3 ? "pin" : "unpin", "no action, or not sensitive");
 			finish ();
 			return G_SOURCE_REMOVE;
