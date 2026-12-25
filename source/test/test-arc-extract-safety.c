@@ -211,6 +211,7 @@ run_extract_as (const char       *archive,
 	answers = script;
 	conflicts_asked = 0;
 	errors_shown = 0;
+	g_clear_pointer (&last_details, g_free);
 	renames_used = 0;
 	job_cancellable = g_cancellable_new ();
 
@@ -1055,7 +1056,7 @@ dir_is (const char *rel,
 	time_t      mtime)
 {
 	char *path = at (rel);
-	GStatBuf info;
+	GStatBuf info = { 0 };
 	gboolean same = g_stat (path, &info) == 0 && (info.st_mode & 07777) == mode && (mtime == 0 || info.st_mtime == mtime);
 
 	if (!same) {
@@ -1127,6 +1128,7 @@ check_wrong_password_asked_again (void)
 	const char *text = "IMPORTANT-RECORD-0123456789-this-must-arrive-intact";
 	char *locked = at ("asked-again.zip");
 	gint64 started;
+	gint64 took;
 	gboolean ok;
 
 	if (!write_zip (locked, "zip:encryption=zipcrypt", "right", "data.txt", text)) {
@@ -1149,13 +1151,15 @@ check_wrong_password_asked_again (void)
 	passwords_asked = 0;
 	started = g_get_monotonic_time ();
 	ok = run_extract (locked, "dest24", NULL);
+	took = g_get_monotonic_time () - started;
 	password_given = NULL;
 	check (!ok);
 	check (passwords_asked == 3);
+	check (errors_shown == 1);
 	check (lists ("dest24", ""));
 	/* What it says is about the password, whatever else had a go at the archive. */
 	check (last_details != NULL && (strstr (last_details, "assphrase") != NULL || strstr (last_details, "assword") != NULL));
-	check (g_get_monotonic_time () - started < 2 * G_USEC_PER_SEC);
+	check ((double) took < 2 * G_USEC_PER_SEC * test_slowness ());
 
 	g_free (locked);
 }
