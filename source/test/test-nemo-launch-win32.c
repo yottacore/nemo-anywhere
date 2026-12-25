@@ -10,11 +10,10 @@
 #include <libnemo-private/nemo-launch-win32.h>
 
 #include "test-scratch.h"
-
-static int failures;
+#include "test-check.h"
 
 static void
-check (gboolean ok, const char *what)
+passes (gboolean ok, const char *what)
 {
 	g_print ("%s: %s\n", ok ? "PASS" : "FAIL", what);
 	if (!ok) {
@@ -31,7 +30,7 @@ check_split (const char *line,
 	char *exe = nemo_launch_win32_split_command (line, &args);
 	gboolean ok = g_strcmp0 (exe, want_exe) == 0 && g_strcmp0 (args, want_args) == 0;
 
-	check (ok, line);
+	passes (ok, line);
 	if (!ok) {
 		g_print ("     got: [%s] [%s]\n  wanted: [%s] [%s]\n",
 			 exe, args ? args : "(null)",
@@ -69,10 +68,8 @@ test_split (void)
 static void
 test_missing_is_refused (void)
 {
-	check (!nemo_launch_win32_via_shell ("C:\\no-such-dir\\no-such.exe", NULL, NULL),
-	       "a path that does not exist never reaches the shell");
-	check (!nemo_launch_win32_via_shell ("C:\\no-such-dir\\no-such.lnk", NULL, NULL),
-	       "nor does a shortcut that does not exist");
+	passes (!nemo_launch_win32_via_shell ("C:\\no-such-dir\\no-such.exe", NULL, NULL), "a path that does not exist never reaches the shell");
+	passes (!nemo_launch_win32_via_shell ("C:\\no-such-dir\\no-such.lnk", NULL, NULL), "nor does a shortcut that does not exist");
 }
 
 /* Runs @line through @route and waits for the marker file it writes. */
@@ -122,17 +119,15 @@ test_brokers (void)
 
 	/* With no desktop here, as over ssh, the shell is never asked. */
 	if (GetShellWindow () != NULL) {
-		check (marker_appears (marker, via_shell_line, line), "the desktop shell starts it");
+		passes (marker_appears (marker, via_shell_line, line), "the desktop shell starts it");
 	} else {
-		check (!via_shell_line (line, NULL), "no desktop of this session's, so the shell is not asked");
+		passes (!via_shell_line (line, NULL), "no desktop of this session's, so the shell is not asked");
 		g_print ("SKIP: the desktop shell start, this session has no desktop\n");
 	}
-	check (marker_appears (marker, nemo_launch_win32_via_service, line), "the management service starts it");
+	passes (marker_appears (marker, nemo_launch_win32_via_service, line), "the management service starts it");
 
-	g_remove (marker);
 	g_free (line);
 	g_free (marker);
-	g_rmdir (dir);
 	g_free (dir);
 }
 

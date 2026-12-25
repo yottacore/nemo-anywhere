@@ -60,14 +60,19 @@ is_label (const char *label, const char *want)
 	return label != NULL && want != NULL && strcmp (label, want) == 0;
 }
 
-/* Delete, Move to Trash, and Empty Trash, as the jobs write them, and the test
-   guard, whose OK is a delete or a move going ahead. */
+static gboolean
+is_guard (GtkWidget *dialog)
+{
+	return g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0;
+}
+
+/* Delete, Move to Trash, and Empty Trash, as the jobs write them, and the test guard, whose OK is a delete or a move going ahead. */
 static gboolean
 can_remove (GtkWidget *dialog, GList *buttons)
 {
 	GList *l;
 
-	if (g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0) {
+	if (is_guard (dialog)) {
 		return TRUE;
 	}
 
@@ -99,7 +104,7 @@ check_starts_on_cancel (GtkWidget *dialog, GList *buttons)
 
 	start = gtk_window_get_default_widget (GTK_WINDOW (dialog));
 	label = GTK_IS_BUTTON (start) ? gtk_button_get_label (GTK_BUTTON (start)) : NULL;
-	guard = g_strcmp0 (gtk_window_get_title (GTK_WINDOW (dialog)), "Delete/overwrite test guard") == 0;
+	guard = is_guard (dialog);
 
 	/* Off since 2026101816495207: only the test guard starts on Cancel now,
 	   and a job's delete question starts on Delete.

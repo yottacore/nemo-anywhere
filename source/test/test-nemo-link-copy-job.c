@@ -92,7 +92,6 @@ make_targets (const char *root, gboolean with_junctions)
 {
 	char *away = g_build_filename (root, "away", NULL);
 	char *folder = g_build_filename (away, "folder", NULL);
-	char *payload = g_build_filename (away, "payload.txt", NULL);
 	char *inner = g_build_filename (folder, "inner.txt", NULL);
 
 	g_mkdir_with_parents (folder, 0700);
@@ -104,7 +103,6 @@ make_targets (const char *root, gboolean with_junctions)
 	}
 
 	g_free (inner);
-	g_free (payload);
 	g_free (folder);
 	g_free (away);
 }

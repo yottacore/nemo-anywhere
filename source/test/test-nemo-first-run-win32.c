@@ -160,8 +160,7 @@ test_foreign_bookmarks_dropped (void)
 	check (strstr (text, "file:///home/somebody/src") == NULL);
 	check (strstr (text, "file:///usr/share") == NULL);
 	check (strstr (text, "file:///C:/Windows") != NULL);
-	/* The kept entry is enough - the defaults must not have been added on top. */
-	/* the first newline is the last char, so one line; g_strrstr found the last and passed on any number */
+	/* The kept entry is enough, so the defaults must not have been added on top: the first newline is the last char. */
 	check (text[0] != '\0' && strchr (text, '\n') == text + strlen (text) - 1);
 	g_free (text);
 }
@@ -305,7 +304,6 @@ main (int argc, char *argv[])
 	char *tmp;
 
 	tmp = test_scratch_config_home ("nemo-first-run-test-XXXXXX");
-	g_setenv ("LOCALAPPDATA", tmp, TRUE);
 
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
