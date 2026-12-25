@@ -68,12 +68,6 @@ static gboolean bus_was_up;
 static GArray *watched;	/* DWORD pids: the copies and this test */
 static gboolean bus_seen;
 
-static gint64
-deadline (int seconds)
-{
-	return g_get_monotonic_time () + (gint64) (seconds * test_slowness () * G_USEC_PER_SEC);
-}
-
 static void
 spin (int ms)
 {
@@ -208,7 +202,7 @@ start_copy (const char *log_name, const char *first, const char *second)
 static gboolean
 wait_for_exit (Copy *copy, int seconds)
 {
-	gint64 end = deadline (seconds);
+	gint64 end = test_deadline (seconds);
 
 	while (!copy->exited && g_get_monotonic_time () < end) {
 		wait_with_a_look (100, "waiting for a copy to end");
@@ -270,7 +264,7 @@ shown_as_path (const char *title, const char *wanted)
 static gboolean
 wait_for_title (const char *copy, const char *wanted, gboolean as_path, int seconds)
 {
-	gint64 end = deadline (seconds);
+	gint64 end = test_deadline (seconds);
 	char *title = NULL;
 
 	for (;;) {
@@ -458,7 +452,7 @@ main (int argc, char *argv[])
 	}
 
 	/* Both listed, and each shows its folder. */
-	for (gint64 end = deadline (START_SECONDS); g_get_monotonic_time () < end;) {
+	for (gint64 end = test_deadline (START_SECONDS); g_get_monotonic_time () < end;) {
 		g_free (alpha_name);
 		g_free (beta_name);
 		alpha_name = listed_as (a);
@@ -522,7 +516,7 @@ main (int argc, char *argv[])
 	if (killed != NULL) {
 		g_autofree char *name = NULL;
 
-		for (gint64 end = deadline (START_SECONDS); name == NULL && g_get_monotonic_time () < end;) {
+		for (gint64 end = test_deadline (START_SECONDS); name == NULL && g_get_monotonic_time () < end;) {
 			name = listed_as (killed);
 			if (name == NULL) {
 				wait_with_a_look (250, "starting the copy to kill");

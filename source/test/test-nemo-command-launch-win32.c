@@ -71,7 +71,9 @@ reported (const char *tool, const char *line)
 static gboolean
 wait_for_report (const char *tool, const char *last)
 {
-	for (int i = 0; i < 200; i++) {
+	gint64 end = test_deadline (10);
+
+	while (g_get_monotonic_time () < end) {
 		if (reported (tool, last)) {
 			return TRUE;
 		}

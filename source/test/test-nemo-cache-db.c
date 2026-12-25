@@ -583,7 +583,7 @@ check_draws_written_off_window (NemoCacheDb *db)
 	for (i = 0; i < 3; i++)
 		nemo_cache_db_note_render (db, "file:///timed/one.png");
 
-	give_up = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
+	give_up = test_deadline (5);
 	do {
 		g_usleep (50 * 1000);
 		nemo_cache_db_thumbnail_stats (db, "file:///timed/one.png", &renders, NULL);

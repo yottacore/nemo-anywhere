@@ -46,7 +46,7 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key,
 static void
 wait_for_change (int from)
 {
-	gint64 until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	gint64 until = test_deadline (10);
 
 	while (changed_count == from && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
@@ -116,7 +116,7 @@ list_backups (const char *dir)
 static GPtrArray *
 wait_for_backups (const char *dir, guint n)
 {
-	gint64     until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	gint64     until = test_deadline (10);
 	GPtrArray *backups = list_backups (dir);
 
 	while (backups->len < n && g_get_monotonic_time () < until) {
@@ -132,7 +132,7 @@ wait_for_backups (const char *dir, guint n)
 static char *
 wait_for_saved (const char *path, const char *want)
 {
-	gint64  until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	gint64  until = test_deadline (10);
 	char   *text = NULL;
 
 	do {

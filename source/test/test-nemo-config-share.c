@@ -115,7 +115,7 @@ static void
 wait_until_file_has (const char *key, const char *value)
 {
 	char *line_key = g_strdup_printf ("preferences.%s", key);
-	gint64 end = g_get_monotonic_time () + 60 * G_USEC_PER_SEC;
+	gint64 end = test_deadline (60);
 
 	for (;;) {
 		char *now = file_value (copy.settings, line_key);
@@ -320,19 +320,12 @@ tell (Peer *peer, const char *format, ...)
 	g_free (text);
 }
 
-static gint64
-wait_limit (void)
-{
-	return g_get_monotonic_time () +
-	       (gint64) (WAIT_SECONDS * test_slowness () * G_USEC_PER_SEC);
-}
-
 /* The next line from @peer that starts with @prefix, skipping others.
    Returns: (transfer full): NULL on a timeout or an exit */
 static char *
 wait_for (Peer *peer, const char *prefix)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 
 	while (g_get_monotonic_time () < end) {
 		char *line = g_async_queue_timeout_pop (peer->lines, 100 * 1000);
@@ -380,9 +373,12 @@ start (Peer *peer, const char *self, const char *address)
 	GSubprocessLauncher *launcher;
 	GError *error = NULL;
 	char *ready;
+	char slowness[G_ASCII_DTOSTR_BUF_SIZE];
 
 	launcher = g_subprocess_launcher_new (G_SUBPROCESS_FLAGS_STDIN_PIPE |
 	                                      G_SUBPROCESS_FLAGS_STDOUT_PIPE);
+	/* One of them gets killed, and measuring makes a folder. */
+	g_subprocess_launcher_setenv (launcher, "NEMO_TEST_SLOWNESS", g_ascii_dtostr (slowness, sizeof slowness, test_slowness ()), TRUE);
 #ifdef G_OS_WIN32
 	/* GLib's bus on Windows checks a cookie kept under the home folder, so a
 	   copy has to see the real one, set or not. Its settings follow APPDATA. */
@@ -489,7 +485,7 @@ file_has (const char *key, const char *value)
 static gboolean
 wait_file (const char *key, const char *value, gboolean present)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 
 	while (file_has (key, value) != present) {
 		if (g_get_monotonic_time () > end) {
@@ -736,7 +732,7 @@ test_sender_killed (Peer *b, const char *self, const char *address)
 static void
 check_agree (Peer *a, Peer *b, const char *value, const char *after)
 {
-	gint64 end = wait_limit ();
+	gint64 end = test_deadline (WAIT_SECONDS);
 	char *va = NULL, *vb = NULL;
 	gboolean same = FALSE;
 

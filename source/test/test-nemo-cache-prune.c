@@ -210,7 +210,7 @@ check_prune_now (void)
 	check (nemo_cache_db_prune_running ());
 	check (!nemo_cache_db_prune_now (now_done, &state));
 
-	deadline = g_get_monotonic_time () + 30 * G_USEC_PER_SEC;
+	deadline = test_deadline (30);
 	/* not a blocking iteration, which with nothing to wake it never sees the deadline */
 	while (!state.called && g_get_monotonic_time () < deadline) {
 		if (!g_main_context_iteration (NULL, FALSE)) {

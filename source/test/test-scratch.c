@@ -573,6 +573,15 @@ test_slowness (void)
 	return slowness;
 }
 
+gint64
+test_deadline (double seconds)
+{
+	/* First, since measuring takes time of its own. */
+	double slowness = test_slowness ();
+
+	return g_get_monotonic_time () + (gint64) (seconds * slowness * G_USEC_PER_SEC);
+}
+
 /* Returns: (transfer none): owned by gdk-pixbuf */
 static GdkPixbufFormat *
 pixbuf_format (const char *name)

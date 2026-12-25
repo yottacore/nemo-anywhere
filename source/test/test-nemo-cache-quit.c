@@ -261,9 +261,9 @@ find_window (Display *display, GPid pid)
 static gboolean
 wait_window (Display *display, GPid pid, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10 && alive (pid); i++) {
+	while (alive (pid) && g_get_monotonic_time () < end) {
 		if (find_window (display, pid) != None) {
 			return TRUE;
 		}
@@ -345,9 +345,9 @@ all_stored (NemoCacheDb *db, char **uris)
 static gboolean
 wait_stored (NemoCacheDb *db, char **uris, int seconds)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10; i++) {
+	while (g_get_monotonic_time () < end) {
 		if (all_stored (db, uris)) {
 			return TRUE;
 		}
@@ -360,9 +360,10 @@ wait_stored (NemoCacheDb *db, char **uris, int seconds)
 static gboolean
 wait_any_stored (NemoCacheDb *db, char **uris, int seconds)
 {
-	int i, j;
+	gint64 end = test_deadline (seconds);
+	int j;
 
-	for (i = 0; i < seconds * 100; i++) {
+	while (g_get_monotonic_time () < end) {
 		for (j = 0; uris[j] != NULL; j++) {
 			if (nemo_cache_db_thumbnail_stats (db, uris[j], NULL, NULL)) {
 				return TRUE;

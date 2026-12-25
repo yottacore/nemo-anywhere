@@ -70,7 +70,7 @@ on_changed (G_GNUC_UNUSED NemoConfigGroup *group, const char *key, G_GNUC_UNUSED
 static void
 wait_for_change (int *count, int from)
 {
-	gint64 until = g_get_monotonic_time () + (gint64) (10 * G_USEC_PER_SEC * test_slowness ());
+	gint64 until = test_deadline (10);
 
 	while (*count == from && g_get_monotonic_time () < until) {
 		g_main_context_iteration (NULL, FALSE);
