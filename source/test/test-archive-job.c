@@ -1915,6 +1915,8 @@ check_many_volumes (const char        *tmp,
 	g_free (source_dir);
 }
 
+#ifndef G_OS_WIN32
+
 /* The hidden name an archive is written under is longer than the one asked for, and still has to fit. */
 static void
 check_long_names (const char *tmp,
@@ -1964,6 +1966,8 @@ check_long_names (const char *tmp,
 	g_free (out_dir);
 	g_free (source_dir);
 }
+
+#endif
 
 static char *core_details;
 
@@ -2095,9 +2099,7 @@ check_name_not_utf8 (const char *tmp)
 
 #endif
 
-#ifndef G_OS_WIN32
-
-/* On a drive that ignores case, Photos.zip is Photos.ZIP. A hard link stands in for that here, since both names then lead to one file. */
+/* On a drive that ignores case, Photos.zip is Photos.ZIP. Where it doesn't, a hard link stands in for that, since both names then lead to one file. */
 static void
 check_over_itself_other_case (const char *tmp)
 {
@@ -2108,31 +2110,38 @@ check_over_itself_other_case (const char *tmp)
 	GList *sources = g_list_prepend (NULL, g_file_new_for_path (upper));
 	GFile *destination = g_file_new_for_path (lower);
 	ArcOptions options;
-	char **entries;
+	gboolean apart;
 
 	arc_options_init (&options);
 	options.format = ARC_FORMAT_ZIP;
 	options.delete_sources = TRUE;
 	g_mkdir_with_parents (dir, 0700);
 	check (g_file_set_contents (upper, old, -1, NULL));
-	check (link (upper, lower) == 0);
+	apart = !g_file_test (lower, G_FILE_TEST_EXISTS);
+#ifndef G_OS_WIN32
+	check (!apart || link (upper, lower) == 0);
+#endif
 
 	check (!core_compress (sources, destination, &options));
 	check (core_errors == 1);
 	check (core_trashed == 0);
 	check (holds_text (upper, old));
 	check (holds_text (lower, old));
-	check (count_entries (dir) == 2);
+	check (count_entries (dir) == (apart ? 2u : 1u));
 
 	/* 2 files, on a drive that keeps them apart. */
-	check (g_unlink (lower) == 0);
-	check (g_file_set_contents (lower, "another file", -1, NULL));
-	options.delete_sources = FALSE;
-	check (core_compress (sources, destination, &options));
-	check (holds_text (upper, old));
-	entries = archive_entries (lower);
-	check (holds_entry (entries, "Photos.ZIP"));
-	g_strfreev (entries);
+	if (apart) {
+		char **entries;
+
+		check (g_unlink (lower) == 0);
+		check (g_file_set_contents (lower, "another file", -1, NULL));
+		options.delete_sources = FALSE;
+		check (core_compress (sources, destination, &options));
+		check (holds_text (upper, old));
+		entries = archive_entries (lower);
+		check (holds_entry (entries, "Photos.ZIP"));
+		g_strfreev (entries);
+	}
 
 	arc_options_clear (&options);
 	g_object_unref (destination);
@@ -2141,8 +2150,6 @@ check_over_itself_other_case (const char *tmp)
 	g_free (upper);
 	g_free (dir);
 }
-
-#endif
 
 int
 main (int argc, char *argv[])
@@ -2219,13 +2226,12 @@ main (int argc, char *argv[])
 	check_older_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_7Z, window);
 	check_many_volumes (tmp, NEMO_ARCHIVE_FORMAT_RAR, window);
-	check_long_names (tmp, window);
 #ifndef G_OS_WIN32
+	/* With the folder's path, it's past MAX_PATH there. */
+	check_long_names (tmp, window);
 	check_name_not_utf8 (tmp);
 #endif
-#ifndef G_OS_WIN32
 	check_over_itself_other_case (tmp);
-#endif
 
 	nemo_config_shutdown ();
 	g_free (core_details);
