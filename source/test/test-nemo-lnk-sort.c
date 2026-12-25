@@ -16,6 +16,7 @@
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-lnk.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -23,18 +24,8 @@ static NemoFile *
 loaded (const char *dir, const char *name)
 {
 	g_autofree char *path = g_build_filename (dir, name, NULL);
-	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	int spins;
 
-	nemo_file_monitor_add (file, file, NEMO_FILE_ATTRIBUTE_INFO);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, NEMO_FILE_ATTRIBUTE_INFO));
-
-	return file;
+	return test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO);
 }
 
 static void
@@ -116,16 +107,11 @@ main (int argc, char **argv)
 	alarm (0);
 	signal (SIGALRM, SIG_DFL);
 
-	nemo_file_monitor_remove (f_folder, f_folder);
-	nemo_file_monitor_remove (f_doc, f_doc);
-	nemo_file_monitor_remove (f_to_folder, f_to_folder);
-	nemo_file_monitor_remove (f_to_doc, f_to_doc);
-	nemo_file_monitor_remove (f_trap, f_trap);
-	nemo_file_unref (f_folder);
-	nemo_file_unref (f_doc);
-	nemo_file_unref (f_to_folder);
-	nemo_file_unref (f_to_doc);
-	nemo_file_unref (f_trap);
+	test_file_release (f_folder);
+	test_file_release (f_doc);
+	test_file_release (f_to_folder);
+	test_file_release (f_to_doc);
+	test_file_release (f_trap);
 	g_free (tmp);
 
 	if (failures == 0) {

@@ -36,21 +36,35 @@ write_file (const char *scratch, const char *name, const char *text)
 	return g_file_new_for_path (path);
 }
 
+/* Straight to the file system, without the code under test and past the limit nemo_file_xattr_set has. */
+static gboolean
+put_by_hand (GFile *file, const char *name, const char *value)
+{
+#ifdef G_OS_WIN32
+	g_autofree char *stream = g_strconcat (g_file_peek_path (file), ":", name, NULL);
+	FILE *out = g_fopen (stream, "wb");
+	gboolean ok;
+
+	if (out == NULL)
+		return FALSE;
+	ok = fwrite (value, 1, strlen (value), out) == strlen (value);
+	return fclose (out) == 0 && ok;
+#else
+	g_autofree char *attribute = g_strconcat ("xattr::", name, NULL);
+
+	return g_file_set_attribute_string (file, attribute, value, G_FILE_QUERY_INFO_NONE, NULL, NULL);
+#endif
+}
+
+/* Not asked through nemo_file_xattr_set, or the test would skip everywhere when that breaks. */
 static gboolean
 supported_here (const char *scratch)
 {
 	g_autoptr (GFile) file = write_file (scratch, "probe", "x");
-	g_autofree char *back = NULL;
 
-	if (file == NULL)
-		return FALSE;
+	check (file != NULL);
 
-	if (!nemo_file_xattr_set (file, "blake3.probe", "1"))
-		return FALSE;
-
-	back = nemo_file_xattr_get (file, "blake3.probe");
-
-	return back != NULL && g_str_equal (back, "1");
+	return file != NULL && put_by_hand (file, "blake3.probe", "1");
 }
 
 /* A value written comes back, a name nobody wrote doesn't, and a second write
@@ -246,26 +260,6 @@ check_missing_file_stays_missing (const char *scratch)
 	check (!g_file_query_exists (file, NULL));
 }
 
-/* Straight to the file system, past the limit nemo_file_xattr_set has. */
-static gboolean
-put_by_hand (GFile *file, const char *name, const char *value)
-{
-#ifdef G_OS_WIN32
-	g_autofree char *stream = g_strconcat (g_file_peek_path (file), ":", name, NULL);
-	FILE *out = g_fopen (stream, "wb");
-	gboolean ok;
-
-	if (out == NULL)
-		return FALSE;
-	ok = fwrite (value, 1, strlen (value), out) == strlen (value);
-	return fclose (out) == 0 && ok;
-#else
-	g_autofree char *attribute = g_strconcat ("xattr::", name, NULL);
-
-	return g_file_set_attribute_string (file, attribute, value, G_FILE_QUERY_INFO_NONE, NULL, NULL);
-#endif
-}
-
 /* One too long to be ours is no value, rather than the start of one. */
 static void
 check_long_value_is_refused (const char *scratch)
@@ -288,20 +282,18 @@ check_long_value_is_refused (const char *scratch)
 }
 
 int
-main (int argc, char *argv[])
+main (void)
 {
-	g_autofree char *scratch = NULL;
-
-	(void) argc;
-	(void) argv;
-
-	scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
+	g_autofree char *scratch = test_scratch_dir ("nemo-xattr-XXXXXX", NULL);
 	if (scratch == NULL) {
 		g_printerr ("could not make a scratch dir\n");
-		return 77;
+		return 1;
 	}
 
 	if (!supported_here (scratch)) {
+		if (failures > 0) {
+			return 1;
+		}
 		g_print ("no extended attributes on %s, skipping\n", scratch);
 		return 77;
 	}

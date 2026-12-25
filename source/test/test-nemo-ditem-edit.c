@@ -42,6 +42,8 @@
 
 #include "nemo-desktop-item-properties.h"
 
+#include "test-file.h"
+#include "test-gui.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -79,49 +81,19 @@ use_language (const char *locale)
 	g_setenv ("LANG", locale, TRUE);
 }
 
+/* One file is opened twice with its mode changed between, so what was known of it goes first. */
 static NemoFile *
 loaded (const char *path)
 {
 	g_autofree char *uri = g_filename_to_uri (path, NULL, NULL);
-	NemoFile *file = nemo_file_get_by_uri (uri);
-	NemoFileAttributes wanted = NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO;
-	int spins;
+	NemoFile *known = nemo_file_get_by_uri (uri);
+	NemoFile *file;
 
-	nemo_file_invalidate_all_attributes (file);
-	nemo_file_monitor_add (file, file, wanted);
-	for (spins = 0; spins < 5000 && !nemo_file_check_if_ready (file, wanted); spins++) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
-	check (nemo_file_check_if_ready (file, wanted));
+	nemo_file_invalidate_all_attributes (known);
+	file = test_file_loaded (path, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_LINK_INFO);
+	nemo_file_unref (known);
+
 	return file;
-}
-
-static void
-release (NemoFile *file)
-{
-	nemo_file_monitor_remove (file, file);
-	nemo_file_unref (file);
-}
-
-static GtkWidget *
-find_named (GtkWidget *w, const char *name)
-{
-	GList *children, *l;
-	GtkWidget *found = NULL;
-
-	if (g_strcmp0 (gtk_widget_get_name (w), name) == 0) {
-		return w;
-	}
-	if (!GTK_IS_CONTAINER (w)) {
-		return NULL;
-	}
-	children = gtk_container_get_children (GTK_CONTAINER (w));
-	for (l = children; l != NULL && found == NULL; l = l->next) {
-		found = find_named (l->data, name);
-	}
-	g_list_free (children);
-	return found;
 }
 
 typedef struct {
@@ -134,7 +106,7 @@ static void
 page_open (Page *page, const char *path)
 {
 	GList one = { NULL, NULL, NULL };
-	int spins;
+	gint64 end;
 
 	page->file = loaded (path);
 	one.data = page->file;
@@ -143,25 +115,26 @@ page_open (Page *page, const char *path)
 	page->box = nemo_desktop_item_properties_make_box (gtk_size_group_new (GTK_SIZE_GROUP_HORIZONTAL), &one);
 	gtk_container_add (GTK_CONTAINER (page->window), page->box);
 	gtk_widget_show_all (page->window);
-	for (spins = 0; spins < 2000 && find_named (page->box, "Exec") == NULL; spins++) {
+	end = test_deadline (4);
+	while (test_find_named (page->box, "Exec") == NULL && g_get_monotonic_time () < end) {
 		g_main_context_iteration (NULL, FALSE);
 		g_usleep (2000);
 	}
-	check (find_named (page->box, "Exec") != NULL);
+	check (test_find_named (page->box, "Exec") != NULL);
 }
 
 static void
 page_close (Page *page)
 {
 	gtk_widget_destroy (page->window);
-	release (page->file);
+	test_file_release (page->file);
 	spin (5);
 }
 
 static GtkEntry *
 field (Page *page, const char *key)
 {
-	GtkWidget *w = find_named (page->box, key);
+	GtkWidget *w = test_find_named (page->box, key);
 
 	check (w != NULL && GTK_IS_ENTRY (w));
 	return GTK_ENTRY (w);
@@ -379,7 +352,7 @@ test_read_only (const char *dir)
 	} else {
 		check (!gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
 		check (!gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Exec"))));
-		check (find_named (page.box, "read-only-note") != NULL);
+		check (test_find_named (page.box, "read-only-note") != NULL);
 	}
 	page_close (&page);
 	check (g_chmod (path, 0644) == 0);
@@ -388,7 +361,7 @@ test_read_only (const char *dir)
 	page_open (&page, path);
 	check (nemo_file_can_write (page.file));
 	check (gtk_widget_get_sensitive (GTK_WIDGET (field (&page, "Comment"))));
-	check (find_named (page.box, "read-only-note") == NULL);
+	check (test_find_named (page.box, "read-only-note") == NULL);
 	page_close (&page);
 }
 

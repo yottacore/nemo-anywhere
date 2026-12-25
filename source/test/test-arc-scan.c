@@ -1163,7 +1163,7 @@ main (G_GNUC_UNUSED int argc,
 	made = test_scratch_dir ("arc-scan-XXXXXX", &error);
 	if (made == NULL) {
 		g_printerr ("no scratch folder: %s\n", error->message);
-		return 77;
+		return EXIT_FAILURE;
 	}
 #ifdef G_OS_WIN32
 	root = made;
@@ -1176,7 +1176,7 @@ main (G_GNUC_UNUSED int argc,
 		g_free (made);
 		if (real == NULL) {
 			g_printerr ("no real path for the scratch folder\n");
-			return 77;
+			return EXIT_FAILURE;
 		}
 		root = g_strdup (real);
 		free (real);

@@ -21,8 +21,6 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
-static gboolean skipped = FALSE;
-
 static const char *entry_names[] = { "alpha.txt", "beta.txt", "gamma.txt", "subdir" };
 
 /* Deepen root by fixed-length segments until it is past MAX_PATH, then fill the
@@ -84,6 +82,7 @@ drain (GFileEnumerator *enumerator)
 {
 	GPtrArray *names = g_ptr_array_new ();
 	GFileInfo *info;
+	char **out;
 
 	while ((info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
 		g_ptr_array_add (names, g_strdup (g_file_info_get_name (info)));
@@ -91,13 +90,10 @@ drain (GFileEnumerator *enumerator)
 	}
 	g_ptr_array_add (names, NULL);
 
-	{
-		char **out = (char **) g_ptr_array_free (names, FALSE);
+	out = (char **) g_ptr_array_free (names, FALSE);
+	g_qsort_with_data (out, g_strv_length (out), sizeof (char *), compare_names, NULL);
 
-		g_qsort_with_data (out, g_strv_length (out), sizeof (char *),
-				   compare_names, NULL);
-		return out;
-	}
+	return out;
 }
 
 static void
@@ -187,7 +183,7 @@ test_long_path_types (const char *deep)
 }
 
 typedef struct {
-	GMainLoop *loop;
+	gboolean done;
 	char **names;
 } AsyncResult;
 
@@ -209,7 +205,7 @@ async_ready (GObject *source, GAsyncResult *result, gpointer user_data)
 		g_object_unref (enumerator);
 	}
 
-	g_main_loop_quit (state->loop);
+	state->done = TRUE;
 }
 
 /* The window's own listing takes the async route, so it gets its own check. */
@@ -217,21 +213,28 @@ static void
 test_long_path_async (const char *deep)
 {
 	GFile *dir = g_file_new_for_path (deep);
-	AsyncResult state = { NULL, NULL };
-
-	state.loop = g_main_loop_new (NULL, FALSE);
+	AsyncResult state = { FALSE, NULL };
+	gint64 end;
 
 	nemo_enumerate_children_async (dir, "standard::name,standard::type",
 				       G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 				       G_PRIORITY_DEFAULT, NULL, async_ready, &state);
-	g_main_loop_run (state.loop);
+	end = test_deadline (20);
+	while (!state.done && g_get_monotonic_time () < end) {
+		if (!g_main_context_iteration (NULL, FALSE)) {
+			g_usleep (1000);
+		}
+	}
+	if (!state.done) {
+		g_printerr ("FAIL async open: never finished\n");
+		failures++;
+	}
 
 	if (state.names != NULL) {
 		check_contents (state.names, "long path, async");
 		g_strfreev (state.names);
 	}
 
-	g_main_loop_unref (state.loop);
 	g_object_unref (dir);
 }
 
@@ -303,6 +306,7 @@ int
 main (void)
 {
 	char *root, *deep;
+	gboolean skipped = FALSE;
 
 	root = test_scratch_dir ("nemo-dir-enum-test-XXXXXX", NULL);
 	if (root == NULL) {

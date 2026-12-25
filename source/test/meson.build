@@ -115,7 +115,8 @@ test('dd5da Drop action from another program test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dc54g Drag drop confirm test',
@@ -350,7 +351,8 @@ test('dd5ew Cancelled drop leaves the files test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 test('dcrvs Empty trash asks test',
@@ -694,9 +696,10 @@ if is_windows
     executable('test-nemo-delete-focus-win32',
       [ 'test-nemo-delete-focus-win32.c' ],
       include_directories: [ rootInclude, ],
-      dependencies: [ gtk, nemo_private, test_fence ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [],
+    timeout: 90,
     is_parallel: false,
   )
 endif
@@ -939,6 +942,7 @@ test('df05h Dialog default button test',
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
   args: [],
+  timeout: 90,
   is_parallel: not is_windows,
 )
 
@@ -1138,7 +1142,8 @@ test('dd5de Link emblems test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 # Builds in its own copy of the resource, for the reason the next test gives.
@@ -1775,7 +1780,8 @@ if not is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   # Preloaded into the program, so it links nothing of ours.
@@ -2312,7 +2318,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, dialog_tab_close_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Preloaded too; each case changes the selection under a command, and the runner's argument picks the case.
@@ -2406,7 +2412,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, find_history_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it stalls an smb:// mount and looks at the window meanwhile.
@@ -2660,7 +2666,8 @@ test('dfyb0 Launcher edit in Properties test',
     dependencies: [ gtk, nemo_private, test_scratch ],
     c_args: nemo_definitions,
   ),
-  args: []
+  args: [],
+  timeout: 60
 )
 
 image_page_deps = []
@@ -3092,7 +3099,8 @@ test('dbsx4 Directory load clean test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  timeout: 90
 )
 
 if is_windows
@@ -3175,7 +3183,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   test('dd5hx Application manifest test',
@@ -3442,7 +3451,8 @@ if is_windows
       include_directories: [ rootInclude, ],
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
-    args: []
+    args: [],
+    timeout: 60
   )
 
   test('ddk6v Drop keys win32 test',

@@ -98,6 +98,77 @@ test_probe_find (GtkWidget *within, const char *type_name, gboolean mapped)
 	return find.found;
 }
 
+typedef struct {
+	const char *text;
+	GtkWidget  *found;
+} TestProbeLookup;
+
+static inline void
+test_probe_button_cb (GtkWidget *widget, gpointer data)
+{
+	TestProbeLookup *lookup = data;
+
+	if (lookup->found != NULL) {
+		return;
+	}
+	if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget)) {
+		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+		GtkAction *action = gtk_activatable_get_related_action (GTK_ACTIVATABLE (widget));
+
+		if (action != NULL && g_strcmp0 (gtk_action_get_name (action), lookup->text) == 0) {
+			lookup->found = widget;
+			return;
+		}
+		G_GNUC_END_IGNORE_DEPRECATIONS
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		gtk_container_forall (GTK_CONTAINER (widget), test_probe_button_cb, data);
+	}
+}
+
+/* The button on screen that runs the action of that name, or NULL. */
+static inline GtkWidget *
+test_probe_button (GtkWidget *within, const char *action)
+{
+	TestProbeLookup lookup = { action, NULL };
+
+	test_probe_button_cb (within, &lookup);
+	return lookup.found;
+}
+
+static inline void
+test_probe_menu_item_cb (GtkWidget *widget, gpointer data)
+{
+	TestProbeLookup *lookup = data;
+
+	if (lookup->found != NULL) {
+		return;
+	}
+	if (GTK_IS_MENU_ITEM (widget) && gtk_widget_get_visible (widget) && g_strcmp0 (gtk_menu_item_get_label (GTK_MENU_ITEM (widget)), lookup->text) == 0) {
+		lookup->found = widget;
+		return;
+	}
+	if (GTK_IS_CONTAINER (widget)) {
+		gtk_container_forall (GTK_CONTAINER (widget), test_probe_menu_item_cb, data);
+	}
+}
+
+/* The first menu item with that label, underlines included, or NULL. Menus hang off their own toplevels, shown or not. */
+static inline GtkWidget *
+test_probe_menu_item (const char *label)
+{
+	GList *toplevels = gtk_window_list_toplevels ();
+	TestProbeLookup lookup = { label, NULL };
+	GList *l;
+
+	for (l = toplevels; l != NULL && lookup.found == NULL; l = l->next) {
+		test_probe_menu_item_cb (l->data, &lookup);
+	}
+	g_list_free (toplevels);
+
+	return lookup.found;
+}
+
 /* Hands the program a key press or release the way a real one comes, which is always at the toplevel. */
 static inline void
 test_probe_key (GtkWidget *toplevel, GdkEventType type, guint keyval, GdkModifierType state)

@@ -10,7 +10,7 @@
 
 #include <libnemo-private/nemo-file-utilities.h>
 
-static int failures = 0;
+#include "test-check.h"
 
 static void
 check_is (const char *name, const char *expected)

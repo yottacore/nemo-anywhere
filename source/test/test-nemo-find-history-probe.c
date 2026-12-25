@@ -28,10 +28,12 @@
  * each step is one "ok" or "FAIL" line in $NEMO_FIND_HISTORY_OUT, and "done"
  * goes at the end. */
 
-#include <stdio.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
+
+#include "test-probe-search.h"
+#include "test-probe.h"
 
 static FILE      *out;
 static GtkWidget *window;
@@ -46,100 +48,20 @@ static int        glib_criticals;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
+	test_probe_report (out, passed, what);
 }
 
 static GtkWidget *
 find_in (GtkWidget *top, const char *type_name)
 {
-	Find find = { type_name, NULL };
-
-	if (top != NULL) {
-		find_cb (top, &find);
-	}
-	return find.found;
-}
-
-static GtkEntry *
-search_entry (void)
-{
-	GtkWidget *entry = find_in (find_in (window, "NemoQueryEditor"), "GtkEntry");
-
-	return entry != NULL ? GTK_ENTRY (entry) : NULL;
-}
-
-typedef struct {
-	const char *label;
-	GtkWidget  *found;
-} ItemSearch;
-
-static void
-find_item_cb (GtkWidget *widget, gpointer data)
-{
-	ItemSearch *search = data;
-
-	if (search->found != NULL) {
-		return;
-	}
-	if (GTK_IS_MENU_ITEM (widget) && gtk_widget_get_visible (widget) &&
-	    g_strcmp0 (gtk_menu_item_get_label (GTK_MENU_ITEM (widget)), search->label) == 0) {
-		search->found = widget;
-		return;
-	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_item_cb, data);
-	}
-}
-
-static GtkWidget *
-menu_item (const char *label)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	ItemSearch search = { label, NULL };
-
-	for (l = toplevels; l != NULL && search.found == NULL; l = l->next) {
-		find_item_cb (l->data, &search);
-	}
-	g_list_free (toplevels);
-
-	return search.found;
+	return top != NULL ? test_probe_find (top, type_name, TRUE) : NULL;
 }
 
 static void
 pick (const char *label)
 {
 	loads_before = loads;
-	gtk_menu_item_activate (GTK_MENU_ITEM (menu_item (label)));
+	gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item (label)));
 }
 
 static const char *
@@ -169,7 +91,7 @@ rows (void)
 static char *
 state (void)
 {
-	GtkEntry *entry = search_entry ();
+	GtkEntry *entry = test_probe_search_entry (window);
 
 	return g_strdup_printf ("title \"%s\", %d rows, query \"%s\"", title (), rows (),
 				entry != NULL ? gtk_entry_get_text (entry) : "");
@@ -191,21 +113,8 @@ settled (void)
 static void
 query (const char *text)
 {
-	GtkEntry *entry = search_entry ();
-
 	loads_before = loads;
-	gtk_entry_set_text (entry, text);
-	g_signal_emit_by_name (entry, "activate");
-}
-
-static gboolean
-count_load (G_GNUC_UNUSED GSignalInvocationHint *hint,
-	    G_GNUC_UNUSED guint n_params,
-	    G_GNUC_UNUSED const GValue *params,
-	    G_GNUC_UNUSED gpointer data)
-{
-	loads++;
-	return TRUE;
+	test_probe_search (window, text);
 }
 
 static void
@@ -219,70 +128,49 @@ check (gboolean passed, const char *what)
 	g_free (now);
 }
 
-static gboolean
-shows_search (const char *text, int count)
-{
-	GtkEntry *entry = search_entry ();
-
-	return strstr (title (), "Search in") != NULL && strstr (title (), "findme") != NULL &&
-	       entry != NULL && g_strcmp0 (gtk_entry_get_text (entry), text) == 0 &&
-	       rows () == count;
-}
-
-static gboolean
-shows_folder (void)
-{
-	return !finding () && strstr (title (), "findme") != NULL && rows () == 4;
-}
-
+/* What a step waits to see, and what it does next. */
 typedef struct {
-	const char *action;
-	GtkWidget  *found;
-} ButtonSearch;
+	const char *query;	/* NULL for the folder, out of find mode */
+	int         rows;
+	const char *what;
+	const char *next;	/* the menu item, or NULL */
+} Shown;
 
-static void
-find_button_cb (GtkWidget *widget, gpointer data)
+static gboolean
+shows (const Shown *shown)
 {
-	ButtonSearch *search = data;
-	GtkAction *action;
+	GtkEntry *entry = test_probe_search_entry (window);
 
-	if (search->found != NULL) {
-		return;
+	if (strstr (title (), "findme") == NULL || rows () != shown->rows) {
+		return FALSE;
 	}
-	if (GTK_IS_BUTTON (widget) && gtk_widget_get_mapped (widget)) {
-		G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-		action = gtk_activatable_get_related_action (GTK_ACTIVATABLE (widget));
-		if (action != NULL && g_strcmp0 (gtk_action_get_name (action), search->action) == 0) {
-			search->found = widget;
-			return;
-		}
-		G_GNUC_END_IGNORE_DEPRECATIONS
+	if (shown->query == NULL) {
+		return !finding ();
 	}
-	if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_button_cb, data);
-	}
+	return strstr (title (), "Search in") != NULL && entry != NULL && g_strcmp0 (gtk_entry_get_text (entry), shown->query) == 0;
 }
 
 /* A right click on the toolbar's Back button pops its history up, and so
-   does holding the left button down a while. */
-static void
+   does holding the left button down a while. FALSE when there's no such button. */
+static gboolean
 press_back (guint button)
 {
-	ButtonSearch search = { "Back", NULL };
+	GtkWidget *back = test_probe_button (window, "Back");
 	GdkEvent *event;
 	gboolean handled = FALSE;
 
-	find_button_cb (window, &search);
-	if (search.found == NULL) {
-		return;
+	if (back == NULL) {
+		return FALSE;
 	}
 	event = gdk_event_new (GDK_BUTTON_PRESS);
-	event->button.window = g_object_ref (gtk_widget_get_window (search.found));
+	event->button.window = g_object_ref (gtk_widget_get_window (back));
 	event->button.button = button;
 	event->button.time = GDK_CURRENT_TIME;
 	gdk_event_set_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
-	g_signal_emit_by_name (search.found, "button-press-event", event, &handled);
+	g_signal_emit_by_name (back, "button-press-event", event, &handled);
 	gdk_event_free (event);
+
+	return TRUE;
 }
 
 static void
@@ -329,110 +217,74 @@ count_glib_critical (const gchar *domain, GLogLevelFlags level, const gchar *mes
 	g_log_default_handler (domain, level, message, data);
 }
 
-static void
-finish (void)
+/* By step. */
+static const Shown shown[] = {
+	[2] = { "apple", 2, "the search shows its 2 results", "_Back" },
+	[3] = { NULL, 4, "Back shows the folder", "_Forward" },
+	[4] = { "apple", 2, "Forward shows the search it left", "_Search for files..." },
+	[5] = { NULL, 4, "leaving find mode shows the folder", "_Back" },
+	[6] = { "apple", 2, "Back after leaving shows the search", "_Search for files..." },
+	[7] = { NULL, 4, "leaving again shows the folder", "_Search for files..." },
+	[9] = { "pear", 1, "a new search looks in the folder", NULL },
+	[11] = { "apple", 2, "the history menu goes from one search to the other", "_Search for files..." },
+	[12] = { NULL, 4, "leaving that one shows the folder", NULL },
+};
+
+/* Once what the step before set going has loaded and stays put. FALSE until then. */
+static gboolean
+showed (int at)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	if (loads == loads_before || !settled ()) {
+		return FALSE;
+	}
+	check (shows (&shown[at]), shown[at].what);
+	if (shown[at].next != NULL) {
+		pick (shown[at].next);
+	}
+	return TRUE;
 }
 
 /* Each step waits for what the one before set going. Up to 10 seconds each. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (++waited > 100) {
+	GList *items;
+	gboolean pressed;
+
+	if (++waited > test_probe_limit (100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		check (FALSE, line);
 		g_free (line);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 
 	switch (step) {
-	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL || menu_item ("_Search for files...") == NULL || !settled ()) {
+	case 0:
+		window = test_probe_window ("NemoWindow");
+		if (window == NULL || test_probe_menu_item ("_Search for files...") == NULL || !settled ()) {
 			return G_SOURCE_CONTINUE;
 		}
-		g_signal_add_emission_hook (g_signal_lookup ("begin_loading", g_type_from_name ("NemoView")),
-					    0, count_load, NULL, NULL);
+		test_probe_count_loads (&loads);
 		pick ("_Search for files...");
 		break;
-	}
 	case 1:
-		if (search_entry () == NULL) {
-			return G_SOURCE_CONTINUE;
-		}
-		query ("apple");
-		break;
-	case 2:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "the search shows its 2 results");
-		pick ("_Back");
-		break;
-	case 3:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "Back shows the folder");
-		pick ("_Forward");
-		break;
-	case 4:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "Forward shows the search it left");
-		pick ("_Search for files...");
-		break;
-	case 5:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "leaving find mode shows the folder");
-		pick ("_Back");
-		break;
-	case 6:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "Back after leaving shows the search");
-		pick ("_Search for files...");
-		break;
-	case 7:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_folder (), "leaving again shows the folder");
-		pick ("_Search for files...");
-		break;
 	case 8:
-		if (search_entry () == NULL) {
+		if (test_probe_search_entry (window) == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
-		query ("pear");
+		query (step == 1 ? "apple" : "pear");
 		break;
 	case 9:
-		if (loads == loads_before || !settled ()) {
+		if (!showed (step)) {
 			return G_SOURCE_CONTINUE;
 		}
-		check (shows_search ("pear", 1), "a new search looks in the folder");
 		press_back (3);
 		break;
-	case 10: {
+	case 10:
 		/* Back's history is the folder, the first search and the folder. */
-		GList *items = shown_menu_items ();
-
+		items = shown_menu_items ();
 		if (g_list_length (items) != 3) {
 			g_list_free (items);
 			return G_SOURCE_CONTINUE;
@@ -441,42 +293,32 @@ tick (G_GNUC_UNUSED gpointer data)
 		gtk_menu_item_activate (GTK_MENU_ITEM (g_list_nth_data (items, 1)));
 		g_list_free (items);
 		break;
-	}
-	case 11:
-		if (loads == loads_before || !settled ()) {
-			return G_SOURCE_CONTINUE;
-		}
-		check (shows_search ("apple", 2), "the history menu goes from one search to the other");
-		pick ("_Search for files...");
-		break;
 	case 12:
-		if (loads == loads_before || !settled ()) {
+		if (!showed (step)) {
 			return G_SOURCE_CONTINUE;
 		}
-		check (shows_folder (), "leaving that one shows the folder");
 		glib_handler = g_log_set_handler ("GLib", G_LOG_LEVEL_CRITICAL, count_glib_critical, NULL);
 		press_back (1);
 		break;
-	case 13: {
+	case 13:
 		/* Its timer has run once the menu is up, so the next press must not
 		   remove it again (#2026102113191977). */
-		GList *items;
-
-		if (waited < 20) {
-			return G_SOURCE_CONTINUE;
-		}
-		items = shown_menu_items ();
+		items = waited < 20 ? NULL : shown_menu_items ();
 		if (items == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		gtk_menu_shell_deactivate (GTK_MENU_SHELL (gtk_widget_get_parent (items->data)));
 		g_list_free (items);
-		press_back (1);
+		pressed = press_back (1);
 		g_log_remove_handler ("GLib", glib_handler);
-		check (glib_criticals == 0, "holding Back down twice logs no GLib criticals");
-		finish ();
+		check (pressed && glib_criticals == 0, "holding Back down twice logs no GLib criticals");
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
-	}
+	default:
+		if (!showed (step)) {
+			return G_SOURCE_CONTINUE;
+		}
+		break;
 	}
 
 	step++;
@@ -488,13 +330,7 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_FIND_HISTORY_OUT");
-
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_FIND_HISTORY_OUT");
 	if (out == NULL) {
 		return;
 	}
