@@ -285,18 +285,33 @@ check_splits (void)
 #endif
 }
 
-static void
-check_jobs (void)
+/* A name that should nest with no error. */
+static gboolean
+nest_ok (const char *fresh, const char *typed)
 {
-	char *path;
-#ifndef G_OS_WIN32
-	char *target;
-#endif
+	nest (fresh, typed);
+	if (job_error != NULL) {
+		g_printerr ("  \"%s\": %s\n", typed, job_error->message);
+	}
 
-	/* All new: the fresh folder becomes the top one. */
+	return job_error == NULL;
+}
+
+static void
+put_file (const char *relative, const char *text)
+{
+	char *path = in_root (relative);
+
+	check (g_file_set_contents (path, text, -1, NULL));
+	g_free (path);
+}
+
+/* All new: the fresh folder becomes the top one. */
+static void
+check_all_new (void)
+{
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "alpha/beta/gamma");
-	check (job_error == NULL);
+	check (nest_ok ("Untitled Folder", "alpha/beta/gamma"));
 	check (is_dir ("alpha/beta/gamma"));
 	check (!exists ("Untitled Folder"));
 	check (top_is ("alpha"));
@@ -308,62 +323,77 @@ check_jobs (void)
 	check (is_dir ("alpha/beta/gamma"));
 
 	/* Something put inside since keeps that folder and the ones above it. */
-	path = in_root ("alpha/beta/note.txt");
-	check (g_file_set_contents (path, "keep", -1, NULL));
-	g_free (path);
+	put_file ("alpha/beta/note.txt", "keep");
 	check (apply_undo (TRUE));
 	check (!exists ("alpha/beta/gamma"));
 	check (exists ("alpha/beta/note.txt"));
 	check (is_dir ("alpha"));
+}
 
-	/* Folders already there are gone through and left alone by undo. */
+/* Folders already there are gone through and left alone by undo. */
+static void
+check_through_existing (void)
+{
 	make_dir ("there");
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "there/new/deeper");
-	check (job_error == NULL);
+	check (nest_ok ("Untitled Folder", "there/new/deeper"));
 	check (is_dir ("there/new/deeper"));
 	check (!exists ("Untitled Folder"));
 	check (top_is ("there"));
 	check (apply_undo (TRUE));
 	check (!exists ("there/new"));
 	check (is_dir ("there"));
+}
 
-	/* The last one already there is the usual error, and nothing moves. */
+/* The last one already there is the usual error, and nothing moves. The fresh folder stays for the next 2. */
+static void
+check_last_exists (void)
+{
 	make_dir ("there/new/deeper");
 	make_dir ("Untitled Folder");
 	nest ("Untitled Folder", "there/new/deeper");
 	check (g_error_matches (job_error, G_IO_ERROR, G_IO_ERROR_EXISTS));
 	check (is_dir ("Untitled Folder"));
 	check (is_dir ("there/new/deeper"));
+}
 
-	/* A file on the way. */
-	path = in_root ("a file");
-	check (g_file_set_contents (path, "x", -1, NULL));
-	g_free (path);
+static void
+check_file_on_the_way (void)
+{
+	put_file ("a file", "x");
 	nest ("Untitled Folder", "a file/inside");
 	check (g_error_matches (job_error, G_IO_ERROR, G_IO_ERROR_NOT_DIRECTORY));
 	check (is_dir ("Untitled Folder"));
 	check (!exists ("a file/inside"));
+}
 
-	/* The fresh folder's own name as the first part keeps it there. */
-	nest ("Untitled Folder", "Untitled Folder/kept");
-	check (job_error == NULL);
+/* The fresh folder's own name as the first part keeps it there. */
+static void
+check_own_name (void)
+{
+	check (nest_ok ("Untitled Folder", "Untitled Folder/kept"));
 	check (is_dir ("Untitled Folder/kept"));
 	check (top_is ("Untitled Folder"));
 	check (apply_undo (TRUE));
 	check (!exists ("Untitled Folder"));
+}
 
-	/* Only a trailing separator: a plain rename. */
+/* Only a trailing separator: a plain rename. */
+static void
+check_trailing (void)
+{
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "solo/");
-	check (job_error == NULL);
+	check (nest_ok ("Untitled Folder", "solo/"));
 	check (is_dir ("solo"));
 	check (!exists ("Untitled Folder"));
+}
 
-	/* The backslash: a separator on Windows, part of the name elsewhere. */
+/* The backslash: a separator on Windows, part of the name elsewhere. */
+static void
+check_backslash (void)
+{
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "back\\slash");
-	check (job_error == NULL);
+	check (nest_ok ("Untitled Folder", "back\\slash"));
 #ifdef G_OS_WIN32
 	check (is_dir ("back/slash"));
 	check (top_is ("back"));
@@ -375,28 +405,36 @@ check_jobs (void)
 	check (apply_undo (TRUE));
 	check (!exists ("back\\slash"));
 	check (!exists ("back"));
+}
 
-	/* Undo removes only folders: a file put where a made folder was stays, and so does everything above it, as at a folder that isn't empty. */
+/* Undo removes only folders: a file put where a made folder was stays, and so does everything above it, as at a folder that isn't empty. */
+static void
+check_undo_spares_file (void)
+{
+	char *path = in_root ("swap/made");
+
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "swap/made");
-	check (job_error == NULL);
-	path = in_root ("swap/made");
+	check (nest_ok ("Untitled Folder", "swap/made"));
 	check (g_rmdir (path) == 0);
-	check (g_file_set_contents (path, "keep", -1, NULL));
-	g_free (path);
+	put_file ("swap/made", "keep");
 	check (apply_undo (TRUE));
 	check (exists ("swap/made"));
 	check (!is_dir ("swap/made"));
 	check (is_dir ("swap"));
+	g_free (path);
+}
 
 #ifndef G_OS_WIN32
-	/* Nor a link to an empty folder, or the folder it points at. */
+/* Nor a link to an empty folder, or the folder it points at. */
+static void
+check_undo_spares_link (void)
+{
+	char *path = in_root ("linked/made");
+	char *target = in_root ("link target");
+
 	make_dir ("link target");
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "linked/made");
-	check (job_error == NULL);
-	path = in_root ("linked/made");
-	target = in_root ("link target");
+	check (nest_ok ("Untitled Folder", "linked/made"));
 	check (g_rmdir (path) == 0);
 	check (symlink (target, path) == 0);
 	check (apply_undo (TRUE));
@@ -405,15 +443,15 @@ check_jobs (void)
 	check (is_dir ("linked"));
 	g_free (target);
 	g_free (path);
-#endif
-
-#ifdef G_OS_WIN32
-	/* With "/" off the backslash still nests, and a "/" is refused with
-	   nothing made, like any character a name can't have. */
+}
+#else
+/* With "/" off the backslash still nests, and a "/" is refused with nothing made, like any character a name can't have. */
+static void
+check_slash_off (void)
+{
 	nemo_config_set_boolean (nemo_windows_preferences, NEMO_PREFERENCES_ALLOW_SLASH_INPUT, FALSE);
 	make_dir ("Untitled Folder");
-	nest ("Untitled Folder", "off\\still");
-	check (job_error == NULL);
+	check (nest_ok ("Untitled Folder", "off\\still"));
 	check (is_dir ("off/still"));
 	check (!exists ("Untitled Folder"));
 	make_dir ("Untitled Folder");
@@ -428,8 +466,8 @@ check_jobs (void)
 	check (is_dir ("Untitled Folder"));
 	check (!exists ("mixed"));
 	nemo_config_set_boolean (nemo_windows_preferences, NEMO_PREFERENCES_ALLOW_SLASH_INPUT, TRUE);
-#endif
 }
+#endif
 
 int
 main (int argc, char *argv[])
@@ -448,7 +486,19 @@ main (int argc, char *argv[])
 	root = test_scratch_dir ("nemo-new-folder-path-XXXXXX", NULL);
 
 	check_splits ();
-	check_jobs ();
+	check_all_new ();
+	check_through_existing ();
+	check_last_exists ();
+	check_file_on_the_way ();
+	check_own_name ();
+	check_trailing ();
+	check_backslash ();
+	check_undo_spares_file ();
+#ifndef G_OS_WIN32
+	check_undo_spares_link ();
+#else
+	check_slash_off ();
+#endif
 
 	g_clear_object (&job_top);
 	g_clear_error (&job_error);
