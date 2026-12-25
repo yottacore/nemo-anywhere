@@ -32,18 +32,19 @@
  * "done" at the end. Drags are left to test-nemo-drag-select. */
 
 #include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 #include <eel/eel-canvas.h>
 
+#include "test-probe-view.h"
+#include "test-probe.h"
+
 #define BUTTON_MASK(b) (GDK_BUTTON1_MASK << ((b) - 1))
 
 static FILE      *out;
-static const char *folder_name;
+static char      *folder_name;
 static gboolean   list_mode;
 static gboolean   compact_mode;
 static gboolean   classic;
@@ -68,8 +69,7 @@ static int        glib_criticals;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 /* The tree's key delay once removed a timer that had already run (#2026102113191977). */
@@ -84,74 +84,19 @@ count_glib_critical (const gchar *domain, GLogLevelFlags level, const gchar *mes
 static void
 finish (void)
 {
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	finished = TRUE;
-}
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-/* The menu bar may be hidden, so this doesn't ask for it to be mapped. */
-static void
-find_menu_bar_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (GTK_IS_MENU_BAR (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_menu_bar_cb, data);
-	}
 }
 
 /* The menu bar entry labeled `wanted`, mnemonic left out, or NULL. */
 static GtkWidget *
 menu_entry (const char *wanted)
 {
-	GtkWidget *bar = NULL;
+	GtkWidget *bar = test_probe_find (window, "GtkMenuBar", FALSE);
 	GtkWidget *found = NULL;
 	GList *tops;
 	GList *t;
 
-	find_menu_bar_cb (window, &bar);
 	if (bar == NULL) {
 		return NULL;
 	}
@@ -196,31 +141,15 @@ menu_entry_shown (const char *wanted)
 	return entry != NULL && gtk_widget_get_visible (entry);
 }
 
-static void
-find_statusbar_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (GTK_IS_STATUSBAR (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_statusbar_cb, data);
-	}
-}
-
 /* The status bar's text, which may be hidden, or "" for none. */
 static const char *
 status_text (void)
 {
-	GtkWidget *bar = NULL;
+	GtkWidget *bar = test_probe_find (window, "GtkStatusbar", FALSE);
 	GList *children;
 	GList *l;
 	const char *text = "";
 
-	find_statusbar_cb (window, &bar);
 	if (bar == NULL) {
 		return text;
 	}
@@ -234,66 +163,6 @@ status_text (void)
 	g_list_free (children);
 
 	return text;
-}
-
-static GtkWidget *
-properties_window (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		if (is_a (l->data, "NemoPropertiesWindow")) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-static GtkWidget *
-shown_menu (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		GtkWidget *child = gtk_bin_get_child (GTK_BIN (l->data));
-
-		if (GTK_IS_MENU (child) && gtk_widget_get_mapped (child)) {
-			found = child;
-		}
-	}
-	g_list_free (toplevels);
-
-	return found;
-}
-
-static void
-close_menu (void)
-{
-	GtkWidget *menu = shown_menu ();
-
-	if (menu != NULL) {
-		gtk_menu_shell_deactivate (GTK_MENU_SHELL (menu));
-	}
-}
-
-/* A closed menu's pointer and keyboard grab lasts until the X server has
-   processed the ungrab. On a busy box that can take a while, and a click or
-   key sent before then never gets to the view (#2026102413432024). */
-static gboolean
-grab_held (void)
-{
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkSeat *seat = gdk_display_get_default_seat (display);
-
-	return gtk_grab_get_current () != NULL ||
-	       gdk_display_device_is_grabbed (display, gdk_seat_get_pointer (seat)) ||
-	       gdk_display_device_is_grabbed (display, gdk_seat_get_keyboard (seat));
 }
 
 static void
@@ -346,76 +215,10 @@ press_release (GdkWindow *window_for, guint button, double x, double y, guint mo
 }
 
 static void
-send_key_event (GdkEventType type, guint keyval, guint modifiers)
+key (guint keyval, GdkModifierType state)
 {
-	GdkDisplay *display = gtk_widget_get_display (window);
-	GdkEvent *event = gdk_event_new (type);
-	GdkKeymapKey *keys = NULL;
-	gint n_keys = 0;
-
-	stamp += 20;
-	event->key.window = g_object_ref (gtk_widget_get_window (window));
-	event->key.send_event = TRUE;
-	event->key.time = stamp;
-	event->key.keyval = keyval;
-	event->key.state = modifiers;
-	if (gdk_keymap_get_entries_for_keyval (gdk_keymap_get_for_display (display),
-					       gdk_keyval_to_lower (keyval), &keys, &n_keys) && n_keys > 0) {
-		event->key.hardware_keycode = keys[0].keycode;
-		event->key.group = keys[0].group;
-	}
-	g_free (keys);
-	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
-
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-static void
-key (guint keyval, guint modifiers)
-{
-	send_key_event (GDK_KEY_PRESS, keyval, modifiers);
-	send_key_event (GDK_KEY_RELEASE, keyval, modifiers);
-}
-
-static int
-item_count (void)
-{
-	if (list_mode) {
-		GtkTreeModel *model = gtk_tree_view_get_model (GTK_TREE_VIEW (pane));
-
-		return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
-	}
-	return atk_object_get_n_accessible_children (gtk_widget_get_accessible (pane));
-}
-
-static gboolean
-is_selected (int item)
-{
-	if (list_mode) {
-		GtkTreePath *path = gtk_tree_path_new_from_indices (item, -1);
-		gboolean selected = gtk_tree_selection_path_is_selected
-			(gtk_tree_view_get_selection (GTK_TREE_VIEW (pane)), path);
-
-		gtk_tree_path_free (path);
-		return selected;
-	}
-	return atk_selection_is_child_selected (ATK_SELECTION (gtk_widget_get_accessible (pane)), item);
-}
-
-/* "1,3,4" */
-static char *
-selected_list (void)
-{
-	GString *list = g_string_new (NULL);
-	int i;
-
-	for (i = 0; i < item_count (); i++) {
-		if (is_selected (i)) {
-			g_string_append_printf (list, "%s%d", list->len > 0 ? "," : "", i);
-		}
-	}
-	return g_string_free (list, FALSE);
+	test_probe_key (window, GDK_KEY_PRESS, keyval, state);
+	test_probe_key (window, GDK_KEY_RELEASE, keyval, state);
 }
 
 static int
@@ -424,7 +227,7 @@ compare_ints (gconstpointer a, gconstpointer b)
 	return *(const int *) a - *(const int *) b;
 }
 
-/* The items given, ending in -1, as selected_list would put them. */
+/* The items given, ending in -1, as test_probe_selection would put them. */
 static char *
 items (int first, ...)
 {
@@ -475,7 +278,7 @@ checkmark_column (void)
 	return first != NULL && g_object_get_data (G_OBJECT (first), "column-id") == NULL ? first : NULL;
 }
 
-/* The rows with a mark, as selected_list puts them. */
+/* The rows with a mark, as test_probe_selection puts them. */
 static char *
 marked_list (void)
 {
@@ -507,14 +310,14 @@ marked_list (void)
 
 static EelCanvasItem *canvas_item (int item);
 
-/* The icons with a mark, as selected_list puts them. */
+/* The icons with a mark, as test_probe_selection puts them. */
 static char *
 icon_marked_list (void)
 {
 	GString *list = g_string_new (NULL);
 	int i;
 
-	for (i = 0; i < item_count (); i++) {
+	for (i = 0; i < test_probe_item_count (pane); i++) {
 		gboolean marked = FALSE;
 
 		g_object_get (canvas_item (i), "dim-checkmark", &marked, NULL);
@@ -539,7 +342,7 @@ marks (void)
 static void
 want (char *wanted, const char *what)
 {
-	char *got = selected_list ();
+	char *got = test_probe_selection (pane);
 	char *marked = marks ();
 	char *line = marked != NULL ?
 		g_strdup_printf ("%s (selected %s, marked %s, want %s)", what, got, marked, wanted) :
@@ -617,7 +420,7 @@ item_named (const char *wanted)
 {
 	int i;
 
-	for (i = 0; i < item_count (); i++) {
+	for (i = 0; i < test_probe_item_count (pane); i++) {
 		char *name = item_name (i);
 		gboolean found = name != NULL && strcmp (name, wanted) == 0;
 
@@ -664,11 +467,11 @@ next_item (int item, int dx, int dy)
 
 	if (list_mode) {
 		i = item + dy;
-		return dx == 0 && i >= 0 && i < item_count () ? i : -1;
+		return dx == 0 && i >= 0 && i < test_probe_item_count (pane) ? i : -1;
 	}
 
 	from = canvas_item (item);
-	for (i = 0; i < item_count (); i++) {
+	for (i = 0; i < test_probe_item_count (pane); i++) {
 		EelCanvasItem *other = canvas_item (i);
 		double across = dy != 0 ? column_of (other) - column_of (from) : other->y1 - from->y1;
 		double along = dy != 0 ? (other->y1 - from->y1) * dy : (column_of (other) - column_of (from)) * dx;
@@ -715,7 +518,7 @@ icon_blank (double near_x, double near_y, double *x, double *y)
 			gboolean clear = TRUE;
 			double distance;
 
-			for (i = 0; i < item_count () && clear; i++) {
+			for (i = 0; i < test_probe_item_count (pane) && clear; i++) {
 				EelCanvasItem *item = canvas_item (i);
 
 				clear = px < item->x1 - 8 || px > item->x2 + 8 ||
@@ -739,7 +542,7 @@ click_blank (guint modifiers)
 	double x = 0, y = 0;
 
 	if (list_mode) {
-		GtkTreePath *path = gtk_tree_path_new_from_indices (item_count () - 1, -1);
+		GtkTreePath *path = gtk_tree_path_new_from_indices (test_probe_item_count (pane) - 1, -1);
 		GdkRectangle area;
 
 		gtk_tree_view_get_background_area (GTK_TREE_VIEW (pane), path, NULL, &area);
@@ -752,7 +555,7 @@ click_blank (guint modifiers)
 	} else {
 		double near_x, near_y;
 
-		item_point (item_count () - 1, &near_x, &near_y);
+		item_point (test_probe_item_count (pane) - 1, &near_x, &near_y);
 		if (!icon_blank (near_x, near_y, &x, &y)) {
 			return FALSE;
 		}
@@ -765,16 +568,12 @@ click_blank (guint modifiers)
 static gboolean
 find_pane (void)
 {
-	GtkWidget *view = find_widget (window, "NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
+	GtkWidget *view = test_probe_view (window, list_mode);
 
-	if (child == NULL || !gtk_widget_get_mapped (child)) {
+	if (view == NULL) {
 		return FALSE;
 	}
-	if (list_mode ? !GTK_IS_TREE_VIEW (child) : !is_a (child, "NemoIconContainer")) {
-		return FALSE;
-	}
-	pane = child;
+	pane = view;
 	bin = list_mode ? gtk_tree_view_get_bin_window (GTK_TREE_VIEW (pane))
 			: gtk_layout_get_bin_window (GTK_LAYOUT (pane));
 	return TRUE;
@@ -783,8 +582,8 @@ find_pane (void)
 static GtkTreeView *
 folder_tree (void)
 {
-	GtkWidget *side = find_widget (window, "FMTreeView");
-	GtkWidget *tree = side != NULL ? find_widget (side, "GtkTreeView") : NULL;
+	GtkWidget *side = test_probe_find (window, "FMTreeView", TRUE);
+	GtkWidget *tree = side != NULL ? test_probe_find (side, "GtkTreeView", TRUE) : NULL;
 
 	return GTK_IS_TREE_VIEW (tree) ? GTK_TREE_VIEW (tree) : NULL;
 }
@@ -885,7 +684,7 @@ click_tree_row (GtkTreeView *tree, const char *row, guint modifiers)
 static int
 tab_count (void)
 {
-	GtkWidget *notebook = find_widget (window, "GtkNotebook");
+	GtkWidget *notebook = test_probe_find (window, "GtkNotebook", TRUE);
 
 	return notebook != NULL ? gtk_notebook_get_n_pages (GTK_NOTEBOOK (notebook)) : -1;
 }
@@ -929,7 +728,7 @@ outline_shown (void)
 		return !gtk_style_context_has_class (context, "nemo-focus-quiet") &&
 		       !gtk_style_context_has_class (context, "nemo-cursor-forgotten");
 	}
-	for (i = 0; i < item_count (); i++) {
+	for (i = 0; i < test_probe_item_count (pane); i++) {
 		gboolean outlined = FALSE;
 
 		g_object_get (canvas_item (i), "focus-outline", &outlined, NULL);
@@ -955,7 +754,7 @@ typeahead_shown (void)
 	toplevels = gtk_window_list_toplevels ();
 	for (l = toplevels; l != NULL && !shown; l = l->next) {
 		shown = gtk_window_get_window_type (l->data) == GTK_WINDOW_POPUP &&
-			find_widget (l->data, "GtkEntry") != NULL;
+			test_probe_find (l->data, "GtkEntry", TRUE) != NULL;
 	}
 	g_list_free (toplevels);
 	return shown;
@@ -1307,7 +1106,7 @@ static gboolean
 rules_tick (void)
 {
 	GtkTreeView *tree = folder_tree ();
-	int last = item_count () - 1;
+	int last = test_probe_item_count (pane) - 1;
 	double x, y;
 	int i;
 
@@ -1401,23 +1200,23 @@ rules_tick (void)
 		}
 		break;
 	case 8:
-		close_menu ();
+		test_probe_close_menu ();
 		click (1, 0);
 		click (2, GDK_CONTROL_MASK);
 		item_point (2, &x, &y);
 		stamp += 1000;
 		press (bin, 3, x, y, 0);
-		menu_on_press = shown_menu () != NULL;
+		menu_on_press = test_probe_shown_menu () != NULL;
 		send (bin, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
 		break;
 	case 9:
-		if (shown_menu () == NULL) {
+		if (test_probe_shown_menu () == NULL) {
 			return FALSE;
 		}
 		report (TRUE, "a right-click on a selected item opens the menu");
 		report (menu_on_press == classic, classic ? "on the press" : "on the release");
 		want (items (1, 2, -1), "and keeps the selection");
-		close_menu ();
+		test_probe_close_menu ();
 		break;
 	case 10:
 		item_point (4, &x, &y);
@@ -1426,11 +1225,11 @@ rules_tick (void)
 		send (bin, GDK_BUTTON_RELEASE, 3, x, y, GDK_BUTTON3_MASK);
 		break;
 	case 11:
-		if (shown_menu () == NULL) {
+		if (test_probe_shown_menu () == NULL) {
 			return FALSE;
 		}
 		want (items (4, -1), "a right-click on an item not selected selects it alone first");
-		close_menu ();
+		test_probe_close_menu ();
 		break;
 
 	/* Keys. */
@@ -1525,7 +1324,7 @@ rules_tick (void)
 					   strstr (status_text (), ";  Free space: ") != NULL;
 			char *line;
 
-			if ((!selected || acts_on != anywhere) && waited < 20) {
+			if ((!selected || acts_on != anywhere) && waited < test_probe_limit (20)) {
 				return FALSE;
 			}
 			line = g_strdup_printf ("%s (\"%s\")",
@@ -1547,12 +1346,12 @@ rules_tick (void)
 			break;
 		}
 		/* Nemo Anywhere v1 and Nemo Classic keep Ctrl+I for Properties. */
-		if (properties_window () == NULL && waited < 50) {
+		if (test_probe_window ("NemoPropertiesWindow") == NULL && waited < test_probe_limit (50)) {
 			return FALSE;
 		}
-		report (properties_window () != NULL, "Ctrl+I opens Properties");
-		if (properties_window () != NULL) {
-			gtk_widget_destroy (properties_window ());
+		report (test_probe_window ("NemoPropertiesWindow") != NULL, "Ctrl+I opens Properties");
+		if (test_probe_window ("NemoPropertiesWindow") != NULL) {
+			gtk_widget_destroy (test_probe_window ("NemoPropertiesWindow"));
 		}
 		want (run_of (0, last, 2), "and leaves the selection alone");
 		break;
@@ -1661,7 +1460,7 @@ rules_tick (void)
 		}
 		break;
 	case 28:
-		if (!is_selected (7) && waited < 20) {
+		if (!test_probe_is_selected (pane, 7) && waited < test_probe_limit (20)) {
 			return FALSE;
 		}
 		want (items (7, -1), "typing a name selects the first item it matches alone");
@@ -1755,12 +1554,12 @@ rules_tick (void)
 			gtk_tree_path_free (row);
 			stamp += 1000;
 			press (tree_bin, 3, area.x + 30, area.y + area.height / 2, 0);
-			menu_on_press = shown_menu () != NULL;
+			menu_on_press = test_probe_shown_menu () != NULL;
 			send (tree_bin, GDK_BUTTON_RELEASE, 3, area.x + 30, area.y + area.height / 2,
 			      GDK_BUTTON3_MASK);
-			report (shown_menu () != NULL, "a right-click in the tree opens its menu");
+			report (test_probe_shown_menu () != NULL, "a right-click in the tree opens its menu");
 			report (menu_on_press == classic, classic ? "on the press" : "on the release");
-			close_menu ();
+			test_probe_close_menu ();
 			want_tree (tree, "0", "and leaves the row selected");
 		}
 		g_log_remove_handler ("GLib", glib_handler);
@@ -1780,7 +1579,7 @@ rules_tick (void)
 		if (anywhere) {
 			/* The tree still has the focus, on the viewed folder, so every
 			   item takes the mark (#2026111013031729). */
-			char *all = run_of (0, item_count () - 1, -1);
+			char *all = run_of (0, test_probe_item_count (pane) - 1, -1);
 			char *marked = marks ();
 			char *line = g_strdup_printf ("with the tree focused on the viewed folder, every item is marked "
 						      "(marked %s, want %s)", marked, all);
@@ -1821,7 +1620,7 @@ rules_tick (void)
 		if (!find_pane () || (home_item = item_named ("data")) < 0) {
 			return FALSE;
 		}
-		if (!is_selected (home_item) && waited < 30) {
+		if (!test_probe_is_selected (pane, home_item) && waited < test_probe_limit (30)) {
 			return FALSE;
 		}
 		want (items (home_item, -1), "coming back selects the folder just left");
@@ -1886,42 +1685,34 @@ tick (G_GNUC_UNUSED gpointer data)
 	if (finished) {
 		return G_SOURCE_REMOVE;
 	}
-	if (++waited > 100) {
+	if (++waited > test_probe_limit (step == 0 ? 200 : 100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
 		g_free (line);
-		close_menu ();
+		test_probe_close_menu ();
 		finish ();
 		return G_SOURCE_REMOVE;
 	}
 
 	if (step == 0) {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
 		const char *title;
 
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
+		window = test_probe_window ("NemoWindow");
 		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
 		if (title == NULL || !g_str_has_prefix (title, folder_name)) {
 			return G_SOURCE_CONTINUE;
 		}
 		/* Icons are placed a moment after they are listed, so give it a second. */
-		if ((pane == NULL && !find_pane ()) || item_count () < 8 || waited < 10) {
+		if ((pane == NULL && !find_pane ()) || test_probe_item_count (pane) < 8 || waited < 10) {
 			return G_SOURCE_CONTINUE;
 		}
 		gtk_widget_grab_focus (pane);
-	} else if (shown_menu () == NULL && grab_held ()) {
+	} else if (test_probe_shown_menu () == NULL && test_probe_grab_held (window, FALSE)) {
 		return G_SOURCE_CONTINUE;
 	} else if (!rules_tick ()) {
 		return G_SOURCE_CONTINUE;
 	}
-
 
 	if (finished) {
 		return G_SOURCE_REMOVE;
@@ -1934,25 +1725,20 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_SEL_OUT");
 	const char *view = g_getenv ("NEMO_SEL_VIEW");
 
-	folder_name = g_getenv ("NEMO_SEL_FOLDER");
-	if (path == NULL || view == NULL || folder_name == NULL) {
+	folder_name = g_strdup (g_getenv ("NEMO_SEL_FOLDER"));
+	if (view == NULL || folder_name == NULL) {
 		return;
 	}
 	list_mode = g_strcmp0 (view, "list-view") == 0;
 	compact_mode = g_strcmp0 (view, "compact-view") == 0;
 	classic = g_strcmp0 (g_getenv ("NEMO_SEL_MODEL"), "nemo-classic") == 0;
 	anywhere = g_strcmp0 (g_getenv ("NEMO_SEL_MODEL"), "nemo-anywhere") == 0;
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
+	out = test_probe_open ("NEMO_SEL_OUT");
 	if (out == NULL) {
 		return;
 	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_SEL_OUT");
-	g_unsetenv ("LD_PRELOAD");
 	stamp = (guint32) (g_get_monotonic_time () / 1000);
 	g_timeout_add (100, tick, NULL);
 }
