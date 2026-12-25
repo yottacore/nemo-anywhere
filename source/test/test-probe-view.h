@@ -71,6 +71,36 @@ test_probe_select_items (GtkWidget *view, const int *items)
 	}
 }
 
+/* The list view's column with that title, or NULL. view can be NULL. */
+static inline GtkTreeViewColumn *
+test_probe_column_titled (GtkWidget *view, const char *title)
+{
+	GtkTreeViewColumn *found = NULL;
+	GList *columns, *l;
+
+	if (view == NULL) {
+		return NULL;
+	}
+	columns = gtk_tree_view_get_columns (GTK_TREE_VIEW (view));
+	for (l = columns; l != NULL && found == NULL; l = l->next) {
+		if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0) {
+			found = l->data;
+		}
+	}
+	g_list_free (columns);
+
+	return found;
+}
+
+/* Whether that column shows the sort arrow, as a person sees it, and which way. */
+static inline gboolean
+test_probe_sorted_by (GtkWidget *view, const char *title, GtkSortType order)
+{
+	GtkTreeViewColumn *column = test_probe_column_titled (view, title);
+
+	return column != NULL && gtk_tree_view_column_get_sort_indicator (column) && gtk_tree_view_column_get_sort_order (column) == order;
+}
+
 /* The menu that's up, or NULL. */
 static inline GtkWidget *
 test_probe_shown_menu (void)

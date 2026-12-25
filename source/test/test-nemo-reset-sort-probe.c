@@ -43,55 +43,16 @@ static int         step;
 static int         waited;
 static int         steady;
 
-static GtkTreeViewColumn *
-column_titled (const char *title)
-{
-	GtkWidget *view = test_probe_view (window, TRUE);
-	GtkTreeViewColumn *found = NULL;
-	GList *columns, *l;
-
-	if (view == NULL) {
-		return NULL;
-	}
-	columns = gtk_tree_view_get_columns (GTK_TREE_VIEW (view));
-	for (l = columns; l != NULL && found == NULL; l = l->next) {
-		if (g_strcmp0 (gtk_tree_view_column_get_title (l->data), title) == 0) {
-			found = l->data;
-		}
-	}
-	g_list_free (columns);
-
-	return found;
-}
-
-/* The column showing the sort arrow, as a person sees it. */
-static gboolean
-list_sorted_by (const char *title, GtkSortType order)
-{
-	GtkTreeViewColumn *column = column_titled (title);
-
-	return column != NULL && gtk_tree_view_column_get_sort_indicator (column) &&
-	       gtk_tree_view_column_get_sort_order (column) == order;
-}
-
-static gboolean
-icon_sorted_by (const char *label)
-{
-	GtkWidget *item = test_probe_menu_item (label);
-
-	return GTK_IS_CHECK_MENU_ITEM (item) && gtk_check_menu_item_get_active (GTK_CHECK_MENU_ITEM (item));
-}
-
 static gboolean
 by_size (void)
 {
-	return list_view ? list_sorted_by ("Size", GTK_SORT_DESCENDING) : icon_sorted_by ("By _size");
+	return list_view ? test_probe_sorted_by (test_probe_view (window, TRUE), "Size", GTK_SORT_DESCENDING) : test_probe_ticked ("By _size");
 }
 
 static gboolean
 by_name (void)
 {
-	return list_view ? list_sorted_by ("Name", GTK_SORT_ASCENDING) : icon_sorted_by ("By _name");
+	return list_view ? test_probe_sorted_by (test_probe_view (window, TRUE), "Name", GTK_SORT_ASCENDING) : test_probe_ticked ("By _name");
 }
 
 /* Each step waits for what the one before set going. Up to 10 seconds each, or more on a slow box, and 20 for the program to start. */
@@ -111,14 +72,14 @@ tick (G_GNUC_UNUSED gpointer data)
 		if (window == NULL || test_probe_menu_item ("Reset view to _defaults") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
-		if (list_view ? column_titled ("Size") == NULL : test_probe_menu_item ("By _size") == NULL) {
+		if (list_view ? test_probe_column_titled (test_probe_view (window, TRUE), "Size") == NULL : test_probe_menu_item ("By _size") == NULL) {
 			return G_SOURCE_CONTINUE;
 		}
 		test_probe_report (out, by_name (), "a new folder sorts by Name");
 		if (list_view) {
 			/* The first click sorts smallest first, the second turns it. */
-			gtk_tree_view_column_clicked (column_titled ("Size"));
-			gtk_tree_view_column_clicked (column_titled ("Size"));
+			gtk_tree_view_column_clicked (test_probe_column_titled (test_probe_view (window, TRUE), "Size"));
+			gtk_tree_view_column_clicked (test_probe_column_titled (test_probe_view (window, TRUE), "Size"));
 		} else {
 			gtk_menu_item_activate (GTK_MENU_ITEM (test_probe_menu_item ("By _size")));
 		}
