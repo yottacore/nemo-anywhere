@@ -48,6 +48,7 @@
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 
+#include "test-bus.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -326,47 +327,6 @@ serve_notifications (gpointer user_data)
 	return NULL;
 }
 
-/* Same as the instances test: meson turns the bus off for every test. */
-static gboolean
-ensure_session_bus (int argc, char *argv[])
-{
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
-	int i;
-
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
-		return TRUE;
-	}
-
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
-		return FALSE;
-	}
-
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return FALSE;
-	}
-
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
-
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
-	}
-
-	execv (dbus_run, relaunch);
-
-	g_free (relaunch);
-	g_free (dbus_run);
-
-	return FALSE;
-}
-
 /* An uncommented line for the probe shortcut with key in it. An empty key
  * matches any probe line. */
 static gboolean
@@ -628,7 +588,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	with_bus = ensure_session_bus (argc, argv);
+	with_bus = test_session_bus (argc, argv);
 
 	XSetErrorHandler (ignore_x_error);
 	display = XOpenDisplay (NULL);
