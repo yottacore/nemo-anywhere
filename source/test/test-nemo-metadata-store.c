@@ -19,22 +19,63 @@
 #include "test-scratch.h"
 #include "test-check.h"
 
+/* The store's file, or with a suffix the one beside it. Under Library/Application Support on macOS, not the scratch home itself. Returns: (transfer full): free with g_free */
 static char *
-info_string (const char *uri, const char *key)
+store_path (const char *suffix)
 {
-	GFileInfo *info;
-	char *attr, *result;
+	g_autofree char *dir = nemo_get_user_directory ();
+	g_autofree char *name = g_strconcat ("metadata.json", suffix, NULL);
 
-	info = g_file_info_new ();
+	return g_build_filename (dir, name, NULL);
+}
+
+static void
+make_store_dir (void)
+{
+	g_autofree char *dir = nemo_get_user_directory ();
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+}
+
+static gboolean
+value_is (const char *uri, const char *key, const char *value, const char *want)
+{
+	if (g_strcmp0 (value, want) != 0) {
+		g_printerr ("  %s %s is %s, wanted %s\n", uri, key, value != NULL ? value : "(none)", want != NULL ? want : "(none)");
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
+/* What a GFileInfo the store fills in gets for the key. NULL for nothing. */
+static gboolean
+info_is (const char *uri, const char *key, const char *want)
+{
+	g_autoptr (GFileInfo) info = g_file_info_new ();
+	g_autofree char *attribute = g_strconcat ("metadata::", key, NULL);
+
 	nemo_metadata_store_apply_to_info (uri, info);
 
-	attr = g_strconcat ("metadata::", key, NULL);
-	result = g_strdup (g_file_info_get_attribute_string (info, attr));
+	return value_is (uri, key, g_file_info_get_attribute_string (info, attribute), want);
+}
 
-	g_free (attr);
-	g_object_unref (info);
+/* And what the store itself has. */
+static gboolean
+stored_is (const char *uri, const char *key, const char *want)
+{
+	g_autofree char *value = nemo_metadata_store_get_string (uri, key);
 
-	return result;
+	return value_is (uri, key, value, want);
+}
+
+static gboolean
+file_has (const char *text)
+{
+	g_autofree char *path = store_path (NULL);
+	g_autofree char *contents = NULL;
+
+	return g_file_get_contents (path, &contents, NULL, NULL) && strstr (contents, text) != NULL;
 }
 
 /* A file that doesn't parse has every folder's view, zoom, sort, and layout
@@ -45,37 +86,22 @@ static void
 test_damaged_file_set_aside (void)
 {
 	const char *damaged = "{ \"file:///tmp/kept\": { \"nemo-icon-view-zoom\": ";
-	char *dir, *store_file, *aside, *contents = NULL, *value;
+	g_autofree char *store_file = store_path (NULL);
+	g_autofree char *aside = store_path (".bad");
 
-	/* Under Library/Application Support on macOS, not the scratch home itself. */
-	dir = nemo_get_user_directory ();
-	store_file = g_build_filename (dir, "metadata.json", NULL);
-	aside = g_strconcat (store_file, ".bad", NULL);
-	check (g_mkdir_with_parents (dir, 0700) == 0);
+	make_store_dir ();
 	check (g_file_set_contents (store_file, damaged, -1, NULL));
 
 	/* The first use loads it. */
 	nemo_metadata_store_set_string ("file:///tmp/new", "new-key", "n");
 	nemo_metadata_store_flush ();
 
-	check (g_file_get_contents (aside, &contents, NULL, NULL));
-	check (g_strcmp0 (contents, damaged) == 0);
-	g_free (contents);
-
-	contents = NULL;
-	check (g_file_get_contents (store_file, &contents, NULL, NULL));
-	check (contents != NULL && strstr (contents, "file:///tmp/new") != NULL);
-	g_free (contents);
-
-	value = info_string ("file:///tmp/new", "new-key");
-	check (g_strcmp0 (value, "n") == 0);
-	g_free (value);
+	check (test_reads_as (aside, damaged));
+	check (file_has ("file:///tmp/new"));
+	check (info_is ("file:///tmp/new", "new-key", "n"));
 
 	nemo_metadata_store_set_string ("file:///tmp/new", "new-key", NULL);
 	g_remove (aside);
-	g_free (aside);
-	g_free (store_file);
-	g_free (dir);
 }
 
 /* One value that isn't UTF-8 would make the whole file one that doesn't parse. It's refused, and the rest is saved as usual. The warnings it logs are expected. */
@@ -83,11 +109,9 @@ static void
 test_bad_text (void)
 {
 	char *list[] = { (char *) "fine", (char *) "caf\xe9", NULL };
-	char *dir, *store_file, *aside, *contents = NULL, *value;
-
-	dir = nemo_get_user_directory ();
-	store_file = g_build_filename (dir, "metadata.json", NULL);
-	aside = g_strconcat (store_file, ".bad", NULL);
+	g_autofree char *store_file = store_path (NULL);
+	g_autofree char *aside = store_path (".bad");
+	g_autofree char *contents = NULL;
 
 	nemo_metadata_store_set_string ("file:///tmp/good", "zoom", "first");
 	nemo_metadata_store_set_string ("file:///tmp/bad", "icon", "caf\xe9.png");
@@ -95,27 +119,17 @@ test_bad_text (void)
 	nemo_metadata_store_flush ();
 	check (g_file_get_contents (store_file, &contents, NULL, NULL));
 	check (contents != NULL && g_utf8_validate (contents, -1, NULL));
-	check (contents != NULL && strstr (contents, "first") != NULL && strstr (contents, "file:///tmp/bad") == NULL);
-	g_free (contents);
+	check (file_has ("first") && !file_has ("file:///tmp/bad"));
 
 	/* The next save reads the file first. */
 	nemo_metadata_store_set_string ("file:///tmp/good", "zoom", "second");
 	nemo_metadata_store_flush ();
-	contents = NULL;
-	check (g_file_get_contents (store_file, &contents, NULL, NULL));
-	check (contents != NULL && strstr (contents, "second") != NULL);
+	check (file_has ("second"));
 	check (!g_file_test (aside, G_FILE_TEST_EXISTS));
-	g_free (contents);
-
-	value = info_string ("file:///tmp/bad", "icon");
-	check (value == NULL);
-	g_free (value);
+	check (info_is ("file:///tmp/bad", "icon", NULL));
 
 	nemo_metadata_store_set_string ("file:///tmp/good", "zoom", NULL);
 	g_remove (aside);
-	g_free (aside);
-	g_free (store_file);
-	g_free (dir);
 }
 
 /* Setting what is already there, or taking out what isn't, saves nothing. Text and a list in the same key each replace the other. */
@@ -125,12 +139,10 @@ test_no_change_no_save (void)
 	const char *uri = "file:///tmp/same";
 	char *one[] = { (char *) "x", NULL };
 	char *none[] = { NULL };
-	char *dir, *store_file, *held, *value;
+	g_autofree char *store_file = store_path (NULL);
+	g_autofree char *held = store_path (".held");
+	char *value;
 	char **values;
-
-	dir = nemo_get_user_directory ();
-	store_file = g_build_filename (dir, "metadata.json", NULL);
-	held = g_strconcat (store_file, ".held", NULL);
 
 	nemo_metadata_store_set_string (uri, "text", "x");
 	nemo_metadata_store_set_stringv (uri, "list", one);
@@ -164,9 +176,6 @@ test_no_change_no_save (void)
 
 	nemo_metadata_store_remove (uri);
 	nemo_metadata_store_flush ();
-	g_free (held);
-	g_free (store_file);
-	g_free (dir);
 }
 
 /* When the damaged file can't be moved aside, it's still the only copy, so
@@ -177,39 +186,23 @@ static void
 test_damaged_file_aside_fails (void)
 {
 	const char *damaged = "{ \"file:///tmp/kept\": { \"nemo-icon-view-zoom\": ";
-	char *dir, *store_file, *aside, *blocker, *contents = NULL, *value;
+	g_autofree char *store_file = store_path (NULL);
+	g_autofree char *aside = store_path (".bad");
+	g_autofree char *blocker = g_build_filename (aside, "in-the-way", NULL);
 
-	dir = nemo_get_user_directory ();
-	store_file = g_build_filename (dir, "metadata.json", NULL);
-	aside = g_strconcat (store_file, ".bad", NULL);
-	blocker = g_build_filename (aside, "in-the-way", NULL);
 	check (g_mkdir_with_parents (aside, 0700) == 0);
 	check (g_file_set_contents (blocker, "x", -1, NULL));
 	check (g_file_set_contents (store_file, damaged, -1, NULL));
 
 	nemo_metadata_store_set_string ("file:///tmp/new", "new-key", "n");
 	nemo_metadata_store_flush ();
-
-	check (g_file_get_contents (store_file, &contents, NULL, NULL));
-	check (g_strcmp0 (contents, damaged) == 0);
-	g_free (contents);
+	check (test_reads_as (store_file, damaged));
 
 	/* The change still applies for this run. */
-	value = info_string ("file:///tmp/new", "new-key");
-	check (g_strcmp0 (value, "n") == 0);
-	g_free (value);
-
-	g_remove (blocker);
-	g_rmdir (aside);
-	g_remove (store_file);
-	g_free (blocker);
-	g_free (aside);
-	g_free (store_file);
-	g_free (dir);
+	check (info_is ("file:///tmp/new", "new-key", "n"));
 }
 
 static char *self_path = NULL;
-
 
 /* Another window: one set, or an unset for "-", then its save. */
 static void
@@ -230,46 +223,14 @@ run_window (const char *uri, const char *key, const char *value)
 	}
 }
 
-static gboolean
-stored_is (const char *uri, const char *key, const char *expected)
-{
-	char *value = nemo_metadata_store_get_string (uri, key);
-	gboolean same = g_strcmp0 (value, expected) == 0;
-
-	if (!same) {
-		g_printerr ("  %s %s is %s, wanted %s\n", uri, key, value != NULL ? value : "(none)", expected != NULL ? expected : "(none)");
-	}
-	g_free (value);
-
-	return same;
-}
-
-static gboolean
-file_has (const char *text)
-{
-	char *dir = nemo_get_user_directory ();
-	char *path = g_build_filename (dir, "metadata.json", NULL);
-	char *contents = NULL;
-	gboolean found;
-
-	found = g_file_get_contents (path, &contents, NULL, NULL) && strstr (contents, text) != NULL;
-	g_free (contents);
-	g_free (path);
-	g_free (dir);
-
-	return found;
-}
-
 /* A file that won't read isn't damaged, so it stays where it is and nothing is saved over it, until a read works. A folder in its place fails the read for root too. On Windows a scanner that had the file open after another window's save failed the read the same way, and the good file went to .bad. */
 static void
 test_unreadable_file (void)
 {
-	char *dir, *store_file, *aside, *inside, *value;
+	g_autofree char *store_file = store_path (NULL);
+	g_autofree char *aside = store_path (".bad");
+	g_autofree char *inside = g_build_filename (store_file, "in-the-way", NULL);
 
-	dir = nemo_get_user_directory ();
-	store_file = g_build_filename (dir, "metadata.json", NULL);
-	aside = g_strconcat (store_file, ".bad", NULL);
-	inside = g_build_filename (store_file, "in-the-way", NULL);
 	check (g_mkdir_with_parents (store_file, 0700) == 0);
 	check (g_file_set_contents (inside, "x", -1, NULL));
 
@@ -277,21 +238,13 @@ test_unreadable_file (void)
 	nemo_metadata_store_flush ();
 	check (g_file_test (inside, G_FILE_TEST_IS_REGULAR));
 	check (!g_file_test (aside, G_FILE_TEST_EXISTS));
-
-	value = info_string ("file:///tmp/new", "new-key");
-	check (g_strcmp0 (value, "n") == 0);
-	g_free (value);
+	check (info_is ("file:///tmp/new", "new-key", "n"));
 
 	/* Once the file reads, the change made here is saved. */
 	check (g_remove (inside) == 0 && g_rmdir (store_file) == 0);
 	nemo_metadata_store_set_string ("file:///tmp/new", "other-key", "o");
 	nemo_metadata_store_flush ();
 	check (file_has ("new-key") && file_has ("other-key"));
-
-	g_free (inside);
-	g_free (aside);
-	g_free (store_file);
-	g_free (dir);
 }
 
 static char *seen_uri = NULL;
@@ -502,134 +455,115 @@ child_main (int argc, char **argv)
 	return EXIT_FAILURE;
 }
 
+static void
+test_set_and_unset (void)
+{
+	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", "hello");
+	check (info_is ("file:///tmp/a", "test-key", "hello"));
+	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", "world");
+	check (info_is ("file:///tmp/a", "test-key", "world"));
+	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", NULL);
+	check (info_is ("file:///tmp/a", "test-key", NULL));
+}
+
+/* A list comes back as one. */
+static void
+test_list_value (void)
+{
+	char *list[] = { (char *) "one", (char *) "two", NULL };
+	g_autoptr (GFileInfo) info = g_file_info_new ();
+	char **values;
+
+	nemo_metadata_store_set_stringv ("file:///tmp/a", "test-list", list);
+	nemo_metadata_store_apply_to_info ("file:///tmp/a", info);
+	values = g_file_info_get_attribute_stringv (info, "metadata::test-list");
+	check (values != NULL && g_strv_length (values) == 2 && strcmp (values[0], "one") == 0 && strcmp (values[1], "two") == 0);
+}
+
+/* A folder's entry goes to the new name, and so does everything in it. */
+static void
+test_rename (void)
+{
+	nemo_metadata_store_set_string ("file:///tmp/dir", "dir-key", "d");
+	nemo_metadata_store_set_string ("file:///tmp/dir/child", "child-key", "c");
+	nemo_metadata_store_rename ("file:///tmp/dir", "file:///tmp/moved");
+	check (info_is ("file:///tmp/moved", "dir-key", "d"));
+	check (info_is ("file:///tmp/moved/child", "child-key", "c"));
+	check (info_is ("file:///tmp/dir", "dir-key", NULL));
+
+	/* A sibling whose name only starts the same stays. */
+	nemo_metadata_store_set_string ("file:///tmp/sib", "own-key", "o");
+	nemo_metadata_store_set_string ("file:///tmp/sib2", "sib-key", "s");
+	nemo_metadata_store_set_string ("file:///tmp/sib2/x", "sib-key", "x");
+	nemo_metadata_store_rename ("file:///tmp/sib", "file:///tmp/elsewhere");
+	check (info_is ("file:///tmp/sib2", "sib-key", "s"));
+	check (info_is ("file:///tmp/sib2/x", "sib-key", "x"));
+	check (info_is ("file:///tmp/elsewhere2", "sib-key", NULL));
+}
+
+/* What the ones before it set. The loader runs on every start of the program, so the text is enough. */
+static void
+test_saved_file (void)
+{
+	nemo_metadata_store_flush ();
+	check (file_has ("test-list"));
+	check (file_has ("file:///tmp/moved/child"));
+}
+
+/* The first use loads the store, so the damaged file is first. */
+static void
+test_basics (void)
+{
+	test_damaged_file_set_aside ();
+	test_bad_text ();
+	test_no_change_no_save ();
+	test_set_and_unset ();
+	test_list_value ();
+	test_rename ();
+	test_saved_file ();
+}
+
+/* By argument, each in a process of its own, since the store loads once. */
+static const struct {
+	const char *name;
+	void      (*run) (void);
+} runs[] = {
+	{ "aside-fails", test_damaged_file_aside_fails },
+	{ "unreadable", test_unreadable_file },
+	{ "windows", test_two_windows },
+	{ "burst", test_burst },
+	{ "deleted", test_deleted },
+};
+
 int
 main (int argc, char **argv)
 {
 	g_autofree char *tmpdir = NULL;
-	char *value;
-	char *store_file;
-	char *contents;
-	char **listval;
-	GFileInfo *info;
+	void (*run) (void) = argc > 1 ? NULL : test_basics;
+	guint i;
 
 	/* A child is another window, on the parent's config root. */
 	if (argc > 1 && g_str_has_prefix (argv[1], "child-")) {
 		return child_main (argc, argv);
 	}
 
+	for (i = 0; argc > 1 && i < G_N_ELEMENTS (runs); i++) {
+		if (strcmp (argv[1], runs[i].name) == 0) {
+			run = runs[i].run;
+		}
+	}
+	if (run == NULL) {
+		g_printerr ("FAIL: no test by the name \"%s\"\n", argv[1]);
+		return EXIT_FAILURE;
+	}
+
 	tmpdir = test_scratch_config_home ("nemo-metastore-test-XXXXXX");
-	g_assert (tmpdir != NULL);
 	self_path = g_canonicalize_filename (argv[0], NULL);
-
-	if (argc > 1 && (strcmp (argv[1], "windows") == 0 || strcmp (argv[1], "burst") == 0 || strcmp (argv[1], "unreadable") == 0 || strcmp (argv[1], "deleted") == 0)) {
-		if (strcmp (argv[1], "windows") == 0) {
-			test_two_windows ();
-		} else if (strcmp (argv[1], "deleted") == 0) {
-			test_deleted ();
-		} else if (strcmp (argv[1], "burst") == 0) {
-			test_burst ();
-		} else {
-			test_unreadable_file ();
-		}
-		if (failures == 0) {
-			g_print ("metadata-store %s: all checks passed\n", argv[1]);
-		}
-		g_free (self_path);
-		return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
-	}
-
-	if (argc > 1 && strcmp (argv[1], "aside-fails") == 0) {
-		test_damaged_file_aside_fails ();
-		if (failures == 0) {
-			g_print ("metadata-store aside-fails: all checks passed\n");
-		}
-		return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
-	}
-
-	test_damaged_file_set_aside ();
-	test_bad_text ();
-	test_no_change_no_save ();
-
-	/* set / read back */
-	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", "hello");
-	value = info_string ("file:///tmp/a", "test-key");
-	check (g_strcmp0 (value, "hello") == 0);
-	g_free (value);
-
-	/* overwrite */
-	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", "world");
-	value = info_string ("file:///tmp/a", "test-key");
-	check (g_strcmp0 (value, "world") == 0);
-	g_free (value);
-
-	/* list values survive as lists */
-	{
-		char *list[] = { "one", "two", NULL };
-		nemo_metadata_store_set_stringv ("file:///tmp/a", "test-list", list);
-	}
-	info = g_file_info_new ();
-	nemo_metadata_store_apply_to_info ("file:///tmp/a", info);
-	listval = g_file_info_get_attribute_stringv (info, "metadata::test-list");
-	check (listval != NULL && g_strv_length (listval) == 2 &&
-	       strcmp (listval[0], "one") == 0 && strcmp (listval[1], "two") == 0);
-	g_object_unref (info);
-
-	/* unset */
-	nemo_metadata_store_set_string ("file:///tmp/a", "test-key", NULL);
-	value = info_string ("file:///tmp/a", "test-key");
-	check (value == NULL);
-
-	/* rename re-keys the entry and directory descendants */
-	nemo_metadata_store_set_string ("file:///tmp/dir", "dir-key", "d");
-	nemo_metadata_store_set_string ("file:///tmp/dir/child", "child-key", "c");
-	nemo_metadata_store_rename ("file:///tmp/dir", "file:///tmp/moved");
-
-	value = info_string ("file:///tmp/moved", "dir-key");
-	check (g_strcmp0 (value, "d") == 0);
-	g_free (value);
-
-	value = info_string ("file:///tmp/moved/child", "child-key");
-	check (g_strcmp0 (value, "c") == 0);
-	g_free (value);
-
-	value = info_string ("file:///tmp/dir", "dir-key");
-	check (value == NULL);
-
-	/* similarly-prefixed sibling isn't swept up by the descendant rewrite */
-	nemo_metadata_store_set_string ("file:///tmp/sib", "own-key", "o");
-	nemo_metadata_store_set_string ("file:///tmp/sib2", "sib-key", "s");
-	nemo_metadata_store_set_string ("file:///tmp/sib2/x", "sib-key", "x");
-	nemo_metadata_store_rename ("file:///tmp/sib", "file:///tmp/elsewhere");
-	value = info_string ("file:///tmp/sib2", "sib-key");
-	check (g_strcmp0 (value, "s") == 0);
-	g_free (value);
-	value = info_string ("file:///tmp/sib2/x", "sib-key");
-	check (g_strcmp0 (value, "x") == 0);
-	g_free (value);
-	value = info_string ("file:///tmp/elsewhere2", "sib-key");
-	check (value == NULL);
-	g_free (value);
-
-	/* flush writes the file; the content survives a reload cycle in a
-	 * fresh process (approximated here by checking the JSON contains
-	 * what we set - the loader is exercised on every app start) */
-	nemo_metadata_store_flush ();
-	{
-		char *dir = nemo_get_user_directory ();
-
-		store_file = g_build_filename (dir, "metadata.json", NULL);
-		g_free (dir);
-	}
-	check (g_file_test (store_file, G_FILE_TEST_EXISTS));
-	contents = NULL;
-	check (g_file_get_contents (store_file, &contents, NULL, NULL));
-	check (contents != NULL && strstr (contents, "test-list") != NULL &&
-	       strstr (contents, "file:///tmp/moved/child") != NULL);
-	g_free (contents);
-	g_free (store_file);
+	run ();
+	g_free (self_path);
 
 	if (failures == 0) {
-		g_print ("metadata-store: all checks passed\n");
+		g_print ("metadata-store%s%s: all checks passed\n", argc > 1 ? " " : "", argc > 1 ? argv[1] : "");
 	}
 
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
