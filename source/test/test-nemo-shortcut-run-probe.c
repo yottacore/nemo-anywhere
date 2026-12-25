@@ -23,11 +23,11 @@
 
 /* Preloaded into the real program by test-nemo-shortcut-run. Once the icon view shows, it selects all and presses Return, or with $NEMO_SHORTRUN_DROP set to a launcher's URI, drops $NEMO_SHORTRUN_DROP_ITEM on it the way the icon view's drag code does. If a question shows within 10 seconds, it writes "dialog <text>" and answers it as $NEMO_SHORTRUN_ANSWER says: "run" takes the default button, as Enter does, and "cancel" cancels. Otherwise it writes "no dialog". Then it gives a program 5 seconds to start and writes "done". */
 
-#include <stdio.h>
-#include <string.h>
-
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
+
+#include "test-probe-view.h"
+#include "test-probe.h"
 
 static FILE       *out;
 static char       *answer;
@@ -36,29 +36,6 @@ static char       *drop_item;
 static GtkWidget  *window;
 static int         step;
 static int         waited;
-
-static gboolean
-is_a (GtkWidget *widget, const char *type_name)
-{
-	GType type = g_type_from_name (type_name);
-
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-static void
-find_container_cb (GtkWidget *widget, gpointer data)
-{
-	GtkWidget **found = data;
-
-	if (*found != NULL) {
-		return;
-	}
-	if (is_a (widget, "NemoIconContainer") && gtk_widget_get_mapped (widget)) {
-		*found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_container_cb, data);
-	}
-}
 
 static void
 press_return (GtkWidget *container)
@@ -74,48 +51,21 @@ press_return (GtkWidget *container)
 	gdk_event_free (event);
 }
 
-static GtkWidget *
-find_question (void)
-{
-	GList *toplevels = gtk_window_list_toplevels ();
-	GList *l;
-	GtkWidget *found = NULL;
-
-	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		if (GTK_IS_MESSAGE_DIALOG (l->data) && gtk_widget_get_mapped (l->data)) {
-			found = l->data;
-		}
-	}
-	g_list_free (toplevels);
-	return found;
-}
-
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
 	waited++;
 
 	if (step == 0) {
-		GList *toplevels;
-		GList *l;
-		GtkWidget *container = NULL;
+		GtkWidget *container;
 
-		if (waited > 100) {
-			fprintf (out, "FAIL timed out waiting for the icon view\ndone\n");
-			fflush (out);
+		if (waited > test_probe_limit (200)) {
+			test_probe_report (out, FALSE, "timed out waiting for the icon view");
+			test_probe_finish (out);
 			return G_SOURCE_REMOVE;
 		}
-		toplevels = gtk_window_list_toplevels ();
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		if (window == NULL) {
-			return G_SOURCE_CONTINUE;
-		}
-		find_container_cb (window, &container);
+		window = test_probe_window ("NemoWindow");
+		container = window != NULL ? test_probe_view (window, FALSE) : NULL;
 		/* Let the first layout settle. */
 		if (container == NULL || waited < 20) {
 			return G_SOURCE_CONTINUE;
@@ -135,11 +85,11 @@ tick (G_GNUC_UNUSED gpointer data)
 	}
 
 	if (step == 1) {
-		GtkWidget *dialog = find_question ();
+		GtkWidget *dialog = test_probe_window ("GtkMessageDialog");
 		char *text = NULL;
 
 		if (dialog == NULL) {
-			if (waited > 100) {
+			if (waited > test_probe_limit (100)) {
 				fprintf (out, "no dialog\n");
 				fflush (out);
 				step++;
@@ -164,30 +114,17 @@ tick (G_GNUC_UNUSED gpointer data)
 	if (waited < 50) {
 		return G_SOURCE_CONTINUE;
 	}
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_finish (out);
 	return G_SOURCE_REMOVE;
 }
 
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_SHORTRUN_OUT");
-
 	answer = g_strdup (g_getenv ("NEMO_SHORTRUN_ANSWER"));
 	drop_target = g_strdup (g_getenv ("NEMO_SHORTRUN_DROP"));
 	drop_item = g_strdup (g_getenv ("NEMO_SHORTRUN_DROP_ITEM"));
-	if (path == NULL) {
-		return;
-	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	/* The program it starts loads this too. */
-	g_unsetenv ("NEMO_SHORTRUN_OUT");
-	g_unsetenv ("NEMO_SHORTRUN_ANSWER");
-	g_unsetenv ("NEMO_SHORTRUN_DROP");
-	g_unsetenv ("NEMO_SHORTRUN_DROP_ITEM");
-	g_unsetenv ("LD_PRELOAD");
+	out = test_probe_open ("NEMO_SHORTRUN_OUT");
 	if (out == NULL) {
 		return;
 	}
