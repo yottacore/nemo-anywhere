@@ -64,7 +64,8 @@
 #define WAIT_SECONDS  20
 
 static const char *app_exe;
-static char *root, *app_config, *copies_temp;
+static char *root, *app_config, *test_config, *copies_temp;
+static char *alpha, *beta, *gamma_folder;
 static gboolean bus_was_up;
 static GArray *watched;	/* DWORD pids: the copies and this test */
 static gboolean bus_seen;
@@ -199,6 +200,19 @@ wait_for_exit (Copy *copy, int seconds)
 	return copy->exited;
 }
 
+/* Forces it to end where it hasn't, and waits until it has, since a copy still going has its folders open. */
+static gboolean
+end_copy (Copy *copy)
+{
+	if (copy == NULL) {
+		return TRUE;
+	}
+	if (!copy->exited) {
+		g_subprocess_force_exit (copy->process);
+	}
+	return wait_for_exit (copy, WAIT_SECONDS);
+}
+
 static char *
 listed_as (const Copy *copy)
 {
@@ -212,6 +226,20 @@ listed_as (const Copy *copy)
 		}
 	}
 	return NULL;
+}
+
+/* Its name in the list, once it's there, or NULL when it never is. Returns: (transfer full) (nullable) */
+static char *
+wait_until_listed (const Copy *copy)
+{
+	gint64 end = test_deadline (START_SECONDS);
+	char *name = listed_as (copy);
+
+	while (name == NULL && g_get_monotonic_time () < end) {
+		wait_with_a_look (250, "starting a copy");
+		name = listed_as (copy);
+	}
+	return name;
 }
 
 /* The first window a copy lists: its id, and its title in *title. */
@@ -288,8 +316,7 @@ run_once (const char *option)
 	}
 	/* a hung one would keep its folders open, and Windows then can't remove the scratch tree */
 	if (!wait_for_exit (copy, WAIT_SECONDS * 3)) {
-		g_subprocess_force_exit (copy->process);
-		wait_for_exit (copy, WAIT_SECONDS);
+		end_copy (copy);
 		return -1;
 	}
 	return copy->status;
@@ -376,19 +403,99 @@ check_nonce_files (void)
 	}
 }
 
+static void
+make_folders (void)
+{
+	app_config = g_build_filename (root, "app-config", NULL);
+	test_config = g_build_filename (root, "test-config", NULL);
+	copies_temp = g_build_filename (root, "temp", NULL);
+	alpha = g_build_filename (root, "alpha-folder", NULL);
+	beta = g_build_filename (root, "beta-folder", NULL);
+	gamma_folder = g_build_filename (root, "gamma-folder", NULL);
+	check (g_mkdir_with_parents (app_config, 0700) == 0);
+	check (g_mkdir_with_parents (test_config, 0700) == 0);
+	check (g_mkdir_with_parents (copies_temp, 0700) == 0);
+	check (g_mkdir_with_parents (alpha, 0700) == 0);
+	check (g_mkdir_with_parents (beta, 0700) == 0);
+	check (g_mkdir_with_parents (gamma_folder, 0700) == 0);
+}
+
+/* A tab moves into beta's window, and is the one it shows. */
+static void
+check_tab_moves (const char *beta_name)
+{
+	g_autofree char *gamma_uri = g_filename_to_uri (gamma_folder, NULL, NULL);
+	g_autofree char *title = NULL;
+	GError *error = NULL;
+	GVariant *reply;
+	guint32 window = first_window (beta_name, &title);
+
+	check (window != 0);
+	reply = nemo_instances_call (beta_name, TABS_INTERFACE, "TakeTab",
+	                             g_variant_new ("(uss^asu)", window, gamma_uri, "", (const char *const[]) { NULL }, 0),
+	                             NULL, 5000, &error);
+	if (reply == NULL) {
+		g_printerr ("FAIL: TakeTab: %s\n", error->message);
+		g_clear_error (&error);
+		failures++;
+	} else {
+		g_variant_unref (reply);
+	}
+	check (wait_for_title (beta_name, "gamma-folder", FALSE, WAIT_SECONDS));
+
+	/* A bad call is turned away, not run. */
+	reply = nemo_instances_call (beta_name, TABS_INTERFACE, "TakeTab", g_variant_new ("(s)", "x"), NULL, 5000, &error);
+	check (reply == NULL && error != NULL);
+	g_clear_error (&error);
+	g_clear_pointer (&reply, g_variant_unref);
+}
+
+/* A settings change made here gets to both. */
+static void
+check_setting_crosses (GApplication *app, const char *alpha_name, const char *beta_name)
+{
+	check (nemo_instances_start (app));
+	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_FULL_PATH_TITLES, TRUE);
+	check (wait_for_title (alpha_name, "alpha-folder", TRUE, WAIT_SECONDS));
+	check (wait_for_title (beta_name, "gamma-folder", TRUE, WAIT_SECONDS));
+	nemo_instances_stop ();
+}
+
+static void
+check_quit_ends_both (Copy *a, Copy *b)
+{
+	check (run_once ("--quit") == 0);
+	check (wait_for_exit (a, WAIT_SECONDS));
+	check (wait_for_exit (b, WAIT_SECONDS));
+}
+
+/* A killed copy leaves nothing that makes the next one think it is still
+ * running. */
+static void
+check_killed_copy (void)
+{
+	Copy *killed = start_copy ("killed.log", alpha, NULL);
+	g_autofree char *name = NULL;
+
+	if (killed == NULL) {
+		return;
+	}
+	name = wait_until_listed (killed);
+	check (name != NULL);
+	check (end_copy (killed));
+	g_free (name);
+	name = listed_as (killed);
+	check (name == NULL);
+	check (run_once ("--reset") == 0);
+}
+
 int
 main (int argc, char *argv[])
 {
-	g_autofree char *alpha = NULL, *beta = NULL, *gamma = NULL, *test_config = NULL;
-	g_autofree char *alpha_name = NULL, *beta_name = NULL, *gamma_uri = NULL;
-	g_autofree char *title = NULL;
+	g_autofree char *alpha_name = NULL, *beta_name = NULL;
 	GApplication *app;
-	Copy *a, *b, *killed;
+	Copy *a, *b;
 	DWORD self = GetCurrentProcessId ();
-	GError *error = NULL;
-	GVariant *reply;
-	guint32 window;
-	int status;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere.exe>\n", argv[0]);
@@ -401,19 +508,7 @@ main (int argc, char *argv[])
 		g_printerr ("FAIL: no scratch folder\n");
 		return 1;
 	}
-	app_config = g_build_filename (root, "app-config", NULL);
-	test_config = g_build_filename (root, "test-config", NULL);
-	copies_temp = g_build_filename (root, "temp", NULL);
-	alpha = g_build_filename (root, "alpha-folder", NULL);
-	beta = g_build_filename (root, "beta-folder", NULL);
-	gamma = g_build_filename (root, "gamma-folder", NULL);
-	g_mkdir_with_parents (app_config, 0700);
-	g_mkdir_with_parents (test_config, 0700);
-	g_mkdir_with_parents (copies_temp, 0700);
-	g_mkdir_with_parents (alpha, 0700);
-	g_mkdir_with_parents (beta, 0700);
-	g_mkdir_with_parents (gamma, 0700);
-	gamma_uri = g_filename_to_uri (gamma, NULL, NULL);
+	make_folders ();
 	test_scratch_point_config_at (test_config);
 
 	/* As the app does, so this process stays off the bus too. */
@@ -436,100 +531,28 @@ main (int argc, char *argv[])
 
 	a = start_copy ("alpha.log", alpha, NULL);
 	b = start_copy ("beta.log", beta, NULL);
-	if (a == NULL || b == NULL) {
-		goto end;
+	if (a != NULL && b != NULL) {
+		alpha_name = wait_until_listed (a);
+		beta_name = wait_until_listed (b);
+		check (alpha_name != NULL);
+		check (beta_name != NULL);
+	}
+	if (alpha_name != NULL && beta_name != NULL) {
+		check (wait_for_title (alpha_name, "alpha-folder", FALSE, START_SECONDS));
+		check (wait_for_title (beta_name, "beta-folder", FALSE, START_SECONDS));
+
+		/* Another copy finds them as well. */
+		check (run_once ("--reset") == 1);
+		check_tab_moves (beta_name);
+		check_setting_crosses (app, alpha_name, beta_name);
+		check_quit_ends_both (a, b);
+		check_killed_copy ();
 	}
 
-	/* Both listed, and each shows its folder. */
-	for (gint64 end = test_deadline (START_SECONDS); g_get_monotonic_time () < end;) {
-		g_free (alpha_name);
-		g_free (beta_name);
-		alpha_name = listed_as (a);
-		beta_name = listed_as (b);
-		if (alpha_name != NULL && beta_name != NULL) {
-			break;
-		}
-		wait_with_a_look (250, "starting");
-	}
-	check (alpha_name != NULL);
-	check (beta_name != NULL);
-	if (alpha_name == NULL || beta_name == NULL) {
-		goto end;
-	}
-	check (wait_for_title (alpha_name, "alpha-folder", FALSE, START_SECONDS));
-	check (wait_for_title (beta_name, "beta-folder", FALSE, START_SECONDS));
-
-	/* Another copy finds them as well. */
-	status = run_once ("--reset");
-	check (status == 1);
-
-	/* A tab moves into beta's window, and is the one it shows. */
-	window = first_window (beta_name, &title);
-	check (window != 0);
-	reply = nemo_instances_call (beta_name, TABS_INTERFACE, "TakeTab",
-	                             g_variant_new ("(uss^asu)", window, gamma_uri, "",
-	                                            (const char *const[]) { NULL }, 0),
-	                             NULL, 5000, &error);
-	if (reply == NULL) {
-		g_printerr ("FAIL: TakeTab: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-	} else {
-		g_variant_unref (reply);
-	}
-	check (wait_for_title (beta_name, "gamma-folder", FALSE, WAIT_SECONDS));
-
-	/* A bad call is turned away, not run. */
-	reply = nemo_instances_call (beta_name, TABS_INTERFACE, "TakeTab", g_variant_new ("(s)", "x"),
-	                             NULL, 5000, &error);
-	check (reply == NULL && error != NULL);
-	g_clear_error (&error);
-	g_clear_pointer (&reply, g_variant_unref);
-
-	/* A settings change made here gets to both. */
-	check (nemo_instances_start (app));
-	nemo_config_set_boolean (nemo_preferences, NEMO_PREFERENCES_SHOW_FULL_PATH_TITLES, TRUE);
-	check (wait_for_title (alpha_name, "alpha-folder", TRUE, WAIT_SECONDS));
-	check (wait_for_title (beta_name, "gamma-folder", TRUE, WAIT_SECONDS));
-	nemo_instances_stop ();
-
-	/* Asked to quit, both go. */
-	status = run_once ("--quit");
-	check (status == 0);
-	check (wait_for_exit (a, WAIT_SECONDS));
-	check (wait_for_exit (b, WAIT_SECONDS));
-
-	/* A killed copy leaves nothing that makes the next one think it is still
-	 * running. */
-	killed = start_copy ("killed.log", alpha, NULL);
-	if (killed != NULL) {
-		g_autofree char *name = NULL;
-
-		for (gint64 end = test_deadline (START_SECONDS); name == NULL && g_get_monotonic_time () < end;) {
-			name = listed_as (killed);
-			if (name == NULL) {
-				wait_with_a_look (250, "starting the copy to kill");
-			}
-		}
-		check (name != NULL);
-		g_subprocess_force_exit (killed->process);
-		check (wait_for_exit (killed, WAIT_SECONDS));
-		g_clear_pointer (&name, g_free);
-		name = listed_as (killed);
-		check (name == NULL);
-		status = run_once ("--reset");
-		check (status == 0);
-	}
-
-end:
 	look_for_a_bus ("at the end");
 	check_nonce_files ();
-	if (a != NULL && !a->exited) {
-		g_subprocess_force_exit (a->process);
-	}
-	if (b != NULL && !b->exited) {
-		g_subprocess_force_exit (b->process);
-	}
+	end_copy (a);
+	end_copy (b);
 	/* Its folder watch would keep the scratch folder from going. */
 	nemo_config_flush ();
 	nemo_config_shutdown ();
