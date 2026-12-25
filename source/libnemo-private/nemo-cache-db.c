@@ -447,16 +447,12 @@ warn_setup (sqlite3 *handle, const char *what, int rc, const char *err)
 		   handle != NULL ? sqlite3_system_errno (handle) : 0);
 }
 
-/* sqlite's busy handler, in place of its own timed one. The wait is timed on
- * the clock rather than by adding up the sleeps, since a sleep of a few
- * milliseconds runs long on Windows and on a loaded box. */
+/* sqlite's busy handler, in place of its own timed one. The wait is timed on the clock rather than by adding up the sleeps, since a sleep of a few milliseconds runs long on Windows and on a loaded box. */
 static int
-busy_wait (void *data, int tries)
+busy_wait (G_GNUC_UNUSED void *data, int tries)
 {
 	gint64 *since = g_private_get (&busy_since);
 	gint64  now = g_get_monotonic_time ();
-
-	(void) data;
 
 	if (since == NULL) {
 		// codeql[cpp/memory-never-freed] busy_since's g_free notify frees it when the thread ends
@@ -1309,10 +1305,8 @@ next_write_locked (void)
 }
 
 static gpointer
-writer_run (gpointer data)
+writer_run (G_GNUC_UNUSED gpointer data)
 {
-	(void) data;
-
 	g_mutex_lock (&queue_lock);
 
 	while (!writer_stop) {
@@ -1921,10 +1915,7 @@ make_way (NemoCacheDb *db, GCancellable *cancellable)
 	}
 }
 
-/* Called inside each batch's transaction. Stamps the claim so nobody takes it
- * for a dead one, and returns false if somebody already has - a pass that
- * stalled past the stale limit mustn't go on beside the one that took
- * over. */
+/* Called inside each batch's transaction. Stamps the claim so nobody takes it for a dead one, and returns false if somebody already has - a pass that stalled past the stale limit mustn't go on beside the one that took over. */
 static gboolean
 still_ours (NemoCacheDb *db)
 {
@@ -1937,8 +1928,7 @@ still_ours (NemoCacheDb *db)
 	return run (db, stmt, "prune heartbeat") && sqlite3_changes (db->handle) == 1;
 }
 
-/* Lets go of the claim. A finished pass records what it did and when the next
- * one is due; a `due` below zero leaves the old time alone. */
+/* Lets go of the claim. A finished pass records what it did and when the next one is due; a `due` below zero leaves the old time alone. */
 static void
 release_pass (NemoCacheDb *db, gboolean finished, gint64 removed, gint64 due)
 {
@@ -2234,9 +2224,7 @@ typedef struct {
 	gboolean    records;
 } Pick;
 
-/* Steps a pick whose rows are a file id and the size of its thumbnail, until
- * the batch is full: PRUNE_BATCH rows or `max_bytes` of thumbnails. A full
- * batch means there may be more. Gives the statement back either way. */
+/* Steps a pick whose rows are a file id and the size of its thumbnail, until the batch is full: PRUNE_BATCH rows or `max_bytes` of thumbnails. A full batch means there may be more. Gives the statement back either way. */
 static gboolean
 pick_batch (NemoCacheDb *db, sqlite3_stmt *stmt, gint64 max_bytes, Batch *batch, const char *what)
 {
@@ -2264,8 +2252,7 @@ pick_batch (NemoCacheDb *db, sqlite3_stmt *stmt, gint64 max_bytes, Batch *batch,
 	return db_ok (db, rc, what);
 }
 
-/* Runs `sql`, which takes one id, for each id in the batch, and adds up the
- * rows it changed. */
+/* Runs `sql`, which takes one id, for each id in the batch, and adds up the rows it changed. */
 static gboolean
 delete_each (NemoCacheDb *db, const char *sql, const Batch *batch, gint64 *changed, const char *what)
 {
