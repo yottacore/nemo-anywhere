@@ -968,11 +968,12 @@ fill_gap (GOutputStream *out,
 	return TRUE;
 }
 
-/* block has the entry's first one, already read. On a failure it's left as it was, so the caller can tell a bad read from a bad write. */
+/* block has the entry's first one, already read, and size is what the entry says, 0 when it doesn't. On a failure block is left as it was, so the caller can tell a bad read from a bad write. */
 static gboolean
 write_entry_data (ExtractJob     *job,
 		  struct archive *a,
 		  DataBlock      *block,
+		  guint64         size,
 		  GFile          *target,
 		  GError        **error)
 {
@@ -1019,8 +1020,8 @@ write_entry_data (ExtractJob     *job,
 		written += block->size;
 	}
 
-	/* A hole at the very end has no block after it, only the offset that comes with the end. */
-	if (ok && (guint64) block->offset > written) {
+	/* A hole at the very end has no block after it, only the offset that comes with the end. Past the entry's size it's no hole: a xar gives the total of every file so far, and a warc counts its separator. */
+	if (ok && (guint64) block->offset > written && (guint64) block->offset <= size) {
 		ok = g_seekable_can_truncate (G_SEEKABLE (out))
 			? g_seekable_truncate (G_SEEKABLE (out), block->offset, job->cancellable, error)
 			: fill_gap (G_OUTPUT_STREAM (out), written, (guint64) block->offset, job->cancellable, error);
@@ -1365,7 +1366,7 @@ place_data (ExtractJob           *job,
 		return EXTRACT_OK;
 	}
 
-	if (write_entry_data (job, a, &block, target, &error)) {
+	if (write_entry_data (job, a, &block, entry_size (entry), target, &error)) {
 		finish_data (job, entry, rel, target);
 	} else if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
 		result = stopped_at_data (job, a, entry, rel);
