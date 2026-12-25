@@ -29,9 +29,9 @@
 #include <archive_entry.h>
 
 #include "arc-command.h"
-#include "arc-compress.h"	/* the tools' stderr reader and percent */
 #include "arc-entry.h"
 #include "arc-extract-names.h"
+#include "arc-tool.h"
 #include "arc-verify.h"
 #include "arc-writer.h"
 
@@ -1493,90 +1493,41 @@ place_staged_tree (ExtractJob *job,
 	g_object_unref (children);
 }
 
-/* Runs one attempt. Whatever the tool said on its way out is left in tail, both
+/* Runs one attempt. said gets what the tool said on its way out, both
    for the error message and to work out why it stopped. */
 static gboolean
 run_unpack_command (ExtractJob         *job,
 		    char              **argv,
 		    const char         *base_path,
 		    ArcBackend          backend,
-		    GString            *tail)
+		    char              **said)
 {
+	ArcToolOutput output = { NULL, FALSE };
 	ArcRun *process;
-	GInputStream *out;
-	GThread *err_reader;
-	char *err_text;
 	GError *error = NULL;
-	char buffer[4096];
+	char *status = g_strdup_printf (_("Unpacking with %s"),
+					backend == ARC_BACKEND_RAR ? "rar" : "7z");
 	gboolean ran;
+
+	arc_status (&job->host, status);
+	g_free (status);
 
 	/* The stdin pipe comes already ended, since nothing is going to answer
 	   a prompt. */
-	process = arc_run_start (&job->host, (const gchar * const *) argv, base_path,
-				 G_SUBPROCESS_FLAGS_STDIN_PIPE |
-				 G_SUBPROCESS_FLAGS_STDOUT_PIPE |
-				 arc_tool_stderr_flag (),
-				 &error);
-	if (process == NULL) {
-		g_string_assign (tail, error != NULL ? error->message : "");
-		g_clear_error (&error);
-		return FALSE;
+	process = arc_tool_run (&job->host, argv, base_path, G_SUBPROCESS_FLAGS_STDIN_PIPE, FALSE, job->cancellable, &output, &error);
+	ran = process != NULL && arc_run_wait_check (&job->host, process, &error);
+	if (process != NULL) {
+		arc_run_free (&job->host, process);
 	}
 
-	{
-		char *status = g_strdup_printf (_("Unpacking with %s"),
-						backend == ARC_BACKEND_RAR ? "rar" : "7z");
-
-		arc_status (&job->host, status);
-		g_free (status);
-	}
-
-	out = arc_run_stdout (&job->host, process);
-	err_reader = arc_tool_stderr_start (&job->host, process);
-
-	for (;;) {
-		gssize count = g_input_stream_read (out, buffer, sizeof (buffer), job->cancellable, NULL);
-		int percent = -1;
-
-		if (count <= 0) {
-			break;
-		}
-
-		g_string_append_len (tail, buffer, count);
-		if (tail->len > 4096) {
-			g_string_erase (tail, 0, tail->len - 4096);
-		}
-
-		if (arc_tool_percent (buffer, (gsize) count, &percent)) {
-			arc_fraction (&job->host, percent, 100);
-		}
-	}
-
-	if (job_aborted (job)) {
-		arc_run_force_exit (&job->host, process);
-	}
-
-	/* Both tools say a wrong password on stderr. */
-	err_text = arc_tool_stderr_finish (err_reader);
-	if (err_text != NULL && err_text[0] != '\0') {
-		if (tail->len > 0 && tail->str[tail->len - 1] != '\n') {
-			g_string_append_c (tail, '\n');
-		}
-		g_string_append (tail, err_text);
-		if (tail->len > 4096) {
-			g_string_erase (tail, 0, tail->len - 4096);
-		}
-	}
-	g_free (err_text);
-
-	ran = arc_run_wait_check (&job->host, process, &error);
-
-	if (!ran && tail->len == 0 && error != NULL) {
-		g_string_assign (tail, error->message);
+	*said = arc_tool_tail (&output);
+	if (!ran && (*said)[0] == '\0' && error != NULL) {
+		g_free (*said);
+		*said = g_strdup (error->message);
 	}
 
 	g_clear_error (&error);
-	arc_run_free (&job->host, process);
+	arc_tool_output_clear (&output);
 
 	return ran;
 }
@@ -1596,7 +1547,7 @@ extract_with_command (ExtractJob         *job,
 	char *staging_path = NULL;
 	GFile *staging = NULL;
 	char **argv = NULL;
-	GString *tail;
+	char *said = NULL;
 	guint counter;
 	ExtractResult result = EXTRACT_FAILED;
 
@@ -1646,7 +1597,6 @@ extract_with_command (ExtractJob         *job,
 	}
 
 	staging_path = g_file_get_path (staging);
-	tail = g_string_new (NULL);
 
 	for (;;) {
 		GError *unfit = NULL;
@@ -1668,9 +1618,9 @@ extract_with_command (ExtractJob         *job,
 			result = EXTRACT_UNSUPPORTED;
 			break;
 		}
-		g_string_truncate (tail, 0);
+		g_clear_pointer (&said, g_free);
 
-		if (run_unpack_command (job, argv, base_path, backend, tail)) {
+		if (run_unpack_command (job, argv, base_path, backend, &said)) {
 			result = EXTRACT_OK;
 			break;
 		}
@@ -1686,7 +1636,7 @@ extract_with_command (ExtractJob         *job,
 		/* The tools don't always get a word in - launched from a window
 		   with no console, unrar's complaint reaches nobody - so what
 		   libarchive made of the archive counts too. */
-		locked = looks_like_password_trouble (tail->str) || (job->password == NULL && job->maybe_encrypted);
+		locked = looks_like_password_trouble (said) || (job->password == NULL && job->maybe_encrypted);
 		if (locked && !job->password_declined) {
 			if (job->password != NULL) {
 				password_was_wrong (job);
@@ -1700,11 +1650,11 @@ extract_with_command (ExtractJob         *job,
 
 		/* Both tools write to a console, and launched from a window there
 		   is none - so a bare exit code is often all there is to go on. */
-		*out_details = tail->len > 0 ? g_strdup (tail->str) : NULL;
+		*out_details = said[0] != '\0' ? g_steal_pointer (&said) : NULL;
 		break;
 	}
 
-	g_string_free (tail, TRUE);
+	g_free (said);
 
 	if (result == EXTRACT_OK && !job_aborted (job)) {
 		arc_status (&job->host, _("Moving the unpacked files into place"));

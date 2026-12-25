@@ -74,21 +74,6 @@ void         arc_compress_finish      (ArcCompress       *job);
 gboolean     arc_compress_succeeded   (ArcCompress       *job);
 GFile       *arc_compress_result      (ArcCompress       *job);
 
-/* A tool's stderr is folded into its stdout on Unix only. Elsewhere it gets
-   a pipe of its own, read on a thread from start to finish, and the caller
-   puts what it said after the rest. finish takes NULL, and returns NULL where
-   there was no pipe; caller frees. */
-GSubprocessFlags arc_tool_stderr_flag   (void);
-GThread         *arc_tool_stderr_start  (const ArcHost *host,
-					 ArcRun        *process);
-char            *arc_tool_stderr_finish (GThread       *reader);
-
-/* Both tools write a running "NN%". The newest one in text wins. FALSE when
-   there's none. */
-gboolean         arc_tool_percent       (const char    *text,
-					 gsize          length,
-					 int           *percent);
-
 /* For tests: the job's walk tells filesystems apart by the table this
    makes, called on the job's thread, rather than the system's. NULL puts
    the system's back. */

@@ -35,6 +35,7 @@
 #include "nemo-progress-info.h"
 #include "arc-command.h"
 #include "arc-compress.h"
+#include "arc-tool.h"
 #include "arc-link-options.h"
 #include "arc-mounts.h"
 #include "arc-verify.h"

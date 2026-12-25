@@ -22,6 +22,7 @@
 
 #include "arc-entry.h"
 #include "arc-extract.h"
+#include "arc-tool.h"
 #include "arc-writer.h"
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-archive-commands.h>
@@ -1633,6 +1634,75 @@ check_cpio_hard_links (void)
 	}
 }
 
+/* What 7z drew its progress with isn't in the error, and neither is half a character where the text was cut. */
+static void
+check_program_error_reads (void)
+{
+	char *seven = find_seven_zip ();
+	char *locked;
+
+	if (seven == NULL) {
+		g_print ("# no 7z command here, what its error reads as isn't checked\n");
+		return;
+	}
+
+	locked = pack_locked (seven, "said.7z");
+	make_dir ("said");
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+	password_given = "wrong";
+	check (!run_extract (locked, "said", NULL));
+	password_given = NULL;
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	check (errors_shown == 1);
+	check (last_details != NULL && strstr (last_details, "Wrong password") != NULL);
+	check (last_details != NULL && strchr (last_details, '\b') == NULL);
+	check (last_details != NULL && g_utf8_validate (last_details, -1, NULL));
+
+	g_free (locked);
+	g_free (seven);
+}
+
+#ifndef G_OS_WIN32
+
+/* Of more than what's kept, the end is what stays, and it's known that some is gone. */
+static void
+check_program_says_a_lot (void)
+{
+	static const struct {
+		const char *script;
+		gboolean    cut;
+		const char *end;
+	} cases[] = {
+		{ "head -c 3000000 /dev/zero | tr '\\0' 'x'; echo; echo the end", TRUE, "the end" },
+		{ "printf ' 12%%\\b\\b\\b\\b    \\b\\b\\b\\bdone\\n'; echo said >&2", FALSE, "done\nsaid" },
+	};
+	guint i;
+
+	for (i = 0; i < G_N_ELEMENTS (cases); i++) {
+		char *argv[] = { (char *) "/bin/sh", (char *) "-c", (char *) cases[i].script, NULL };
+		ArcToolOutput output = { NULL, FALSE };
+		ArcHost host;
+		ArcRun *run;
+		char *tail;
+
+		nemo_archive_host_init (&host);
+		run = arc_tool_run (&host, argv, root, G_SUBPROCESS_FLAGS_NONE, FALSE, NULL, &output, NULL);
+		check (run != NULL && arc_run_wait_check (&host, run, NULL));
+		if (run != NULL) {
+			arc_run_free (&host, run);
+		}
+		tail = arc_tool_tail (&output);
+		check (output.cut == cases[i].cut);
+		check (strlen (tail) <= 4096);
+		check (cases[i].cut ? g_str_has_suffix (tail, cases[i].end) : strcmp (tail, cases[i].end) == 0);
+		g_free (tail);
+		arc_tool_output_clear (&output);
+		check (output.text == NULL);
+	}
+}
+
+#endif
+
 /* An extract line from the settings that can't be run is said to be the trouble, and nothing is started. */
 static void
 check_line_that_cannot_run (void)
@@ -1815,6 +1885,10 @@ main (int    argc,
 	check_cpio_through_replaced_folder ();
 #endif
 	check_line_that_cannot_run ();
+	check_program_error_reads ();
+#ifndef G_OS_WIN32
+	check_program_says_a_lot ();
+#endif
 
 	g_free (last_details);
 	g_free (root);

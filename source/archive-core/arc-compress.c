@@ -30,6 +30,7 @@
 
 #include "arc-command.h"
 #include "arc-scan.h"
+#include "arc-tool.h"
 #include "arc-verify.h"
 #include "arc-volumes.h"
 
@@ -652,41 +653,6 @@ run_libarchive (ArcCompress *job)
 	return ok;
 }
 
-gboolean
-arc_tool_percent (const char *text,
-		  gsize       length,
-		  int        *percent)
-{
-	gboolean found = FALSE;
-	gsize i;
-
-	for (i = 0; i < length; i++) {
-		gsize start;
-		int value;
-
-		if (!g_ascii_isdigit (text[i])) {
-			continue;
-		}
-
-		start = i;
-		value = 0;
-		while (i < length && g_ascii_isdigit (text[i])) {
-			value = value * 10 + (text[i] - '0');
-			if (value > 100) {
-				value = 101;	/* too big to be a percentage */
-			}
-			i++;
-		}
-
-		if (i > start && i < length && text[i] == '%' && value <= 100) {
-			*percent = value;
-			found = TRUE;
-		}
-	}
-
-	return found;
-}
-
 static void
 delete_one (GFile    *file,
 	    gpointer  data)
@@ -705,58 +671,6 @@ queue_one (GFile    *file,
 	arc_file_added (&job->host, file);
 }
 
-/* What a tool printed, as a terminal would leave it. Both redraw their
-   progress with backspaces, which would otherwise pile up for as long as the
-   job runs. Past the limit the rest is dropped, and output_full says so. */
-#define OUTPUT_LIMIT (1024 * 1024)
-
-static void
-take_output (GString    *output,
-	     const char *buffer,
-	     gsize       count)
-{
-	gsize i;
-
-	for (i = 0; i < count && output->len < OUTPUT_LIMIT; i++) {
-		if (buffer[i] != '\b') {
-			g_string_append_c (output, buffer[i]);
-			continue;
-		}
-
-		/* One character back, not one byte, and never onto the line above. */
-		while (output->len > 0 && output->str[output->len - 1] != '\n') {
-			gboolean first_byte = ((guchar) output->str[output->len - 1] & 0xC0) != 0x80;
-
-			g_string_truncate (output, output->len - 1);
-			if (first_byte) {
-				break;
-			}
-		}
-	}
-}
-
-static gboolean
-output_full (GString *output)
-{
-	return output->len >= OUTPUT_LIMIT;
-}
-
-/* The end of what the tool said, for the error dialog. Caller frees. */
-static char *
-output_tail (GString *output)
-{
-	const char *start = output->str;
-
-	if (output->len > 4096) {
-		start = output->str + output->len - 4096;
-		while (*start != '\0' && ((guchar) *start & 0xC0) == 0x80) {
-			start++;
-		}
-	}
-
-	return g_strstrip (g_strdup (start));
-}
-
 static gboolean
 archive_written (ArcCompress *job)
 {
@@ -768,130 +682,19 @@ archive_written (ArcCompress *job)
    by both tools with a warning status when they meet it anyway, as with a
    link that leads nowhere. A warning about anything else still fails it. */
 static gboolean
-only_known_warned (ArcCompress *job,
-		   ArcRun      *process,
-		   GString     *output,
-		   GList       *known)
+only_known_warned (ArcCompress         *job,
+		   ArcRun              *process,
+		   const ArcToolOutput *output,
+		   GList               *known)
 {
-	if (known == NULL || output_full (output) || !arc_run_if_exited (&job->host, process)) {
+	if (known == NULL || output->cut || output->text == NULL || !arc_run_if_exited (&job->host, process)) {
 		return FALSE;
 	}
 
 	return arc_only_skipped_links (job->backend,
 				       arc_run_exit_status (&job->host, process),
-				       output->str, known) &&
+				       output->text->str, known) &&
 	       archive_written (job);
-}
-
-GSubprocessFlags
-arc_tool_stderr_flag (void)
-{
-#ifdef G_OS_WIN32
-	return G_SUBPROCESS_FLAGS_STDERR_PIPE;
-#else
-	return G_SUBPROCESS_FLAGS_STDERR_MERGE;
-#endif
-}
-
-/* Read to the end even past the limit, or a tool with a lot to say would
-   block on a full pipe. */
-static gpointer
-read_stderr (gpointer data)
-{
-	GInputStream *in = data;
-	GString *text = g_string_new (NULL);
-	char buffer[4096];
-	gssize count;
-
-	while ((count = g_input_stream_read (in, buffer, sizeof (buffer), NULL, NULL)) > 0) {
-		if (text->len < OUTPUT_LIMIT) {
-			g_string_append_len (text, buffer, MIN ((gsize) count, OUTPUT_LIMIT - text->len));
-		}
-	}
-
-	g_object_unref (in);
-	return g_string_free (text, FALSE);
-}
-
-/* Returns: (transfer full): hand it to arc_tool_stderr_finish, which joins it */
-GThread *
-arc_tool_stderr_start (const ArcHost *host,
-		       ArcRun        *process)
-{
-	GInputStream *in = arc_run_stderr (host, process);
-
-	if (in == NULL) {
-		return NULL;
-	}
-
-	return g_thread_new ("tool-stderr", read_stderr, g_object_ref (in));
-}
-
-/* Returns: (transfer full): free with g_free */
-char *
-arc_tool_stderr_finish (GThread *reader)
-{
-	return reader != NULL ? g_thread_join (reader) : NULL;
-}
-
-/* Starts a tool line in the base folder and reads what it prints until it
-   ends, moving the progress bar as it goes. The caller waits on what comes
-   back. NULL if it couldn't be started. */
-static ArcRun *
-start_tool (ArcCompress *job,
-	    char       **argv,
-	    const char  *base_path,
-	    GString     *output,
-	    GError     **error)
-{
-	ArcRun *process;
-	GInputStream *out;
-	GThread *err_reader;
-	char *err_text;
-	char buffer[4096];
-
-	process = arc_run_start (&job->host, (const gchar * const *) argv, base_path,
-				 G_SUBPROCESS_FLAGS_STDOUT_PIPE | arc_tool_stderr_flag (),
-				 error);
-	if (process == NULL) {
-		return NULL;
-	}
-
-	out = arc_run_stdout (&job->host, process);
-	err_reader = arc_tool_stderr_start (&job->host, process);
-
-	while (TRUE) {
-		gssize count = g_input_stream_read (out, buffer, sizeof (buffer),
-						    job->cancellable, NULL);
-		int percent = -1;
-
-		if (count <= 0) {
-			break;
-		}
-
-		take_output (output, buffer, (gsize) count);
-
-		if (job->bar_pulses) {
-			arc_pulse (&job->host);
-		} else if (arc_tool_percent (buffer, (gsize) count, &percent)) {
-			arc_fraction (&job->host, percent, 100);
-		}
-	}
-
-	if (job_aborted (job)) {
-		arc_run_force_exit (&job->host, process);
-	}
-
-	err_text = arc_tool_stderr_finish (err_reader);
-	if (err_text != NULL && err_text[0] != '\0') {
-		if (output->len > 0 && output->str[output->len - 1] != '\n') {
-			take_output (output, "\n", 1);
-		}
-		take_output (output, err_text, strlen (err_text));
-	}
-	g_free (err_text);
-
-	return process;
 }
 
 /* A name a list file would read as another: 7-Zip trims each line at both
@@ -1151,17 +954,17 @@ first_pattern (const RunPlan *plan)
 /* One run of the program over roots, leaving out skips. known is what it
    may warn about and still pass. */
 static gboolean
-run_tool (ArcCompress *job,
-	  const char  *program,
-	  const char  *base_path,
-	  const char  *archive_path,
-	  GPtrArray   *roots,
-	  GPtrArray   *skips,
-	  gboolean     keep_links,
-	  gboolean     links_only,
-	  GList       *known,
-	  GString     *output,
-	  GError     **error)
+run_tool (ArcCompress    *job,
+	  const char     *program,
+	  const char     *base_path,
+	  const char     *archive_path,
+	  GPtrArray      *roots,
+	  GPtrArray      *skips,
+	  gboolean        keep_links,
+	  gboolean        links_only,
+	  GList          *known,
+	  ArcToolOutput  *output,
+	  GError        **error)
 {
 	GPtrArray *lists = g_ptr_array_new_with_free_func (g_free);
 	ArcRun *process = NULL;
@@ -1176,7 +979,7 @@ run_tool (ArcCompress *job,
 					       keep_links, links_only, error);
 	}
 	if (argv != NULL) {
-		process = start_tool (job, argv, base_path, output, error);
+		process = arc_tool_run (&job->host, argv, base_path, G_SUBPROCESS_FLAGS_NONE, job->bar_pulses, job->cancellable, output, error);
 	}
 	if (process != NULL) {
 		ok = arc_run_wait_check (&job->host, process, error);
@@ -1211,11 +1014,11 @@ names_to_list (GList *list, GPtrArray *names)
 
 /* rar can end with nothing but blank lines, which says nothing. */
 static void
-fail_run (ArcCompress  *job,
-	  GString      *output,
-	  const GError *error)
+fail_run (ArcCompress         *job,
+	  const ArcToolOutput *output,
+	  const GError        *error)
 {
-	char *said = output_tail (output);
+	char *said = arc_tool_tail (output);
 
 	job_fail (job, _("The archive couldn't be created."),
 		  said[0] != '\0' ? said : (error != NULL ? error->message : NULL));
@@ -1232,7 +1035,7 @@ run_command (ArcCompress *job)
 	RunPlan plan = { NULL, NULL, NULL, FALSE };
 	GList *known = NULL;
 	GError *error = NULL;
-	GString *output;
+	ArcToolOutput output = { NULL, FALSE };
 	gboolean ok = FALSE;
 	gboolean any = FALSE;
 
@@ -1269,29 +1072,26 @@ run_command (ArcCompress *job)
 	set_unit_status (job, g_strdup_printf (_("Compressing with %s"),
 					       job->backend == ARC_BACKEND_RAR ? "rar" : "7z"));
 
-	output = g_string_new (NULL);
 	if (plan.links->len > 0) {
 		GPtrArray *none = g_ptr_array_new ();
 
 		/* Its 0 to 100 would only go back to 0 for the rest. */
 		job->bar_pulses = plan.roots->len > 0;
 		any = run_tool (job, program, base_path, archive_path, plan.links, none,
-				TRUE, TRUE, NULL, output, &error);
+				TRUE, TRUE, NULL, &output, &error);
 		job->bar_pulses = FALSE;
 		g_ptr_array_unref (none);
 		/* The plan already left out every link the tool can't keep, so
 		   this is the tool failing, not the options. 2026101913111713 */
 		if (!any && !job_aborted (job)) {
-			fail_run (job, output, error);
+			fail_run (job, &output, error);
 			g_clear_error (&error);
-			g_string_free (output, TRUE);
 			goto out;
 		}
 		g_clear_error (&error);
-		g_string_truncate (output, 0);
+		arc_tool_output_clear (&output);
 	}
 	if (job_aborted (job)) {
-		g_string_free (output, TRUE);
 		goto out;
 	}
 
@@ -1302,7 +1102,6 @@ run_command (ArcCompress *job)
 			job_fail (job, _("The archive couldn't be created."),
 				  _("Nothing in the selection could go in."));
 		}
-		g_string_free (output, TRUE);
 		goto out;
 	}
 
@@ -1310,14 +1109,14 @@ run_command (ArcCompress *job)
 	/* cppcheck-suppress leakNoVarFunctionCall ; the copy is the head of the list concat returns */
 	known = g_list_concat (g_list_copy (job->passed), known);
 	ok = run_tool (job, program, base_path, archive_path, plan.roots, plan.skips,
-		       plan.keep, FALSE, known, output, &error);
+		       plan.keep, FALSE, known, &output, &error);
 	if (!ok && !job_aborted (job)) {
-		fail_run (job, output, error);
+		fail_run (job, &output, error);
 	}
 	g_clear_error (&error);
-	g_string_free (output, TRUE);
 
  out:
+	arc_tool_output_clear (&output);
 	g_list_free (known);
 	run_plan_clear (&plan);
 	g_free (base_path);
