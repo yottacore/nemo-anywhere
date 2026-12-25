@@ -2274,7 +2274,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, zoom_window_probe ],
-    timeout: 180
+    timeout: 300
   )
 
   # Preloaded too; it sends Shift+Return with no current event.

@@ -21,6 +21,20 @@ test_probe_view (GtkWidget *window, gboolean list)
 	return (list ? GTK_IS_TREE_VIEW (child) : test_probe_is_a (child, "NemoIconContainer")) ? child : NULL;
 }
 
+/* How tall what's laid out in the icon view is, which grows with the icons, and 0 when no icon view is up. */
+static inline guint
+test_probe_laid_out_height (GtkWidget *window)
+{
+	GtkWidget *icons = test_probe_view (window, FALSE);
+	guint height = 0;
+
+	if (icons != NULL) {
+		gtk_layout_get_size (GTK_LAYOUT (icons), NULL, &height);
+	}
+
+	return height;
+}
+
 static inline int
 test_probe_item_count (GtkWidget *view)
 {
