@@ -35,6 +35,17 @@ Round target: rc.1
 
 ## Issues
 
+- An overlong ANSI path gets past the Windows test fence
+	- ID: 2026122420065823
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-200658
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- fence_a lets a path past FENCE_PATH through unchecked. The wide one refuses it since the 20261224 fixup.
+
 - About 40 tests build the environment for a program they start by hand
 	- ID: 2026122418400245
 	- Type: Task
