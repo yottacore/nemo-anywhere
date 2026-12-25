@@ -644,6 +644,60 @@ check_corrupt_file_is_rebuilt (void)
 	check (nemo_cache_db_thumbnail_lookup (db, "file:///after-wipe.png", &id, &out, NULL));
 }
 
+/* A damaged page deep in the file doesn't stop it opening. The read that runs into one leaves the marker, so the next launch starts over. */
+static void
+check_damage_seen_by_read (void)
+{
+	g_autofree char *path = nemo_cache_db_path ();
+	g_autofree char *marker = g_strconcat (path, ".damaged", NULL);
+	g_autoptr (GBytes) image = fake_image ('q', 32 * 1024);
+	NemoThumbnailRecord in = record_for (256);
+	NemoThumbnailRecord out = { 0 };
+	NemoCacheDb *db = nemo_cache_db_get ();
+	GStatBuf info;
+	FILE *fp;
+	char junk[4096];
+	long at;
+	int i;
+
+	for (i = 0; i < 20; i++) {
+		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
+		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+
+		check (nemo_cache_db_thumbnail_store (db, uri, &id, &in, image));
+	}
+	nemo_cache_db_close ();
+
+	/* The back half is thumbnails, away from the pages the tables start on. */
+	check (g_stat (path, &info) == 0);
+	memset (junk, 0x5a, sizeof (junk));
+	fp = g_fopen (path, "r+b");
+	check (fp != NULL);
+	if (fp == NULL)
+		return;
+	for (at = (long) info.st_size / 2; at + (long) sizeof (junk) < (long) info.st_size; at += 3 * (long) sizeof (junk)) {
+		check (fseek (fp, at, SEEK_SET) == 0);
+		check (fwrite (junk, 1, sizeof (junk), fp) == sizeof (junk));
+	}
+	fclose (fp);
+
+	db = nemo_cache_db_get ();
+	check (db != NULL);
+	check (!g_file_test (marker, G_FILE_TEST_EXISTS));
+	for (i = 0; i < 20; i++) {
+		g_autofree char *uri = g_strdup_printf ("file:///damage/%02d.jpg", i);
+		NemoFileId id = id_for (4000 + i, SOURCE_MTIME, NULL);
+
+		nemo_cache_db_thumbnail_lookup (db, uri, &id, &out, NULL);
+	}
+	check (g_file_test (marker, G_FILE_TEST_EXISTS));
+	nemo_cache_db_close ();
+
+	db = nemo_cache_db_get ();
+	check (db != NULL);
+	check (!g_file_test (marker, G_FILE_TEST_EXISTS));
+}
+
 /* A file some other version of the schema wrote is thrown away the same way,
  * since nothing in here can't be worked out again. */
 static void
@@ -1071,6 +1125,7 @@ main (int argc, char *argv[])
 	check_forget_later_in_order (db);
 
 	check_corrupt_file_is_rebuilt ();
+	check_damage_seen_by_read ();
 	check_wrong_version_is_rebuilt ();
 	check_second_process_sees_writes ();
 	check_unread_version_keeps_file ();

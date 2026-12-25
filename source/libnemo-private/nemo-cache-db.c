@@ -292,14 +292,22 @@ prep (NemoCacheDb *db, const char *sql, const char *what)
 	return stmt;
 }
 
-/* Runs a statement that returns one id, and finalizes it either way. 0 for no
- * row. */
+/* The next row of a read, or FALSE at the end. An error reads as the end too, once a damaged file has been noted. */
+static gboolean
+next_row (NemoCacheDb *db, sqlite3_stmt *stmt, const char *what)
+{
+	int rc = sqlite3_step (stmt);
+
+	return db_ok (db, rc, what) && rc == SQLITE_ROW;
+}
+
+/* Runs a statement that returns one id, and finalizes it either way. 0 for no row. */
 static gint64
-step_id (sqlite3_stmt *stmt)
+step_id (NemoCacheDb *db, sqlite3_stmt *stmt, const char *what)
 {
 	gint64 id = 0;
 
-	if (sqlite3_step (stmt) == SQLITE_ROW)
+	if (next_row (db, stmt, what))
 		id = sqlite3_column_int64 (stmt, 0);
 
 	sqlite3_finalize (stmt);
@@ -648,7 +656,7 @@ file_by_digest (NemoCacheDb *db, const NemoFileId *id)
 
 	sqlite3_bind_blob (stmt, 1, id->digest, NEMO_CACHE_DIGEST_LEN, SQLITE_STATIC);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by checksum");
 }
 
 /* What this uri had last time, as long as the file under it hasn't changed. A row with a checksum that contradicts the one in hand isn't it either, whatever the size and time say. A guessed link counts only for a draw with no checksum, which is all a guess is good for. */
@@ -674,7 +682,7 @@ file_by_uri (NemoCacheDb *db, const char *uri, const NemoFileId *id, gboolean ta
 	bind_digest (stmt, 4, id);
 	bind_digest (stmt, 5, id);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by path");
 }
 
 /* Some other name with the same size and time, for its picture. It is a guess, and the only one available when nothing has read the file. With a checksum in hand there's no guessing: 2 files that differ can share both, as fixed-size formats with coarse times from zip, tar or FAT do. Only ever read through, so a wrong guess costs one wrong picture and nothing is written on its say. */
@@ -697,7 +705,7 @@ file_by_stat (NemoCacheDb *db, const NemoFileId *id)
 	sqlite3_bind_int64 (stmt, 1, id->mtime);
 	sqlite3_bind_int64 (stmt, 2, id->bytes);
 
-	return step_id (stmt);
+	return step_id (db, stmt, "find by size and time");
 }
 
 static gint64
@@ -912,7 +920,7 @@ nemo_cache_db_lookup_digest (NemoCacheDb *db,
 		sqlite3_bind_int64 (stmt, 2, mtime);
 		sqlite3_bind_int64 (stmt, 3, bytes);
 
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "read checksum")) {
 			const void *blob = sqlite3_column_blob (stmt, 0);
 			int         len = sqlite3_column_bytes (stmt, 0);
 
@@ -1045,7 +1053,7 @@ read_thumbnail (NemoCacheDb         *db,
 
 	sqlite3_bind_int64 (stmt, 1, file_id);
 
-	if (sqlite3_step (stmt) == SQLITE_ROW) {
+	if (next_row (db, stmt, "read thumbnail")) {
 		record->size   = sqlite3_column_int (stmt, 0);
 		record->width  = sqlite3_column_int (stmt, 1);
 		record->height = sqlite3_column_int (stmt, 2);
@@ -1658,7 +1666,7 @@ nemo_cache_db_thumbnail_stats (NemoCacheDb *db,
 	if (stmt != NULL) {
 		sqlite3_bind_text (stmt, 1, uri, -1, SQLITE_STATIC);
 
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "draw stats")) {
 			if (renders != NULL)
 				*renders = sqlite3_column_int64 (stmt, 0);
 			if (rendered != NULL)
@@ -1728,7 +1736,7 @@ nemo_cache_db_usage (NemoCacheDb *db, gint64 *n_thumbnails, gint64 *bytes)
 
 	stmt = prep (db, sql, "usage");
 	if (stmt != NULL) {
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "usage")) {
 			if (n_thumbnails != NULL)
 				*n_thumbnails = sqlite3_column_int64 (stmt, 0);
 			if (bytes != NULL)
@@ -1852,7 +1860,7 @@ claim_pass (NemoCacheDb *db, const NemoCachePruneRules *rules, gint64 *due)
 
 	stmt = prep (db, read_sql, "read prune state");
 	if (stmt != NULL) {
-		if (sqlite3_step (stmt) == SQLITE_ROW) {
+		if (next_row (db, stmt, "read prune state")) {
 			owner     = sqlite3_column_int64 (stmt, 0);
 			heartbeat = sqlite3_column_int64 (stmt, 1);
 			*due      = sqlite3_column_int64 (stmt, 2);
@@ -2396,7 +2404,7 @@ pragma_int (NemoCacheDb *db, const char *sql)
 {
 	sqlite3_stmt *stmt = prep (db, sql, "size");
 
-	return stmt != NULL ? step_id (stmt) : -1;
+	return stmt != NULL ? step_id (db, stmt, "size") : -1;
 }
 
 /* What the file takes, not counting pages it has already freed. */
