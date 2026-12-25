@@ -824,33 +824,23 @@ backslashed (const char *path)
 /* U with diaeresis, then a CJK character. Split so no escape runs on. */
 #define UNICODE_NAME "\xc3\x9c" "ber \xe6\x96\x87" ".txt"
 
+/* On no share at all. */
 static void
-test_write (void)
+write_beside (void)
 {
 	Machine machine;
 	NemoLnk lnk;
-	char *root, *cifs, *sub, *nas, *lnk_path, *target, *before, *after, *windows;
-	gsize before_length, after_length;
-	GError *error = NULL;
+	char *target, *windows;
 
 	machine_init (&machine);
-	/* The writer takes the target with links resolved, so the mount table has to
-	   name the real folders too. */
-	root = realpath (machine.root, NULL);
-	cifs = g_build_filename (root, "cifs", NULL);
-	sub = g_build_filename (root, "cifs-sub", NULL);
-	g_mkdir (cifs, 0700);
-	g_mkdir (sub, 0700);
-	g_string_append_printf (machine.table, "50 22 0:60 / %s rw - cifs //SRV/share rw\n", cifs);
-	g_string_append_printf (machine.table, "51 22 0:61 / %s rw - cifs //other/music/Live rw\n", sub);
 	machine_apply (&machine);
 
-	/* Nothing on a share: the relative path alone, in Windows spelling. */
-	touch (root, "docs/plain.txt");
-	write_and_read (root, "docs/plain.txt", "plain.txt.lnk", &lnk);
+	/* The relative path, in Windows spelling. */
+	touch (machine.root, "docs/plain.txt");
+	write_and_read (machine.root, "docs/plain.txt", "plain.txt.lnk", &lnk);
 	check (g_strcmp0 (lnk.relative_path, ".\\docs\\plain.txt") == 0);
 	/* The absolute path in Windows spelling too, from the root with no drive. */
-	target = g_build_filename (root, "docs", "plain.txt", NULL);
+	target = g_build_filename (machine.root, "docs", "plain.txt", NULL);
 	windows = backslashed (target);
 	check (lnk.net_share == NULL && g_strcmp0 (lnk.local_path, windows) == 0);
 	check (lnk.env_path == NULL);
@@ -863,12 +853,12 @@ test_write (void)
 	char *uri, *want;
 
 	/* Absolute only: no relative path, and it still leads there. */
-	lnk_path = g_build_filename (root, "abs.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "abs.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, target, NEMO_LNK_ABSOLUTE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (lnk.relative_path == NULL && g_strcmp0 (lnk.local_path, windows) == 0);
 	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (root, "docs/plain.txt");
+	want = uri_of (machine.root, "docs/plain.txt");
 	check (g_strcmp0 (uri, want) == 0);
 	g_free (uri);
 	g_free (want);
@@ -876,14 +866,14 @@ test_write (void)
 	g_free (lnk_path);
 
 	/* Relative only: no absolute path at all. */
-	write_parts (root, "docs/plain.txt", "rel.lnk", NEMO_LNK_RELATIVE, &lnk);
+	write_parts (machine.root, "docs/plain.txt", "rel.lnk", NEMO_LNK_RELATIVE, &lnk);
 	check (lnk.local_path == NULL && lnk.net_share == NULL && lnk.env_path == NULL);
 	check (g_strcmp0 (lnk.relative_path, ".\\docs\\plain.txt") == 0);
 	nemo_lnk_clear (&lnk);
 
 	/* Outside home and off any share, no variable covers it. Portable alone
 	   has nothing to store, and says so rather than write an empty link. */
-	lnk_path = g_build_filename (root, "port.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "port.lnk", NULL);
 	check (!nemo_lnk_write (lnk_path, target, NEMO_LNK_PORTABLE, &error));
 	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT));
 	g_clear_error (&error);
@@ -893,13 +883,13 @@ test_write (void)
 	g_free (lnk_path);
 
 	/* Taking the relative path back out leaves the rest as it was. */
-	lnk_path = g_build_filename (root, "drop.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "drop.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, target, NEMO_LNK_ALL_PARTS, NULL));
 	check (nemo_lnk_drop_relative (lnk_path, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (lnk.relative_path == NULL && g_strcmp0 (lnk.local_path, windows) == 0);
 	uri = nemo_lnk_resolve (lnk_path, &lnk);
-	want = uri_of (root, "docs/plain.txt");
+	want = uri_of (machine.root, "docs/plain.txt");
 	check (g_strcmp0 (uri, want) == 0);
 	g_free (uri);
 	g_free (want);
@@ -911,27 +901,41 @@ test_write (void)
 	g_free (windows);
 	g_free (target);
 
-	target = g_build_filename (root, "docs", "sub", NULL);
+	target = g_build_filename (machine.root, "docs", "sub", NULL);
 	g_mkdir (target, 0700);
 	g_free (target);
-	write_and_read (root, "docs/sub", "docs/sub.lnk", &lnk);
+	write_and_read (machine.root, "docs/sub", "docs/sub.lnk", &lnk);
 	check (g_strcmp0 (lnk.relative_path, ".\\sub") == 0);
 	nemo_lnk_clear (&lnk);
 
-	touch (root, "docs/deep/one.txt");
-	write_and_read (root, "docs/plain.txt", "docs/deep/up.lnk", &lnk);
+	touch (machine.root, "docs/deep/one.txt");
+	write_and_read (machine.root, "docs/plain.txt", "docs/deep/up.lnk", &lnk);
 	check (g_strcmp0 (lnk.relative_path, "..\\plain.txt") == 0);
 	nemo_lnk_clear (&lnk);
 
 	/* Names past ASCII come back exactly. */
-	touch (root, "docs/" UNICODE_NAME);
-	write_and_read (root, "docs/" UNICODE_NAME, "u.lnk", &lnk);
+	touch (machine.root, "docs/" UNICODE_NAME);
+	write_and_read (machine.root, "docs/" UNICODE_NAME, "u.lnk", &lnk);
 	check (g_strcmp0 (lnk.relative_path, ".\\docs\\" UNICODE_NAME) == 0);
 	nemo_lnk_clear (&lnk);
 
-	/* On a share, the \\server\share path goes in as well. */
+	machine_clear (&machine);
+}
+
+/* The \\server\share path goes in as well. */
+static void
+write_on_share (void)
+{
+	Machine machine;
+	NemoLnk lnk;
+	char *cifs, *sub;
+
+	machine_init (&machine);
+	add_shares (&machine, &cifs, &sub);
+	machine_apply (&machine);
+
 	touch (cifs, "dir/a.txt");
-	write_and_read (root, "cifs/dir/a.txt", "a.lnk", &lnk);
+	write_and_read (machine.root, "cifs/dir/a.txt", "a.lnk", &lnk);
 	check (g_strcmp0 (lnk.net_share, "\\\\SRV\\share") == 0);
 	check (g_strcmp0 (lnk.net_path, "dir\\a.txt") == 0);
 	/* The share path is the absolute one; the mount point here isn't. */
@@ -941,30 +945,65 @@ test_write (void)
 	/* Portable on a share is the share path too, where Windows reads it. The
 	   other paths are always there now, per backlog 2026092813381440.
 	   check (lnk.net_share == NULL && lnk.local_path == NULL && lnk.relative_path == NULL); */
-	write_parts (root, "cifs/dir/a.txt", "pa.lnk", TRUE, &lnk);
+	write_parts (machine.root, "cifs/dir/a.txt", "pa.lnk", TRUE, &lnk);
 	check (g_strcmp0 (lnk.env_path, "\\\\SRV\\share\\dir\\a.txt") == 0);
 	nemo_lnk_clear (&lnk);
 
 	/* A share mounted at a folder inside it. */
 	touch (sub, "set.flac");
-	write_and_read (root, "cifs-sub/set.flac", "set.lnk", &lnk);
+	write_and_read (machine.root, "cifs-sub/set.flac", "set.lnk", &lnk);
 	check (g_strcmp0 (lnk.net_share, "\\\\other\\music") == 0);
 	check (g_strcmp0 (lnk.net_path, "Live\\set.flac") == 0);
 	nemo_lnk_clear (&lnk);
 
-	/* gvfs has its own folder of mounts. */
-	nas = g_build_filename (machine.gvfs, "smb-share:server=nas,share=media", NULL);
-	g_mkdir (nas, 0700);
-	touch (nas, "Movies/m.mkv");
-	lnk_path = g_build_filename (root, "m.lnk", NULL);
-	target = g_build_filename (nas, "Movies", "m.mkv", NULL);
-	check (nemo_lnk_write (lnk_path, target, FALSE, NULL));
-	check (nemo_lnk_read (lnk_path, &lnk));
+	g_free (cifs);
+	g_free (sub);
+	machine_clear (&machine);
+}
+
+static void
+write_on_gvfs (void)
+{
+	Machine machine;
+	NemoLnk lnk;
+
+	machine_init (&machine);
+	machine_apply (&machine);
+
+	g_free (gvfs_share (&machine, "smb-share:server=nas,share=media", "Movies/m.mkv"));
+	write_and_read (machine.root, "gvfs/smb-share:server=nas,share=media/Movies/m.mkv", "m.lnk", &lnk);
 	check (g_strcmp0 (lnk.net_share, "\\\\nas\\media") == 0);
 	check (g_strcmp0 (lnk.net_path, "Movies\\m.mkv") == 0);
 	nemo_lnk_clear (&lnk);
 
+	/* A share with a space, which gvfs escapes in the folder's name. */
+	g_free (gvfs_share (&machine, "smb-share:server=nas,share=my%20docs", "a b.txt"));
+	write_and_read (machine.root, "gvfs/smb-share:server=nas,share=my%20docs/a b.txt", "space.lnk", &lnk);
+	check (g_strcmp0 (lnk.net_share, "\\\\nas\\my docs") == 0);
+	check (g_strcmp0 (lnk.net_path, "a b.txt") == 0);
+	nemo_lnk_clear (&lnk);
+
+	machine_clear (&machine);
+}
+
+static void
+write_refused (void)
+{
+	Machine machine;
+	NemoLnk lnk;
+	char *lnk_path, *target, *before, *after;
+	gsize before_length, after_length;
+	GError *error = NULL;
+
+	machine_init (&machine);
+	machine_apply (&machine);
+
 	/* Never over something already there. */
+	touch (machine.root, "plain.txt");
+	write_and_read (machine.root, "plain.txt", "there.lnk", &lnk);
+	nemo_lnk_clear (&lnk);
+	lnk_path = g_build_filename (machine.root, "there.lnk", NULL);
+	target = g_build_filename (machine.root, "plain.txt", NULL);
 	g_assert (g_file_get_contents (lnk_path, &before, &before_length, NULL));
 	check (!nemo_lnk_write (lnk_path, target, FALSE, &error));
 	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS));
@@ -976,25 +1015,10 @@ test_write (void)
 	g_free (lnk_path);
 	g_free (target);
 
-	/* A share with a space, which gvfs escapes in the folder's name. */
-	g_free (nas);
-	nas = g_build_filename (machine.gvfs, "smb-share:server=nas,share=my%20docs", NULL);
-	g_mkdir (nas, 0700);
-	touch (nas, "a b.txt");
-	lnk_path = g_build_filename (root, "space.lnk", NULL);
-	target = g_build_filename (nas, "a b.txt", NULL);
-	check (nemo_lnk_write (lnk_path, target, FALSE, NULL));
-	check (nemo_lnk_read (lnk_path, &lnk));
-	check (g_strcmp0 (lnk.net_share, "\\\\nas\\my docs") == 0);
-	check (g_strcmp0 (lnk.net_path, "a b.txt") == 0);
-	nemo_lnk_clear (&lnk);
-	g_free (lnk_path);
-	g_free (target);
-
 	/* A name that isn't UTF-8 can't be written as UTF-16, so it's refused rather than written as a shortcut to nothing. Some file systems refuse the name first. */
-	target = g_build_filename (root, "caf\xe9.txt", NULL);
+	target = g_build_filename (machine.root, "caf\xe9.txt", NULL);
 	if (g_file_set_contents (target, "x", -1, NULL)) {
-		lnk_path = g_build_filename (root, "latin1.lnk", NULL);
+		lnk_path = g_build_filename (machine.root, "latin1.lnk", NULL);
 		check (!nemo_lnk_write (lnk_path, target, TRUE, &error));
 		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_INVALID_FILENAME));
 		g_clear_error (&error);
@@ -1006,40 +1030,56 @@ test_write (void)
 	g_free (target);
 
 	/* Nothing to point at. */
-	lnk_path = g_build_filename (root, "gone.lnk", NULL);
-	target = g_build_filename (root, "gone.txt", NULL);
+	lnk_path = g_build_filename (machine.root, "gone.lnk", NULL);
+	target = g_build_filename (machine.root, "gone.txt", NULL);
 	check (!nemo_lnk_write (lnk_path, target, FALSE, NULL));
 	check (!g_file_test (lnk_path, G_FILE_TEST_EXISTS));
 	g_free (lnk_path);
 	g_free (target);
 
-	g_free (nas);
-	g_free (cifs);
-	g_free (sub);
-	free (root);
 	machine_clear (&machine);
 }
 
 /* Home is moved into the scratch folder before anything reads it. */
 static char *home;
 
+/* Too long for the block: left out. "With nothing else, refused" went with the path choice, per backlog 2026092813381440. */
+static void
+check_too_long (const Machine *machine)
+{
+	g_autofree char *top = g_build_filename (home, "long", NULL);
+	g_autofree char *lnk_path = g_build_filename (machine->root, "long.lnk", NULL);
+	g_autoptr (GString) deep = g_string_new (top);
+	NemoLnk lnk;
+	int i;
+
+	for (i = 0; i < 30; i++) {
+		g_string_append (deep, "/abcdefghij");
+	}
+	check (g_mkdir_with_parents (deep->str, 0700) == 0);
+	/* check (!nemo_lnk_write (lnk_path, deep->str, NEMO_LNK_PORTABLE, NULL)); */
+	check (nemo_lnk_write (lnk_path, deep->str, TRUE, NULL));
+	check (nemo_lnk_read (lnk_path, &lnk));
+	check (lnk.env_path == NULL && lnk.local_path != NULL);
+	nemo_lnk_clear (&lnk);
+}
+
 static void
 test_portable (void)
 {
 	Machine machine;
 	NemoLnk lnk;
-	char *outside, *lnk_path, *target;
+	char *lnk_path, *target;
 
 	machine_init (&machine);
 	machine_apply (&machine);
-	outside = realpath (machine.root, NULL);
 
 	/* Under home: the variable Windows has for it. "And nothing else" went
 	   with the path choice, per backlog 2026092813381440.
 	   check (lnk.local_path == NULL && lnk.relative_path == NULL); */
 	touch (home, "Documents/p.txt");
 	target = g_build_filename (home, "Documents", "p.txt", NULL);
-	lnk_path = g_build_filename (outside, "p.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "p.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\Documents\\p.txt") == 0);
@@ -1049,7 +1089,7 @@ test_portable (void)
 	/* All 3: the variable is tried first, so a link copied to where the
 	   absolute path is wrong still finds it. */
 	g_free (lnk_path);
-	lnk_path = g_build_filename (outside, "all.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "all.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (lnk.env_path != NULL && lnk.local_path != NULL && lnk.relative_path != NULL);
@@ -1059,7 +1099,7 @@ test_portable (void)
 
 	/* Home itself, and a name past ASCII under it. */
 	g_free (lnk_path);
-	lnk_path = g_build_filename (outside, "home.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "home.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, home, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%") == 0);
@@ -1069,7 +1109,7 @@ test_portable (void)
 	touch (home, UNICODE_NAME);
 	target = g_build_filename (home, UNICODE_NAME, NULL);
 	g_free (lnk_path);
-	lnk_path = g_build_filename (outside, "u.lnk", NULL);
+	lnk_path = g_build_filename (machine.root, "u.lnk", NULL);
 	check (nemo_lnk_write (lnk_path, target, TRUE, NULL));
 	check (nemo_lnk_read (lnk_path, &lnk));
 	check (g_strcmp0 (lnk.env_path, "%USERPROFILE%\\" UNICODE_NAME) == 0);
@@ -1077,31 +1117,9 @@ test_portable (void)
 	nemo_lnk_clear (&lnk);
 	g_free (target);
 
-	/* Too long for the block: left out. "With nothing else, refused" went
-	   with the path choice, per backlog 2026092813381440. */
-	target = g_build_filename (home, "long", NULL);
-	g_mkdir (target, 0700);
-	{
-		GString *deep = g_string_new (target);
-		int i;
-
-		for (i = 0; i < 30; i++) {
-			g_string_append (deep, "/abcdefghij");
-			g_mkdir (deep->str, 0700);
-		}
-		g_free (lnk_path);
-		lnk_path = g_build_filename (outside, "long.lnk", NULL);
-		/* check (!nemo_lnk_write (lnk_path, deep->str, NEMO_LNK_PORTABLE, NULL)); */
-		check (nemo_lnk_write (lnk_path, deep->str, TRUE, NULL));
-		check (nemo_lnk_read (lnk_path, &lnk));
-		check (lnk.env_path == NULL && lnk.local_path != NULL);
-		nemo_lnk_clear (&lnk);
-		g_string_free (deep, TRUE);
-	}
-	g_free (target);
+	check_too_long (&machine);
 
 	g_free (lnk_path);
-	free (outside);
 	machine_clear (&machine);
 }
 
@@ -1505,7 +1523,10 @@ main (void)
 	test_resolve_share ();
 	test_resolve_dir ();
 	test_follow ();
-	test_write ();
+	write_beside ();
+	write_on_share ();
+	write_on_gvfs ();
+	write_refused ();
 	test_portable ();
 	test_expand ();
 	test_parse_env ();
