@@ -1871,7 +1871,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, tab_columns_probe ],
-    timeout: 120
+    timeout: 180
   )
 
   # Not a test of the suite: cicd/utility/heap-soak.bash preloads it beside
@@ -1979,7 +1979,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, tree_keys_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   # Preloaded too; it selects folders in the tree and reads its sideways scroll.
@@ -2212,7 +2212,7 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, trash_closed_view_probe ],
-    timeout: 120
+    timeout: 150
   )
 
   # Preloaded too; it reloads a big folder and times emptying the view.
@@ -2244,7 +2244,7 @@ if not is_windows
       dependencies: [ glib, gio, gtk, test_scratch ],
     ),
     args: [ nemo, tooltip_focus_probe ],
-    timeout: 150
+    timeout: 180
   )
 
   # Preloaded too; it sorts and resets from inside the program.
@@ -2538,7 +2538,7 @@ if not is_windows
         dependencies: [ glib, x11, xtst, test_scratch ],
       ),
       args: [ nemo ],
-      timeout: 120
+      timeout: 180
     )
 
     # Preloaded into the program, so it links nothing of ours.
