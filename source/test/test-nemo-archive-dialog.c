@@ -144,7 +144,7 @@ start_window_manager (void)
 	GdkDisplay *display = gdk_display_get_default ();
 	char *argv[] = { (char *) "openbox", NULL };
 	Display *xdisplay;
-	int i;
+	int i, limit = (int) (100 * test_slowness ());
 
 	if (g_getenv ("NEMO_TEST_OWN_DISPLAY") == NULL || !GDK_IS_X11_DISPLAY (display)) {
 		return 0;
@@ -159,7 +159,7 @@ start_window_manager (void)
 		g_print ("no openbox; the dialog has no frame here\n");
 		return 0;
 	}
-	for (i = 0; i < 100 && !has_window_manager (xdisplay); i++) {
+	for (i = 0; i < limit && !has_window_manager (xdisplay); i++) {
 		g_usleep (50000);
 	}
 	check (has_window_manager (xdisplay));

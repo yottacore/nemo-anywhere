@@ -91,14 +91,23 @@ test_defaults (void)
 static int changes = 0;
 
 static void
-count_change (NemoConfigGroup *group,
-	      const char      *key,
-	      gpointer         data)
+count_change (G_GNUC_UNUSED NemoConfigGroup *group, G_GNUC_UNUSED const char *key, G_GNUC_UNUSED gpointer data)
 {
-	(void) group;
-	(void) key;
-	(void) data;
 	changes++;
+}
+
+/* Up to 5 s for the app to see the file change, more on a slow box. */
+static void
+wait_for_change (void)
+{
+	int limit = (int) (2500 * test_slowness ());
+	int spins = 0;
+
+	while (changes == 0 && spins++ < limit) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (2000);
+	}
+	check (changes > 0);
 }
 
 static void
@@ -125,7 +134,6 @@ test_survives_a_restart (void)
 	char *text;
 	guint i;
 	gulong id;
-	int spins = 0;
 
 	if (group == NULL) {
 		return;
@@ -151,10 +159,7 @@ test_survives_a_restart (void)
 	/* And the file is watched again. */
 	changes = 0;
 	append_to_file ("preferences.show-full-path-titles: true\n");
-	while (changes == 0 && spins++ < 2500) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (2000);
-	}
+	wait_for_change ();
 	check (nemo_config_get_boolean (prefs, "show-full-path-titles"));
 	g_signal_handler_disconnect (prefs, id);
 
@@ -261,41 +266,25 @@ check_old_boxes (const char   *store,
 	clear_link_keys (group);
 	nemo_config_flush ();
 
-	/* Written into the file, as an older release or a hand edit left it,
-	   then read back when the app sees the file change. */
+	/* Written into the file, as an older release or a hand edit left it, then read back when the app sees the file change. */
 	if (store != NULL || follow != NULL) {
-		char *path = nemo_config_get_path ();
-		char *text = NULL;
-		GString *more;
+		GString *lines = g_string_new (NULL);
 		gulong id;
-		int spins = 0;
 
-		check (g_file_get_contents (path, &text, NULL, NULL));
-		more = g_string_new (text);
 		if (store != NULL) {
-			g_string_append_printf (more, "%s.%s: %s\n", NEMO_ARCHIVE_COMMANDS_GROUP,
-						NEMO_ARCHIVE_STATE_KEY_STORE_LINKS,
-						strcmp (store, "on") == 0 ? "true" : "false");
+			g_string_append_printf (lines, "%s.%s: %s\n", NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_STATE_KEY_STORE_LINKS, strcmp (store, "on") == 0 ? "true" : "false");
 		}
 		if (follow != NULL) {
-			g_string_append_printf (more, "%s.%s: %s\n", NEMO_ARCHIVE_COMMANDS_GROUP,
-						NEMO_ARCHIVE_STATE_KEY_FOLLOW_LINKS,
-						strcmp (follow, "on") == 0 ? "true" : "false");
+			g_string_append_printf (lines, "%s.%s: %s\n", NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_STATE_KEY_FOLLOW_LINKS, strcmp (follow, "on") == 0 ? "true" : "false");
 		}
 
 		changes = 0;
 		id = g_signal_connect (group, "changed", G_CALLBACK (count_change), NULL);
-		check (g_file_set_contents (path, more->str, (gssize) more->len, NULL));
-		while (changes == 0 && spins++ < 2500) {
-			g_main_context_iteration (NULL, FALSE);
-			g_usleep (2000);
-		}
-		check (changes > 0);
+		append_to_file (lines->str);
+		wait_for_change ();
 		g_signal_handler_disconnect (group, id);
 
-		g_string_free (more, TRUE);
-		g_free (text);
-		g_free (path);
+		g_string_free (lines, TRUE);
 	}
 
 	nemo_archive_link_options_load (&options);
