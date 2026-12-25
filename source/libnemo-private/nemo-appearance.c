@@ -94,9 +94,14 @@ static gboolean         applying;
  * separately, refreshed only when the change came from outside. */
 static gboolean         desktop_dark;
 
-/* Whether we set the name, which pins it over the platform's. */
-static gboolean         gtk_theme_pinned;
-static gboolean         icon_theme_pinned;
+static struct {
+	const char *key;	/* our setting */
+	const char *prop;	/* what GTK reads */
+	gboolean    pinned;	/* we set the property, which puts it over the platform's */
+} theme_names[] = {
+	[NEMO_THEME_KIND_WIDGET] = { NEMO_PREFERENCES_APPEARANCE_GTK_THEME, "gtk-theme-name", FALSE },
+	[NEMO_THEME_KIND_ICON]   = { NEMO_PREFERENCES_APPEARANCE_ICON_THEME, "gtk-icon-theme-name", FALSE },
+};
 
 /* Where the widget theme in force came from - installed, drop-in, or inside
  * the binary. Reported in the one debug line this box can check a launch by. */
@@ -901,6 +906,15 @@ clear_dropin_provider (void)
 	g_clear_object (&dropin_provider);
 }
 
+/* Takes over @provider, in place of the last sheet. */
+static void
+use_sheet (GtkCssProvider *provider)
+{
+	clear_dropin_provider ();
+	dropin_provider = provider;
+	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (), GTK_STYLE_PROVIDER (provider), DROPIN_THEME_PRIORITY);
+}
+
 /* Find @name among our roots and load its sheet directly. */
 static gboolean
 load_dropin_widget_theme (const char *name, gboolean dark)
@@ -910,8 +924,9 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 	build_theme_roots ();
 
 	for (r = 0; theme_roots != NULL && theme_roots[r] != NULL; r++) {
-		char     *css;
-		gboolean  ok;
+		GtkCssProvider *provider;
+		char           *css;
+		gboolean        ok;
 
 		css = g_build_filename (theme_roots[r], THEME_SUBDIR, name, "gtk-3.0",
 					dark ? "gtk-dark.css" : "gtk.css", NULL);
@@ -927,19 +942,16 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 			continue;
 		}
 
-		clear_dropin_provider ();
-		dropin_provider = gtk_css_provider_new ();
-		ok = gtk_css_provider_load_from_path (dropin_provider, css, NULL);
+		provider = gtk_css_provider_new ();
+		ok = gtk_css_provider_load_from_path (provider, css, NULL);
 		g_free (css);
 
 		if (!ok) {
-			g_clear_object (&dropin_provider);
+			g_object_unref (provider);
 			return FALSE;
 		}
 
-		gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-							   GTK_STYLE_PROVIDER (dropin_provider),
-							   DROPIN_THEME_PRIORITY);
+		use_sheet (provider);
 		return TRUE;
 	}
 
@@ -952,7 +964,8 @@ load_dropin_widget_theme (const char *name, gboolean dark)
 static gboolean
 load_bundled_widget_theme (const char *name, gboolean dark)
 {
-	char *path;
+	GtkCssProvider *provider;
+	char           *path;
 
 	path = g_strconcat (BUNDLE_WIDGETS "/", name, "/gtk-3.0/",
 			    dark ? "gtk-dark.css" : "gtk.css", NULL);
@@ -967,14 +980,11 @@ load_bundled_widget_theme (const char *name, gboolean dark)
 		return FALSE;
 	}
 
-	clear_dropin_provider ();
-	dropin_provider = gtk_css_provider_new ();
-	gtk_css_provider_load_from_resource (dropin_provider, path);
+	provider = gtk_css_provider_new ();
+	gtk_css_provider_load_from_resource (provider, path);
 	g_free (path);
 
-	gtk_style_context_add_provider_for_screen (gdk_screen_get_default (),
-						   GTK_STYLE_PROVIDER (dropin_provider),
-						   DROPIN_THEME_PRIORITY);
+	use_sheet (provider);
 	return TRUE;
 }
 
@@ -1035,24 +1045,97 @@ reset_without_leak (GtkSettings *settings, const char *prop)
 	gtk_settings_reset_property (settings, prop);
 }
 
-/* What the platform names for @prop - the Windows bundle in its settings.ini,
- * a desktop through XSETTINGS or its own store. Setting the property ourselves
- * pins it above all of those, so GTK stops following the desktop. Resetting it
- * hands it back, and the read that follows is the desktop's answer right now.
- * Only when pinned, since a reset reloads the theme even for the same name.
+/* The theme to apply for @kind, the picked one or else what the platform names: the Windows bundle in its settings.ini, a desktop through XSETTINGS or its own store. Setting the property ourselves pins it above all of those, so GTK stops following the desktop. Resetting it hands it back, and the read that follows is the desktop's answer right now. Only when pinned, since a reset reloads the theme even for the same name.
  * Returns: (transfer full): free with g_free */
 static char *
-platform_theme_name (GtkSettings *settings, const char *prop, gboolean *pinned)
+name_to_apply (GtkSettings *settings, NemoThemeKind kind, gboolean *picked)
 {
+	char *wanted = nemo_config_get_string (nemo_appearance_preferences, theme_names[kind].key);
 	char *name = NULL;
 
-	if (*pinned) {
-		reset_without_leak (settings, prop);
-		*pinned = FALSE;
+	*picked = wanted != NULL && wanted[0] != '\0';
+	if (*picked) {
+		name = nemo_appearance_theme_for_mode (kind, wanted);
+	} else {
+		if (theme_names[kind].pinned) {
+			reset_without_leak (settings, theme_names[kind].prop);
+			theme_names[kind].pinned = FALSE;
+		}
+		g_object_get (settings, theme_names[kind].prop, &name, NULL);
 	}
-	g_object_get (settings, prop, &name, NULL);
+	g_free (wanted);
 
 	return name;
+}
+
+static void
+pin_name (GtkSettings *settings, NemoThemeKind kind, const char *name)
+{
+	g_object_set (settings, theme_names[kind].prop, name, NULL);
+	theme_names[kind].pinned = TRUE;
+}
+
+/* The app's own default isn't "do nothing": the Windows bundle names a theme of its own in settings.ini, and that theme lives inside the binary. So the platform's answer goes through exactly the same loaders as an explicit choice - on a desktop that already has its theme installed the first of them matches and nothing changes. */
+static void
+apply_widget_theme (GtkSettings *settings, gboolean dark)
+{
+	gboolean  picked;
+	char     *name = name_to_apply (settings, NEMO_THEME_KIND_WIDGET, &picked);
+
+	widget_theme_source = "none";
+	if (name == NULL || name[0] == '\0') {
+		clear_dropin_provider ();
+	} else if (gtk_knows_widget_theme (name)) {
+		clear_dropin_provider ();
+		if (picked) {
+			pin_name (settings, NEMO_THEME_KIND_WIDGET, name);
+		}
+		widget_theme_source = "installed";
+	} else if (load_dropin_widget_theme (name, dark)) {
+		widget_theme_source = "drop-in";
+	} else if (load_bundled_widget_theme (name, dark)) {
+		widget_theme_source = "bundled";
+	} else {
+		/* Without this the sheet from the last choice that did resolve stays on screen, so a bad name looks like nothing happened. */
+		clear_dropin_provider ();
+		g_warning ("appearance: widget theme \"%s\" not found", name);
+	}
+
+	if (strcmp (widget_theme_source, "installed") != 0) {
+		pin_name (settings, NEMO_THEME_KIND_WIDGET, BASE_WIDGET_THEME);
+	}
+	g_free (name);
+}
+
+static void
+apply_icon_theme (GtkSettings *settings)
+{
+	gboolean  picked;
+	char     *name = name_to_apply (settings, NEMO_THEME_KIND_ICON, &picked);
+
+	/* Our folders are on the icon search path, so any name works unpinned. */
+	push_bundled_icon_paths (name);
+	if (picked && name != NULL && name[0] != '\0') {
+		pin_name (settings, NEMO_THEME_KIND_ICON, gtk_name_for_icon_theme (name));
+	}
+	g_free (name);
+}
+
+/* What GTK was handed, which is the only way to check the chain on a box that can't show a window. G_MESSAGES_DEBUG="Nemo Anywhere" to see it. */
+static void
+log_applied (GtkSettings *settings, gboolean dark)
+{
+	char *gtk_theme = NULL;
+	char *icon_theme = NULL;
+
+	g_object_get (settings, theme_names[NEMO_THEME_KIND_WIDGET].prop, &gtk_theme, theme_names[NEMO_THEME_KIND_ICON].prop, &icon_theme, NULL);
+	g_debug ("appearance: %s, widget theme \"%s\" (%s), icon theme \"%s\"",
+		 dark ? "dark" : "light",
+		 gtk_theme != NULL ? gtk_theme : "",
+		 widget_theme_source,
+		 icon_theme != NULL ? icon_theme : "");
+	g_free (gtk_theme);
+	g_free (icon_theme);
 }
 
 static void
@@ -1060,99 +1143,21 @@ apply_appearance (void)
 {
 	GtkSettings *settings = gtk_settings_get_default ();
 	gboolean     dark;
-	char        *wanted;
-	char        *resolved;
-	gboolean     picked;
 
 	if (settings == NULL || applying) {
 		return;
 	}
 
-	/* system_prefers_dark () reads back the property we are about to write,
-	 * so settle the mode before touching it. */
+	/* system_prefers_dark () reads back the property we are about to write, so settle the mode before touching it. */
 	dark = nemo_appearance_is_dark ();
 
 	applying = TRUE;
-
 	g_object_set (settings, "gtk-application-prefer-dark-theme", dark, NULL);
-
-	/* The app's own default isn't "do nothing": the Windows bundle names a theme
-	 * of its own in settings.ini, and that theme lives inside the binary. So
-	 * the platform's answer goes through exactly the same loaders as an
-	 * explicit choice - on a desktop that already has its theme installed the
-	 * first of them matches and nothing changes. */
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 NEMO_PREFERENCES_APPEARANCE_GTK_THEME);
-	picked = wanted != NULL && wanted[0] != '\0';
-	resolved = picked
-		? nemo_appearance_theme_for_mode (NEMO_THEME_KIND_WIDGET, wanted)
-		: platform_theme_name (settings, "gtk-theme-name", &gtk_theme_pinned);
-
-	widget_theme_source = "none";
-	if (resolved == NULL || resolved[0] == '\0') {
-		clear_dropin_provider ();
-	} else if (gtk_knows_widget_theme (resolved)) {
-		clear_dropin_provider ();
-		if (picked) {
-			g_object_set (settings, "gtk-theme-name", resolved, NULL);
-			gtk_theme_pinned = TRUE;
-		}
-		widget_theme_source = "installed";
-	} else if (load_dropin_widget_theme (resolved, dark)) {
-		widget_theme_source = "drop-in";
-	} else if (load_bundled_widget_theme (resolved, dark)) {
-		widget_theme_source = "bundled";
-	} else {
-		/* Without this the sheet from the last choice that did resolve
-		 * stays on screen, so a bad name looks like nothing happened. */
-		clear_dropin_provider ();
-		g_warning ("appearance: widget theme \"%s\" not found", resolved);
-	}
-
-	if (strcmp (widget_theme_source, "installed") != 0) {
-		g_object_set (settings, "gtk-theme-name", BASE_WIDGET_THEME, NULL);
-		gtk_theme_pinned = TRUE;
-	}
-	g_free (resolved);
-	g_free (wanted);
-
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 NEMO_PREFERENCES_APPEARANCE_ICON_THEME);
-	picked = wanted != NULL && wanted[0] != '\0';
-	resolved = picked
-		? nemo_appearance_theme_for_mode (NEMO_THEME_KIND_ICON, wanted)
-		: platform_theme_name (settings, "gtk-icon-theme-name", &icon_theme_pinned);
-
-	/* Our folders are on the icon search path, so any name works unpinned. */
-	push_bundled_icon_paths (resolved);
-	if (picked && resolved != NULL && resolved[0] != '\0') {
-		g_object_set (settings, "gtk-icon-theme-name", gtk_name_for_icon_theme (resolved), NULL);
-		icon_theme_pinned = TRUE;
-	}
-	g_free (resolved);
-	g_free (wanted);
-
+	apply_widget_theme (settings, dark);
+	apply_icon_theme (settings);
 	applying = FALSE;
 
-	/* What GTK was handed, which is the only way to check the chain on a
-	 * box that can't show a window. G_MESSAGES_DEBUG="Nemo Anywhere" to see it. */
-	{
-		char *gtk_theme = NULL;
-		char *icon_theme = NULL;
-
-		g_object_get (settings,
-			      "gtk-theme-name", &gtk_theme,
-			      "gtk-icon-theme-name", &icon_theme,
-			      NULL);
-		g_debug ("appearance: %s, widget theme \"%s\" (%s), icon theme \"%s\"",
-			 dark ? "dark" : "light",
-			 gtk_theme != NULL ? gtk_theme : "",
-			 widget_theme_source,
-			 icon_theme != NULL ? icon_theme : "");
-		g_free (gtk_theme);
-		g_free (icon_theme);
-	}
-
+	log_applied (settings, dark);
 	gtk_style_context_reset_widgets (gdk_screen_get_default ());
 }
 
@@ -1190,17 +1195,15 @@ prefer_dark_notify_cb (GObject *settings, G_GNUC_UNUSED GParamSpec *pspec, G_GNU
 static void
 desktop_theme_notify_cb (GObject *settings, GParamSpec *pspec, G_GNUC_UNUSED gpointer user_data)
 {
-	gboolean  icons = strcmp (pspec->name, "gtk-icon-theme-name") == 0;
-	char     *wanted;
-	char     *name = NULL;
+	NemoThemeKind  kind = strcmp (pspec->name, theme_names[NEMO_THEME_KIND_ICON].prop) == 0 ? NEMO_THEME_KIND_ICON : NEMO_THEME_KIND_WIDGET;
+	char          *wanted;
+	char          *name = NULL;
 
 	if (applying) {
 		return;
 	}
 
-	wanted = nemo_config_get_string (nemo_appearance_preferences,
-					 icons ? NEMO_PREFERENCES_APPEARANCE_ICON_THEME
-					       : NEMO_PREFERENCES_APPEARANCE_GTK_THEME);
+	wanted = nemo_config_get_string (nemo_appearance_preferences, theme_names[kind].key);
 	if (wanted != NULL && wanted[0] != '\0') {
 		g_free (wanted);
 		return;
@@ -1208,7 +1211,7 @@ desktop_theme_notify_cb (GObject *settings, GParamSpec *pspec, G_GNUC_UNUSED gpo
 	g_free (wanted);
 
 	g_object_get (settings, pspec->name, &name, NULL);
-	if (icons) {
+	if (kind == NEMO_THEME_KIND_ICON) {
 		push_bundled_icon_paths (name);
 	} else if (name != NULL && name[0] != '\0' && !gtk_knows_widget_theme (name)) {
 		apply_appearance ();
