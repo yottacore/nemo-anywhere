@@ -35,16 +35,17 @@
  * check goes to $NEMO_TREE_KEYS_OUT, and "done" at the end. */
 
 #include <stdio.h>
-#include <string.h>
 
 #include <gtk/gtk.h>
 #include <gdk/gdkkeysyms.h>
 #include <glib/gstdio.h>
 
+#include "test-probe-tree.h"
+#include "test-probe-view.h"
 #include "test-probe.h"
 
 static FILE       *out;
-static const char *folder_name;
+static char       *folder_name;
 static GtkWidget  *window;
 static GtkTreeView *tree;
 static int         step;
@@ -55,132 +56,65 @@ static char       *title_before;
 static void
 report (gboolean passed, const char *what)
 {
-	fprintf (out, "%s %s\n", passed ? "ok" : "FAIL", what);
-	fflush (out);
-}
-
-static void
-finish (void)
-{
-	fprintf (out, "done\n");
-	fflush (out);
+	test_probe_report (out, passed, what);
 }
 
 static gboolean
-is_a (GtkWidget *widget, const char *type_name)
+title_starts (const char *name)
 {
-	GType type = g_type_from_name (type_name);
+	const char *title = gtk_window_get_title (GTK_WINDOW (window));
 
-	return type != 0 && widget != NULL && g_type_is_a (G_OBJECT_TYPE (widget), type);
-}
-
-typedef struct {
-	const char *type_name;
-	GtkWidget  *found;
-} Find;
-
-static void
-find_cb (GtkWidget *widget, gpointer data)
-{
-	Find *find = data;
-
-	if (find->found != NULL) {
-		return;
-	}
-	if (is_a (widget, find->type_name) && gtk_widget_get_mapped (widget)) {
-		find->found = widget;
-	} else if (GTK_IS_CONTAINER (widget)) {
-		gtk_container_forall (GTK_CONTAINER (widget), find_cb, data);
-	}
-}
-
-static GtkWidget *
-find_widget (GtkWidget *within, const char *type_name)
-{
-	Find find = { type_name, NULL };
-
-	find_cb (within, &find);
-	return find.found;
-}
-
-static GtkTreeView *
-folder_tree (void)
-{
-	GtkWidget *side = find_widget (window, "FMTreeView");
-	GtkWidget *found = side != NULL ? find_widget (side, "GtkTreeView") : NULL;
-
-	return GTK_IS_TREE_VIEW (found) ? GTK_TREE_VIEW (found) : NULL;
+	return title != NULL && g_str_has_prefix (title, name);
 }
 
 /* The list view's rows, once the folder in the title has loaded. */
-static GtkTreeView *
+static GtkWidget *
 list (void)
 {
-	GtkWidget *view = find_widget (window, "NemoView");
-	GtkWidget *child = view != NULL ? gtk_bin_get_child (GTK_BIN (view)) : NULL;
-
-	return GTK_IS_TREE_VIEW (child) && gtk_widget_get_mapped (child) ? GTK_TREE_VIEW (child) : NULL;
+	return test_probe_view (window, TRUE);
 }
 
 static int
 list_count (void)
 {
-	GtkTreeView *view = list ();
-	GtkTreeModel *model = view != NULL ? gtk_tree_view_get_model (view) : NULL;
+	GtkWidget *view = list ();
 
-	return model != NULL ? gtk_tree_model_iter_n_children (model, NULL) : 0;
+	return view != NULL ? test_probe_item_count (view) : 0;
 }
 
 static int
 list_selected (void)
 {
-	GtkTreeView *view = list ();
+	GtkWidget *view = list ();
 
-	return view != NULL ? gtk_tree_selection_count_selected_rows (gtk_tree_view_get_selection (view)) : -1;
-}
-
-/* The first row named so, depth first; the display name is column 0. */
-static gboolean
-find_row (GtkTreeModel *model, GtkTreeIter *parent, const char *name, GtkTreeIter *found)
-{
-	GtkTreeIter iter;
-	gboolean more;
-
-	for (more = gtk_tree_model_iter_children (model, &iter, parent); more;
-	     more = gtk_tree_model_iter_next (model, &iter)) {
-		char *text = NULL;
-		gboolean match;
-
-		gtk_tree_model_get (model, &iter, 0, &text, -1);
-		match = g_strcmp0 (text, name) == 0;
-		g_free (text);
-		if (match) {
-			*found = iter;
-			return TRUE;
-		}
-		if (find_row (model, &iter, name, found)) {
-			return TRUE;
-		}
-	}
-	return FALSE;
+	return view != NULL ? gtk_tree_selection_count_selected_rows (gtk_tree_view_get_selection (GTK_TREE_VIEW (view))) : -1;
 }
 
 static GtkTreePath *
 tree_row (const char *name)
 {
-	GtkTreeModel *model = gtk_tree_view_get_model (tree);
-	GtkTreeIter iter;
-
-	if (model == NULL || !find_row (model, NULL, name, &iter)) {
-		return NULL;
-	}
-	return gtk_tree_model_get_path (model, &iter);
+	return test_probe_tree_row (tree, name);
 }
 
 static gboolean
 tree_selected_is (GtkTreePath *path)
 {
-	return path != NULL && gtk_tree_selection_path_is_selected (gtk_tree_view_get_selection (tree), path);
+	return test_probe_tree_selected (tree, path);
+}
+
+/* FALSE when it isn't in the tree. */
+static gboolean
+click_row (const char *name)
+{
+	GtkTreePath *path = tree_row (name);
+
+	if (path == NULL) {
+		return FALSE;
+	}
+	test_probe_click_tree (tree, path);
+	gtk_tree_path_free (path);
+
+	return TRUE;
 }
 
 static gboolean
@@ -251,47 +185,6 @@ key (guint keyval, GdkModifierType modifiers)
 	test_probe_key (window, GDK_KEY_RELEASE, keyval, modifiers);
 }
 
-static void
-send (GdkWindow *window_for, GdkEventType type, double x, double y, guint state)
-{
-	GdkSeat *seat = gdk_display_get_default_seat (gdk_window_get_display (window_for));
-	GdkEvent *event = gdk_event_new (type);
-	int origin_x, origin_y;
-
-	gdk_window_get_origin (window_for, &origin_x, &origin_y);
-	gdk_device_warp (gdk_seat_get_pointer (seat), gdk_window_get_screen (window_for),
-			 origin_x + (int) x, origin_y + (int) y);
-	event->button.window = g_object_ref (window_for);
-	/* the server's clock, near enough: X reads a time far behind it as one ahead */
-	event->button.time = (guint32) (g_get_monotonic_time () / 1000);
-	event->button.x = x;
-	event->button.y = y;
-	event->button.x_root = origin_x + x;
-	event->button.y_root = origin_y + y;
-	event->button.button = 1;
-	event->button.state = state;
-	gdk_event_set_device (event, gdk_seat_get_pointer (seat));
-	gtk_main_do_event (event);
-	gdk_event_free (event);
-}
-
-/* Frees path. */
-static gboolean
-click_tree_path (GtkTreePath *path)
-{
-	GdkWindow *bin = gtk_tree_view_get_bin_window (tree);
-	GdkRectangle area;
-
-	if (path == NULL) {
-		return FALSE;
-	}
-	gtk_tree_view_get_cell_area (tree, path, gtk_tree_view_get_expander_column (tree), &area);
-	gtk_tree_path_free (path);
-	send (bin, GDK_BUTTON_PRESS, area.x + 30, area.y + area.height / 2, 0);
-	send (bin, GDK_BUTTON_RELEASE, area.x + 30, area.y + area.height / 2, GDK_BUTTON1_MASK);
-	return TRUE;
-}
-
 /* Whether the clipboard has that one file and nothing else. It says what's there when not. */
 static gboolean
 clipboard_has (const char *path)
@@ -342,45 +235,30 @@ title_changed (void)
 static gboolean
 home_settled (void)
 {
-	GtkTreeView *view = list ();
-	GtkTreeModel *model = view != NULL ? gtk_tree_view_get_model (view) : NULL;
-
-	return title_changed () && model != NULL && list_count () >= 4 && waited >= 15;
+	return title_changed () && list_count () >= 4 && waited >= 15;
 }
 
+/* And nothing else is. */
 static gboolean
 folder_row_selected (void)
 {
-	GtkTreeView *view = list ();
-	GtkTreeModel *model = view != NULL ? gtk_tree_view_get_model (view) : NULL;
+	GtkWidget *view = list ();
+	GtkTreeModel *model = view != NULL ? gtk_tree_view_get_model (GTK_TREE_VIEW (view)) : NULL;
 	GList *rows, *l;
 	gboolean found = FALSE;
 
 	if (model == NULL) {
 		return FALSE;
 	}
-	rows = gtk_tree_selection_get_selected_rows (gtk_tree_view_get_selection (view), NULL);
-	for (l = rows; l != NULL; l = l->next) {
+	rows = gtk_tree_selection_get_selected_rows (gtk_tree_view_get_selection (GTK_TREE_VIEW (view)), NULL);
+	for (l = rows; l != NULL && !found; l = l->next) {
 		GtkTreeIter iter;
-		GValue value = G_VALUE_INIT;
 
-		if (gtk_tree_model_get_iter (model, &iter, l->data)) {
-			/* The list model's own columns aren't ours to name; find
-			   the display name among its strings. */
-			int c;
-
-			for (c = 0; c < gtk_tree_model_get_n_columns (model) && !found; c++) {
-				if (gtk_tree_model_get_column_type (model, c) != G_TYPE_STRING) {
-					continue;
-				}
-				gtk_tree_model_get_value (model, &iter, c, &value);
-				found = G_VALUE_HOLDS_STRING (&value) &&
-					g_strcmp0 (g_value_get_string (&value), folder_name) == 0;
-				g_value_unset (&value);
-			}
-		}
+		/* The list model's own columns aren't ours to name. */
+		found = gtk_tree_model_get_iter (model, &iter, l->data) && test_probe_row_has_text (model, &iter, folder_name);
 	}
 	g_list_free_full (rows, (GDestroyNotify) gtk_tree_path_free);
+
 	return found && list_selected () == 1;
 }
 
@@ -410,7 +288,7 @@ menu_item (const char *action_name)
 	GtkWidget *found = NULL;
 
 	for (l = toplevels; l != NULL && found == NULL; l = l->next) {
-		GtkWidget *menu = gtk_widget_get_mapped (l->data) ? find_widget (l->data, "GtkMenu") : NULL;
+		GtkWidget *menu = gtk_widget_get_mapped (l->data) ? test_probe_find (l->data, "GtkMenu", TRUE) : NULL;
 
 		if (menu == NULL) {
 			continue;
@@ -438,26 +316,17 @@ steps (void)
 
 	switch (step) {
 	case 0: {
-		GList *toplevels = gtk_window_list_toplevels ();
-		GList *l;
-		const char *title;
-
-		for (l = toplevels; l != NULL; l = l->next) {
-			if (is_a (l->data, "NemoWindow") && gtk_widget_get_mapped (l->data)) {
-				window = l->data;
-			}
-		}
-		g_list_free (toplevels);
-		title = window != NULL ? gtk_window_get_title (GTK_WINDOW (window)) : NULL;
-		if (title == NULL || !g_str_has_prefix (title, folder_name) || list_count () < 3 ||
-		    (tree = folder_tree ()) == NULL || waited < 10 || (path = folder_row_ready ()) == NULL) {
+		window = test_probe_window ("NemoWindow");
+		if (window == NULL || !title_starts (folder_name) || list_count () < 3 ||
+		    (tree = test_probe_folder_tree (window)) == NULL || waited < 10 || (path = folder_row_ready ()) == NULL) {
 			return FALSE;
 		}
-		gtk_tree_selection_select_all (gtk_tree_view_get_selection (list ()));
+		gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
 		report (list_selected () == list_count (), "everything in the folder is selected");
 		note_title ();
 		gtk_tree_path_up (path);
-		click_tree_path (path);
+		test_probe_click_tree (tree, path);
+		gtk_tree_path_free (path);
 		break;
 	}
 	case 1:
@@ -467,7 +336,7 @@ steps (void)
 		report (list_selected () == 0,
 			"a click on its parent in the tree leaves nothing selected in the content view");
 		note_title ();
-		if (!click_tree_path (tree_row (folder_name))) {
+		if (!click_row (folder_name)) {
 			report (FALSE, "the folder is in the tree");
 		}
 		break;
@@ -475,7 +344,7 @@ steps (void)
 		if (!title_changed () || list_count () < 3) {
 			return FALSE;
 		}
-		gtk_widget_grab_focus (GTK_WIDGET (list ()));
+		gtk_widget_grab_focus (list ());
 		note_title ();
 		key (GDK_KEY_Up, GDK_MOD1_MASK);
 		break;
@@ -485,7 +354,7 @@ steps (void)
 		}
 		report (folder_row_selected (), "Alt+Up still selects the folder just left");
 		note_title ();
-		click_tree_path (tree_row (folder_name));
+		click_row (folder_name);
 		break;
 	case 4:
 		if (!title_changed () || list_count () < 3 || waited < 10 ||
@@ -512,7 +381,7 @@ steps (void)
 			return FALSE;
 		}
 		report (list_selected () == 0, "which leaves nothing selected in the content view either");
-		gtk_tree_selection_select_all (gtk_tree_view_get_selection (list ()));
+		gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
 		gtk_widget_grab_focus (GTK_WIDGET (tree));
 		break;
 	case 6:
@@ -526,7 +395,7 @@ steps (void)
 	case 7:
 		report (clipboard_has (g_get_home_dir ()), "Ctrl+C in the tree copies its folder, not the content view's selection");
 		note_title ();
-		if (!click_tree_path (tree_row (folder_name))) {
+		if (!click_row (folder_name)) {
 			report (FALSE, "the folder is in the tree again");
 		}
 		break;
@@ -592,7 +461,7 @@ steps (void)
 		if (!title_changed ()) {
 			return FALSE;
 		}
-		report (g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "alpha"), "which opens it");
+		report (title_starts ("alpha"), "which opens it");
 		/* From the focus on the folder, Up selects the row above it. From the selection it would select the folder. */
 		path = tree_row (folder_name);
 		parent = gtk_tree_path_copy (path);
@@ -625,7 +494,8 @@ steps (void)
 		}
 		note_title ();
 		gtk_tree_view_expand_to_path (tree, path);
-		click_tree_path (path);
+		test_probe_click_tree (tree, path);
+		gtk_tree_path_free (path);
 		break;
 	case 14: {
 		GtkWidget *focus;
@@ -690,7 +560,7 @@ steps (void)
 		if ((!renamed || !title_changed ()) && waited < 60) {
 			return FALSE;
 		}
-		report (renamed && g_str_has_prefix (gtk_window_get_title (GTK_WINDOW (window)), "gamma"),
+		report (renamed && title_starts ("gamma"),
 			"Enter renames it, and the window follows");
 		old_path = g_build_filename (g_get_home_dir (), folder_name, "alpha", NULL);
 		new_path = g_build_filename (g_get_home_dir (), folder_name, "aardvark", NULL);
@@ -766,19 +636,19 @@ steps (void)
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
-	if (++waited > 100) {
+	if (++waited > test_probe_limit (100)) {
 		char *line = g_strdup_printf ("timed out at step %d", step);
 
 		report (FALSE, line);
 		g_free (line);
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	if (!steps ()) {
 		return G_SOURCE_CONTINUE;
 	}
 	if (step == 19) {
-		finish ();
+		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
 	step++;
@@ -789,19 +659,12 @@ tick (G_GNUC_UNUSED gpointer data)
 __attribute__((constructor)) static void
 probe_start (void)
 {
-	const char *path = g_getenv ("NEMO_TREE_KEYS_OUT");
-
-	folder_name = g_getenv ("NEMO_TREE_KEYS_FOLDER");
-	if (path == NULL || folder_name == NULL) {
+	folder_name = g_strdup (g_getenv ("NEMO_TREE_KEYS_FOLDER"));
+	if (folder_name == NULL) {
 		return;
 	}
-	// codeql[cpp/world-writable-file-creation] a test's own scratch file
-	out = fopen (path, "w");
-	if (out == NULL) {
-		return;
+	out = test_probe_open ("NEMO_TREE_KEYS_OUT");
+	if (out != NULL) {
+		g_timeout_add (100, tick, NULL);
 	}
-	/* a helper the program starts would load this again and empty the file */
-	g_unsetenv ("NEMO_TREE_KEYS_OUT");
-	g_unsetenv ("LD_PRELOAD");
-	g_timeout_add (100, tick, NULL);
 }
