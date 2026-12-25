@@ -2516,7 +2516,7 @@ if not is_windows
       dependencies: [ gtk, test_scratch ],
     ),
     args: [ nemo, tab_move_probe ],
-    timeout: 180
+    timeout: 300
   )
   test('ddgh6 Menus freed after closing test',
     executable('test-nemo-menus-freed',

@@ -28,27 +28,40 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "test-bus.h"
+#include "test-preload.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
 #define COMPACT_VIEW "OAFIID:Nemo_File_Manager_Compact_View"
 
+/* A started copy of the program, and its one window. */
+typedef struct {
+	GPid    pid;	/* 0 once it has ended */
+	char   *name;	/* its unique one on the bus */
+	guint32 id;	/* the window's */
+	char   *log;	/* the file with what it prints on stderr, or NULL */
+} Copy;
+
+/* The copies that stay up from one case to the next, and what they show. */
+typedef struct {
+	Copy  alpha, beta;
+	Copy  third;	/* beta's folder, moved out to a window of its own */
+	Copy  torn;	/* started by beta's copy, for the tab dragged off it */
+	char *alpha_dir, *beta_dir, *gamma_dir, *delta_dir, *epsilon_dir;
+	char *picked;	/* the file selected in alpha */
+	char *kept;	/* and in beta */
+} Tabs;
+
+static const char *exe;
 static GDBusConnection *bus;
-static char *probe_dir;
+static char *probe_dir;	/* NULL when the copies have no probe */
 
-static GPid
-launch (char **argv)
+static void
+fail (const char *what)
 {
-	GPid pid = 0;
-	GError *error = NULL;
-
-	if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
-	                    NULL, NULL, &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_error_free (error);
-	}
-
-	return pid;
+	g_printerr ("FAIL %s\n", what);
+	failures++;
 }
 
 static void
@@ -62,15 +75,14 @@ to_log (gpointer data)
 	}
 }
 
-/* The same, with what the copy prints on stderr kept in a file. */
+/* envp can be NULL, for this process's own. With a log_path, what the copy prints on stderr is kept there. */
 static GPid
-launch_logged (char **argv, const char *log_path)
+launch (char **argv, char **envp, const char *log_path)
 {
 	GPid pid = 0;
 	GError *error = NULL;
 
-	if (!g_spawn_async (NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
-	                    to_log, (gpointer) log_path, &pid, &error)) {
+	if (!g_spawn_async (NULL, argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, log_path != NULL ? to_log : NULL, (gpointer) log_path, &pid, &error)) {
 		g_printerr ("spawn: %s\n", error->message);
 		g_error_free (error);
 	}
@@ -78,13 +90,34 @@ launch_logged (char **argv, const char *log_path)
 	return pid;
 }
 
+/* On that folder. log is the name of its log file, or NULL for none. */
+static void
+start_copy (Copy *copy, const char *geometry, const char *folder, const char *log)
+{
+	g_autofree char *size = g_strconcat ("--geometry=", geometry, NULL);
+	char *argv[] = { (char *) exe, size, (char *) folder, NULL };
+
+	copy->log = log != NULL ? g_build_filename (probe_dir, log, NULL) : NULL;
+	copy->pid = launch (argv, NULL, copy->log);
+	check (copy->pid > 0);
+}
+
+static void
+stop_copy (Copy *copy)
+{
+	test_stop (copy->pid);
+	copy->pid = 0;
+	g_clear_pointer (&copy->name, g_free);
+	g_clear_pointer (&copy->log, g_free);
+}
+
 /* Waits for the copy to end on its own. FALSE if it is still running. */
 static gboolean
 wait_exit (GPid pid, int seconds, int *status)
 {
-	int i;
+	gint64 end = test_deadline (seconds);
 
-	for (i = 0; i < seconds * 10; i++) {
+	while (g_get_monotonic_time () < end) {
 		if (waitpid (pid, status, WNOHANG) == pid) {
 			return TRUE;
 		}
@@ -94,100 +127,53 @@ wait_exit (GPid pid, int seconds, int *status)
 	return FALSE;
 }
 
-static gboolean
-alive (GPid pid)
+/* Every copy in the queue for the name, by its unique name. Returns: (transfer full): free with g_strfreev */
+static char **
+queued (void)
 {
-	int status;
+	GVariant *reply = test_bus_ask (bus, "ListQueuedOwners", "org.NemoAnywhere", "(as)");
+	char **names = NULL;
 
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
-static GPid
-owner_pid (const char *unique)
-{
-	GVariant *reply;
-	guint32 pid = 0;
-
-	reply = g_dbus_connection_call_sync (bus,
-	                                     "org.freedesktop.DBus", "/org/freedesktop/DBus",
-	                                     "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-	                                     g_variant_new ("(s)", unique),
-	                                     G_VARIANT_TYPE ("(u)"),
-	                                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
 	if (reply == NULL) {
-		return 0;
+		return g_new0 (char *, 1);
 	}
-	g_variant_get (reply, "(u)", &pid);
+	g_variant_get (reply, "(^as)", &names);
 	g_variant_unref (reply);
 
-	return (GPid) pid;
+	return names;
 }
 
 /* The unique name the process with this pid is queued under. */
 static char *
 name_of (GPid pid)
 {
-	GVariant *reply;
-	char **names = NULL, *found = NULL;
+	g_auto (GStrv) names = queued ();
 	int i;
 
-	reply = g_dbus_connection_call_sync (bus,
-	                                     "org.freedesktop.DBus", "/org/freedesktop/DBus",
-	                                     "org.freedesktop.DBus", "ListQueuedOwners",
-	                                     g_variant_new ("(s)", "org.NemoAnywhere"),
-	                                     G_VARIANT_TYPE ("(as)"),
-	                                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-	if (reply == NULL) {
-		return NULL;
-	}
-	g_variant_get (reply, "(^as)", &names);
-	g_variant_unref (reply);
-
-	for (i = 0; names[i] != NULL && found == NULL; i++) {
-		if (owner_pid (names[i]) == pid) {
-			found = g_strdup (names[i]);
+	for (i = 0; names[i] != NULL; i++) {
+		if (test_bus_pid (bus, names[i]) == pid) {
+			return g_strdup (names[i]);
 		}
 	}
-	g_strfreev (names);
 
-	return found;
+	return NULL;
 }
 
-static char *
-wait_name_of (GPid pid)
+/* Waits for the copy's name on the bus. */
+static gboolean
+copy_named (Copy *copy)
 {
-	char *name = NULL;
-	int i;
+	gint64 end = test_deadline (20);
 
-	for (i = 0; i < 200 && name == NULL; i++) {
-		name = name_of (pid);
-		if (name == NULL) {
+	while (copy->pid > 0 && copy->name == NULL && g_get_monotonic_time () < end) {
+		copy->name = name_of (copy->pid);
+		if (copy->name == NULL) {
 			g_usleep (100 * 1000);
 		}
 	}
+	check (copy->name != NULL);
 
-	return name;
+	return copy->name != NULL;
 }
 
 /* The copy's one window: its id and its title, which names the folder showing. */
@@ -227,15 +213,16 @@ shows (const char *title, const char *folder)
 	       (title[len] == '\0' || title[len] == ' ');
 }
 
+/* Notes the window's id as well. */
 static gboolean
-wait_title (const char *name, const char *want, guint32 *id)
+wait_title (Copy *copy, const char *want)
 {
+	gint64 end = test_deadline (20);
 	char *title = NULL;
-	int i;
 
-	for (i = 0; i < 200; i++) {
+	while (g_get_monotonic_time () < end) {
 		g_clear_pointer (&title, g_free);
-		if (first_window (name, id, &title) && shows (title, want)) {
+		if (first_window (copy->name, &copy->id, &title) && shows (title, want)) {
 			g_free (title);
 			return TRUE;
 		}
@@ -267,46 +254,21 @@ take_tab (const char *name, guint32 id, const char *uri, const char *view,
 	return TRUE;
 }
 
-/* Every copy in the queue for the name, by its unique name. */
-static char **
-queued (void)
-{
-	GVariant *reply;
-	char **names = NULL;
-
-	reply = g_dbus_connection_call_sync (bus,
-	                                     "org.freedesktop.DBus", "/org/freedesktop/DBus",
-	                                     "org.freedesktop.DBus", "ListQueuedOwners",
-	                                     g_variant_new ("(s)", "org.NemoAnywhere"),
-	                                     G_VARIANT_TYPE ("(as)"),
-	                                     G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-	if (reply == NULL) {
-		return g_new0 (char *, 1);
-	}
-	g_variant_get (reply, "(^as)", &names);
-	g_variant_unref (reply);
-
-	return names;
-}
-
 /* A copy that isn't one of these, started by one of them. */
 static char *
 wait_new_copy (const char * const *known, int seconds)
 {
-	int i, j;
+	gint64 end = test_deadline (seconds);
+	int i;
 
-	for (i = 0; i < seconds * 10; i++) {
-		char **names = queued ();
+	while (g_get_monotonic_time () < end) {
+		g_auto (GStrv) names = queued ();
 
-		for (j = 0; names[j] != NULL; j++) {
-			if (!g_strv_contains (known, names[j])) {
-				char *found = g_strdup (names[j]);
-
-				g_strfreev (names);
-				return found;
+		for (i = 0; names[i] != NULL; i++) {
+			if (!g_strv_contains (known, names[i])) {
+				return g_strdup (names[i]);
 			}
 		}
-		g_strfreev (names);
 		g_usleep (100 * 1000);
 	}
 
@@ -356,24 +318,18 @@ state_says (const char *state, const char *key, const char *want)
 static gboolean
 wait_shows (GPid pid, const char *folder, const char *view, const char *selected)
 {
-	char *state = NULL;
-	char *title_line = g_strdup_printf ("\ntitle=%s", folder);
-	int i;
+	g_autofree char *title_line = g_strdup_printf ("\ntitle=%s", folder);
+	gint64 end = test_deadline (20);
+	g_autofree char *state = NULL;
 
-	for (i = 0; i < 200; i++) {
-		char *with_start;
-		gboolean title_ok;
-
-		g_clear_pointer (&state, g_free);
+	while (g_get_monotonic_time () < end) {
+		g_free (state);
 		state = probe_state (pid);
 		if (state != NULL) {
-			with_start = g_strconcat ("\n", state, NULL);
-			title_ok = strstr (with_start, title_line) != NULL;
-			g_free (with_start);
-			if (title_ok && (view == NULL || state_says (state, "view", view)) &&
+			g_autofree char *with_start = g_strconcat ("\n", state, NULL);
+
+			if (strstr (with_start, title_line) != NULL && (view == NULL || state_says (state, "view", view)) &&
 			    (selected == NULL || state_says (state, "selected", selected))) {
-				g_free (title_line);
-				g_free (state);
 				return TRUE;
 			}
 		}
@@ -383,8 +339,6 @@ wait_shows (GPid pid, const char *folder, const char *view, const char *selected
 	g_printerr ("wanted %s in the %s view with \"%s\" selected, last saw:\n%s", folder,
 	            view != NULL ? view : "any", selected != NULL ? selected : "any",
 	            state != NULL ? state : "nothing\n");
-	g_free (title_line);
-	g_free (state);
 
 	return FALSE;
 }
@@ -393,19 +347,17 @@ wait_shows (GPid pid, const char *folder, const char *view, const char *selected
 static gboolean
 tear_off (GPid pid)
 {
-	char *state = NULL;
-	int i;
+	gint64 end = test_deadline (10);
 
 	if (kill (pid, SIGUSR1) != 0) {
 		return FALSE;
 	}
-	for (i = 0; i < 100; i++) {
-		state = probe_state (pid);
+	while (g_get_monotonic_time () < end) {
+		g_autofree char *state = probe_state (pid);
+
 		if (state != NULL && state_says (state, "tore", "1")) {
-			g_free (state);
 			return TRUE;
 		}
-		g_free (state);
 		g_usleep (100 * 1000);
 	}
 
@@ -427,18 +379,19 @@ probe_do (GPid pid, const char *command)
 /* The copy, whose last tab just went, ends on its own with nothing logged
    against it and no crash report. Reaps it, so its pid is cleared. */
 static void
-check_closed_cleanly (GPid *pid, const char *log_path, const char *what)
+check_closed_cleanly (Copy *copy, const char *what)
 {
-	char *log = NULL, *crash_dir, *crash_end;
+	g_autofree char *crash_end = g_strdup_printf ("-%d.txt", (int) copy->pid);
+	g_autofree char *crash_dir = g_build_filename (g_getenv ("XDG_CONFIG_HOME"), "nemo-anywhere", "crash", NULL);
+	g_autofree char *log = NULL;
 	GDir *dir;
 	int status = 0;
 
-	crash_end = g_strdup_printf ("-%d.txt", (int) *pid);
-	if (!wait_exit (*pid, 20, &status)) {
+	if (!wait_exit (copy->pid, 20, &status)) {
 		g_printerr ("FAIL the window %s did not close\n", what);
 		failures++;
 	} else {
-		*pid = 0;
+		copy->pid = 0;
 		if (!WIFEXITED (status) || WEXITSTATUS (status) != 0) {
 			g_printerr ("FAIL the window %s ended badly (%s %d)\n", what,
 			            WIFSIGNALED (status) ? "signal" : "exit",
@@ -446,12 +399,10 @@ check_closed_cleanly (GPid *pid, const char *log_path, const char *what)
 			failures++;
 		}
 	}
-	if (g_file_get_contents (log_path, &log, NULL, NULL) && strstr (log, "CRITICAL") != NULL) {
+	if (g_file_get_contents (copy->log, &log, NULL, NULL) && strstr (log, "CRITICAL") != NULL) {
 		g_printerr ("FAIL the window %s logged criticals:\n%s", what, log);
 		failures++;
 	}
-	g_free (log);
-	crash_dir = g_build_filename (g_getenv ("XDG_CONFIG_HOME"), "nemo-anywhere", "crash", NULL);
 	dir = g_dir_open (crash_dir, 0, NULL);
 	if (dir != NULL) {
 		const char *name;
@@ -464,8 +415,6 @@ check_closed_cleanly (GPid *pid, const char *log_path, const char *what)
 		}
 		g_dir_close (dir);
 	}
-	g_free (crash_dir);
-	g_free (crash_end);
 }
 
 /* A copy some other copy started, so not ours to reap. */
@@ -482,57 +431,213 @@ stop_other (GPid pid)
 	}
 }
 
-/* Same as the instances test: meson turns the bus off for every test. */
+/* The hand-over: beta's window takes alpha's folder, and shows it in the
+   view it had, with the same file selected. */
 static void
-ensure_session_bus (int argc, char *argv[])
+check_hand_over (Tabs *tabs)
 {
-	GDBusConnection *probe;
-	char *dbus_run;
-	char **relaunch;
-	int i;
+	g_autofree char *alpha_uri = g_filename_to_uri (tabs->alpha_dir, NULL, NULL);
+	g_autofree char *picked_uri = g_filename_to_uri (tabs->picked, NULL, NULL);
+	const char *selected[] = { picked_uri, NULL };
 
-	if (g_getenv ("NEMO_TEST_BUS_RELAUNCHED") != NULL) {
+	check (take_tab (tabs->beta.name, tabs->beta.id, alpha_uri, COMPACT_VIEW, selected, NULL));
+	if (!wait_title (&tabs->beta, "alpha")) {
+		fail ("the window that took the tab does not show it");
+	}
+	if (probe_dir != NULL && !wait_shows (tabs->beta.pid, "alpha", "compact", "picked.txt")) {
+		fail ("the tab taken lost its view or its selection");
+	}
+	check (test_alive (tabs->beta.pid));
+}
+
+/* A window that isn't there, or something that isn't a URI, is refused
+   and changes nothing. */
+static void
+check_refused (Tabs *tabs)
+{
+	g_autofree char *beta_uri = g_filename_to_uri (tabs->beta_dir, NULL, NULL);
+	const char *none[] = { NULL };
+	GError *error = NULL;
+
+	check (!take_tab (tabs->beta.name, tabs->beta.id + 1000, beta_uri, "", none, &error));
+	check (error != NULL && g_dbus_error_is_remote_error (error));
+	g_clear_error (&error);
+	check (!take_tab (tabs->beta.name, tabs->beta.id, "not a uri", "", none, &error));
+	check (error != NULL);
+	g_clear_error (&error);
+	check (wait_title (&tabs->beta, "alpha"));
+}
+
+/* A tab moved out to a window of its own. */
+static void
+check_moved_out (Tabs *tabs)
+{
+	g_autofree char *beta_uri = g_filename_to_uri (tabs->beta_dir, NULL, NULL);
+	g_autofree char *kept_uri = g_filename_to_uri (tabs->kept, NULL, NULL);
+	char *argv[] = { (char *) exe, (char *) "--geometry=600x400", (char *) "--tab-view", (char *) COMPACT_VIEW, (char *) "--tab-select", kept_uri, beta_uri, NULL };
+
+	tabs->third.pid = launch (argv, NULL, NULL);
+	check (tabs->third.pid > 0);
+	if (!copy_named (&tabs->third)) {
 		return;
 	}
-
-	probe = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-	if (probe != NULL) {
-		g_object_unref (probe);
-		return;
+	check (wait_title (&tabs->third, "beta"));
+	if (probe_dir != NULL && !wait_shows (tabs->third.pid, "beta", "compact", "kept.txt")) {
+		fail ("the window of its own lost the view or the selection");
 	}
+}
 
-	dbus_run = g_find_program_in_path ("dbus-run-session");
-	if (dbus_run == NULL) {
-		return;
+/* The only tab dragged to empty screen stays where it is, rather than the
+   window starting over in a new copy. */
+static void
+check_only_tab_stays (Tabs *tabs)
+{
+	guint before = count_queued ();
+
+	check (tear_off (tabs->alpha.pid));
+	/* waits for nothing to happen, so a slow box waits longer */
+	g_usleep ((gulong) (3 * G_USEC_PER_SEC * test_slowness ()));
+	if (count_queued () != before) {
+		fail ("the only tab dragged off started another copy");
 	}
+	check (test_alive (tabs->alpha.pid));
+	check (wait_title (&tabs->alpha, "alpha"));
+}
 
-	g_setenv ("NEMO_TEST_BUS_RELAUNCHED", "1", TRUE);
+/* One of 2 tabs dragged to empty screen goes to a new copy, view and
+   selection with it, and the tab it was goes. */
+static void
+check_dragged_off (Tabs *tabs)
+{
+	const char *known[] = { tabs->alpha.name, tabs->beta.name, tabs->third.name, NULL };
 
-	relaunch = g_new0 (char *, argc + 3);
-	relaunch[0] = dbus_run;
-	relaunch[1] = (char *) "--";
-	for (i = 0; i < argc; i++) {
-		relaunch[i + 2] = argv[i];
+	check (tear_off (tabs->beta.pid));
+	tabs->torn.name = wait_new_copy (known, 20);
+	check (tabs->torn.name != NULL);
+	if (tabs->torn.name != NULL) {
+		tabs->torn.pid = test_bus_pid (bus, tabs->torn.name);
+		check (wait_title (&tabs->torn, "alpha"));
+		if (!wait_shows (tabs->torn.pid, "alpha", "compact", "picked.txt")) {
+			fail ("the tab dragged off lost its view or its selection");
+		}
 	}
+	check (wait_title (&tabs->beta, "beta"));
+}
 
-	execv (dbus_run, relaunch);
+/* The only tab dropped on another copy's window goes there, and the window
+   it left closes cleanly. Its tab used to be freed after the window, and
+   took its menus off a window that was gone. */
+static void
+check_dropped_on_copy (Tabs *tabs)
+{
+	Copy delta = { 0 };
 
-	g_free (relaunch);
-	g_free (dbus_run);
+	/* The copies from the 2 cases above can sit over beta's window, so they go first. */
+	stop_other (tabs->torn.pid);
+	tabs->torn.pid = 0;
+	stop_copy (&tabs->third);
+
+	start_copy (&delta, "600x400+0+460", tabs->delta_dir, "delta.log");
+	if (copy_named (&delta) && wait_shows (delta.pid, "delta", NULL, NULL)) {
+		check (wait_title (&tabs->beta, "beta"));
+		/* The middle of beta's window. */
+		check (probe_do (delta.pid, "drop 950 200"));
+		if (!wait_title (&tabs->beta, "delta")) {
+			fail ("the only tab dropped on another window did not go there");
+		}
+		check_closed_cleanly (&delta, "the only tab left");
+	} else {
+		fail ("the copy with the tab to drop never showed its folder");
+	}
+	stop_copy (&delta);
+}
+
+/* The only tab closed from the tab menu closes the window cleanly too. The
+   menu's Move tab to items keep a ref on the tab as well. */
+static void
+check_closed_from_menu (Tabs *tabs)
+{
+	Copy epsilon = { 0 };
+
+	start_copy (&epsilon, "600x400", tabs->epsilon_dir, "epsilon.log");
+	if (epsilon.pid > 0 && wait_shows (epsilon.pid, "epsilon", NULL, NULL)) {
+		check (probe_do (epsilon.pid, "close"));
+		check_closed_cleanly (&epsilon, "whose only tab was closed");
+	} else {
+		fail ("the copy with the tab to close never showed its folder");
+	}
+	stop_copy (&epsilon);
+}
+
+/* With every window in one process, the only tab stays put as well, and no
+   window is made for it. */
+static void
+check_one_process (Tabs *tabs)
+{
+	g_autofree char *home = test_scratch_dir ("nemo-tabmove-single-XXXXXX", NULL);
+	g_autofree char *config = g_build_filename (home, "nemo-anywhere", NULL);
+	g_autofree char *settings = g_build_filename (config, "settings.shcl", NULL);
+	char *argv[] = { (char *) exe, (char *) "--geometry=600x400", tabs->gamma_dir, NULL };
+	char **envp = g_environ_setenv (g_get_environ (), "XDG_CONFIG_HOME", home, TRUE);
+	GPid pid;
+
+	check (g_mkdir (config, 0755) == 0);
+	check (g_file_set_contents (settings, "preferences.window-per-process: false\n", -1, NULL));
+	pid = launch (argv, envp, NULL);
+	g_strfreev (envp);
+	check (pid > 0);
+	if (pid > 0 && wait_shows (pid, "gamma", NULL, NULL)) {
+		g_autofree char *state = NULL;
+
+		check (tear_off (pid));
+		g_usleep ((gulong) (2 * G_USEC_PER_SEC * test_slowness ()));
+		state = probe_state (pid);
+		if (state == NULL || !state_says (state, "windows", "1")) {
+			g_printerr ("FAIL the only tab dragged off made a window:\n%s", state != NULL ? state : "nothing\n");
+			failures++;
+		}
+		check (test_alive (pid));
+	} else {
+		fail ("the copy with every window in one process never showed its folder");
+	}
+	test_stop (pid);
+}
+
+/* Returns: (transfer full): free with g_free */
+static char *
+make_folder (const char *root, const char *name)
+{
+	char *path = g_build_filename (root, name, NULL);
+
+	check (g_mkdir (path, 0755) == 0);
+	return path;
+}
+
+static void
+clear_tabs (Tabs *tabs)
+{
+	stop_other (tabs->torn.pid);
+	tabs->torn.pid = 0;
+	stop_copy (&tabs->torn);
+	stop_copy (&tabs->third);
+	stop_copy (&tabs->beta);
+	stop_copy (&tabs->alpha);
+	g_free (tabs->alpha_dir);
+	g_free (tabs->beta_dir);
+	g_free (tabs->gamma_dir);
+	g_free (tabs->delta_dir);
+	g_free (tabs->epsilon_dir);
+	g_free (tabs->picked);
+	g_free (tabs->kept);
 }
 
 int
 main (int argc, char *argv[])
 {
-	char *exe, *home, *tmp, *alpha, *beta, *gamma, *delta, *epsilon, *alpha_uri, *beta_uri, *picked, *kept;
-	char *alpha_name = NULL, *beta_name = NULL, *third_name = NULL, *torn_name = NULL;
-	char *single = NULL, *single_settings = NULL, *single_config = NULL;
-	GPid alpha_pid = 0, beta_pid = 0, third_pid = 0, torn_pid = 0, single_pid = 0;
-	GPid delta_pid = 0, epsilon_pid = 0;
-	char *delta_name = NULL, *delta_log = NULL, *epsilon_log = NULL;
-	guint32 alpha_id = 0, beta_id = 0, third_id = 0, torn_id = 0;
-	gboolean probed = FALSE;
-	GError *error = NULL;
+	g_autofree char *home = NULL;
+	g_autofree char *tmp = NULL;
+	Tabs tabs = { 0 };
+	gboolean named;
 
 	if (argc < 2) {
 		g_printerr ("usage: %s <nemo-anywhere> [probe module]\n", argv[0]);
@@ -547,9 +652,7 @@ main (int argc, char *argv[])
 		return 77;
 	}
 
-	ensure_session_bus (argc, argv);
-
-	bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+	bus = test_session_bus (argc, argv) ? g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL) : NULL;
 	if (bus == NULL) {
 		g_print ("SKIP: no session bus\n");
 		return 77;
@@ -557,275 +660,58 @@ main (int argc, char *argv[])
 
 	home = test_scratch_config_home ("nemo-tabmove-home-XXXXXX");
 	tmp = test_scratch_dir ("nemo-tabmove-XXXXXX", NULL);
-	alpha = g_build_filename (tmp, "alpha", NULL);
-	beta = g_build_filename (tmp, "beta", NULL);
-	gamma = g_build_filename (tmp, "gamma", NULL);
-	delta = g_build_filename (tmp, "delta", NULL);
-	epsilon = g_build_filename (tmp, "epsilon", NULL);
-	picked = g_build_filename (alpha, "picked.txt", NULL);
-	kept = g_build_filename (beta, "kept.txt", NULL);
-	check (g_mkdir (alpha, 0755) == 0);
-	check (g_mkdir (beta, 0755) == 0);
-	check (g_mkdir (gamma, 0755) == 0);
-	check (g_mkdir (delta, 0755) == 0);
-	check (g_mkdir (epsilon, 0755) == 0);
-	check (g_file_set_contents (picked, "x\n", -1, NULL));
-	check (g_file_set_contents (kept, "x\n", -1, NULL));
-	alpha_uri = g_filename_to_uri (alpha, NULL, NULL);
-	beta_uri = g_filename_to_uri (beta, NULL, NULL);
+	g_assert_nonnull (tmp);
+	/* The copies get this process's environment, and are killed. */
+	test_scratch_point_tmp_at (tmp);
+	tabs.alpha_dir = make_folder (tmp, "alpha");
+	tabs.beta_dir = make_folder (tmp, "beta");
+	tabs.gamma_dir = make_folder (tmp, "gamma");
+	tabs.delta_dir = make_folder (tmp, "delta");
+	tabs.epsilon_dir = make_folder (tmp, "epsilon");
+	tabs.picked = g_build_filename (tabs.alpha_dir, "picked.txt", NULL);
+	tabs.kept = g_build_filename (tabs.beta_dir, "kept.txt", NULL);
+	check (g_file_set_contents (tabs.picked, "x\n", -1, NULL));
+	check (g_file_set_contents (tabs.kept, "x\n", -1, NULL));
 
 #if defined (__linux__) || defined (__FreeBSD__)
 	/* Every copy from here on has the probe, and so does any copy it starts. */
 	if (argc >= 3) {
 		probe_dir = test_scratch_dir ("nemo-tabmove-probe-XXXXXX", NULL);
+		g_assert_nonnull (probe_dir);
 		g_setenv ("NEMO_TABMOVE_OUT", probe_dir, TRUE);
 		g_setenv ("LD_PRELOAD", argv[2], TRUE);
-		probed = TRUE;
 	}
 #endif
-	if (!probed) {
+	if (probe_dir == NULL) {
 		g_print ("no probe here, so view, selection and drags are not checked\n");
 	}
 
-	{
-		char *args_a[] = { exe, (char *) "--geometry=600x400", alpha, NULL };
-		/* Off to the side, so a tab can be dropped on it. */
-		char *args_b[] = { exe, (char *) "--geometry=600x400+650+0", beta, NULL };
+	start_copy (&tabs.alpha, "600x400", tabs.alpha_dir, NULL);
+	/* Off to the side, so a tab can be dropped on it. */
+	start_copy (&tabs.beta, "600x400+650+0", tabs.beta_dir, NULL);
+	named = copy_named (&tabs.alpha);
+	named = copy_named (&tabs.beta) && named;
 
-		alpha_pid = launch (args_a);
-		beta_pid = launch (args_b);
+	/* Each case goes on from the windows the one before left. */
+	if (named) {
+		/* Each lists its one window, titled for the folder it shows. */
+		check (wait_title (&tabs.alpha, "alpha"));
+		check (wait_title (&tabs.beta, "beta"));
+
+		check_hand_over (&tabs);
+		check_refused (&tabs);
+		check_moved_out (&tabs);
 	}
-	check (alpha_pid > 0 && beta_pid > 0);
-
-	alpha_name = wait_name_of (alpha_pid);
-	beta_name = wait_name_of (beta_pid);
-	check (alpha_name != NULL && beta_name != NULL);
-	if (alpha_name == NULL || beta_name == NULL) {
-		goto out;
-	}
-
-	/* Each lists its one window, titled for the folder it shows. */
-	check (wait_title (alpha_name, "alpha", &alpha_id));
-	check (wait_title (beta_name, "beta", &beta_id));
-
-	/* The hand-over: beta's window takes alpha's folder, and shows it in the
-	   view it had, with the same file selected. */
-	{
-		char *selected_uri = g_filename_to_uri (picked, NULL, NULL);
-		const char *selected[] = { selected_uri, NULL };
-
-		check (take_tab (beta_name, beta_id, alpha_uri, COMPACT_VIEW, selected, NULL));
-		g_free (selected_uri);
-	}
-	if (!wait_title (beta_name, "alpha", &beta_id)) {
-		g_printerr ("FAIL the window that took the tab does not show it\n");
-		failures++;
-	}
-	if (probed && !wait_shows (beta_pid, "alpha", "compact", "picked.txt")) {
-		g_printerr ("FAIL the tab taken lost its view or its selection\n");
-		failures++;
-	}
-	check (alive (beta_pid));
-
-	/* A window that isn't there, or something that isn't a URI, is refused
-	   and changes nothing. */
-	{
-		const char *none[] = { NULL };
-
-		check (!take_tab (beta_name, beta_id + 1000, beta_uri, "", none, &error));
-		check (error != NULL && g_dbus_error_is_remote_error (error));
-		g_clear_error (&error);
-		check (!take_tab (beta_name, beta_id, "not a uri", "", none, &error));
-		check (error != NULL);
-		g_clear_error (&error);
-		check (wait_title (beta_name, "alpha", &beta_id));
+	if (probe_dir != NULL && tabs.third.name != NULL) {
+		check_only_tab_stays (&tabs);
+		check_dragged_off (&tabs);
+		check_dropped_on_copy (&tabs);
+		check_closed_from_menu (&tabs);
+		check_one_process (&tabs);
 	}
 
-	/* A tab moved out to a window of its own. */
-	{
-		char *selected_uri = g_filename_to_uri (kept, NULL, NULL);
-		char *args[] = { exe, (char *) "--geometry=600x400", (char *) "--tab-view",
-		                 (char *) COMPACT_VIEW, (char *) "--tab-select", selected_uri,
-		                 beta_uri, NULL };
-
-		third_pid = launch (args);
-		g_free (selected_uri);
-	}
-	check (third_pid > 0);
-	third_name = wait_name_of (third_pid);
-	check (third_name != NULL);
-	if (third_name != NULL) {
-		check (wait_title (third_name, "beta", &third_id));
-		if (probed && !wait_shows (third_pid, "beta", "compact", "kept.txt")) {
-			g_printerr ("FAIL the window of its own lost the view or the selection\n");
-			failures++;
-		}
-	}
-	if (!probed || third_name == NULL) {
-		goto out;
-	}
-
-	/* The only tab dragged to empty screen stays where it is, rather than the
-	   window starting over in a new copy. */
-	{
-		guint before = count_queued ();
-
-		check (tear_off (alpha_pid));
-		/* waits for nothing to happen, so a slow box waits longer */
-		g_usleep ((gulong) (3 * G_USEC_PER_SEC * test_slowness ()));
-		if (count_queued () != before) {
-			g_printerr ("FAIL the only tab dragged off started another copy\n");
-			failures++;
-		}
-		check (alive (alpha_pid));
-		check (wait_title (alpha_name, "alpha", &alpha_id));
-	}
-
-	/* One of 2 tabs dragged to empty screen goes to a new copy, view and
-	   selection with it, and the tab it was goes. */
-	{
-		const char *known[] = { alpha_name, beta_name, third_name, NULL };
-
-		check (tear_off (beta_pid));
-		torn_name = wait_new_copy (known, 20);
-		check (torn_name != NULL);
-		if (torn_name != NULL) {
-			torn_pid = owner_pid (torn_name);
-			check (wait_title (torn_name, "alpha", &torn_id));
-			if (!wait_shows (torn_pid, "alpha", "compact", "picked.txt")) {
-				g_printerr ("FAIL the tab dragged off lost its view or its selection\n");
-				failures++;
-			}
-		}
-		check (wait_title (beta_name, "beta", &beta_id));
-	}
-
-	/* The only tab dropped on another copy's window goes there, and the window
-	   it left closes cleanly. Its tab used to be freed after the window, and
-	   took its menus off a window that was gone. The copies from the 2
-	   cases above can sit over beta's window, so they go first. */
-	stop_other (torn_pid);
-	torn_pid = 0;
-	stop (third_pid);
-	third_pid = 0;
-	delta_log = g_build_filename (probe_dir, "delta.log", NULL);
-	{
-		char *args[] = { exe, (char *) "--geometry=600x400+0+460", delta, NULL };
-
-		delta_pid = launch_logged (args, delta_log);
-	}
-	check (delta_pid > 0);
-	delta_name = delta_pid > 0 ? wait_name_of (delta_pid) : NULL;
-	check (delta_name != NULL);
-	if (delta_name != NULL && wait_shows (delta_pid, "delta", NULL, NULL)) {
-		check (wait_title (beta_name, "beta", &beta_id));
-		/* The middle of beta's window. */
-		check (probe_do (delta_pid, "drop 950 200"));
-		if (!wait_title (beta_name, "delta", &beta_id)) {
-			g_printerr ("FAIL the only tab dropped on another window did not go there\n");
-			failures++;
-		}
-		check_closed_cleanly (&delta_pid, delta_log, "the only tab left");
-	} else {
-		failures++;
-	}
-
-	/* The only tab closed from the tab menu closes the window cleanly too. The
-	   menu's Move tab to items keep a ref on the tab as well. */
-	epsilon_log = g_build_filename (probe_dir, "epsilon.log", NULL);
-	{
-		char *args[] = { exe, (char *) "--geometry=600x400", epsilon, NULL };
-
-		epsilon_pid = launch_logged (args, epsilon_log);
-	}
-	check (epsilon_pid > 0);
-	if (epsilon_pid > 0 && wait_shows (epsilon_pid, "epsilon", NULL, NULL)) {
-		check (probe_do (epsilon_pid, "close"));
-		check_closed_cleanly (&epsilon_pid, epsilon_log, "whose only tab was closed");
-	} else {
-		failures++;
-	}
-
-	/* With every window in one process, the only tab stays put as well, and no
-	   window is made for it. */
-	single = test_scratch_dir ("nemo-tabmove-single-XXXXXX", NULL);
-	single_config = g_build_filename (single, "nemo-anywhere", NULL);
-	single_settings = g_build_filename (single_config, "settings.shcl", NULL);
-	check (g_mkdir (single_config, 0755) == 0);
-	check (g_file_set_contents (single_settings, "preferences.window-per-process: false\n",
-	                            -1, NULL));
-	{
-		char *args[] = { exe, (char *) "--geometry=600x400", gamma, NULL };
-		char **envp = g_environ_setenv (g_get_environ (), "XDG_CONFIG_HOME", single, TRUE);
-
-		if (!g_spawn_async (NULL, args, envp, G_SPAWN_DO_NOT_REAP_CHILD,
-		                    NULL, NULL, &single_pid, &error)) {
-			g_printerr ("spawn: %s\n", error->message);
-			g_clear_error (&error);
-		}
-		g_strfreev (envp);
-	}
-	check (single_pid > 0);
-	if (single_pid > 0 && wait_shows (single_pid, "gamma", NULL, NULL)) {
-		char *state;
-
-		check (tear_off (single_pid));
-		g_usleep ((gulong) (2 * G_USEC_PER_SEC * test_slowness ()));
-		state = probe_state (single_pid);
-		if (state == NULL || !state_says (state, "windows", "1")) {
-			g_printerr ("FAIL the only tab dragged off made a window:\n%s",
-			            state != NULL ? state : "nothing\n");
-			failures++;
-		}
-		g_free (state);
-		check (alive (single_pid));
-	} else {
-		failures++;
-	}
-
-out:
-	g_free (alpha_name);
-	g_free (beta_name);
-	g_free (third_name);
-	g_free (torn_name);
-	g_free (delta_name);
-	g_free (delta_log);
-	g_free (epsilon_log);
-
-	stop (single_pid);
-	stop (delta_pid);
-	stop (epsilon_pid);
-	stop_other (torn_pid);
-	stop (third_pid);
-	stop (beta_pid);
-	stop (alpha_pid);
+	clear_tabs (&tabs);
 	g_clear_object (&bus);
-
-	if (single_settings != NULL) {
-		g_unlink (single_settings);
-		g_rmdir (single_config);
-	}
-	g_unlink (picked);
-	g_unlink (kept);
-	g_rmdir (alpha);
-	g_rmdir (beta);
-	g_rmdir (gamma);
-	g_rmdir (delta);
-	g_rmdir (epsilon);
-	g_free (single_settings);
-	g_free (single_config);
-	g_free (single);
-	g_free (picked);
-	g_free (kept);
-	g_free (alpha);
-	g_free (beta);
-	g_free (gamma);
-	g_free (delta);
-	g_free (epsilon);
-	g_free (alpha_uri);
-	g_free (beta_uri);
-	g_free (tmp);
-	g_free (home);
 	g_free (probe_dir);
 
 	if (failures == 0) {
