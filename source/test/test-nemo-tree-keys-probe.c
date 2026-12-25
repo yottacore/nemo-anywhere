@@ -21,18 +21,7 @@
    Boston, MA 02110-1335, USA.
 */
 
-/* Preloaded into the real program by test-nemo-tree-keys. Once the window
- * shows $NEMO_TREE_KEYS_FOLDER in the list view, it selects everything there,
- * clicks the parent in the tree, and looks at the list's selection. Then it
- * goes back and up with Alt+Up, which still selects the folder just left. Last
- * it presses Right and Left on the folder's tree row, and a second Left to
- * go to its parent, then copies that row with Ctrl+C while the list has
- * everything selected. Then it opens the folder again and its row, and moves
- * the tree's focus with Ctrl+Up and Ctrl+Down, Escape, Ctrl+Space, Up, Ctrl+End
- * and Ctrl+Home, with a Ctrl+C after a Ctrl move. Last it opens beta and
- * renames it with F2, with a folder made above it while the name is open,
- * then alpha from the tree's menu. One "ok" or "FAIL" line per
- * check goes to $NEMO_TREE_KEYS_OUT, and "done" at the end. */
+/* Preloaded into the real program by test-nemo-tree-keys, to press keys and click in the folder tree and look at what that did there, in the list view and on disk. The steps are in the table near the end. $NEMO_TREE_KEYS_FOLDER names the folder the window opens, which is in the home folder. One "ok" or "FAIL" line per check goes to $NEMO_TREE_KEYS_OUT, "# " lines with what was found, and "done" at the end. */
 
 #include <stdio.h>
 
@@ -48,9 +37,9 @@ static FILE       *out;
 static char       *folder_name;
 static GtkWidget  *window;
 static GtkTreeView *tree;
-static int         step;
+static guint       step;	/* in the table of them */
 static int         changes;
-static int         waited;
+static int         waited;	/* ticks, of this step */
 static char       *title_before;
 
 static void
@@ -308,351 +297,460 @@ menu_item (const char *action_name)
 	return found;
 }
 
-static gboolean
-steps (void)
+/* A path in the folder the program opened. Returns: (transfer full): free with g_free */
+static char *
+in_folder (const char *name)
 {
-	GtkTreePath *path, *parent, *alpha, *beta;
-	GtkStyleContext *context;
+	return g_build_filename (g_get_home_dir (), folder_name, name, NULL);
+}
 
-	switch (step) {
-	case 0: {
-		window = test_probe_window ("NemoWindow");
-		if (window == NULL || !title_starts (folder_name) || list_count () < 3 ||
-		    (tree = test_probe_folder_tree (window)) == NULL || waited < 10 || (path = folder_row_ready ()) == NULL) {
-			return FALSE;
-		}
-		gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
-		report (list_selected () == list_count (), "everything in the folder is selected");
-		note_title ();
-		gtk_tree_path_up (path);
-		test_probe_click_tree (tree, path);
-		gtk_tree_path_free (path);
-		break;
+static gboolean
+was_renamed (const char *from, const char *to)
+{
+	g_autofree char *old_path = in_folder (from);
+	g_autofree char *new_path = in_folder (to);
+
+	return g_file_test (new_path, G_FILE_TEST_IS_DIR) && !g_file_test (old_path, G_FILE_TEST_EXISTS);
+}
+
+/* What a step came to. WAIT has it called again on the next tick. */
+typedef enum { WAIT, NEXT, END } Outcome;
+
+/* The folder and its parent. */
+
+static Outcome
+open_parent (void)
+{
+	GtkTreePath *path;
+
+	window = test_probe_window ("NemoWindow");
+	if (window == NULL || !title_starts (folder_name) || list_count () < 3 ||
+	    (tree = test_probe_folder_tree (window)) == NULL || waited < 10 || (path = folder_row_ready ()) == NULL) {
+		return WAIT;
 	}
-	case 1:
-		if (!home_settled ()) {
-			return FALSE;
-		}
-		report (list_selected () == 0,
-			"a click on its parent in the tree leaves nothing selected in the content view");
-		note_title ();
-		if (!click_row (folder_name)) {
-			report (FALSE, "the folder is in the tree");
-		}
-		break;
-	case 2:
-		if (!title_changed () || list_count () < 3) {
-			return FALSE;
-		}
-		gtk_widget_grab_focus (list ());
-		note_title ();
-		key (GDK_KEY_Up, GDK_MOD1_MASK);
-		break;
-	case 3:
-		if (!home_settled () || (!folder_row_selected () && waited < 30)) {
-			return FALSE;
-		}
-		report (folder_row_selected (), "Alt+Up still selects the folder just left");
-		note_title ();
-		click_row (folder_name);
-		break;
-	case 4:
-		if (!title_changed () || list_count () < 3 || waited < 10 ||
-		    (path = folder_row_ready ()) == NULL) {
-			return FALSE;
-		}
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		gtk_tree_view_collapse_row (tree, path);
-		gtk_tree_view_set_cursor (tree, path, NULL, FALSE);
-		key (GDK_KEY_Right, 0);
-		report (gtk_tree_view_row_expanded (tree, path), "Right in the tree opens the folder's row");
-		key (GDK_KEY_Left, 0);
-		report (!gtk_tree_view_row_expanded (tree, path), "Left closes it");
-		note_title ();
-		key (GDK_KEY_Left, 0);
-		parent = gtk_tree_path_copy (path);
-		gtk_tree_path_up (parent);
-		report (tree_selected_is (parent), "and Left on a closed row goes to its parent");
-		gtk_tree_path_free (parent);
-		gtk_tree_path_free (path);
-		break;
-	case 5:
-		if (!home_settled ()) {
-			return FALSE;
-		}
-		report (list_selected () == 0, "which leaves nothing selected in the content view either");
-		gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		break;
-	case 6:
-		/* The content view turns Copy on in an idle after its selection
-		   changes, and only then could it take the key from the tree. */
-		if (waited < 5) {
-			return FALSE;
-		}
-		key (GDK_KEY_c, GDK_CONTROL_MASK);
-		break;
-	case 7:
-		report (clipboard_has (g_get_home_dir ()), "Ctrl+C in the tree copies its folder, not the content view's selection");
-		note_title ();
-		if (!click_row (folder_name)) {
-			report (FALSE, "the folder is in the tree again");
-		}
-		break;
-	case 8:
-		if (!title_changed () || list_count () < 3 || waited < 10 ||
-		    (path = folder_row_ready ()) == NULL) {
-			return FALSE;
-		}
-		gtk_tree_view_expand_row (tree, path, FALSE);
-		gtk_tree_path_free (path);
-		break;
-	case 9:
-		/* Ctrl+Down twice and Ctrl+Up leave the focus on alpha, the folder's first sub-folder. */
-		alpha = tree_row ("alpha");
-		beta = tree_row ("beta");
-		if (alpha == NULL || beta == NULL || waited < 5) {
-			gtk_tree_path_free (alpha);
-			gtk_tree_path_free (beta);
-			return FALSE;
-		}
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		g_signal_connect (gtk_tree_view_get_selection (tree), "changed", G_CALLBACK (count_change), NULL);
-		path = tree_row (folder_name);
-		note_title ();
-		key (GDK_KEY_Down, GDK_CONTROL_MASK);
-		key (GDK_KEY_Down, GDK_CONTROL_MASK);
-		key (GDK_KEY_Up, GDK_CONTROL_MASK);
-		context = gtk_widget_get_style_context (GTK_WIDGET (tree));
-		report (tree_cursor_is (alpha) && tree_selected_is (path) && !tree_selected_is (alpha),
-			"Ctrl+Down and Ctrl+Up in the tree move the focus alone");
-		report (!gtk_style_context_has_class (context, "nemo-focus-quiet"),
-			"the focus outline shows while the focus is off the selected row");
+	gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
+	report (list_selected () == list_count (), "everything in the folder is selected");
+	note_title ();
+	gtk_tree_path_up (path);
+	test_probe_click_tree (tree, path);
+	gtk_tree_path_free (path);
+	return NEXT;
+}
+
+static Outcome
+back_to_folder (void)
+{
+	if (!home_settled ()) {
+		return WAIT;
+	}
+	report (list_selected () == 0, "a click on its parent in the tree leaves nothing selected in the content view");
+	note_title ();
+	if (!click_row (folder_name)) {
+		report (FALSE, "the folder is in the tree");
+	}
+	return NEXT;
+}
+
+static Outcome
+alt_up (void)
+{
+	if (!title_changed () || list_count () < 3) {
+		return WAIT;
+	}
+	gtk_widget_grab_focus (list ());
+	note_title ();
+	key (GDK_KEY_Up, GDK_MOD1_MASK);
+	return NEXT;
+}
+
+static Outcome
+folder_left_is_selected (void)
+{
+	if (!home_settled () || (!folder_row_selected () && waited < 30)) {
+		return WAIT;
+	}
+	report (folder_row_selected (), "Alt+Up still selects the folder just left");
+	note_title ();
+	click_row (folder_name);
+	return NEXT;
+}
+
+static Outcome
+right_and_left (void)
+{
+	GtkTreePath *path, *parent;
+
+	if (!title_changed () || list_count () < 3 || waited < 10 || (path = folder_row_ready ()) == NULL) {
+		return WAIT;
+	}
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	gtk_tree_view_collapse_row (tree, path);
+	gtk_tree_view_set_cursor (tree, path, NULL, FALSE);
+	key (GDK_KEY_Right, 0);
+	report (gtk_tree_view_row_expanded (tree, path), "Right in the tree opens the folder's row");
+	key (GDK_KEY_Left, 0);
+	report (!gtk_tree_view_row_expanded (tree, path), "Left closes it");
+	note_title ();
+	key (GDK_KEY_Left, 0);
+	parent = gtk_tree_path_copy (path);
+	gtk_tree_path_up (parent);
+	report (tree_selected_is (parent), "and Left on a closed row goes to its parent");
+	gtk_tree_path_free (parent);
+	gtk_tree_path_free (path);
+	return NEXT;
+}
+
+static Outcome
+parent_shown (void)
+{
+	if (!home_settled ()) {
+		return WAIT;
+	}
+	report (list_selected () == 0, "which leaves nothing selected in the content view either");
+	gtk_tree_selection_select_all (gtk_tree_view_get_selection (GTK_TREE_VIEW (list ())));
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	return NEXT;
+}
+
+/* The tree's own keys. */
+
+static Outcome
+copy_parent (void)
+{
+	/* The content view turns Copy on in an idle after its selection changes, and only then could it take the key from the tree. */
+	if (waited < 5) {
+		return WAIT;
+	}
+	key (GDK_KEY_c, GDK_CONTROL_MASK);
+	return NEXT;
+}
+
+static Outcome
+check_copied_parent (void)
+{
+	report (clipboard_has (g_get_home_dir ()), "Ctrl+C in the tree copies its folder, not the content view's selection");
+	note_title ();
+	if (!click_row (folder_name)) {
+		report (FALSE, "the folder is in the tree again");
+	}
+	return NEXT;
+}
+
+static Outcome
+open_row (void)
+{
+	GtkTreePath *path;
+
+	if (!title_changed () || list_count () < 3 || waited < 10 || (path = folder_row_ready ()) == NULL) {
+		return WAIT;
+	}
+	gtk_tree_view_expand_row (tree, path, FALSE);
+	gtk_tree_path_free (path);
+	return NEXT;
+}
+
+/* Ctrl+Down twice and Ctrl+Up leave the focus on alpha, the folder's first sub-folder. */
+static Outcome
+ctrl_moves (void)
+{
+	GtkStyleContext *context = gtk_widget_get_style_context (GTK_WIDGET (tree));
+	GtkTreePath *alpha = tree_row ("alpha");
+	GtkTreePath *beta = tree_row ("beta");
+	gboolean listed = alpha != NULL && beta != NULL;
+	GtkTreePath *path;
+
+	gtk_tree_path_free (beta);
+	if (!listed || waited < 5) {
 		gtk_tree_path_free (alpha);
-		gtk_tree_path_free (beta);
-		gtk_tree_path_free (path);
-		break;
-	case 10:
-		if (waited < 8) {
-			return FALSE;
-		}
-		report (changes == 0 && g_strcmp0 (gtk_window_get_title (GTK_WINDOW (window)), title_before) == 0,
-			"and open nothing");
-		path = tree_row (folder_name);
-		key (GDK_KEY_Escape, 0);
-		report (focus_quiet_on (path) && changes == 0,
-			"Escape takes the focus back to the selected row, and hides the outline");
-		gtk_tree_path_free (path);
-		key (GDK_KEY_Down, GDK_CONTROL_MASK);
-		key (GDK_KEY_c, GDK_CONTROL_MASK);
-		break;
-	case 11: {
-		g_autofree char *top = g_build_filename (g_get_home_dir (), folder_name, NULL);
-
-		report (clipboard_has (top), "Ctrl+C after a Ctrl move copies the selected folder, not the focused one");
-		note_title ();
-		key (GDK_KEY_space, GDK_CONTROL_MASK);
-		alpha = tree_row ("alpha");
-		report (focus_quiet_on (alpha), "Ctrl+Space selects the focused row");
-		gtk_tree_path_free (alpha);
-		break;
+		return WAIT;
 	}
-	case 12:
-		if (!title_changed ()) {
-			return FALSE;
-		}
-		report (title_starts ("alpha"), "which opens it");
-		/* From the focus on the folder, Up selects the row above it. From the selection it would select the folder. */
-		path = tree_row (folder_name);
-		parent = gtk_tree_path_copy (path);
-		if (gtk_tree_path_prev (parent)) {
-			gtk_tree_view_collapse_row (tree, parent);
-		} else {
-			gtk_tree_path_up (parent);
-		}
-		key (GDK_KEY_Up, GDK_CONTROL_MASK);
-		key (GDK_KEY_Up, 0);
-		report (focus_quiet_on (parent) && !tree_selected_is (path),
-			"after a Ctrl move Up counts from the focus");
-		gtk_tree_path_free (parent);
-		gtk_tree_path_free (path);
-		/* Each key restarts the wait before a folder opens, so only the first row opens. */
-		key (GDK_KEY_End, GDK_CONTROL_MASK);
-		path = tree_last_row ();
-		report (focus_quiet_on (path), "Ctrl+End selects the last row, as End does");
-		gtk_tree_path_free (path);
-		key (GDK_KEY_Home, GDK_CONTROL_MASK);
-		path = gtk_tree_path_new_first ();
-		report (focus_quiet_on (path), "Ctrl+Home selects the first row, as Home does");
-		gtk_tree_path_free (path);
-		break;
-	case 13:
-		path = tree_row ("beta");
-		if (!title_changed () || path == NULL) {
-			gtk_tree_path_free (path);
-			return FALSE;
-		}
-		note_title ();
-		gtk_tree_view_expand_to_path (tree, path);
-		test_probe_click_tree (tree, path);
-		gtk_tree_path_free (path);
-		break;
-	case 14: {
-		GtkWidget *focus;
-		int start = -1, end = -1;
-		char *old_path;
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	g_signal_connect (gtk_tree_view_get_selection (tree), "changed", G_CALLBACK (count_change), NULL);
+	path = tree_row (folder_name);
+	note_title ();
+	key (GDK_KEY_Down, GDK_CONTROL_MASK);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK);
+	key (GDK_KEY_Up, GDK_CONTROL_MASK);
+	report (tree_cursor_is (alpha) && tree_selected_is (path) && !tree_selected_is (alpha), "Ctrl+Down and Ctrl+Up in the tree move the focus alone");
+	report (!gtk_style_context_has_class (context, "nemo-focus-quiet"), "the focus outline shows while the focus is off the selected row");
+	gtk_tree_path_free (alpha);
+	gtk_tree_path_free (path);
+	return NEXT;
+}
 
-		path = tree_row ("beta");
-		if (!title_changed () || !tree_selected_is (path)) {
-			gtk_tree_path_free (path);
-			return FALSE;
-		}
-		gtk_tree_path_free (path);
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		key (GDK_KEY_F2, 0);
-		focus = gtk_window_get_focus (GTK_WINDOW (window));
-		if (GTK_IS_ENTRY (focus)) {
-			gtk_editable_get_selection_bounds (GTK_EDITABLE (focus), &start, &end);
-		}
-		report (GTK_IS_ENTRY (focus) && gtk_widget_is_ancestor (focus, GTK_WIDGET (tree)) &&
-			g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (focus)), "beta") == 0 &&
-			start == 0 && end == 4,
-			"F2 in the tree edits its folder's name, picked whole");
-		if (!GTK_IS_ENTRY (focus)) {
-			return TRUE;
-		}
-		key (GDK_KEY_Delete, 0);
-		old_path = g_build_filename (g_get_home_dir (), folder_name, "beta", NULL);
-		report (gtk_entry_get_text (GTK_ENTRY (focus))[0] == '\0' &&
-			g_file_test (old_path, G_FILE_TEST_IS_DIR),
-			"Delete there edits the name and leaves the folder alone");
-		g_free (old_path);
-		/* Sorts above beta, so beta's row moves down while its name is open. */
-		old_path = g_build_filename (g_get_home_dir (), folder_name, "aardvark", NULL);
-		g_mkdir (old_path, 0700);
-		g_free (old_path);
-		break;
+static Outcome
+escape_and_ctrl_move (void)
+{
+	GtkTreePath *path;
+
+	if (waited < 8) {
+		return WAIT;
 	}
-	case 15: {
-		GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
+	report (changes == 0 && g_strcmp0 (gtk_window_get_title (GTK_WINDOW (window)), title_before) == 0, "and open nothing");
+	path = tree_row (folder_name);
+	key (GDK_KEY_Escape, 0);
+	report (focus_quiet_on (path) && changes == 0, "Escape takes the focus back to the selected row, and hides the outline");
+	gtk_tree_path_free (path);
+	key (GDK_KEY_Down, GDK_CONTROL_MASK);
+	key (GDK_KEY_c, GDK_CONTROL_MASK);
+	return NEXT;
+}
 
-		path = tree_row ("aardvark");
-		if (path == NULL && waited < 60) {
-			return FALSE;
-		}
-		report (path != NULL && GTK_IS_ENTRY (focus) && gtk_widget_is_ancestor (focus, GTK_WIDGET (tree)),
-			"a folder made above it while the name is open leaves the name open");
+static Outcome
+ctrl_space (void)
+{
+	g_autofree char *folder = in_folder (NULL);
+	GtkTreePath *alpha;
+
+	report (clipboard_has (folder), "Ctrl+C after a Ctrl move copies the selected folder, not the focused one");
+	note_title ();
+	key (GDK_KEY_space, GDK_CONTROL_MASK);
+	alpha = tree_row ("alpha");
+	report (focus_quiet_on (alpha), "Ctrl+Space selects the focused row");
+	gtk_tree_path_free (alpha);
+	return NEXT;
+}
+
+static Outcome
+up_and_ends (void)
+{
+	GtkTreePath *path, *above;
+
+	if (!title_changed ()) {
+		return WAIT;
+	}
+	report (title_starts ("alpha"), "which opens it");
+	/* From the focus on the folder, Up selects the row above it. From the selection it would select the folder. */
+	path = tree_row (folder_name);
+	above = gtk_tree_path_copy (path);
+	if (gtk_tree_path_prev (above)) {
+		gtk_tree_view_collapse_row (tree, above);
+	} else {
+		gtk_tree_path_up (above);
+	}
+	key (GDK_KEY_Up, GDK_CONTROL_MASK);
+	key (GDK_KEY_Up, 0);
+	report (focus_quiet_on (above) && !tree_selected_is (path), "after a Ctrl move Up counts from the focus");
+	gtk_tree_path_free (above);
+	gtk_tree_path_free (path);
+	/* Each key restarts the wait before a folder opens, so only the first row opens. */
+	key (GDK_KEY_End, GDK_CONTROL_MASK);
+	path = tree_last_row ();
+	report (focus_quiet_on (path), "Ctrl+End selects the last row, as End does");
+	gtk_tree_path_free (path);
+	key (GDK_KEY_Home, GDK_CONTROL_MASK);
+	path = gtk_tree_path_new_first ();
+	report (focus_quiet_on (path), "Ctrl+Home selects the first row, as Home does");
+	gtk_tree_path_free (path);
+	return NEXT;
+}
+
+/* Rename by F2. */
+
+static Outcome
+pick_beta (void)
+{
+	GtkTreePath *path = tree_row ("beta");
+
+	if (!title_changed () || path == NULL) {
 		gtk_tree_path_free (path);
-		if (!GTK_IS_ENTRY (focus)) {
-			return TRUE;
-		}
+		return WAIT;
+	}
+	note_title ();
+	gtk_tree_view_expand_to_path (tree, path);
+	test_probe_click_tree (tree, path);
+	gtk_tree_path_free (path);
+	return NEXT;
+}
+
+static Outcome
+f2_on_beta (void)
+{
+	g_autofree char *beta = in_folder ("beta");
+	g_autofree char *aardvark = in_folder ("aardvark");
+	GtkTreePath *path = tree_row ("beta");
+	gboolean ready = title_changed () && tree_selected_is (path);
+	int start = -1, end = -1;
+	GtkWidget *focus;
+
+	gtk_tree_path_free (path);
+	if (!ready) {
+		return WAIT;
+	}
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	key (GDK_KEY_F2, 0);
+	focus = gtk_window_get_focus (GTK_WINDOW (window));
+	if (GTK_IS_ENTRY (focus)) {
+		gtk_editable_get_selection_bounds (GTK_EDITABLE (focus), &start, &end);
+	}
+	report (GTK_IS_ENTRY (focus) && gtk_widget_is_ancestor (focus, GTK_WIDGET (tree)) &&
+		g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (focus)), "beta") == 0 && start == 0 && end == 4,
+		"F2 in the tree edits its folder's name, picked whole");
+	if (!GTK_IS_ENTRY (focus)) {
+		return NEXT;
+	}
+	key (GDK_KEY_Delete, 0);
+	report (gtk_entry_get_text (GTK_ENTRY (focus))[0] == '\0' && g_file_test (beta, G_FILE_TEST_IS_DIR), "Delete there edits the name and leaves the folder alone");
+	/* Sorts above beta, so beta's row moves down while its name is open. */
+	g_mkdir (aardvark, 0700);
+	return NEXT;
+}
+
+static Outcome
+folder_above (void)
+{
+	GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
+	GtkTreePath *path = tree_row ("aardvark");
+	gboolean listed = path != NULL;
+
+	gtk_tree_path_free (path);
+	if (!listed && waited < 60) {
+		return WAIT;
+	}
+	report (listed && GTK_IS_ENTRY (focus) && gtk_widget_is_ancestor (focus, GTK_WIDGET (tree)), "a folder made above it while the name is open leaves the name open");
+	if (GTK_IS_ENTRY (focus)) {
 		gtk_entry_set_text (GTK_ENTRY (focus), "gamma");
 		key (GDK_KEY_Return, 0);
-		break;
 	}
-	case 16: {
-		char *old_path = g_build_filename (g_get_home_dir (), folder_name, "beta", NULL);
-		char *new_path = g_build_filename (g_get_home_dir (), folder_name, "gamma", NULL);
-		gboolean renamed = g_file_test (new_path, G_FILE_TEST_IS_DIR) && !g_file_test (old_path, G_FILE_TEST_EXISTS);
-
-		g_free (old_path);
-		g_free (new_path);
-		if ((!renamed || !title_changed ()) && waited < 60) {
-			return FALSE;
-		}
-		report (renamed && title_starts ("gamma"),
-			"Enter renames it, and the window follows");
-		old_path = g_build_filename (g_get_home_dir (), folder_name, "alpha", NULL);
-		new_path = g_build_filename (g_get_home_dir (), folder_name, "aardvark", NULL);
-		report (g_file_test (old_path, G_FILE_TEST_IS_DIR) && g_file_test (new_path, G_FILE_TEST_IS_DIR),
-			"and the folders above it keep their names");
-		g_free (old_path);
-		g_free (new_path);
-		/* The menu on alpha, which isn't selected. */
-		alpha = tree_row ("alpha");
-		gtk_tree_view_collapse_row (tree, alpha);
-		gtk_widget_grab_focus (GTK_WIDGET (tree));
-		key (GDK_KEY_Escape, 0);
-		key (GDK_KEY_Up, GDK_CONTROL_MASK);
-		report (tree_cursor_is (alpha) && !tree_selected_is (alpha), "Ctrl+Up puts the focus on alpha");
-		gtk_tree_path_free (alpha);
-		note_title ();
-		key (GDK_KEY_F10, GDK_SHIFT_MASK);
-		break;
-	}
-	case 17: {
-		GtkWidget *item = menu_item ("Rename");
-		GtkWidget *focus;
-
-		if (item == NULL && waited < 30) {
-			return FALSE;
-		}
-		if (item == NULL || !gtk_widget_get_visible (item) || !gtk_widget_get_sensitive (item)) {
-			report (FALSE, "the tree's menu has Rename");
-			return TRUE;
-		}
-		gtk_menu_shell_activate_item (GTK_MENU_SHELL (gtk_widget_get_parent (item)), item, TRUE);
-		focus = gtk_window_get_focus (GTK_WINDOW (window));
-		report (GTK_IS_ENTRY (focus) && g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (focus)), "alpha") == 0,
-			"the tree's menu has Rename, which edits that row's name");
-		break;
-	}
-	case 18: {
-		/* Past the wait before a tree pick opens the folder. */
-		GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
-
-		if (waited < 10) {
-			return FALSE;
-		}
-		path = tree_row ("alpha");
-		report (GTK_IS_ENTRY (focus) && !tree_selected_is (path) && tree_cursor_is (path) &&
-			g_strcmp0 (gtk_window_get_title (GTK_WINDOW (window)), title_before) == 0,
-			"and leaves the selection and the open folder alone");
-		gtk_tree_path_free (path);
-		if (GTK_IS_ENTRY (focus)) {
-			gtk_entry_set_text (GTK_ENTRY (focus), "delta");
-			key (GDK_KEY_Return, 0);
-		}
-		break;
-	}
-	case 19: {
-		char *old_path = g_build_filename (g_get_home_dir (), folder_name, "alpha", "inner", NULL);
-		char *new_path = g_build_filename (g_get_home_dir (), folder_name, "delta", "inner", NULL);
-		gboolean renamed = g_file_test (new_path, G_FILE_TEST_IS_DIR) && !g_file_test (old_path, G_FILE_TEST_EXISTS);
-
-		g_free (old_path);
-		g_free (new_path);
-		if (!renamed && waited < 60) {
-			return FALSE;
-		}
-		report (renamed, "and Enter renames it");
-		return TRUE;
-	}
-	}
-	return TRUE;
+	return NEXT;
 }
+
+/* Rename from the menu. */
+
+/* The menu on alpha, which isn't selected. */
+static void
+menu_on_alpha (void)
+{
+	GtkTreePath *alpha = tree_row ("alpha");
+
+	gtk_tree_view_collapse_row (tree, alpha);
+	gtk_widget_grab_focus (GTK_WIDGET (tree));
+	key (GDK_KEY_Escape, 0);
+	key (GDK_KEY_Up, GDK_CONTROL_MASK);
+	report (tree_cursor_is (alpha) && !tree_selected_is (alpha), "Ctrl+Up puts the focus on alpha");
+	gtk_tree_path_free (alpha);
+	note_title ();
+	key (GDK_KEY_F10, GDK_SHIFT_MASK);
+}
+
+static Outcome
+enter_renames (void)
+{
+	g_autofree char *alpha = in_folder ("alpha");
+	g_autofree char *aardvark = in_folder ("aardvark");
+	gboolean renamed = was_renamed ("beta", "gamma");
+
+	if ((!renamed || !title_changed ()) && waited < 60) {
+		return WAIT;
+	}
+	report (renamed && title_starts ("gamma"), "Enter renames it, and the window follows");
+	report (g_file_test (alpha, G_FILE_TEST_IS_DIR) && g_file_test (aardvark, G_FILE_TEST_IS_DIR), "and the folders above it keep their names");
+	menu_on_alpha ();
+	return NEXT;
+}
+
+static Outcome
+pick_rename (void)
+{
+	GtkWidget *item = menu_item ("Rename");
+	GtkWidget *focus;
+
+	if (item == NULL && waited < 30) {
+		return WAIT;
+	}
+	if (item == NULL || !gtk_widget_get_visible (item) || !gtk_widget_get_sensitive (item)) {
+		report (FALSE, "the tree's menu has Rename");
+		return NEXT;
+	}
+	gtk_menu_shell_activate_item (GTK_MENU_SHELL (gtk_widget_get_parent (item)), item, TRUE);
+	focus = gtk_window_get_focus (GTK_WINDOW (window));
+	report (GTK_IS_ENTRY (focus) && g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (focus)), "alpha") == 0, "the tree's menu has Rename, which edits that row's name");
+	return NEXT;
+}
+
+static Outcome
+rename_leaves_rest (void)
+{
+	GtkWidget *focus = gtk_window_get_focus (GTK_WINDOW (window));
+	GtkTreePath *path;
+
+	/* Past the wait before a tree pick opens the folder. */
+	if (waited < 10) {
+		return WAIT;
+	}
+	path = tree_row ("alpha");
+	report (GTK_IS_ENTRY (focus) && !tree_selected_is (path) && tree_cursor_is (path) &&
+		g_strcmp0 (gtk_window_get_title (GTK_WINDOW (window)), title_before) == 0,
+		"and leaves the selection and the open folder alone");
+	gtk_tree_path_free (path);
+	if (GTK_IS_ENTRY (focus)) {
+		gtk_entry_set_text (GTK_ENTRY (focus), "delta");
+		key (GDK_KEY_Return, 0);
+	}
+	return NEXT;
+}
+
+static Outcome
+renamed_from_menu (void)
+{
+	gboolean renamed = was_renamed ("alpha" G_DIR_SEPARATOR_S "inner", "delta" G_DIR_SEPARATOR_S "inner");
+
+	if (!renamed && waited < 60) {
+		return WAIT;
+	}
+	report (renamed, "and Enter renames it");
+	return END;
+}
+
+static const struct {
+	const char *name;
+	Outcome   (*run) (void);
+} steps[] = {
+	{ "open parent", open_parent },
+	{ "back to folder", back_to_folder },
+	{ "Alt+Up", alt_up },
+	{ "folder left is selected", folder_left_is_selected },
+	{ "Right and Left", right_and_left },
+	{ "parent shown", parent_shown },
+	{ "copy parent", copy_parent },
+	{ "check copied parent", check_copied_parent },
+	{ "open row", open_row },
+	{ "Ctrl moves", ctrl_moves },
+	{ "Escape and Ctrl move", escape_and_ctrl_move },
+	{ "Ctrl+Space", ctrl_space },
+	{ "Up, Ctrl+End and Ctrl+Home", up_and_ends },
+	{ "pick beta", pick_beta },
+	{ "F2 on beta", f2_on_beta },
+	{ "folder above", folder_above },
+	{ "Enter renames", enter_renames },
+	{ "pick Rename", pick_rename },
+	{ "rename leaves the rest", rename_leaves_rest },
+	{ "renamed from the menu", renamed_from_menu },
+};
 
 /* Each step waits on what the one before set going, up to 10 seconds. */
 static gboolean
 tick (G_GNUC_UNUSED gpointer data)
 {
+	Outcome outcome;
+
 	if (++waited > test_probe_limit (100)) {
-		char *line = g_strdup_printf ("timed out at step %d", step);
+		g_autofree char *line = g_strdup_printf ("timed out at \"%s\"", steps[step].name);
 
 		report (FALSE, line);
-		g_free (line);
 		test_probe_finish (out);
 		return G_SOURCE_REMOVE;
 	}
-	if (!steps ()) {
+	outcome = steps[step].run ();
+	if (outcome == WAIT) {
 		return G_SOURCE_CONTINUE;
-	}
-	if (step == 19) {
-		test_probe_finish (out);
-		return G_SOURCE_REMOVE;
 	}
 	step++;
 	waited = 0;
+	if (outcome == END || step == G_N_ELEMENTS (steps)) {
+		test_probe_finish (out);
+		return G_SOURCE_REMOVE;
+	}
 	return G_SOURCE_CONTINUE;
 }
 
