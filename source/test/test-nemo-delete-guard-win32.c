@@ -134,7 +134,7 @@ main (void)
 	up = g_build_filename (root, "up", NULL);
 	if (!nemo_win32_link_create (root, up, NULL, NEMO_LINK_JUNCTION, NULL)) {
 		g_printerr ("SKIP: no junctions on this volume\n");
-		return 77;
+		return failures > 0 ? 1 : 77;
 	}
 	through = g_build_filename (up, "home", NULL);
 	check (!protected_path (up));

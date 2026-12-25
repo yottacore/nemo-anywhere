@@ -101,12 +101,14 @@ check_starts_on (GtkWidget *dialog, int response, const char *what)
 }
 
 /* For a dialog that runs inside the call that makes it: checked once it is up,
-   then answered Cancel. */
+   then answered Cancel. One that never comes up would leave the call waiting, so past end every dialog that is up gets the Cancel. */
 typedef struct {
 	const char *what;
 	const char *title;  /* NULL for any dialog */
 	int         response;
 	int         seen;
+	gint64      end;
+	gboolean    gave_up;
 } Probe;
 
 static gboolean
@@ -114,6 +116,7 @@ probe_tick (gpointer data)
 {
 	Probe *probe = data;
 	GList *windows, *l;
+	gboolean late = g_get_monotonic_time () > probe->end;
 
 	windows = gtk_window_list_toplevels ();
 	for (l = windows; l != NULL; l = l->next) {
@@ -122,6 +125,9 @@ probe_tick (gpointer data)
 		}
 		if (probe->title != NULL &&
 		    g_strcmp0 (gtk_window_get_title (l->data), probe->title) != 0) {
+			if (late) {
+				gtk_dialog_response (l->data, GTK_RESPONSE_CANCEL);
+			}
 			continue;
 		}
 		check_starts_on (l->data, probe->response, probe->what);
@@ -131,12 +137,20 @@ probe_tick (gpointer data)
 	}
 	g_list_free (windows);
 
+	if (late && !probe->gave_up) {
+		g_printerr ("FAIL %s: gave up waiting for %s\n", probe->what, probe->title != NULL ? probe->title : "a dialog");
+		failures++;
+		probe->gave_up = TRUE;
+	}
+
 	return G_SOURCE_CONTINUE;
 }
 
 static guint
 probe_start (Probe *probe)
 {
+	probe->end = test_deadline (10);
+
 	return g_timeout_add (50, probe_tick, probe);
 }
 
@@ -144,7 +158,7 @@ static void
 probe_end (Probe *probe, guint id)
 {
 	g_source_remove (id);
-	if (probe->seen == 0) {
+	if (probe->seen == 0 && !probe->gave_up) {
 		g_printerr ("FAIL %s: never came up\n", probe->what);
 		failures++;
 	}
@@ -154,7 +168,7 @@ static void
 check_eel (void)
 {
 	GtkDialog *dialog;
-	Probe probe = { "simple dialog", NULL, 1, 0 };
+	Probe probe = { "simple dialog", NULL, 1, 0, 0, FALSE };
 	guint id;
 
 	dialog = eel_show_error_dialog ("Could not copy", "The disk is full.", NULL);
@@ -253,8 +267,8 @@ check_links (const char *root)
 	NemoLinkOptions options;
 	NemoLinkCounts counts = { 1, 0, 0 };
 	NemoLinkChoice choice;
-	Probe make = { "make link", NULL, GTK_RESPONSE_OK, 0 };
-	Probe links = { "copy links", NULL, GTK_RESPONSE_OK, 0 };
+	Probe make = { "make link", NULL, GTK_RESPONSE_OK, 0, 0, FALSE };
+	Probe links = { "copy links", NULL, GTK_RESPONSE_OK, 0, 0, FALSE };
 	guint id;
 
 	check (g_file_set_contents (target, "here", -1, NULL));
@@ -270,7 +284,7 @@ check_links (const char *root)
 	/* An entry takes the typing here. */
 	if (nemo_link_create (target, link_path, NULL, NEMO_LINK_FILE_SYMLINK, NULL)) {
 		g_autoptr (GFile) edited = g_file_new_for_path (link_path);
-		Probe edit = { "edit link", NULL, GTK_RESPONSE_OK, 0 };
+		Probe edit = { "edit link", NULL, GTK_RESPONSE_OK, 0, 0, FALSE };
 
 		id = probe_start (&edit);
 		nemo_link_edit_ask (NULL, edited);
@@ -286,7 +300,7 @@ check_test_guard (const char *root)
 {
 	g_autofree char *path = g_build_filename (root, "precious.txt", NULL);
 	g_autoptr (GFile) file = g_file_new_for_path (path);
-	Probe guard = { "test guard", "Delete/overwrite test guard", GTK_RESPONSE_CANCEL, 0 };
+	Probe guard = { "test guard", "Delete/overwrite test guard", GTK_RESPONSE_CANCEL, 0, 0, FALSE };
 	guint id;
 
 	check (g_file_set_contents (path, "keep me", -1, NULL));

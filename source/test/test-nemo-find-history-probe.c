@@ -264,8 +264,8 @@ find_button_cb (GtkWidget *widget, gpointer data)
 }
 
 /* A right click on the toolbar's Back button pops its history up, and so
-   does holding the left button down a while. */
-static void
+   does holding the left button down a while. FALSE when there's no such button. */
+static gboolean
 press_back (guint button)
 {
 	ButtonSearch search = { "Back", NULL };
@@ -274,7 +274,7 @@ press_back (guint button)
 
 	find_button_cb (window, &search);
 	if (search.found == NULL) {
-		return;
+		return FALSE;
 	}
 	event = gdk_event_new (GDK_BUTTON_PRESS);
 	event->button.window = g_object_ref (gtk_widget_get_window (search.found));
@@ -283,6 +283,8 @@ press_back (guint button)
 	gdk_event_set_device (event, gdk_seat_get_pointer (gdk_display_get_default_seat (gdk_display_get_default ())));
 	g_signal_emit_by_name (search.found, "button-press-event", event, &handled);
 	gdk_event_free (event);
+
+	return TRUE;
 }
 
 static void
@@ -461,6 +463,7 @@ tick (G_GNUC_UNUSED gpointer data)
 		/* Its timer has run once the menu is up, so the next press must not
 		   remove it again (#2026102113191977). */
 		GList *items;
+		gboolean pressed;
 
 		if (waited < 20) {
 			return G_SOURCE_CONTINUE;
@@ -471,9 +474,9 @@ tick (G_GNUC_UNUSED gpointer data)
 		}
 		gtk_menu_shell_deactivate (GTK_MENU_SHELL (gtk_widget_get_parent (items->data)));
 		g_list_free (items);
-		press_back (1);
+		pressed = press_back (1);
 		g_log_remove_handler ("GLib", glib_handler);
-		check (glib_criticals == 0, "holding Back down twice logs no GLib criticals");
+		check (pressed && glib_criticals == 0, "holding Back down twice logs no GLib criticals");
 		finish ();
 		return G_SOURCE_REMOVE;
 	}

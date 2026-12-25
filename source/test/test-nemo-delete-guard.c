@@ -55,6 +55,7 @@ main (void)
 	GFile *file;
 	GList *list;
 	gint64 now;
+	gboolean linked;
 
 	root = test_scratch_dir ("nemo-guard-XXXXXX", NULL);
 	home = make_dir (root, "home");
@@ -75,9 +76,10 @@ main (void)
 	check (!protected_path (notes));
 
 	home_link = g_build_filename (root, "home-link", NULL);
-	if (symlink (home, home_link) != 0) {
-		g_printerr ("SKIP: symlink() unavailable\n");
-		return 77;
+	linked = symlink (home, home_link) == 0;
+	check (linked);
+	if (!linked) {
+		return 1;
 	}
 	check (!protected_path (home_link));
 

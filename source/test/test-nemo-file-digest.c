@@ -195,7 +195,7 @@ main (int argc, char *argv[])
 	scratch = test_scratch_dir ("nemo-digest-XXXXXX", NULL);
 	if (scratch == NULL) {
 		g_printerr ("could not make a scratch dir\n");
-		return 77;
+		return 1;
 	}
 
 	check_known_answers ();

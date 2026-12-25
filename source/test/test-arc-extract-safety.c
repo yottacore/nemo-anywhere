@@ -1832,7 +1832,7 @@ main (G_GNUC_UNUSED int argc,
 	made = test_scratch_dir ("arc-extract-safety-XXXXXX", &error);
 	if (made == NULL) {
 		g_printerr ("no scratch folder: %s\n", error->message);
-		return 77;
+		return EXIT_FAILURE;
 	}
 	root = made;
 #ifndef G_OS_WIN32
