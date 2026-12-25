@@ -15,9 +15,8 @@
 #include <eel/eel-gtk-extensions.h>
 
 #include "test-scratch.h"
+#include "test-check.h"
 #include "test-gui.h"
-
-static int failures = 0;
 
 static void
 expect_focus (GtkWidget *window, GtkWidget *expected, const char *what)
