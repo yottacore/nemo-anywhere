@@ -60,6 +60,7 @@
 #include "nemo-archive-dialog.h"
 
 #include "test-scratch.h"
+#include "test-gui.h"
 #include "test-check.h"
 
 typedef struct {
@@ -69,19 +70,6 @@ typedef struct {
 	int natural;
 	gboolean ran;
 } Probe;
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
-}
 
 static GtkWidget *
 find_type (GtkWidget *widget, GType type)
@@ -211,7 +199,7 @@ probe_dialog (gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
-	settle ();
+	test_settle ();
 	/* The outer height, since the title bar and borders take screen too. Only
 	   a session with no window manager has none. */
 	gdk_window_get_frame_extents (gtk_widget_get_window (probe->dialog), &frame);
@@ -239,7 +227,7 @@ probe_dialog (gpointer data)
 								     gtk_widget_get_window (probe->dialog)),
 				  &work);
 	gtk_expander_set_expanded (GTK_EXPANDER (probe->expander), TRUE);
-	settle ();
+	test_settle ();
 	room = nemo_archive_options_room (work.height, probe->closed_height);
 	g_print ("opened on %d px: scroll %d to %d, options want %d\n", work.height,
 		 gtk_scrolled_window_get_min_content_height (scroll),
@@ -749,14 +737,14 @@ probe_reset (gpointer data)
 	check (!options_open (dialog));
 	check (!can_click (dialog, "reset-options"));
 	/* Reset is lined up from an idle, which a loaded box hasn't run by now. */
-	settle ();
+	test_settle ();
 	check_reset_baseline (dialog);
 
 	gtk_expander_set_expanded (GTK_EXPANDER (find_type (dialog, GTK_TYPE_EXPANDER)), TRUE);
-	settle ();
+	test_settle ();
 	click (dialog, "symlinks-follow");
 	check (can_click (dialog, "reset-options"));
-	settle ();
+	test_settle ();
 	check_reset_baseline (dialog);
 	if (id != NULL) {
 		set_format (dialog, id);
@@ -768,7 +756,7 @@ probe_reset (gpointer data)
 	}
 
 	click (dialog, "reset-options");
-	settle ();
+	test_settle ();
 	check (!options_open (dialog));
 	check (!can_click (dialog, "reset-options"));
 	check (is_on (dialog, "symlinks-ignore"));
@@ -804,7 +792,7 @@ probe_opens_by_itself (gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
-	settle ();
+	test_settle ();
 	check (options_open (dialog));
 	check (can_click (dialog, "reset-options"));
 	check (is_on (dialog, "symlinks-follow"));
@@ -822,7 +810,7 @@ probe_opens_by_itself (gpointer data)
 	check (frame.y >= work.y && frame.y + frame.height <= work.y + work.height);
 
 	click (dialog, "reset-options");
-	settle ();
+	test_settle ();
 	check (!options_open (dialog));
 	check (is_on (dialog, "symlinks-ignore"));
 	check (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (gtk_bin_get_child (GTK_BIN (
@@ -853,7 +841,7 @@ probe_forced_off (gpointer data)
 		return G_SOURCE_REMOVE;
 	}
 
-	settle ();
+	test_settle ();
 	check (options_open (dialog));
 	check (can_click (dialog, "reset-options"));
 	check (!is_on (dialog, "lock"));

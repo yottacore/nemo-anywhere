@@ -34,6 +34,7 @@
 #include <eel/eel-editable-label.h>
 
 #include "test-check.h"
+#include "test-gui.h"
 
 static int complaints;
 static GLogFunc old_handler;
@@ -45,19 +46,6 @@ count_complaint (const char *domain, GLogLevelFlags level, const char *message, 
 		complaints++;
 	}
 	old_handler (domain, level, message, data);
-}
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
 }
 
 /* The text window is the field's other window under the same parent. */
@@ -138,14 +126,14 @@ main (int argc, char *argv[])
 	field = eel_editable_label_new ("photo.jpg");
 	gtk_fixed_put (GTK_FIXED (fixed), field, 40, 30);
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 	check (gtk_widget_get_realized (field));
 	check_text_window (field, "when shown");
 
 	/* Moved and resized after, the text window follows. */
 	gtk_widget_set_size_request (field, 200, 60);
 	gtk_fixed_move (GTK_FIXED (fixed), field, 70, 50);
-	settle ();
+	test_settle ();
 	check (gtk_widget_get_allocated_width (field) == 200);
 	check_text_window (field, "after a move");
 
@@ -154,7 +142,7 @@ main (int argc, char *argv[])
 	gtk_widget_unrealize (window);
 	check (!gtk_widget_get_realized (field));
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 	check_text_window (field, "shown again");
 
 	g_log_set_default_handler (old_handler, NULL);

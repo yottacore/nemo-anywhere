@@ -37,30 +37,8 @@
 #include <eel/eel-gtk-extensions.h>
 
 #include "test-check.h"
-
-static void
-pump (void)
-{
-	while (gtk_events_pending ()) {
-		gtk_main_iteration ();
-	}
-}
-
-static gboolean
-take_keyboard (GtkWidget *window)
-{
-	int i;
-
-	for (i = 0; i < 500 && !gtk_window_has_toplevel_focus (GTK_WINDOW (window)); i++) {
-		if (i % 10 == 0 && gtk_widget_get_mapped (window)) {
-			gtk_window_present (GTK_WINDOW (window));
-			gdk_window_focus (gtk_widget_get_window (window), GDK_CURRENT_TIME);
-		}
-		g_usleep (10000);
-		pump ();
-	}
-	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));
-}
+#include "test-gui.h"
+#include "test-scratch.h"
 
 /* FALSE when the key has no keycode, which a binding needs. */
 static gboolean
@@ -87,7 +65,7 @@ send_key_with (GtkWidget *window, guint keyval, GdkModifierType state)
 	gdk_event_set_device (event, gdk_seat_get_keyboard (gdk_display_get_default_seat (display)));
 	gtk_main_do_event (event);
 	gdk_event_free (event);
-	pump ();
+	test_pump ();
 	return coded;
 }
 
@@ -177,7 +155,7 @@ check_switcher (void)
 	gtk_container_add (GTK_CONTAINER (window), box);
 	gtk_widget_show_all (window);
 	gtk_widget_hide (hidden);
-	pump ();
+	test_pump ();
 
 	buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
 	check (g_list_length (buttons) == 4);
@@ -193,7 +171,7 @@ check_switcher (void)
 	check (gtk_window_get_focus (GTK_WINDOW (window)) == a_button);
 	g_list_free (buttons);
 
-	if (take_keyboard (window)) {
+	if (test_take_keyboard (window)) {
 		check (tab_walk_skips (window, switcher, &visited));
 		check (visited >= 3);
 	} else {
@@ -238,7 +216,7 @@ check_switcher (void)
 	check (focus == NULL || !gtk_widget_is_ancestor (focus, switcher));
 
 	gtk_widget_destroy (window);
-	pump ();
+	test_pump ();
 }
 
 static void
@@ -266,14 +244,14 @@ check_notebook (void)
 	gtk_window_set_default_size (GTK_WINDOW (window), 400, 300);
 	gtk_container_add (GTK_CONTAINER (window), box);
 	gtk_widget_show_all (window);
-	pump ();
+	test_pump ();
 
 	/* What a click on a tab does. */
 	gtk_widget_grab_focus (entry);
 	gtk_widget_grab_focus (notebook);
 	check (focus_within (window, scrolled));
 
-	if (take_keyboard (window)) {
+	if (test_take_keyboard (window)) {
 		/* Every stop is either the entry, the Close button or in the page. */
 		GHashTable *seen = g_hash_table_new (NULL, NULL);
 		GtkWidget *focus;
@@ -308,7 +286,7 @@ check_notebook (void)
 	check (gtk_window_get_focus (GTK_WINDOW (window)) != notebook);
 
 	gtk_widget_destroy (window);
-	pump ();
+	test_pump ();
 }
 
 static void
@@ -339,7 +317,7 @@ check_about (void)
 	eel_gtk_tabs_keep_focus_off_within (about);
 	eel_gtk_tabs_keep_focus_off_within (about);
 	gtk_widget_show (about);
-	pump ();
+	test_pump ();
 
 	gtk_container_forall (GTK_CONTAINER (about), find_switcher_cb, &switcher);
 	check (switcher != NULL);
@@ -364,7 +342,7 @@ check_about (void)
 	check (g_strcmp0 (gtk_stack_get_visible_child_name (stack), first) == 0);
 
 	gtk_widget_destroy (about);
-	pump ();
+	test_pump ();
 }
 
 /* The shortcuts window splits a long section into pages, with a button for
@@ -420,7 +398,7 @@ check_shortcuts (void)
 	for (i = 0; i < 200 && g_list_length (buttons) < 2; i++) {
 		g_list_free (buttons);
 		g_usleep (10000);
-		pump ();
+		test_pump ();
 		buttons = gtk_container_get_children (GTK_CONTAINER (switcher));
 	}
 	check (g_list_length (buttons) >= 2);
@@ -442,12 +420,14 @@ check_shortcuts (void)
 	gtk_widget_unrealize (shortcuts);
 	gtk_widget_destroy (shortcuts);
 	g_object_unref (builder);
-	pump ();
+	test_pump ();
 }
 
 int
 main (int argc, char *argv[])
 {
+	/* another test's window on the shared display takes the keyboard, and that skipped the Tab walks */
+	test_own_display (argc, argv, NULL);
 	if (!gtk_init_check (&argc, &argv)) {
 		g_print ("SKIP: no display\n");
 		return 77;

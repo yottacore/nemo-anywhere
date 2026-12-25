@@ -40,6 +40,7 @@
 #include "nemo-window-slot-dnd.h"
 
 #include "test-scratch.h"
+#include "test-gui.h"
 #include "test-check.h"
 
 /* The notebook calls these only through tabs made from real slots, and the
@@ -60,19 +61,6 @@ void
 nemo_drag_slot_proxy_init (G_GNUC_UNUSED GtkWidget *widget, G_GNUC_UNUSED NemoFile *target_file,
 			   G_GNUC_UNUSED NemoWindowSlot *target_slot)
 {
-}
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
 }
 
 static GtkWidget *
@@ -211,10 +199,10 @@ test_widths (const char *font)
 		gint64 give_up = g_get_monotonic_time () + 10 * G_USEC_PER_SEC;
 
 		while (gtk_widget_get_allocated_width (notebook) < text_width (medium) * 4 && g_get_monotonic_time () < give_up) {
-			settle ();
+			test_settle ();
 		}
 	}
-	settle ();
+	test_settle ();
 
 	gtk_widget_get_allocation (notebook, &allocation);
 	min_px = allocation.width * 10 / 100;
@@ -238,13 +226,13 @@ test_widths (const char *font)
 
 	/* Bringing another tab to the front hands the exemption over. */
 	gtk_notebook_set_current_page (GTK_NOTEBOOK (notebook), 2);
-	settle ();
+	test_settle ();
 	check (requested (long_back) > max_px);
 	check (requested (long_front) == max_px);
 
 	/* A new upper limit applies to the tabs without a resize. */
 	nemo_config_set_int (nemo_preferences, NEMO_PREFERENCES_TAB_WIDTH_MAX_PERCENT, 30);
-	settle ();
+	test_settle ();
 	check (requested (long_front) == allocation.width * 30 / 100);
 
 	nemo_config_reset (nemo_preferences, NEMO_PREFERENCES_TAB_WIDTH_MIN_PERCENT);

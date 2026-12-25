@@ -15,16 +15,9 @@
 #include <eel/eel-gtk-extensions.h>
 
 #include "test-scratch.h"
+#include "test-gui.h"
 
 static int failures = 0;
-
-static void
-pump (void)
-{
-	while (gtk_events_pending ()) {
-		gtk_main_iteration ();
-	}
-}
 
 static void
 expect_focus (GtkWidget *window, GtkWidget *expected, const char *what)
@@ -36,33 +29,6 @@ expect_focus (GtkWidget *window, GtkWidget *expected, const char *what)
 			 focus != NULL ? G_OBJECT_TYPE_NAME (focus) : "nothing");
 		failures++;
 	}
-}
-
-/* Ask the display for the keyboard and wait for it, up to 5 seconds. A
- * display that isn't busy hands it over on the first look.
- *
- * Every Tab check below needs it. With the keyboard in another window,
- * GtkContainer's focus handler re-grabs the widget that is already the window's
- * focus widget, because it looks at has-focus, which an unfocused toplevel
- * clears. It then reports that as a move, the traversal stops there, and the
- * check reads as a failure no key press could ever produce - a real Shift+Tab
- * goes to whichever window does have the keyboard. */
-static gboolean
-take_keyboard (GtkWidget *window)
-{
-	int i;
-
-	for (i = 0; i < 500 && !gtk_window_has_toplevel_focus (GTK_WINDOW (window)); i++) {
-		/* With no window manager the first ask comes before the window is on
-		 * screen and X drops it, so keep asking. */
-		if (i % 10 == 0 && gtk_widget_get_mapped (window)) {
-			gdk_window_focus (gtk_widget_get_window (window), GDK_CURRENT_TIME);
-		}
-		g_usleep (10000);
-		pump ();
-	}
-
-	return gtk_window_has_toplevel_focus (GTK_WINDOW (window));
 }
 
 /* One editable row, set up the way "Places" is. The scrolled window around it
@@ -171,9 +137,9 @@ main (int argc, char *argv[])
 	gtk_window_set_default_size (GTK_WINDOW (window), 400, 300);
 	gtk_container_add (GTK_CONTAINER (window), box);
 	gtk_widget_show_all (window);
-	pump ();
+	test_pump ();
 
-	if (!take_keyboard (window)) {
+	if (!test_take_keyboard (window)) {
 		g_print ("the window could not take the focus; skipping\n");
 		return 77;
 	}
@@ -205,8 +171,8 @@ main (int argc, char *argv[])
 
 	/* A tree view keeps Shift+Tab to itself, so leave from a plain page. */
 	gtk_notebook_set_current_page (GTK_NOTEBOOK (notebook), 1);
-	pump ();
-	if (!take_keyboard (window)) {
+	test_pump ();
+	if (!test_take_keyboard (window)) {
 		g_print ("another window holds the keyboard; the rest is not checked\n");
 		return failures == 0 ? 77 : 1;
 	}
@@ -260,7 +226,7 @@ main (int argc, char *argv[])
 		failures++;
 	} else {
 		gtk_widget_activate (focus);
-		pump ();
+		test_pump ();
 		if (eel_gtk_focus_is_within (places_pane)) {
 			g_print ("FAIL: Places kept the focus after a rename\n");
 			failures++;

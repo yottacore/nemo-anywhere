@@ -32,19 +32,7 @@
 #include <eel/eel-gtk-extensions.h>
 
 #include "test-check.h"
-
-static void
-settle (void)
-{
-	int i;
-
-	for (i = 0; i < 20; i++) {
-		while (gtk_events_pending ()) {
-			gtk_main_iteration ();
-		}
-		g_usleep (10000);
-	}
-}
+#include "test-gui.h"
 
 int
 main (int argc, char *argv[])
@@ -85,7 +73,7 @@ main (int argc, char *argv[])
 	gtk_window_set_default_size (GTK_WINDOW (window), 300, 200);
 	gtk_container_add (GTK_CONTAINER (window), scrolled);
 	gtk_widget_show_all (window);
-	settle ();
+	test_settle ();
 
 	/* Two rows picked well down the list, with the cursor on the second. */
 	{
@@ -97,7 +85,7 @@ main (int argc, char *argv[])
 		gtk_tree_path_free (first);
 		gtk_tree_path_free (second);
 	}
-	settle ();
+	test_settle ();
 
 	vadjustment = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (tree_view));
 	before = gtk_adjustment_get_value (vadjustment);
@@ -105,7 +93,7 @@ main (int argc, char *argv[])
 	check (gtk_tree_selection_count_selected_rows (selection) > 0);
 
 	eel_gtk_tree_view_forget_cursor (GTK_TREE_VIEW (tree_view));
-	settle ();
+	test_settle ();
 
 	check (gtk_tree_selection_count_selected_rows (selection) == 0);
 
