@@ -1,13 +1,27 @@
 /* Win32-only: follow the Windows system light/dark app theme. Own file because
    <windows.h> defines macros (DELETE, ERROR, ...) that collide elsewhere.
 
-   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu) */
+   Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
+
+   This program is free software; you can redistribute it and/or
+   modify it under the terms of the GNU General Public License as
+   published by the Free Software Foundation; version 2 of the
+   License.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+   General Public License for more details.
+
+   You should have received a copy of the GNU General Public
+   License along with this program; if not, write to the
+   Free Software Foundation, Inc., 51 Franklin Street, Suite 500,
+   Boston, MA 02110-1335, USA.
+*/
 
 #include <config.h>
 
 #include <glib.h>
-
-#ifdef G_OS_WIN32
 
 #include "nemo-win32-appearance.h"
 
@@ -83,5 +97,3 @@ nemo_win32_watch_dark (NemoWin32DarkChanged cb, gpointer user_data)
 	thread = g_thread_new ("win32-dark-watch", watch_thread, NULL);
 	g_thread_unref (thread);	/* fire and forget; runs for process life */
 }
-
-#endif /* G_OS_WIN32 */

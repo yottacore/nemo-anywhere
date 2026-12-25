@@ -28,8 +28,6 @@
 #include "nemo-dir-enum.h"
 #include "nemo-drives-win32.h"
 
-#ifdef G_OS_WIN32
-
 #include <string.h>
 #include <gio/gio.h>
 #include <glib/gi18n.h>
@@ -61,10 +59,18 @@ typedef struct {
 
 static GHashTable *trash_items = NULL;  /* real_path -> TrashItem */
 static GMutex items_mutex;
+static guint scans = 0;
 
 /* active monitors get poked when we mutate the bin, plus polled */
 static GList *active_monitors = NULL;
 static GMutex monitors_mutex;
+
+/* The bin as last seen, for all of them. Main thread only. The poll runs while there's a monitor. */
+static guint64 seen_count;
+static guint64 seen_size;
+static guint poll_id = 0;
+
+static gint change_queued = FALSE;
 
 static void trash_monitor_emit_changed (void);
 
@@ -78,6 +84,19 @@ trash_item_free (gpointer data)
 	g_free (item->orig_path);
 	g_free (item->deletion_date);
 	g_free (item);
+}
+
+/* Returns: (transfer full): free with trash_item_free */
+static TrashItem *
+trash_item_copy (const TrashItem *item)
+{
+	TrashItem *copy = g_new0 (TrashItem, 1);
+
+	copy->real_path = g_strdup (item->real_path);
+	copy->display_name = g_strdup (item->display_name);
+	copy->orig_path = g_strdup (item->orig_path);
+	copy->deletion_date = g_strdup (item->deletion_date);
+	return copy;
 }
 
 /* Shell enumeration */
@@ -258,6 +277,78 @@ name_with_extension (const char *display_name, const char *real_path)
 	return out;
 }
 
+/* Lexical only - resolves . and .. and settles on one separator, without touching the filesystem. Both the stored keys and anything compared against them go through this, so 2 spellings of the same path compare equal and a "\.." can't walk out of a bin entry unnoticed. */
+static char *
+canonical_path (const char *path)
+{
+	if (path == NULL) {
+		return NULL;
+	}
+	return g_canonicalize_filename (path, NULL);
+}
+
+/* The file behind an item, or NULL for one the shell alone knows, which we can't proxy. */
+static char *
+backing_path (IShellFolder2 *folder, LPITEMIDLIST pidl)
+{
+	g_autofree char *path = get_display_name (folder, pidl, SHGDN_FORPARSING);
+
+	if (path != NULL && !g_path_is_absolute (path) && path[0] != ':') {
+		/* wine gives a bare name, not the backing path; its bin is the XDG trash under the unix home, reachable via WINEHOMEDIR (wine-only env var, NT form "\??\Z:\home\user") */
+		const char *wine_home = g_getenv ("WINEHOMEDIR");
+
+		if (wine_home != NULL) {
+			char *full;
+
+			if (g_str_has_prefix (wine_home, "\\??\\")) {
+				wine_home += 4;
+			}
+			full = g_strdup_printf ("%s\\.local\\share\\Trash\\files\\%s", wine_home, path);
+			g_free (path);
+			path = full;
+		}
+	}
+	if (path == NULL || !g_path_is_absolute (path)) {
+		/* Say so - it is missing from the listing while the bin's own count still includes it, which reads as an item that vanished. */
+		g_warning ("nemo-trash: skipping a recycle bin item with no file path%s%s",
+			   path != NULL ? ": " : "",
+			   path != NULL ? path : "");
+		return NULL;
+	}
+	return canonical_path (path);
+}
+
+/* Returns: (transfer full): free with trash_item_free. NULL when there's no file behind it. */
+static TrashItem *
+read_item (IShellFolder2 *folder, LPITEMIDLIST pidl)
+{
+	char *real_path = backing_path (folder, pidl);
+	g_autofree char *name = NULL;
+	g_autofree char *orig_dir = NULL;
+	TrashItem *item;
+
+	if (real_path == NULL) {
+		return NULL;
+	}
+
+	item = g_new0 (TrashItem, 1);
+	item->real_path = real_path;
+
+	name = get_display_name (folder, pidl, SHGDN_INFOLDER);
+	item->display_name = name != NULL ? name_with_extension (name, real_path) : g_path_get_basename (real_path);
+
+	orig_dir = get_details_column (folder, pidl, 1);
+	if (orig_dir != NULL && orig_dir[0] != '\0') {
+		item->orig_path = g_build_filename (orig_dir, item->display_name, NULL);
+	}
+
+	item->deletion_date = get_deletion_date_iso (folder, pidl);
+	if (item->deletion_date == NULL) {
+		item->deletion_date = get_deletion_date_from_trashinfo (real_path);
+	}
+	return item;
+}
+
 /* full re-scan of the bin into trash_items; caller holds items_mutex */
 static void
 refresh_items_locked (void)
@@ -268,91 +359,29 @@ refresh_items_locked (void)
 	gboolean uninit;
 
 	if (trash_items == NULL) {
-		trash_items = g_hash_table_new_full (g_str_hash, g_str_equal,
-						     NULL, trash_item_free);
+		trash_items = g_hash_table_new_full (g_str_hash, g_str_equal, NULL, trash_item_free);
 	}
 	g_hash_table_remove_all (trash_items);
+	scans++;
 
 	uninit = com_init ();
 
 	folder = get_recycle_folder ();
-	if (folder == NULL) {
-		if (uninit) {
-			CoUninitialize ();
-		}
-		return;
-	}
-
-	if (SUCCEEDED (IShellFolder2_EnumObjects (folder, NULL,
-						  SHCONTF_FOLDERS | SHCONTF_NONFOLDERS,
-						  &enum_list)) && enum_list != NULL) {
+	if (folder != NULL && SUCCEEDED (IShellFolder2_EnumObjects (folder, NULL, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &enum_list)) && enum_list != NULL) {
 		while (IEnumIDList_Next (enum_list, 1, &pidl, NULL) == S_OK) {
-			TrashItem *item;
-			char *real_path, *name, *orig_dir, *date;
+			TrashItem *item = read_item (folder, pidl);
 
-			real_path = get_display_name (folder, pidl, SHGDN_FORPARSING);
-			if (real_path != NULL && !g_path_is_absolute (real_path) &&
-			    real_path[0] != ':') {
-				/* wine gives a bare name, not the backing path;
-				 * its bin is the XDG trash under the unix home,
-				 * reachable via WINEHOMEDIR (wine-only env var,
-				 * NT form "\??\Z:\home\user") */
-				const char *wine_home = g_getenv ("WINEHOMEDIR");
-
-				if (wine_home != NULL) {
-					char *full;
-
-					if (g_str_has_prefix (wine_home, "\\??\\")) {
-						wine_home += 4;
-					}
-					full = g_strdup_printf ("%s\\.local\\share\\Trash\\files\\%s",
-								wine_home, real_path);
-					g_free (real_path);
-					real_path = full;
-				}
+			if (item != NULL) {
+				g_hash_table_replace (trash_items, item->real_path, item);
 			}
-			if (real_path == NULL || !g_path_is_absolute (real_path)) {
-				/* Shell-namespace-only item; we can't proxy it. Say so - it
-				   is missing from the listing while the bin's own count still
-				   includes it, which reads as an item that vanished. */
-				g_warning ("nemo-trash: skipping a recycle bin item with no file path%s%s",
-					   real_path != NULL ? ": " : "",
-					   real_path != NULL ? real_path : "");
-				g_free (real_path);
-				CoTaskMemFree (pidl);
-				continue;
-			}
-
-			name = get_display_name (folder, pidl, SHGDN_INFOLDER);
-			if (name != NULL) {
-				char *full_name = name_with_extension (name, real_path);
-
-				g_free (name);
-				name = full_name;
-			}
-			orig_dir = get_details_column (folder, pidl, 1);
-			date = get_deletion_date_iso (folder, pidl);
-			if (date == NULL) {
-				date = get_deletion_date_from_trashinfo (real_path);
-			}
-
-			item = g_new0 (TrashItem, 1);
-			item->real_path = real_path;
-			item->display_name = name != NULL ? name : g_path_get_basename (real_path);
-			if (orig_dir != NULL && orig_dir[0] != '\0') {
-				item->orig_path = g_build_filename (orig_dir, item->display_name, NULL);
-			}
-			item->deletion_date = date;
-
-			g_hash_table_replace (trash_items, item->real_path, item);
-
-			g_free (orig_dir);
 			CoTaskMemFree (pidl);
 		}
 		IEnumIDList_Release (enum_list);
 	}
 
-	IShellFolder2_Release (folder);
+	if (folder != NULL) {
+		IShellFolder2_Release (folder);
+	}
 	if (uninit) {
 		CoUninitialize ();
 	}
@@ -466,19 +495,6 @@ uri_is_root (const char *uri)
 	       strcmp (uri, "trash:") == 0;
 }
 
-/* Lexical only - resolves . and .. and settles on one separator, without
- * touching the filesystem. Both the stored keys and anything compared against
- * them go through this, so 2 spellings of the same path compare equal and a
- * "\.." can't walk out of a bin entry unnoticed. */
-static char *
-canonical_path (const char *path)
-{
-	if (path == NULL) {
-		return NULL;
-	}
-	return g_canonicalize_filename (path, NULL);
-}
-
 /* item uri -> backing real path, NULL for the root */
 static char *
 uri_to_real_path (const char *uri)
@@ -509,40 +525,41 @@ path_has_prefix (const char *parent, const char *child)
 	       (child[len] == '\\' || child[len] == '/');
 }
 
-/* TRUE when real_path lives inside one of the bin's entries. The shell only
- * tracks top-level items, so anything deeper has to be recognized this way.
- * Caller holds items_mutex. */
+/* TRUE when real_path is somewhere below one of the bin's entries. The shell only tracks top-level items, so anything deeper has to be recognized this way. Caller holds items_mutex. */
 static gboolean
 is_inside_item_locked (const char *real_path)
 {
-	GHashTableIter iter;
-	gpointer key;
+	g_autofree char *above = g_strdup (real_path);
+	char *cut;
 
-	g_hash_table_iter_init (&iter, trash_items);
-	while (g_hash_table_iter_next (&iter, &key, NULL)) {
-		if (path_has_prefix ((const char *) key, real_path)) {
+	while ((cut = strrchr (above, G_DIR_SEPARATOR)) != NULL) {
+		*cut = '\0';
+		if (g_hash_table_contains (trash_items, above)) {
 			return TRUE;
 		}
 	}
 	return FALSE;
 }
 
-/* Caller holds items_mutex. */
-static gboolean
-is_bin_path_locked (const char *real_path)
+/* The bin's entry for a path, or NULL with @inside saying whether the path is in a trashed folder. The bin is flat, so only a path that is neither may be missing from a stale snapshot, and only that one is worth a fresh walk of the whole bin. Caller holds items_mutex. */
+static TrashItem *
+find_item_locked (const char *real_path, gboolean *inside)
 {
-	if (trash_items == NULL) {
+	gboolean fresh = trash_items == NULL;
+	TrashItem *item;
+
+	if (fresh) {
 		refresh_items_locked ();
 	}
-	if (g_hash_table_lookup (trash_items, real_path) != NULL ||
-	    is_inside_item_locked (real_path)) {
-		return TRUE;
+	for (;;) {
+		item = g_hash_table_lookup (trash_items, real_path);
+		*inside = item == NULL && is_inside_item_locked (real_path);
+		if (item != NULL || *inside || fresh) {
+			return item;
+		}
+		refresh_items_locked ();
+		fresh = TRUE;
 	}
-
-	/* A miss may only be a stale snapshot. */
-	refresh_items_locked ();
-	return g_hash_table_lookup (trash_items, real_path) != NULL ||
-	       is_inside_item_locked (real_path);
 }
 
 /* Every operation that touches a real file goes through here. The path comes
@@ -553,7 +570,7 @@ static char *
 uri_to_verified_real_path (const char *uri, GError **error)
 {
 	char *real_path;
-	gboolean ok;
+	gboolean inside, ok;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -563,7 +580,7 @@ uri_to_verified_real_path (const char *uri, GError **error)
 	}
 
 	g_mutex_lock (&items_mutex);
-	ok = is_bin_path_locked (real_path);
+	ok = find_item_locked (real_path, &inside) != NULL || inside;
 	g_mutex_unlock (&items_mutex);
 
 	if (!ok) {
@@ -583,6 +600,7 @@ lookup_item_copy (const char *uri)
 {
 	TrashItem *item, *copy = NULL;
 	char *real_path;
+	gboolean inside;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -590,22 +608,11 @@ lookup_item_copy (const char *uri)
 	}
 
 	g_mutex_lock (&items_mutex);
-	if (trash_items == NULL ||
-	    (item = g_hash_table_lookup (trash_items, real_path)) == NULL) {
-		refresh_items_locked ();
-		item = g_hash_table_lookup (trash_items, real_path);
-	}
+	item = find_item_locked (real_path, &inside);
 	if (item != NULL) {
-		copy = g_new0 (TrashItem, 1);
-		copy->real_path = g_strdup (item->real_path);
-		copy->display_name = g_strdup (item->display_name);
-		copy->orig_path = g_strdup (item->orig_path);
-		copy->deletion_date = g_strdup (item->deletion_date);
-	} else if (is_inside_item_locked (real_path) &&
-		   g_file_test (real_path, G_FILE_TEST_EXISTS)) {
-		/* Something inside a trashed folder. It has no bin entry of its own,
-		 * so it gets no original location or deletion date - just enough to
-		 * be listed and read. */
+		copy = trash_item_copy (item);
+	} else if (inside && g_file_test (real_path, G_FILE_TEST_EXISTS)) {
+		/* It has no bin entry of its own, so it gets no original location or deletion date - just enough to be listed and read. */
 		copy = g_new0 (TrashItem, 1);
 		copy->real_path = g_strdup (real_path);
 		copy->display_name = g_path_get_basename (real_path);
@@ -621,7 +628,7 @@ static gboolean
 uri_is_top_level_item (const char *uri)
 {
 	char *real_path;
-	gboolean result;
+	gboolean inside, result;
 
 	real_path = uri_to_real_path (uri);
 	if (real_path == NULL) {
@@ -629,20 +636,8 @@ uri_is_top_level_item (const char *uri)
 	}
 
 	g_mutex_lock (&items_mutex);
-	if (trash_items == NULL) {
-		refresh_items_locked ();
-	}
-	result = g_hash_table_lookup (trash_items, real_path) != NULL;
-	/* The bin is flat, so a path under a known entry is never one itself,
-	 * and needs no fresh walk of the whole bin on every get_parent. */
-	if (!result && !is_inside_item_locked (real_path)) {
-		/* Refresh on a miss, the way the sibling lookup does. Without it a
-		 * just-trashed item isn't yet in the snapshot, so it is taken for
-		 * something inside a folder and filed under a parent that isn't
-		 * there - until the next poll happens to catch up. */
-		refresh_items_locked ();
-		result = g_hash_table_lookup (trash_items, real_path) != NULL;
-	}
+	/* Refreshed on a miss, or a just-trashed item is taken for something inside a folder and filed under a parent that isn't there, until the next scan. */
+	result = find_item_locked (real_path, &inside) != NULL;
 	g_mutex_unlock (&items_mutex);
 
 	g_free (real_path);
@@ -796,12 +791,6 @@ trash_file_get_path (G_GNUC_UNUSED GFile *file)
 
 static char *
 trash_file_get_uri (GFile *file)
-{
-	return g_strdup (NEMO_TRASH_WIN32_FILE (file)->uri);
-}
-
-static char *
-trash_file_get_parse_name (GFile *file)
 {
 	return g_strdup (NEMO_TRASH_WIN32_FILE (file)->uri);
 }
@@ -1034,88 +1023,89 @@ nemo_trash_win32_enumerator_class_init (NemoTrashWin32EnumeratorClass *klass)
 }
 
 static GFileEnumerator *
-trash_file_enumerate_children (GFile *file, G_GNUC_UNUSED const char *attributes,
-			       G_GNUC_UNUSED GFileQueryInfoFlags flags,
-			       GCancellable *cancellable, GError **error)
+list_bin (GFile *file)
 {
-	NemoTrashWin32File *self = NEMO_TRASH_WIN32_FILE (file);
-	NemoTrashWin32Enumerator *enumerator;
+	NemoTrashWin32Enumerator *enumerator = g_object_new (NEMO_TYPE_TRASH_WIN32_ENUMERATOR, "container", file, NULL);
 	GHashTableIter iter;
 	gpointer value;
-
-	/* Inside a trashed folder. Its contents aren't bin entries of their own,
-	 * but they still have to list: the pre-delete count walks in here, and
-	 * without it a trashed folder can neither be opened nor permanently
-	 * deleted. A trashed file still returns NOT_DIRECTORY, from the enumerate
-	 * of its backing path. */
-	if (!uri_is_root (self->uri)) {
-		GFileEnumerator *children;
-		GFileInfo *child_info;
-		TrashItem *item;
-		GFile *real;
-		char *real_path;
-
-		item = lookup_item_copy (self->uri);
-		if (item == NULL) {
-			g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
-				     "No such item in the recycle bin");
-			return NULL;
-		}
-		real_path = g_strdup (item->real_path);
-		trash_item_free (item);
-
-		real = g_file_new_for_path (real_path);
-		children = nemo_enumerate_children (real, G_FILE_ATTRIBUTE_STANDARD_NAME,
-						    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-						    cancellable, error);
-		g_object_unref (real);
-
-		if (children == NULL) {
-			g_free (real_path);
-			return NULL;
-		}
-
-		enumerator = g_object_new (NEMO_TYPE_TRASH_WIN32_ENUMERATOR,
-					   "container", file, NULL);
-
-		while ((child_info = g_file_enumerator_next_file (children, cancellable,
-								  NULL)) != NULL) {
-			TrashItem *copy = g_new0 (TrashItem, 1);
-
-			copy->display_name = g_strdup (g_file_info_get_name (child_info));
-			copy->real_path = g_build_filename (real_path, copy->display_name, NULL);
-			enumerator->items = g_list_prepend (enumerator->items, copy);
-			g_object_unref (child_info);
-		}
-
-		g_file_enumerator_close (children, cancellable, NULL);
-		g_object_unref (children);
-		g_free (real_path);
-
-		enumerator->position = enumerator->items;
-		return G_FILE_ENUMERATOR (enumerator);
-	}
-
-	enumerator = g_object_new (NEMO_TYPE_TRASH_WIN32_ENUMERATOR,
-				   "container", file, NULL);
 
 	g_mutex_lock (&items_mutex);
 	refresh_items_locked ();
 	g_hash_table_iter_init (&iter, trash_items);
 	while (g_hash_table_iter_next (&iter, NULL, &value)) {
-		TrashItem *item = value, *copy;
-
-		copy = g_new0 (TrashItem, 1);
-		copy->real_path = g_strdup (item->real_path);
-		copy->display_name = g_strdup (item->display_name);
-		copy->orig_path = g_strdup (item->orig_path);
-		copy->deletion_date = g_strdup (item->deletion_date);
-		enumerator->items = g_list_prepend (enumerator->items, copy);
+		enumerator->items = g_list_prepend (enumerator->items, trash_item_copy (value));
 	}
 	g_mutex_unlock (&items_mutex);
 
 	enumerator->position = enumerator->items;
 	return G_FILE_ENUMERATOR (enumerator);
+}
+
+/* Its contents aren't bin entries of their own, but they still have to list: the pre-delete count walks in here, and without it a trashed folder can neither be opened nor permanently deleted. A trashed file still returns NOT_DIRECTORY, from the enumerate of its backing path. */
+static GFileEnumerator *
+list_trashed_folder (GFile *file, GCancellable *cancellable, GError **error)
+{
+	NemoTrashWin32Enumerator *enumerator;
+	GFileEnumerator *children;
+	GFileInfo *child_info;
+	GError *walk_error = NULL;
+	TrashItem *item;
+	GFile *real;
+
+	item = lookup_item_copy (NEMO_TRASH_WIN32_FILE (file)->uri);
+	if (item == NULL) {
+		g_set_error (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND,
+			     "No such item in the recycle bin");
+		return NULL;
+	}
+
+	real = g_file_new_for_path (item->real_path);
+	children = nemo_enumerate_children (real, G_FILE_ATTRIBUTE_STANDARD_NAME,
+					    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+					    cancellable, error);
+	g_object_unref (real);
+
+	if (children == NULL) {
+		trash_item_free (item);
+		return NULL;
+	}
+
+	enumerator = g_object_new (NEMO_TYPE_TRASH_WIN32_ENUMERATOR,
+				   "container", file, NULL);
+
+	while ((child_info = g_file_enumerator_next_file (children, cancellable, &walk_error)) != NULL) {
+		TrashItem *child = g_new0 (TrashItem, 1);
+
+		child->display_name = g_strdup (g_file_info_get_name (child_info));
+		child->real_path = g_build_filename (item->real_path, child->display_name, NULL);
+		enumerator->items = g_list_prepend (enumerator->items, child);
+		g_object_unref (child_info);
+	}
+
+	g_file_enumerator_close (children, cancellable, NULL);
+	g_object_unref (children);
+	trash_item_free (item);
+
+	/* A move to another drive copies what is listed, then deletes the whole folder. A short list would lose the rest. */
+	if (walk_error != NULL) {
+		g_propagate_error (error, walk_error);
+		g_object_unref (enumerator);
+		return NULL;
+	}
+
+	enumerator->position = enumerator->items;
+	return G_FILE_ENUMERATOR (enumerator);
+}
+
+static GFileEnumerator *
+trash_file_enumerate_children (GFile *file, G_GNUC_UNUSED const char *attributes,
+			       G_GNUC_UNUSED GFileQueryInfoFlags flags,
+			       GCancellable *cancellable, GError **error)
+{
+	if (uri_is_root (NEMO_TRASH_WIN32_FILE (file)->uri)) {
+		return list_bin (file);
+	}
+	return list_trashed_folder (file, cancellable, error);
 }
 
 /* mutation: delete, restore (move), streams */
@@ -1130,37 +1120,29 @@ delete_real_tree (GFile *real, GCancellable *cancellable, GError **error)
 {
 	GFileInfo *info;
 	GFileEnumerator *children;
-	gboolean ok = TRUE;
+	gboolean ok = FALSE;
 
-	/* Asked once for the whole tree: the recursion below sees the mark and
-	 * stays quiet. */
+	/* Asked once for the whole tree: the recursion below sees the mark and stays quiet. */
 	if (!nemo_delete_testguard_ask_one ("Delete from recycle bin", real)) {
-		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED,
-				     "called off at the delete test guard");
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_CANCELLED, "called off at the delete test guard");
 		return FALSE;
 	}
 	nemo_delete_testguard_begin ();
 
-	info = g_file_query_info (real, G_FILE_ATTRIBUTE_STANDARD_TYPE,
-				  G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-				  cancellable, error);
+	info = g_file_query_info (real, G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, cancellable, error);
 	if (info == NULL) {
-		nemo_delete_testguard_end ();
-		return FALSE;
+		goto out;
 	}
+	ok = TRUE;
 
-	/* Only a real directory is walked into - a link or a junction is deleted
-	 * as the link it is, never followed out of the bin. GIO reports both kinds
-	 * of folder link as a directory here, NOFOLLOW or not, so the type alone
-	 * let a junction through until 20260918. */
+	/* Only a real directory is walked into - a link or a junction is deleted as the link it is, never followed out of the bin. GIO reports both kinds of folder link as a directory here, NOFOLLOW or not, so the type alone let a junction through until 20260918. */
 	if (nemo_delete_guard_is_real_folder (real, info, cancellable)) {
 		children = nemo_enumerate_children (real, G_FILE_ATTRIBUTE_STANDARD_NAME,
 						    G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 						    cancellable, error);
 		if (children == NULL) {
-			g_object_unref (info);
-			nemo_delete_testguard_end ();
-			return FALSE;
+			ok = FALSE;
+			goto out;
 		}
 
 		while (ok) {
@@ -1168,8 +1150,7 @@ delete_real_tree (GFile *real, GCancellable *cancellable, GError **error)
 			GFileInfo *child_info;
 			GFile *child;
 
-			/* next_file returns NULL for both the end of the list and a
-			 * failure, so the error has to be asked for separately. */
+			/* next_file returns NULL for both the end of the list and a failure, so the error has to be asked for separately. */
 			child_info = g_file_enumerator_next_file (children, cancellable, &walk_error);
 			if (child_info == NULL) {
 				if (walk_error != NULL) {
@@ -1189,8 +1170,8 @@ delete_real_tree (GFile *real, GCancellable *cancellable, GError **error)
 		g_object_unref (children);
 	}
 
-	g_object_unref (info);
-
+out:
+	g_clear_object (&info);
 	nemo_delete_testguard_end ();
 
 	return ok && g_file_delete (real, cancellable, error);
@@ -1309,13 +1290,9 @@ trash_file_read_fn (GFile *file, GCancellable *cancellable, GError **error)
 /* monitor: poll the bin while anyone is watching */
 
 #define NEMO_TYPE_TRASH_WIN32_MONITOR (nemo_trash_win32_monitor_get_type ())
-#define NEMO_TRASH_WIN32_MONITOR(o) (G_TYPE_CHECK_INSTANCE_CAST ((o), NEMO_TYPE_TRASH_WIN32_MONITOR, NemoTrashWin32Monitor))
 
 typedef struct {
 	GFileMonitor parent;
-	guint timeout_id;
-	guint64 last_count;
-	guint64 last_size;
 } NemoTrashWin32Monitor;
 
 typedef struct {
@@ -1327,76 +1304,75 @@ static GType nemo_trash_win32_monitor_get_type (void);
 G_DEFINE_TYPE (NemoTrashWin32Monitor, nemo_trash_win32_monitor, G_TYPE_FILE_MONITOR)
 
 static void
-monitor_emit (NemoTrashWin32Monitor *monitor)
+emit_to_all (void)
 {
-	GFile *root;
+	GFile *root = trash_file_new_for_uri (ROOT_URI);
+	GList *snapshot = NULL, *l;
 
-	root = trash_file_new_for_uri (ROOT_URI);
-	g_file_monitor_emit_event (G_FILE_MONITOR (monitor), root, NULL,
-				   G_FILE_MONITOR_EVENT_CHANGED);
+	/* Emission is synchronous, and a handler that opens or closes a trash view drops the last monitor reference - which re-enters cancel and deadlocks on this same non-recursive lock. Take a referenced copy, then let go. */
+	g_mutex_lock (&monitors_mutex);
+	for (l = active_monitors; l != NULL; l = l->next) {
+		snapshot = g_list_prepend (snapshot, g_object_ref (l->data));
+	}
+	g_mutex_unlock (&monitors_mutex);
+
+	for (l = snapshot; l != NULL; l = l->next) {
+		g_file_monitor_emit_event (l->data, root, NULL, G_FILE_MONITOR_EVENT_CHANGED);
+	}
+	g_list_free_full (snapshot, g_object_unref);
 	g_object_unref (root);
 }
 
 static gboolean
-monitor_poll (gpointer user_data)
+monitor_poll (G_GNUC_UNUSED gpointer user_data)
 {
-	NemoTrashWin32Monitor *monitor = user_data;
 	guint64 count, size;
 
 	query_bin_state (&count, &size);
-	if (count != monitor->last_count || size != monitor->last_size) {
-		monitor->last_count = count;
-		monitor->last_size = size;
-		monitor_emit (monitor);
+	if (count != seen_count || size != seen_size) {
+		seen_count = count;
+		seen_size = size;
+		emit_to_all ();
 	}
 	return G_SOURCE_CONTINUE;
 }
 
 static gboolean
-emit_changed_idle (G_GNUC_UNUSED gpointer user_data)
+emit_changed_cb (G_GNUC_UNUSED gpointer user_data)
 {
-	GList *snapshot = NULL, *l;
+	/* Before the bin is asked, so a change during that gets an event of its own. */
+	g_atomic_int_set (&change_queued, FALSE);
 
-	/* Emission is synchronous, and a handler that opens or closes a trash view
-	   drops the last monitor reference - which re-enters cancel and deadlocks
-	   on this same non-recursive lock. Take a referenced copy, then let go. */
-	g_mutex_lock (&monitors_mutex);
-	for (l = active_monitors; l != NULL; l = l->next) {
-		NemoTrashWin32Monitor *monitor = l->data;
-
-		query_bin_state (&monitor->last_count, &monitor->last_size);
-		snapshot = g_list_prepend (snapshot, g_object_ref (monitor));
+	if (poll_id != 0) {
+		query_bin_state (&seen_count, &seen_size);
+		emit_to_all ();
 	}
-	g_mutex_unlock (&monitors_mutex);
-
-	for (l = snapshot; l != NULL; l = l->next) {
-		monitor_emit (l->data);
-	}
-	g_list_free_full (snapshot, g_object_unref);
-
 	return G_SOURCE_REMOVE;
 }
 
-/* mutations can happen on GIO worker threads; emit from the main loop */
+/* Mutations can happen on GIO worker threads; emit from the main loop. Asking every drive's bin is slow and a delete of many files comes here once for each, so they share one event. */
 static void
 trash_monitor_emit_changed (void)
 {
-	g_idle_add (emit_changed_idle, NULL);
+	if (g_atomic_int_compare_and_exchange (&change_queued, FALSE, TRUE)) {
+		g_timeout_add (200, emit_changed_cb, NULL);
+	}
 }
 
 static gboolean
 trash_win32_monitor_cancel (GFileMonitor *file_monitor)
 {
-	NemoTrashWin32Monitor *monitor = NEMO_TRASH_WIN32_MONITOR (file_monitor);
-
-	if (monitor->timeout_id != 0) {
-		g_source_remove (monitor->timeout_id);
-		monitor->timeout_id = 0;
-	}
+	gboolean last;
 
 	g_mutex_lock (&monitors_mutex);
-	active_monitors = g_list_remove (active_monitors, monitor);
+	active_monitors = g_list_remove (active_monitors, file_monitor);
+	last = active_monitors == NULL;
 	g_mutex_unlock (&monitors_mutex);
+
+	if (last && poll_id != 0) {
+		g_source_remove (poll_id);
+		poll_id = 0;
+	}
 
 	return TRUE;
 }
@@ -1418,9 +1394,11 @@ trash_file_monitor (G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFileMonitorFlags f
 {
 	NemoTrashWin32Monitor *monitor;
 
+	if (poll_id == 0) {
+		query_bin_state (&seen_count, &seen_size);
+		poll_id = g_timeout_add_seconds (3, monitor_poll, NULL);
+	}
 	monitor = g_object_new (NEMO_TYPE_TRASH_WIN32_MONITOR, NULL);
-	query_bin_state (&monitor->last_count, &monitor->last_size);
-	monitor->timeout_id = g_timeout_add_seconds (3, monitor_poll, monitor);
 
 	g_mutex_lock (&monitors_mutex);
 	active_monitors = g_list_prepend (active_monitors, monitor);
@@ -1464,7 +1442,7 @@ nemo_trash_win32_file_iface_init (GFileIface *iface)
 	iface->get_basename = trash_file_get_basename;
 	iface->get_path = trash_file_get_path;
 	iface->get_uri = trash_file_get_uri;
-	iface->get_parse_name = trash_file_get_parse_name;
+	iface->get_parse_name = trash_file_get_uri;
 	iface->get_parent = trash_file_get_parent;
 	iface->prefix_matches = trash_file_prefix_matches;
 	iface->get_relative_path = trash_file_get_relative_path;
@@ -1574,6 +1552,17 @@ nemo_trash_win32_recycle (GFile *file, GError **error)
 	return TRUE;
 }
 
+guint
+nemo_trash_win32_scans (void)
+{
+	guint count;
+
+	g_mutex_lock (&items_mutex);
+	count = scans;
+	g_mutex_unlock (&items_mutex);
+	return count;
+}
+
 void
 nemo_trash_win32_register (void)
 {
@@ -1590,12 +1579,3 @@ nemo_trash_win32_register (void)
 		g_once_init_leave (&once_init_value, 1);
 	}
 }
-
-#else /* !G_OS_WIN32 */
-
-void
-nemo_trash_win32_register (void)
-{
-}
-
-#endif /* G_OS_WIN32 */

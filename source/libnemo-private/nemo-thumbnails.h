@@ -29,9 +29,6 @@
 #include <libnemo-private/nemo-file.h>
 #include <libnemo-private/nemo-cache-db.h>
 
-/* Cool-off period between last file modification time and thumbnail creation */
-#define THUMBNAIL_CREATION_DELAY_SECS 3
-
 /* Thumbnails are made and loaded at a multiple of this, so a zoom that moves a
  * few pixels at a time doesn't render or reload on every step. */
 #define NEMO_THUMBNAIL_SIZE_STEP 128

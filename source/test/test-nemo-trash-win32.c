@@ -279,8 +279,23 @@ test_trashed_folder (void)
 	/* The pre-delete count walks in here, so a trashed folder that refuses to
 	 * list stops a permanent delete before it starts. top.txt, inner, deep.txt. */
 	if (uri != NULL) {
+		GCancellable *off = g_cancellable_new ();
+		GFileEnumerator *listing;
+		guint scans = nemo_trash_win32_scans ();
+
 		item = g_file_new_for_uri (uri);
 		check (walk_trash_tree (item) == 3);
+		/* The bin was listed just above, and a scan of a full one is slow. */
+		check (nemo_trash_win32_scans () == scans);
+
+		/* A listing that was stopped is an error, never a short list. */
+		g_cancellable_cancel (off);
+		listing = g_file_enumerate_children (item, G_FILE_ATTRIBUTE_STANDARD_NAME, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, off, &error);
+		check (listing == NULL);
+		check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED));
+		g_clear_error (&error);
+		g_clear_object (&listing);
+		g_object_unref (off);
 		g_object_unref (item);
 	}
 
@@ -902,6 +917,175 @@ out:
 	g_free (fixture_b);
 }
 
+static void
+count_monitor_fired (G_GNUC_UNUSED GFileMonitor *monitor, G_GNUC_UNUSED GFile *file, G_GNUC_UNUSED GFile *other,
+		     G_GNUC_UNUSED GFileMonitorEvent event, gpointer user_data)
+{
+	(*(int *) user_data)++;
+}
+
+/* Every item of this run whose name starts with @start, from one listing. */
+static void
+delete_items_starting (const char *start)
+{
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GFileEnumerator *enumerator = g_file_enumerate_children (root, "standard::*", 0, NULL, NULL);
+	GFileInfo *info;
+
+	check (enumerator != NULL);
+	while (enumerator != NULL && (info = g_file_enumerator_next_file (enumerator, NULL, NULL)) != NULL) {
+		if (g_str_has_prefix (g_file_info_get_display_name (info), start)) {
+			GFile *item = g_file_get_child (root, g_file_info_get_name (info));
+
+			check (g_file_delete (item, NULL, NULL));
+			g_object_unref (item);
+		}
+		g_object_unref (info);
+	}
+	g_clear_object (&enumerator);
+	g_object_unref (root);
+}
+
+/* Each event has every drive's bin measured, on the window's thread, so many files going at once are one event. */
+static void
+test_burst_is_one_event (void)
+{
+	g_autofree char *start = tagged ("nemoverify-burst");
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	GFileMonitor *monitor;
+	gint64 deadline;
+	int events = 0;
+	int done = 0;
+	int i;
+
+	/* What the cases above set going finishes first. */
+	deadline = g_get_monotonic_time () + 2 * G_USEC_PER_SEC;
+	while (g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (20 * 1000);
+	}
+
+	monitor = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, NULL);
+	check (monitor != NULL);
+	if (monitor == NULL) {
+		g_object_unref (root);
+		return;
+	}
+	g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &events);
+
+	for (i = 0; i < 20; i++) {
+		g_autofree char *name = g_strdup_printf ("%s-%02d.txt", start, i);
+		g_autofree char *path = g_build_filename (g_get_home_dir (), name, NULL);
+
+		write_fixture (path, "burst");
+		if (recycle_quietly (path)) {
+			done++;
+		} else {
+			g_unlink (path);
+		}
+	}
+
+	if (done < 20) {
+		g_printerr ("SKIP burst case: only %d of 20 could be recycled\n", done);
+	} else {
+		deadline = g_get_monotonic_time () + G_USEC_PER_SEC;
+		while (g_get_monotonic_time () < deadline) {
+			g_main_context_iteration (NULL, FALSE);
+			g_usleep (20 * 1000);
+		}
+		if (events < 1 || events > 2) {
+			g_printerr ("  %d events for 20 files\n", events);
+		}
+		/* 2 when the 3 s poll came due while the files went. */
+		check (events >= 1 && events <= 2);
+	}
+
+	g_file_monitor_cancel (monitor);
+	g_object_unref (monitor);
+	g_object_unref (root);
+	delete_items_starting (start);
+}
+
+/* Takes an item out of the bin behind the app's back, on Windows or in wine's XDG trash, so only the poll can tell. */
+static gboolean
+poll_reports_removal (GFileMonitor *monitor, const char *uri)
+{
+	g_autofree char *backing = real_path_for_uri (uri);
+	g_autofree char *base = g_path_get_basename (backing);
+	g_autofree char *info = g_strconcat (base, ".trashinfo", NULL);
+	g_autofree char *files_dir = g_path_get_dirname (backing);
+	g_autofree char *trash_dir = g_path_get_dirname (files_dir);
+	g_autofree char *info_path = g_build_filename (trash_dir, "info", info, NULL);
+	gint64 deadline = g_get_monotonic_time () + 15 * G_USEC_PER_SEC;
+	int events = 0;
+	gulong id = g_signal_connect (monitor, "changed", G_CALLBACK (count_monitor_fired), &events);
+
+	purge_backing (backing);
+	if (g_file_test (info_path, G_FILE_TEST_EXISTS)) {   /* wine's; the fence refuses the name on Windows */
+		g_unlink (info_path);
+	}
+	while (events == 0 && g_get_monotonic_time () < deadline) {
+		g_main_context_iteration (NULL, FALSE);
+		g_usleep (50 * 1000);
+	}
+	g_signal_handler_disconnect (monitor, id);
+	return events > 0;
+}
+
+/* The monitors share one poll, which has to outlast the first of them and start again after the last. */
+static void
+test_poll_follows_monitors (void)
+{
+	g_autofree char *start = tagged ("nemoverify-poll");
+	GFile *root = g_file_new_for_uri (TRASH_ROOT_URI);
+	char *uris[2] = { NULL, NULL };
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		g_autofree char *name = g_strdup_printf ("%s-%d.txt", start, i);
+		g_autofree char *path = g_build_filename (g_get_home_dir (), name, NULL);
+
+		write_fixture (path, "poll");
+		if (recycle_quietly (path)) {
+			uris[i] = find_item_uri (name);
+			check (uris[i] != NULL);
+		} else {
+			g_unlink (path);
+		}
+	}
+
+	if (uris[0] == NULL || uris[1] == NULL) {
+		g_printerr ("SKIP poll case: could not recycle and find 2 files\n");
+	} else {
+		gint64 deadline = g_get_monotonic_time () + G_USEC_PER_SEC;
+		GFileMonitor *first, *second;
+
+		/* The event for the 2 files goes by first. */
+		while (g_get_monotonic_time () < deadline) {
+			g_main_context_iteration (NULL, FALSE);
+			g_usleep (20 * 1000);
+		}
+
+		first = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, NULL);
+		second = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, NULL);
+		g_file_monitor_cancel (first);
+		g_object_unref (first);
+		check (poll_reports_removal (second, uris[0]));
+		g_file_monitor_cancel (second);
+		g_object_unref (second);
+
+		first = g_file_monitor (root, G_FILE_MONITOR_NONE, NULL, NULL);
+		check (poll_reports_removal (first, uris[1]));
+		g_file_monitor_cancel (first);
+		g_object_unref (first);
+	}
+
+	delete_items_starting (start);
+	g_free (uris[0]);
+	g_free (uris[1]);
+	g_object_unref (root);
+}
+
 /* Something that has left the bin must not be listed as a healthy readable file.
  *
  * The entry list is snapshotted when the enumeration starts and each entry's
@@ -1110,6 +1294,8 @@ main (void)
 	test_outside_bin_refused ();
 	test_fresh_item_parent ();
 	test_same_count_change_noticed ();
+	test_burst_is_one_event ();
+	test_poll_follows_monitors ();
 	test_vanished_item_not_healthy ();
 	test_bad_escape ();
 

@@ -60,11 +60,7 @@ nemo_private_sources = [
   'nemo-share.c',
   'nemo-link-copy.c',
   'nemo-link-edit.c',
-  'nemo-link-win32.c',
-  'nemo-shortcut-win32.c',
   'nemo-shortcuts.c',
-  'nemo-trash-win32.c',
-  'nemo-win32-appearance.c',
   'nemo-cache-db.c',
   'nemo-cache-db-prune.c',
   'nemo-file-digest.c',
@@ -143,6 +139,10 @@ if is_windows
   nemo_private_sources += 'nemo-instances-win32.c'
   nemo_private_sources += 'nemo-network-win32.c'
   nemo_private_sources += 'nemo-security-win32.c'
+  nemo_private_sources += 'nemo-link-win32.c'
+  nemo_private_sources += 'nemo-shortcut-win32.c'
+  nemo_private_sources += 'nemo-trash-win32.c'
+  nemo_private_sources += 'nemo-win32-appearance.c'
 endif
 nemo_private_sources += 'nemo-lnk.c'
 
