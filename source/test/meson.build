@@ -2421,7 +2421,7 @@ if not is_windows
       dependencies: [ gtk, nemo_private, test_scratch ],
     ),
     args: [ nemo, connecting_probe ],
-    timeout: 180
+    timeout: 240
   )
 
   if not is_macos

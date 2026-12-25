@@ -33,11 +33,7 @@
 
 #include <config.h>
 
-#include <signal.h>
 #include <stdlib.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 #include <gio/gio.h>
 #include <glib/gstdio.h>
@@ -46,6 +42,9 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#if defined (__linux__) || defined (__FreeBSD__)
+#include "test-preload.h"
+#endif
 
 /* NULL where the visit stays on this machine. */
 static void
@@ -104,127 +103,38 @@ check_hosts (void)
 }
 
 #if defined (__linux__) || defined (__FreeBSD__)
-static gboolean
-alive (GPid pid)
-{
-	int status;
-
-	return pid > 0 && waitpid (pid, &status, WNOHANG) == 0;
-}
-
-static void
-stop (GPid pid)
-{
-	int i;
-
-	if (pid <= 0) {
-		return;
-	}
-	if (alive (pid)) {
-		kill (pid, SIGTERM);
-		for (i = 0; i < 50 && alive (pid); i++) {
-			g_usleep (100 * 1000);
-		}
-		if (alive (pid)) {
-			kill (pid, SIGKILL);
-			waitpid (pid, NULL, 0);
-		}
-	}
-	g_spawn_close_pid (pid);
-}
-
 static void
 run_window (const char *exe, const char *probe)
 {
-	char *root = test_scratch_dir ("nemo-connecting-XXXXXX", NULL);
-	char *folder = g_build_filename (root, "start", NULL);
-	char *out = g_build_filename (root, "connecting.txt", NULL);
-	char *path, *text = NULL;
-	char *spawn_argv[4];
-	char **envp, **lines;
-	GError *error = NULL;
-	GPid pid = 0;
-	gboolean done = FALSE;
-	int i, results = 0;
+	g_autofree char *root = test_scratch_dir ("nemo-connecting-XXXXXX", NULL);
+	g_autofree char *folder = g_build_filename (root, "start", NULL);
+	g_autofree char *file = g_build_filename (folder, "a.txt", NULL);
+	g_autofree char *out = g_build_filename (root, "connecting.txt", NULL);
+	g_autofree char *text = NULL;
+	char **envp;
+	GPid pid;
 
-	g_mkdir_with_parents (folder, 0700);
-	path = g_build_filename (folder, "a.txt", NULL);
-	check (g_file_set_contents (path, "a", -1, NULL));
-	g_free (path);
+	check (g_mkdir_with_parents (folder, 0700) == 0);
+	check (g_file_set_contents (file, "a", -1, NULL));
 
-	envp = g_get_environ ();
-	envp = g_environ_setenv (envp, "HOME", root, TRUE);
-	path = g_build_filename (root, "config", NULL);
-	envp = g_environ_setenv (envp, "XDG_CONFIG_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "data", NULL);
-	envp = g_environ_setenv (envp, "XDG_DATA_HOME", path, TRUE);
-	g_free (path);
-	path = g_build_filename (root, "cache", NULL);
-	envp = g_environ_setenv (envp, "XDG_CACHE_HOME", path, TRUE);
-	g_free (path);
-	envp = g_environ_setenv (envp, "DBUS_SESSION_BUS_ADDRESS", "disabled:", TRUE);
+	envp = test_scratch_environ (root);
 	/* No gvfs, so smb:// goes nowhere but the probe. */
 	envp = g_environ_setenv (envp, "GIO_USE_VFS", "local", TRUE);
-	envp = g_environ_setenv (envp, "LD_PRELOAD", probe, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_CONNECTING_OUT", out, TRUE);
-
-	spawn_argv[0] = (char *) exe;
-	spawn_argv[1] = (char *) "--geometry=800x600";
-	spawn_argv[2] = folder;
-	spawn_argv[3] = NULL;
-	if (!g_spawn_async (NULL, spawn_argv, envp, G_SPAWN_DO_NOT_REAP_CHILD, NULL, NULL,
-			    &pid, &error)) {
-		g_printerr ("spawn: %s\n", error->message);
-		g_clear_error (&error);
-		failures++;
-		goto out;
+	pid = test_preload_start (exe, probe, "800x600", folder, envp);
+	if (pid == 0) {
+		return;
 	}
 
-	/* The probe gives each step 10 seconds, and there are 15. */
-	for (i = 0; i < 1600 && alive (pid) && !done; i++) {
-		g_usleep (100 * 1000);
-		g_free (text);
-		text = NULL;
-		done = g_file_get_contents (out, &text, NULL, NULL) && strstr (text, "done\n") != NULL;
-	}
-	if (!done) {
-		g_printerr ("FAIL the probe never finished (%s)\n",
-			    alive (pid) ? "still running" : "the program exited");
-		failures++;
-	}
-
-	if (text != NULL) {
-		lines = g_strsplit (text, "\n", -1);
-		for (i = 0; lines[i] != NULL; i++) {
-			if (g_str_has_prefix (lines[i], "FAIL ")) {
-				g_printerr ("%s\n", lines[i]);
-				failures++;
-				results++;
-			} else if (g_str_has_prefix (lines[i], "ok ")) {
-				g_print ("%s\n", lines[i]);
-				results++;
-			}
-		}
-		g_strfreev (lines);
-	}
-	if (done && results != 18) {
-		g_printerr ("FAIL %d results, expected 18\n", results);
-		failures++;
-	}
-
-out:
-	stop (pid);
-	g_strfreev (envp);
-	g_free (text);
-	g_free (out);
-	g_free (folder);
-	g_free (root);
+	/* The probe gives its first step 30 seconds, and the other 14 have 10 each. */
+	text = test_preload_wait (pid, out, 180);
+	test_preload_results (NULL, text, 18);
+	test_stop (pid);
 }
 #endif
 
 int
-main (int argc, char *argv[])
+main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 {
 #if defined (__linux__) || defined (__FreeBSD__)
 	/* The click and drop checks go by what is under the pointer. Before any
@@ -237,8 +147,6 @@ main (int argc, char *argv[])
 	check_hosts ();
 
 #if !defined (__linux__) && !defined (__FreeBSD__)
-	(void) argc;
-	(void) argv;
 	g_print ("SKIP: drives the program through LD_PRELOAD, which is Linux and FreeBSD only here\n");
 	return failures > 0 ? EXIT_FAILURE : 77;
 #else
