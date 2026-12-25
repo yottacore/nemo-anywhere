@@ -8,7 +8,6 @@
 #include <config.h>
 
 #include <stdlib.h>
-#include <string.h>
 #include <gtk/gtk.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
@@ -20,39 +19,9 @@
 #include <unistd.h>
 #endif
 
-#include "test-scratch.h"
 #include "test-check.h"
-
-static gboolean done;
-static GList *found;
-
-static void
-hits_added_cb (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	for (GList *l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-		found = g_list_prepend (found, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static void
-finished_cb (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	done = TRUE;
-}
-
-static gboolean
-was_found (const char *name)
-{
-	for (GList *l = found; l != NULL; l = l->next) {
-		if (g_strcmp0 (l->data, name) == 0) {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
-}
+#include "test-scratch.h"
+#include "test-search.h"
 
 static void
 put (const char *dir, const char *rel)
@@ -68,48 +37,16 @@ put (const char *dir, const char *rel)
 }
 
 /* A recursive name search for "needle" from root, with skip as the whole skip list. */
-static gboolean
+static char **
 search (const char *root, const char *const *skip)
 {
-	NemoSearchEngine *engine;
-	NemoQuery *query;
-	char *uri;
-	int spins = 0;
+	NemoQuery *query = test_search_query (root);
 
 	nemo_config_set_strv (nemo_search_preferences, NEMO_PREFERENCES_SEARCH_SKIP_FOLDERS, skip);
-
-	g_list_free_full (found, g_free);
-	found = NULL;
-	done = FALSE;
-
-	engine = nemo_search_engine_advanced_new ();
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
-
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (root, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
 	nemo_query_set_file_pattern (query, "needle");
 	nemo_query_set_recurse (query, TRUE);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
 
-	nemo_search_engine_start (engine);
-
-	while (!done && spins++ < 500 * test_slowness ()) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	g_object_unref (engine);
-
-	if (!done) {
-		g_printerr ("FAIL: search of %s never finished\n", root);
-		failures++;
-	}
-
-	return done;
+	return test_search_run (nemo_search_engine_advanced_new (), query, 20);
 }
 
 static void
@@ -134,28 +71,25 @@ check_walk (const char *scratch_dir)
 	put (dir, "proj/node_modules_old/needle-old.txt");
 
 	const char *by_path[] = { build, NULL };
-	if (search (dir, by_path)) {
-		check (!was_found ("needle-built.txt"));
-		check (was_found ("needle-tool.txt"));
-		check (was_found ("buildfile-needle.txt"));
-	}
-
 	const char *by_path_slash[] = { build_slash, NULL };
-	if (search (dir, by_path_slash)) {
-		check (!was_found ("needle-built.txt"));
-		check (was_found ("needle-tool.txt"));
-	}
-
 	const char *by_name[] = { "node_modules", NULL };
-	if (search (dir, by_name)) {
-		check (!was_found ("needle-dep.txt"));
-		check (was_found ("needle-old.txt"));
-	}
+
+	g_auto (GStrv) without_build = search (dir, by_path);
+	check (!test_search_found (without_build, "needle-built.txt"));
+	check (test_search_found (without_build, "needle-tool.txt"));
+	check (test_search_found (without_build, "buildfile-needle.txt"));
+
+	g_auto (GStrv) without_build_slash = search (dir, by_path_slash);
+	check (!test_search_found (without_build_slash, "needle-built.txt"));
+	check (test_search_found (without_build_slash, "needle-tool.txt"));
+
+	g_auto (GStrv) without_name = search (dir, by_name);
+	check (!test_search_found (without_name, "needle-dep.txt"));
+	check (test_search_found (without_name, "needle-old.txt"));
 
 	/* An entry over the search root is ignored. */
-	if (search (build, by_path)) {
-		check (was_found ("needle-built.txt"));
-	}
+	g_auto (GStrv) from_build = search (build, by_path);
+	check (test_search_found (from_build, "needle-built.txt"));
 }
 
 /* A junction on Windows, since that needs no rights there. */
@@ -220,30 +154,26 @@ check_shares (const char *scratch_dir)
 
 	nemo_share_set_roots_for_test (roots);
 
-	if (search (work, none)) {
-		check (was_found ("needle-near.txt"));
-		check (was_found ("needle-link"));
-		check (!was_found ("needle-far.txt"));
-		check (!was_found ("needle-mounted.txt"));
-	}
+	g_auto (GStrv) from_work = search (work, none);
+	check (test_search_found (from_work, "needle-near.txt"));
+	check (test_search_found (from_work, "needle-link"));
+	check (!test_search_found (from_work, "needle-far.txt"));
+	check (!test_search_found (from_work, "needle-mounted.txt"));
 
 	/* Gone to by hand, a share is walked, a link onto itself included. */
-	if (search (pics, none)) {
-		check (was_found ("needle-far.txt"));
-		check (was_found ("needle-other.txt"));
-	}
+	g_auto (GStrv) from_share = search (pics, none);
+	check (test_search_found (from_share, "needle-far.txt"));
+	check (test_search_found (from_share, "needle-other.txt"));
 
-	if (search (mounted, none)) {
-		check (was_found ("needle-mounted.txt"));
-	}
+	g_auto (GStrv) from_mount = search (mounted, none);
+	check (test_search_found (from_mount, "needle-mounted.txt"));
 
 	nemo_share_set_roots_for_test (NULL);
 
 	/* A local folder behind a link is still followed. */
-	if (search (work, none)) {
-		check (was_found ("needle-far.txt"));
-		check (was_found ("needle-mounted.txt"));
-	}
+	g_auto (GStrv) all_local = search (work, none);
+	check (test_search_found (all_local, "needle-far.txt"));
+	check (test_search_found (all_local, "needle-mounted.txt"));
 }
 
 static void
@@ -292,7 +222,6 @@ main (int argc, char *argv[])
 	dir = test_scratch_dir ("nemo-search-share-XXXXXX", NULL);
 	check_shares (dir);
 
-	g_list_free_full (found, g_free);
 	g_free (dir);
 	g_free (scratch);
 

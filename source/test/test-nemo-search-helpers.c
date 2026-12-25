@@ -26,10 +26,9 @@
 #include "test-check.h"
 #include "test-ole2-writer.h"
 #include "test-scratch.h"
+#include "test-search.h"
 
 static char *tmpdir;
-static gboolean search_done;
-static GList *found;
 
 /* Says each one, passed or not. */
 static void
@@ -506,23 +505,6 @@ test_doc (void)
 	g_byte_array_free (table, TRUE);
 }
 
-static void
-hits_added_cb (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	for (GList *l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-
-		found = g_list_prepend (found, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static void
-finished_cb (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	search_done = TRUE;
-}
-
 static int glib_criticals;
 static int badtry_warnings;
 
@@ -542,45 +524,19 @@ watch_log (const gchar *domain, GLogLevelFlags level, const gchar *message, gpoi
 static void
 search_for (const char *word, const char *expected_file)
 {
-	NemoSearchEngine *engine = nemo_search_engine_advanced_new ();
-	NemoQuery *query = nemo_query_new ();
-	char *uri = g_filename_to_uri (tmpdir, NULL, NULL);
-	char *what;
-	gboolean hit = FALSE;
-	int spins = 0;
+	NemoQuery *query = test_search_query (tmpdir);
+	g_auto (GStrv) names = NULL;
+	g_autofree char *what = NULL;
+	gboolean hit;
+	guint n;
 
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
-
-	nemo_query_set_location (query, uri);
 	nemo_query_set_content_pattern (query, word);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-	g_free (uri);
+	names = test_search_run (nemo_search_engine_advanced_new (), query, 20);
+	hit = test_search_found (names, expected_file);
+	n = test_search_count (names);
 
-	search_done = FALSE;
-	found = NULL;
-	nemo_search_engine_start (engine);
-
-	while (!search_done && spins++ < 1000 * test_slowness ()) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	for (GList *l = found; l != NULL; l = l->next) {
-		if (g_strcmp0 (l->data, expected_file) == 0) {
-			hit = TRUE;
-		}
-	}
-
-	what = g_strdup_printf ("searching for '%s' finds %s and %d other file(s)",
-				word, expected_file, g_list_length (found) - (hit ? 1 : 0));
-	report (search_done && hit && g_list_length (found) == 1, what);
-	g_free (what);
-
-	g_list_free_full (found, g_free);
-	found = NULL;
-	g_object_unref (engine);
+	what = g_strdup_printf ("searching for '%s' finds %s and %u other file(s)", word, expected_file, n - (hit ? 1 : 0));
+	report (hit && n == 1, what);
 }
 
 static void

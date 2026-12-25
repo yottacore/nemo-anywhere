@@ -14,14 +14,12 @@
 #include "test-check.h"
 #include "test-pixbuf.h"
 #include "test-scratch.h"
+#include "test-search.h"
 
 #define TEST_OFFICE_MARK_ENV "NEMO_OFFICE_TEST_MARK"
 
 /* Where the samples go, in the home test_office_home made. */
 static char *files_dir;
-
-static gboolean test_office_searched;
-static GList *test_office_hits;
 
 /* The stand-in thumbnailer and search helper. FALSE when this is the test, or TRUE with what main returns. */
 static inline gboolean
@@ -141,57 +139,19 @@ test_content_type_of (const char *path)
 	return info != NULL ? g_strdup (g_file_info_get_content_type (info)) : NULL;
 }
 
-static inline void
-test_office_hits_added (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	GList *l;
-
-	for (l = hits; l != NULL; l = l->next) {
-		FileSearchResult *result = l->data;
-
-		test_office_hits = g_list_prepend (test_office_hits, g_path_get_basename (result->uri));
-		file_search_result_free (result);
-	}
-}
-
-static inline void
-test_office_finished (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	test_office_searched = TRUE;
-}
-
 /* A content search of files_dir for word, which has to find want files, and file when that's any. */
 static inline void
 test_office_search (const char *word, const char *file, guint want, gboolean helper_runs)
 {
-	NemoSearchEngine *engine = nemo_search_engine_advanced_new ();
-	NemoQuery *query = nemo_query_new ();
-	g_autofree char *uri = g_filename_to_uri (files_dir, NULL, NULL);
-	gint64 end = test_deadline (30);
+	NemoQuery *query = test_search_query (files_dir);
+	char **names;
 
-	g_signal_connect (engine, "hits-added", G_CALLBACK (test_office_hits_added), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (test_office_finished), NULL);
-
-	nemo_query_set_location (query, uri);
 	nemo_query_set_content_pattern (query, word);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
+	names = test_search_run (nemo_search_engine_advanced_new (), query, 20);
 
-	test_office_searched = FALSE;
-	test_office_hits = NULL;
-	nemo_search_engine_start (engine);
-	while (!test_office_searched && g_get_monotonic_time () < end) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	g_print ("search for %s: %u found\n", word, g_list_length (test_office_hits));
-	check (test_office_searched);
-	check (g_list_length (test_office_hits) == want && (want == 0 || g_strcmp0 (test_office_hits->data, file) == 0));
-
-	g_list_free_full (test_office_hits, g_free);
-	test_office_hits = NULL;
-	g_object_unref (engine);
+	g_print ("search for %s: %u found\n", word, test_search_count (names));
+	check (test_search_count (names) == want && (want == 0 || test_search_found (names, file)));
+	g_strfreev (names);
 
 	check (test_office_helper_ran () == helper_runs);
 }

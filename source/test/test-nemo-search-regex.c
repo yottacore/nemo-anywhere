@@ -6,15 +6,15 @@
 
 #include <config.h>
 
-#include <string.h>
 #include <gtk/gtk.h>
 #include <libnemo-private/nemo-global-preferences.h>
 #include <libnemo-private/nemo-search-engine-advanced.h>
 #include <libnemo-private/nemo-query.h>
 
+#include "test-check.h"
 #include "test-scratch.h"
+#include "test-search.h"
 
-static gboolean done;
 static int criticals;
 
 /* The walk is on a thread of its own. */
@@ -27,28 +27,30 @@ count_criticals (const char *domain, GLogLevelFlags level, const char *message, 
 	g_log_default_handler (domain, level, message, data);
 }
 
-static gboolean
+static void
 put (const char *dir, const char *name, const char *text)
 {
 	g_autofree char *path = g_build_filename (dir, name, NULL);
 
-	if (!g_file_set_contents (path, text, -1, NULL)) {
-		g_printerr ("FAIL: could not write %s\n", path);
-		return FALSE;
-	}
-	return TRUE;
+	check (g_file_set_contents (path, text, -1, NULL));
 }
 
+/* An unbalanced bracket, which g_regex_new fails to compile. What it finds doesn't matter, only that it ends. */
 static void
-finished_cb (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
+check_broken_pattern (const char *dir)
 {
-	done = TRUE;
+	NemoQuery *query = test_search_query (dir);
+	g_auto (GStrv) names = NULL;
+
+	nemo_query_set_use_file_regex (query, TRUE);
+	nemo_query_set_file_pattern (query, "[");
+	names = test_search_run (nemo_search_engine_advanced_new (), query, 20);
 }
 
 /* A name that isn't UTF-8 matches nothing, in either mode, rather than
  * crashing the search. */
 static gboolean
-bad_name_misses (gboolean regex)
+bad_name_matches (gboolean regex)
 {
 	NemoQuery *query = nemo_query_new ();
 	NemoSearchNameMatcher *matcher;
@@ -61,19 +63,14 @@ bad_name_misses (gboolean regex)
 	nemo_search_name_matcher_free (matcher);
 	g_object_unref (query);
 
-	if (hit) {
-		g_printerr ("FAIL: a name that isn't UTF-8 matched (regex %d)\n", regex);
-	}
-	return !hit;
+	return hit;
 }
 
 int
 main (int argc, char *argv[])
 {
-	NemoSearchEngine *engine;
-	NemoQuery        *query;
-	char             *home, *dir, *uri;
-	int               spins = 0;
+	g_autofree char *home = NULL;
+	g_autofree char *dir = NULL;
 
 	/* Without the settings store the pattern is compiled with no format and the walk has no skip list, which the program never does. */
 	home = test_scratch_config_home ("nemo-search-regex-home-XXXXXX");
@@ -84,44 +81,15 @@ main (int argc, char *argv[])
 	/* A directory with a file or 2 to iterate over. */
 	dir = test_scratch_dir ("nemo-search-regex-XXXXXX", NULL);
 	g_assert_nonnull (dir);
-	if (!put (dir, "somefile.txt", "x") || !put (dir, "another.txt", "y")) {
-		return 1;
-	}
+	put (dir, "somefile.txt", "x");
+	put (dir, "another.txt", "y");
 
-	engine = nemo_search_engine_advanced_new ();
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
+	check_broken_pattern (dir);
+	check (!bad_name_matches (FALSE));
+	check (!bad_name_matches (TRUE));
+	check (g_atomic_int_get (&criticals) == 0);
 
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (dir, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
-	nemo_query_set_use_file_regex (query, TRUE);
-	/* Unbalanced bracket - g_regex_new fails to compile this. */
-	nemo_query_set_file_pattern (query, "[");
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-
-	nemo_search_engine_start (engine);
-
-	/* pump the loop until the worker thread reports done (bounded) */
-	while (!done && spins++ < 500 * test_slowness ()) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	g_object_unref (engine);
-	g_free (dir);
-	g_free (home);
-
-	if (!done) {
-		g_printerr ("FAIL: search never finished\n");
-		return 1;
-	}
-	if (!bad_name_misses (FALSE) || !bad_name_misses (TRUE)) {
-		return 1;
-	}
-	if (g_atomic_int_get (&criticals) > 0) {
-		g_printerr ("FAIL: %d critical(s) from the search\n", criticals);
+	if (failures > 0) {
 		return 1;
 	}
 	g_print ("nemo-search-regex: all checks passed\n");

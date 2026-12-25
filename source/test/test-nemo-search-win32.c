@@ -13,9 +13,7 @@
 
 #include "test-check.h"
 #include "test-scratch.h"
-
-static gboolean done;
-static int n_hits;
+#include "test-search.h"
 
 /* Says each one, passed or not. */
 static void
@@ -34,21 +32,6 @@ check_sql (const char *what, const char *got, const char *expected)
 	if (g_strcmp0 (got, expected) != 0) {
 		g_print ("     got: %s\n  wanted: %s\n", got, expected);
 	}
-}
-
-static void
-hits_added_cb (G_GNUC_UNUSED NemoSearchEngine *engine, GList *hits, G_GNUC_UNUSED gpointer data)
-{
-	for (GList *l = hits; l != NULL; l = l->next) {
-		file_search_result_free (l->data);
-		n_hits++;
-	}
-}
-
-static void
-finished_cb (G_GNUC_UNUSED NemoSearchEngine *engine, G_GNUC_UNUSED gpointer data)
-{
-	done = TRUE;
 }
 
 static void
@@ -83,14 +66,13 @@ test_sql (void)
 static void
 test_live (void)
 {
-	NemoSearchEngine *engine;
 	NemoQuery *query;
+	g_auto (GStrv) all = NULL;
+	g_auto (GStrv) with_word = NULL;
 	/* Documents is read off the profile, not the environment, so pointing HOME
 	 * at the scratch dir above doesn't move it. Indexed on a stock Windows. */
 	const char *home = g_get_user_special_dir (G_USER_DIRECTORY_DOCUMENTS);
-	char *uri;
 	gboolean indexed;
-	int spins = 0;
 
 	if (home == NULL) {
 		home = g_get_home_dir ();
@@ -104,57 +86,24 @@ test_live (void)
 
 	nemo_config_set_boolean (nemo_windows_preferences, NEMO_PREFERENCES_USE_SEARCH_INDEX, TRUE);
 
-	engine = nemo_search_engine_win32_new ();
-	g_signal_connect (engine, "hits-added", G_CALLBACK (hits_added_cb), NULL);
-	g_signal_connect (engine, "finished", G_CALLBACK (finished_cb), NULL);
-
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (home, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
+	query = test_search_query (home);
 	nemo_query_set_file_pattern (query, "*");
 	nemo_query_set_recurse (query, FALSE);
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-
-	nemo_search_engine_start (engine);
-
-	while (!done && spins++ < 3000) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	expect (done, "a search of the home folder finishes");
-	g_print ("      %d item(s) found\n", n_hits);
+	all = test_search_run (nemo_search_engine_win32_new (), query, 30);
+	expect (all != NULL, "a search of the home folder finishes");
+	g_print ("      %u item(s) found\n", test_search_count (all));
 
 	if (indexed) {
-		expect (n_hits > 0, "the index answers with the home folder's items");
+		expect (test_search_count (all) > 0, "the index answers with the home folder's items");
 	}
 
 	/* A content search goes through the index's own phrase syntax. What it
 	 * finds depends on the machine; that it comes back at all is the check. */
-	query = nemo_query_new ();
-	uri = g_filename_to_uri (home, NULL, NULL);
-	nemo_query_set_location (query, uri);
-	g_free (uri);
+	query = test_search_query (home);
 	nemo_query_set_content_pattern (query, "the");
-	nemo_search_engine_set_query (engine, query);
-	g_object_unref (query);
-
-	done = FALSE;
-	n_hits = 0;
-	spins = 0;
-	nemo_search_engine_start (engine);
-
-	while (!done && spins++ < 6000) {
-		g_main_context_iteration (NULL, FALSE);
-		g_usleep (10000);
-	}
-
-	expect (done, "a content search of the home folder finishes");
-	g_print ("      %d item(s) contain the word\n", n_hits);
-
-	g_object_unref (engine);
+	with_word = test_search_run (nemo_search_engine_win32_new (), query, 60);
+	expect (with_word != NULL, "a content search of the home folder finishes");
+	g_print ("      %u item(s) contain the word\n", test_search_count (with_word));
 }
 
 int
