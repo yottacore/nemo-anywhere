@@ -108,66 +108,62 @@ backup_name_ok (const char *name, const char *format)
 	return ok;
 }
 
-int
-main (void)
+static char *dir, *path;
+/* The one from the first start, by name. */
+static char *first_backup;
+
+static gboolean
+backups_are (guint n)
 {
-	char            *tmp, *path, *dir, *text, *first_backup;
-	GPtrArray       *backups;
-	NemoConfigGroup *prefs, *terminal, *root;
-	char            *exec_arg;
+	g_autoptr (GPtrArray) backups = test_config_backups (dir);
 
-	tmp = test_scratch_config_home ("nemo-config-format-XXXXXX");
-
-	/* The store only knows its path once it is open. */
-	dir = nemo_get_user_directory ();
-	path = g_build_filename (dir, "settings.shcl", NULL);
-	g_mkdir_with_parents (dir, 0700);
-	check (g_file_set_contents (path, old_file, -1, NULL));
-
-	nemo_config_init ();
-	{
-		char *opened = nemo_config_get_path ();
-
-		check (g_strcmp0 (opened, path) == 0);
-		g_free (opened);
+	if (backups->len != n) {
+		g_printerr ("%u backups, not %u\n", backups->len, n);
 	}
-	prefs    = nemo_config_get_group ("preferences");
-	terminal = nemo_config_get_group ("terminal");
+	return backups->len == n;
+}
 
-	/* No format line at startup: converted, with the original kept as is. */
+/* No format line at startup: converted, with the original kept as is. */
+static void
+check_old_file_at_start (void)
+{
+	g_autoptr (GPtrArray) backups = NULL;
+	g_autofree char *opened = NULL, *kept = NULL, *text = NULL, *exec_arg = NULL, *kept_path = NULL;
+
+	check (g_file_set_contents (path, old_file, -1, NULL));
+	nemo_config_init ();
+	opened = nemo_config_get_path ();
+	check (g_strcmp0 (opened, path) == 0);
+
 	backups = test_config_backups (dir);
 	check (backups->len == 1);
-	first_backup = backups->len > 0 ? g_strdup (backups->pdata[0]) : g_strdup ("");
-	g_assert (first_backup != NULL);
+	first_backup = g_strdup (backups->len > 0 ? backups->pdata[0] : "");
 	check (backup_name_ok (first_backup, "2"));
-	{
-		char *full = g_build_filename (dir, first_backup, NULL);
-
-		text = read_path (full);
-		check (strcmp (text, old_file) == 0);
-		g_free (text);
-		g_free (full);
-	}
-	g_ptr_array_unref (backups);
+	kept_path = g_build_filename (dir, first_backup, NULL);
+	kept = read_path (kept_path);
+	check (strcmp (kept, old_file) == 0);
 
 	text = read_path (path);
 	check (strstr (text, "##    Format   ") != NULL);
 	check (strstr (text, "removed-key") == NULL);
 	check (strstr (text, "# Argument that terminal takes before a command") != NULL);
-	g_free (text);
 
-	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
-	exec_arg = nemo_config_get_string (terminal, "exec-arg");
+	check (nemo_config_get_boolean (nemo_config_get_group ("preferences"), "show-hidden-files") == TRUE);
+	exec_arg = nemo_config_get_string (nemo_config_get_group ("terminal"), "exec-arg");
 	check (g_strcmp0 (exec_arg, "-x\\#y") == 0);
-	g_free (exec_arg);
+}
+
+static void
+check_edits_while_running (NemoConfigGroup *prefs)
+{
+	g_autoptr (GPtrArray) backups = NULL;
+	g_autofree char *text = NULL;
 
 	/* A file with no format line that turns up while running is a hand
 	 * edit, read by today's rules and left alone. */
 	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: false\n", -1);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
-	backups = test_config_backups (dir);
-	check (backups->len == 1);
-	g_ptr_array_unref (backups);
+	check (backups_are (1));
 
 	/* A format line naming an older major is converted while running too. */
 	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: true\n\n##    Format   2\n", -1);
@@ -175,109 +171,115 @@ main (void)
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (backups->len == 2);
 	if (backups->len == 2) {
-		const char *second = g_strcmp0 (backups->pdata[0], first_backup) == 0
-			? backups->pdata[1] : backups->pdata[0];
-
-		check (backup_name_ok (second, "2"));
+		check (backup_name_ok (backups->pdata[g_strcmp0 (backups->pdata[0], first_backup) == 0 ? 1 : 0], "2"));
 	}
-	g_ptr_array_unref (backups);
 	text = read_path (path);
 	check (strstr (text, "##    Format   2") == NULL);
 	check (strstr (text, "##    Format   ") != NULL);
-	g_free (text);
+}
 
-	/* Newer than this build: read, and a change made here isn't saved. */
-	{
-		static const char newer[] =
-			"preferences.show-hidden-files: false\n"
-			"\n"
-			"##    Format   999\n";
-		char *before;
+/* Newer than this build: read, and a change made here isn't saved until the file is current again. */
+static void
+check_newer_kept (NemoConfigGroup *prefs)
+{
+	static const char newer[] = "preferences.show-hidden-files: false\n\n##    Format   999\n";
+	g_autofree char *before = NULL, *text = NULL;
 
-		test_config_rewrite (prefs, "show-hidden-files", newer, -1);
-		check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
+	test_config_rewrite (prefs, "show-hidden-files", newer, -1);
+	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
 
-		nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
-		nemo_config_flush ();
-		before = read_path (path);
-		check (strcmp (before, newer) == 0);
-		g_free (before);
+	nemo_config_set_boolean (prefs, "show-hidden-files", TRUE);
+	nemo_config_flush ();
+	before = read_path (path);
+	check (strcmp (before, newer) == 0);
+	check (backups_are (2));
 
-		backups = test_config_backups (dir);
-		check (backups->len == 2);
-		g_ptr_array_unref (backups);
-	}
-
-	/* Once the file is current again, the change made meanwhile is saved. */
 	check (g_file_set_contents (path, "preferences.show-hidden-files: false\n", -1, NULL));
 	text = wait_for_saved (path, "show-hidden-files: true");
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == TRUE);
 	check (strstr (text, "show-hidden-files: true") != NULL);
-	g_free (text);
+}
 
-	/* A bare list typed into a current file while running is a hand edit by
-	 * today's rules: refused, and nothing converts. */
-	root = nemo_config_get_group ("");
+/* A bare list typed into a current file while running is a hand edit by today's rules: refused, and nothing converts. */
+static void
+check_bare_list_refused (NemoConfigGroup *prefs)
+{
 	test_config_rewrite (prefs, "show-hidden-files", "preferences.show-hidden-files: false\nfavorites: /x, /y\n\n##    Format   3\n", -1);
 	/* Whatever the monitor still has, since no other change is due. */
 	test_main_run_for (2000);
 	check (nemo_config_get_boolean (prefs, "show-hidden-files") == FALSE);
-	check (!strv_is (nemo_config_get_strv (root, "favorites"), "/x", "/y"));
-	backups = test_config_backups (dir);
-	check (backups->len == 2);
-	g_ptr_array_unref (backups);
+	check (!strv_is (nemo_config_get_strv (nemo_config_get_group (""), "favorites"), "/x", "/y"));
+	check (backups_are (2));
+}
 
-	nemo_config_shutdown ();
+/* The same spelling at startup is a dev build's file: backed up as format 3 and rewritten with brackets. */
+static void
+check_dev_file_at_start (void)
+{
+	g_autoptr (GPtrArray) backups = NULL;
+	g_autofree char *exec_arg = NULL, *text = NULL;
+	gboolean found = FALSE;
+	guint i;
 
-	/* The same spelling at startup is a dev build's file: backed up as format
-	 * 3 and rewritten with brackets. */
 	check (g_file_set_contents (path, dev_file, -1, NULL));
 	nemo_config_init ();
-	root     = nemo_config_get_group ("");
-	terminal = nemo_config_get_group ("terminal");
-	check (strv_is (nemo_config_get_strv (root, "favorites"), "/home/a", "/b, c"));
-	check (strv_is (nemo_config_get_strv (nemo_config_get_group ("icon-view"), "captions"),
-	                "owner", "group"));
-	check (strv_is (nemo_config_get_strv (nemo_config_get_group ("list-view"),
-	                                      "default-visible-columns"), "name", "size"));
-	exec_arg = nemo_config_get_string (terminal, "exec-arg");
+	check (strv_is (nemo_config_get_strv (nemo_config_get_group (""), "favorites"), "/home/a", "/b, c"));
+	check (strv_is (nemo_config_get_strv (nemo_config_get_group ("icon-view"), "captions"), "owner", "group"));
+	check (strv_is (nemo_config_get_strv (nemo_config_get_group ("list-view"), "default-visible-columns"), "name", "size"));
+	exec_arg = nemo_config_get_string (nemo_config_get_group ("terminal"), "exec-arg");
 	check (g_strcmp0 (exec_arg, "-e") == 0);
-	g_free (exec_arg);
 
 	backups = test_config_backups (dir);
 	check (backups->len == 3);
-	{
-		guint    i;
-		gboolean found = FALSE;
+	for (i = 0; i < backups->len; i++) {
+		g_autofree char *full = g_build_filename (dir, backups->pdata[i], NULL);
+		g_autofree char *kept = read_path (full);
 
-		for (i = 0; i < backups->len; i++) {
-			char *full = g_build_filename (dir, backups->pdata[i], NULL);
-
-			text = read_path (full);
-			if (strcmp (text, dev_file) == 0) {
-				found = TRUE;
-				check (backup_name_ok (backups->pdata[i], "3"));
-			}
-			g_free (text);
-			g_free (full);
+		if (strcmp (kept, dev_file) == 0) {
+			found = TRUE;
+			check (backup_name_ok (backups->pdata[i], "3"));
 		}
-		check (found);
 	}
-	g_ptr_array_unref (backups);
+	check (found);
+
 	text = read_path (path);
 	check (strstr (text, "captions: [owner, group]") != NULL);
 	check (strstr (text, "-x, -y") == NULL);
-	g_free (text);
 	nemo_config_shutdown ();
+}
 
-	/* What it wrote is current and reads cleanly, so nothing converts again. */
+/* What it wrote is current and reads cleanly. */
+static void
+check_nothing_converts_again (void)
+{
 	nemo_config_init ();
-	check (strv_is (nemo_config_get_strv (nemo_config_get_group (""), "favorites"),
-	                "/home/a", "/b, c"));
-	backups = test_config_backups (dir);
-	check (backups->len == 3);
-	g_ptr_array_unref (backups);
+	check (strv_is (nemo_config_get_strv (nemo_config_get_group (""), "favorites"), "/home/a", "/b, c"));
+	check (backups_are (3));
 	nemo_config_shutdown ();
+}
+
+int
+main (void)
+{
+	char *tmp;
+	NemoConfigGroup *prefs;
+
+	tmp = test_scratch_config_home ("nemo-config-format-XXXXXX");
+
+	/* The store only knows its path once it is open. */
+	dir = nemo_get_user_directory ();
+	path = g_build_filename (dir, "settings.shcl", NULL);
+	g_mkdir_with_parents (dir, 0700);
+
+	/* In this order, since each counts on the backups of the one before. */
+	check_old_file_at_start ();
+	prefs = nemo_config_get_group ("preferences");
+	check_edits_while_running (prefs);
+	check_newer_kept (prefs);
+	check_bare_list_refused (prefs);
+	nemo_config_shutdown ();
+	check_dev_file_at_start ();
+	check_nothing_converts_again ();
 
 	g_free (first_backup);
 	g_free (dir);
