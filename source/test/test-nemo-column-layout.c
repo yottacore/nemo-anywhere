@@ -364,7 +364,6 @@ check_classes (void)
 static int
 fit_of_repeated_name (NemoColumnTally *tally, int repeats)
 {
-	char text[16];
 	int fit, half, widest;
 	int i;
 
@@ -372,7 +371,8 @@ fit_of_repeated_name (NemoColumnTally *tally, int repeats)
 		nemo_column_tally_note (tally, GINT_TO_POINTER (i + 1), "a-long-name-everywhere", 400);
 	}
 	for (i = 0; i < 10; i++) {
-		g_snprintf (text, sizeof text, "n%d", i);
+		g_autofree char *text = g_strdup_printf ("n%d", i);
+
 		nemo_column_tally_note (tally, GINT_TO_POINTER (repeats + i + 1), text, 100 + i * 10);
 	}
 

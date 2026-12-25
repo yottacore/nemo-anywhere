@@ -185,11 +185,9 @@ typedef struct {
 } NowState;
 
 static void
-now_done (NemoCachePruneResult result, gint64 removed, gpointer user_data)
+now_done (NemoCachePruneResult result, G_GNUC_UNUSED gint64 removed, gpointer user_data)
 {
 	NowState *state = user_data;
-
-	(void) removed;
 
 	state->called = TRUE;
 	state->result = result;
@@ -746,12 +744,9 @@ check_cant_open (void)
 }
 
 int
-main (int argc, char *argv[])
+main (void)
 {
 	NemoCacheDb *db;
-
-	(void) argc;
-	(void) argv;
 
 	scratch = test_scratch_config_home ("nemo-cacheprune-XXXXXX");
 	/* The scheduler reads its rules from the settings. */

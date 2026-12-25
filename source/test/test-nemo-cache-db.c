@@ -747,11 +747,9 @@ busy_file_control (sqlite3_file *file, int op, void *arg)
 }
 
 static int
-busy_open (sqlite3_vfs *vfs, const char *name, sqlite3_file *file, int flags, int *out_flags)
+busy_open (G_GNUC_UNUSED sqlite3_vfs *vfs, const char *name, sqlite3_file *file, int flags, int *out_flags)
 {
 	int rc = real_vfs->xOpen (real_vfs, name, file, flags, out_flags);
-
-	(void) vfs;
 
 	if (rc != SQLITE_OK || !(flags & SQLITE_OPEN_MAIN_DB) || file->pMethods == NULL)
 		return rc;
@@ -1028,13 +1026,10 @@ check_nothing_left_open (void)
 }
 
 int
-main (int argc, char *argv[])
+main (void)
 {
 	g_autofree char *scratch = NULL;
 	NemoCacheDb *db;
-
-	(void) argc;
-	(void) argv;
 
 	/* Before anything reads a cache root, since that path is cached. */
 	scratch = test_scratch_config_home ("nemo-cachedb-XXXXXX");
