@@ -3,10 +3,11 @@
 #ifndef TEST_FILE_H
 #define TEST_FILE_H
 
-#include <glib.h>
+#include <gio/gio.h>
 
 #include <libnemo-private/nemo-directory.h>
 #include <libnemo-private/nemo-file.h>
+#include <libnemo-private/nemo-file-private.h>
 #include <libnemo-private/nemo-file-attributes.h>
 
 #include "test-check.h"
@@ -38,7 +39,32 @@ test_file_release (NemoFile *file)
 	nemo_file_unref (file);
 }
 
-/* The same for a folder, until all its files are in. It keeps its file list only while something watches it, which in the program is the view. Returns: (transfer full): let go of with test_directory_release */
+/* What the file list asks for: about the link itself, never its target. Returns: (transfer full) (nullable) */
+static inline GFileInfo *
+test_link_info (const char *path)
+{
+	g_autoptr (GFile) file = g_file_new_for_path (path);
+	GFileInfo *info = g_file_query_info (file, "standard::*,unix::*,time::*,id::filesystem", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+
+	return info;
+}
+
+/* A NemoFile with that info, as the file list would have applied it. Returns: (transfer full): unref with nemo_file_unref */
+static inline NemoFile *
+test_link_file (const char *path)
+{
+	g_autoptr (GFile) location = g_file_new_for_path (path);
+	g_autoptr (GFileInfo) info = test_link_info (path);
+	NemoFile *file = nemo_file_get (location);
+
+	if (file != NULL && info != NULL) {
+		nemo_file_update_info (file, info);
+	}
+
+	return file;
+}
+
+/* The same as test_file_loaded for a folder, until all its files are in. It keeps its file list only while something watches it, which in the program is the view. Returns: (transfer full): let go of with test_directory_release */
 static inline NemoDirectory *
 test_directory_loaded (const char *path, NemoFileAttributes attributes)
 {

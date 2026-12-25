@@ -20,23 +20,9 @@
 #include <libnemo-private/nemo-shortcut-win32.h>
 #include <libnemo-private/nemo-link-win32.h>
 
+#include "test-file.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-#define WANTED "standard::*,unix::*,time::*,id::filesystem"
-
-/* What the file list sees: the link itself, never its target. */
-static GFileInfo *
-query_link (const char *path)
-{
-	GFile *file = g_file_new_for_path (path);
-	GFileInfo *info = g_file_query_info (file, WANTED,
-					     G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-					     NULL, NULL);
-
-	g_object_unref (file);
-	return info;
-}
 
 static gboolean
 icon_names_include (GIcon *icon, const char *name)
@@ -58,24 +44,6 @@ icon_names_include (GIcon *icon, const char *name)
 	return FALSE;
 }
 
-/* A NemoFile with the same info the file list would have applied. */
-static NemoFile *
-loaded_file (const char *path)
-{
-	GFile *location = g_file_new_for_path (path);
-	NemoFile *file = nemo_file_get (location);
-	GFileInfo *info = query_link (path);
-
-	g_object_unref (location);
-
-	if (file != NULL && info != NULL) {
-		nemo_file_update_info (file, info);
-	}
-
-	g_clear_object (&info);
-	return file;
-}
-
 /* The premise: without a swap there is nothing to work from. If a future
  * toolkit starts returning a type here, the swap becomes dead weight rather than a
  * fix, and this is where that shows up. */
@@ -87,7 +55,7 @@ test_toolkit_reports_nothing (const char *dir_link,
 	gsize i;
 
 	for (i = 0; i < G_N_ELEMENTS (paths); i++) {
-		GFileInfo *info = query_link (paths[i]);
+		GFileInfo *info = test_link_info (paths[i]);
 
 		check (info != NULL);
 		if (info != NULL) {
@@ -101,8 +69,8 @@ test_toolkit_reports_nothing (const char *dir_link,
 static void
 test_link_to_folder_is_a_folder (const char *dir_link)
 {
-	GFileInfo *info = query_link (dir_link);
-	NemoFile *file = loaded_file (dir_link);
+	GFileInfo *info = test_link_info (dir_link);
+	NemoFile *file = test_link_file (dir_link);
 	char *mime;
 
 	check (info != NULL);
@@ -128,7 +96,7 @@ test_link_to_folder_is_a_folder (const char *dir_link)
 static void
 test_link_to_file_keeps_its_type (const char *file_link)
 {
-	NemoFile *file = loaded_file (file_link);
+	NemoFile *file = test_link_file (file_link);
 	char *mime;
 
 	check (file != NULL);

@@ -87,7 +87,7 @@ g_file_parse_name (const char *parse_name)
 	return real (parse_name);
 }
 
-/* Called from the listing threads too, so it does nothing but return. */
+/* Called from the listing threads too, so it does nothing but return. Returns: (transfer full) (nullable) */
 GFileInfo *
 g_file_query_info (GFile               *file,
 		   const char          *attributes,
