@@ -182,6 +182,9 @@ typedef struct {
 	gboolean should_confirm;
 	NemoOpCallback done_callback;
 	gpointer done_callback_data;
+	/* The first thing that stayed, and why. */
+	GFile *stuck;
+	GError *stuck_error;
 } EmptyTrashJob;
 
 typedef struct {
@@ -990,40 +993,6 @@ get_parent_name (GFile *file, gchar **name)
     *name = get;
 }
 
-/* adapted from gio/glocalfile.c */
-static gboolean
-_g_local_file_delete (GFile         *file,
-                     gboolean       folder_only,
-                     G_GNUC_UNUSED GCancellable  *cancellable,
-                     GError       **error)
-{
-    gchar *path;
-
-    path = g_file_get_path (file);
-
-    if ((folder_only ? g_rmdir (path) : g_remove (path)) == -1) {
-        int errsv = errno;
-
-        /* Posix allows EEXIST too, but the more sane error
-           is G_IO_ERROR_NOT_FOUND, and it's what nautilus
-           expects */
-        if (errsv == EEXIST) {
-            errsv = ENOTEMPTY;
-        }
-
-        g_set_error (error, G_IO_ERROR,
-                     g_io_error_from_errno (errsv),
-                     _("Error removing file: %s"),
-                     g_strerror (errsv));
-
-        g_free (path);
-        return FALSE;
-    }
-
-    g_free (path);
-    return TRUE;
-}
-
 static gboolean
 delete_wrapper (GFile        *file,
                 gboolean      folder_only,
@@ -1046,7 +1015,7 @@ delete_wrapper (GFile        *file,
     uri = g_file_get_uri (file);
 
     if (g_file_is_native (file) && !eel_uri_is_favorite (uri)) {
-        ret = _g_local_file_delete (file, folder_only, cancellable, error);
+        ret = nemo_delete_guard_delete_local (file, folder_only, error);
     } else {
         ret = g_file_delete (file, cancellable, error);
     }
@@ -8327,13 +8296,30 @@ nemo_file_operations_nest_unmake (GList *made,
 	nest_again_or_undo (made, parent_window, NEST_UNMAKE, done_callback, done_callback_data);
 }
 
+/* Takes the error. A file already gone or a call called off isn't a failure. */
 static void
-delete_trash_file (CommonJob *job,
+note_stuck_in_trash (EmptyTrashJob *empty, GFile *file, GError *error)
+{
+	if (error == NULL) {
+		return;
+	}
+	if (empty->stuck != NULL || IS_IO_ERROR (error, NOT_FOUND) || IS_IO_ERROR (error, CANCELLED)) {
+		g_error_free (error);
+		return;
+	}
+	empty->stuck = g_object_ref (file);
+	empty->stuck_error = error;
+}
+
+static void
+delete_trash_file (EmptyTrashJob *empty,
 		   GFile *file,
 		   int *deletions_since_progress,
 		   gboolean del_file,
 		   gboolean del_children)
 {
+	CommonJob *job = &empty->common;
+	GError *error = NULL;
 	GFileInfo *info;
 	GFile *child;
 	GFileEnumerator *enumerator;
@@ -8357,27 +8343,31 @@ delete_trash_file (CommonJob *job,
 							G_FILE_ATTRIBUTE_STANDARD_TYPE,
 							G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 							job->cancellable,
-							NULL);
+							&error);
 		if (enumerator) {
 			while (!job_aborted (job) &&
-			       (info = g_file_enumerator_next_file (enumerator, job->cancellable, NULL)) != NULL) {
+			       (info = g_file_enumerator_next_file (enumerator, job->cancellable, &error)) != NULL) {
                 gboolean is_dir;
 
 				child = g_file_get_child (file,
 							  g_file_info_get_name (info));
                 is_dir = nemo_delete_guard_is_real_folder (child, info, job->cancellable);
 
-                delete_trash_file (job, child, deletions_since_progress, TRUE, should_recurse && is_dir);
+                delete_trash_file (empty, child, deletions_since_progress, TRUE, should_recurse && is_dir);
 				g_object_unref (child);
 				g_object_unref (info);
 			}
 			g_file_enumerator_close (enumerator, job->cancellable, NULL);
 			g_object_unref (enumerator);
 		}
+		note_stuck_in_trash (empty, file, error);
+		error = NULL;
 	}
 
 	if (!job_aborted (job) && del_file) {
-		file_delete_wrapper (file, job->cancellable, NULL);
+		if (!file_delete_wrapper (file, job->cancellable, &error)) {
+			note_stuck_in_trash (empty, file, error);
+		}
 
 		if ((*deletions_since_progress)++ > 100) {
 			nemo_progress_info_pulse_progress (job->progress);
@@ -8412,6 +8402,8 @@ empty_trash_job_done (gpointer user_data)
 	job = user_data;
 
 	g_list_free_full (job->trash_dirs, g_object_unref);
+	g_clear_object (&job->stuck);
+	g_clear_error (&job->stuck_error);
 
 	if (job->done_callback) {
 		job->done_callback (!job_aborted ((CommonJob *) job),
@@ -8456,12 +8448,18 @@ empty_trash_job (GIOSchedulerJob *io_job,
 		for (l = job->trash_dirs;
 		     l != NULL && !job_aborted (common);
 		     l = l->next) {
-			delete_trash_file (common, l->data, &deletions_since_progress, FALSE, TRUE);
+			delete_trash_file (job, l->data, &deletions_since_progress, FALSE, TRUE);
 		}
 		nemo_delete_testguard_end ();
 		/* What the trash set aside can't come back once the whole trash is gone. One volume's trash, on unmount, doesn't say which entries were its. */
-		if (!job_aborted (common) && trash_dirs_are_whole_trash (job->trash_dirs)) {
+		if (!job_aborted (common) && job->stuck == NULL && trash_dirs_are_whole_trash (job->trash_dirs)) {
 			nemo_metadata_store_forget_trashed ();
+		}
+		if (!job_aborted (common) && job->stuck != NULL) {
+			run_error (common,
+				   f (_("The Trash couldn't be emptied completely.")),
+				   f (_("There was an error deleting %B."), job->stuck),
+				   job->stuck_error->message, FALSE, GTK_STOCK_OK, NULL);
 		}
 	}
 

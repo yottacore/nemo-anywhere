@@ -35,6 +35,22 @@ Round target: rc.1
 
 ## Issues
 
+- On Windows, a read-only file can't be replaced, or moved to another drive
+	- ID: 2026122611114357
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261226-111143
+	- Opened by: backlog round dec26
+	- Related IDs: 2026122415400025
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: mark a file read-only. Move it to another drive, or copy or move another file over it with Replace.
+	- Incorrect behavior: the move copies the file, then says it can't remove the original, so it's in both places. The replace fails with Permission denied.
+	- Expected behavior: both go through, as they do in Explorer.
+	- Reproduced: 20261226, Windows 11 on vm925w, with GLib's own copy and move calls rather than the app. A writable file moves across fine there. Under wine the move across works, and the replace fails the same way.
+	- Possible cause: GLib deletes the original, or writes over the old file, inside its own call, which doesn't clear the mark. Restoring from the Recycle Bin to another drive uses the same call.
+
 - A rar that keeps access times loses its symlinks when it's extracted, with nothing said
 	- ID: 2026122610413302
 	- Type: Bug
@@ -336,7 +352,7 @@ Round target: rc.1
 - On Windows, a read-only file can't be deleted for good
 	- ID: 2026122415400025
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261224-154000
 	- Opened by: code fixup 20261224
@@ -344,6 +360,25 @@ Round target: rc.1
 	- Progress log:
 		- Windows refuses to delete a file with the read-only mark, and nothing clears it first. Explorer deletes such files. Seen under wine, so it needs a native check.
 		- Emptying the trash skips a trashed git checkout after deleting part of it, and says nothing, since git marks its object files read-only. delete_trash_file drops the error.
+	- Related IDs: 2026122611114357
+	- Target OS: Windows
+	- Reproduced: 20261226, natively on vm925w. The delete job said "Error while deleting." for a read-only file and for a folder with one in it. Emptying the trash left the files and said nothing.
+	- Actual cause:
+		- Windows won't delete a file, folder, or link that has the read-only mark, and nothing here cleared it.
+		- The empty trash job threw away every delete error, on every system.
+	- Actual fix: a delete that fails on something read-only clears the mark and tries again. The mark goes back on if that fails too, or if the file has other hard links, which share it. Emptying the trash goes on past what it can't delete, then names the first one that stayed and why.
+	- Decisions:
+		- A read-only file gets no question of its own. The delete was already confirmed, and Explorer and Linux don't ask again either.
+		- One message at the end of emptying the trash, rather than one for each item, since a stuck file deep in a folder makes every folder above it fail too.
+		- When something stays in the trash, the notes and emblems set aside for trashed files are kept until an empty that takes everything. No test covers this part.
+		- A file in use now says "Permission denied" rather than "Invalid argument", which was the error of a second try at it as a folder.
+	- Swept: the delete job, the empty trash job, the Recycle Bin's own delete, the tree delete the archive jobs use, and the link removal behind Edit link all go through one call now. The lint list of files allowed a raw delete covers that call too. The deletes left on their own only take files the app made. GLib's own copy and move calls have the same trouble, which is 2026122611114357.
+	- Test case: dh536 `test-nemo-link-delete-job read-only`, Windows only, and dh537 `stuck` and dh538 `read-only` of `test-nemo-empty-trash-job`. da8rb has a new case, a trashed folder with read-only files in it.
+	- Verified: 20261226, dh536, dh537, dh538, and da8rb pass natively on vm925w, in the desktop session. Without the fix dh536, dh537, and dh538 fail there, and the new da8rb case fails under wine. dh537 and dh538 pass on Linux, where dh537 fails without the message. The nearest delete, link, and guard tests pass on Linux.
+	- Branch: dec26-2026122415400025
+	- Acceptance signoff: Self-closed: dh536 to dh538 and da8rb pin it on real Windows.
+	- Closed: 20261226-111143
+	- Commit: 6051bad2
 
 - On Windows, an index search shows files inside hidden folders
 	- ID: 2026122414271374

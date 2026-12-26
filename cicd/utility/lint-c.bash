@@ -201,6 +201,7 @@ fCheckRawDeletes(){
 	local allowed=' '
 	allowed+='source/libnemo-private/nemo-file-operations.c '	# the jobs
 	allowed+='source/libnemo-private/nemo-delete-guard.c '		# the guarded delete the jobs use
+	allowed+='source/libnemo-private/nemo-delete-guard-win32.c '	# its Windows half
 	allowed+='source/libnemo-private/nemo-trash-win32.c '		# the recycle bin, behind the jobs
 	allowed+='source/libnemo-private/nemo-link-win32.c '		# its own probe, and a link it failed to finish
 	allowed+='source/libnemo-private/nemo-archive-host.c '		# an archive the core was writing, and its list files
@@ -216,7 +217,7 @@ fCheckRawDeletes(){
 	while read -r file; do
 		[[ -z "${file}" ]] && continue
 		[[ "${allowed}" == *" ${file} "* ]] || bad+="${file} "
-	done <<< "$(grep -rlE '(^|[^>.[:alnum:]_])(g_file_delete|g_file_delete_async|g_file_trash|g_file_trash_async|g_unlink|g_remove|g_rmdir|unlink|rmdir|remove|_wunlink|_wremove|_wrmdir|DeleteFileW|DeleteFileA|RemoveDirectoryW|RemoveDirectoryA|SHFileOperationW|SHEmptyRecycleBinW)[[:space:]]*\(' \
+	done <<< "$(grep -rlE '(^|[^>.[:alnum:]_])(g_file_delete|g_file_delete_async|g_file_trash|g_file_trash_async|g_unlink|g_remove|g_rmdir|unlink|rmdir|remove|_wunlink|_wremove|_wrmdir|DeleteFileW|DeleteFileA|RemoveDirectoryW|RemoveDirectoryA|SHFileOperationW|SHEmptyRecycleBinW|nemo_delete_guard_delete_local|nemo_delete_guard_win32_remove)[[:space:]]*\(' \
 		source/src source/libnemo-private source/libnemo-extension source/eel --include='*.c' || true)"
 
 	if [[ -n "${bad}" ]]; then

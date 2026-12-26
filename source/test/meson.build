@@ -365,6 +365,16 @@ test('dcrvs Empty trash asks test',
   args: []
 )
 
+empty_trash_job = executable('test-nemo-empty-trash-job',
+  [ 'test-nemo-empty-trash-job.c', 'test.c' ],
+  include_directories: [ rootInclude, ],
+  dependencies: [ gtk, nemo_private, test_scratch ],
+  c_args: nemo_definitions,
+)
+
+test('dh537 Empty trash says what stayed', empty_trash_job, args: [ 'stuck' ], timeout: 120)
+test('dh538 Empty trash takes read-only files', empty_trash_job, args: [ 'read-only' ], timeout: 120)
+
 test('dcvpy Delete from trash asks test',
   executable('test-nemo-delete-from-trash',
     [ 'test-nemo-delete-from-trash.c' ],
@@ -1100,6 +1110,9 @@ link_delete_job = executable('test-nemo-link-delete-job',
 test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ], timeout: 60)
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ], timeout: 60)
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ], timeout: 60)
+if is_windows
+  test('dh536 Read-only file is deleted for good', link_delete_job, args: [ 'read-only' ], timeout: 60)
+endif
 test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ], timeout: 60)
 test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ], timeout: 60)
 

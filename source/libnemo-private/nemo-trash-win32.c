@@ -1174,7 +1174,7 @@ out:
 	g_clear_object (&info);
 	nemo_delete_testguard_end ();
 
-	return ok && g_file_delete (real, cancellable, error);
+	return ok && nemo_delete_guard_delete_local (real, FALSE, error);
 }
 
 static gboolean

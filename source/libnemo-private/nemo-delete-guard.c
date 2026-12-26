@@ -312,6 +312,40 @@ nemo_delete_guard_check (GFile *file, GError **error)
 	return FALSE;
 }
 
+/* 0, or -1 with errno set. */
+static int
+remove_path (const char *path, gboolean folder_only)
+{
+#ifdef G_OS_WIN32
+	return nemo_delete_guard_win32_remove (path, folder_only);
+#else
+	return folder_only ? g_rmdir (path) : g_remove (path);
+#endif
+}
+
+/* adapted from gio/glocalfile.c */
+gboolean
+nemo_delete_guard_delete_local (GFile *file, gboolean folder_only, GError **error)
+{
+	char *path = g_file_get_path (file);
+	int saved;
+
+	if (remove_path (path, folder_only) != 0) {
+		saved = errno;
+		/* Posix allows EEXIST too, but callers look for NOT_EMPTY. */
+		if (saved == EEXIST) {
+			saved = ENOTEMPTY;
+		}
+		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (saved),
+			     _("Error removing file: %s"), g_strerror (saved));
+		g_free (path);
+		return FALSE;
+	}
+
+	g_free (path);
+	return TRUE;
+}
+
 gboolean
 nemo_delete_guard_remove_link (GFile *file, GError **error)
 {
@@ -338,7 +372,7 @@ nemo_delete_guard_remove_link (GFile *file, GError **error)
 #ifdef G_OS_WIN32
 	/* A folder link is a folder to Windows. Removing it takes the link and
 	   nothing under it. */
-	result = kind == NEMO_LINK_FILE_SYMLINK ? g_unlink (path) : g_rmdir (path);
+	result = remove_path (path, kind != NEMO_LINK_FILE_SYMLINK);
 #else
 	result = g_unlink (path);
 #endif
@@ -395,7 +429,11 @@ nemo_delete_guard_remove_tree (GFile *file, GCancellable *cancellable)
 
 	nemo_delete_testguard_end ();
 
-	return g_file_delete (file, cancellable, NULL);
+	if (g_cancellable_is_cancelled (cancellable)) {
+		return FALSE;
+	}
+
+	return g_file_is_native (file) ? nemo_delete_guard_delete_local (file, FALSE, NULL) : g_file_delete (file, cancellable, NULL);
 }
 
 /* Most of home in one job is refused rather than asked about: nobody clears a

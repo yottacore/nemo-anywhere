@@ -18,6 +18,7 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <libnemo-private/nemo-delete-guard.h>
 #include <libnemo-private/nemo-link-win32.h>
 #include <libnemo-private/nemo-trash-win32.h>
 #include "test-main-loop.h"
@@ -379,6 +380,49 @@ test_trashed_folder (void)
 		g_free (uri);
 
 		uri = find_item_uri (name);
+	}
+}
+
+static void
+mark_read_only (const char *path)
+{
+	g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	DWORD attributes = GetFileAttributesW ((LPCWSTR) wide);
+
+	check (attributes != INVALID_FILE_ATTRIBUTES);
+	check (SetFileAttributesW ((LPCWSTR) wide, attributes | FILE_ATTRIBUTE_READONLY));
+}
+
+/* git marks its object files read-only, so a trashed checkout used to lose some of its files and then stay in the bin (2026122415400025). */
+static void
+test_read_only_in_bin (void)
+{
+	g_autofree char *name = tagged ("nemo-trashreadonly-test");
+	g_autofree char *top_name = g_build_filename (name, "HEAD", NULL);
+	g_autofree char *object_name = g_build_filename (name, "objects", "object", NULL);
+	g_autofree char *top = home_file (top_name, "top");
+	g_autofree char *object = home_file (object_name, "object");
+	g_autofree char *objects = g_path_get_dirname (object);
+	g_autofree char *dir = g_path_get_dirname (top);
+	g_autofree char *uri = NULL;
+
+	mark_read_only (object);
+	mark_read_only (objects);
+
+	if (!recycled_or_skip (dir, "read-only-in-bin")) {
+		g_autoptr (GFile) left = g_file_new_for_path (dir);
+
+		nemo_delete_guard_remove_tree (left, NULL);
+		return;
+	}
+
+	uri = find_item_uri (name);
+	check (uri != NULL);
+	if (uri != NULL) {
+		g_autofree char *backing = real_path_for_uri (uri);
+
+		remove_items_named (name);
+		check (!g_file_test (backing, G_FILE_TEST_EXISTS));
 	}
 }
 
@@ -1298,6 +1342,7 @@ main (void)
 	earlier = plant_earlier_item ();
 
 	test_trashed_folder ();
+	test_read_only_in_bin ();
 	test_junction_in_bin ();
 	test_real_bin_roundtrip ();
 	test_outside_bin_refused ();

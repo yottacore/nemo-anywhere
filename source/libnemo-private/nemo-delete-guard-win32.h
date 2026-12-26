@@ -34,6 +34,9 @@ char *nemo_delete_guard_win32_resolve (const char *path);
 /* TRUE when path names the home folder, or with or_above a folder above it, by a compare of the text. Case and slashes don't matter, but a short name or a junction does. It's the floor for a folder that can't be opened. */
 gboolean nemo_delete_guard_win32_path_is_home (const char *path, gboolean or_above);
 
+/* Deletes a file, a link or an empty folder, read-only or not. With folder_only a file stays. 0, or -1 with errno set and any read-only mark still on. */
+int nemo_delete_guard_win32_remove (const char *path, gboolean folder_only);
+
 /* Takes a MSG. TRUE for a WM_ACTIVATEAPP that brings the focus back from
    another thread of this process, such as the one the shell runs its property
    sheet on, which isn't a GTK window. */

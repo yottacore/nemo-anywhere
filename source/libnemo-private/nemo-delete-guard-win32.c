@@ -26,7 +26,9 @@
 
 #include "nemo-delete-guard-win32.h"
 
+#include <errno.h>
 #include <string.h>
+#include <glib/gstdio.h>
 
 #include <windows.h>
 
@@ -110,6 +112,87 @@ nemo_delete_guard_win32_resolve (const char *path)
 	}
 
 	return real;
+}
+
+static gboolean
+set_attributes (HANDLE handle, DWORD attributes)
+{
+	/* A time of 0 is left as it is. */
+	FILE_BASIC_INFO basic = { 0 };
+
+	/* and so are attributes of 0 */
+	basic.FileAttributes = attributes != 0 ? attributes : FILE_ATTRIBUTE_NORMAL;
+
+	return SetFileInformationByHandle (handle, FileBasicInfo, &basic, sizeof basic);
+}
+
+/* g_remove, but a file that can't go keeps its own error. There it's the rmdir's, so a file in use was an "Invalid argument". */
+static int
+remove_once (const char *path, gboolean folder_only)
+{
+	int saved;
+
+	if (folder_only) {
+		return g_rmdir (path);
+	}
+	if (g_unlink (path) == 0) {
+		return 0;
+	}
+	saved = errno;
+	if (g_rmdir (path) == 0) {
+		return 0;
+	}
+	if (errno == EINVAL || errno == ENOTDIR) {
+		errno = saved;
+	}
+
+	return -1;
+}
+
+int
+nemo_delete_guard_win32_remove (const char *path, gboolean folder_only)
+{
+	BY_HANDLE_FILE_INFORMATION info;
+	gunichar2 *wide;
+	HANDLE handle;
+	int saved, result = -1;
+
+	if (remove_once (path, folder_only) == 0) {
+		return 0;
+	}
+	saved = errno;
+
+	wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	if (wide == NULL) {
+		errno = saved;
+		return -1;
+	}
+
+	/* The link itself, never what it points at. */
+	handle = CreateFileW ((LPCWSTR) wide, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+			      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+	g_free (wide);
+	if (handle == INVALID_HANDLE_VALUE) {
+		errno = saved;
+		return -1;
+	}
+
+	if (GetFileInformationByHandle (handle, &info) &&
+	    (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0 &&
+	    set_attributes (handle, info.dwFileAttributes & ~(DWORD) FILE_ATTRIBUTE_READONLY)) {
+		result = remove_once (path, folder_only);
+		saved = errno;
+		/* The mark belongs to the file, so its other hard links just lost it too. The handle still reaches it with this name gone. */
+		if (result != 0 || info.nNumberOfLinks > 1) {
+			set_attributes (handle, info.dwFileAttributes);
+		}
+	}
+
+	CloseHandle (handle);
+	errno = saved;
+
+	return result;
 }
 
 gboolean
