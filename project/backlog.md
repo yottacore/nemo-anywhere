@@ -1079,7 +1079,7 @@ Round target: rc.1
 	- Verified: dh5ah fails on the old code in the stop, silent, partial, and closed cases, and passes after. dbwjj, dbxj2, ddq92, ddqhc, ddgsk, and ddy3x pass on Linux, and neither analyzer reports anything on the changed files. Under wine every check in dh5ah on a helper passes. The ones that look for a plain text file fail there, and so do dbwjj's.
 	- Test case: dh5ah, Search helper that gets stuck test. A stand-in helper says nothing, stops partway, closes its output and stays, or is only slow, and the search has to finish, or stop, and leave nothing running.
 	- Branch: dec26-2026112815520067
-	- Commit: 2c2654a4
+	- Commit: 85c5964d
 
 - Code review 20261128 item 68. The list view rebuilds every visible icon on every redraw, since its row cache never serves.
 	- ID: 2026112815520068
