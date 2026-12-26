@@ -1033,7 +1033,7 @@ Round target: rc.1
 	- Test case: dh59p, Folder bars after a view switch test. It switches the view in a stand-in trash and in the scripts folder, then uses the bar's button. The thumbnail problem bar has no test, since it never shows for root, which the tests run as.
 	- Verified: dh59p fails before the fix, with Restore's button not following the selection and a crash on More info, and passes after. dg28b, dftx0, de55s, dd26k, ddmb5, and dcrvs pass. The format and lint gate passes, and neither analyzer reports anything on the changed files.
 	- Branch: dec26-2026112815520063
-	- Commit: c3646aa9
+	- Commit: 32aecef0
 	- Acceptance signoff: Self-closed: dh59p.
 	- Closed: 20261226-143051
 
