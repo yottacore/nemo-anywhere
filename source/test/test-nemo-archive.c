@@ -1186,29 +1186,57 @@ check_skipped_links (void)
 	both = g_list_append (both, (gpointer) "sel/sub/dang2");
 	one = g_list_append (one, (gpointer) "sel/dang");
 
-	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, both));
-	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_dangling, both));
+	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, NULL, both));
+	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_dangling, NULL, both));
 
 	/* A warning about a link the scan didn't find isn't ours to excuse. */
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, one));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_dangling, one));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, NULL));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, NULL, one));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_dangling, NULL, one));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_dangling, NULL, NULL));
 
 	/* A real read error beside the link still fails. */
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_more, one));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_more, one));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_more, NULL, one));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_more, NULL, one));
 
 	/* Only the warning status; an error status is never excused. */
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 2, seven_dangling, both));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 1, rar_dangling, both));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, seven_dangling, both));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 2, seven_dangling, NULL, both));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 1, rar_dangling, NULL, both));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, seven_dangling, NULL, both));
 
 	/* Warning status with nothing named at all. */
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, "Everything is Ok\n", both));
-	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, "Done\n", both));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, "Everything is Ok\n", NULL, both));
+	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, "Done\n", NULL, both));
 	/* A count with no name after it. */
 	check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1,
-						 "sel/dang\nWARNING: Cannot open 1 file\n", both));
+						 "sel/dang\nWARNING: Cannot open 1 file\n", NULL, both));
+
+	/* A picked folder that can't be opened. 7-Zip ends its name on a slash, and rar gives the whole path. */
+	{
+		static const char seven_locked[] =
+			"Scanning the drive:\n"
+			"\nWARNING: errno=13 : Permission denied\nlocked/\n\n"
+			"3 folders, 1 file, 2 bytes (1 KiB)\n\nCreating archive: x.7z\n\n"
+			"Scan WARNINGS for files and folders:\n\n"
+			"locked/ : errno=13 : Permission denied\n"
+			"----------------\nScan WARNINGS: 1\n";
+		static const char rar_locked[] =
+			"Cannot read contents of /tmp/x/locked\nPermission denied\n"
+			"Cannot read contents of /tmp/x/./@locked\nPermission denied\n"
+			"Creating archive x.rar\n\nAdding    locked   OK \nDone\n";
+		GList *locked = g_list_append (NULL, (gpointer) "locked");
+
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_locked, "/tmp/x", locked));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_locked, "/tmp/x", both));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, "/tmp/x", locked));
+		locked = g_list_append (locked, (gpointer) "@locked");
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, "/tmp/x", locked));
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, "/tmp/x/", locked));
+		/* The same name somewhere else isn't it. */
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, "/tmp", locked));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, "/tmp/x/lock", locked));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_locked, NULL, locked));
+		g_list_free (locked);
+	}
 
 	/* A name with the separator in it. */
 	{
@@ -1218,7 +1246,7 @@ check_skipped_links (void)
 							"WARNING: errno=2 : No such file or directory\nsel/a : b\n\n"
 							"Scan WARNINGS for files and folders:\n\n"
 							"sel/a : b : errno=2 : No such file or directory\n"
-							"----------------\nScan WARNINGS: 1\n", colon));
+							"----------------\nScan WARNINGS: 1\n", NULL, colon));
 		g_list_free (colon);
 	}
 
@@ -1230,10 +1258,10 @@ check_skipped_links (void)
 		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
 							"Cannot open @gone\nNo such file or directory\n"
 							"Cannot open ./@gone\nNo such file or directory\n"
-							"Adding    a.txt     OK \nDone\n", at));
+							"Adding    a.txt     OK \nDone\n", NULL, at));
 		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
 							 "Cannot open ./@gone\nNo such file or directory\n"
-							 "Cannot open ./@other\nNo such file or directory\n", at));
+							 "Cannot open ./@other\nNo such file or directory\n", NULL, at));
 		g_list_free (at);
 	}
 
@@ -1259,16 +1287,16 @@ check_skipped_links (void)
 			"Cannot open sel/dang\nThe system cannot find the file specified.\n"
 			"Cannot open sel/sub/dang2\nThe system cannot find the file specified.\n";
 
-		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_counted, one));
-		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_counted, both));
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1, seven_counted, NULL, one));
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_counted, NULL, both));
 		/* One it couldn't open went unnamed. */
-		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_short, both));
-		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_counted, one));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_short, NULL, both));
+		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6, rar_counted, NULL, one));
 		/* A count is only a count. */
 		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
-							 "WARNING: Cannot open 1 file\nDone\n", both));
+							 "WARNING: Cannot open 1 file\nDone\n", NULL, both));
 		check (!nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
-							 "WARNING: Cannot open some files\nCannot open sel/dang\n", both));
+							 "WARNING: Cannot open some files\nCannot open sel/dang\n", NULL, both));
 	}
 
 #ifdef G_OS_WIN32
@@ -1276,10 +1304,23 @@ check_skipped_links (void)
 	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1,
 						"Scan WARNINGS for files and folders:\r\n\r\n"
 						"sel\\dang : The system cannot find the file specified.\r\n"
-						"----------------\r\nScan WARNINGS: 1\r\n", one));
+						"----------------\r\nScan WARNINGS: 1\r\n", NULL, one));
 	check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
 						"Cannot open sel\\dang\r\nThe system cannot find the file specified.\r\nDone\r\n",
-						one));
+						NULL, one));
+	{
+		GList *locked = g_list_append (NULL, (gpointer) "locked");
+
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_7Z, 1,
+							"WARNING: Access is denied.\r\nlocked\\\r\n\r\n"
+							"Scan WARNINGS for files and folders:\r\n\r\n"
+							"locked\\ : Access is denied.\r\n"
+							"----------------\r\nScan WARNINGS: 1\r\n", "C:\\x", locked));
+		check (nemo_archive_only_skipped_links (NEMO_ARCHIVE_BACKEND_RAR, 6,
+							"Cannot read contents of C:\\x\\locked\r\nAccess is denied.\r\nDone\r\n",
+							"C:\\x", locked));
+		g_list_free (locked);
+	}
 #endif
 
 	g_list_free (one);

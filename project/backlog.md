@@ -35,6 +35,33 @@ Round target: rc.1
 
 ## Issues
 
+- Compressing a picked folder that can't be opened isn't tested with 7z and rar on Windows
+	- ID: 2026122614040452
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-140404
+	- Opened by: 2026122613301512
+	- Related IDs: 2026122613301512
+	- Target OS: Windows
+	- Target version: rc.2
+	- Requirements: check_locked_pick in dbj83 locks its folders by mode, so it's left out on Windows. Lock them there with an access rule, and run it natively with both programs. What rar prints for such a folder there isn't known, only assumed to be as on Linux.
+	- Estimated effort: Low
+
+- A picked item whose own name isn't UTF-8 can't go into a 7z or rar
+	- ID: 2026122614035471
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-140354
+	- Opened by: 2026122418313128
+	- Related IDs: 2026122418313128
+	- Target version: rc.2
+	- Incorrect behavior: 7-Zip and rar get the picked names in a list file read as UTF-8. 7-Zip then says the list has an incorrect item, and rar can't find the file, so the job fails. Such a name inside a picked folder goes in fine.
+	- Expected behavior: the item goes in under its own name.
+	- Reproduced: in part, 20261226, Linux, with 7-Zip 26.00 and rar 7.20 run on such a list by hand. That the job hands the name over that way is from reading the code.
+	- Possible cause: fits_a_list in arc-compress.c lets such a name into the list file. On the command line it may work.
+
 - The check before Delete originals can't read some rars that keep access times
 	- ID: 2026122613480763
 	- Type: Bug
@@ -53,16 +80,31 @@ Round target: rc.1
 - 7z and rar make no archive at all when a picked folder can't be opened
 	- ID: 2026122613301512
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261226-133015
 	- Opened by: 2026122417192554
-	- Related IDs: 2026122417192554
+	- Related IDs: 2026122417192554, 2026122614040452
 	- Target version: rc.2
 	- Incorrect behavior: 7-Zip and rar open each picked folder themselves, and end on a warning status when one is locked. The job takes that as a failure and removes the archive, though everything else went in. A locked folder further down is left out and named, and a zip or tar with the same selection goes through with a warning.
 	- Expected behavior: the archive is kept, and the folder is named in the warning at the end, as for the other formats.
 	- Reproduced: in part, 20261226, Linux. 7-Zip ended with status 1 and rar 7.20 with 6 on a picked folder with no permissions. That the job then fails is from reading the code.
 	- Possible cause: only names below a picked one are on the list of what the programs may warn about, and rar's "Cannot read contents of" isn't a line it knows.
+	- Reproduced: 20261226, Linux, through the job, with 7-Zip 25.01 and rar 7.20.
+	- Actual cause:
+		- as the possible cause says. 7-Zip also ends the folder's name on a slash, and rar gives its whole path with any link resolved.
+	- Actual fix: a picked folder the job couldn't open is on the list of what the programs may warn about, and both forms of its name are known. It goes in empty, as in a zip or tar.
+	- Decisions:
+		- a folder whose listing breaks off partway is on that list too. That part was only read, not tried with the programs.
+		- a warning about any other name still fails the job, a file that can't be read included.
+	- Swept: 7-Zip and rar are the only programs that write archives, and both go through one reader of their warnings. The run for kept links is only handed links.
+	- Verified: 20261226, dbj83 and dbhae fail with the fix taken out and pass with it, with the real 7-Zip and rar on Linux. dbhae passes under wine with lines as Windows prints them. Windows with the real programs isn't checked, which is 2026122614040452.
+	- Branch: dec26-2026122417192949
+	- Commit: a4a26cb3
+	- Test case: dbj83, Archive job test, check_locked_pick. dbhae, Archive options test, check_skipped_links.
+	- Acceptance signoff: Self-closed: the archive is kept and the folder named, as the item asks, and dbj83 pins it.
+	- Closed reason: Done
+	- Closed: 20261226-140426
 
 - A rar that keeps access times often can't be read by the built-in reader
 	- ID: 2026122613101982
@@ -355,13 +397,31 @@ Round target: rc.1
 - A 7z made by the library changes a name that isn't UTF-8 without saying so
 	- ID: 2026122418313128
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-183131
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- Only the first such name in the archive.
+	- Related IDs: 2026122417192949, 2026122614035471
+	- Reproduced: 20261226, Linux, with libarchive 3.7.4.
+	- Actual cause:
+		- a 7z keeps names as UTF-16. The library puts a mark in place of a bad byte, and says so for every such name but the first. A second one failed the job.
+	- Actual fix: a bad byte goes in as % and its 2 hex digits, so `bad\xff.txt` is `bad%FF.txt`. The warning at the end names each one as it is in the archive.
+	- Decisions:
+		- the job goes on with a warning for any number of such names, where 2 or more used to fail it. One bad name shouldn't cost the whole archive, and the originals stay, since the delete check doesn't find the old names.
+		- the digits rather than the library's mark, which is the same for every byte, so 2 names could end up as one. A file already named `bad%FF.txt` beside it would still clash.
+		- a folder with such a name is named once, not again for everything in it.
+	- Note: 20261226, dbj83 check_name_not_utf8 expected a 7z with 2 such names to fail with 1 error. It now expects the archive, no error, and 1 warning that names both.
+	- Swept: the other formats the library writes keep the bytes. A link's target goes into a 7z unchanged. 7-Zip itself keeps such a name inside a picked folder, and a picked one is 2026122614035471.
+	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. The other archive tests pass.
+	- Branch: dec26-2026122417192949
+	- Commit: a4a26cb3
+	- Test case: dbj83, Archive job test, check_name_not_utf8 and check_folder_not_utf8.
+	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-140426
 
 - A rar that stores identical files as references extracts the second one empty
 	- ID: 2026122418312995
@@ -441,13 +501,31 @@ Round target: rc.1
 - A file that shrinks while it goes into a tar is filled up with zeros, with no message
 	- ID: 2026122417192949
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-171929
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- The delete check catches it, but nothing is said. tar warns.
+	- Related IDs: 2026122417192554, 2026122418313128
+	- Reproduced: 20261226, Linux, in tar, tar.gz, tar.xz, and the library's 7z.
+	- Actual cause:
+		- the size goes in ahead of the data, and the library fills up what's missing. Nothing compared what was read with that size.
+		- the delete check goes by size too. A file cut short and then written again at its old size passed it, and the original went to the trash while the archive had zeros.
+	- Actual fix: the warning at the end names each file that came up short. The originals stay, whatever size the file has by then.
+	- Decisions:
+		- a zip isn't in the warning. It takes the size after the data, so the file is only shorter there, with no zeros in it.
+		- a file that grows gets no message. The archive has it up to the size it had at the start, as before, and a log being written to would set off the warning each time.
+		- 7-Zip and rar read the files themselves, so nothing is said for them.
+	- Swept: the 5 formats the library writes. A 7z filled up the same way. They all go through one place.
+	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. dbhae, ddn4x, dd42v, dfy75, dbj6x, ddn29, ddx6z, dcwjb, and ddav1 pass. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122417192949
+	- Commit: a4a26cb3
+	- Test case: dbj83, Archive job test, check_shrinks: a file cut short after the pre-scan, in each format, with and without deleting the originals.
+	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-140426
 
 - Extract doesn't say when a link couldn't be made
 	- ID: 2026122417192689
