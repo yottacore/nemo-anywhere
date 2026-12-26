@@ -2347,6 +2347,21 @@ if not is_windows
     timeout: 180
   )
 
+  # Preloaded too; it switches the view type under a folder's bar, then uses the bar.
+  folder_bar_view_probe = shared_module('test-nemo-folder-bar-view-probe',
+    [ 'test-nemo-folder-bar-view-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dh59p Folder bars after a view switch test',
+    executable('test-nemo-folder-bar-view',
+      [ 'test-nemo-folder-bar-view.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, folder_bar_view_probe ],
+    timeout: 180
+  )
+
   # Preloaded too; it closes a tab while one of its dialogs is up.
   dialog_tab_close_probe = shared_module('test-nemo-dialog-tab-close-probe',
     [ 'test-nemo-dialog-tab-close-probe.c' ],

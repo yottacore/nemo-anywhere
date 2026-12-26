@@ -52,7 +52,7 @@ typedef struct
 
 GType		 nemo_trash_bar_get_type	(void) G_GNUC_CONST;
 
-GtkWidget       *nemo_trash_bar_new         (NemoView *view);
+GtkWidget       *nemo_trash_bar_new         (NemoWindowSlot *slot);
 
 
 G_END_DECLS

@@ -1010,7 +1010,8 @@ Round target: rc.1
 - Code review 20261128 item 63. After a switch of view type, the folder bars still use the old view, so "More info" in the scripts or actions folder crashes and Restore in the trash does nothing.
 	- ID: 2026112815520063
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
+	- Closed reason: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1024,7 +1025,17 @@ Round target: rc.1
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
 	- Sweep: the thumbnail problem bar has the same pattern.
 	- Note: handlers and pointers that outlive their view have now come back 5 times: 20260919 items 3 and 10, 20260928 item 22, 2026112309242601, and this round's items 63, 64, 66, 81, 104, and 113.
-	- Test case: none yet.
+	- Actual fix: the 3 bars keep the tab they're in, and ask it for its current view each time. The tab says when a new view is in, so the trash bar's Restore button follows the new view's selection.
+	- Decisions:
+		- The bars aren't made again on a switch. That would also ask the extensions and the mount for theirs again, and the bars would blink.
+		- design.md "Handlers on settings groups" now has the rule for a stored pointer to a view, since the table there covers only handlers.
+	- Swept: the trash bar, the scripts, actions, and templates bar, and the thumbnail problem bar. The media bar doesn't use a view. A search of `src/` and `libnemo-private/` for stored view pointers finds no other widget outside the view with one, except the tree, whose pointer is weak. The structs in nemo-view.c, nemo-view-dnd.c and nemo-list-view.c belong to a view's own jobs and menus, and weren't part of this.
+	- Test case: dh59p, Folder bars after a view switch test. It switches the view in a stand-in trash and in the scripts folder, then uses the bar's button. The thumbnail problem bar has no test, since it never shows for root, which the tests run as.
+	- Verified: dh59p fails before the fix, with Restore's button not following the selection and a crash on More info, and passes after. dg28b, dftx0, de55s, dd26k, ddmb5, and dcrvs pass. The format and lint gate passes, and neither analyzer reports anything on the changed files.
+	- Branch: dec26-2026112815520063
+	- Commit: c3646aa9
+	- Acceptance signoff: Self-closed: dh59p.
+	- Closed: 20261226-143051
 
 - Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
 	- ID: 2026112815520067

@@ -265,6 +265,8 @@ The table below is the rule for a handler connected to one of the settings group
 	- A disconnect in dispose works, but it names the group a second time, and the 2 names drifted apart in the sidebar and in a test. With `g_signal_connect_object` there is no second name to get wrong and no teardown line to forget.
 	- GLib removes such a handler from the group once the object's dispose finishes, rather than only no longer calling it. That's true from GLib 2.72, the oldest the release build is made against, through the one in the Windows build.
 
+- A stored pointer to a view has the same problem, and no handler to disconnect. A switch of view type frees the view and keeps the tab, its folder, and the bars above it. So a widget outside the view keeps the tab's `NemoWindowSlot` instead, and asks it for the current view each time it needs one. The slot's `view-changed` signal says when there's a new one to connect to. Where only a certain view will do, keep it with a weak pointer, as the tree does for its checkmarks.
+
 - `cicd/utility/lint-pref-handlers.py` checks every row for the declared groups except `nemo_config_bind`, which needs no check. The last row has no check, since nothing in the source says how long some other object lives.
 	- It also checks each key against the group the settings table puts it in. A handler on a group that doesn't have its key is never called, and nothing says so.
 

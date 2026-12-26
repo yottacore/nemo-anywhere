@@ -51,6 +51,7 @@ enum {
 	INACTIVE,
 	CHANGED_PANE,
 	LOCATION_CHANGED,
+	VIEW_CHANGED,
 	LAST_SIGNAL
 };
 
@@ -548,6 +549,16 @@ nemo_window_slot_class_init (NemoWindowSlotClass *klass)
 			      G_TYPE_NONE, 2,
 			      G_TYPE_STRING,
 			      G_TYPE_STRING);
+
+	/* A new view is in, by a switch of view type too, which keeps the location. */
+	signals[VIEW_CHANGED] =
+		g_signal_new ("view-changed",
+			      G_TYPE_FROM_CLASS (klass),
+			      G_SIGNAL_RUN_LAST,
+			      0,
+			      NULL, NULL,
+			      g_cclosure_marshal_VOID__VOID,
+			      G_TYPE_NONE, 0);
 }
 
 /* Returns: (transfer full): unref with g_object_unref */
@@ -674,6 +685,8 @@ nemo_window_slot_set_content_view_widget (NemoWindowSlot *slot,
 
 		/* connect new view */
 		nemo_window_connect_content_view (window, new_view);
+
+		g_signal_emit (slot, signals[VIEW_CHANGED], 0);
 	}
 }
 

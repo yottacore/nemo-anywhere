@@ -37,7 +37,7 @@
 	(G_TYPE_INSTANCE_GET_PRIVATE ((o), NEMO_TYPE_INTERESTING_FOLDER_BAR, NemoInterestingFolderBarPrivate))
 
 enum {
-	PROP_VIEW = 1,
+	PROP_SLOT = 1,
     PROP_TYPE,
 	NUM_PROPERTIES
 };
@@ -50,9 +50,8 @@ enum {
 
 struct NemoInterestingFolderBarPrivate
 {
-	NemoView *view;
+	NemoWindowSlot *slot;
     InterestingFolderType type;
-	gulong selection_handler_id;
 };
 
 G_DEFINE_TYPE (NemoInterestingFolderBar, nemo_interesting_folder_bar, GTK_TYPE_INFO_BAR);
@@ -108,7 +107,7 @@ open_info_doc (NemoInterestingFolderBar *bar, const char *name)
 
     f = g_file_new_for_path (path);
     file = nemo_file_get (f);
-    nemo_view_activate_file (bar->priv->view, file, NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
+    nemo_view_activate_file (nemo_window_slot_get_current_view (bar->priv->slot), file, NEMO_WINDOW_OPEN_FLAG_NEW_WINDOW);
     nemo_file_unref (file);
     g_object_unref (f);
 }
@@ -145,8 +144,8 @@ nemo_interesting_folder_bar_set_property (GObject      *object,
 	bar = NEMO_INTERESTING_FOLDER_BAR (object);
 
 	switch (prop_id) {
-	case PROP_VIEW:
-		bar->priv->view = g_value_get_object (value);
+	case PROP_SLOT:
+		bar->priv->slot = g_value_get_object (value);
 		break;
     case PROP_TYPE:
         bar->priv->type = g_value_get_int (value);
@@ -219,11 +218,11 @@ nemo_interesting_folder_bar_class_init (NemoInterestingFolderBarClass *klass)
     object_class->constructed = nemo_interesting_folder_bar_constructed;
 
 	g_object_class_install_property (object_class,
-					 PROP_VIEW,
-					 g_param_spec_object ("view",
-							      "view",
-							      "the NemoView",
-							      NEMO_TYPE_VIEW,
+					 PROP_SLOT,
+					 g_param_spec_object ("slot",
+							      "slot",
+							      "the NemoWindowSlot the bar is in",
+							      NEMO_TYPE_WINDOW_SLOT,
 							      G_PARAM_WRITABLE |
 							      G_PARAM_CONSTRUCT_ONLY |
 							      G_PARAM_STATIC_STRINGS));
@@ -252,17 +251,17 @@ nemo_interesting_folder_bar_init (NemoInterestingFolderBar *bar)
 
 /* Returns: (transfer floating) */
 GtkWidget *
-nemo_interesting_folder_bar_new (NemoView *view, InterestingFolderType type)
+nemo_interesting_folder_bar_new (NemoWindowSlot *slot, InterestingFolderType type)
 {
 return g_object_new (NEMO_TYPE_INTERESTING_FOLDER_BAR,
-                     "view", view,
+                     "slot", slot,
                      "type", type,
                      NULL);
 }
 
 /* Returns: (transfer floating): NULL when the folder isn't one of these */
 GtkWidget *
-nemo_interesting_folder_bar_new_for_location (NemoView *view, GFile *location)
+nemo_interesting_folder_bar_new_for_location (NemoWindowSlot *slot, GFile *location)
 {
     InterestingFolderType type = TYPE_NONE_FOLDER;
     gchar *path = NULL;
@@ -301,5 +300,5 @@ nemo_interesting_folder_bar_new_for_location (NemoView *view, GFile *location)
         }
     }
 
-    return type == TYPE_NONE_FOLDER ? NULL : nemo_interesting_folder_bar_new (view, type);
+    return type == TYPE_NONE_FOLDER ? NULL : nemo_interesting_folder_bar_new (slot, type);
 }

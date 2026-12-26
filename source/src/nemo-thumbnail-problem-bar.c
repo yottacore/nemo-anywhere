@@ -31,7 +31,7 @@
 	(G_TYPE_INSTANCE_GET_PRIVATE ((o), NEMO_TYPE_THUMBNAIL_PROBLEM_BAR, NemoThumbnailProblemBarPrivate))
 
 enum {
-	PROP_VIEW = 1,
+	PROP_SLOT = 1,
 	NUM_PROPERTIES
 };
 
@@ -42,8 +42,7 @@ enum {
 
 struct NemoThumbnailProblemBarPrivate
 {
-	NemoView *view;
-	gulong selection_handler_id;
+	NemoWindowSlot *slot;
 };
 
 G_DEFINE_TYPE (NemoThumbnailProblemBar, nemo_thumbnail_problem_bar, GTK_TYPE_INFO_BAR);
@@ -61,8 +60,8 @@ thumbnail_problem_bar_response_cb (GtkInfoBar *infobar,
         case FIX_CACHE:
             g_spawn_command_line_sync ("sh -c \"pkexec nemo --fix-cache\"", NULL, NULL, NULL, NULL);
             nemo_application_check_thumbnail_cache (nemo_application_get_singleton ());
-            nemo_window_slot_queue_reload (nemo_view_get_nemo_window_slot (bar->priv->view), FALSE);
-            nemo_window_slot_check_bad_cache_bar (nemo_view_get_nemo_window_slot (bar->priv->view));
+            nemo_window_slot_queue_reload (bar->priv->slot, FALSE);
+            nemo_window_slot_check_bad_cache_bar (bar->priv->slot);
             break;
         case DISMISS:
             nemo_application_clear_cache_flag (nemo_application_get_singleton ());
@@ -85,8 +84,8 @@ nemo_thumbnail_problem_bar_set_property (GObject      *object,
 	bar = NEMO_THUMBNAIL_PROBLEM_BAR (object);
 
 	switch (prop_id) {
-    	case PROP_VIEW:
-    		bar->priv->view = g_value_get_object (value);
+    	case PROP_SLOT:
+    		bar->priv->slot = g_value_get_object (value);
     		break;
     	default:
     		G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -142,11 +141,11 @@ nemo_thumbnail_problem_bar_class_init (NemoThumbnailProblemBarClass *klass)
     object_class->constructed = nemo_thumbnail_problem_bar_constructed;
 
 	g_object_class_install_property (object_class,
-					 PROP_VIEW,
-					 g_param_spec_object ("view",
-							      "view",
-							      "the NemoView",
-							      NEMO_TYPE_VIEW,
+					 PROP_SLOT,
+					 g_param_spec_object ("slot",
+							      "slot",
+							      "the NemoWindowSlot the bar is in",
+							      NEMO_TYPE_WINDOW_SLOT,
 							      G_PARAM_WRITABLE |
 							      G_PARAM_CONSTRUCT_ONLY |
 							      G_PARAM_STATIC_STRINGS));
@@ -162,9 +161,9 @@ nemo_thumbnail_problem_bar_init (NemoThumbnailProblemBar *bar)
 
 /* Returns: (transfer floating) */
 GtkWidget *
-nemo_thumbnail_problem_bar_new (NemoView *view)
+nemo_thumbnail_problem_bar_new (NemoWindowSlot *slot)
 {
 return g_object_new (NEMO_TYPE_THUMBNAIL_PROBLEM_BAR,
-                     "view", view,
+                     "slot", slot,
                      NULL);
 }

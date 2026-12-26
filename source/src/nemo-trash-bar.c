@@ -37,7 +37,7 @@
 	(G_TYPE_INSTANCE_GET_PRIVATE ((o), NEMO_TYPE_TRASH_BAR, NemoTrashBarPrivate))
 
 enum {
-	PROP_VIEW = 1,
+	PROP_SLOT = 1,
 	NUM_PROPERTIES
 };
 
@@ -48,16 +48,15 @@ enum {
 
 struct NemoTrashBarPrivate
 {
-	NemoView *view;
-	gulong selection_handler_id;
+	NemoWindowSlot *slot;
 };
 
 G_DEFINE_TYPE (NemoTrashBar, nemo_trash_bar, GTK_TYPE_INFO_BAR);
 
 static void
-selection_changed_cb (NemoView *view,
-		      NemoTrashBar *bar)
+update_restore_button (NemoTrashBar *bar)
 {
+	NemoView *view = nemo_window_slot_get_current_view (bar->priv->slot);
 	int count;
     gchar *uri;
 
@@ -76,27 +75,13 @@ selection_changed_cb (NemoView *view,
     g_free (uri);
 }
 
+/* The old view takes its handler with it. */
 static void
-disconnect_view (NemoTrashBar *bar)
+follow_current_view (NemoTrashBar *bar)
 {
-    if (bar->priv->selection_handler_id != 0) {
-        g_signal_handler_disconnect (bar->priv->view, bar->priv->selection_handler_id);
-        bar->priv->selection_handler_id = 0;
-    }
-}
-
-static void
-connect_view_and_update_button (NemoTrashBar *bar)
-{
-    bar->priv->selection_handler_id =
-    g_signal_connect (bar->priv->view, "selection-changed",
-                      G_CALLBACK (selection_changed_cb), bar);
-
-    g_signal_connect_object (bar->priv->view, "destroy",
-                             G_CALLBACK (disconnect_view), bar,
-                             G_CONNECT_SWAPPED);
-
-	selection_changed_cb (bar->priv->view, bar);
+	g_signal_connect_object (nemo_window_slot_get_current_view (bar->priv->slot), "selection-changed",
+				 G_CALLBACK (update_restore_button), bar, G_CONNECT_SWAPPED);
+	update_restore_button (bar);
 }
 
 static void
@@ -110,26 +95,16 @@ nemo_trash_bar_set_property (GObject      *object,
 	bar = NEMO_TRASH_BAR (object);
 
 	switch (prop_id) {
-	case PROP_VIEW:
-		bar->priv->view = g_value_get_object (value);
-		connect_view_and_update_button (bar);
+	case PROP_SLOT:
+		bar->priv->slot = g_value_get_object (value);
+		g_signal_connect_object (bar->priv->slot, "view-changed",
+					 G_CALLBACK (follow_current_view), bar, G_CONNECT_SWAPPED);
+		follow_current_view (bar);
 		break;
 	default:
 		G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
 		break;
 	}
-}
-
-static void
-nemo_trash_bar_dispose (GObject *obj)
-{
-    NemoTrashBar *bar;
-
-    bar = NEMO_TRASH_BAR (obj);
-
-    disconnect_view (bar);
-
-    G_OBJECT_CLASS (nemo_trash_bar_parent_class)->dispose (obj);
 }
 
 static void
@@ -154,14 +129,13 @@ nemo_trash_bar_class_init (NemoTrashBarClass *klass)
 	object_class = G_OBJECT_CLASS (klass);
 
 	object_class->set_property = nemo_trash_bar_set_property;
-	object_class->dispose = nemo_trash_bar_dispose;
 
 	g_object_class_install_property (object_class,
-					 PROP_VIEW,
-					 g_param_spec_object ("view",
-							      "view",
-							      "the NemoView",
-							      NEMO_TYPE_VIEW,
+					 PROP_SLOT,
+					 g_param_spec_object ("slot",
+							      "slot",
+							      "the NemoWindowSlot the bar is in",
+							      NEMO_TYPE_WINDOW_SLOT,
 							      G_PARAM_WRITABLE |
 							      G_PARAM_CONSTRUCT_ONLY |
 							      G_PARAM_STATIC_STRINGS));
@@ -186,7 +160,7 @@ trash_bar_response_cb (GtkInfoBar *infobar,
 		nemo_file_operations_empty_trash_by_user (window);
 		break;
 	case TRASH_BAR_RESPONSE_RESTORE:
-		files = nemo_view_get_selection (bar->priv->view);
+		files = nemo_view_get_selection (nemo_window_slot_get_current_view (bar->priv->slot));
 		nemo_restore_files_from_trash (files, GTK_WINDOW (window));
 		nemo_file_list_free (files);
 		break;
@@ -240,9 +214,9 @@ nemo_trash_bar_init (NemoTrashBar *bar)
 
 /* Returns: (transfer floating) */
 GtkWidget *
-nemo_trash_bar_new (NemoView *view)
+nemo_trash_bar_new (NemoWindowSlot *slot)
 {
 	return g_object_new (NEMO_TYPE_TRASH_BAR,
-			     "view", view,
+			     "slot", slot,
 			     NULL);
 }
