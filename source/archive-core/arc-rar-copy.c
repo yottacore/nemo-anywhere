@@ -1,6 +1,6 @@
 /* -*- Mode: C; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 
-/* arc-rar-copy.c - what a rar's links and duplicates point at, where the library doesn't say.
+/* arc-rar-copy.c - what's in a rar's headers that the library doesn't say, or reads wrong.
 
    Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
@@ -18,7 +18,7 @@
    along with this program; if not, see <http://www.gnu.org/licenses/>.
 */
 
-/* The layout is from RARLAB's technote for RAR 5.0. Only the headers from the entry on are read, up to its own. */
+/* The layout is from RARLAB's technote for RAR 5.0. */
 
 #include "arc-rar-copy.h"
 
@@ -28,11 +28,17 @@
 #include <archive_entry.h>
 
 #define BLOCK_FILE 2
+#define BLOCK_LOCKED 4	/* all after it is encrypted */
+#define BLOCK_END 5
 #define BLOCK_HAS_EXTRA 0x01
 #define BLOCK_HAS_DATA 0x02
 #define FILE_HAS_MTIME 0x02
 #define FILE_HAS_CRC 0x04
+#define EXTRA_TIMES 3
 #define EXTRA_REDIRECT 5
+#define EXTRA_UNKNOWN 0x7f
+#define TIMES_UNIX 0x01
+#define TIMES_NANOSECONDS 0x10
 #define REDIRECT_UNIX_SYMLINK 1
 #define REDIRECT_WINDOWS_SYMLINK 2
 #define REDIRECT_HARD_LINK 4
@@ -41,6 +47,8 @@
 /* What rar itself allows. */
 #define MAX_HEADER_SIZE (2 * 1024 * 1024)
 #define MAX_NUMBER_BYTES 10
+/* What libarchive reads of one. */
+#define MAX_PADDED_BYTES 8
 
 /* What's left of a header. */
 typedef struct {
@@ -82,7 +90,7 @@ take_number (Bytes   *from,
 	return FALSE;
 }
 
-/* The next header, past its checksum and size. The library has checked it already. Returns: (transfer full): free with g_free */
+/* The next header, checksum and size included. header gets what's past those. Whether the checksum is right is left to the library. Returns: (transfer full): free with g_free */
 static guint8 *
 read_header (GInputStream *in,
 	     Bytes        *header,
@@ -90,6 +98,7 @@ read_header (GInputStream *in,
 {
 	guint8 start[4 + 3];	/* the size is 3 bytes at most */
 	gsize got = 4;
+	gsize before;
 	guint64 size;
 	guint8 *bytes;
 	Bytes number;
@@ -112,14 +121,36 @@ read_header (GInputStream *in,
 		return NULL;
 	}
 
-	bytes = g_malloc ((gsize) size);
-	if (!g_input_stream_read_all (in, bytes, (gsize) size, &got, cancellable, NULL) || got < size) {
+	before = got;
+	bytes = g_malloc (before + (gsize) size);
+	memcpy (bytes, start, before);
+	if (!g_input_stream_read_all (in, bytes + before, (gsize) size, &got, cancellable, NULL) || got < size) {
 		g_free (bytes);
 		return NULL;
 	}
-	header->at = bytes;
+	header->at = bytes + before;
 	header->left = (gsize) size;
 	return bytes;
+}
+
+/* The fields every block starts with. */
+typedef struct {
+	guint64 type;
+	guint64 extra_size;
+	guint64 data_size;
+} BlockStart;
+
+static gboolean
+take_block_start (Bytes      *header,
+		  BlockStart *start)
+{
+	guint64 flags;
+
+	start->extra_size = 0;
+	start->data_size = 0;
+	return take_number (header, &start->type) && take_number (header, &flags) &&
+	       ((flags & BLOCK_HAS_EXTRA) == 0 || take_number (header, &start->extra_size)) &&
+	       ((flags & BLOCK_HAS_DATA) == 0 || take_number (header, &start->data_size));
 }
 
 static gboolean
@@ -227,20 +258,15 @@ read_redirect (struct archive       *a,
 
 	while (more) {
 		Bytes header;
+		BlockStart start;
 		guint8 *bytes = read_header (in, &header, cancellable);
-		guint64 type;
-		guint64 flags;
-		guint64 extra_size = 0;
-		guint64 data_size = 0;
 
-		more = bytes != NULL && take_number (&header, &type) && take_number (&header, &flags) &&
-		       ((flags & BLOCK_HAS_EXTRA) == 0 || take_number (&header, &extra_size)) &&
-		       ((flags & BLOCK_HAS_DATA) == 0 || take_number (&header, &data_size));
-		if (more && type == BLOCK_FILE) {
-			from = read_file_header (header, extra_size, name, kind, size);
+		more = bytes != NULL && take_block_start (&header, &start);
+		if (more && start.type == BLOCK_FILE) {
+			from = read_file_header (header, start.extra_size, name, kind, size);
 			more = FALSE;
 		}
-		more = more && skip_data (in, data_size, cancellable);
+		more = more && skip_data (in, start.data_size, cancellable);
 		g_free (bytes);
 	}
 
@@ -285,4 +311,207 @@ arc_rar_restore_link (struct archive       *a,
 	}
 	g_free (target);
 	return found;
+}
+
+/* A header as the library should have read it, the same length as the one in the file. */
+typedef struct {
+	guint64  at;
+	gsize    length;
+	guint8  *bytes;
+} HeaderFix;
+
+static void
+header_fix_clear (gpointer data)
+{
+	HeaderFix *fix = data;
+
+	g_free (fix->bytes);
+}
+
+/* The one zip has too. */
+static guint32
+checksum (const guint8 *bytes,
+	  gsize         length)
+{
+	guint32 sum = 0xffffffff;
+	gsize i;
+	guint bit;
+
+	for (i = 0; i < length; i++) {
+		sum ^= bytes[i];
+		for (bit = 0; bit < 8; bit++) {
+			sum = (sum >> 1) ^ ((sum & 1) != 0 ? 0xedb88320 : 0);
+		}
+	}
+	return ~sum;
+}
+
+/* width bytes, whatever the number needs. */
+static guint8 *
+put_number (guint8 *at,
+	    guint64 number,
+	    gsize   width)
+{
+	gsize i;
+
+	for (i = 0; i < width; i++) {
+		at[i] = (guint8) (((number >> (7 * i)) & 0x7f) | (i + 1 < width ? 0x80 : 0));
+	}
+	return at + width;
+}
+
+/* Cuts a record with 2 or 3 times down to its first, the date modified where there is one. The numbers ahead of it are padded, so the length stays. at is the whole record, and record what's past its type. */
+static gboolean
+keep_first_time (guint8 *at,
+		 Bytes   record)
+{
+	gsize whole = (gsize) (record.at - at) + record.left;
+	guint8 kept[8];
+	guint64 flags;
+	guint64 first;
+	guint times;
+	gsize widths[3];
+	gsize spare;
+
+	if (!take_number (&record, &flags) || (flags & TIMES_UNIX) == 0 || (flags & TIMES_NANOSECONDS) == 0) {
+		return FALSE;
+	}
+	times = ((flags >> 1) & 1) + ((flags >> 2) & 1) + ((flags >> 3) & 1);
+	spare = whole - sizeof kept;
+	if (times < 2 || record.left != times * sizeof kept || spare > G_N_ELEMENTS (widths) * MAX_PADDED_BYTES) {
+		return FALSE;
+	}
+	first = (flags & 0x02) != 0 ? 0x02 : 0x04;
+	memcpy (kept, record.at, 4);
+	memcpy (kept + 4, record.at + (gsize) times * 4, 4);
+
+	widths[0] = spare / 3;
+	widths[1] = (spare - widths[0]) / 2;
+	widths[2] = spare - widths[0] - widths[1];
+	at = put_number (at, whole - widths[0], widths[0]);
+	at = put_number (at, EXTRA_TIMES, widths[1]);
+	at = put_number (at, TIMES_UNIX | TIMES_NANOSECONDS | first, widths[2]);
+	memcpy (at, kept, sizeof kept);
+	return TRUE;
+}
+
+/* extra is the end of block. FALSE when nothing in it needed a change. */
+static gboolean
+fix_extra (guint8 *block,
+	   Bytes   extra)
+{
+	guint8 *redirect = NULL;
+	gboolean fixed = FALSE;
+	guint64 size;
+	guint64 type;
+	Bytes record;
+
+	for (;;) {
+		guint8 *at = block + (extra.at - block);
+		guint8 *type_at;
+
+		if (!take_number (&extra, &size) || !take (&extra, size, &record)) {
+			break;
+		}
+		type_at = block + (record.at - block);
+		if (!take_number (&record, &type)) {
+			break;
+		}
+		if (type == EXTRA_TIMES) {
+			fixed = keep_first_time (at, record) || fixed;
+		} else if (*type_at == EXTRA_REDIRECT) {
+			redirect = type_at;
+		}
+	}
+
+	/* The library can't read a long link, and gives up on the rest of the rar over it. arc_rar_restore_link reads any, so it's left to that, as it was before the times were put right. */
+	if (fixed && redirect != NULL) {
+		*redirect = EXTRA_UNKNOWN;
+	}
+	return fixed;
+}
+
+/* Returns: (transfer full) */
+GArray *
+arc_rar_header_fixes (GInputStream *base,
+		      GCancellable *cancellable)
+{
+	static const guint8 signature[] = { 'R', 'a', 'r', '!', 0x1a, 0x07, 0x01, 0x00 };
+	GArray *fixes = g_array_new (FALSE, FALSE, sizeof (HeaderFix));
+	GInputStream *in = g_buffered_input_stream_new (base);
+	guint8 begins[sizeof signature];
+	guint64 at = sizeof signature;
+	gsize got = 0;
+	gboolean more;
+
+	g_filter_input_stream_set_close_base_stream (G_FILTER_INPUT_STREAM (in), FALSE);
+	g_array_set_clear_func (fixes, header_fix_clear);
+	more = g_input_stream_read_all (in, begins, sizeof begins, &got, cancellable, NULL) &&
+	       got == sizeof begins && memcmp (begins, signature, sizeof begins) == 0;
+
+	while (more) {
+		HeaderFix fix = { at, 0, NULL };
+		Bytes header;
+		BlockStart start;
+
+		fix.bytes = read_header (in, &header, cancellable);
+		if (fix.bytes == NULL) {
+			break;
+		}
+		fix.length = (gsize) (header.at - fix.bytes) + header.left;
+
+		more = take_block_start (&header, &start) && start.type != BLOCK_LOCKED && start.type != BLOCK_END;
+		if (more && start.type == BLOCK_FILE && start.extra_size <= header.left) {
+			Bytes extra = { header.at + (header.left - start.extra_size), (gsize) start.extra_size };
+			/* A damaged one stays that way. */
+			guint32 sum = GUINT32_TO_LE (checksum (fix.bytes + 4, fix.length - 4));
+
+			if (memcmp (fix.bytes, &sum, sizeof sum) == 0 && fix_extra (fix.bytes, extra)) {
+				sum = GUINT32_TO_LE (checksum (fix.bytes + 4, fix.length - 4));
+				memcpy (fix.bytes, &sum, sizeof sum);
+				g_array_append_val (fixes, fix);
+				fix.bytes = NULL;
+			}
+		}
+		g_free (fix.bytes);
+
+		more = more && skip_data (in, start.data_size, cancellable);
+		at += fix.length + start.data_size;
+	}
+
+	g_object_unref (in);
+	return fixes;
+}
+
+void
+arc_rar_apply_fixes (GArray  *fixes,
+		     guint64  at,
+		     guint8  *bytes,
+		     gsize    length)
+{
+	guint low = 0;
+	guint high = fixes->len;
+
+	/* The first one that ends past at. */
+	while (low < high) {
+		guint middle = low + (high - low) / 2;
+		const HeaderFix *fix = &g_array_index (fixes, HeaderFix, middle);
+
+		if (fix->at + fix->length <= at) {
+			low = middle + 1;
+		} else {
+			high = middle;
+		}
+	}
+
+	for (; low < fixes->len; low++) {
+		const HeaderFix *fix = &g_array_index (fixes, HeaderFix, low);
+		guint64 from = MAX (at, fix->at);
+		guint64 to = MIN (at + length, fix->at + fix->length);
+
+		if (from >= to) {
+			break;
+		}
+		memcpy (bytes + (from - at), fix->bytes + (from - fix->at), (gsize) (to - from));
+	}
 }

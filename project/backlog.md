@@ -35,6 +35,21 @@ Round target: rc.1
 
 ## Issues
 
+- The check before Delete originals can't read some rars that keep access times
+	- ID: 2026122613480763
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-134807
+	- Opened by: 2026122613101982
+	- Related IDs: 2026122613101982
+	- Target version: rc.2
+	- Steps to reproduce: add -tsa to the rar line in the settings, compress files whose times aren't whole seconds, and tick Delete originals.
+	- Incorrect behavior: for some times the check doesn't find files that are in the rar, so the originals are kept though the rar is whole.
+	- Expected behavior: the check reads the whole rar, as extracting does now.
+	- Reproduced: no, from reading archive_listing in arc-verify.c. It lets the library open the file itself, so it doesn't get the corrected headers.
+	- Possible cause: arc_rar_header_fixes is only used by arc-extract.c.
+
 - 7z and rar make no archive at all when a picked folder can't be opened
 	- ID: 2026122613301512
 	- Type: Bug
@@ -52,7 +67,7 @@ Round target: rc.1
 - A rar that keeps access times often can't be read by the built-in reader
 	- ID: 2026122613101982
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261226-131019
 	- Opened by: 2026122610413302
@@ -63,6 +78,20 @@ Round target: rc.1
 	- Expected behavior: all of it comes out, or a program takes over partway as it does at a link that's too long.
 	- Reproduced: 20261226, Linux, libarchive 3.7.4. 43 of 300 rars with one file each and a random time couldn't be listed. That a program doesn't take over partway is from reading header_failed, not run.
 	- Possible cause: libarchive reads one nanosecond field where there are 2 or 3, and takes the bytes of the next one for a record. Some values send it past the end of the header. Creation times do the same. Newer libarchive source reads them all.
+	- Actual cause:
+		- as in Possible cause, and worse than an error. In 1 to 2 of 100 random times the library ends the archive there with no error, or gives a wrong name or the wrong data, so files were lost with nothing said.
+	- Actual fix: before the library reads a rar, the headers of such files are corrected in what it's given. The date modified is kept, and the access and creation times, which extracting never used, are dropped. The file itself isn't touched. No rar or 7-Zip is needed.
+	- Swept: every place that reads an archive's headers. The check before Delete originals has the same trouble, but only ever keeps the originals over it. That's a new item. Symlinks, hard links, and duplicates in such a rar are still read from the rar's own header.
+	- Decisions:
+		- corrected headers, rather than a program taking over at the error. With no error for some times, there's nothing to take over at.
+		- a self-extracting rar isn't corrected, since the app doesn't offer to extract one.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux with libarchive 3.7.4. It passes natively on Windows (b29w) too. A rar of 400 files, 260 with random access times, reads whole, where the library alone stops after the first. 300,000 damaged rars gave no memory error. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122613041722
+	- Test case: dfy75, Extract safety test, check_rar_unreadable_times.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-134807
+	- Commit: 6930a1cf
 
 - On Windows, a hard link in an archive is extracted with the time of the extract as its date
 	- ID: 2026122613041758
@@ -83,7 +112,7 @@ Round target: rc.1
 - Extracting over an old file with Replace loses the old file when a link can't be made in its place
 	- ID: 2026122613041722
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261226-130417
 	- Opened by: 2026122417192689
@@ -95,6 +124,19 @@ Round target: rc.1
 	- Expected behavior: the old file stays until the link is made, as it does when a file replaces a file.
 	- Reproduced: 20261226, Linux, with a symlink whose target is too long for any drive. The folder was empty afterward.
 	- Possible cause: resolve_target in arc-extract.c clears the place before a link is made. A link could be made under a name of its own and moved over the old file, as open_output does for a file's data.
+	- Actual cause:
+		- as in Possible cause. A file that failed in place of a folder or a link lost the old one the same way.
+	- Actual fix: a link is made under a hidden name beside the old file and moved over it. A folder or a link in the way goes only once the new file or link is complete.
+	- Swept: every use of resolve_target. Files, symlinks, hard links, and a rar's duplicates now wait. What a program extracted is whole before it's moved, so that still clears the place first, and so does a folder arriving over a file.
+	- Decisions:
+		- a folder replaced by a file waits too, though 2026112815520023 left that to clear first. Losing a whole folder to a damaged file is worse than losing a file. It costs the room for both for a moment.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. It passes natively on Windows (b29w) too, where only the folder case applies. dbhae, dbj83, dd42v, dbj6w, dbj6x, ddx67, ddn29, ddx6z, ddn4x, and ddeqn pass on Linux. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122613041722
+	- Test case: dfy75, Extract safety test, check_old_stays_until_linked and check_folder_stays_until_whole.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-134807
+	- Commit: 6930a1cf
 
 - On Windows, a read-only file can't be replaced, or moved to another drive
 	- ID: 2026122611114357
@@ -410,14 +452,13 @@ Round target: rc.1
 - Extract doesn't say when a link couldn't be made
 	- ID: 2026122417192689
 	- Type: Bug
-	- Status: Waiting on automated testing
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-171926
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
-	- Needs external testing: dfy75 natively on Windows, where every symlink is left out. It passed under wine, without its xar case, which crashes there.
 	- Related IDs: 2026122613041722
 	- Actual cause:
 		- a link that couldn't be made was passed over, and nothing kept its name.
@@ -426,9 +467,13 @@ Round target: rc.1
 	- Decisions:
 		- on Windows any archive with a symlink now gives the warning, since none are made there. It can be taken out for Windows alone if it's too much.
 	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. The symlink there has a target too long for any drive, standing in for a drive that takes none.
+	- Verified: 20261226, dfy75 passes natively on Windows (b29w), with the changes for 2026122613041722 and 2026122613101982 in. Its xar case is skipped there, since that libarchive can't write one.
 	- Branch: dec26-2026122610413302
 	- Test case: dfy75, Extract safety test, check_links_left_out.
 	- Commit: c56703c0
+	- Acceptance signoff: Self-closed: dfy75 passes on Linux and natively on Windows.
+	- Closed reason: Done
+	- Closed: 20261226-134807
 
 - Compress doesn't say when something in the selection couldn't be read
 	- ID: 2026122417192554

@@ -63,7 +63,8 @@ typedef struct {
 typedef enum {
 	ENTRY_DIR,
 	ENTRY_FILE,	/* written whole under a name of its own, then moved over an old file */
-	ENTRY_OTHER	/* a link, which needs the place empty */
+	ENTRY_LINK,	/* made under a name of its own, the same way */
+	ENTRY_OTHER	/* a link a program made, which needs the place empty */
 } EntryKind;
 
 typedef enum {
@@ -90,9 +91,12 @@ struct _ArcExtract {
 	GHashTable         *file_map;		/* char * -> char *, the name it went in under */
 	/* A cpio in newc form has a hard-linked file's data with its last name only. The names placed empty before that, by the path they're linked to, for the data to go to once it comes. */
 	GHashTable         *hollow;		/* char * -> GPtrArray of char *, both paths in the archive */
+	/* What Replace was the answer for and nothing can be moved over, such as a folder. It goes once what replaces it is whole, right before that's moved in (2026122613041722). */
+	GFile              *to_clear;
 	/* Counts every Replace that cleared a place, the only way a folder in dir_map can stop being one. dir_for_rel checks a folder again once this has moved on since it last did (2026112815520001). */
 	guint               removals;
 	GFile              *current_file;	/* the archive being read, one of archives */
+	GArray             *header_fixes;	/* its, from arc_rar_header_fixes, once it's been opened */
 	char               *current_name;
 	/* Files whose data wasn't written, by their path in the archive, so a rar's copy of one isn't made from what's on disk under its name. */
 	GHashTable         *passed_over;
@@ -147,6 +151,8 @@ typedef ArcExtract ExtractJob;
    byte-versus-wide filename split on Windows. */
 typedef struct {
 	GInputStream *stream;
+	guint64       at;		/* where the next read starts */
+	GArray       *fixes;		/* the job's header_fixes */
 	GCancellable *cancellable;
 	GError       *error;
 	char          buffer[READ_BUFFER_SIZE];
@@ -296,6 +302,23 @@ names_child (GFile      *dir,
 	return ok;
 }
 
+/* A folder that stays anyway makes what comes next fail. */
+static void
+clear_place (ExtractJob *job,
+	     GFile      *target)
+{
+	arc_remove_tree (&job->host, target, job->cancellable);
+	job->removals++;
+}
+
+/* Whether Replace left something at target for later. */
+static gboolean
+has_to_clear (ExtractJob *job,
+	      GFile      *target)
+{
+	return job->to_clear != NULL && g_file_equal (job->to_clear, target);
+}
+
 /* Picks the file an entry should be written to, asking about anything already
    there. Returns NULL when the entry is to be skipped, or when the job was
    canceled - job_aborted tells the two apart. */
@@ -363,10 +386,11 @@ resolve_target (ExtractJob *job,
 		}
 
 		if (response == ARC_CONFLICT_REPLACE) {
-			/* A file over a file keeps the old one until the new one is whole, which open_output and finish_output see to (2026112815520023). Anything else has to clear the place first. */
-			if (kind != ENTRY_FILE || existing != G_FILE_TYPE_REGULAR) {
-				arc_remove_tree (&job->host, target, job->cancellable);
-				job->removals++;
+			/* A file or a link keeps the old one until the new one is whole, which finish_output sees to (2026112815520023). A folder has nothing to wait for, and neither has what a program already made. */
+			if (kind == ENTRY_DIR || kind == ENTRY_OTHER) {
+				clear_place (job, target);
+			} else if (existing != G_FILE_TYPE_REGULAR) {
+				g_set_object (&job->to_clear, target);
 			}
 			g_free (candidate);
 			g_free (answer.new_name);
@@ -572,6 +596,7 @@ target_for_entry (ExtractJob  *job,
 		return dir != NULL ? g_object_ref (dir) : NULL;
 	}
 
+	g_clear_object (&job->to_clear);
 	slash = strrchr (rel_path, '/');
 	rel_dir = slash != NULL ? g_strndup (rel_path, slash - rel_path) : g_strdup ("");
 
@@ -760,6 +785,8 @@ source_read (struct archive *a,
 		return -1;
 	}
 
+	arc_rar_apply_fixes (src->fixes, src->at, (guint8 *) src->buffer, (gsize) count);
+	src->at += (guint64) count;
 	*buff = src->buffer;
 
 	return count;
@@ -787,7 +814,8 @@ source_seek (struct archive *a,
 		return ARCHIVE_FATAL;
 	}
 
-	return g_seekable_tell (G_SEEKABLE (src->stream));
+	src->at = (guint64) g_seekable_tell (G_SEEKABLE (src->stream));
+	return (la_int64_t) src->at;
 }
 
 static int
@@ -824,29 +852,35 @@ passphrase_cb (struct archive *a,
 	return job->password;
 }
 
-/* A new file beside target, under a name nothing has, so it is this job's own to remove. */
-static GFileOutputStream *
-create_part (ExtractJob *job,
-	     GFile      *target,
-	     GFile     **part,
-	     GError    **error)
+/* Makes something beside target, under a name nothing has, so it is this job's own to remove. A symlink to link_to, or a file to write, which out gets, when that's NULL. NULL with error set when it can't be made. Returns: (transfer full) */
+static GFile *
+create_part (ExtractJob         *job,
+	     GFile              *target,
+	     const char         *link_to,
+	     GFileOutputStream **out,
+	     GError            **error)
 {
 	GFile *dir = g_file_get_parent (target);
 	guint attempt;
 
 	for (attempt = 0; dir != NULL && attempt < 100; attempt++) {
 		char *name = g_strdup_printf (".nemo-extract-part-%08x", g_random_int ());
-		GFile *candidate = g_file_get_child (dir, name);
+		GFile *part = g_file_get_child (dir, name);
 		GError *local = NULL;
-		GFileOutputStream *out = g_file_create (candidate, G_FILE_CREATE_NONE, job->cancellable, &local);
+		gboolean made;
 
 		g_free (name);
-		if (out != NULL) {
-			*part = candidate;
-			g_object_unref (dir);
-			return out;
+		if (link_to != NULL) {
+			made = g_file_make_symbolic_link (part, link_to, job->cancellable, &local);
+		} else {
+			*out = g_file_create (part, G_FILE_CREATE_NONE, job->cancellable, &local);
+			made = *out != NULL;
 		}
-		g_object_unref (candidate);
+		if (made) {
+			g_object_unref (dir);
+			return part;
+		}
+		g_object_unref (part);
 		if (!g_error_matches (local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
 			g_propagate_error (error, local);
 			g_object_unref (dir);
@@ -868,19 +902,30 @@ open_output (ExtractJob *job,
 	     GError    **error)
 {
 	GError *local = NULL;
-	GFileOutputStream *out = g_file_create (target, G_FILE_CREATE_NONE, job->cancellable, &local);
+	GFileOutputStream *out = NULL;
+	gboolean clear = has_to_clear (job, target);
 
 	*written = NULL;
+	/* Windows says something else than that it exists for a folder, so that isn't tried. */
+	if (!clear) {
+		out = g_file_create (target, G_FILE_CREATE_NONE, job->cancellable, &local);
+	}
 	if (out != NULL) {
 		*written = g_object_ref (target);
 		return out;
 	}
-	if (g_error_matches (local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
-		g_error_free (local);
-		return create_part (job, target, written, error);
+	if (clear || g_error_matches (local, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
+		g_clear_error (&local);
+		*written = create_part (job, target, NULL, &out, &local);
+		if (out != NULL) {
+			return out;
+		}
 	}
 	if (g_error_matches (local, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
 		g_error_free (local);
+		if (clear) {
+			clear_place (job, target);
+		}
 		return g_file_replace (target, NULL, FALSE, G_FILE_CREATE_REPLACE_DESTINATION, job->cancellable, error);
 	}
 
@@ -901,6 +946,10 @@ finish_output (ExtractJob *job,
 	}
 
 	if (ok && !g_file_equal (written, target)) {
+		/* A cancel would stop it partway, with the old one half gone. */
+		if (has_to_clear (job, target) && !job_cancelled (job)) {
+			clear_place (job, target);
+		}
 		ok = arc_move_over (&job->host, written, target, job->cancellable, error);
 	}
 	if (!ok) {
@@ -909,6 +958,29 @@ finish_output (ExtractJob *job,
 
 	return ok;
 }
+
+#ifndef G_OS_WIN32
+
+/* A symlink, kept to the same rule as written data. */
+static gboolean
+link_into_place (ExtractJob *job,
+		 GFile      *target,
+		 const char *link_to)
+{
+	GError *error = NULL;
+	GFile *part;
+	gboolean ok = g_file_make_symbolic_link (target, link_to, job->cancellable, &error);
+
+	if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_EXISTS)) {
+		part = create_part (job, target, link_to, NULL, NULL);
+		ok = part != NULL && finish_output (job, part, target, TRUE, NULL);
+		g_clear_object (&part);
+	}
+	g_clear_error (&error);
+	return ok;
+}
+
+#endif
 
 /* A hard link's copy, kept to the same rule as written data. */
 static gboolean
@@ -1197,6 +1269,16 @@ open_archive (ExtractJob    *job,
 		return NULL;
 	}
 
+	/* From the stream itself, since a pipe can't be opened twice. */
+	if (job->header_fixes == NULL && g_seekable_can_seek (G_SEEKABLE (in))) {
+		job->header_fixes = arc_rar_header_fixes (src->stream, job->cancellable);
+		g_seekable_seek (G_SEEKABLE (in), 0, G_SEEK_SET, NULL, NULL);
+	} else if (job->header_fixes == NULL) {
+		job->header_fixes = g_array_new (FALSE, FALSE, 1);
+	}
+	src->at = 0;
+	src->fixes = job->header_fixes;
+
 	job->password_handed = FALSE;
 	job->password_misses = 0;
 
@@ -1330,9 +1412,9 @@ place_link (ExtractJob           *job,
 		return EXTRACT_OK;
 	}
 
-	target = target_for_entry (job, rel, ENTRY_OTHER, 0, entry_mtime (entry));
+	target = target_for_entry (job, rel, ENTRY_LINK, 0, entry_mtime (entry));
 	if (target != NULL) {
-		if (g_file_make_symbolic_link (target, symlink_target (entry), job->cancellable, NULL)) {
+		if (link_into_place (job, target, symlink_target (entry))) {
 			count_placed (job, rel, target);
 		} else {
 			note_link_left_out (job, rel);
@@ -1442,7 +1524,7 @@ place_data (ExtractJob           *job,
 	/* Before anything is asked about the name, since a program that takes over would ask again. */
 	block.still = !hard_link && is_rar_format (a) ? entry_size (entry) : 0;
 	read_block (a, &block);
-	/* With access times in the rar too, the library misses that it's a hard link or a copy, and gives it a size. */
+	/* With access times in the rar too, the library doesn't know it's a hard link or a copy, and gives it a size. */
 	if (block_unreadable (&block) && is_rar_format (a) && !job->reading_again) {
 		guint64 size = 0;
 		char *copied_rel;
@@ -2076,6 +2158,7 @@ extract_one (ExtractJob *job,
 	g_hash_table_remove_all (job->passed_over);
 
 	job->current_file = archive;
+	g_clear_pointer (&job->header_fixes, g_array_unref);
 	g_free (job->current_name);
 	job->current_name = g_file_get_basename (archive);
 
@@ -2250,6 +2333,8 @@ arc_extract_free (ArcExtract *job)
 	g_list_free_full (job->archives, g_object_unref);
 	g_clear_object (&job->destination_dir);
 	g_clear_object (&job->cancellable);
+	g_clear_object (&job->to_clear);
+	g_clear_pointer (&job->header_fixes, g_array_unref);
 	g_clear_pointer (&job->dir_map, g_hash_table_destroy);
 	g_clear_pointer (&job->file_map, g_hash_table_destroy);
 	g_clear_pointer (&job->hollow, g_hash_table_destroy);
