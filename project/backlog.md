@@ -378,7 +378,7 @@ Round target: rc.1
 	- Branch: dec26-2026122415400025
 	- Acceptance signoff: Self-closed: dh536 to dh538 and da8rb pin it on real Windows.
 	- Closed: 20261226-111143
-	- Commit: 6051bad2
+	- Commit: 3b690d81
 
 - On Windows, an index search shows files inside hidden folders
 	- ID: 2026122414271374
