@@ -564,7 +564,7 @@ Round target: rc.1
 	- Actual fix: the sentence is out of the About dialog, which keeps the running time. The old copy of it is out of `nemo.pot`.
 	- Swept: the source, docs, desktop files, installers, package description, and the Windows version info, for "and online" and "lets you organize". There is no appdata file. The desktop files say "Access and organize files", which makes no claim about online.
 	- Branch: dec26-2026120716043800
-	- Commit: f3efe767
+	- Commit: 072a984f
 	- Test case: none, a removed sentence.
 	- Acceptance signoff: Self-closed: a removal of the sentence named.
 	- Closed reason: Done
@@ -909,7 +909,7 @@ Round target: rc.1
 		- 18 px more, under the pages of the dialog, so 25 px in all where there were 7. The Credits and License pages get the same. A different amount is a one-number change.
 	- Actual fix: `eel_gtk_about_dialog_space_buttons` adds the margin, and About calls it.
 	- Branch: dec26-2026120716043800
-	- Commit: f3efe767
+	- Commit: 072a984f
 	- Test case: dh54a, About button spacing test.
 	- Verified: 20261226, Linux. dh54a fails with no added margin, at a 7 px gap, and passes with it.
 	- Acceptance signoff: Self-closed: compared before and after on a stand-in dialog, and dh54a holds the gap.
