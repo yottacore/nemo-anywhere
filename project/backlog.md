@@ -177,7 +177,7 @@ Round target: rc.1
 	- Swept: the move out of staging, its removal after a success, a failure, or a cancel, and the retry after a wrong password. 7-Zip goes through the same code. The built-in reader already sets folder modes last.
 	- Verified: 20261226, dfy75 fails on the old extract code, and again with only the unlock before the move taken out, and passes with both. The other archive and extract tests pass.
 	- Branch: dec26-2026122418312995
-	- Commit: 1853c54a
+	- Commit: 3d41d3b9
 	- Test case: dfy75, Extract safety test, check_staged_read_only_folder: a locked rar with a read-only folder in another, with the right password, after a wrong one, and with only wrong ones. Skipped where there's no rar.
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
@@ -238,7 +238,7 @@ Round target: rc.1
 	- Swept: entries with no size, and ones with a size and no data. Encrypted rars and volumes already go to a program at the first file. The check before Delete originals already takes a duplicate's missing size as unknown. rar's hard links have a name from the library and already worked. Links in a rar that keeps access times are 2026122610413302.
 	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. dbj6x, ddx67, ddn29, ddx6z, ddn4x, dbhae, dbj83, and dd42v pass. The names read match rar's own listing on 8 rars, solid, self-extracting, with a recovery record, and with access times among them. 6,000 damaged headers gave no memory error. The analyzers find nothing in the changed files, lint passes, and the Windows build of the core and dfy75 compiles.
 	- Branch: dec26-2026122418312995
-	- Commit: 1853c54a
+	- Commit: 3d41d3b9
 	- Test case: dfy75, Extract safety test, check_rar_copies: duplicates with no program installed, with the first file skipped or renamed, over an old file, with access times, and one whose first file isn't in the archive.
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
