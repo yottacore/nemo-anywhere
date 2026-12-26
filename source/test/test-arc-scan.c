@@ -293,6 +293,7 @@ typedef struct {
 	char      *share;
 	gboolean   blind;	/* see check_undescribed */
 	char      *breaks;	/* the folder whose listing fails after one name */
+	char      *refuses;	/* the folder that can't be opened */
 } Fake;
 
 static Fake fake;
@@ -399,6 +400,10 @@ fake_children (gpointer             data,
 	}
 	g_mutex_unlock (&fake.lock);
 
+	if (g_strcmp0 (path, fake.refuses) == 0) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "locked");
+		return NULL;
+	}
 	if (breaks || (fake.blind && is_under (path, root) && g_str_has_suffix (path, G_DIR_SEPARATOR_S "sel" G_DIR_SEPARATOR_S "sub"))) {
 		GFileEnumerator *real = g_file_enumerate_children (dir, attributes, flags, cancellable, error);
 		Blind *blind;
@@ -1026,6 +1031,156 @@ static const char * const in_sel[] = { "flink", "dlink", "again", "self", "nowhe
 /* Junctions go by Symlinks' choice, with what the library stores. */
 #define LIBRARY_STORES (ARC_STORES_SYMLINKS | ARC_STORES_JUNCTIONS_AS_SYMLINKS)
 
+typedef struct {
+	guint  warnings;
+	guint  trashed;
+	char  *primary;
+	char  *details;
+} Told;
+
+static Told told;
+
+static void
+told_warning (G_GNUC_UNUSED gpointer data,
+	      const char *primary,
+	      const char *details)
+{
+	told.warnings++;
+	g_free (told.primary);
+	g_free (told.details);
+	told.primary = g_strdup (primary);
+	told.details = g_strdup (details);
+}
+
+static void
+told_trash (G_GNUC_UNUSED gpointer data,
+	    GList *files)
+{
+	told.trashed += g_list_length (files);
+}
+
+/* Compresses the names in root, in one archive or one each, and keeps what was said at the end. */
+static void
+compress_telling (const char * const *names,
+		  gboolean            each,
+		  gboolean            delete_sources)
+{
+	ArcHost host = fake_host;
+	ArcSettings settings = { { NULL }, 1 };
+	ArcOptions options;
+	ArcCompress *job;
+	GFile *top = g_file_new_for_path (root);
+	GPtrArray *made = g_ptr_array_new_with_free_func (g_object_unref);
+	GList *all = NULL;
+	guint i;
+
+	g_clear_pointer (&told.primary, g_free);
+	g_clear_pointer (&told.details, g_free);
+	told.warnings = told.trashed = 0;
+	host.ask.warning = told_warning;
+	host.deletes.trash_by_user = told_trash;
+
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_ZIP;
+	options.delete_sources = delete_sources;
+	job = arc_compress_new (&host, &settings, &options, NULL, top);
+	for (i = 0; names[i] != NULL; i++) {
+		GFile *source = g_file_get_child (top, names[i]);
+
+		all = g_list_append (all, source);
+		if (each || names[i + 1] == NULL) {
+			char *name = g_strdup_printf ("told-%u.zip", i);
+			GFile *archive = g_file_get_child (top, name);
+
+			arc_compress_add (job, all, archive);
+			g_ptr_array_add (made, archive);
+			g_list_free_full (all, g_object_unref);
+			all = NULL;
+			g_free (name);
+		}
+	}
+	arc_compress_run (job);
+	check (arc_compress_succeeded (job));
+	arc_compress_finish (job);
+	arc_compress_free (job);
+
+	for (i = 0; i < made->len; i++) {
+		check (g_file_delete (g_ptr_array_index (made, i), NULL, NULL));
+	}
+	g_ptr_array_unref (made);
+	arc_options_clear (&options);
+	g_object_unref (top);
+}
+
+/* A folder that couldn't be opened, or only partway listed, went in empty or short with no word (2026122417192554). */
+static void
+check_unreadable_named (void)
+{
+	static const char * const both[] = { "told", "plain", NULL };
+	char *plain = at ("plain");
+	char *locked = at ("told/locked");
+	char *open = at ("told/open");
+	char *in_plain = at ("plain/a.bin");
+	char *in_locked = at ("told/locked/a.bin");
+	char *in_open = at ("told/open/a.bin");
+	char *more = at ("told/open/b.bin");
+	guint each;
+
+	check (g_mkdir_with_parents (plain, 0700) == 0);
+	check (g_mkdir_with_parents (locked, 0700) == 0);
+	check (g_mkdir_with_parents (open, 0700) == 0);
+	check (g_file_set_contents (in_plain, "1", 1, NULL));
+	check (g_file_set_contents (in_locked, "1", 1, NULL));
+	check (g_file_set_contents (in_open, "1", 1, NULL));
+	check (g_file_set_contents (more, "1", 1, NULL));
+
+	fake_reset (NULL);
+	for (each = 0; each < 2; each++) {
+		compress_telling (both, each == 1, FALSE);
+		check (told.warnings == 0);
+
+		fake.refuses = g_strdup (locked);
+		compress_telling (both, each == 1, FALSE);
+		check (told.warnings == 1);
+		check (told.details != NULL && g_str_has_suffix (told.details, "\ntold/locked"));
+
+		/* The originals stay, and one dialog says both. */
+		compress_telling (both, each == 1, TRUE);
+		check (told.warnings == 1);
+		check (told.details != NULL && strstr (told.details, "\ntold/locked") != NULL);
+		check (told.trashed == each);
+
+		fake.breaks = g_strdup (open);
+		compress_telling (both, each == 1, FALSE);
+		check (told.warnings == 1);
+		check (told.details != NULL && strstr (told.details, "\ntold/locked") != NULL && strstr (told.details, "\ntold/open") != NULL);
+		check (told.details != NULL && strstr (told.details, "plain") == NULL);
+		g_clear_pointer (&fake.refuses, g_free);
+
+		compress_telling (both, each == 1, FALSE);
+		check (told.warnings == 1);
+		check (told.details != NULL && g_str_has_suffix (told.details, "\ntold/open"));
+		g_clear_pointer (&fake.breaks, g_free);
+	}
+
+	/* The locked folder is all that was picked. */
+	fake.refuses = g_strdup (plain);
+	compress_telling ((const char * const[]) { "plain", NULL }, FALSE, FALSE);
+	check (told.warnings == 1);
+	check (told.details != NULL && g_str_has_suffix (told.details, "\nplain"));
+	g_clear_pointer (&fake.refuses, g_free);
+
+	g_clear_pointer (&told.primary, g_free);
+	g_clear_pointer (&told.details, g_free);
+	g_free (more);
+	g_free (in_open);
+	g_free (in_locked);
+	g_free (in_plain);
+	g_free (open);
+	g_free (locked);
+	g_free (plain);
+}
+
 /* The job's own list. Ignore leaves links out by name, and the mounts too with the filesystem options off. */
 static void
 check_list_ignore (void)
@@ -1199,6 +1354,7 @@ main (G_GNUC_UNUSED int argc,
 	check_reached_twice ();
 	check_undescribed ();
 	check_listing_breaks ();
+	check_unreadable_named ();
 	check_cancel ();
 	check_bare_host ();
 	check_app_host ();

@@ -35,6 +35,20 @@ Round target: rc.1
 
 ## Issues
 
+- 7z and rar make no archive at all when a picked folder can't be opened
+	- ID: 2026122613301512
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-133015
+	- Opened by: 2026122417192554
+	- Related IDs: 2026122417192554
+	- Target version: rc.2
+	- Incorrect behavior: 7-Zip and rar open each picked folder themselves, and end on a warning status when one is locked. The job takes that as a failure and removes the archive, though everything else went in. A locked folder further down is left out and named, and a zip or tar with the same selection goes through with a warning.
+	- Expected behavior: the archive is kept, and the folder is named in the warning at the end, as for the other formats.
+	- Reproduced: in part, 20261226, Linux. 7-Zip ended with status 1 and rar 7.20 with 6 on a picked folder with no permissions. That the job then fails is from reading the code.
+	- Possible cause: only names below a picked one are on the list of what the programs may warn about, and rar's "Cannot read contents of" isn't a line it knows.
+
 - A rar that keeps access times often can't be read by the built-in reader
 	- ID: 2026122613101982
 	- Type: Bug
@@ -419,13 +433,26 @@ Round target: rc.1
 - Compress doesn't say when something in the selection couldn't be read
 	- ID: 2026122417192554
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261224-171925
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- A folder that can't be opened goes in empty and the job ends as a success, unless Delete originals was on. It needs a warning that names it, like the one for links that were left out.
+	- Related IDs: 2026122613301512
+	- Actual cause:
+		- the job's walk kept a list of what it couldn't read, and used it only to tell 7-Zip and rar what to leave out. A folder whose listing broke off partway wasn't on it at all.
+	- Actual fix: one warning at the end names each one, the first 10 by name, over every archive in the job. The archive is still made. Where the originals were to be deleted, or a link couldn't go in, it's all in the one dialog.
+	- Swept: every place the walk notes a name it can't read, and a listing that breaks off. The library's writer, 7z and rar share that walk. The names in the extract warning go through the same code. A file that can't be opened already fails the archive with a message.
+	- Verified: 20261226, ddn4x and dbj83 fail on the old code and pass on the new, on Linux. dbhae, dcwjb, ddav1, dd42v, ddn29, ddx6z, dbj6x, and dfy75 pass.
+	- Branch: dec26-2026122417192554
+	- Test case: ddn4x, Archive scan test, check_unreadable_named: a folder that can't be opened and one that lists only partway, in one archive and in one per item, with and without deleting the originals. dbj83, Archive job test, check_locked_folder_7z, for a split 7z.
+	- Acceptance signoff: Self-closed: the warning is there as the item asks, and ddn4x pins it.
+	- Closed: 20261226-133026
+	- Decisions:
+		- a socket, pipe, or device is named too, since it isn't in the archive either. Extract still says nothing about those. If a folder with sockets in it makes the warning a nuisance, they can be taken out of it.
+		- when the job also fails, only the error shows, as for links left out. So with one archive per item, a folder missing from an archive that did get made isn't named then.
 
 - The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
 	- ID: 2026122416273484

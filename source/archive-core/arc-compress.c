@@ -67,6 +67,7 @@ struct _ArcCompress {
 	ArcScanList        *list;		/* what goes in */
 	GList              *passed;		/* char *, links this unit couldn't keep */
 	GList              *passed_over;	/* char *, the same for every unit */
+	GList              *unread;		/* char *, what couldn't be read whole, over every unit, last first until the run is done */
 	guint64             total_bytes;
 	guint64             done_bytes;
 	guint               file_count;
@@ -1151,21 +1152,32 @@ verify_unit (ArcCompress *job)
 	}
 }
 
-/* The links a job couldn't keep, named for the warning. NULL if none. Returns: (transfer full) */
+/* What isn't in the archive that a person would expect there, named for the warning. NULL if nothing. Returns: (transfer full) */
 static char *
-passed_over_note (GList *names)
+missing_note (const ArcCompress *job)
 {
-	guint count = g_list_length (names);
 	GString *note;
 
-	if (count == 0) {
+	if (job->unread == NULL && job->passed_over == NULL) {
 		return NULL;
 	}
 
-	note = g_string_new (ngettext ("It can't go in as a link with these options:",
-				       "They can't go in as links with these options:",
-				       count));
-	arc_append_names (note, names);
+	note = g_string_new (NULL);
+	if (job->unread != NULL) {
+		g_string_append (note, ngettext ("This isn't in the archive, or only part of it is:",
+						 "These aren't in the archive, or only part of them is:",
+						 g_list_length (job->unread)));
+		arc_append_names (note, job->unread);
+	}
+	if (job->passed_over != NULL) {
+		if (note->len > 0) {
+			g_string_append (note, "\n\n");
+		}
+		g_string_append (note, ngettext ("It can't go in as a link with these options:",
+						 "They can't go in as links with these options:",
+						 g_list_length (job->passed_over)));
+		arc_append_names (note, job->passed_over);
+	}
 
 	return g_string_free (note, FALSE);
 }
@@ -1183,8 +1195,8 @@ arc_compress_finish (ArcCompress *job)
 	}
 
 	/* Only a delete sets verify_trouble. One dialog, not two, when the
-	   originals stayed because of the links. */
-	note = passed_over_note (job->passed_over);
+	   originals stayed because of what's missing. */
+	note = missing_note (job);
 	if (job->verify_trouble != NULL) {
 		char *details = note != NULL
 			? g_strconcat (job->verify_trouble, "\n\n", note, NULL)
@@ -1194,6 +1206,7 @@ arc_compress_finish (ArcCompress *job)
 		g_free (details);
 	} else if (job->success && note != NULL) {
 		arc_show_warning (&job->host,
+				  job->unread != NULL ? _("Some of the selection couldn't be read.") :
 				  ngettext ("A link was left out of the archive.",
 					    "Some links were left out of the archive.",
 					    g_list_length (job->passed_over)),
@@ -1227,6 +1240,7 @@ arc_compress_free (ArcCompress *job)
 	g_clear_pointer (&job->units, g_ptr_array_unref);
 	g_list_free_full (job->verified, g_object_unref);
 	g_list_free_full (job->passed_over, g_free);
+	g_list_free_full (job->unread, g_free);
 	g_free (job->verify_trouble);
 	g_clear_object (&job->result_file);
 	g_clear_object (&job->base_dir);
@@ -1568,8 +1582,23 @@ start_unit (ArcCompress *job,
 }
 
 static void
+note_unread (ArcCompress     *job,
+	     const GPtrArray *names)
+{
+	guint i;
+
+	for (i = 0; i < names->len; i++) {
+		job->unread = g_list_prepend (job->unread, g_strdup (g_ptr_array_index (names, i)));
+	}
+}
+
+static void
 finish_unit (ArcCompress *job)
 {
+	if (job->list != NULL) {
+		note_unread (job, job->list->unreadable);
+		note_unread (job, job->list->cut_short);
+	}
 	g_clear_pointer (&job->list, arc_scan_list_free);
 	job->passed_over = g_list_concat (job->passed_over, g_list_reverse (job->passed));
 	job->passed = NULL;
@@ -1656,6 +1685,7 @@ arc_compress_run (ArcCompress *job)
 		finish_unit (job);
 	}
 
+	job->unread = g_list_reverse (job->unread);
 	if (job_aborted (job)) {
 		job->success = FALSE;
 	}

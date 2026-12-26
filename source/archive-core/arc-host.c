@@ -301,7 +301,10 @@ arc_append_names (GString *text,
 	guint shown;
 
 	for (shown = 0; names != NULL && shown < NAMES_SHOWN; names = names->next, shown++) {
-		g_string_append_printf (text, "\n%s", (const char *) names->data);
+		char *name = g_utf8_make_valid (names->data, -1);
+
+		g_string_append_printf (text, "\n%s", name);
+		g_free (name);
 	}
 	if (names != NULL) {
 		guint more = g_list_length (names);

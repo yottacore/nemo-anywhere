@@ -1902,6 +1902,110 @@ file_has_bytes (const char *path,
 	return found;
 }
 
+static char *core_refuses;
+static guint core_warned;
+static char *core_warning;
+
+static GFileEnumerator *
+core_children (G_GNUC_UNUSED gpointer data,
+	       GFile               *dir,
+	       const char          *attributes,
+	       GFileQueryInfoFlags  flags,
+	       GCancellable        *cancellable,
+	       GError             **error)
+{
+	if (g_strcmp0 (g_file_peek_path (dir), core_refuses) == 0) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "locked");
+		return NULL;
+	}
+	return g_file_enumerate_children (dir, attributes, flags, cancellable, error);
+}
+
+static void
+core_keep_warning (G_GNUC_UNUSED gpointer data,
+		   G_GNUC_UNUSED const char *primary,
+		   const char *details)
+{
+	core_warned++;
+	g_free (core_warning);
+	core_warning = g_strdup (details);
+}
+
+/* The app's plain host has none, and 7-Zip's lists of names stayed. */
+static gboolean
+core_remove (G_GNUC_UNUSED gpointer data,
+	     GFile *file)
+{
+	return g_file_delete (file, NULL, NULL);
+}
+
+/* 7-Zip is told to leave a locked folder out, so it says nothing either (2026122417192554). Beside a followed link, a split set can't take the one that leads nowhere, and that's in the same dialog. */
+static void
+check_locked_folder_7z (const char *tmp)
+{
+	char *dir = g_build_filename (tmp, "locked-7z", NULL);
+	char *locked = g_build_filename (dir, "sel", "locked", NULL);
+	char *link_path = g_build_filename (dir, "sel", "link", NULL);
+	char *good_path = g_build_filename (dir, "sel", "good", NULL);
+	char *archive_path = g_build_filename (dir, "out.7z", NULL);
+	GFile *top = g_file_new_for_path (dir);
+	GFile *archive = g_file_new_for_path (archive_path);
+	GList *sources = g_list_prepend (NULL, g_file_get_child (top, "sel"));
+	ArcSettings settings = { { NULL }, 0 };
+	ArcOptions options;
+	ArcCompress *job;
+	ArcHost host;
+
+	if (!nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
+		g_printerr ("note: no 7z here, a locked folder in one not checked\n");
+		goto out;
+	}
+	g_mkdir_with_parents (locked, 0700);
+	write_file (locked, "in.txt", "in");
+	check (symlink ("gone", link_path) == 0);
+	check (symlink ("locked/in.txt", good_path) == 0);
+	core_refuses = g_strdup (locked);
+
+	nemo_archive_host_init (&host);
+	nemo_archive_settings_load (&settings);
+	host.walk.children = core_children;
+	host.deletes.remove_own = core_remove;
+	host.ask.error = core_keep_error;
+	host.ask.warning = core_keep_warning;
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_7Z;
+	options.split_size = 1024 * 1024;
+	options.links.symlinks = ARC_LINK_FOLLOW;
+	core_errors = core_warned = 0;
+
+	job = arc_compress_new (&host, &settings, &options, NULL, top);
+	arc_compress_add (job, sources, archive);
+	check (arc_compress_can_start (job));
+	arc_compress_run (job);
+	check (arc_compress_succeeded (job));
+	arc_compress_finish (job);
+	arc_compress_free (job);
+
+	check (core_errors == 0);
+	check (core_warned == 1);
+	check (core_warning != NULL && strstr (core_warning, "\nsel/locked") != NULL);
+	check (core_warning != NULL && strstr (core_warning, "\nsel/link") != NULL);
+
+	arc_options_clear (&options);
+	arc_settings_clear (&settings);
+	g_clear_pointer (&core_warning, g_free);
+	g_clear_pointer (&core_refuses, g_free);
+ out:
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (archive);
+	g_object_unref (top);
+	g_free (archive_path);
+	g_free (good_path);
+	g_free (link_path);
+	g_free (locked);
+	g_free (dir);
+}
+
 /* A name that isn't UTF-8 goes into a tar and a zip as the bytes it is. The 7z writer would change it, so there it fails, with a message a dialog can show. 2 of them, as that writer says nothing about the first. */
 static void
 check_name_not_utf8 (const char *tmp)
@@ -2100,6 +2204,7 @@ main (int argc, char *argv[])
 	/* With the folder's path, it's past MAX_PATH there. */
 	check_long_names (tmp, window);
 	check_name_not_utf8 (tmp);
+	check_locked_folder_7z (tmp);
 #endif
 	check_over_itself_other_case (tmp);
 

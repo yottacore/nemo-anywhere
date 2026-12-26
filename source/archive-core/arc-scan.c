@@ -681,7 +681,7 @@ frame_free (gpointer data)
 	g_free (frame);
 }
 
-/* Takes the error. A listing that ends on one had more to say, so the folder counts as unreadable. What it did give is kept, so it isn't on the job's list of unreadable names, which a program leaves out whole. */
+/* Takes the error. A listing that ends on one had more to say, so the folder counts as unreadable. What it did give is kept, so the job's list has it as cut short, since a program leaves out an unreadable name whole. */
 static void
 listing_ended (ArcScan *scan,
 	       Frame   *frame,
@@ -689,6 +689,9 @@ listing_ended (ArcScan *scan,
 {
 	if (error != NULL && !g_cancellable_is_cancelled (scan->cancellable)) {
 		leave_out (scan, scan->unreadable, g_file_peek_path (frame->dir), frame->needs);
+		if (scan->out != NULL) {
+			g_ptr_array_add (scan->out->cut_short, g_strdup (frame->name));
+		}
 	}
 	g_clear_error (&error);
 }
@@ -1510,6 +1513,7 @@ arc_scan_list (const ArcHost        *host,
 	list->items = g_ptr_array_new_with_free_func (item_free);
 	list->left_out = g_ptr_array_new_with_free_func (g_free);
 	list->unreadable = g_ptr_array_new_with_free_func (g_free);
+	list->cut_short = g_ptr_array_new_with_free_func (g_free);
 	list->again = g_ptr_array_new_with_free_func (g_free);
 	scan->out = list;
 	if (arc_link_options_symlinks (links, stores) == ARC_LINK_STORE_SYMLINK) {
@@ -1565,6 +1569,7 @@ arc_scan_list_free (ArcScanList *list)
 	g_ptr_array_unref (list->items);
 	g_ptr_array_unref (list->left_out);
 	g_ptr_array_unref (list->unreadable);
+	g_ptr_array_unref (list->cut_short);
 	g_ptr_array_unref (list->again);
 	g_free (list);
 }
