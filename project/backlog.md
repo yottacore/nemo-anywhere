@@ -669,7 +669,7 @@ Round target: rc.1
 - On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
 	- ID: 2026120321281108
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261203-212811
 	- Opened by: 2026120314354749
@@ -679,15 +679,26 @@ Round target: rc.1
 	- Steps to reproduce: on Windows, with dot-files hidden, open Properties on a folder that holds a file named with a leading dot.
 	- Incorrect behavior: the type list skips the dot-file and frees its info, then frees it again with the rest. The second free is a use after free.
 	- Expected behavior: each info is freed once.
-	- Reproduced: no, read only. Plausible. Off Windows nothing is skipped, since the dot-file test is Windows only and the type list never asks for the hidden flag.
+	- Reproduced: yes, 20261226, but not as filed. Under wine the list on Windows had the dot-file's type in it, and GLib logged an error for each file. With the names and flags asked for and nothing else changed, the second free showed for each dot-file there, and ddhtb crashed on Linux.
 	- Possible cause: `mime_list_one` in nemo-directory-async.c unrefs a skipped info, and its caller `mime_list_callback` unrefs every info. Inherited from upstream.
-	- Note: the type list never asks for the hidden or backup flags its skip test reads, so hidden files are counted on every platform.
-	- Test case: none yet.
+	- Test case: dbnf4 Dot-file switch test, a folder with 20 dot-files and a text file: only the text file's type is listed, and GLib's object code logs nothing. ddhtb Share visits test, a hidden picture isn't in the type list, for POSIX.
+	- Closed reason: Done
+	- Actual cause:
+		- 2 faults, one hiding the other. `mime_list_one` freed a skipped file's info that its caller frees too. But on Windows the list never asked for names, so no dot-file was ever recognized, and the double free never ran. Every file in the folder logged a GLib error instead.
+	- Actual fix: only the caller frees the info. The type list asks for the name and the hidden and backup flags, as the item count does.
+	- Decisions:
+		- A hidden file is left out of the type list on every platform now, which goes past the double free. The skip test was always there for that, and the list a folder builds as it loads already leaves them out. Nothing on screen reads the list today, so nobody sees the difference.
+	- Swept: every caller of the skip test in nemo-directory-async.c. The item count and the deep count ask for the name and both flags, and neither frees an info it skips. The folder load asks for everything.
+	- Verified: 20261226, dbnf4 fails on the old code under wine, and again with only the names and flags added. ddhtb crashes with only those added. Both pass after. dbnf4 passes natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
+	- Branch: dec26-2026120321281108
+	- Commit: 35f3e38d
+	- Acceptance signoff: Self-closed: dbnf4 fails before the fix and passes after, natively on b29w too.
+	- Closed: 20261226-124652
 
 - On Windows, an Open With custom command with a field code such as `%f` opens the file with its default program, not the command.
 	- ID: 2026120321044944
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Priority|Severity: Avg
 	- Opened: 20261203-210449
 	- Opened by: 2026120315261902
@@ -697,8 +708,23 @@ Round target: rc.1
 	- Steps to reproduce: Open With, type `"C:\Program Files\Viewer\viewer.exe" %f` in the custom command box, and press OK.
 	- Incorrect behavior: the file opens in its default program. `needs_the_shell` in `nemo-associations-win32.c` reads any `%` followed by a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
 	- Expected behavior: the command runs with the file in place of `%f`, as on Linux, or the box says the field code isn't taken there.
-	- Reproduced: no. Plausible. Found while fixing 2026120315261902.
-	- Test case: none yet.
+	- Reproduced: yes, 20261226, under wine. A command with `%f`, `%F`, or `%u` never started, and the file went to the shell to open by its type.
+	- Test case: ddqm2 Launch environment win32 test: each of the 4 codes, a quoted one, and one beside `%c` or `%i` start the program with the file, and with 2 files `%F` starts it once and `%f` twice. dbxjs File associations test: what each code becomes, `%%f`, a longer name such as `%full%`, and the default set from such a command.
+	- Closed reason: Done
+	- Actual cause:
+		- Any `%` and a letter other than `l` was taken for something only the shell can fill in. "Set as default" didn't know the field codes either, and added a `"%1"` after them, so the file would have been given twice.
+	- Actual fix: `%f`, `%F`, `%u`, and `%U` stand for the file, as `%1` does. `%F` and `%U` give every selected file to one start. The other field codes are dropped, as `%2` is. "Set as default" keeps the command as typed.
+	- Decisions:
+		- All 4 codes give a path, `%u` and `%U` too, since a Windows program opens paths. The bulk rename tool gets paths there for the same reason.
+		- `%d`, `%D`, `%i`, and `%v` mean something to the shell as well, so a command with one of those and none of the 4 file codes still goes to the shell. `%c` is dropped, where Linux gives the program's name.
+		- A code counts only on its own, so a `%NAME%` is left as it was.
+		- A very long `%F` list is split over more than one start, since Windows caps a command line at 32767 characters.
+	- Swept: every place that reads a `%` in an Open With command: the launch, the line it builds, "Set as default", and the print verb filter, which only looks for `%2`. The sorted image list in nemo-mime-actions.c already looks for `%F` and `%U`, and now gets its one start on Windows.
+	- Verified: 20261226, ddqm2's and dbxjs's new checks fail on the old code under wine and pass after. Both tests pass natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
+	- Branch: dec26-2026120321281108
+	- Commit: 35f3e38d
+	- Acceptance signoff: Self-closed: ddqm2 and dbxjs fail before the fix and pass after, natively on b29w.
+	- Closed: 20261226-124652
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
 	- ID: 2026113013150002

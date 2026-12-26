@@ -223,8 +223,48 @@ nemo_associations_win32_friendly_name (const gchar *command)
 	return name;
 }
 
-/* %1 (and its spellings %l, %L, %*) become the file; %2 and up are printer
- * names and the like, which there is nothing to give.
+/* One of the desktop file field codes in @letters at @p, on its own rather than the start of a %NAME%. People type these in Open With (2026120321044944). */
+static gboolean
+is_field_code (const gchar *p,
+	       const gchar *letters)
+{
+	return p[1] != '\0' && strchr (letters, p[1]) != NULL &&
+	       !g_ascii_isalnum (p[2]) && p[2] != '_';
+}
+
+#define FILE_CODES  "fFuU"
+#define LIST_CODES  "FU"
+/* Nothing to give for these. The shell has a %d, %i and %v of its own, so those are only a desktop file's beside one of the codes above. */
+#define EMPTY_CODES "ckmnNdDiv"
+#define NEVER_SHELL "ckmnN"
+
+static gboolean
+is_file_place (const gchar *p)
+{
+	return (p[1] != '\0' && strchr ("1lL*", p[1]) != NULL) || is_field_code (p, FILE_CODES);
+}
+
+/* Whether @test says yes to any % in @command. A %% is only a percent sign. */
+static gboolean
+any_code (const gchar *command,
+	  gboolean   (*test) (const gchar *p))
+{
+	const gchar *p;
+
+	for (p = command; (p = strchr (p, '%')) != NULL; p++) {
+		if (p[1] == '%') {
+			p++;
+		} else if (test (p)) {
+			return TRUE;
+		}
+	}
+
+	return FALSE;
+}
+
+/* %1 (and its spellings %l, %L, %*) become the file, and so do %f, %F, %u and
+ * %U. %2 and up are printer names and the like, which there is nothing to give,
+ * and the same goes for the rest of a desktop file's codes.
  * Returns: (transfer full): free with g_free */
 gchar *
 nemo_associations_win32_command_for_file (const gchar *command,
@@ -238,7 +278,7 @@ nemo_associations_win32_command_for_file (const gchar *command,
 		if (*p == '%' && p[1] != '\0') {
 			gchar c = p[1];
 
-			if (c == '1' || c == 'l' || c == 'L' || c == '*') {
+			if (is_file_place (p)) {
 				gboolean quoted = p > command && p[-1] == '"' && p[2] == '"';
 
 				if (quoted) {
@@ -253,7 +293,7 @@ nemo_associations_win32_command_for_file (const gchar *command,
 
 			/* A dropped "%2" takes its quotes and the space before it along. Only
 			 * here, since a "" the command had of its own is an argument. */
-			if (g_ascii_isdigit (c)) {
+			if (g_ascii_isdigit (c) || is_field_code (p, EMPTY_CODES)) {
 				if (p > command && p[-1] == '"' && p[2] == '"' && out->len > 0) {
 					g_string_truncate (out, out->len - 1);
 					if (out->len > 0 && out->str[out->len - 1] == ' ') {
@@ -285,26 +325,35 @@ nemo_associations_win32_command_for_file (const gchar *command,
 /* Explorer's own handlers take things only the shell can supply - an item id
  * list as %I, for one. Those verbs are left to the shell to run. */
 static gboolean
-needs_the_shell (const gchar *command)
+is_shell_code (const gchar *p)
 {
-	const gchar *p;
-
-	for (p = command; (p = strchr (p, '%')) != NULL; p++) {
-		if (g_ascii_isalpha (p[1]) && p[1] != 'l' && p[1] != 'L') {
-			return TRUE;
-		}
-	}
-
-	return FALSE;
+	return g_ascii_isalpha (p[1]) && !is_file_place (p) && !is_field_code (p, NEVER_SHELL);
 }
 
-/* One process per file, its arguments handed over untouched: Windows programs
+static gboolean
+is_file_code (const gchar *p)
+{
+	return is_field_code (p, FILE_CODES);
+}
+
+static gboolean
+is_list_code (const gchar *p)
+{
+	return is_field_code (p, LIST_CODES);
+}
+
+/* Windows takes 32767 characters in a command line. This leaves room for the program and one more path. */
+#define LIST_ROOM 24000
+
+/* One process per file, or one for them all with %F or %U. The arguments are handed over untouched: Windows programs
  * parse their own, so re-quoting them through an argv would only lose backslashes. */
 gboolean
 nemo_associations_win32_launch (const gchar  *command,
 				GList        *locations,
 				GError      **error)
 {
+	gboolean for_shell = any_code (command, is_shell_code) && !any_code (command, is_file_code);
+	gboolean as_list = !for_shell && any_code (command, is_list_code);
 	GList *l;
 
 	for (l = locations; l != NULL; l = l->next) {
@@ -320,7 +369,21 @@ nemo_associations_win32_launch (const gchar  *command,
 
 		dir = g_path_get_dirname (path);
 
-		if (needs_the_shell (command)) {
+		/* The quotes around the place go around the whole list, so only the ones between are added. */
+		while (as_list && l->next != NULL && strlen (path) < LIST_ROOM) {
+			g_autofree gchar *next = g_file_get_path (G_FILE (l->next->data));
+			gchar *longer;
+
+			if (next == NULL) {
+				break;
+			}
+			longer = g_strconcat (path, "\" \"", next, NULL);
+			g_free (path);
+			path = longer;
+			l = l->next;
+		}
+
+		if (for_shell) {
 			started = nemo_launch_win32_open_path (path, dir, error);
 		} else {
 			gchar *line = nemo_associations_win32_command_for_file (command, path);
@@ -446,8 +509,7 @@ nemo_associations_win32_set_default (GAppInfo    *app,
 	/* Each branch above copied a string it had checked. */
 	g_assert (command != NULL);
 
-	if (strstr (command, "%1") == NULL && strstr (command, "%L") == NULL &&
-	    strstr (command, "%l") == NULL && strstr (command, "%*") == NULL) {
+	if (!any_code (command, is_file_place)) {
 		gchar *with_file = g_strconcat (command, " \"%1\"", NULL);
 
 		g_free (command);

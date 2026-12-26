@@ -359,6 +359,82 @@ check_open_with (void)
 	g_list_free_full (files, g_object_unref);
 }
 
+/* A desktop file's field codes, typed in Open With's custom command box, each start that program with the file (2026120321044944). Nothing opens these files by type. */
+static void
+check_open_with_field_codes (void)
+{
+	const char * const places[] = { "%f", "%F", "%u", "%U", "\"%f\"", "%f %c", "%i %f" };
+
+	for (guint i = 0; i < G_N_ELEMENTS (places); i++) {
+		g_autofree char *name = g_strdup_printf ("field code %u.nemo-no-type", i);
+		g_autofree char *out = g_build_filename (scratch, name, NULL);
+		g_autofree char *command = g_strdup_printf ("\"%s\" %s", dumper, places[i]);
+		GList *files = g_list_prepend (NULL, g_file_new_for_path (out));
+		GError *error = NULL;
+		gboolean ok = nemo_associations_win32_launch (command, files, &error);
+
+		check_started (places[i], ok, error, out, FALSE);
+		g_list_free_full (files, g_object_unref);
+	}
+}
+
+static char *
+wait_for_lines (const char *path, guint wanted)
+{
+	gint64 until = test_deadline (WAIT_SECONDS);
+	char *text = NULL;
+	guint n = 0;
+
+	while (n < wanted && g_get_monotonic_time () < until) {
+		g_usleep (50 * 1000);
+		g_clear_pointer (&text, g_free);
+		n = 0;
+		if (g_file_get_contents (path, &text, NULL, NULL)) {
+			for (const char *p = text; (p = strchr (p, '\n')) != NULL; p++) {
+				n++;
+			}
+		}
+	}
+	return text;
+}
+
+/* %F and %U take every file in one start, %f one file each. The batch file adds a line per start. */
+static void
+check_open_with_list (void)
+{
+	g_autofree char *batch = g_build_filename (scratch, "list.bat", NULL);
+	g_autofree char *list = g_build_filename (scratch, "list.txt", NULL);
+	g_autofree char *each = g_build_filename (scratch, "each.txt", NULL);
+	g_autofree char *one = g_build_filename (scratch, "one 1.nemo-no-type", NULL);
+	g_autofree char *two = g_build_filename (scratch, "two.nemo-no-type", NULL);
+	g_autofree char *command = g_strdup_printf ("\"%s\" list %%F", batch);
+	g_autofree char *command_each = g_strdup_printf ("\"%s\" each %%f", batch);
+	g_autofree char *got = NULL;
+	g_autofree char *got_each = NULL;
+	GList *files = g_list_append (g_list_append (NULL, g_file_new_for_path (one)), g_file_new_for_path (two));
+	GError *error = NULL;
+
+	check (g_file_set_contents (batch, "@>>\"%~dp0%1.txt\" echo [%~nx2][%~nx3]\r\n", -1, NULL));
+
+	check (nemo_associations_win32_launch (command, files, &error));
+	g_clear_error (&error);
+	got = wait_for_lines (list, 1);
+	/* The second list is only for time enough for a stray start of the first to show. */
+	check (nemo_associations_win32_launch (command_each, files, &error));
+	g_clear_error (&error);
+	got_each = wait_for_lines (each, 2);
+	g_clear_pointer (&got, g_free);
+	got = wait_for_lines (list, 1);
+
+	if (g_strcmp0 (got, "[one 1.nemo-no-type][two.nemo-no-type]\r\n") != 0) {
+		g_printerr ("FAIL: %%F: got %s\n", got != NULL ? got : "(nothing)");
+		failures++;
+	}
+	check (got_each != NULL && strstr (got_each, "[one 1.nemo-no-type][]") != NULL && strstr (got_each, "[two.nemo-no-type][]") != NULL);
+
+	g_list_free_full (files, g_object_unref);
+}
+
 /* A file opened with whatever its type opens with. Not a .bat: a user can have those open in an editor, or in a program that is gone. */
 static void
 check_open_by_type (void)
@@ -456,6 +532,8 @@ main (int argc, char *argv[])
 	check_spawn ();
 	check_run ();
 	check_open_with ();
+	check_open_with_field_codes ();
+	check_open_with_list ();
 	check_open_by_type ();
 	check_new_copy ();
 	check_no_current_folder ();

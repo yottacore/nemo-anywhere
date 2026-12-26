@@ -49,6 +49,12 @@ test_substitution (void)
 	command_becomes ("no placeholder: the file is appended", "\"C:\\App\\app.exe\"", "C:\\x.doc", "\"C:\\App\\app.exe\" \"C:\\x.doc\"");
 	command_becomes ("%% and %L", "app.exe --rate=100%% %L", "C:\\x.doc", "app.exe --rate=100% \"C:\\x.doc\"");
 	command_becomes ("an empty argument of its own stays", "cmd.exe /c start \"\" \"%1\"", "C:\\x.doc", "cmd.exe /c start \"\" \"C:\\x.doc\"");
+	command_becomes ("bare %f is quoted", "\"C:\\App\\app.exe\" %f", "C:\\Docs\\a b.txt", "\"C:\\App\\app.exe\" \"C:\\Docs\\a b.txt\"");
+	command_becomes ("quoted %F takes the path", "app.exe \"%F\" -x", "C:\\Docs\\a b.txt", "app.exe \"C:\\Docs\\a b.txt\" -x");
+	command_becomes ("%u and %U take the path too", "app.exe --a=%u %U", "C:\\x.doc", "app.exe --a=\"C:\\x.doc\" \"C:\\x.doc\"");
+	command_becomes ("%c and \"%k\" fall away", "app.exe \"%k\" %f %c", "C:\\x.doc", "app.exe \"C:\\x.doc\" ");
+	command_becomes ("%%f is a percent sign and an f", "app.exe %%f %f", "C:\\x.doc", "app.exe %f \"C:\\x.doc\"");
+	command_becomes ("a longer name isn't a field code", "app.exe %full% %1", "C:\\x.doc", "app.exe %full% \"C:\\x.doc\"");
 	command_becomes ("only the dropped %2 goes", "app.exe \"%2\" \"\" %1", "C:\\x.doc", "app.exe \"\" \"C:\\x.doc\"");
 }
 
@@ -141,6 +147,17 @@ test_command_for_app (void)
 		expect (nemo_associations_win32_command_of (app) == NULL, "it is not one of ours");
 		expect (nemo_associations_win32_command_for_app (app) != NULL,
 		       "and it still answers with a command line");
+		g_object_unref (app);
+	}
+
+	/* As typed in the custom command box. */
+	app = g_app_info_create_from_commandline ("\"C:\\Windows\\notepad.exe\" %f", "notepad.exe", G_APP_INFO_CREATE_NONE, NULL);
+	expect (app != NULL, "one can be made with a field code");
+	if (app != NULL) {
+		check_str ("and the field code is still there", nemo_associations_win32_command_for_app (app), "\"C:\\Windows\\notepad.exe\" %f");
+		expect (nemo_associations_win32_set_default (app, ".qqq"), "it can be the default");
+		check_str ("with one place for the file", nemo_associations_win32_get_override (".qqq"), "\"C:\\Windows\\notepad.exe\" %f");
+		nemo_associations_win32_set_override (".qqq", NULL);
 		g_object_unref (app);
 	}
 

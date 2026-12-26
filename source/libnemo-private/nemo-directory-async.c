@@ -3068,7 +3068,6 @@ mime_list_one (MimeListState *state,
 	const char *mime_type;
 	
 	if (should_skip_file (NULL, info)) {
-		g_object_unref (info);
 		return;
 	}
 
@@ -3244,7 +3243,11 @@ mime_list_start (NemoDirectory *directory,
 	
 	/* The listing's own rule for links, so one onto a share counts as a link rather than going there. */
 	nemo_enumerate_listing_async (location,
-				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
+				      G_FILE_ATTRIBUTE_STANDARD_NAME ","
+				      G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN ","
+				      G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP ","
+				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE ","
+				      G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
 				      G_PRIORITY_LOW,
 				      state->cancellable,
 				      list_mime_enum_callback,
