@@ -3046,11 +3046,6 @@ msgid ""
 "Street, Fifth Floor, Boston, MA 02110-1301 USA"
 msgstr ""
 
-#: src/nemo-window-menus.c:334
-msgid ""
-"Nemo lets you organize files and folders, both on your computer and online."
-msgstr ""
-
 #: src/nemo-window-menus.c:395
 #, c-format
 msgid ""

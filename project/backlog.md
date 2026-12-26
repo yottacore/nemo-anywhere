@@ -550,7 +550,7 @@ Round target: rc.1
 - Help|About: Remove the entire blurb "Nemo Anywhere lets you organize files and folders, both on your computer and online."
 	- ID: 2026120716043800
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Critical
 	- Opened: 20261207-160438
 	- Opened by: t00mietum
@@ -561,7 +561,14 @@ Round target: rc.1
 		- Also make sure it doesn't say "and online" anywhere else, especially public-facing docs. It doesn't organize files "online".
 	- Progress log:
 		- 20261207: the blurb is only in the About dialog's comment text, in `nemo-window-menus.c`, plus an older "Nemo lets you..." copy in `nemo.pot`. No doc says "and online".
-	- Test case: none yet.
+	- Actual fix: the sentence is out of the About dialog, which keeps the running time. The old copy of it is out of `nemo.pot`.
+	- Swept: the source, docs, desktop files, installers, package description, and the Windows version info, for "and online" and "lets you organize". There is no appdata file. The desktop files say "Access and organize files", which makes no claim about online.
+	- Branch: dec26-2026120716043800
+	- Commit: f3efe767
+	- Test case: none, a removed sentence.
+	- Acceptance signoff: Self-closed: a removal of the sentence named.
+	- Closed reason: Done
+	- Closed: 20261226-113152
 
 - Code review 20261128.
 	- ID: 2026112815520000
@@ -890,7 +897,7 @@ Round target: rc.1
 - Help|About: More space between last line of text, and the buttons.
 	- ID: 2026120716043801
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261207-160438
 	- Opened by: t00mietum
@@ -898,7 +905,16 @@ Round target: rc.1
 	- Target version: rc.1
 	- Requirements:
 		- Before the next cut.
-	- Test case: none yet.
+	- Decisions:
+		- 18 px more, under the pages of the dialog, so 25 px in all where there were 7. The Credits and License pages get the same. A different amount is a one-number change.
+	- Actual fix: `eel_gtk_about_dialog_space_buttons` adds the margin, and About calls it.
+	- Branch: dec26-2026120716043800
+	- Commit: f3efe767
+	- Test case: dh54a, About button spacing test.
+	- Verified: 20261226, Linux. dh54a fails with no added margin, at a 7 px gap, and passes with it.
+	- Acceptance signoff: Self-closed: compared before and after on a stand-in dialog, and dh54a holds the gap.
+	- Closed reason: Done
+	- Closed: 20261226-113152
 
 - Decode .ico files, and other common formats.
 	- ID: 2026121615494400

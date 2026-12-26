@@ -993,6 +993,25 @@ eel_gtk_tabs_keep_focus_off_within (GtkWidget *container)
     gtk_container_forall (GTK_CONTAINER (container), tabs_within_cb, NULL);
 }
 
+static void
+about_pages_cb (GtkWidget *widget, gpointer data)
+{
+    if (GTK_IS_STACK (widget)) {
+        gtk_widget_set_margin_bottom (widget, 18);
+    } else if (GTK_IS_CONTAINER (widget)) {
+        gtk_container_forall (GTK_CONTAINER (widget), about_pages_cb, data);
+    }
+}
+
+// GTK leaves the last line of About nearly touching the buttons, and its pages can't be reached by name.
+void
+eel_gtk_about_dialog_space_buttons (GtkWidget *about)
+{
+    g_return_if_fail (GTK_IS_ABOUT_DIALOG (about));
+
+    gtk_container_forall (GTK_CONTAINER (about), about_pages_cb, NULL);
+}
+
 // Whether the toplevel's focus is on this widget or inside it.
 gboolean
 eel_gtk_focus_is_within (GtkWidget *container)

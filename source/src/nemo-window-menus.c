@@ -397,17 +397,12 @@ action_about_nemo_callback (G_GNUC_UNUSED GtkAction *action,
 	gchar *license_trans;
 	gchar *uptime;
 	gchar *running;
-	gchar *comments;
 
 	license_trans = g_strjoin ("\n\n", _(license[0]), _(license[1]),
 					     _(license[2]), _(license[3]), NULL);
 
 	uptime = nemo_format_uptime (nemo_get_uptime_seconds ());
 	running = g_strdup_printf (_("Running for %s."), uptime);
-	comments = g_strconcat (_("Nemo Anywhere lets you organize "
-				  "files and folders, both on "
-				  "your computer and online."),
-				"\n\n", running, NULL);
 
 	about = g_object_new (GTK_TYPE_ABOUT_DIALOG,
 			       "program-name", _("Nemo Anywhere"),
@@ -415,7 +410,7 @@ action_about_nemo_callback (G_GNUC_UNUSED GtkAction *action,
 			       "copyright", "Copyright \xc2\xa9 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu)\n"
 					    "Upstream code Copyrights \xc2\xa9 Nemo authors",
 			       "website", "https://github.com/yottacore/nemo-anywhere",
-			       "comments", comments,
+			       "comments", running,
 			       "license", license_trans,
 			       "wrap-license", TRUE,
 			      "logo-icon-name", "nemo-anywhere",
@@ -427,10 +422,10 @@ action_about_nemo_callback (G_GNUC_UNUSED GtkAction *action,
 	g_signal_connect (about, "activate-link", G_CALLBACK (about_link_activated), NULL);
 	g_signal_connect (about, "response", G_CALLBACK (gtk_widget_destroy), NULL);
 	eel_gtk_tabs_keep_focus_off_within (about);
+	eel_gtk_about_dialog_space_buttons (about);
 	gtk_window_present (GTK_WINDOW (about));
 
 	g_free (license_trans);
-	g_free (comments);
 	g_free (running);
 	g_free (uptime);
 }

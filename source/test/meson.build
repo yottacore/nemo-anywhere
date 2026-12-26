@@ -826,6 +826,15 @@ test('ddxet Tabs take no focus helper test',
   is_parallel: not is_windows,
 )
 
+test('dh54a About button spacing test',
+  executable('test-eel-about-spacing',
+    [ 'test-eel-about-spacing.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
+)
+
 test('dd2sk Row hover tint test',
   executable('test-nemo-row-hover',
     [ 'test-nemo-row-hover.c' ],
