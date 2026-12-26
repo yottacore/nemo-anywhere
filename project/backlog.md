@@ -100,7 +100,7 @@ Round target: rc.1
 	- Swept: 7-Zip and rar are the only programs that write archives, and both go through one reader of their warnings. The run for kept links is only handed links.
 	- Verified: 20261226, dbj83 and dbhae fail with the fix taken out and pass with it, with the real 7-Zip and rar on Linux. dbhae passes under wine with lines as Windows prints them. Windows with the real programs isn't checked, which is 2026122614040452.
 	- Branch: dec26-2026122417192949
-	- Commit: a4a26cb3
+	- Commit: 68049e56
 	- Test case: dbj83, Archive job test, check_locked_pick. dbhae, Archive options test, check_skipped_links.
 	- Acceptance signoff: Self-closed: the archive is kept and the folder named, as the item asks, and dbj83 pins it.
 	- Closed reason: Done
@@ -417,7 +417,7 @@ Round target: rc.1
 	- Swept: the other formats the library writes keep the bytes. A link's target goes into a 7z unchanged. 7-Zip itself keeps such a name inside a picked folder, and a picked one is 2026122614035471.
 	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. The other archive tests pass.
 	- Branch: dec26-2026122417192949
-	- Commit: a4a26cb3
+	- Commit: 68049e56
 	- Test case: dbj83, Archive job test, check_name_not_utf8 and check_folder_not_utf8.
 	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
 	- Closed reason: Done
@@ -521,7 +521,7 @@ Round target: rc.1
 	- Swept: the 5 formats the library writes. A 7z filled up the same way. They all go through one place.
 	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. dbhae, ddn4x, dd42v, dfy75, dbj6x, ddn29, ddx6z, dcwjb, and ddav1 pass. The analyzers find nothing in the changed files.
 	- Branch: dec26-2026122417192949
-	- Commit: a4a26cb3
+	- Commit: 68049e56
 	- Test case: dbj83, Archive job test, check_shrinks: a file cut short after the pre-scan, in each format, with and without deleting the originals.
 	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
 	- Closed reason: Done
