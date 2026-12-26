@@ -691,7 +691,7 @@ Round target: rc.1
 	- Swept: every caller of the skip test in nemo-directory-async.c. The item count and the deep count ask for the name and both flags, and neither frees an info it skips. The folder load asks for everything.
 	- Verified: 20261226, dbnf4 fails on the old code under wine, and again with only the names and flags added. ddhtb crashes with only those added. Both pass after. dbnf4 passes natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
 	- Branch: dec26-2026120321281108
-	- Commit: 35f3e38d
+	- Commit: c7368e7b
 	- Acceptance signoff: Self-closed: dbnf4 fails before the fix and passes after, natively on b29w too.
 	- Closed: 20261226-124652
 
@@ -722,7 +722,7 @@ Round target: rc.1
 	- Swept: every place that reads a `%` in an Open With command: the launch, the line it builds, "Set as default", and the print verb filter, which only looks for `%2`. The sorted image list in nemo-mime-actions.c already looks for `%F` and `%U`, and now gets its one start on Windows.
 	- Verified: 20261226, ddqm2's and dbxjs's new checks fail on the old code under wine and pass after. Both tests pass natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
 	- Branch: dec26-2026120321281108
-	- Commit: 35f3e38d
+	- Commit: c7368e7b
 	- Acceptance signoff: Self-closed: ddqm2 and dbxjs fail before the fix and pass after, natively on b29w.
 	- Closed: 20261226-124652
 
