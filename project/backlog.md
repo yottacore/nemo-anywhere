@@ -453,6 +453,7 @@ Round target: rc.1
 	- Decisions:
 		- a socket, pipe, or device is named too, since it isn't in the archive either. Extract still says nothing about those. If a folder with sockets in it makes the warning a nuisance, they can be taken out of it.
 		- when the job also fails, only the error shows, as for links left out. So with one archive per item, a folder missing from an archive that did get made isn't named then.
+	- Commit: b1f73ae1
 
 - The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
 	- ID: 2026122416273484
