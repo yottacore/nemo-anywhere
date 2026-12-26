@@ -19,6 +19,11 @@
 #else
 #include <windows.h>
 #endif
+#ifdef __linux__
+#include <linux/capability.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
 
 #include "arc-entry.h"
 #include "arc-extract.h"
@@ -1816,6 +1821,267 @@ check_staged_junction (void)
 
 #endif
 
+#ifdef __linux__
+
+/* Root here, and in what it starts, is held to folder modes from now on, like anyone else. */
+static gboolean
+drop_root_overrides (void)
+{
+	const guint32 drop = (1u << CAP_DAC_OVERRIDE) | (1u << CAP_DAC_READ_SEARCH);
+	struct __user_cap_header_struct header = { _LINUX_CAPABILITY_VERSION_3, 0 };
+	struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = { { 0 } };
+
+	if (prctl (PR_CAPBSET_DROP, CAP_DAC_OVERRIDE, 0, 0, 0) != 0 || prctl (PR_CAPBSET_DROP, CAP_DAC_READ_SEARCH, 0, 0, 0) != 0 ||
+	    syscall (SYS_capget, &header, data) != 0) {
+		return FALSE;
+	}
+	data[0].effective &= ~drop;
+	data[0].permitted &= ~drop;
+	data[0].inheritable &= ~drop;
+	return syscall (SYS_capset, &header, data) == 0;
+}
+
+#endif
+
+#ifndef G_OS_WIN32
+
+static void
+set_mode (const char *rel,
+	  int         mode)
+{
+	char *path = at (rel);
+
+	check (g_chmod (path, mode) == 0);
+	g_free (path);
+}
+
+/* A program sets a folder's mode in staging too, and a read-only one kept its files from being moved out, and a second try from writing in it (2026122418395504). Names readable and data locked, so rar takes over. Last, since it gives up root's way past modes. */
+static void
+check_staged_read_only_folder (void)
+{
+	static const char * const wrong_then_right[] = { "wrong", "secret", NULL };
+	char *rar = g_find_program_in_path ("rar");
+	char *argv[] = { rar, (char *) "a", (char *) "-psecret", (char *) "-r", (char *) "ro.rar", (char *) "d", NULL };
+	char *archive = at ("ro-src/ro.rar");
+
+	if (rar == NULL) {
+		g_print ("# no rar command here, a read-only folder in a rar isn't checked\n");
+		g_free (archive);
+		return;
+	}
+#ifdef __linux__
+	if (geteuid () == 0) {
+		check (drop_root_overrides ());
+	}
+#endif
+
+	make_dir ("ro-src/d/deep");
+	put ("ro-src/d/in.txt", "locked text");
+	put ("ro-src/d/deep/er.txt", "further in");
+	set_mode ("ro-src/d/deep", 0500);
+	set_mode ("ro-src/d", 0555);
+	check (run_in ("ro-src", argv));
+
+	make_dir ("ro-right");
+	password_given = "secret";
+	passwords_asked = 0;
+	check (run_extract (archive, "ro-right", NULL));
+	check (passwords_asked == 1);
+	check (errors_shown == 0);
+	check (holds ("ro-right/d/in.txt", "locked text"));
+	check (holds ("ro-right/d/deep/er.txt", "further in"));
+	check (dir_is ("ro-right/d", 0555, 0));
+	check (dir_is ("ro-right/d/deep", 0500, 0));
+	check (lists ("ro-right", "d"));
+
+	make_dir ("ro-again");
+	password_list = wrong_then_right;
+	passwords_asked = 0;
+	check (run_extract (archive, "ro-again", NULL));
+	password_list = NULL;
+	check (passwords_asked == 2);
+	check (holds ("ro-again/d/in.txt", "locked text"));
+	check (dir_is ("ro-again/d", 0555, 0));
+	check (lists ("ro-again", "d"));
+
+	/* Giving up leaves no staging behind. */
+	make_dir ("ro-never");
+	password_given = "wrong";
+	passwords_asked = 0;
+	check (!run_extract (archive, "ro-never", NULL));
+	password_given = NULL;
+	check (errors_shown == 1);
+	check (lists ("ro-never", ""));
+
+	/* So the scratch folder can go. */
+	set_mode ("ro-src/d", 0755);
+	set_mode ("ro-src/d/deep", 0755);
+	if (is_real_dir ("ro-right/d/deep")) {
+		set_mode ("ro-right/d", 0755);
+		set_mode ("ro-right/d/deep", 0755);
+	}
+	if (is_real_dir ("ro-again/d")) {
+		set_mode ("ro-again/d", 0755);
+	}
+	if (is_real_dir ("ro-again/d/deep")) {
+		set_mode ("ro-again/d/deep", 0755);
+	}
+
+	g_free (archive);
+	g_free (rar);
+}
+
+#endif
+
+/* rar a -oi:1 -m0 of a.txt, b.txt and d/c.txt, all with the same text, then empty.txt and z.txt. b.txt and d/c.txt are kept as a.txt's name. Kept here so it needs no rar. */
+static const guint8 copies_rar[] = {
+	0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00, 0xc1, 0xdf, 0x5f, 0x56, 0x03, 0x01, 0x04, 0x00,
+	0xdf, 0x0e, 0xde, 0x98, 0x1b, 0x02, 0x02, 0x93, 0x00, 0x06, 0x93, 0x00, 0xa4, 0x83, 0x02, 0xa5,
+	0x35, 0x57, 0x69, 0x69, 0x2a, 0xdd, 0x15, 0x80, 0x00, 0x01, 0x05, 0x61, 0x2e, 0x74, 0x78, 0x74,
+	0x74, 0x68, 0x65, 0x20, 0x73, 0x61, 0x6d, 0x65, 0x20, 0x74, 0x65, 0x78, 0x74, 0x20, 0x74, 0x77,
+	0x69, 0x63, 0x65, 0x03, 0x4e, 0xf4, 0xe3, 0x24, 0x02, 0x03, 0x0a, 0x00, 0x06, 0x13, 0x80, 0x83,
+	0x02, 0xa6, 0xf3, 0x43, 0x68, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x01, 0x05, 0x62, 0x2e, 0x74,
+	0x78, 0x74, 0x09, 0x05, 0x05, 0x00, 0x05, 0x61, 0x2e, 0x74, 0x78, 0x74, 0x21, 0x00, 0xb8, 0x36,
+	0x26, 0x02, 0x03, 0x0a, 0x00, 0x06, 0x13, 0xa0, 0x83, 0x02, 0xa6, 0xf3, 0x43, 0x68, 0x00, 0x00,
+	0x00, 0x00, 0x80, 0x00, 0x01, 0x07, 0x64, 0x2f, 0x63, 0x2e, 0x74, 0x78, 0x74, 0x09, 0x05, 0x05,
+	0x00, 0x05, 0x61, 0x2e, 0x74, 0x78, 0x74, 0x9c, 0x8a, 0x7c, 0x4d, 0x1f, 0x02, 0x02, 0x80, 0x00,
+	0x06, 0x80, 0x00, 0xa4, 0x83, 0x02, 0x00, 0xb9, 0x55, 0x69, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00,
+	0x01, 0x09, 0x65, 0x6d, 0x70, 0x74, 0x79, 0x2e, 0x74, 0x78, 0x74, 0x39, 0xd0, 0x75, 0xdd, 0x1b,
+	0x02, 0x02, 0x88, 0x00, 0x06, 0x88, 0x00, 0xa4, 0x83, 0x02, 0x00, 0xb9, 0x55, 0x69, 0x71, 0xe4,
+	0x5c, 0x6b, 0x80, 0x00, 0x01, 0x05, 0x7a, 0x2e, 0x74, 0x78, 0x74, 0x6c, 0x61, 0x73, 0x74, 0x20,
+	0x6f, 0x6e, 0x65, 0xc6, 0x94, 0xa3, 0x2a, 0x11, 0x02, 0x02, 0x00, 0x03, 0x00, 0xed, 0x83, 0x01,
+	0x00, 0xb9, 0x55, 0x69, 0x80, 0x00, 0x01, 0x01, 0x64, 0x1d, 0x77, 0x56, 0x51, 0x03, 0x05, 0x04,
+	0x00,
+};
+
+/* a.txt and b.txt again, with rar's -tsa and times that aren't whole seconds. libarchive 3.7.4 reads that wrong, and gives b.txt a size and no data. */
+static const guint8 copy_with_times_rar[] = {
+	0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00, 0xc1, 0xdf, 0x5f, 0x56, 0x03, 0x01, 0x04, 0x00,
+	0x17, 0xdd, 0xe8, 0x92, 0x2b, 0x02, 0x03, 0x13, 0x93, 0x00, 0x04, 0x93, 0x00, 0xa4, 0x83, 0x02,
+	0x69, 0x2a, 0xdd, 0x15, 0x80, 0x00, 0x01, 0x05, 0x61, 0x2e, 0x74, 0x78, 0x74, 0x12, 0x03, 0x1b,
+	0xa5, 0x35, 0x57, 0x69, 0xa5, 0x35, 0x57, 0x69, 0x15, 0xcd, 0x5b, 0x07, 0x15, 0xcd, 0x5b, 0x07,
+	0x74, 0x68, 0x65, 0x20, 0x73, 0x61, 0x6d, 0x65, 0x20, 0x74, 0x65, 0x78, 0x74, 0x20, 0x74, 0x77,
+	0x69, 0x63, 0x65, 0xc2, 0x5a, 0xda, 0x65, 0x33, 0x02, 0x03, 0x1d, 0x00, 0x04, 0x13, 0x80, 0x83,
+	0x02, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x01, 0x05, 0x62, 0x2e, 0x74, 0x78, 0x74, 0x12, 0x03,
+	0x1b, 0xa6, 0xf3, 0x43, 0x68, 0xa6, 0xf3, 0x43, 0x68, 0x00, 0x65, 0xcd, 0x1d, 0x00, 0x65, 0xcd,
+	0x1d, 0x09, 0x05, 0x05, 0x00, 0x05, 0x61, 0x2e, 0x74, 0x78, 0x74, 0x1d, 0x77, 0x56, 0x51, 0x03,
+	0x05, 0x04, 0x00,
+};
+
+/* Where b.txt's block has its checksum, and the first letter of the name it's a copy of. */
+#define COPY_CHECKSUM_AT 0x43
+#define COPY_NAME_AT 0x67
+
+#define COPIED_TEXT "the same text twice"
+
+static gboolean
+dated (const char *rel,
+       time_t      mtime)
+{
+	char *path = at (rel);
+	GStatBuf info = { 0 };
+	gboolean same = g_stat (path, &info) == 0 && info.st_mtime == mtime;
+
+	g_free (path);
+	return same;
+}
+
+/* A file rar keeps as a copy of an earlier one came out empty, with nothing said (2026122418312995). */
+static void
+check_rar_copies (void)
+{
+	static const Answer skip_a[] = { { "a.txt", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL }, { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	static const Answer rename_a[] = { { "a.txt", ARC_CONFLICT_AUTO_RENAME, FALSE, FALSE, NULL }, { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	static const Answer replace_b[] = { { "b.txt", ARC_CONFLICT_REPLACE, FALSE, FALSE, NULL }, { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	static const guint8 lost_checksum[] = { 0x81, 0xd9, 0x14, 0x83 };
+	const time_t b_date = 1749283750;	/* 2025-06-07 08:09:10 UTC */
+	guint8 lost[sizeof copies_rar];
+	char *archive = at ("copies.rar");
+	char *lost_archive = at ("lost.rar");
+	char *times_archive = at ("times.rar");
+	guint programs = programs_started;
+
+	check (g_file_set_contents (archive, (const char *) copies_rar, sizeof copies_rar, NULL));
+
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+
+	make_dir ("copies");
+	check (run_extract (archive, "copies", NULL));
+	check (errors_shown == 0);
+	check (holds ("copies/a.txt", COPIED_TEXT));
+	check (holds ("copies/b.txt", COPIED_TEXT));
+	check (holds ("copies/d/c.txt", COPIED_TEXT));
+	check (holds ("copies/empty.txt", ""));
+	check (holds ("copies/z.txt", "last one"));
+	check (dated ("copies/b.txt", b_date));
+	check (dated ("copies/d/c.txt", b_date));
+#ifndef G_OS_WIN32
+	check (dir_is ("copies/b.txt", 0600, b_date));
+	check (dir_is ("copies/d/c.txt", 0640, b_date));
+#endif
+	check (lists ("copies", "a.txt b.txt d empty.txt z.txt"));
+
+	/* With a.txt skipped, the copies are still the archive's, not the old file's. */
+	make_dir ("copies-skip");
+	put ("copies-skip/a.txt", "my own words");
+	check (run_extract (archive, "copies-skip", skip_a));
+	check (conflicts_asked == 1);
+	check (errors_shown == 0);
+	check (holds ("copies-skip/a.txt", "my own words"));
+	check (holds ("copies-skip/b.txt", COPIED_TEXT));
+	check (holds ("copies-skip/d/c.txt", COPIED_TEXT));
+	check (holds ("copies-skip/empty.txt", ""));
+	check (dated ("copies-skip/b.txt", b_date));
+	check (lists ("copies-skip", "a.txt b.txt d empty.txt z.txt"));
+
+	check (g_file_set_contents (times_archive, (const char *) copy_with_times_rar, sizeof copy_with_times_rar, NULL));
+	make_dir ("copies-times");
+	check (run_extract (times_archive, "copies-times", NULL));
+	check (errors_shown == 0);
+	check (holds ("copies-times/b.txt", COPIED_TEXT));
+	check (dated ("copies-times/b.txt", b_date));
+	make_dir ("copies-times-skip");
+	put ("copies-times-skip/a.txt", "my own words");
+	check (run_extract (times_archive, "copies-times-skip", skip_a));
+	check (holds ("copies-times-skip/b.txt", COPIED_TEXT));
+	check (lists ("copies-times-skip", "a.txt b.txt"));
+
+	make_dir ("copies-rename");
+	put ("copies-rename/a.txt", "my own words");
+	check (run_extract (archive, "copies-rename", rename_a));
+	check (holds ("copies-rename/a.txt", "my own words"));
+	check (holds ("copies-rename/a (1).txt", COPIED_TEXT));
+	check (holds ("copies-rename/b.txt", COPIED_TEXT));
+
+	make_dir ("copies-replace");
+	put ("copies-replace/b.txt", "my own words");
+	check (run_extract (archive, "copies-replace", replace_b));
+	check (conflicts_asked == 1);
+	check (holds ("copies-replace/b.txt", COPIED_TEXT));
+	check (lists ("copies-replace", "a.txt b.txt d empty.txt z.txt"));
+
+	/* A copy of q.txt, which isn't in the archive but is on disk. */
+	memcpy (lost, copies_rar, sizeof lost);
+	memcpy (lost + COPY_CHECKSUM_AT, lost_checksum, sizeof lost_checksum);
+	lost[COPY_NAME_AT] = 'q';
+	check (g_file_set_contents (lost_archive, (const char *) lost, sizeof lost, NULL));
+	make_dir ("copies-lost");
+	put ("copies-lost/q.txt", "my own words");
+	check (!run_extract (lost_archive, "copies-lost", NULL));
+	check (errors_shown == 1);
+	check (last_details != NULL && strstr (last_details, "\"b.txt\" is stored as a copy") != NULL);
+	check (lists ("copies-lost", "a.txt q.txt"));
+	check (programs_started == programs);
+
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+
+	g_free (times_archive);
+	g_free (lost_archive);
+	g_free (archive);
+}
+
 int
 main (G_GNUC_UNUSED int argc,
       G_GNUC_UNUSED char **argv)
@@ -1878,6 +2144,10 @@ main (G_GNUC_UNUSED int argc,
 	check_program_error_reads ();
 #ifndef G_OS_WIN32
 	check_program_says_a_lot ();
+#endif
+	check_rar_copies ();
+#ifndef G_OS_WIN32
+	check_staged_read_only_folder ();
 #endif
 
 	g_free (last_details);

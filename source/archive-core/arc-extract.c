@@ -31,6 +31,7 @@
 #include "arc-command.h"
 #include "arc-entry.h"
 #include "arc-extract-names.h"
+#include "arc-rar-copy.h"
 #include "arc-tool.h"
 #include "arc-verify.h"
 #include "arc-writer.h"
@@ -87,7 +88,11 @@ struct _ArcExtract {
 	GHashTable         *hollow;		/* char * -> GPtrArray of char *, both paths in the archive */
 	/* Counts every Replace that cleared a place, the only way a folder in dir_map can stop being one. dir_for_rel checks a folder again once this has moved on since it last did (2026112815520001). */
 	guint               removals;
-	char               *current_name;	/* the archive being read */
+	GFile              *current_file;	/* the archive being read, one of archives */
+	char               *current_name;
+	/* Files whose data wasn't written, by their path in the archive, so a rar's copy of one isn't made from what's on disk under its name. */
+	GHashTable         *passed_over;
+	gboolean            reading_again;	/* for the data of one of those */
 
 	/* An answer the user asked to have applied to every conflict. */
 	gboolean            have_default;
@@ -1042,18 +1047,25 @@ write_entry_data (ExtractJob     *job,
 	return ok;
 }
 
-/* Nothing after the link can be read, so a command takes the archive over,
-   whatever is on disk already. */
-static ExtractResult
-stopped_at_long_link (ExtractJob           *job,
-		      struct archive_entry *entry)
+/* An entry's path, cleaned. NULL when nothing usable is left. Returns: (transfer full) */
+static char *
+entry_rel (struct archive_entry *entry)
 {
 	const char *path = archive_entry_pathname_utf8 (entry);
 
 	if (path == NULL) {
 		path = archive_entry_pathname (entry);
 	}
-	job->stopped_at = path != NULL ? arc_extract_sanitize_path (path) : NULL;
+	return path != NULL ? arc_extract_sanitize_path (path) : NULL;
+}
+
+/* Nothing after the link can be read, so a command takes the archive over,
+   whatever is on disk already. */
+static ExtractResult
+stopped_at_long_link (ExtractJob           *job,
+		      struct archive_entry *entry)
+{
+	job->stopped_at = entry_rel (entry);
 	if (job->stopped_at == NULL) {
 		job->stopped_at = g_strdup ("");
 	}
@@ -1341,6 +1353,26 @@ finish_data (ExtractJob           *job,
 	g_free (linked_rel);
 }
 
+/* The file entry is a copy of, if it's one rar kept that way and what it copies was already read. size gets its length. NULL while reading for an earlier copy, since rar never copies a copy, and a made-up chain of them could go on for as long as the archive. Returns: (transfer full) */
+static char *
+rar_copied_rel (ExtractJob           *job,
+		struct archive       *a,
+		struct archive_entry *entry,
+		const char           *rel,
+		guint64              *size)
+{
+	char *copied = job->reading_again ? NULL : arc_rar_copied_from (a, entry, job->current_file, size, job->cancellable);
+	char *copied_rel = copied != NULL ? arc_extract_sanitize_path (copied) : NULL;
+
+	g_free (copied);
+	if (copied_rel != NULL && (strcmp (copied_rel, rel) == 0 || !g_hash_table_contains (job->handled, copied_rel))) {
+		g_clear_pointer (&copied_rel, g_free);
+	}
+	return copied_rel;
+}
+
+static ExtractResult place_rar_copy (ExtractJob *job, struct archive_entry *entry, const char *rel, const char *copied_rel, guint64 size);
+
 static ExtractResult
 place_data (ExtractJob           *job,
 	    struct archive       *a,
@@ -1357,6 +1389,17 @@ place_data (ExtractJob           *job,
 	/* Before anything is asked about the name, since a program that takes over would ask again. */
 	block.still = !hard_link && is_rar_format (a) ? entry_size (entry) : 0;
 	read_block (a, &block);
+	/* With access times in the rar too, the library misses that it's a copy, and gives it a size. */
+	if (block_unreadable (&block) && is_rar_format (a)) {
+		guint64 size = 0;
+		char *copied_rel = rar_copied_rel (job, a, entry, rel, &size);
+
+		if (copied_rel != NULL) {
+			result = place_rar_copy (job, entry, rel, copied_rel, size);
+			g_free (copied_rel);
+			return result;
+		}
+	}
 	if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
 		return stopped_at_data (job, a, entry, rel);
 	}
@@ -1367,6 +1410,8 @@ place_data (ExtractJob           *job,
 
 	target = target_for_entry (job, rel, ENTRY_FILE, entry_size (entry), entry_mtime (entry));
 	if (target == NULL) {
+		/* cppcheck-suppress leakNoVarFunctionCall ; passed_over owns its keys and frees them */
+		g_hash_table_add (job->passed_over, g_strdup (rel));
 		return EXTRACT_OK;
 	}
 
@@ -1384,21 +1429,108 @@ place_data (ExtractJob           *job,
 	return result;
 }
 
+/* A program may still find it. With none, this is what's said, since an empty file would pass for the real one. */
+static ExtractResult
+stopped_at_rar_copy (ExtractJob *job,
+		     const char *rel)
+{
+	job->stopped_at = g_strdup (rel);
+	job->library_error = g_strdup_printf (_("\"%s\" is stored as a copy of another file in the archive, and that one couldn't be found."), rel);
+	g_hash_table_remove (job->handled, rel);
+
+	return EXTRACT_UNSUPPORTED;
+}
+
+/* The copied file isn't on disk, so its data is read out of the archive again, from the start. entry is the copy's, for its date and mode. */
+static ExtractResult
+read_copied_again (ExtractJob           *job,
+		   const char           *copied_rel,
+		   struct archive_entry *entry,
+		   const char           *rel)
+{
+	StreamSource src;
+	ExtractResult result = EXTRACT_OK;
+	struct archive *a = open_archive (job, job->current_file, &src, &result);
+	struct archive_entry *copied = NULL;
+	gboolean found = FALSE;
+
+	while (a != NULL && !found && !job_aborted (job)) {
+		int next = archive_read_next_header (a, &copied);
+		char *found_rel;
+
+		if (next == ARCHIVE_EOF || next < ARCHIVE_WARN) {
+			break;
+		}
+		found_rel = entry_rel (copied);
+		found = g_strcmp0 (found_rel, copied_rel) == 0 && archive_entry_filetype (copied) == AE_IFREG && !arc_rar_is_copy (a, copied);
+		g_free (found_rel);
+	}
+
+	if (found) {
+		archive_entry_set_mtime (copied, (time_t) entry_mtime (entry), 0);
+		archive_entry_set_perm (copied, archive_entry_perm (entry));
+		job->reading_again = TRUE;
+		result = place_data (job, a, &src, copied, rel);
+		job->reading_again = FALSE;
+	} else if (result != EXTRACT_FAILED) {
+		result = stopped_at_rar_copy (job, rel);
+	}
+
+	if (a != NULL) {
+		archive_read_free (a);
+	}
+	g_clear_error (&src.error);
+	g_clear_object (&src.stream);
+	return result;
+}
+
+/* A file rar kept as the name of an earlier one that's the same (2026122418312995). */
+static ExtractResult
+place_rar_copy (ExtractJob           *job,
+		struct archive_entry *entry,
+		const char           *rel,
+		const char           *copied_rel,
+		guint64               size)
+{
+	ExtractResult result = EXTRACT_OK;
+	GFile *source = NULL;
+	GFile *target = NULL;
+	GError *error = NULL;
+
+	if (!g_hash_table_contains (job->passed_over, copied_rel)) {
+		source = placed_file (job, copied_rel);
+	}
+	if (source == NULL) {
+		result = read_copied_again (job, copied_rel, entry, rel);
+	} else {
+		target = target_for_entry (job, rel, ENTRY_FILE, size, entry_mtime (entry));
+	}
+
+	if (target != NULL) {
+		if (copy_into_place (job, source, target, &error)) {
+			apply_entry_metadata (job, target, entry_mtime (entry), archive_entry_perm (entry));
+			count_placed (job, rel, target);
+		} else {
+			job_fail_unpacking (job, error);
+			result = EXTRACT_FAILED;
+		}
+	}
+
+	g_clear_object (&target);
+	g_clear_object (&source);
+	return result;
+}
+
 static ExtractResult
 place_entry (ExtractJob           *job,
 	     struct archive       *a,
 	     const StreamSource   *src,
 	     struct archive_entry *entry)
 {
-	const char *path = archive_entry_pathname_utf8 (entry);
 	unsigned int filetype = archive_entry_filetype (entry);
 	ExtractResult result = EXTRACT_OK;
-	char *rel;
+	char *rel = entry_rel (entry);
 
-	if (path == NULL) {
-		path = archive_entry_pathname (entry);
-	}
-	rel = path != NULL ? arc_extract_sanitize_path (path) : NULL;
 	if (rel == NULL) {
 		return EXTRACT_OK;
 	}
@@ -1423,6 +1555,12 @@ place_entry (ExtractJob           *job,
 		result = place_folder (job, entry, rel);
 	} else if (filetype == AE_IFLNK) {
 		result = place_link (job, entry, rel);
+	} else if (arc_rar_is_copy (a, entry)) {
+		guint64 size = 0;
+		char *copied_rel = rar_copied_rel (job, a, entry, rel, &size);
+
+		result = copied_rel != NULL ? place_rar_copy (job, entry, rel, copied_rel, size) : stopped_at_rar_copy (job, rel);
+		g_free (copied_rel);
 	} else if (hard_link_path (entry) != NULL && entry_size (entry) == 0) {
 		result = place_hard_link (job, entry, rel);
 	} else if (filetype == AE_IFREG || hard_link_path (entry) != NULL) {
@@ -1493,6 +1631,48 @@ handled_before_stop (ExtractJob *job,
 	return job->stopped_at != NULL && g_hash_table_contains (job->handled, rel);
 }
 
+/* Lets the job into a folder a program made. One the archive has as read-only is that in staging too, and nothing can be moved out of it, or removed from it (2026122418395504). */
+static void
+unlock_staged (GFile     *dir,
+	       GFileInfo *info)
+{
+#ifndef G_OS_WIN32
+	guint32 mode = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE);
+
+	if ((mode & 0700) != 0700) {
+		g_file_set_attribute_uint32 (dir, G_FILE_ATTRIBUTE_UNIX_MODE, (mode & 07777) | 0700, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	}
+#else
+	/* Read-only on a folder doesn't stop either there. */
+	(void) dir;
+	(void) info;
+#endif
+}
+
+static void
+unlock_staged_tree (ExtractJob *job,
+		    GFile      *dir)
+{
+	GFileEnumerator *children = arc_walk_children (&job->host, dir,
+						       G_FILE_ATTRIBUTE_STANDARD_NAME ","
+						       G_FILE_ATTRIBUTE_STANDARD_TYPE ","
+						       G_FILE_ATTRIBUTE_UNIX_MODE,
+						       G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	GFileInfo *info;
+
+	while (children != NULL && (info = g_file_enumerator_next_file (children, NULL, NULL)) != NULL) {
+		GFile *child = g_file_get_child (dir, g_file_info_get_name (info));
+
+		if (g_file_info_get_file_type (info) == G_FILE_TYPE_DIRECTORY && entry_kind (child, info) == ARC_ENTRY_PLAIN) {
+			unlock_staged (child, info);
+			unlock_staged_tree (job, child);
+		}
+		g_object_unref (child);
+		g_object_unref (info);
+	}
+	g_clear_object (&children);
+}
+
 /* Moves everything a command left in the staging folder into place, asking the same questions the entry-by-entry path asks. A link is moved as itself and never walked into. */
 static void
 place_staged_tree (ExtractJob *job,
@@ -1560,6 +1740,7 @@ place_staged_tree (ExtractJob *job,
 			if (dir_for_rel (job, rel) != NULL) {
 				note_dir_stamp (job, rel, (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED),
 						g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE) & 07777);
+				unlock_staged (child, info);
 				place_staged_tree (job, child, rel);
 			}
 		} else if (entry != ARC_ENTRY_MISSING && !handled_before_stop (job, rel)) {
@@ -1652,6 +1833,17 @@ make_staging (ExtractJob *job)
 	return NULL;
 }
 
+static void
+remove_staging (ExtractJob *job,
+		GFile      *staging)
+{
+	if (staging != NULL) {
+		unlock_staged_tree (job, staging);
+		arc_remove_tree (&job->host, staging, NULL);
+		g_object_unref (staging);
+	}
+}
+
 /* One command's attempt. Failing isn't the archive's verdict - another command
    may still manage it - so what went wrong comes back in out_details for the
    caller to report once everything has been tried. */
@@ -1686,17 +1878,19 @@ extract_with_command (ExtractJob         *job,
 		goto out;
 	}
 
-	staging = make_staging (job);
-	if (staging == NULL) {
-		*out_details = g_strdup (_("A temporary folder couldn't be created."));
-		goto out;
-	}
-
-	staging_path = g_file_get_path (staging);
-
 	for (;;) {
 		GError *unfit = NULL;
 		gboolean locked;
+
+		/* A new one for each try, since a wrong password can leave folders the next one can't write in. */
+		remove_staging (job, staging);
+		staging = make_staging (job);
+		if (staging == NULL) {
+			*out_details = g_strdup (_("A temporary folder couldn't be created."));
+			break;
+		}
+		g_free (staging_path);
+		staging_path = g_file_get_path (staging);
 
 		if (job->password != NULL && !arc_password_fits_command (job->password, &unfit)) {
 			*out_details = g_strdup (unfit->message);
@@ -1756,12 +1950,11 @@ extract_with_command (ExtractJob         *job,
 		apply_dir_stamps (job);
 	}
 	g_ptr_array_set_size (job->dir_stamps, 0);
-	arc_remove_tree (&job->host, staging, NULL);
+	remove_staging (job, staging);
 
  out:
 	g_free (said);
 	g_strfreev (argv);
-	g_clear_object (&staging);
 	g_free (staging_path);
 	g_free (archive_path);
 	g_free (base_path);
@@ -1801,7 +1994,9 @@ extract_one (ExtractJob *job,
 	g_clear_pointer (&job->library_error, g_free);
 	job->placed = 0;
 	g_hash_table_remove_all (job->handled);
+	g_hash_table_remove_all (job->passed_over);
 
+	job->current_file = archive;
 	g_free (job->current_name);
 	job->current_name = g_file_get_basename (archive);
 
@@ -1948,6 +2143,7 @@ arc_extract_new (const ArcHost     *host,
 	job->file_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
 	job->hollow = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_ptr_array_unref);
 	job->handled = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+	job->passed_over = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 	job->dir_stamps = g_ptr_array_new_with_free_func (dir_stamp_free);
 
 	return job;
@@ -1967,6 +2163,7 @@ arc_extract_free (ArcExtract *job)
 	g_clear_pointer (&job->file_map, g_hash_table_destroy);
 	g_clear_pointer (&job->hollow, g_hash_table_destroy);
 	g_clear_pointer (&job->handled, g_hash_table_destroy);
+	g_clear_pointer (&job->passed_over, g_hash_table_destroy);
 	g_clear_pointer (&job->dir_stamps, g_ptr_array_unref);
 	g_free (job->stopped_at);
 	g_free (job->library_error);

@@ -35,6 +35,22 @@ Round target: rc.1
 
 ## Issues
 
+- A rar that keeps access times loses its symlinks when it's extracted, with nothing said
+	- ID: 2026122610413302
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261226-104133
+	- Opened by: 2026122418312995
+	- Related IDs: 2026122418312995
+	- Target version: rc.2
+	- Steps to reproduce: rar a -ol -tsa of a file and a symlink whose times aren't whole seconds, then extract it with the built-in reader.
+	- Incorrect behavior: the symlink is left out, and the job reports success. With no rar or 7-Zip installed, a hard link in such a rar fails the whole extract.
+	- Expected behavior: both come out as they do from a rar without access times.
+	- Reproduced: 20261226, in part. libarchive 3.7.4 gives such a symlink no target, and such a hard link a size and no data. That the job then skips the link was read in place_link, not run.
+	- Possible cause: libarchive 3.7.4 reads one nanosecond field where such a rar has one for each time, so it loses its place and never gets to the link's record. Newer libarchive source reads them all. arc-rar-copy.c already finds a duplicate's record there, and could find a link's too.
+	- Estimated effort: Low
+
 - On Windows, a call from another copy at quit can run on the wrong thread
 	- ID: 2026122511290689
 	- Type: Bug
@@ -143,13 +159,29 @@ Round target: rc.1
 - A rar with a read-only folder in it can't be extracted by rar
 	- ID: 2026122418395504
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-183955
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- It fails with Permission denied, since the files can't be moved out of the read-only copy in staging. A second try after a wrong password reuses that copy, and fails the same way with the right one.
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Related IDs: 2026122418312995
+	- Reproduced: 20261226, Linux, with rar 7.20 and a locked rar. The staging folder was left behind too.
+	- Actual cause:
+		- rar gives a folder in staging the mode it has in the archive. A read-only one doesn't let its files be moved out or removed, or a second try write in it.
+	- Decisions:
+		- Staging is removed and made again for each try, rather than emptied. While the delete test guard is on, that's one more question for each wrong password.
+	- Actual fix: a folder in staging is made writable before its files are moved out and before staging is removed, and each try gets a new staging folder. The extracted folder still gets the archive's mode.
+	- Swept: the move out of staging, its removal after a success, a failure, or a cancel, and the retry after a wrong password. 7-Zip goes through the same code. The built-in reader already sets folder modes last.
+	- Verified: 20261226, dfy75 fails on the old extract code, and again with only the unlock before the move taken out, and passes with both. The other archive and extract tests pass.
+	- Branch: dec26-2026122418312995
+	- Commit: 1853c54a
+	- Test case: dfy75, Extract safety test, check_staged_read_only_folder: a locked rar with a read-only folder in another, with the right password, after a wrong one, and with only wrong ones. Skipped where there's no rar.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-104151
 
 - A wrong password on a 7z with encrypted names ends in rar's message
 	- ID: 2026122418313397
@@ -187,13 +219,30 @@ Round target: rc.1
 - A rar that stores identical files as references extracts the second one empty
 	- ID: 2026122418312995
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261224-183129
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- rar a -oi makes such files, and so does the Compress dialog's duplicates option. The job reports success.
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Related IDs: 2026122418395504, 2026122610413302
+	- Reproduced: 20261226, Linux, with rar 7.20 and libarchive 3.7.4. Each duplicate came out with 0 bytes.
+	- Actual cause:
+		- libarchive gives a duplicate no size, no data, and not the name of the file it's a copy of, and the extract took that for an empty file. With access times in the rar too, it gives a size and no data, and then the extract failed, or went to a program.
+	- Decisions:
+		- When the first file was skipped, its data is read from the archive again, so a duplicate never gets what an old file of that name has in it.
+		- A duplicate whose first file can't be found goes to rar or 7-Zip. With neither, the extract fails and says which file, rather than leaving an empty one.
+	- Actual fix: the name is read from the rar's own header, and the duplicate is made from the file already extracted, with its own date and mode. It needs no rar or 7-Zip.
+	- Swept: entries with no size, and ones with a size and no data. Encrypted rars and volumes already go to a program at the first file. The check before Delete originals already takes a duplicate's missing size as unknown. rar's hard links have a name from the library and already worked. Links in a rar that keeps access times are 2026122610413302.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. dbj6x, ddx67, ddn29, ddx6z, ddn4x, dbhae, dbj83, and dd42v pass. The names read match rar's own listing on 8 rars, solid, self-extracting, with a recovery record, and with access times among them. 6,000 damaged headers gave no memory error. The analyzers find nothing in the changed files, lint passes, and the Windows build of the core and dfy75 compiles.
+	- Branch: dec26-2026122418312995
+	- Commit: 1853c54a
+	- Test case: dfy75, Extract safety test, check_rar_copies: duplicates with no program installed, with the first file skipped or renamed, over an old file, with access times, and one whose first file isn't in the archive.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-104151
 
 - Extract gives a file the archive's exact mode, setuid included
 	- ID: 2026122418312860
