@@ -865,7 +865,7 @@ finish_output (ExtractJob *job,
 	}
 
 	if (ok && !g_file_equal (written, target)) {
-		ok = g_file_move (written, target, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS, job->cancellable, NULL, NULL, error);
+		ok = arc_move_over (&job->host, written, target, job->cancellable, error);
 	}
 	if (!ok) {
 		arc_remove_own (&job->host, written);
@@ -1751,10 +1751,7 @@ place_staged_tree (ExtractJob *job,
 							  (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED));
 
 			if (target != NULL) {
-				if (g_file_move (child, target,
-						 G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS |
-						 G_FILE_COPY_ALL_METADATA,
-						 job->cancellable, NULL, NULL, &error)) {
+				if (arc_move_over (&job->host, child, target, job->cancellable, &error)) {
 					note_created (job, target);
 				} else {
 					job_fail_unpacking (job, g_steal_pointer (&error));

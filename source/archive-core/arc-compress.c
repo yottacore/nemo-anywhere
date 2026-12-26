@@ -1506,8 +1506,7 @@ put_in_place (ArcCompress *job)
 
 	if (g_file_equal (lone, job->writing)) {
 		g_object_unref (lone);
-		if (!g_file_move (job->writing, job->destination, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS,
-				  NULL, NULL, NULL, &error)) {
+		if (!arc_move_over (&job->host, job->writing, job->destination, NULL, &error)) {
 			job_fail_from_error (job, error);
 			g_clear_error (&error);
 			return NULL;

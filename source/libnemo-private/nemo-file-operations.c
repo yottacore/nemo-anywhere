@@ -5273,22 +5273,12 @@ copy_move_file (CopyMoveJob *copy_job,
 		res = make_link_copy (src, dest, link_target, link_base_dir, link_wanted,
 				      overwrite, copy_job->is_move, job->cancellable, &error);
 	} else if (copy_job->is_move) {
-		res = g_file_move (src, dest,
-				   flags,
-				   job->cancellable,
-				   copy_file_progress_callback,
-				   &pdata,
-				   &error);
+		res = nemo_delete_guard_move_file (src, dest, flags, job->cancellable, copy_file_progress_callback, &pdata, &error);
 	} else {
 		small = nemo_small_copy (src, dest, flags, nemo_small_copy_limit (),
 					 job->cancellable, &small_size, &small_sum, &error);
 		if (small == NEMO_SMALL_COPY_NOT_TRIED) {
-			res = g_file_copy (src, dest,
-					   flags,
-					   job->cancellable,
-					   copy_file_progress_callback,
-					   &pdata,
-					   &error);
+			res = nemo_delete_guard_copy_file (src, dest, flags, job->cancellable, copy_file_progress_callback, &pdata, &error);
 		} else {
 			res = small == NEMO_SMALL_COPY_DONE;
 			if (res) {
@@ -6045,12 +6035,7 @@ move_file_prepare (CopyMoveJob *move_job,
 	}
 
 	error = NULL;
-	if (g_file_move (src, dest,
-			 flags,
-			 job->cancellable,
-			 NULL,
-			 NULL,
-			 &error)) {
+	if (nemo_delete_guard_move_file (src, dest, flags, job->cancellable, NULL, NULL, &error)) {
 
 		if (debuting_files) {
 			g_hash_table_replace (debuting_files, g_object_ref (dest), GINT_TO_POINTER (TRUE));

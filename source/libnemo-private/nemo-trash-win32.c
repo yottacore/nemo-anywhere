@@ -1247,8 +1247,7 @@ trash_file_move (GFile *source, GFile *destination, GFileCopyFlags flags,
 	}
 
 	real = g_file_new_for_path (real_path);
-	result = g_file_move (real, destination, flags, cancellable,
-			      progress_callback, progress_callback_data, error);
+	result = nemo_delete_guard_move_file (real, destination, flags, cancellable, progress_callback, progress_callback_data, error);
 	g_object_unref (real);
 
 	if (result) {

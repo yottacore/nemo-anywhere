@@ -28,7 +28,8 @@
  *
  * Call through the arc_* functions at the bottom, not the tables. Each passes
  * host->data first. A NULL host, or a call it left NULL, gets the fallback
- * named beside it, and no fallback touches the disk or starts a program.
+ * named beside it, and no fallback but move_over's touches the disk or starts
+ * a program.
  */
 
 #ifndef ARC_HOST_H
@@ -129,10 +130,12 @@ typedef struct {
 
 /* The core never deletes anything on its own. remove_own is for a file this job wrote, such as a half-written archive, one of its volumes, a list of names it handed a program, or an extracted entry's file that failed or was canceled, and remove_tree for a folder it extracted into or a file the person chose to replace, which goes through the app's delete guard; both on the job's thread. */
 /* trash_by_user is for the originals once the archive checked out, on the main thread, and goes through the app's ordinary trash or delete, which asks. The fallback removes nothing, and its 2 remove calls return FALSE. */
+/* move_over puts a finished file in place, over an old one the person chose to replace. It's here since GIO's own move can't replace a read-only file on Windows. Fallback: g_file_move, the one that touches the disk. */
 typedef struct {
 	gboolean (*remove_own)    (gpointer data, GFile *file);
 	gboolean (*remove_tree)   (gpointer data, GFile *dir, GCancellable *cancellable);
 	void     (*trash_by_user) (gpointer data, GList *files);
+	gboolean (*move_over)     (gpointer data, GFile *from, GFile *to, GCancellable *cancellable, GError **error);
 } ArcDeletes;
 
 /* CANCEL is 0, so an answer left zeroed stops the job rather than writing
@@ -236,6 +239,7 @@ void             arc_command_warn_unused (const ArcHost         *host,
 
 gboolean         arc_remove_own          (const ArcHost *host, GFile *file);
 gboolean         arc_remove_tree         (const ArcHost *host, GFile *dir, GCancellable *cancellable);
+gboolean         arc_move_over           (const ArcHost *host, GFile *from, GFile *to, GCancellable *cancellable, GError **error);
 void             arc_trash_by_user       (const ArcHost *host, GList *files);
 
 void             arc_show_error          (const ArcHost *host, const char *primary, const char *details);

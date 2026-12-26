@@ -38,7 +38,7 @@ Round target: rc.1
 - On Windows, a read-only file can't be replaced, or moved to another drive
 	- ID: 2026122611114357
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261226-111143
 	- Opened by: backlog round dec26
@@ -50,6 +50,21 @@ Round target: rc.1
 	- Expected behavior: both go through, as they do in Explorer.
 	- Reproduced: 20261226, Windows 11 on vm925w, with GLib's own copy and move calls rather than the app. A writable file moves across fine there. Under wine the move across works, and the replace fails the same way.
 	- Possible cause: GLib deletes the original, or writes over the old file, inside its own call, which doesn't clear the mark. Restoring from the Recycle Bin to another drive uses the same call.
+	- Actual cause: as in Possible cause. GLib moves to another drive as a copy and its own delete, and that delete can't take a read-only file. It opens the old file for writing before it replaces it, which Windows refuses too. A rename over a read-only file on one drive is refused the same way.
+	- Actual fix: the mark comes off the old file before GLib replaces it. It goes back on if the replace fails, or if the old file has other hard links, which share it. A move to another drive is now a copy and then the app's own delete, which already takes a read-only file.
+	- Decisions:
+		- A read-only file gets no question of its own. Replace was already the answer, and the delete doesn't ask again either.
+		- The new file has the source's mark, not the old file's.
+		- An extract and a compress that replace a read-only file had the same trouble, so they go through the same call.
+		- Replacing a symlink whose target is read-only, with a file copied in, isn't covered. GLib opens the target there, and the target's mark is left alone. From reading only.
+	- Swept: every copy and move call in the app and the archive core. The copy and move job, its rename try, the Recycle Bin's restore, extract's Replace and its move out of staging, and compress onto an old archive all use the new calls. The rest never replace anything: a new file from a template, a new folder's typed path, undo's restore, archive volumes, and the old bookmarks. A favorite's copy goes through the job, which covers it.
+	- Test case: dh559 `test-nemo-move-conflict read-only`, Windows only. da8rb has a new case, a read-only file restored to another drive, and dfy75 a new one, Replace over a read-only file.
+	- Verified: 20261226, natively on vm925w in the desktop session, on 2 drives and on 1. dh559, da8rb, dfy75, ddzwv, dh536, dh537, and dh538 pass. Without the fix dh559 fails there on the replace and on the move to another drive, and da8rb on the restore. dfy75's new case fails without the fix under wine and passes with it. On Linux ddzwv, de7as, dfy75, dbj83, ddn29, and dcsz0 pass. The compress case is from reading only.
+	- Branch: dec26-2026122611114357
+	- Commit: e058c61b
+	- Acceptance signoff: Self-closed: dh559, da8rb, and dfy75 pin it, the first 2 failing before the fix on real Windows.
+	- Closed reason: Done
+	- Closed: 20261226-120710
 
 - A rar that keeps access times loses its symlinks when it's extracted, with nothing said
 	- ID: 2026122610413302

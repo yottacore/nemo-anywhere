@@ -428,6 +428,12 @@ run_free (ArcRun *run)
 	nemo_tool_run_free ((NemoToolRun *) run);
 }
 
+static gboolean
+move_over (G_GNUC_UNUSED gpointer data, GFile *from, GFile *to, GCancellable *cancellable, GError **error)
+{
+	return nemo_delete_guard_move_file (from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, cancellable, NULL, NULL, error);
+}
+
 void
 nemo_archive_host_init (ArcHost *host)
 {
@@ -446,6 +452,7 @@ nemo_archive_host_init (ArcHost *host)
 	host->programs.if_exited = run_if_exited;
 	host->programs.exit_status = run_exit_status;
 	host->programs.free = run_free;
+	host->deletes.move_over = move_over;
 }
 
 static void

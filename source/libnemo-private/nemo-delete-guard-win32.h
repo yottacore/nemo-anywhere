@@ -37,6 +37,20 @@ gboolean nemo_delete_guard_win32_path_is_home (const char *path, gboolean or_abo
 /* Deletes a file, a link or an empty folder, read-only or not. With folder_only a file stays. 0, or -1 with errno set and any read-only mark still on. */
 int nemo_delete_guard_win32_remove (const char *path, gboolean folder_only);
 
+/* A read-only mark that was taken off a file, and which file that was. */
+typedef struct {
+	guint32 attributes;	/* 0 when there was no mark to take off */
+	guint32 volume;
+	guint64 index;
+	gboolean linked;
+} NemoReadOnlyMark;
+
+/* Takes the mark off the file or link at path, so it can be replaced. A folder keeps its own. */
+void nemo_delete_guard_win32_lift_read_only (const char *path, NemoReadOnlyMark *mark);
+
+/* Puts it back on that same file: at path when it wasn't replaced, or under its other hard links when it was. Whatever replaced it is left alone. */
+void nemo_delete_guard_win32_restore_read_only (const char *path, const NemoReadOnlyMark *mark, gboolean replaced);
+
 /* Takes a MSG. TRUE for a WM_ACTIVATEAPP that brings the focus back from
    another thread of this process, such as the one the shell runs its property
    sheet on, which isn't a GTK window. */

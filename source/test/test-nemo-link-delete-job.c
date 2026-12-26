@@ -42,6 +42,7 @@
 #include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-read-only.h"
 #include "test-wine.h"
 
 static void
@@ -302,32 +303,6 @@ test_delete (const char *root, const char *outside, const char *precious, const 
 }
 
 #ifdef G_OS_WIN32
-static DWORD
-attributes_of (const char *path)
-{
-	g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
-
-	return GetFileAttributesW ((LPCWSTR) wide);
-}
-
-static gboolean
-is_read_only (const char *path)
-{
-	DWORD attributes = attributes_of (path);
-
-	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0;
-}
-
-static void
-mark_read_only (const char *path)
-{
-	g_autofree gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
-
-	check (SetFileAttributesW ((LPCWSTR) wide, attributes_of (path) | FILE_ATTRIBUTE_READONLY));
-	/* wine doesn't keep it on a folder */
-	check (is_read_only (path) || (test_under_wine () && g_file_test (path, G_FILE_TEST_IS_DIR)));
-}
-
 /* A folder with a read-only file, folder and folder link in it, all of them deleted by the job. What the link points at stays, and so does the mark on a hard link's other name. */
 static int
 test_read_only (const char *root, const char *outside, const char *precious)
@@ -362,45 +337,45 @@ test_read_only (const char *root, const char *outside, const char *precious)
 	check (g_file_set_contents (kept, "x", -1, NULL));
 	linked = nemo_link_create_hard (kept, twin, NULL);
 	if (linked) {
-		mark_read_only (twin);
+		test_mark_read_only (twin);
 	} else {
 		g_printerr ("no hard links here, so that part is left out\n");
 	}
 
 	/* A link put back as another one goes this way. */
 	if (make_folder_link (outside, dir_link)) {
-		mark_read_only (dir_link);
+		test_mark_read_only (dir_link);
 		check (nemo_delete_guard_remove_link (link_file, &error));
 		g_clear_error (&error);
 		check (!exists (dir_link));
 		check (make_folder_link (outside, dir_link));
-		mark_read_only (dir_link);
+		test_mark_read_only (dir_link);
 	} else {
 		g_printerr ("no folder links here, so that part is left out\n");
 	}
 
 	/* Open somewhere that doesn't share deletes. It can't go, and keeps its mark. */
-	mark_read_only (held);
+	test_mark_read_only (held);
 	handle = CreateFileW ((LPCWSTR) held_wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
 	check (handle != INVALID_HANDLE_VALUE);
 	check (!nemo_delete_guard_delete_local (held_file, FALSE, &error));
 	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED));
 	g_printerr ("held file: %s\n", error != NULL ? error->message : "(no error)");
 	g_clear_error (&error);
-	check (is_read_only (held));
+	check (test_is_read_only (held));
 	CloseHandle (handle);
 	/* asked for a folder only, so the file stays too */
 	check (!nemo_delete_guard_delete_local (held_file, TRUE, NULL));
-	check (is_read_only (held));
+	check (test_is_read_only (held));
 	check (nemo_delete_guard_delete_local (held_file, FALSE, NULL));
 	check (!exists (held));
 
-	mark_read_only (plain);
-	mark_read_only (inner);
-	mark_read_only (victim);
-	mark_read_only (lone);
-	mark_read_only (leaf);
-	mark_read_only (tree);
+	test_mark_read_only (plain);
+	test_mark_read_only (inner);
+	test_mark_read_only (victim);
+	test_mark_read_only (lone);
+	test_mark_read_only (leaf);
+	test_mark_read_only (tree);
 
 	window = test_window_new ("read-only delete test", 5);
 	gtk_widget_show (window);
@@ -414,7 +389,7 @@ test_read_only (const char *root, const char *outside, const char *precious)
 	check (!exists (lone));
 	check (exists (precious));
 	if (linked) {
-		check (is_read_only (kept));
+		check (test_is_read_only (kept));
 		/* or the scratch folder couldn't go */
 		check (nemo_delete_guard_delete_local (kept_file, FALSE, NULL));
 	}

@@ -58,6 +58,22 @@ gboolean nemo_delete_guard_delete_local (GFile        *file,
 					 gboolean      folder_only,
 					 GError      **error);
 
+/* g_file_copy and g_file_move, which also take a read-only file on Windows: one being replaced, and the original in a move to another drive. The same call as GLib's anywhere else. Nothing is checked or asked here either. */
+gboolean nemo_delete_guard_copy_file    (GFile                *src,
+					 GFile                *dest,
+					 GFileCopyFlags        flags,
+					 GCancellable         *cancellable,
+					 GFileProgressCallback progress,
+					 gpointer              progress_data,
+					 GError              **error);
+gboolean nemo_delete_guard_move_file    (GFile                *src,
+					 GFile                *dest,
+					 GFileCopyFlags        flags,
+					 GCancellable         *cancellable,
+					 GFileProgressCallback progress,
+					 gpointer              progress_data,
+					 GError              **error);
+
 /* Take away a symlink or junction, and only that. Anything else, and a
    protected folder, is refused. Logged, but not asked about: it is for a link
    being put back as another one, not for a delete. */

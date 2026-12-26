@@ -34,6 +34,7 @@
 #include <libnemo-private/nemo-archive-host.h>
 #include "test-archive-tools.h"
 #include "test-check.h"
+#include "test-read-only.h"
 #include "test-scratch.h"
 
 static char *root;
@@ -764,6 +765,22 @@ check_failed_replace_keeps_old (void)
 	check (ok);
 	check (holds ("dest9/data.txt", text));
 	check (lists ("dest9", "data.txt"));
+
+#ifdef G_OS_WIN32
+	/* A read-only old file is replaced too (2026122611114357). */
+	{
+		g_autofree char *marked = at ("dest9r/data.txt");
+
+		make_dir ("dest9r");
+		put ("dest9r/data.txt", old);
+		test_mark_read_only (marked);
+		check (run_extract (good, "dest9r", replace_data));
+		check (holds ("dest9r/data.txt", text));
+		check (lists ("dest9r", "data.txt"));
+		check (!test_is_read_only (marked));
+		test_unmark_read_only (marked);
+	}
+#endif
 
 	g_free (locked);
 	g_free (good);

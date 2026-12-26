@@ -240,6 +240,19 @@ arc_remove_tree (const ArcHost *host,
 	return HAS (host, deletes, remove_tree) && host->deletes.remove_tree (host->data, dir, cancellable);
 }
 
+gboolean
+arc_move_over (const ArcHost *host,
+	       GFile         *from,
+	       GFile         *to,
+	       GCancellable  *cancellable,
+	       GError       **error)
+{
+	if (!HAS (host, deletes, move_over)) {
+		return g_file_move (from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, cancellable, NULL, NULL, error);
+	}
+	return host->deletes.move_over (host->data, from, to, cancellable, error);
+}
+
 void
 arc_trash_by_user (const ArcHost *host,
 		   GList         *files)

@@ -1163,6 +1163,10 @@ test('de7as Move Replace asks the guard once test',
   args: [ 'guard' ],
   timeout: 120,
 )
+# Nothing else refuses a read-only file.
+if is_windows
+  test('dh559 Read-only files replaced and moved test', move_conflict, args: [ 'read-only' ], timeout: 120)
+endif
 
 # Builds in the resource for the emblem art, as the next test does.
 test('dd5de Link emblems test',
