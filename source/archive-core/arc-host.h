@@ -244,6 +244,8 @@ void             arc_trash_by_user       (const ArcHost *host, GList *files);
 
 void             arc_show_error          (const ArcHost *host, const char *primary, const char *details);
 void             arc_show_warning        (const ArcHost *host, const char *primary, const char *details);
+/* The names a warning is about, char *, each on a line of its own. Past 10 it only counts them. */
+void             arc_append_names        (GString *text, GList *names);
 /* answer is filled in either way. */
 void             arc_ask_conflict        (const ArcHost       *host,
 					  const ArcConflict   *question,

@@ -20,6 +20,10 @@
 
 #include "arc-host.h"
 
+#include <glib/gi18n.h>
+
+#define NAMES_SHOWN 10
+
 #define HAS(host, part, call) ((host) != NULL && (host)->part.call != NULL)
 
 static void
@@ -288,6 +292,23 @@ arc_show_warning (const ArcHost *host,
 		return;
 	}
 	host->ask.warning (host->data, primary, details);
+}
+
+void
+arc_append_names (GString *text,
+		  GList   *names)
+{
+	guint shown;
+
+	for (shown = 0; names != NULL && shown < NAMES_SHOWN; names = names->next, shown++) {
+		g_string_append_printf (text, "\n%s", (const char *) names->data);
+	}
+	if (names != NULL) {
+		guint more = g_list_length (names);
+
+		g_string_append_c (text, '\n');
+		g_string_append_printf (text, ngettext ("and %u more", "and %u more", more), more);
+	}
 }
 
 void

@@ -75,6 +75,8 @@ static guint passwords_asked;
 static guint conflicts_asked;
 static guint errors_shown;
 static char *last_details;	/* of the last error shown */
+static guint warnings_shown;
+static char *last_warning;	/* its details */
 static guint renames_used;	/* a bit per script row */
 static gboolean removals_fail;
 static const char *line_7z;	/* in place of the default one */
@@ -171,6 +173,16 @@ host_error (G_GNUC_UNUSED gpointer data,
 	errors_shown++;
 }
 
+static void
+host_warning (G_GNUC_UNUSED gpointer data,
+	      G_GNUC_UNUSED const char *primary,
+	      const char *details)
+{
+	g_free (last_warning);
+	last_warning = g_strdup (details);
+	warnings_shown++;
+}
+
 static ArcRun *(*app_start) (gpointer, const char * const *, const char *, GSubprocessFlags, GError **);
 
 static ArcRun *
@@ -194,6 +206,7 @@ host_setup (ArcHost     *host,
 	host->ask.conflict = host_conflict;
 	host->ask.password = host_password;
 	host->ask.error = host_error;
+	host->ask.warning = host_warning;
 	app_start = host->programs.start;
 	host->programs.start = host_start;
 
@@ -242,6 +255,8 @@ run_extract_file (const char       *archive_path,
 	conflicts_asked = 0;
 	errors_shown = 0;
 	g_clear_pointer (&last_details, g_free);
+	warnings_shown = 0;
+	g_clear_pointer (&last_warning, g_free);
 	renames_used = 0;
 	job_cancellable = g_cancellable_new ();
 	if (feed != NULL) {
@@ -2099,6 +2114,250 @@ check_rar_copies (void)
 	g_free (archive);
 }
 
+/* rar a -ol -oh -tsa -m0 of f.txt, the symlink sym to it, and the hard link hard, with times that aren't whole seconds. */
+static const guint8 links_with_times_rar[] = {
+	0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00, 0x33, 0x92, 0xb5, 0xe5, 0x0a, 0x01, 0x05, 0x06,
+	0x00, 0x05, 0x01, 0x01, 0x80, 0x80, 0x00, 0x31, 0x5e, 0x15, 0xba, 0x2b, 0x02, 0x03, 0x13, 0x89,
+	0x00, 0x04, 0x89, 0x00, 0xb4, 0x83, 0x02, 0x1d, 0x0b, 0xc5, 0x61, 0x80, 0x00, 0x01, 0x05, 0x66,
+	0x2e, 0x74, 0x78, 0x74, 0x12, 0x03, 0x1b, 0xa6, 0xf3, 0x43, 0x68, 0xa6, 0xf3, 0x43, 0x68, 0x15,
+	0xcd, 0x5b, 0x07, 0x15, 0xcd, 0x5b, 0x07, 0x6c, 0x69, 0x6e, 0x6b, 0x65, 0x64, 0x20, 0x74, 0x6f,
+	0xb9, 0x07, 0x4e, 0x2d, 0x31, 0x02, 0x03, 0x1d, 0x00, 0x04, 0x00, 0xff, 0xc3, 0x02, 0x00, 0x00,
+	0x00, 0x00, 0x80, 0x00, 0x01, 0x03, 0x73, 0x79, 0x6d, 0x12, 0x03, 0x1b, 0xa6, 0xf3, 0x43, 0x68,
+	0xa6, 0xf3, 0x43, 0x68, 0x00, 0x65, 0xcd, 0x1d, 0x00, 0x65, 0xcd, 0x1d, 0x09, 0x05, 0x01, 0x00,
+	0x05, 0x66, 0x2e, 0x74, 0x78, 0x74, 0x12, 0x41, 0xae, 0x69, 0x32, 0x02, 0x03, 0x1d, 0x00, 0x04,
+	0x09, 0xb4, 0x83, 0x02, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x01, 0x04, 0x68, 0x61, 0x72, 0x64,
+	0x12, 0x03, 0x1b, 0xa6, 0xf3, 0x43, 0x68, 0xa6, 0xf3, 0x43, 0x68, 0x15, 0xcd, 0x5b, 0x07, 0x15,
+	0xcd, 0x5b, 0x07, 0x09, 0x05, 0x04, 0x00, 0x05, 0x66, 0x2e, 0x74, 0x78, 0x74, 0x1d, 0x77, 0x56,
+	0x51, 0x03, 0x05, 0x04, 0x00,
+};
+
+/* Where sym's block has its checksum, and what kind of link it is. */
+#define LINK_CHECKSUM_AT 0x50
+#define LINK_KIND_AT 0x7e
+
+/* 1 for a symlink made, and 0 where the platform makes none. */
+#ifndef G_OS_WIN32
+#define LINKS_MADE 1
+#else
+#define LINKS_MADE 0
+#endif
+
+static gboolean
+leads_to (const char *rel,
+	  const char *target)
+{
+	char *path = at (rel);
+	char *got = g_file_read_link (path, NULL);
+	gboolean same = g_strcmp0 (got, target) == 0;
+
+	g_free (got);
+	g_free (path);
+	return same;
+}
+
+static gboolean
+warned_of (const char *text)
+{
+	return last_warning != NULL && strstr (last_warning, text) != NULL;
+}
+
+/* The library loses where a rar's links go when it keeps access times too. The symlink was left out with nothing said, and the hard link failed the rest (2026122610413302). */
+static void
+check_rar_links_with_times (void)
+{
+	static const guint8 junction_checksum[] = { 0xc4, 0x00, 0x6b, 0x6f };
+	guint8 junction[sizeof links_with_times_rar];
+	char *archive = at ("links.rar");
+	guint programs = programs_started;
+
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+
+	check (g_file_set_contents (archive, (const char *) links_with_times_rar, sizeof links_with_times_rar, NULL));
+	make_dir ("links");
+	check (run_extract (archive, "links", NULL));
+	check (errors_shown == 0);
+	check (holds ("links/f.txt", "linked to"));
+	check (holds ("links/hard", "linked to"));
+#ifndef G_OS_WIN32
+	/* A hard link gets the time of the extract there, from any archive. */
+	check (dated ("links/hard", 1749283750));
+#endif
+	check (warnings_shown == 1 - LINKS_MADE);
+	check (leads_to ("links/sym", "f.txt") == LINKS_MADE);
+	check (lists ("links", LINKS_MADE ? "f.txt hard sym" : "f.txt hard"));
+
+	/* A kind of link the library doesn't read either, so there's no telling where it goes. */
+	memcpy (junction, links_with_times_rar, sizeof junction);
+	memcpy (junction + LINK_CHECKSUM_AT, junction_checksum, sizeof junction_checksum);
+	junction[LINK_KIND_AT] = 3;
+	check (g_file_set_contents (archive, (const char *) junction, sizeof junction, NULL));
+	make_dir ("links-unread");
+	check (run_extract (archive, "links-unread", NULL));
+	check (errors_shown == 0);
+	check (warnings_shown == 1);
+	check (warned_of ("\nsym"));
+	check (lists ("links-unread", "f.txt hard"));
+	check (programs_started == programs);
+
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	g_free (archive);
+}
+
+/* A symlink no drive takes, since its target is longer than any path. */
+static void
+add_bad_link (struct archive *a,
+	      const char     *path)
+{
+	char *target = g_strnfill (9000, 'x');
+	struct archive_entry *e = new_entry (path, AE_IFLNK, 0777, "");
+
+	archive_entry_set_symlink (e, target);
+	finish_entry (a, e, NULL);
+	g_free (target);
+}
+
+/* A hard link to something the archive doesn't have. */
+static void
+add_lost_hard_link (struct archive *a,
+		    const char     *path)
+{
+	struct archive_entry *e = new_entry (path, AE_IFREG, 0644, "");
+
+	archive_entry_set_hardlink (e, "nowhere.txt");
+	finish_entry (a, e, "");
+}
+
+/* A link that couldn't be made was left out with nothing said (2026122417192689). */
+static void
+check_links_left_out (void)
+{
+	static const Answer skip_links[] = { { "bad", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL }, { "lost", ARC_CONFLICT_SKIP, FALSE, FALSE, NULL }, { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	static const Answer cancel_at_last[] = { { "last.txt", ARC_CONFLICT_SKIP, FALSE, TRUE, NULL }, { NULL, ARC_CONFLICT_CANCEL, FALSE, FALSE, NULL } };
+	char *tar = at ("left-out.tar");
+	char *big = g_strnfill (40000, 'b');
+	struct archive *a = tar_open (tar);
+	guint i;
+
+	add_file (a, "first.txt", "first");
+	add_bad_link (a, "bad");
+	add_lost_hard_link (a, "lost");
+	add_file (a, "last.txt", "last");
+	archive_done (a);
+
+	make_dir ("left-out");
+	check (run_extract (tar, "left-out", NULL));
+	check (errors_shown == 0);
+	check (warnings_shown == 1);
+	check (warned_of ("\nbad\nlost"));
+	check (lists ("left-out", "first.txt last.txt"));
+
+#ifndef G_OS_WIN32
+	/* One that was skipped isn't news. Windows never asks about a symlink. */
+	make_dir ("left-skip");
+	put ("left-skip/bad", "mine");
+	put ("left-skip/lost", "mine too");
+	check (run_extract (tar, "left-skip", skip_links));
+	check (conflicts_asked == 2);
+	check (warnings_shown == 0);
+	check (holds ("left-skip/bad", "mine"));
+	check (holds ("left-skip/lost", "mine too"));
+#else
+	(void) skip_links;
+#endif
+
+	make_dir ("left-cancel");
+	put ("left-cancel/last.txt", "mine");
+	check (!run_extract (tar, "left-cancel", cancel_at_last));
+	check (warnings_shown == 0);
+	check (errors_shown == 0);
+
+	/* Said with the error when there is one, in one dialog. */
+	a = tar_open (tar);
+	add_lost_hard_link (a, "lost");
+	add_file (a, "big.txt", big);
+	archive_done (a);
+	truncate_by (tar, 30000);
+	make_dir ("left-error");
+	check (!run_extract (tar, "left-error", NULL));
+	check (errors_shown == 1);
+	check (warnings_shown == 0);
+	check (last_details != NULL && strstr (last_details, "\nlost") != NULL);
+
+	a = tar_open (tar);
+	for (i = 0; i < 12; i++) {
+		char *name = g_strdup_printf ("lost%02u", i);
+
+		add_lost_hard_link (a, name);
+		g_free (name);
+	}
+	archive_done (a);
+	make_dir ("left-many");
+	check (run_extract (tar, "left-many", NULL));
+	check (warnings_shown == 1);
+	check (warned_of ("\nlost00\n"));
+	check (warned_of ("\nlost09\nand 2 more"));
+	check (!warned_of ("lost10"));
+
+	g_free (big);
+	g_free (tar);
+}
+
+#ifndef G_OS_WIN32
+
+/* An archive could hand out setuid, and a mode past the umask (2026122418312860). main sets the umask to 022. */
+static void
+check_modes_are_trimmed (void)
+{
+	static const char stand_in[] =
+		"#!/bin/sh\n"
+		"for a in \"$@\"; do case \"$a\" in -o*) cd \"${a#-o}\" || exit 2 ;; esac; done\n"
+		"mkdir d && echo in > d/in.txt && echo run > run.sh && echo own > own.txt || exit 2\n"
+		"ln -s own.txt sym && chmod 6777 run.sh && chmod 0600 own.txt && chmod 0666 d/in.txt && chmod 3777 d\n";
+	char *tar = at ("modes.tar");
+	char *fake = at ("fake7z.sh");
+	char *archive = at ("modes.7z");
+	struct archive *a = tar_open (tar);
+
+	finish_entry (a, new_entry ("d/", AE_IFDIR, 03777, NULL), NULL);
+	finish_entry (a, new_entry ("d/in.txt", AE_IFREG, 0666, "in"), "in");
+	finish_entry (a, new_entry ("run.sh", AE_IFREG, 06777, "run"), "run");
+	finish_entry (a, new_entry ("own.txt", AE_IFREG, 0600, "own"), "own");
+	add_hard_link (a, "run2.sh", "run.sh");
+	archive_done (a);
+
+	make_dir ("modes");
+	check (run_extract (tar, "modes", NULL));
+	check (dir_is ("modes/d", 0755, 0));
+	check (dir_is ("modes/d/in.txt", 0644, 0));
+	check (dir_is ("modes/run.sh", 0755, 0));
+	check (dir_is ("modes/run2.sh", 0755, 0));
+	check (dir_is ("modes/own.txt", 0600, 0));
+
+	/* The same from a program, which this script stands in for. */
+	check (g_file_set_contents (fake, stand_in, -1, NULL));
+	check (g_chmod (fake, 0755) == 0);
+	put ("modes.7z", "no archive at all");
+	arc_set_extract_program (ARC_BACKEND_7Z, fake);
+	arc_hide_backend (ARC_BACKEND_RAR, TRUE);
+	make_dir ("modes-staged");
+	check (run_extract (archive, "modes-staged", NULL));
+	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
+	arc_set_extract_program (ARC_BACKEND_7Z, NULL);
+	check (dir_is ("modes-staged/d", 0755, 0));
+	check (dir_is ("modes-staged/d/in.txt", 0644, 0));
+	check (dir_is ("modes-staged/run.sh", 0755, 0));
+	check (dir_is ("modes-staged/own.txt", 0600, 0));
+	check (leads_to ("modes-staged/sym", "own.txt"));
+
+	g_free (archive);
+	g_free (fake);
+	g_free (tar);
+}
+
+#endif
+
 int
 main (G_GNUC_UNUSED int argc,
       G_GNUC_UNUSED char **argv)
@@ -2121,6 +2380,7 @@ main (G_GNUC_UNUSED int argc,
 #ifndef G_OS_WIN32
 	/* The feed's writes after the job has closed the pipe. */
 	signal (SIGPIPE, SIG_IGN);
+	umask (022);
 #endif
 
 #ifndef G_OS_WIN32
@@ -2163,10 +2423,16 @@ main (G_GNUC_UNUSED int argc,
 	check_program_says_a_lot ();
 #endif
 	check_rar_copies ();
+	check_rar_links_with_times ();
+	check_links_left_out ();
+#ifndef G_OS_WIN32
+	check_modes_are_trimmed ();
+#endif
 #ifndef G_OS_WIN32
 	check_staged_read_only_folder ();
 #endif
 
+	g_free (last_warning);
 	g_free (last_details);
 	g_free (root);
 

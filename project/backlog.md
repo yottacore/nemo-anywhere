@@ -35,6 +35,53 @@ Round target: rc.1
 
 ## Issues
 
+- A rar that keeps access times often can't be read by the built-in reader
+	- ID: 2026122613101982
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261226-131019
+	- Opened by: 2026122610413302
+	- Related IDs: 2026122610413302, 2026122418312995
+	- Target version: rc.2
+	- Steps to reproduce: rar a -tsa of any file whose times aren't whole seconds, then extract it with no rar or 7-Zip installed.
+	- Incorrect behavior: about 1 file in 7 can't be read, going by its time, and the extract stops there with an error. When it's not the first one, the extract fails even with rar installed.
+	- Expected behavior: all of it comes out, or a program takes over partway as it does at a link that's too long.
+	- Reproduced: 20261226, Linux, libarchive 3.7.4. 43 of 300 rars with one file each and a random time couldn't be listed. That a program doesn't take over partway is from reading header_failed, not run.
+	- Possible cause: libarchive reads one nanosecond field where there are 2 or 3, and takes the bytes of the next one for a record. Some values send it past the end of the header. Creation times do the same. Newer libarchive source reads them all.
+
+- On Windows, a hard link in an archive is extracted with the time of the extract as its date
+	- ID: 2026122613041758
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-130417
+	- Opened by: 2026122610413302
+	- Related IDs: 2026122610413302
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: extract a tar or rar that has a file and a hard link to it, on Windows.
+	- Incorrect behavior: the hard link's copy has the time of the extract as its date. The first file has its own date.
+	- Expected behavior: both have the date in the archive, as on Linux.
+	- Reproduced: 20261226, under wine only, with a rar. Not tried on real Windows.
+	- Possible cause: place_hard_link in arc-extract.c leaves the date to GLib's copy, which doesn't seem to set one on Windows. A rar's duplicate has its date set after the copy, and comes out right.
+
+- Extracting over an old file with Replace loses the old file when a link can't be made in its place
+	- ID: 2026122613041722
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261226-130417
+	- Opened by: 2026122417192689
+	- Related IDs: 2026122417192689
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.2
+	- Steps to reproduce: extract an archive that has a symlink onto a drive that can't take symlinks, where a file by that name is there already. Answer Replace.
+	- Incorrect behavior: the old file is deleted, and nothing takes its place. The warning at the end only names the link.
+	- Expected behavior: the old file stays until the link is made, as it does when a file replaces a file.
+	- Reproduced: 20261226, Linux, with a symlink whose target is too long for any drive. The folder was empty afterward.
+	- Possible cause: resolve_target in arc-extract.c clears the place before a link is made. A link could be made under a name of its own and moved over the old file, as open_output does for a file's data.
+
 - On Windows, a read-only file can't be replaced, or moved to another drive
 	- ID: 2026122611114357
 	- Type: Bug
@@ -69,11 +116,11 @@ Round target: rc.1
 - A rar that keeps access times loses its symlinks when it's extracted, with nothing said
 	- ID: 2026122610413302
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261226-104133
 	- Opened by: 2026122418312995
-	- Related IDs: 2026122418312995
+	- Related IDs: 2026122418312995, 2026122613101982
 	- Target version: rc.2
 	- Steps to reproduce: rar a -ol -tsa of a file and a symlink whose times aren't whole seconds, then extract it with the built-in reader.
 	- Incorrect behavior: the symlink is left out, and the job reports success. With no rar or 7-Zip installed, a hard link in such a rar fails the whole extract.
@@ -81,6 +128,19 @@ Round target: rc.1
 	- Reproduced: 20261226, in part. libarchive 3.7.4 gives such a symlink no target, and such a hard link a size and no data. That the job then skips the link was read in place_link, not run.
 	- Possible cause: libarchive 3.7.4 reads one nanosecond field where such a rar has one for each time, so it loses its place and never gets to the link's record. Newer libarchive source reads them all. arc-rar-copy.c already finds a duplicate's record there, and could find a link's too.
 	- Estimated effort: Low
+	- Actual cause:
+		- as in Possible cause. Creation times do the same.
+	- Actual fix: when the library gives a symlink no target, or a hard link a size and no data, the target is read from the rar's own header. It needs no rar or 7-Zip.
+	- Swept: symlinks, hard links, and duplicates in such a rar, with access times, creation times, or both, solid ones, ones with a recovery record, and a link target over 128 bytes. The library reads on past a long one there. A link whose kind it doesn't know, such as a junction, is left out with a warning.
+	- Decisions:
+		- With some times the library can't read an entry's header at all, link or not, and the extract fails with an error. That's 2026122613101982, since it hits plain files too.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. A locked rar with access times, extracted by rar, gives both links too. dbhae, dbj83, dd42v, dbj6w, dbj6x, ddx67, ddn29, ddx6z, ddn4x, and ddeqn pass. The analyzers find nothing in the changed files, and lint passes. The Windows build passes the new case under wine, where the symlink is left out with a warning.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_rar_links_with_times.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-130848
+	- Commit: 0f08531d
 
 - On Windows, a call from another copy at quit can run on the wrong thread
 	- ID: 2026122511290689
@@ -278,7 +338,7 @@ Round target: rc.1
 - Extract gives a file the archive's exact mode, setuid included
 	- ID: 2026122418312860
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261224-183128
 	- Opened by: code fixup 20261224
@@ -286,6 +346,19 @@ Round target: rc.1
 	- Progress log:
 		- An entry with mode 6777 comes out 6777, where GNU tar gives a normal user 775.
 		- Drop setuid, setgid and sticky, and apply the umask, for files that 7-Zip or rar extracted too.
+	- Actual cause:
+		- the archive's mode was set as it is, and rar does the same with the files it extracts.
+	- Actual fix: files and folders get the archive's permissions less the umask, and never setuid, setgid, or sticky. A file from 7-Zip or rar is changed before it's moved into place.
+	- Swept: files, folders, a rar's duplicates, hard links, and what 7-Zip and rar leave in staging. All but a program's files get their mode from one call.
+	- Decisions:
+		- The umask is read once, when the first extract starts, since the only way to read it is to set it for an instant.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, for a tar and for a script standing in for 7-Zip. The real rar with a 6777 file and a 3777 folder gives 755 for both.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_modes_are_trimmed.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-130834
+	- Commit: 0f08531d
 
 - A split rar's own folder is named x.part1
 	- ID: 2026122417193218
@@ -323,13 +396,25 @@ Round target: rc.1
 - Extract doesn't say when a link couldn't be made
 	- ID: 2026122417192689
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
 	- Priority|Severity: Low
 	- Opened: 20261224-171926
 	- Opened by: code fixup 20261224
 	- Target version: rc.2
 	- Progress log:
 		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
+	- Needs external testing: dfy75 natively on Windows, where every symlink is left out. It passed under wine, without its xar case, which crashes there.
+	- Related IDs: 2026122613041722
+	- Actual cause:
+		- a link that couldn't be made was passed over, and nothing kept its name.
+	- Actual fix: each one's name is kept, and one warning at the end lists them, the first 10 by name. When the extract also failed, they're in the error's own dialog. The rest of the archive comes out as before.
+	- Swept: symlinks and hard links read by the library, and a link a program left that can't be read. A skipped link or a canceled extract says nothing. Devices, sockets, and pipes are still left out with no word.
+	- Decisions:
+		- on Windows any archive with a symlink now gives the warning, since none are made there. It can be taken out for Windows alone if it's too much.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. The symlink there has a target too long for any drive, standing in for a drive that takes none.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_links_left_out.
+	- Commit: 0f08531d
 
 - Compress doesn't say when something in the selection couldn't be read
 	- ID: 2026122417192554

@@ -1,6 +1,6 @@
 /* -*- Mode: C; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 
-/* arc-rar-copy.c - a rar's files kept as the name of an earlier one.
+/* arc-rar-copy.c - what a rar's links and duplicates point at, where the library doesn't say.
 
    Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
@@ -33,6 +33,9 @@
 #define FILE_HAS_MTIME 0x02
 #define FILE_HAS_CRC 0x04
 #define EXTRA_REDIRECT 5
+#define REDIRECT_UNIX_SYMLINK 1
+#define REDIRECT_WINDOWS_SYMLINK 2
+#define REDIRECT_HARD_LINK 4
 #define REDIRECT_COPY 5
 
 /* What rar itself allows. */
@@ -135,13 +138,13 @@ skip_data (GInputStream *in,
 	return TRUE;
 }
 
-/* The name in a copy's extra record. NULL for any other kind of link, or none. Returns: (transfer full) */
+/* The name in a link's or copy's extra record, and which kind it is. NULL when there's none. Returns: (transfer full) */
 static char *
-copied_name (Bytes extra)
+redirect_name (Bytes    extra,
+	       guint64 *kind)
 {
 	guint64 size;
 	guint64 type;
-	guint64 kind;
 	guint64 flags;
 	guint64 length;
 	Bytes record;
@@ -151,7 +154,7 @@ copied_name (Bytes extra)
 		if (!take_number (&record, &type) || type != EXTRA_REDIRECT) {
 			continue;
 		}
-		if (!take_number (&record, &kind) || kind != REDIRECT_COPY || !take_number (&record, &flags) ||
+		if (!take_number (&record, kind) || !take_number (&record, &flags) ||
 		    !take_number (&record, &length) || !take (&record, length, &name) ||
 		    !g_utf8_validate_len ((const char *) name.at, name.left, NULL)) {
 			return NULL;
@@ -166,6 +169,7 @@ static char *
 read_file_header (Bytes       header,
 		  guint64     extra_size,
 		  const char *expected_name,
+		  guint64    *kind,
 		  guint64    *size)
 {
 	guint64 flags;
@@ -185,7 +189,7 @@ read_file_header (Bytes       header,
 	if (name.left != strlen (expected_name) || memcmp (name.at, expected_name, name.left) != 0) {
 		return NULL;
 	}
-	return copied_name (extra);
+	return redirect_name (extra, kind);
 }
 
 gboolean
@@ -197,13 +201,14 @@ arc_rar_is_copy (struct archive       *a,
 	       archive_entry_hardlink_utf8 (entry) == NULL;
 }
 
-/* Returns: (transfer full) */
-char *
-arc_rar_copied_from (struct archive       *a,
-		     struct archive_entry *entry,
-		     GFile                *file,
-		     guint64              *size,
-		     GCancellable         *cancellable)
+/* What entry's own header in file points at. NULL when that's nothing, or can't be read. Returns: (transfer full) */
+static char *
+read_redirect (struct archive       *a,
+	       struct archive_entry *entry,
+	       GFile                *file,
+	       guint64              *kind,
+	       guint64              *size,
+	       GCancellable         *cancellable)
 {
 	const char *name = archive_entry_pathname_utf8 (entry);
 	gboolean readable = name != NULL && (archive_format (a) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_RAR_V5;
@@ -232,7 +237,7 @@ arc_rar_copied_from (struct archive       *a,
 		       ((flags & BLOCK_HAS_EXTRA) == 0 || take_number (&header, &extra_size)) &&
 		       ((flags & BLOCK_HAS_DATA) == 0 || take_number (&header, &data_size));
 		if (more && type == BLOCK_FILE) {
-			from = read_file_header (header, extra_size, name, size);
+			from = read_file_header (header, extra_size, name, kind, size);
 			more = FALSE;
 		}
 		more = more && skip_data (in, data_size, cancellable);
@@ -242,4 +247,42 @@ arc_rar_copied_from (struct archive       *a,
 	g_object_unref (in);
 	g_object_unref (base);
 	return from;
+}
+
+/* Returns: (transfer full) */
+char *
+arc_rar_copied_from (struct archive       *a,
+		     struct archive_entry *entry,
+		     GFile                *file,
+		     guint64              *size,
+		     GCancellable         *cancellable)
+{
+	guint64 kind = 0;
+	char *from = read_redirect (a, entry, file, &kind, size, cancellable);
+
+	if (kind != REDIRECT_COPY) {
+		g_clear_pointer (&from, g_free);
+	}
+	return from;
+}
+
+gboolean
+arc_rar_restore_link (struct archive       *a,
+		      struct archive_entry *entry,
+		      GFile                *file,
+		      GCancellable         *cancellable)
+{
+	gboolean is_symlink = archive_entry_filetype (entry) == AE_IFLNK;
+	guint64 kind = 0;
+	guint64 size = 0;
+	char *target = read_redirect (a, entry, file, &kind, &size, cancellable);
+	gboolean found = target != NULL && (is_symlink ? kind == REDIRECT_UNIX_SYMLINK || kind == REDIRECT_WINDOWS_SYMLINK : kind == REDIRECT_HARD_LINK);
+
+	if (found && is_symlink) {
+		archive_entry_set_symlink_utf8 (entry, target);
+	} else if (found) {
+		archive_entry_set_hardlink_utf8 (entry, target);
+	}
+	g_free (target);
+	return found;
 }

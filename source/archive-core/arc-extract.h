@@ -65,7 +65,7 @@ void        arc_extract_free        (ArcExtract        *job);
    of them, and what went wrong first is kept for arc_extract_finish. */
 void        arc_extract_run         (ArcExtract        *job);
 
-/* The main thread, after the run. Says what went wrong. */
+/* The main thread, after the run. Says what went wrong, and which links couldn't be made. */
 void        arc_extract_finish      (ArcExtract        *job);
 
 gboolean    arc_extract_succeeded   (ArcExtract        *job);

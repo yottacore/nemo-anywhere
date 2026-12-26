@@ -1156,9 +1156,7 @@ static char *
 passed_over_note (GList *names)
 {
 	guint count = g_list_length (names);
-	guint shown = 0;
 	GString *note;
-	GList *l;
 
 	if (count == 0) {
 		return NULL;
@@ -1167,14 +1165,7 @@ passed_over_note (GList *names)
 	note = g_string_new (ngettext ("It can't go in as a link with these options:",
 				       "They can't go in as links with these options:",
 				       count));
-	for (l = names; l != NULL && shown < 10; l = l->next, shown++) {
-		g_string_append_printf (note, "\n%s", (const char *) l->data);
-	}
-	if (count > shown) {
-		g_string_append_c (note, '\n');
-		g_string_append_printf (note, ngettext ("and %u more", "and %u more", count - shown),
-					count - shown);
-	}
+	arc_append_names (note, names);
 
 	return g_string_free (note, FALSE);
 }

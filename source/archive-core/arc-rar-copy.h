@@ -1,6 +1,6 @@
 /* -*- Mode: C; indent-tabs-mode: t; c-basic-offset: 8; tab-width: 8 -*- */
 
-/* arc-rar-copy.h - a rar's files kept as the name of an earlier one.
+/* arc-rar-copy.h - what a rar's links and duplicates point at, where the library doesn't say.
 
    Copyright © 2026 t00mietum (CryptogID: ปʬϝღถɔ4რఠΔթะ9ƾǝu).
 
@@ -38,6 +38,12 @@ char    *arc_rar_copied_from (struct archive       *a,
 			      GFile                *file,
 			      guint64              *size,
 			      GCancellable         *cancellable);
+
+/* Reads the target of a symlink or hard link from file and sets it on entry. 3.7.4 loses it when the rar keeps access or creation times that aren't whole seconds. A symlink then has no target, and a hard link looks like a file with a size and no data. FALSE when entry is neither, or its header can't be read. */
+gboolean arc_rar_restore_link (struct archive       *a,
+			       struct archive_entry *entry,
+			       GFile                *file,
+			       GCancellable         *cancellable);
 
 G_END_DECLS
 

@@ -23,6 +23,10 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef G_OS_WIN32
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 
 #include <glib/gi18n.h>
 #include <archive.h>
@@ -124,6 +128,7 @@ struct _ArcExtract {
 	gboolean            password_handed;	/* to this archive's reader */
 	guint               password_misses;
 	GPtrArray          *dir_stamps;		/* DirStamp *, this archive's */
+	GList              *links_left_out;	/* char *, over every archive, last first until the run is done */
 
 	guint64             total_bytes;	/* over every archive */
 	guint64             done_bytes;		/* archives finished so far */
@@ -636,6 +641,37 @@ placed_file (ExtractJob *job,
 	return g_file_get_child (dir, placed != NULL ? placed : slash != NULL ? slash + 1 : rel_path);
 }
 
+/* A link that isn't on disk though nobody skipped it. The rest of the archive is still worth having, so it's only said at the end (2026122417192689). */
+static void
+note_link_left_out (ExtractJob *job,
+		    const char *rel)
+{
+	if (!job_aborted (job)) {
+		job->links_left_out = g_list_prepend (job->links_left_out, g_utf8_make_valid (rel, -1));
+	}
+}
+
+#ifndef G_OS_WIN32
+
+#define MODE_KNOWN 01000
+
+/* The permissions an archive may give: what the umask leaves, and never setuid, setgid or sticky (2026122418312860). The umask can only be read by setting it, which other threads see, so that's done once. */
+static guint
+allowed_mode (void)
+{
+	static gsize allowed = 0;
+
+	if (g_once_init_enter (&allowed)) {
+		mode_t mask = umask (077);
+
+		umask (mask);
+		g_once_init_leave (&allowed, (0777 & ~(gsize) mask) | MODE_KNOWN);
+	}
+	return (guint) allowed & 0777;
+}
+
+#endif
+
 static void
 apply_entry_metadata (ExtractJob *job,
 		      GFile      *target,
@@ -651,8 +687,8 @@ apply_entry_metadata (ExtractJob *job,
 #ifndef G_OS_WIN32
 	/* Worth copying across for the executable bit alone; win32 has no
 	   mode to set and fabricates one on the way back out. */
-	if (mode != 0) {
-		g_file_set_attribute_uint32 (target, G_FILE_ATTRIBUTE_UNIX_MODE, mode,
+	if ((mode & 0777) != 0) {
+		g_file_set_attribute_uint32 (target, G_FILE_ATTRIBUTE_UNIX_MODE, mode & allowed_mode (),
 					     G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
 					     job->cancellable, NULL);
 	}
@@ -1263,29 +1299,43 @@ place_folder (ExtractJob           *job,
 	return EXTRACT_OK;
 }
 
+#ifndef G_OS_WIN32
+
+static const char *
+symlink_target (struct archive_entry *entry)
+{
+	const char *target = archive_entry_symlink_utf8 (entry);
+
+	return target != NULL ? target : archive_entry_symlink (entry);
+}
+
+#endif
+
 static ExtractResult
 place_link (ExtractJob           *job,
+	    struct archive       *a,
 	    struct archive_entry *entry,
 	    const char           *rel)
 {
 #ifdef G_OS_WIN32
-	/* No links on this platform; the rest of the archive is
-	   still worth having. */
-	(void) job;
+	/* No links on this platform. */
+	(void) a;
 	(void) entry;
-	(void) rel;
+	note_link_left_out (job, rel);
 #else
-	const char *link_target = archive_entry_symlink_utf8 (entry);
 	GFile *target;
 
-	if (link_target == NULL) {
-		link_target = archive_entry_symlink (entry);
+	if (symlink_target (entry) == NULL && !arc_rar_restore_link (a, entry, job->current_file, job->cancellable)) {
+		note_link_left_out (job, rel);
+		return EXTRACT_OK;
 	}
 
-	target = link_target != NULL ? target_for_entry (job, rel, ENTRY_OTHER, 0, entry_mtime (entry)) : NULL;
+	target = target_for_entry (job, rel, ENTRY_OTHER, 0, entry_mtime (entry));
 	if (target != NULL) {
-		if (g_file_make_symbolic_link (target, link_target, job->cancellable, NULL)) {
+		if (g_file_make_symbolic_link (target, symlink_target (entry), job->cancellable, NULL)) {
 			count_placed (job, rel, target);
+		} else {
+			note_link_left_out (job, rel);
 		}
 		g_object_unref (target);
 	}
@@ -1310,14 +1360,17 @@ place_hard_link (ExtractJob           *job,
 
 	linked_rel = hard_link_rel (entry);
 	source = linked_rel != NULL ? placed_file (job, linked_rel) : NULL;
-	if (source != NULL) {
+	if (source == NULL) {
+		note_link_left_out (job, rel);
+	} else {
 		if (copy_into_place (job, source, target, &error)) {
 			count_placed (job, rel, target);
 			if (archive_entry_nlink (entry) > 1) {
 				note_hollow (job, linked_rel, rel);
 			}
 		} else if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND)) {
-			/* It names something the archive doesn't have, so it's left out. */
+			/* It names something the archive doesn't have. */
+			note_link_left_out (job, rel);
 			g_clear_error (&error);
 		} else {
 			job_fail_unpacking (job, error);
@@ -1389,11 +1442,15 @@ place_data (ExtractJob           *job,
 	/* Before anything is asked about the name, since a program that takes over would ask again. */
 	block.still = !hard_link && is_rar_format (a) ? entry_size (entry) : 0;
 	read_block (a, &block);
-	/* With access times in the rar too, the library misses that it's a copy, and gives it a size. */
-	if (block_unreadable (&block) && is_rar_format (a)) {
+	/* With access times in the rar too, the library misses that it's a hard link or a copy, and gives it a size. */
+	if (block_unreadable (&block) && is_rar_format (a) && !job->reading_again) {
 		guint64 size = 0;
-		char *copied_rel = rar_copied_rel (job, a, entry, rel, &size);
+		char *copied_rel;
 
+		if (arc_rar_restore_link (a, entry, job->current_file, job->cancellable)) {
+			return place_hard_link (job, entry, rel);
+		}
+		copied_rel = rar_copied_rel (job, a, entry, rel, &size);
 		if (copied_rel != NULL) {
 			result = place_rar_copy (job, entry, rel, copied_rel, size);
 			g_free (copied_rel);
@@ -1554,7 +1611,7 @@ place_entry (ExtractJob           *job,
 	if (filetype == AE_IFDIR) {
 		result = place_folder (job, entry, rel);
 	} else if (filetype == AE_IFLNK) {
-		result = place_link (job, entry, rel);
+		result = place_link (job, a, entry, rel);
 	} else if (arc_rar_is_copy (a, entry)) {
 		guint64 size = 0;
 		char *copied_rel = rar_copied_rel (job, a, entry, rel, &size);
@@ -1645,6 +1702,23 @@ unlock_staged (GFile     *dir,
 #else
 	/* Read-only on a folder doesn't stop either there. */
 	(void) dir;
+	(void) info;
+#endif
+}
+
+/* rar gives a file the archive's exact mode, setuid included. */
+static void
+trim_staged_mode (GFile     *file,
+		  GFileInfo *info)
+{
+#ifndef G_OS_WIN32
+	guint32 mode = g_file_info_get_attribute_uint32 (info, G_FILE_ATTRIBUTE_UNIX_MODE) & 07777;
+
+	if ((mode & ~allowed_mode ()) != 0) {
+		g_file_set_attribute_uint32 (file, G_FILE_ATTRIBUTE_UNIX_MODE, mode & allowed_mode (), G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
+	}
+#else
+	(void) file;
 	(void) info;
 #endif
 }
@@ -1743,7 +1817,11 @@ place_staged_tree (ExtractJob *job,
 				unlock_staged (child, info);
 				place_staged_tree (job, child, rel);
 			}
-		} else if (entry != ARC_ENTRY_MISSING && !handled_before_stop (job, rel)) {
+		} else if (entry == ARC_ENTRY_MISSING) {
+			if (!handled_before_stop (job, rel)) {
+				note_link_left_out (job, rel);
+			}
+		} else if (!handled_before_stop (job, rel)) {
 			/* A move over a kept old file is a rename on the one file system, so the old one goes only as the new one arrives. A link that can't be read stays in staging, which is removed without going through links. */
 			gboolean file = entry == ARC_ENTRY_PLAIN && g_file_info_get_file_type (info) == G_FILE_TYPE_REGULAR;
 			GFile *target = target_for_entry (job, rel, file ? ENTRY_FILE : ENTRY_OTHER,
@@ -1751,6 +1829,9 @@ place_staged_tree (ExtractJob *job,
 							  (gint64) g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED));
 
 			if (target != NULL) {
+				if (file) {
+					trim_staged_mode (child, info);
+				}
 				if (arc_move_over (&job->host, child, target, job->cancellable, &error)) {
 					note_created (job, target);
 				} else {
@@ -1977,6 +2058,7 @@ extract_one (ExtractJob *job,
 	     GFile      *archive)
 {
 	GFile *base;
+	GList *left_out_before;
 	ExtractResult result;
 
 	g_hash_table_remove_all (job->dir_map);
@@ -2029,7 +2111,14 @@ extract_one (ExtractJob *job,
 
 	job->current_base = base;
 
+	left_out_before = job->links_left_out;
 	result = extract_with_libarchive (job, archive);
+
+	/* A program starts over, and may well make them. */
+	while (result == EXTRACT_UNSUPPORTED && job->stopped_at == NULL && job->links_left_out != left_out_before) {
+		g_free (job->links_left_out->data);
+		job->links_left_out = g_list_delete_link (job->links_left_out, job->links_left_out);
+	}
 
 	if (result == EXTRACT_UNSUPPORTED) {
 		ArcBackend order[2];
@@ -2134,6 +2223,11 @@ arc_extract_new (const ArcHost     *host,
 	}
 	job->archives = g_list_reverse (job->archives);
 
+#ifndef G_OS_WIN32
+	/* The first time sets the umask for an instant, which is better done here than while other threads are busy with this job. */
+	allowed_mode ();
+#endif
+
 	job->destination_dir = g_object_ref (destination_dir);
 	job->layout = layout;
 	job->dir_map = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, made_dir_free);
@@ -2162,6 +2256,7 @@ arc_extract_free (ArcExtract *job)
 	g_clear_pointer (&job->handled, g_hash_table_destroy);
 	g_clear_pointer (&job->passed_over, g_hash_table_destroy);
 	g_clear_pointer (&job->dir_stamps, g_ptr_array_unref);
+	g_list_free_full (job->links_left_out, g_free);
 	g_free (job->stopped_at);
 	g_free (job->library_error);
 	g_free (job->current_name);
@@ -2213,17 +2308,45 @@ arc_extract_run (ArcExtract *job)
 
 	g_array_free (sizes, TRUE);
 
+	job->links_left_out = g_list_reverse (job->links_left_out);
 	job->success = job->failed_count == 0 && !job_cancelled (job);
+}
+
+/* NULL when none was left out. Returns: (transfer full) */
+static char *
+links_note (ExtractJob *job)
+{
+	GString *note;
+
+	if (job->links_left_out == NULL) {
+		return NULL;
+	}
+	note = g_string_new (ngettext ("This link couldn't be made:", "These links couldn't be made:", g_list_length (job->links_left_out)));
+	arc_append_names (note, job->links_left_out);
+	return g_string_free (note, FALSE);
 }
 
 void
 arc_extract_finish (ArcExtract *job)
 {
+	char *note;
+
 	g_return_if_fail (job != NULL);
 
+	note = links_note (job);
+
+	/* One dialog, not two. */
 	if (job->error_message != NULL) {
-		arc_show_error (&job->host, job->error_message, job->error_details);
+		char *details = note != NULL && job->error_details != NULL
+			? g_strconcat (job->error_details, "\n\n", note, NULL)
+			: g_strdup (note != NULL ? note : job->error_details);
+
+		arc_show_error (&job->host, job->error_message, details);
+		g_free (details);
+	} else if (job->success && note != NULL) {
+		arc_show_warning (&job->host, ngettext ("A link wasn't unpacked.", "Some links weren't unpacked.", g_list_length (job->links_left_out)), note);
 	}
+	g_free (note);
 }
 
 gboolean
