@@ -140,7 +140,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-130848
-	- Commit: 0f08531d
+	- Commit: c56703c0
 
 - On Windows, a call from another copy at quit can run on the wrong thread
 	- ID: 2026122511290689
@@ -358,7 +358,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-130834
-	- Commit: 0f08531d
+	- Commit: c56703c0
 
 - A split rar's own folder is named x.part1
 	- ID: 2026122417193218
@@ -414,7 +414,7 @@ Round target: rc.1
 	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. The symlink there has a target too long for any drive, standing in for a drive that takes none.
 	- Branch: dec26-2026122610413302
 	- Test case: dfy75, Extract safety test, check_links_left_out.
-	- Commit: 0f08531d
+	- Commit: c56703c0
 
 - Compress doesn't say when something in the selection couldn't be read
 	- ID: 2026122417192554
