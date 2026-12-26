@@ -91,7 +91,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-134807
-	- Commit: 6930a1cf
+	- Commit: 95c0746b
 
 - On Windows, a hard link in an archive is extracted with the time of the extract as its date
 	- ID: 2026122613041758
@@ -136,7 +136,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-134807
-	- Commit: 6930a1cf
+	- Commit: 95c0746b
 
 - On Windows, a read-only file can't be replaced, or moved to another drive
 	- ID: 2026122611114357
@@ -470,7 +470,7 @@ Round target: rc.1
 	- Verified: 20261226, dfy75 passes natively on Windows (b29w), with the changes for 2026122613041722 and 2026122613101982 in. Its xar case is skipped there, since that libarchive can't write one.
 	- Branch: dec26-2026122610413302
 	- Test case: dfy75, Extract safety test, check_links_left_out.
-	- Commit: c56703c0
+	- Commit: 95c0746b
 	- Acceptance signoff: Self-closed: dfy75 passes on Linux and natively on Windows.
 	- Closed reason: Done
 	- Closed: 20261226-134807
