@@ -61,7 +61,7 @@ Round target: rc.1
 	- Test case: dh559 `test-nemo-move-conflict read-only`, Windows only. da8rb has a new case, a read-only file restored to another drive, and dfy75 a new one, Replace over a read-only file.
 	- Verified: 20261226, natively on vm925w in the desktop session, on 2 drives and on 1. dh559, da8rb, dfy75, ddzwv, dh536, dh537, and dh538 pass. Without the fix dh559 fails there on the replace and on the move to another drive, and da8rb on the restore. dfy75's new case fails without the fix under wine and passes with it. On Linux ddzwv, de7as, dfy75, dbj83, ddn29, and dcsz0 pass. The compress case is from reading only.
 	- Branch: dec26-2026122611114357
-	- Commit: e058c61b
+	- Commit: aa88fb46
 	- Acceptance signoff: Self-closed: dh559, da8rb, and dfy75 pin it, the first 2 failing before the fix on real Windows.
 	- Closed reason: Done
 	- Closed: 20261226-120710
