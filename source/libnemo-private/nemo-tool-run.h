@@ -40,6 +40,7 @@ NemoToolRun  *nemo_tool_run_start           (const gchar * const  *argv,
 GInputStream *nemo_tool_run_get_stdout      (NemoToolRun          *run);
 /* Returns: (transfer none) */
 GInputStream *nemo_tool_run_get_stderr      (NemoToolRun          *run);
+/* Safe from any thread, and it ends a wait below. Those have no limit of their own. */
 void          nemo_tool_run_force_exit      (NemoToolRun          *run);
 void          nemo_tool_run_wait            (NemoToolRun          *run);
 gboolean      nemo_tool_run_wait_check      (NemoToolRun          *run,

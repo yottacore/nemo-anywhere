@@ -35,6 +35,22 @@ Round target: rc.1
 
 ## Issues
 
+- When a stuck search helper or thumbnailer is ended, a program it started keeps running.
+	- ID: 2026122614491397
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-144913
+	- Opened by: 2026112815520067
+	- Related IDs: 2026112815520067
+	- Target version: rc.2
+	- Steps to reproduce: use a search helper that is a script running a converter, on a file where the converter hangs. Stop the search, or wait out the 30 second limit.
+	- Incorrect behavior: the script ends, but the converter it started keeps running.
+	- Expected behavior: whatever the helper started ends with it.
+	- Reproduced: 20261226, Linux, a search helper with a stand-in child. Thumbnailers and ImageMagick were only read, and end their program the same way. So does Windows, where the rest ends when the app does.
+	- Possible cause: only the program itself is ended, not its process group on Linux, or a job of its own on Windows.
+	- Test case: none yet. The family case in dh5ah has the stand-in for it.
+
 - Compressing a picked folder that can't be opened isn't tested with 7z and rar on Windows
 	- ID: 2026122614040452
 	- Type: Task
@@ -1040,12 +1056,13 @@ Round target: rc.1
 - Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
 	- ID: 2026112815520067
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: dh5ah and ddgsk in the native suite on Windows. Ending a helper while the search waits on it goes through different code there.
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Related IDs: 2026100617051745
+	- Related IDs: 2026100617051745, 2026122614491397, 2026112815520109
 	- Target version: rc.1
 	- Steps to reproduce: content search a folder of PDFs where the converter stalls on one.
 	- Incorrect behavior: the search never finishes. After Stop the helper keeps running, and a worker thread stays blocked on it.
@@ -1053,7 +1070,16 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux, with a stand-in helper.
 	- Actual cause: the read is canceled but the wait for the helper isn't, and nothing ends the helper.
 	- Origin: inherited from upstream 6.6.4. The current line is from 00770f3f 20261006. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Actual fix: while a helper runs, the search keeps watch on it. Stop ends the helper right away, and so do 30 seconds with no text from it. Then the search goes on to the next file.
+	- Decisions:
+		- The limit is on silence rather than on the whole run, unlike a thumbnailer's. A long document can take over 30 seconds, and cutting it off would lose matches without a word. If that's wrong, a helper that dribbles text holds a search up until the 16 MB cap.
+		- Text that came before a helper got stuck is still searched. With none at all, the next helper for the type gets a turn. Either way a warning goes to the log.
+	- Note: a helper never waited on the program's own input, as the review had it. It gets an empty one.
+	- Swept: every place that starts a program and waits for it. Thumbnailers and ImageMagick already have a stop and a limit. The archive tools end on Stop for as long as their output is open, which for 7z and rar is the whole run. An action's condition has no limit on Linux, which is 2026112815520109. The user folder update, the extension list in Settings, and the thumbnail bar's cache fix wait on the window's thread with no limit. They're left alone, since each starts a short program of the system's or our own.
+	- Verified: dh5ah fails on the old code in the stop, silent, partial, and closed cases, and passes after. dbwjj, dbxj2, ddq92, ddqhc, ddgsk, and ddy3x pass on Linux, and neither analyzer reports anything on the changed files. Under wine every check in dh5ah on a helper passes. The ones that look for a plain text file fail there, and so do dbwjj's.
+	- Test case: dh5ah, Search helper that gets stuck test. A stand-in helper says nothing, stops partway, closes its output and stays, or is only slow, and the search has to finish, or stop, and leave nothing running.
+	- Branch: dec26-2026112815520067
+	- Commit: 2c2654a4
 
 - Code review 20261128 item 68. The list view rebuilds every visible icon on every redraw, since its row cache never serves.
 	- ID: 2026112815520068

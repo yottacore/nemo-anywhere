@@ -44,6 +44,8 @@ GType          nemo_search_engine_advanced_get_type  (void);
 
 NemoSearchEngine* nemo_search_engine_advanced_new       (void);
 void           free_search_helpers (void);
+/* How many seconds a helper may be quiet before it's ended. */
+void           nemo_search_engine_advanced_set_helper_limit_for_test (guint seconds);
 
 /* The file-name half of a query, applicable to any name from any source. */
 typedef struct _NemoSearchNameMatcher NemoSearchNameMatcher;

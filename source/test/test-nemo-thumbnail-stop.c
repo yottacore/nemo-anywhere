@@ -60,13 +60,10 @@
 #include "test-file.h"
 #include "test-main-loop.h"
 #include "test-pixbuf.h"
+#include "test-process.h"
 #include "test-thumbnail.h"
 #include "test-scratch.h"
 #include "test-check.h"
-
-#ifdef G_OS_WIN32
-#include <windows.h>
-#endif
 
 #define HANG_MIME "image/x-nemo-stop-test"
 
@@ -76,20 +73,6 @@
 #define PSD_SIDE 30000
 
 static char *tmp_dir;
-
-/* Says who it is, then never finishes. */
-static int
-run_hung (const char *pid_file)
-{
-	g_autofree char *pid = g_strdup_printf ("%d", (int) getpid ());
-
-	if (!g_file_set_contents (pid_file, pid, -1, NULL)) {
-		g_printerr ("could not write %s\n", pid_file);
-	}
-	g_usleep (60 * G_USEC_PER_SEC);
-
-	return 0;
-}
 
 static void
 put_u16 (FILE *out, guint value)
@@ -286,53 +269,6 @@ cancel_later (gpointer data)
 	return NULL;
 }
 
-static gboolean
-process_gone (const char *pid_file)
-{
-	g_autofree char *text = NULL;
-	int pid;
-
-	if (!g_file_get_contents (pid_file, &text, NULL, NULL)) {
-		return FALSE;
-	}
-	pid = atoi (text);
-	if (pid <= 1) {
-		return FALSE;
-	}
-
-#ifdef G_OS_WIN32
-	{
-		HANDLE process = OpenProcess (SYNCHRONIZE | PROCESS_TERMINATE, FALSE, (DWORD) pid);
-		gboolean gone;
-
-		if (process == NULL) {
-			return TRUE;
-		}
-		gone = WaitForSingleObject (process, 2000) == WAIT_OBJECT_0;
-		if (!gone) {
-			TerminateProcess (process, 1);
-		}
-		CloseHandle (process);
-
-		return gone;
-	}
-#else
-	{
-		int spins;
-
-		for (spins = 0; spins < 2000; spins++) {
-			if (kill ((pid_t) pid, 0) == -1 && errno == ESRCH) {
-				return TRUE;
-			}
-			g_usleep (1000);
-		}
-		kill ((pid_t) pid, SIGKILL);
-
-		return FALSE;
-	}
-#endif
-}
-
 /* Calls the factory, cancels once `started` shows up, and times how long
  * the call takes past the cancel. */
 static GdkPixbuf *
@@ -386,7 +322,7 @@ check_helper_ended (NemoDesktopThumbnailFactory *factory)
 	test_picture_save (path, "png", 64, 64, 0x336699ff);
 
 	check_stopped (factory, uri, HANG_MIME, pid_file, 200, "thumbnailer program");
-	check (process_gone (pid_file));
+	check (test_process_gone (pid_file));
 }
 
 static void
@@ -400,7 +336,7 @@ check_magick_ended (NemoDesktopThumbnailFactory *factory)
 	check (nemo_magick_type_ok (uri));
 
 	check_stopped (factory, uri, "image/jp2", pid_file, 200, "ImageMagick");
-	check (process_gone (pid_file));
+	check (test_process_gone (pid_file));
 }
 
 #ifndef G_OS_WIN32
@@ -565,11 +501,11 @@ main (int argc, char **argv)
 		g_autofree char *name = g_path_get_basename (argv[0]);
 
 		if (g_str_has_prefix (name, "magick")) {
-			return run_hung (g_getenv ("NEMO_TEST_MAGICK_PID"));
+			return test_process_hang (g_getenv ("NEMO_TEST_MAGICK_PID"));
 		}
 	}
 	if (argc == 5 && g_strcmp0 (argv[1], "--hang") == 0) {
-		return run_hung (argv[2]);
+		return test_process_hang (argv[2]);
 	}
 	if (argc >= 2 && g_strcmp0 (argv[1], "--fail") == 0) {
 		return 1;

@@ -3308,6 +3308,18 @@ test('dbxj2 Office text and search helpers test',
   timeout: 120
 )
 
+# The stand-in search helper is this program run again.
+test('dh5ah Search helper that gets stuck test',
+  executable('test-nemo-search-stop',
+    [ 'test-nemo-search-stop.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  timeout: 180
+)
+
 test('ddkdv Bookmark name and icon test',
   executable('test-nemo-bookmark-info',
     [ 'test-nemo-bookmark-info.c' ],
