@@ -113,8 +113,7 @@ static const struct {
 	  "Paranoid mode for move, overwrite, trash, and delete" },
 	{ "testguard_all_deletes_checkbutton", "tooltip-text",
 	  "This enables an alternate code path that is hard to accidentally OK, on every "
-	  "such action even if the action isn't triggered by a user. Every pre-release has "
-	  "this enabled by default - by strict release rules, rather than actual need." },
+	  "such action even if the action isn't triggered by a user." },
 	{ "zoom_resizes_window_checkbutton", "label", "On contents zoom, change _window size too" },
 	{ "file_cache_checksum_full_reads_checkbutton", "label", "Cache whenever files require a full-read _anyway." },
 	{ "file_cache_save_checksum_checkbutton", "label", "_Persist across hosts via xattrs." },

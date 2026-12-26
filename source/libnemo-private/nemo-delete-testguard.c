@@ -45,8 +45,7 @@
 #define ANSWER_TIMEOUT_USEC (300 * G_USEC_PER_SEC)
 
 /* Said on every ask, so nobody takes it for a real problem with the files. */
-#define WHY_ASKED "Every pre-release asks this, as a rule. This release does " \
-		  "not need it, and it can be turned off in Settings, Behavior, Trash."
+#define WHY_ASKED "Paranoid mode is on, so every such action asks this. It can be turned off in Settings, Behavior, Trash."
 
 /* Set while a job works through what it already asked about, so the two
    removal functions below it stay quiet. A job and its removals run on one

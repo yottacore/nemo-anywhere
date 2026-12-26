@@ -191,16 +191,13 @@ main (int argc, char *argv[])
 		check (spawn_child (argv[0], "store-on", NULL) == CHILD_ARMED);
 		check (spawn_child (argv[0], "read", "0") == CHILD_ARMED);
 	} else {
-		/* Nothing set anywhere. Quiet until 20260923, when the setting
-		   became on by default:
-		check (spawn_child (argv[0], "read", NULL) == CHILD_QUIET);
-		*/
+		/* Nothing set anywhere. The setting was on by default from 20260923 to 20261226. */
 		test_scratch_point_config_at (store_off);
-		check (spawn_child (argv[0], "read", NULL) == CHILD_ARMED);
+		check (spawn_child (argv[0], "read", NULL) == CHILD_QUIET);
 
-		/* Before the settings file is read, the default applies, and the
-		   variable still beats it. */
-		check (spawn_child (argv[0], "early", NULL) == CHILD_ARMED);
+		/* Before the settings file is read, the default applies, and the variable still beats it. */
+		check (spawn_child (argv[0], "early", NULL) == CHILD_QUIET);
+		check (spawn_child (argv[0], "early", "1") == CHILD_ARMED);
 		check (spawn_child (argv[0], "early", "0") == CHILD_QUIET);
 
 		/* The setting on its own. */

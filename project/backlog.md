@@ -609,14 +609,28 @@ Round target: rc.1
 - Remove the delete guard default.
 	- ID: 2026120719440337
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: High
 	- Opened: 20261207-194403
 	- Opened by: t00mietum
 	- Target version: rc.1
 	- Requirements:
 		- Before the next cut.
-	- Test case: none yet.
+	- Decisions:
+		- The setting's default goes off for rc.1, rather than rc.2 as planned before. The code, the checkbox, and `NEMO_TESTGUARD_ALL_DELETES` stay. A settings file that has the key on keeps it on.
+		- The checkbox's tip loses its last sentence, "Every pre-release has this enabled by default - by strict release rules, rather than actual need.", since it isn't true now. The rest is as it was. This changes the text from 2026101405543002. If a tip about pre-releases is wanted again, it's one string.
+		- The note in the guard's own dialog says paranoid mode is on and where to turn it off, for the same reason.
+		- In README the bullet moved from the current limitations to "Safer moves and deletes".
+	- Actual fix: `debug.testguard-all-deletes` is false by default in the settings table and the schema. README, the changelog, design.md, the delete guard design doc, and the rc.1 cut item say so.
+	- Swept: every use of the setting, the variable, and the guard's armed check in source/ and cicd/. Two tests counted on the default being on, dg28b and the link delete job's (dcsz0, dcsz1, dg3mb, and dg3mc). They turn the guard on themselves now.
+	- Progress log:
+		- 20261226: dcrhe's checks with nothing set, before and after the settings file is read, went from on to off. dbnfq's tip text lost the same sentence as the tip.
+	- Verified: dcrhe and dbnfq fail before the change and pass after. The Linux suite passes, 311 OK and 1 skipped, which is de5hh as usual.
+	- Branch: dec26-2026120719440337
+	- Commit: c7a6eb88
+	- Test case: dcrhe, Delete test guard arming test: off with nothing set, on from the setting or the variable, and the variable wins both ways. dbnfq, Settings widgets test, for the tip.
+	- Acceptance signoff: Self-closed: the default is off as asked, and dcrhe pins it.
+	- Closed: 20261226-114517
 
 - .webp format doesn't seem to be working, at least for some files.
 	- ID: 2026120709310201
@@ -19485,8 +19499,8 @@ Round target: rc.1
 	- Opened: 20260925-122815
 	- Target version: rc.1
 	- Design: [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md), for the test guard.
-	- The delete test guard stays in as a preference setting. (But off in code.) The changelog and the release notes point it out, and say where to turn it off.
-	- Note: at rc.2 the setting's default goes to off. The test guard stays in the code.
+	- The delete test guard stays in as a preference setting. (But off in code.) The changelog and the release notes point it out, and say where to turn it on.
+	- Note: the setting's default is off since 20261226, under 2026120719440337, rather than at rc.2. The test guard stays in the code.
 	- Note: the changelog's vNEXT section is missing most of the work since beta2, such as Compress and Extract, the crash reporter, the delete protections, and tab move.
 	- Note: `main` still has the installers from 20260804. Their stable channel asks for the latest stable release, which doesn't exist yet, so the README one-liners fail until this cut.
 	- Test case: none, release step.

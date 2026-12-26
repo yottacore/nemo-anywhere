@@ -573,11 +573,8 @@ main (int argc, char *argv[])
 
 	how = (argc > 1) ? argv[1] : "delete";
 
-	/* The guard's setting is read once, so this goes before anything asks.
-	   Its default is on. */
-	if (strcmp (how, "delete-asked") == 0) {
-		g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
-	}
+	/* The guard's variable is read once, so this goes before anything asks. Only delete-asked wants the job's own question, and the rest are asked by the guard. */
+	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", strcmp (how, "delete-asked") == 0 ? "0" : "1", TRUE);
 
 	config = test_scratch_config_home ("nemo-link-delete-home-XXXXXX");
 	test_init (&argc, &argv);
