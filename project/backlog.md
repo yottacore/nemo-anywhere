@@ -627,7 +627,7 @@ Round target: rc.1
 		- 20261226: dcrhe's checks with nothing set, before and after the settings file is read, went from on to off. dbnfq's tip text lost the same sentence as the tip.
 	- Verified: dcrhe and dbnfq fail before the change and pass after. The Linux suite passes, 311 OK and 1 skipped, which is de5hh as usual.
 	- Branch: dec26-2026120719440337
-	- Commit: c7a6eb88
+	- Commit: ecc654cc
 	- Test case: dcrhe, Delete test guard arming test: off with nothing set, on from the setting or the variable, and the variable wins both ways. dbnfq, Settings widgets test, for the tip.
 	- Acceptance signoff: Self-closed: the default is off as asked, and dcrhe pins it.
 	- Closed: 20261226-114517
