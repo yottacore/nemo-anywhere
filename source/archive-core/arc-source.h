@@ -30,7 +30,7 @@ G_BEGIN_DECLS
 
 #define ARC_SOURCE_BUFFER (64 * 1024)
 
-/* The GInputStream libarchive reads through. Going in via GIO rather than a filename keeps one code path for local and remote sources, and sidesteps the byte-versus-wide filename split on Windows. */
+/* The GInputStream libarchive reads through. With GIO rather than a filename, local and remote sources use the same code, and Windows doesn't need a wide filename. */
 typedef struct {
 	GInputStream *stream;
 	guint64       at;		/* where the next read starts */

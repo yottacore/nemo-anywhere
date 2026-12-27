@@ -114,7 +114,7 @@ gboolean arc_password_fits_command (const char  *password,
 char  **arc_add_run_switches    (char     **argv,
 				 gboolean   compressing);
 
-/* Whether a 7z or rar run that ended on a warning status warned about nothing but names in skipped: what it was told to leave out, and links that lead nowhere, which have nothing to put in. A picked folder it couldn't open counts too, once it's in skipped. output is what the tool printed, with its backspaces already applied; skipped has paths relative to base, the folder the tool ran in, with any link in its path resolved. rar gives a folder's whole path. */
+/* Whether a 7z or rar run that ended on a warning status only warned about names in skipped: what it was told to leave out, and links that lead nowhere, which don't have anything to put in. A picked folder it couldn't open counts too, once it's in skipped. output is what the tool printed, with its backspaces already applied; skipped has paths relative to base, the folder the tool ran in, with any link in its path resolved. rar gives a folder's whole path. */
 gboolean arc_only_skipped_links (ArcBackend  backend,
 				 int         exit_status,
 				 const char *output,

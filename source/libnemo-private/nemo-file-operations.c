@@ -1336,7 +1336,7 @@ do_run_simple_dialog (gpointer _data)
 		result = eel_dialog_run (&dialog, NULL);
 	}
 
-	/* Every caller knows what a closed box means, and none knows about a dialog that's gone. */
+	/* Every caller handles a closed box, but none of them expects a dialog that's gone. */
 	if (dialog == NULL) {
 		result = GTK_RESPONSE_DELETE_EVENT;
 	}
@@ -8284,7 +8284,7 @@ nemo_file_operations_nest_unmake (GList *made,
 	nest_again_or_undo (made, parent_window, NEST_UNMAKE, done_callback, done_callback_data);
 }
 
-/* Takes the error. A file already gone or a call called off isn't a failure. */
+/* Takes the error. A file that's already gone isn't a failure, and neither is a cancel. */
 static void
 note_stuck_in_trash (EmptyTrashJob *empty, GFile *file, GError *error)
 {

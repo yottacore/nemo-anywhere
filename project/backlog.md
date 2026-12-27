@@ -164,16 +164,16 @@ Round target: rc.1
 	- Steps to reproduce: rar a -tsa of any file whose times aren't whole seconds, then extract it with no rar or 7-Zip installed.
 	- Incorrect behavior: about 1 file in 7 can't be read, going by its time, and the extract stops there with an error. When it's not the first one, the extract fails even with rar installed.
 	- Expected behavior: all of it comes out, or a program takes over partway as it does at a link that's too long.
-	- Reproduced: 20261226, Linux, libarchive 3.7.4. 43 of 300 rars with one file each and a random time couldn't be listed. That a program doesn't take over partway is from reading header_failed, not run.
+	- Reproduced: 20261226, Linux, libarchive 3.7.4. Of 300 rars with one file each and a random time, 43 couldn't be listed. That a program doesn't take over partway is from reading header_failed, not run.
 	- Possible cause: libarchive reads one nanosecond field where there are 2 or 3, and takes the bytes of the next one for a record. Some values send it past the end of the header. Creation times do the same. Newer libarchive source reads them all.
 	- Actual cause:
-		- as in Possible cause, and worse than an error. In 1 to 2 of 100 random times the library ends the archive there with no error, or gives a wrong name or the wrong data, so files were lost with nothing said.
+		- as in Possible cause, and worse than an error. In 1 to 2 of 100 random times the library ends the archive there with no error, or gives a wrong name or the wrong data, so files were lost without a warning.
 	- Actual fix: before the library reads a rar, the headers of such files are corrected in what it's given. The date modified is kept, and the access and creation times, which extracting never used, are dropped. The file itself isn't touched. No rar or 7-Zip is needed.
 	- Swept: every place that reads an archive's headers. The check before Delete originals has the same trouble, but only ever keeps the originals over it. That's a new item. Symlinks, hard links, and duplicates in such a rar are still read from the rar's own header.
 	- Decisions:
-		- corrected headers, rather than a program taking over at the error. With no error for some times, there's nothing to take over at.
+		- the headers are corrected, rather than having a program take over at the error. Some times don't give an error, so a program wouldn't know to take over.
 		- a self-extracting rar isn't corrected, since the app doesn't offer to extract one.
-	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux with libarchive 3.7.4. It passes natively on Windows (b29w) too. A rar of 400 files, 260 with random access times, reads whole, where the library alone stops after the first. 300,000 damaged rars gave no memory error. The analyzers find nothing in the changed files.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux with libarchive 3.7.4. It passes natively on Windows (b29w) too. A rar of 400 files, 260 with random access times, reads whole, where the library alone stops after the first. A run over 300,000 damaged rars didn't give a memory error. The analyzers find nothing in the changed files.
 	- Branch: dec26-2026122613041722
 	- Test case: dfy75, Extract safety test, check_rar_unreadable_times.
 	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
@@ -257,7 +257,7 @@ Round target: rc.1
 	- Closed reason: Done
 	- Closed: 20261226-120710
 
-- A rar that keeps access times loses its symlinks when it's extracted, with nothing said
+- A rar that keeps access times loses its symlinks when it's extracted, without a warning
 	- ID: 2026122610413302
 	- Type: Bug
 	- Status: Done
@@ -457,7 +457,7 @@ Round target: rc.1
 	- Actual fix: a bad byte goes in as % and its 2 hex digits, so `bad\xff.txt` is `bad%FF.txt`. The warning at the end names each one as it is in the archive.
 	- Decisions:
 		- the job goes on with a warning for any number of such names, where 2 or more used to fail it. One bad name shouldn't cost the whole archive, and the originals stay, since the delete check doesn't find the old names.
-		- the digits rather than the library's mark, which is the same for every byte, so 2 names could end up as one. A file already named `bad%FF.txt` beside it would still clash.
+		- the name gets the digits rather than the library's mark, which is the same for every byte, so 2 names could end up as one. A file already named `bad%FF.txt` beside it would still clash.
 		- a folder with such a name is named once, not again for everything in it.
 	- Note: 20261226, dbj83 check_name_not_utf8 expected a 7z with 2 such names to fail with 1 error. It now expects the archive, no error, and 1 warning that names both.
 	- Swept: the other formats the library writes keep the bytes. A link's target goes into a 7z unchanged. 7-Zip itself keeps such a name inside a picked folder, and a picked one is 2026122614035471.
@@ -489,7 +489,7 @@ Round target: rc.1
 		- A duplicate whose first file can't be found goes to rar or 7-Zip. With neither, the extract fails and says which file, rather than leaving an empty one.
 	- Actual fix: the name is read from the rar's own header, and the duplicate is made from the file already extracted, with its own date and mode. It needs no rar or 7-Zip.
 	- Swept: entries with no size, and ones with a size and no data. Encrypted rars and volumes already go to a program at the first file. The check before Delete originals already takes a duplicate's missing size as unknown. rar's hard links have a name from the library and already worked. Links in a rar that keeps access times are 2026122610413302.
-	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. dbj6x, ddx67, ddn29, ddx6z, ddn4x, dbhae, dbj83, and dd42v pass. The names read match rar's own listing on 8 rars, solid, self-extracting, with a recovery record, and with access times among them. 6,000 damaged headers gave no memory error. The analyzers find nothing in the changed files, lint passes, and the Windows build of the core and dfy75 compiles.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. dbj6x, ddx67, ddn29, ddx6z, ddn4x, dbhae, dbj83, and dd42v pass. The names read match rar's own listing on 8 rars, solid, self-extracting, with a recovery record, and with access times among them. A run over 6,000 damaged headers didn't give a memory error. The analyzers find nothing in the changed files, lint passes, and the Windows build of the core and dfy75 compiles.
 	- Branch: dec26-2026122418312995
 	- Commit: 3d41d3b9
 	- Test case: dfy75, Extract safety test, check_rar_copies: duplicates with no program installed, with the first file skipped or renamed, over an old file, with access times, and one whose first file isn't in the archive.
@@ -587,7 +587,7 @@ Round target: rc.1
 	- Actual cause:
 		- a link that couldn't be made was passed over, and nothing kept its name.
 	- Actual fix: each one's name is kept, and one warning at the end lists them, the first 10 by name. When the extract also failed, they're in the error's own dialog. The rest of the archive comes out as before.
-	- Swept: symlinks and hard links read by the library, and a link a program left that can't be read. A skipped link or a canceled extract says nothing. Devices, sockets, and pipes are still left out with no word.
+	- Swept: symlinks and hard links read by the library, and a link a program left that can't be read. A skipped link or a canceled extract says nothing. Devices, sockets, and pipes are still left out without a warning.
 	- Decisions:
 		- on Windows any archive with a symlink now gives the warning, since none are made there. It can be taken out for Windows alone if it's too much.
 	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. The symlink there has a target too long for any drive, standing in for a drive that takes none.
@@ -772,7 +772,7 @@ Round target: rc.1
 	- Decisions:
 		- both dialogs close with their tab as well as their window, since Make link uses the tab's folder afterwards.
 	- Swept: the other 2 loops with a question inside, both in the archive dialog. Compress already stopped on a flag, but its replace question outlived it, which is fixed. Its password question closes with it.
-	- Verified: 20261226, Linux. dh5bp's 4 link cases fail before the fix and pass after. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. Under wine only the 2 Make link cases ran, since the Edit link ones need a symlink.
+	- Verified: 20261226, Linux. dh5bp's 4 link cases fail before the fix and pass after. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. Under wine only the 2 Make link cases ran, since the Edit link ones need a symlink.
 	- Test case: dh5bp, Questions closed with their window test: each dialog closed on its own, and under its second question.
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
 	- Closed reason: Done
@@ -981,7 +981,7 @@ Round target: rc.1
 	- Test case: dbnf4 Dot-file switch test, a folder with 20 dot-files and a text file: only the text file's type is listed, and GLib's object code logs nothing. ddhtb Share visits test, a hidden picture isn't in the type list, for POSIX.
 	- Closed reason: Done
 	- Actual cause:
-		- 2 faults, one hiding the other. `mime_list_one` freed a skipped file's info that its caller frees too. But on Windows the list never asked for names, so no dot-file was ever recognized, and the double free never ran. Every file in the folder logged a GLib error instead.
+		- There were 2 faults, and one hid the other. `mime_list_one` freed a skipped file's info that its caller frees too. But on Windows the list never asked for names, so no dot-file was ever recognized, and the double free never ran. Every file in the folder logged a GLib error instead.
 	- Actual fix: only the caller frees the info. The type list asks for the name and the hidden and backup flags, as the item count does.
 	- Decisions:
 		- A hidden file is left out of the type list on every platform now, which goes past the double free. The skip test was always there for that, and the list a folder builds as it loads already leaves them out. Nothing on screen reads the list today, so nobody sees the difference.
@@ -1164,7 +1164,7 @@ Round target: rc.1
 		- The pass is done again at each update rather than kept for the window's life, since it takes about 20 ms at 8,000 files, and a rename or a delete can't leave it out of date.
 		- The searches of the list for each changed file stay as they are. They didn't show in the timing.
 	- Swept: every other g_file_has_prefix call in src, libnemo-private, eel and archive-core. None compares a list against itself.
-	- Verified: 20261226, Linux, debug build, in CPU seconds of the window's thread for the whole opening. 2.0 before and 0.45 after at 1,000 files, 7.3 and 0.9 at 2,000, 22 and 2.6 at 4,000. One update of the contents rows at 8,000 files went from 39 s to about 0.02. What's left is 2026122617021005.
+	- Verified: 20261226, Linux, debug build, in CPU seconds of the window's thread for the whole opening. At 1,000 files it went from 2.0 to 0.45, at 2,000 from 7.3 to 0.9, and at 4,000 from 22 to 2.6. One update of the contents rows at 8,000 files went from 39 s to about 0.02. What's left is 2026122617021005.
 	- Branch: dec26-2026112815520069
 	- Commit: 9a3b31e7
 	- Acceptance signoff: Self-closed: dh5ea and dh5eb fail before the fix and pass after.
@@ -1192,7 +1192,7 @@ Round target: rc.1
 	- Decisions:
 		- Every file is remembered, not only the ones with more than one link. A folder mounted in 2 places in the tree has its sizes counted once, as before, and the table is only a little larger than the array was.
 	- Swept: nothing else in src, libnemo-private, eel or archive-core keeps a list of inodes.
-	- Verified: 20261226, Linux, debug build, in CPU time of the window's thread. 49 us a file before and 1.4 after at 40,000 files, or 2.0 s and 0.06 s. 6.2 us and 1.7 at 4,000.
+	- Verified: 20261226, Linux, debug build, in CPU time of the window's thread. At 40,000 files it went from 49 us a file to 1.4, or from 2.0 s to 0.06 s in all. At 4,000 it went from 6.2 us to 1.7.
 	- Branch: dec26-2026112815520069
 	- Commit: 9a3b31e7
 	- Acceptance signoff: Self-closed: dczq0 fails before the fix and passes after.
@@ -1269,9 +1269,9 @@ Round target: rc.1
 		- The data is compared with the original, rather than only tested by its checksum. A plain tar has no checksum, and a file that changed right after it was read has a good one. It costs a second read of the originals.
 		- A 7z or a rar with a password can't be checked now, so the box is grayed for both and the originals stay. Options: go by the list alone as before, have 7-Zip or rar test its own archive, or refuse. The first leaves the data unread, and the design rejects the second. If it's wrong, those originals are deleted by hand until one condition is changed.
 		- A link kept as a link is still only checked for being there.
-		- It takes longer. A folder of 256 MB took 0.3 to 0.7 seconds as zip, tar, tar.gz, and 7z, where the list took 0.1 or less. A rar took 1.7 seconds, and a solid one with access times went from 1.5 to 3.4. 44,000 small entries went from 0.4 to 0.7. The job's bar shows it.
+		- It takes longer. A folder of 256 MB took 0.3 to 0.7 seconds as zip, tar, tar.gz, and 7z, where the list took 0.1 or less. A rar took 1.7 seconds, and a solid one with access times went from 1.5 to 3.4. An archive of 44,000 small entries went from 0.4 to 0.7. The job's bar shows it.
 	- Actual fix: once the names and sizes match, all of the archive's data is read, and each selected file's is compared with the original. The first one that differs or can't be read keeps the originals, and the message names it.
-	- Against: 2026101310525352, which let the originals of a 7z with a password go when it kept no links. The library can't unlock that data, so there's no reading it.
+	- Against: 2026101310525352, which let the originals of a 7z with a password go when it kept no links. The library can't unlock that data, so the check can't read it.
 	- Swept: a rar's duplicates and hard links, which have no data of their own, are compared through the file they name. The check and the extract job now read an archive through the same code. The check of the dialog's box and the job's go by one rule.
 	- Branch: dec26-2026112815520122
 	- Acceptance signoff: Self-closed: dbj83 and dfy75 fail before the change and pass after. The box going gray for every 7z and rar with a password is a change people will notice, and follows from the requirement.
@@ -1326,13 +1326,13 @@ Round target: rc.1
 	- Requirements:
 		- Before the next cut.
 	- Decisions:
-		- 18 px more, under the pages of the dialog, so 25 px in all where there were 7. The Credits and License pages get the same. A different amount is a one-number change.
+		- The added margin is 18 px, under the pages of the dialog, so the gap is 25 px rather than 7. The Credits and License pages get the same. A different amount is a one-number change.
 	- Actual fix: `eel_gtk_about_dialog_space_buttons` adds the margin, and About calls it.
 	- Branch: dec26-2026120716043800
 	- Commit: 072a984f
 	- Test case: dh54a, About button spacing test.
 	- Verified: 20261226, Linux. dh54a fails with no added margin, at a 7 px gap, and passes with it.
-	- Acceptance signoff: Self-closed: compared before and after on a stand-in dialog, and dh54a holds the gap.
+	- Acceptance signoff: Self-closed: compared before and after on a stand-in dialog, and dh54a pins the gap.
 	- Closed reason: Done
 	- Closed: 20261226-113152
 
@@ -1441,7 +1441,7 @@ Round target: rc.1
 		- `gtk_dialog_run` doesn't end when the window behind it goes, and nothing told its caller. Each caller had to think of it, and most didn't.
 	- Actual fix: every question goes through one call, `eel_dialog_run`, or `eel_dialog_ask` when only the answer matters. It's given the widget the answer is for. When that goes, the question closes, and the caller gets no answer and no dialog. A question from a file job has no such widget, and stays up as before. Lint fails on a plain `gtk_dialog_run` anywhere else.
 	- Swept: all 26 calls, the 18 in the archive dialog, libnemo-private, and eel included. These could use something freed as well, and are fixed the same way: the Open With browse button, the Make link and Edit link dialogs, the replace question in Compress, the question on opening many tabs from the view, the drop questions in all views, several addresses dropped on the location bar, and emptying the trash before an unmount. The menu a drop asks with now closes with its window too. Properties' icon chooser moved over to the same call.
-	- Verified: 20261226, Linux. dh5bp's 8 cases and dh5bq's broken, many, and tabs cases fail before the fix and pass after. dd5dc fails without the drop menu's fix. dg29n still passes on the shared call. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean, and dh5bn, dh5bp, and dd5dc pass under wine.
+	- Verified: 20261226, Linux. dh5bp's 8 cases and dh5bq's broken, many, and tabs cases fail before the fix and pass after. dd5dc fails without the drop menu's fix. dg29n still passes on the shared call. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean, and dh5bn, dh5bp, and dd5dc pass under wine.
 	- Test case: dh5bp, Questions closed with their window test. dh5bq, Window closed while asking test. dh5bn, Dialog run owner test. dd5dc, check_drop_menu_closes. dh5br, the lint check.
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
 	- Closed reason: Done
@@ -2098,7 +2098,7 @@ Round target: rc.1
 	- Actual fix: a clipboard request takes the widget that asks, and drops the reply once that widget is destroyed. Both of the tree's requests and the view's 3 go through it. Lint fails on a plain request elsewhere.
 	- Related IDs: 2026120117075209
 	- Swept: every clipboard request. The tree's paste went on in a pane that was torn down as well, and is fixed. That was only read. The view's 3 already checked for it. The rename field's 3 and the text menu's one were read and left alone, since each has a reference to all that its reply uses.
-	- Verified: 20261226, Linux. dh5bq's tree case crashes before the fix and passes after. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean.
+	- Verified: 20261226, Linux. dh5bq's tree case crashes before the fix and passes after. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean.
 	- Acceptance signoff: Self-closed: dh5bq fails before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-160234
@@ -2231,7 +2231,7 @@ Round target: rc.1
 	- Test case: ddgdf, Rename field accessible test, which now closes the window right after an edit. dh5bt, the lint check.
 	- Actual fix: the idle has a reference to the object until it has run.
 	- Swept: every idle and timer in the program, the private library, and eel. Of the 31 whose id isn't kept, 2 more could outlive their data and are fixed: the bookmarks window's, set as it hides, and the view's load time report. Lint fails on a new one. Those with a kept id are all removed at teardown, going by the name each id is kept in, or work on something that lasts as long as the program.
-	- Verified: 20261226, Linux. ddgdf crashes before the fix and passes after, and passes under wine. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Verified: 20261226, Linux. ddgdf crashes before the fix and passes after, and passes under wine. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes.
 	- Acceptance signoff: Self-closed: ddgdf fails before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-160234

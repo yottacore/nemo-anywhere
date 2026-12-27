@@ -2009,7 +2009,7 @@ check_data_read (const char *tmp)
 			/* Its bad checksum comes with the only block there is. */
 			check (!verifies (destination, sources, &options));
 		}
-		/* A file that wasn't selected has nothing to be held against, only its checksum. */
+		/* A file that wasn't selected has no original to compare with, only its checksum. */
 		if (formats[i] == ARC_FORMAT_ZIP || formats[i] == ARC_FORMAT_7Z) {
 			check (!nemo_archive_verify (destination, rest, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
 			check (reason != NULL && g_str_has_prefix (reason, "\"a-data.txt\" can't be read back from the archive: "));

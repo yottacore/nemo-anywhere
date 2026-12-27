@@ -151,7 +151,7 @@ open_for_attributes (const char *path)
 	return handle;
 }
 
-/* g_remove, but a file that can't go keeps its own error. There it's the rmdir's, so a file in use was an "Invalid argument". */
+/* g_remove, but a file that can't be deleted keeps its own error. g_remove gives the one from its rmdir, so a file in use was an "Invalid argument". */
 static int
 remove_once (const char *path, gboolean folder_only)
 {
@@ -197,7 +197,7 @@ nemo_delete_guard_win32_remove (const char *path, gboolean folder_only)
 	    set_attributes (handle, info.dwFileAttributes & ~(DWORD) FILE_ATTRIBUTE_READONLY)) {
 		result = remove_once (path, folder_only);
 		saved = errno;
-		/* The mark belongs to the file, so its other hard links just lost it too. The handle still reaches it with this name gone. */
+		/* The mark belongs to the file, so its other hard links just lost it too. The handle still works with this name gone. */
 		if (result != 0 || info.nNumberOfLinks > 1) {
 			set_attributes (handle, info.dwFileAttributes);
 		}

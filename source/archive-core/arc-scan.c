@@ -681,7 +681,7 @@ frame_free (gpointer data)
 	g_free (frame);
 }
 
-/* Takes the error. A listing that ends on one had more to say, so the folder counts as unreadable. What it did give is kept, so the job's list has it as cut short, since a program leaves out an unreadable name whole. */
+/* Takes the error. A listing that ends on one isn't complete, so the folder counts as unreadable. The names it did give are kept, so the folder goes on the cut_short list, since a program leaves out all of an unreadable name. */
 static void
 listing_ended (ArcScan *scan,
 	       Frame   *frame,

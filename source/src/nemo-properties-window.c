@@ -2186,7 +2186,7 @@ attach_directory_contents_value_field (NemoPropertiesWindow *window,
 	for (l = window->details->target_files; l; l = l->next) {
 		file = NEMO_FILE (l->data);
 
-		/* Only a folder has any, and asking makes its parent go over its whole queue. */
+		/* Only a folder has deep counts, and asking for them makes its parent go over its whole queue. */
 		if (!nemo_file_is_directory (file)) {
 			continue;
 		}

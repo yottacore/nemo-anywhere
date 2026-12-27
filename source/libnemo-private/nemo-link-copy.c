@@ -1230,7 +1230,7 @@ nemo_link_options_ask (GtkWidget       *asker,
 	g_list_free (children);
 	update_make_link_dialog (NULL, &d);
 
-	/* The hardlink warning can be up when it goes, and the loop has to end then. */
+	/* The dialog can be destroyed while the hardlink warning is up, and the loop has to end then. */
 	g_object_add_weak_pointer (G_OBJECT (d.dialog), (gpointer *) &d.dialog);
 
 	/* Backing out of the hardlink warning comes back here with the

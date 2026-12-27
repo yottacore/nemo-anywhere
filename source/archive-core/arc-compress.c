@@ -442,7 +442,7 @@ write_item (ArcCompress    *job,
 		g_object_unref (file);
 	}
 
-	/* Not for each name under a folder whose own name was changed. */
+	/* A folder whose name was changed is listed once, not again for each name under it. */
 	if (changed != NULL) {
 		const char *last = strrchr (item->name, '/');
 
@@ -724,7 +724,7 @@ archive_written (ArcCompress *job)
 	       (job->options.split_size > 0 && arc_volume_digits (job->writing, job->backend) > 0);
 }
 
-/* What a program run in path calls it, with no links left in it. Returns: (transfer full) */
+/* The path as a program run there sees it, with every link resolved. Returns: (transfer full) */
 static char *
 folder_as_run (const char *path)
 {
@@ -741,7 +741,7 @@ folder_as_run (const char *path)
 	return g_strdup (path);
 }
 
-/* What a run left out on purpose, or knew it couldn't read, is passed over by both tools with a warning status when they meet it anyway, as with a link that leads nowhere. A warning about anything else still fails it. */
+/* Both tools end on a warning status over a name they were told to leave out, or one the job already knew it couldn't read, such as a link that leads nowhere. A warning about anything else still fails the run. */
 static gboolean
 only_known_warned (ArcCompress         *job,
 		   ArcRun              *process,
@@ -766,7 +766,7 @@ only_known_warned (ArcCompress         *job,
 	return only;
 }
 
-/* A name a list file would read as another: 7-Zip trims each line at both ends and rar at its end, and a line break ends one. Those go on the line. */
+/* FALSE for a name that would be read wrong from a list file, so it goes on the command line instead. 7-Zip trims each line at both ends and rar at its end, and a line break ends one. */
 static gboolean
 fits_a_list (const char *name)
 {
@@ -1195,7 +1195,7 @@ run_command (ArcCompress *job)
 	return ok && !job_aborted (job);
 }
 
-/* Nothing is removed on the writer's word alone. Only the sources behind an archive that read back whole go on the list, and the first check that would not run is what gets said - a dialog per unit would be no help. */
+/* Nothing is removed on the writer's word alone. Only the sources behind an archive that read back whole go on the list, and only the first check that failed is reported, since a dialog per unit wouldn't help. */
 static void
 verify_unit (ArcCompress *job)
 {

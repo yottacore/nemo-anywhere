@@ -252,7 +252,7 @@ eel_dialog_run (GtkWidget **dialog, GtkWidget *owner)
 		g_signal_handler_disconnect (owner, owner_id);
 	}
 	if (run.dialog_gone) {
-		/* Answered first and gone before the loop got back, as under another question's loop, is gone all the same. */
+		/* A dialog can be answered and then destroyed before the loop gets back, as under another question's loop. It still counts as gone. */
 		*dialog = NULL;
 		response = GTK_RESPONSE_NONE;
 	} else {

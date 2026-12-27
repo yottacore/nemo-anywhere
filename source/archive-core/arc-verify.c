@@ -70,7 +70,7 @@ leads_nowhere (GFile     *file,
 /* One thing that should have gone into the archive. size is -1 where only being there can be checked: a directory, or something stored as a link. */
 typedef struct {
 	gint64   size;
-	GFile   *file;		/* what a file's data is held against, NULL for the rest */
+	GFile   *file;		/* what a file's data is compared with, NULL for the rest */
 	gboolean same;		/* and it's all there */
 	gboolean is_dir;
 	gboolean long_target;	/* a link libarchive can't list, see expect_link */
@@ -543,7 +543,7 @@ listing_holds_folder (GHashTable *listing,
 	       g_hash_table_contains (folders, rel_path);
 }
 
-/* Why an archive written this way can't be read back at all, or NULL. One volume of a split set isn't an archive on its own, and libarchive won't open a -hp rar or a -mhe 7z whatever password it is handed. Without those 2 it lists the names, but it can't unlock the data of either format. */
+/* Why an archive written this way can't be read back at all, or NULL. One volume of a split set isn't an archive on its own, and libarchive won't open a -hp rar or a -mhe 7z whatever password it's given. Without those 2 it lists the names, but it can't unlock the data of either format. */
 static const char *
 cannot_read_back (const ArcOptions *options)
 {
@@ -990,7 +990,7 @@ check_entry (VerifyWalk *walk, DataCheck *check, struct archive_entry *entry, co
 	char *trouble = NULL;
 	char *once;
 
-	/* A folder has no data, and a link's target is read with its header. A file that turned into either one never gets its same. */
+	/* A folder has no data, and a link's target is read with its header. If a file turned into either one, its same stays FALSE. */
 	if (archive_entry_filetype (entry) == AE_IFDIR || archive_entry_filetype (entry) == AE_IFLNK) {
 		return NULL;
 	}
@@ -1157,7 +1157,7 @@ arc_verify (const ArcHost    *host,
 		g_hash_table_destroy (listing);
 	}
 
-	/* A read that was cut off says something of its own. */
+	/* A read that was cut off leaves an error of its own in trouble. */
 	if (g_cancellable_is_cancelled (cancellable)) {
 		g_free (trouble);
 		trouble = g_strdup (_("Checking the archive was stopped."));

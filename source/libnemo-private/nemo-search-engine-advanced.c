@@ -918,7 +918,7 @@ get_stream_from_helper (SearchHelper *helper,
     return stream;
 }
 
-/* Ends a helper when the search is stopped, or when it's been quiet too long. Canceling the read alone isn't enough, since the wait after it has no way out. */
+/* Ends a helper when the search is stopped, or when it's been quiet too long. Canceling the read alone isn't enough, since the wait after it can't be canceled. */
 typedef struct {
     NemoToolRun *run;
     GCancellable *search;
@@ -1003,7 +1003,7 @@ helper_watch_finish (HelperWatch *watch)
     g_cond_signal (&watch->wake);
     g_mutex_unlock (&watch->lock);
 
-    /* Neither can touch the run once these are back. */
+    /* After these 2 calls, neither the thread nor the cancel handler can touch the run. */
     g_thread_join (watch->thread);
     g_cancellable_disconnect (watch->search, watch->search_id);
 

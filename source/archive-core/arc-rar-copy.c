@@ -424,7 +424,7 @@ fix_extra (guint8 *block,
 		}
 	}
 
-	/* The library can't read a long link, and gives up on the rest of the rar over it. arc_rar_restore_link reads any, so it's left to that, as it was before the times were put right. */
+	/* The library can't read a long link, and gives up on the rest of the rar over it. arc_rar_restore_link can read any length, so the record is hidden from the library here, and read there. */
 	if (fixed && redirect != NULL) {
 		*redirect = EXTRA_UNKNOWN;
 	}

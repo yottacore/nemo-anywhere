@@ -45,11 +45,11 @@ gboolean arc_rar_restore_link (struct archive       *a,
 			       GFile                *file,
 			       GCancellable         *cancellable);
 
-/* The headers in base, a file from its start, that libarchive 3.7.4 reads wrong, put right. It reads 1 nanosecond field where a file with access or creation times has 2 or 3. For some times it then can't read the file's header, or worse, says the archive ends there, with no error (2026122613101982). Empty for anything but a rar. Leaves base anywhere. Returns: (transfer full): free with g_array_unref */
+/* Corrected copies of the headers in base that libarchive 3.7.4 reads wrong. base is read from its start. It reads 1 nanosecond field where a file with access or creation times has 2 or 3. For some times it then can't read the file's header, or worse, says the archive ends there, with no error (2026122613101982). Empty for anything but a rar. base can be at any position afterward. Returns: (transfer full): free with g_array_unref */
 GArray  *arc_rar_header_fixes (GInputStream *base,
 			       GCancellable *cancellable);
 
-/* bytes is what was read at at. */
+/* bytes is what was read from the archive, and at is its offset there. */
 void     arc_rar_apply_fixes  (GArray       *fixes,
 			       guint64       at,
 			       guint8       *bytes,

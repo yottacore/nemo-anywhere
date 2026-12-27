@@ -1112,7 +1112,7 @@ compress_telling (const char * const *names,
 	g_object_unref (top);
 }
 
-/* A folder that couldn't be opened, or only partway listed, went in empty or short with no word (2026122417192554). */
+/* A folder that couldn't be opened, or only partway listed, went in empty or short without a warning (2026122417192554). */
 static void
 check_unreadable_named (void)
 {

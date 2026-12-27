@@ -80,7 +80,7 @@ struct NemoDirectoryDetails
 	/* Queues of files needing some I/O done. */
 	NemoFileQueue *high_priority_queue;
 	NemoFileQueue *low_priority_queue;
-	/* Those on the low priority one not yet passed over as wanting no thumbnail lookup. */
+	/* The files on the low priority queue that may still want a thumbnail lookup. */
 	NemoFileQueue *thumbnail_queue;
 	NemoFileQueue *extension_queue;
 

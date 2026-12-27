@@ -655,7 +655,7 @@ names_skipped (const char *path,
 {
 	GList *l;
 
-	/* 7-Zip ends a folder's name on one. */
+	/* 7-Zip ends a folder's name with a slash. */
 	if (length > 1 && path[length - 1] == '/') {
 		length--;
 	}

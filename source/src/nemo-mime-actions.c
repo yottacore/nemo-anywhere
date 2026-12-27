@@ -1077,7 +1077,7 @@ activation_parameters_free (ActivateParameters *parameters)
 	g_free (parameters);
 }
 
-/* Closed under a question, so the rest of the questions have nobody to ask. */
+/* The window closed under a question, so the rest of the questions aren't asked. */
 static gboolean
 asker_gone (const ActivateParameters *parameters)
 {

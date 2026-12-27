@@ -1621,9 +1621,9 @@ fCheckCurrentEventFreed(){
 fRun fCheckCurrentEventFreed
 
 ## A window can close under its own question. gtk_dialog_run doesn't end then,
-## and its caller went on with freed widgets, in one place after another. Each one
-## goes through eel_dialog_run or eel_dialog_ask, which take the widget the
-## answer is for. design.md, "What can outlive a window".
+## so the caller used to go on with freed widgets. Each question goes through
+## eel_dialog_run or eel_dialog_ask instead, which take the widget the answer is
+## for. design.md, "What can outlive a window".
 ## Test ID: dh5br
 fCheckDialogRun(){
 	local bad
@@ -1632,15 +1632,15 @@ fCheckDialogRun(){
 		source/src source/libnemo-private source/libnemo-extension source/eel --include='*.c' --include='*.h' \
 		| grep -v -E '^source/eel/eel-stock-dialogs\.c:[0-9]+:[[:space:]]*response = gtk_dialog_run \(GTK_DIALOG \(run\.dialog\)\);' || true)"
 	if [[ -n "${bad}" ]]; then
-		fEcho "FAIL: a dialog run that its window can close under; use eel_dialog_run or eel_dialog_ask"
+		fEcho "FAIL: a window can close under this gtk_dialog_run; use eel_dialog_run or eel_dialog_ask"
 		printf '%s\n' "${bad}"
 		exit 2
 	fi
 }
 fRun fCheckDialogRun
 
-## A clipboard reply can come after what asked is torn down. A reference isn't
-## enough, since the tree's reply used its freed menu actions while it had one.
+## A clipboard reply can come after the widget that asked is torn down. A
+## reference isn't enough. The tree's reply had one, and used freed menu actions.
 ## nemo_clipboard_request_contents and _targets drop such a reply.
 ## Test ID: dh5bs
 fCheckClipboardReply(){
@@ -1661,17 +1661,17 @@ fCheckClipboardReply(){
 		}
 	' {} +)"
 	if [[ -n "${bad}" ]]; then
-		fEcho "FAIL: a clipboard reply that can come to something torn down; use nemo_clipboard_request_contents or _targets"
+		fEcho "FAIL: this clipboard reply can come after the widget that asked is gone; use nemo_clipboard_request_contents or _targets"
 		printf '%s\n' "${bad}"
 		exit 2
 	fi
 }
 fRun fCheckClipboardReply
 
-## An idle or timer whose id nobody keeps can't be taken off when a window
-## closes. So it works on nothing, or its data has a free function in the _full
-## call, as g_object_unref for a reference, or it's on this list with who frees
-## the data.
+## An idle or timer whose id isn't kept can't be removed when a window closes.
+## So it doesn't have any data, or the _full call has a free function for it,
+## such as g_object_unref for a reference, or it's on this list with a note of
+## what frees the data.
 ## Test ID: dh5bt
 fCheckLooseSource(){
 	local allowed=' '
@@ -1712,7 +1712,7 @@ fCheckLooseSource(){
 		!/^[ \t]*$/ { prev = $0 }
 	' {} +)"
 	if [[ -n "${bad}" ]]; then
-		fEcho "FAIL: an idle or timer with its id dropped and nothing holding its data; keep the id, or hold the data with g_idle_add_full and g_object_unref"
+		fEcho "FAIL: the data of this idle or timer can be freed before it runs; keep the id to remove it, or take a reference with g_idle_add_full and g_object_unref"
 		printf '%s\n' "${bad}"
 		exit 2
 	fi

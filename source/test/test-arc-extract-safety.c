@@ -1999,7 +1999,7 @@ static const guint8 copies_rar[] = {
 	0x00,
 };
 
-/* The check before a delete, of what came out of archive into dir. names are the ones selected. says is what it has against it, or NULL. */
+/* Runs the check before a delete on archive, against what came out of it into dir. names are the ones selected. says is the reason it should give, or NULL for a pass. */
 static void
 check_reads_back (const char *archive,
 		  const char *dir,
@@ -2068,7 +2068,7 @@ dated (const char *rel,
 	return same;
 }
 
-/* A file rar keeps as a copy of an earlier one came out empty, with nothing said (2026122418312995). */
+/* A file rar keeps as a copy of an earlier one came out empty, without a warning (2026122418312995). */
 static void
 check_rar_copies (void)
 {
@@ -2104,7 +2104,7 @@ check_rar_copies (void)
 #endif
 	check (lists ("copies", "a.txt b.txt d empty.txt z.txt"));
 
-	/* A copy has no data to hold against the original, so it goes by the file it's a copy of. */
+	/* A copy doesn't have any data to compare, so the check goes by the file it's a copy of. */
 	check_reads_back (archive, "copies", "a.txt b.txt d empty.txt z.txt", NULL);
 	put_changed ("copies/b.txt", COPIED_TEXT);
 	check_reads_back (archive, "copies", "a.txt b.txt d empty.txt z.txt", "\"b.txt\" in the archive isn't the same as the original.");
@@ -2221,7 +2221,7 @@ warned_of (const char *text)
 	return last_warning != NULL && strstr (last_warning, text) != NULL;
 }
 
-/* The library loses where a rar's links go when it keeps access times too. The symlink was left out with nothing said, and the hard link failed the rest (2026122610413302). */
+/* The library loses where a rar's links go when it keeps access times too. The symlink was left out without a warning, and the hard link failed the rest (2026122610413302). */
 static void
 check_rar_links_with_times (void)
 {
@@ -2307,7 +2307,7 @@ static const guint8 bad_times_rar[] = {
 	0x03, 0x05, 0x04, 0x00,
 };
 
-/* Some of these stopped the extract with an error, and others ended it early or gave wrong names with nothing said (2026122613101982). */
+/* Some of these stopped the extract with an error, and others ended it early or gave wrong names without a warning (2026122613101982). */
 static void
 check_rar_unreadable_times (void)
 {
@@ -2454,7 +2454,7 @@ check_old_stays_until_linked (void)
 
 #endif
 
-/* A link that couldn't be made was left out with nothing said (2026122417192689). */
+/* A link that couldn't be made was left out without a warning (2026122417192689). */
 static void
 check_links_left_out (void)
 {

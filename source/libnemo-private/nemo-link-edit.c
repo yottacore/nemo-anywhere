@@ -586,7 +586,7 @@ nemo_link_edit_ask (GtkWidget *asker,
 
 	dialog = build_edit_dialog (parent, &fields);
 
-	/* The error can be up when it goes, and the loop has to end then. */
+	/* The dialog can be destroyed while the error is up, and the loop has to end then. */
 	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
 
 	/* It stays up after a save that failed, so a typo can be fixed rather than typed again. */

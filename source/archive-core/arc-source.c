@@ -108,7 +108,7 @@ arc_source_open (ArcSource *src, GFile *file, GArray **fixes, GCancellable *canc
 int
 arc_source_start (ArcSource *src, struct archive *a)
 {
-	/* zip and 7z are laid out to be read backwards from a trailing index, and are far happier when they can seek than when they can't. */
+	/* zip and 7z have their index at the end, so they read much better from a stream that can seek. */
 	if (g_seekable_can_seek (G_SEEKABLE (src->stream))) {
 		archive_read_set_seek_callback (a, source_seek);
 	}
@@ -130,7 +130,7 @@ arc_block_read (struct archive *a, ArcBlock *block)
 	block->offset = 0;
 	block->result = archive_read_data_block (a, &block->bytes, &block->size, &block->offset);
 
-	/* The library ends a file that goes on in the next rar volume with no word of it. */
+	/* When a file goes on in the next rar volume, the library ends it here without an error. */
 	if (block->result == ARCHIVE_EOF && block->still > 0) {
 		archive_set_error (a, EIO, "%s", _("The file's data ends too early. Part of the archive may be in another volume."));
 		block->result = ARCHIVE_FAILED;

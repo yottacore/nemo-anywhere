@@ -90,7 +90,7 @@ struct _ArcExtract {
 	GHashTable         *file_map;		/* char * -> char *, the name it went in under */
 	/* A cpio in newc form has a hard-linked file's data with its last name only. The names placed empty before that, by the path they're linked to, for the data to go to once it comes. */
 	GHashTable         *hollow;		/* char * -> GPtrArray of char *, both paths in the archive */
-	/* What Replace was the answer for and nothing can be moved over, such as a folder. It goes once what replaces it is whole, right before that's moved in (2026122613041722). */
+	/* What Replace was picked for but can't be moved over, such as a folder. It's removed once its replacement is whole, right before that's moved in (2026122613041722). */
 	GFile              *to_clear;
 	/* Counts every Replace that cleared a place, the only way a folder in dir_map can stop being one. dir_for_rel checks a folder again once this has moved on since it last did (2026112815520001). */
 	guint               removals;
@@ -289,7 +289,7 @@ names_child (GFile      *dir,
 	return ok;
 }
 
-/* A folder that stays anyway makes what comes next fail. */
+/* If the folder couldn't be removed, the next step fails. */
 static void
 clear_place (ExtractJob *job,
 	     GFile      *target)
@@ -777,7 +777,7 @@ passphrase_cb (struct archive *a,
 	return job->password;
 }
 
-/* Makes something beside target, under a name nothing has, so it is this job's own to remove. A symlink to link_to, or a file to write, which out gets, when that's NULL. NULL with error set when it can't be made. Returns: (transfer full) */
+/* Makes something beside target, under an unused name, so it's this job's own to remove. That's a symlink to link_to, or when link_to is NULL, a file with its stream in out. NULL with error set when it can't be made. Returns: (transfer full) */
 static GFile *
 create_part (ExtractJob         *job,
 	     GFile              *target,
@@ -831,7 +831,7 @@ open_output (ExtractJob *job,
 	gboolean clear = has_to_clear (job, target);
 
 	*written = NULL;
-	/* Windows says something else than that it exists for a folder, so that isn't tried. */
+	/* Windows gives another error than EXISTS when a folder is in the way, so that isn't tried. */
 	if (!clear) {
 		out = g_file_create (target, G_FILE_CREATE_NONE, job->cancellable, &local);
 	}
@@ -1613,7 +1613,7 @@ handled_before_stop (ExtractJob *job,
 	return job->stopped_at != NULL && g_hash_table_contains (job->handled, rel);
 }
 
-/* Lets the job into a folder a program made. One the archive has as read-only is that in staging too, and nothing can be moved out of it, or removed from it (2026122418395504). */
+/* Lets the job into a folder a program made. A folder that's read-only in the archive is read-only in staging too, so its files can't be moved out or removed (2026122418395504). */
 static void
 unlock_staged (GFile     *dir,
 	       GFileInfo *info)
@@ -1625,7 +1625,7 @@ unlock_staged (GFile     *dir,
 		g_file_set_attribute_uint32 (dir, G_FILE_ATTRIBUTE_UNIX_MODE, (mode & 07777) | 0700, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, NULL);
 	}
 #else
-	/* Read-only on a folder doesn't stop either there. */
+	/* A read-only folder doesn't stop a move or a delete there. */
 	(void) dir;
 	(void) info;
 #endif
@@ -2040,7 +2040,7 @@ extract_one (ExtractJob *job,
 	left_out_before = job->links_left_out;
 	result = extract_with_libarchive (job, archive);
 
-	/* A program starts over, and may well make them. */
+	/* A program starts over, and may make these links. */
 	while (result == EXTRACT_UNSUPPORTED && job->stopped_at == NULL && job->links_left_out != left_out_before) {
 		g_free (job->links_left_out->data);
 		job->links_left_out = g_list_delete_link (job->links_left_out, job->links_left_out);
