@@ -2006,34 +2006,6 @@ attach_owner_combo_box (GtkGrid *grid,
 	return combo_box;
 }
 
-static gboolean
-file_has_prefix (NemoFile *file,
-		 GList *prefix_candidates)
-{
-	GList *p;
-	GFile *location, *candidate_location;
-
-	location = nemo_file_get_location (file);
-
-	for (p = prefix_candidates; p != NULL; p = p->next) {
-		if (file == p->data) {
-			continue;
-		}
-
-		candidate_location = nemo_file_get_location (NEMO_FILE (p->data));
-		if (g_file_has_prefix (location, candidate_location)) {
-			g_object_unref (location);
-			g_object_unref (candidate_location);
-			return TRUE;
-		}
-		g_object_unref (candidate_location);
-	}
-
-	g_object_unref (location);
-
-	return FALSE;
-}
-
 static gchar *
 file_size_for_display (goffset size)
 {
@@ -2089,20 +2061,18 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 	goffset file_size;
 	gboolean multi;
 	NemoFile *file;
-	GList *l;
+	GList *counted, *l;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
 	status = NEMO_REQUEST_DONE;
 	multi = is_multi_file_window (window);
 
-	for (l = window->details->target_files; l; l = l->next) {
-		file = NEMO_FILE (l->data);
+	/* don't count nested files twice */
+	counted = nemo_file_list_without_nested (window->details->target_files);
 
-		if (file_has_prefix (file, window->details->target_files)) {
-			/* don't count nested files twice */
-			continue;
-		}
+	for (l = counted; l != NULL; l = l->next) {
+		file = NEMO_FILE (l->data);
 
 		if (nemo_file_is_directory (file)) {
 			file_status = nemo_file_get_deep_counts (file,
@@ -2132,6 +2102,7 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 			total_size += nemo_file_get_size (file);
 		}
 	}
+	g_list_free (counted);
 
 	/* If we've already displayed the total once, don't do another visible
 	 * count-up if the deep_count happens to get invalidated.
@@ -2214,6 +2185,11 @@ attach_directory_contents_value_field (NemoPropertiesWindow *window,
 
 	for (l = window->details->target_files; l; l = l->next) {
 		file = NEMO_FILE (l->data);
+
+		/* Only a folder has any, and asking makes its parent go over its whole queue. */
+		if (!nemo_file_is_directory (file)) {
+			continue;
+		}
 		nemo_file_recompute_deep_counts (file);
 
 		g_signal_connect_object (file,

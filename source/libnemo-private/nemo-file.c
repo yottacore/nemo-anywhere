@@ -9939,6 +9939,64 @@ nemo_file_list_from_uris (GList *uri_list)
 	return g_list_reverse (file_list);
 }
 
+/* Whether folder is one of the listed files or somewhere below one. */
+static gboolean
+is_at_or_below_listed (GFile *folder,
+		       GHashTable *listed)
+{
+	GFile *up;
+	gboolean found = FALSE;
+
+	g_object_ref (folder);
+	while (folder != NULL && !found) {
+		found = g_hash_table_contains (listed, folder);
+		up = g_file_get_parent (folder);
+		g_object_unref (folder);
+		folder = up;
+	}
+	g_clear_object (&folder);
+
+	return found;
+}
+
+/* The files that aren't somewhere below another one in the list, in the same order. Each folder is looked at only once, since a selection is mostly thousands of files from the same few.
+ * Returns: (transfer container): free with g_list_free */
+GList *
+nemo_file_list_without_nested (GList *file_list)
+{
+	GHashTable *listed, *folders;
+	GList *l, *outer;
+
+	listed = g_hash_table_new_full (g_file_hash, (GEqualFunc) g_file_equal, g_object_unref, NULL);
+	folders = g_hash_table_new_full (g_file_hash, (GEqualFunc) g_file_equal, g_object_unref, NULL);
+	outer = NULL;
+
+	for (l = file_list; l != NULL; l = l->next) {
+		g_hash_table_add (listed, nemo_file_get_location (l->data));
+	}
+
+	for (l = file_list; l != NULL; l = l->next) {
+		g_autoptr (GFile) location = nemo_file_get_location (l->data);
+		GFile *folder = g_file_get_parent (location);
+		gpointer nested = NULL;
+
+		if (folder != NULL && !g_hash_table_lookup_extended (folders, folder, NULL, &nested)) {
+			nested = GINT_TO_POINTER (is_at_or_below_listed (folder, listed));
+			g_hash_table_insert (folders, g_object_ref (folder), nested);
+		}
+		g_clear_object (&folder);
+
+		if (nested == NULL) {
+			outer = g_list_prepend (outer, l->data);
+		}
+	}
+
+	g_hash_table_destroy (listed);
+	g_hash_table_destroy (folders);
+
+	return g_list_reverse (outer);
+}
+
 static gboolean
 get_attributes_for_default_sort_type (NemoFile *file,
                       gboolean *is_recent,

@@ -2303,6 +2303,21 @@ if not is_windows
     timeout: 300
   )
 
+  # Preloaded too; it opens Properties on a big folder's files and times it.
+  big_properties_probe = shared_module('test-nemo-big-properties-probe',
+    [ 'test-nemo-big-properties-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dh5ea Properties on many files test',
+    executable('test-nemo-big-properties',
+      [ 'test-nemo-big-properties.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, big_properties_probe ],
+    timeout: 300
+  )
+
   # Preloaded too; it hovers and checks from inside the program.
   tooltip_focus_probe = shared_module('test-nemo-tooltip-focus-probe',
     [ 'test-nemo-tooltip-focus-probe.c' ],
@@ -3194,6 +3209,16 @@ test('dcy7j Menu paths test',
     dependencies: [ gtk, nemo_private, test_fence ],
   ),
   args: []
+)
+
+test('dh5eb Nested files in a list test',
+  executable('test-nemo-file-list-nested',
+    [ 'test-nemo-file-list-nested.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: [],
+  timeout: 60
 )
 
 test('dczq0 Deep counts test',

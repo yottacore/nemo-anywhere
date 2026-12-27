@@ -35,6 +35,24 @@ Round target: rc.1
 
 ## Issues
 
+- Properties on thousands of selected files still takes seconds to open.
+	- ID: 2026122617021005
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Avg
+	- Opened: 20261226-170210
+	- Opened by: 2026112815520069
+	- Related IDs: 2026112815520069, 2026112815520071
+	- Target version: rc.2
+	- Steps to reproduce: Ctrl+A in a folder of 8,000 files, then Properties.
+	- Incorrect behavior: the window's thread spends about 2.5 s at 4,000 files and 6 s at 8,000.
+	- Expected behavior: under a second, and about linear with the file count.
+	- Reproduced: yes, 20261226, Linux, debug build, with dh5ea's program run by hand at each size.
+	- Actual cause:
+		- The Volume row asks for the mount of every file, one at a time, at every update. That was about 40% of the time at 8,000 files.
+		- Each file watched walks the list of every watch in the folder, and its whole queue for a file that wants a thumbnail. That was about 14%. The queue part is also 2026112815520071.
+	- Test case: none yet. dh5ea times the same thing, so its limit can come down.
+
 - When a stuck search helper or thumbnailer is ended, a program it started keeps running.
 	- ID: 2026122614491397
 	- Type: Bug
@@ -1127,7 +1145,7 @@ Round target: rc.1
 - Code review 20261128 item 69. Properties on a few thousand selected files freezes the program for seconds to minutes.
 	- ID: 2026112815520069
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1139,12 +1157,23 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: every pair of files is compared to see if one is inside the other.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dh5ea, Properties on many files test, opens it on 4,000 files in the real program. dh5eb, Nested files in a list test. Both fail on the old code.
+	- Actual fix: the files inside another selected one are found in one pass, which looks at each folder once. Only folders are asked to count what's in them.
+	- Decisions:
+		- The pass is done again at each update rather than kept for the window's life, since it takes about 20 ms at 8,000 files, and a rename or a delete can't leave it out of date.
+		- The searches of the list for each changed file stay as they are. They didn't show in the timing.
+	- Swept: every other g_file_has_prefix call in src, libnemo-private, eel and archive-core. None compares a list against itself.
+	- Verified: 20261226, Linux, debug build, in CPU seconds of the window's thread for the whole opening. 2.0 before and 0.45 after at 1,000 files, 7.3 and 0.9 at 2,000, 22 and 2.6 at 4,000. One update of the contents rows at 8,000 files went from 39 s to about 0.02. What's left is 2026122617021005.
+	- Branch: dec26-2026112815520069
+	- Commit: 0dd255c7
+	- Acceptance signoff: Self-closed: dh5ea and dh5eb fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-170209
 
 - Code review 20261128 item 70. Counting a big folder's size in Properties gets slower with the square of its file count.
 	- ID: 2026112815520070
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1157,7 +1186,17 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: each file is looked up in a plain array of every file seen so far, to catch hard links.
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dczq0, Deep counts test, now compares the cost per file at 4,000 and 40,000 files, which fails on the old code, and checks that a file with 2 names has its size counted once.
+	- Actual fix: the files seen so far are kept in a hash table.
+	- Decisions:
+		- Every file is remembered, not only the ones with more than one link. A folder mounted in 2 places in the tree has its sizes counted once, as before, and the table is only a little larger than the array was.
+	- Swept: nothing else in src, libnemo-private, eel or archive-core keeps a list of inodes.
+	- Verified: 20261226, Linux, debug build, in CPU time of the window's thread. 49 us a file before and 1.4 after at 40,000 files, or 2.0 s and 0.06 s. 6.2 us and 1.7 at 4,000.
+	- Branch: dec26-2026112815520069
+	- Commit: 447f1da5
+	- Acceptance signoff: Self-closed: dczq0 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-170209
 
 - Code review 20261128 item 71. A folder of 40,000 files that aren't pictures keeps the window's thread busy for about 47 s after it lists.
 	- ID: 2026112815520071
