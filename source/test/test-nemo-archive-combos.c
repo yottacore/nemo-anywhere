@@ -420,6 +420,7 @@ typedef struct {
 	gboolean      walk_whole;	/* every item goes in and checks out */
 	gboolean      lost;		/* a split set leaves links out */
 	gboolean      hidden_names;
+	gboolean      locked_data;	/* no reader but its own program gets at it */
 	gboolean      verifiable;	/* the job can check it, so the originals may go */
 } Rules;
 
@@ -912,8 +913,9 @@ expect_row (NemoArchiveFormat format, NemoArchiveBackend backend, const NemoArch
 		g_free (item);
 	}
 	rules->hidden_names = options->password != NULL && options->encrypt_names;
-	/* The job checks each archive for what went in. A 7z that keeps links under a password is links_unlisted, and the dialog grays the box for it up front. */
-	rules->verifiable = !options->split_size && !rules->hidden_names;
+	/* The job reads each archive's data. The library can't unlock a 7z's or a rar's, and the dialog grays the box for those up front. */
+	rules->locked_data = options->password != NULL && (format == NEMO_ARCHIVE_FORMAT_7Z || format == NEMO_ARCHIVE_FORMAT_RAR);
+	rules->verifiable = !options->split_size && !rules->hidden_names && !rules->locked_data;
 }
 
 /* One archive in out, against what should be in it. only is the one item it was made from, or NULL. */
@@ -995,6 +997,8 @@ check_originals (const char *items, GList *sources, const NemoArchiveOptions *op
 		check (exists (items, "a.txt") && exists (items, "sub"));
 		check (told->warnings == 1);
 		check (told->asked == 0);
+		/* Said up front, not as something missing. */
+		check (options->split_size || rules->hidden_names || told_says (told, "with a password can't be checked"));
 	} else if (rules->each) {
 		/* Each item that went in whole goes, and the rest stay with one warning. */
 		check (told->asked == 1);
@@ -1027,8 +1031,6 @@ check_originals (const char *items, GList *sources, const NemoArchiveOptions *op
 		check (exists (items, "sub") == !rules->walk_whole);
 		check (told->warnings == (rules->walk_whole ? 0 : 1));
 		check (told->asked == (rules->walk_whole ? 1 : 0));
-		/* Said up front, not as a link missing. */
-		check (!rules->links_unlisted || told_says (told, "keeps links as links"));
 	}
 }
 
@@ -1462,7 +1464,7 @@ check_dangling_alone (const char *tmp, NemoArchiveFormat format)
 	scene_end (&scene);
 }
 
-/* A 7z with a password and Store chosen, of plain files and a folder with no link in it: there's no link to lock, so it checks out and the originals go. */
+/* A 7z with a password and Store chosen, of plain files and a folder with no link in it. The library lists it all and can't unlock any of it, so the originals stay (2026112815520122). */
 static void
 check_locked_plain (const char *tmp)
 {
@@ -1480,10 +1482,11 @@ check_locked_plain (const char *tmp)
 	check (scene_run (&scene));
 	check (scene.backend == NEMO_ARCHIVE_BACKEND_7Z);
 	check (scene.told.errors == 0);
-	check (scene.told.warnings == 0);
-	check (scene.told.asked == 1);
-	check (!scene_has (&scene, "a.txt"));
-	check (!scene_has (&scene, "held"));
+	check (scene.told.warnings == 1);
+	check (told_says (&scene.told, "with a password can't be checked"));
+	check (scene.told.asked == 0);
+	check (scene_has (&scene, "a.txt"));
+	check (scene_has (&scene, "held"));
 
 	scene_end (&scene);
 }

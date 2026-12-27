@@ -201,6 +201,7 @@ fCheckRawDeletes(){
 	local allowed=' '
 	allowed+='source/libnemo-private/nemo-file-operations.c '	# the jobs
 	allowed+='source/libnemo-private/nemo-delete-guard.c '		# the guarded delete the jobs use
+	allowed+='source/libnemo-private/nemo-delete-guard-win32.c '	# its Windows half
 	allowed+='source/libnemo-private/nemo-trash-win32.c '		# the recycle bin, behind the jobs
 	allowed+='source/libnemo-private/nemo-link-win32.c '		# its own probe, and a link it failed to finish
 	allowed+='source/libnemo-private/nemo-archive-host.c '		# an archive the core was writing, and its list files
@@ -216,7 +217,7 @@ fCheckRawDeletes(){
 	while read -r file; do
 		[[ -z "${file}" ]] && continue
 		[[ "${allowed}" == *" ${file} "* ]] || bad+="${file} "
-	done <<< "$(grep -rlE '(^|[^>.[:alnum:]_])(g_file_delete|g_file_delete_async|g_file_trash|g_file_trash_async|g_unlink|g_remove|g_rmdir|unlink|rmdir|remove|_wunlink|_wremove|_wrmdir|DeleteFileW|DeleteFileA|RemoveDirectoryW|RemoveDirectoryA|SHFileOperationW|SHEmptyRecycleBinW)[[:space:]]*\(' \
+	done <<< "$(grep -rlE '(^|[^>.[:alnum:]_])(g_file_delete|g_file_delete_async|g_file_trash|g_file_trash_async|g_unlink|g_remove|g_rmdir|unlink|rmdir|remove|_wunlink|_wremove|_wrmdir|DeleteFileW|DeleteFileA|RemoveDirectoryW|RemoveDirectoryA|SHFileOperationW|SHEmptyRecycleBinW|nemo_delete_guard_delete_local|nemo_delete_guard_win32_remove)[[:space:]]*\(' \
 		source/src source/libnemo-private source/libnemo-extension source/eel --include='*.c' || true)"
 
 	if [[ -n "${bad}" ]]; then
@@ -1618,6 +1619,105 @@ fCheckCurrentEventFreed(){
 	fi
 }
 fRun fCheckCurrentEventFreed
+
+## A window can close under its own question. gtk_dialog_run doesn't end then,
+## so the caller used to go on with freed widgets. Each question goes through
+## eel_dialog_run or eel_dialog_ask instead, which take the widget the answer is
+## for. design.md, "What can outlive a window".
+## Test ID: dh5br
+fCheckDialogRun(){
+	local bad
+
+	bad="$(grep -rn -E '(^|[^A-Za-z0-9_])(gtk_dialog_run|gtk_native_dialog_run)[[:space:]]*\(' \
+		source/src source/libnemo-private source/libnemo-extension source/eel --include='*.c' --include='*.h' \
+		| grep -v -E '^source/eel/eel-stock-dialogs\.c:[0-9]+:[[:space:]]*response = gtk_dialog_run \(GTK_DIALOG \(run\.dialog\)\);' || true)"
+	if [[ -n "${bad}" ]]; then
+		fEcho "FAIL: a window can close under this gtk_dialog_run; use eel_dialog_run or eel_dialog_ask"
+		printf '%s\n' "${bad}"
+		exit 2
+	fi
+}
+fRun fCheckDialogRun
+
+## A clipboard reply can come after the widget that asked is torn down. A
+## reference isn't enough. The tree's reply had one, and used freed menu actions.
+## nemo_clipboard_request_contents and _targets drop such a reply.
+## Test ID: dh5bs
+fCheckClipboardReply(){
+	local allowed=' '
+	allowed+='nemo-clipboard.c:nemo_clipboard_request_contents '					# the one place that calls it
+	allowed+='nemo-clipboard.c:nemo_clipboard_request_targets '						# same
+	allowed+='nemo-clipboard.c:set_paste_sensitive_if_clipboard_contains_data '		# holds the action group it sets
+	allowed+='eel-editable-label.c:eel_editable_label_paste '						# holds the field, whose text lasts as long as it does
+	allowed+='eel-editable-label.c:eel_editable_label_do_popup '						# same, and shows nothing unless realized
+	allowed+='eel-editable-label.c:eel_editable_label_accessible_paste_text '		# as the first
+	local bad
+
+	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel -name '*.c' -exec awk -v allowed="${allowed}" '
+		FNR == 1 { fn = ""; base = FILENAME; sub(/.*\//, "", base) }
+		/^[a-zA-Z_][a-zA-Z0-9_]* *\(/ { fn = $1; sub(/\(.*/, "", fn) }
+		/(^|[^A-Za-z0-9_])gtk_clipboard_request_[a-z_]+ *\(/ {
+			if (index(allowed, " " base ":" fn " ") == 0) print FILENAME ":" FNR ": " $0
+		}
+	' {} +)"
+	if [[ -n "${bad}" ]]; then
+		fEcho "FAIL: this clipboard reply can come after the widget that asked is gone; use nemo_clipboard_request_contents or _targets"
+		printf '%s\n' "${bad}"
+		exit 2
+	fi
+}
+fRun fCheckClipboardReply
+
+## An idle or timer whose id isn't kept can't be removed when a window closes.
+## So it doesn't have any data, or the _full call has a free function for it,
+## such as g_object_unref for a reference, or it's on this list with a note of
+## what frees the data.
+## Test ID: dh5bt
+fCheckLooseSource(){
+	local allowed=' '
+	allowed+='nemo-list-view.c:row_collapsed_callback '					# has a weak pointer to the view, and the callback frees it
+	allowed+='nemo-progress-ui-handler.c:progress_info_queued_cb '		# holds both objects, and the callback lets go
+	allowed+='nemo-settings-search.c:reveal_target '						# the reference go_to took, which unmark_found lets go
+	allowed+='nemo-settings-search.c:go_to '								# same reference, on its way to reveal_target
+	allowed+='nemo-tab-move.c:close_slot_later '							# holds the slot, and the callback lets go
+	allowed+='nemo-clipboard-win32.c:editable_copy_hook '				# holds the widget, and the callback lets go
+	allowed+='nemo-delete-testguard.c:ask '								# counted data the waiting thread shares
+	allowed+='nemo-search-engine-advanced.c:send_batch '					# a batch of its own from here on, made on a thread
+	allowed+='nemo-search-engine-advanced.c:search_thread_func '			# same
+	allowed+='nemo-search-engine-win32.c:send_hits '						# same
+	allowed+='nemo-search-engine-win32.c:index_search_thread '			# same
+	allowed+='nemo-shell-icon-win32.c:lookup_thread '					# same
+	allowed+='nemo-thumbnails.c:hand_over_stored '						# same
+	allowed+='nemo-thumbnails.c:thumbnail_thread '						# same, or a copied uri
+	local bad
+
+	bad="$(find source/src source/libnemo-private source/libnemo-extension source/eel -name '*.c' -exec awk -v allowed="${allowed}" '
+		function judge(   call, n, args, last, data) {
+			call = stmt; gsub(/[ \t]+/, " ", call)
+			sub(/^.*(g_idle_add|g_timeout_add)(_seconds)?(_full)?(_once)? *\(/, "", call); sub(/\) *;.*$/, "", call)
+			n = split(call, args, ",")
+			last = args[n]; gsub(/ /, "", last)
+			data = args[n - 1]; gsub(/ /, "", data)
+			if (full ? (last != "NULL" || data == "NULL") : last == "NULL") return
+			if (index(allowed, " " base ":" fn " ") == 0) print FILENAME ":" at ": " fn
+		}
+		FNR == 1 { fn = ""; prev = ""; on = 0; base = FILENAME; sub(/.*\//, "", base) }
+		/^[a-zA-Z_][a-zA-Z0-9_]* *\(/ { fn = $1; sub(/\(.*/, "", fn) }
+		on { stmt = stmt " " $0 }
+		!on && /(^|[^A-Za-z0-9_])(g_idle_add|g_timeout_add)(_seconds)?(_full)?(_once)? *\(/ {
+			lead = prev " " $0; sub(/(g_idle_add|g_timeout_add)(_seconds)?(_full)?(_once)? *\(.*/, "", lead)
+			if (lead !~ /[=(,?:][ \t]*$/ && lead !~ /return[ \t]*$/) { on = 1; at = FNR; stmt = $0; full = ($0 ~ /_add(_seconds)?_full *\(/) }
+		}
+		on && /;/ { judge(); on = 0 }
+		!/^[ \t]*$/ { prev = $0 }
+	' {} +)"
+	if [[ -n "${bad}" ]]; then
+		fEcho "FAIL: the data of this idle or timer can be freed before it runs; keep the id to remove it, or take a reference with g_idle_add_full and g_object_unref"
+		printf '%s\n' "${bad}"
+		exit 2
+	fi
+}
+fRun fCheckLooseSource
 
 ## The archive core links nothing of the app, so it could leave for a project
 ## of its own, and it never deletes, walks a folder, starts a program, or reads

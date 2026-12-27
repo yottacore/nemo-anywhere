@@ -148,7 +148,7 @@ struct DeepCountState {
 	GFileEnumerator *enumerator;
 	GFile *deep_count_location;
 	GList *deep_count_subdirectories;
-	GArray *seen_deep_count_inodes;
+	GHashTable *seen_deep_count_inodes;
 	char *fs_id;
 };
 
@@ -2630,37 +2630,16 @@ directory_count_start (NemoDirectory *directory,
 	g_object_unref (location);
 }
 
-static inline gboolean
-seen_inode (DeepCountState *state,
-	    GFileInfo *info)
-{
-	guint64 inode, inode2;
-	guint i;
-
-	inode = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_UNIX_INODE);
-
-	if (inode != 0) {
-		for (i = 0; i < state->seen_deep_count_inodes->len; i++) {
-			inode2 = g_array_index (state->seen_deep_count_inodes, guint64, i);
-			if (inode == inode2) {
-				return TRUE;
-			}
-		}
-	}
-
-	return FALSE;
-}
-
-static inline void
-mark_inode_as_seen (DeepCountState *state,
-		    GFileInfo *info)
+/* A file with several names has its size counted under the first one only. */
+static gboolean
+is_first_sight (DeepCountState *state,
+		GFileInfo *info)
 {
 	guint64 inode;
 
 	inode = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_UNIX_INODE);
-	if (inode != 0) {
-		g_array_append_val (state->seen_deep_count_inodes, inode);
-	}
+
+	return inode == 0 || g_hash_table_add (state->seen_deep_count_inodes, GSIZE_TO_POINTER (inode));
 }
 
 static void
@@ -2669,13 +2648,11 @@ deep_count_one (DeepCountState *state,
 {
 	NemoFile *file;
 	GFile *subdir;
-	gboolean is_seen_inode;
+	gboolean first_sight;
 	const char *id;
     gboolean hidden;
-	is_seen_inode = seen_inode (state, info);
-	if (!is_seen_inode) {
-		mark_inode_as_seen (state, info);
-	}
+
+	first_sight = is_first_sight (state, info);
 
 	file = state->directory->details->deep_count_file;
 
@@ -2706,7 +2683,7 @@ deep_count_one (DeepCountState *state,
 	}
 
 	/* Count the size, hidden or not */
-	if (!is_seen_inode && g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE)) {
+	if (first_sight && g_file_info_has_attribute (info, G_FILE_ATTRIBUTE_STANDARD_SIZE)) {
 		file->details->deep_size += g_file_info_get_size (info);
 	}
 }
@@ -2726,7 +2703,7 @@ deep_count_state_free (DeepCountState *state)
 		g_object_unref (state->deep_count_location);
 	}
 	g_list_free_full (state->deep_count_subdirectories, g_object_unref);
-	g_array_free (state->seen_deep_count_inodes, TRUE);
+	g_hash_table_destroy (state->seen_deep_count_inodes);
 	g_free (state->fs_id);
 	g_free (state);
 }
@@ -2970,7 +2947,7 @@ deep_count_start (NemoDirectory *directory,
 	state = g_new0 (DeepCountState, 1);
 	state->directory = directory;
 	state->cancellable = g_cancellable_new ();
-	state->seen_deep_count_inodes = g_array_new (FALSE, TRUE, sizeof (guint64));
+	state->seen_deep_count_inodes = g_hash_table_new (NULL, NULL);
 
 	directory->details->deep_count_in_progress = state;
 	
@@ -3068,7 +3045,6 @@ mime_list_one (MimeListState *state,
 	const char *mime_type;
 	
 	if (should_skip_file (NULL, info)) {
-		g_object_unref (info);
 		return;
 	}
 
@@ -3244,7 +3220,11 @@ mime_list_start (NemoDirectory *directory,
 	
 	/* The listing's own rule for links, so one onto a share counts as a link rather than going there. */
 	nemo_enumerate_listing_async (location,
-				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE "," G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
+				      G_FILE_ATTRIBUTE_STANDARD_NAME ","
+				      G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN ","
+				      G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP ","
+				      G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE ","
+				      G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
 				      G_PRIORITY_LOW,
 				      state->cancellable,
 				      list_mime_enum_callback,
@@ -3964,15 +3944,12 @@ thumbnail_start (NemoDirectory *directory,
 	g_object_unref (task);
 }
 
-/* A file parked on a slow fetch of its own, such as a sub-folder's item count,
-   would hold back the thumbnail lookups of every file behind it, and the view
-   holds a picture's row until its lookup is done. Lookups have their own slot,
-   so the next file wanting one goes ahead, still one at a time and in the
-   folder's order. */
+/* A file parked on a slow fetch of its own, such as a sub-folder's item count, would hold back the thumbnail lookups of every file behind it, and the view holds a picture's row until its lookup is done. Lookups have their own slot, so the next file wanting one goes ahead, still one at a time and in the folder's order. */
+/* A file that doesn't want one comes off the thumbnail queue, or every finished check walks past it again (2026112815520071). Whatever makes it want one later has to put it on the work queue, which puts it back here. */
 static void
 thumbnail_start_ahead (NemoDirectory *directory)
 {
-	GList *node;
+	NemoFile *file;
 	gboolean doing_io = FALSE;
 
 	if (directory->details->thumbnail_state != NULL ||
@@ -3981,10 +3958,12 @@ thumbnail_start_ahead (NemoDirectory *directory)
 		return;
 	}
 
-	/* The head was asked already. */
-	node = nemo_file_queue_peek (directory->details->low_priority_queue);
-	for (node = node != NULL ? node->next : NULL; node != NULL && !doing_io; node = node->next) {
-		thumbnail_start (directory, NEMO_FILE (node->data), &doing_io);
+	while ((file = nemo_file_queue_head (directory->details->thumbnail_queue)) != NULL) {
+		thumbnail_start (directory, file, &doing_io);
+		if (doing_io) {
+			return;
+		}
+		nemo_file_queue_remove (directory->details->thumbnail_queue, file);
 	}
 }
 
@@ -5038,12 +5017,10 @@ void
 nemo_directory_remove_file_from_work_queue (NemoDirectory *directory,
 						NemoFile *file)
 {
-	nemo_file_queue_remove (directory->details->high_priority_queue,
-				    file);
-	nemo_file_queue_remove (directory->details->low_priority_queue,
-				    file);
-	nemo_file_queue_remove (directory->details->extension_queue,
-				    file);
+	nemo_file_queue_remove (directory->details->high_priority_queue, file);
+	nemo_file_queue_remove (directory->details->thumbnail_queue, file);
+	nemo_file_queue_remove (directory->details->low_priority_queue, file);
+	nemo_file_queue_remove (directory->details->extension_queue, file);
 }
 
 
@@ -5052,10 +5029,9 @@ move_file_to_low_priority_queue (NemoDirectory *directory,
 				 NemoFile *file)
 {
 	/* Must add before removing to avoid ref underflow */
-	nemo_file_queue_enqueue (directory->details->low_priority_queue,
-				     file);
-	nemo_file_queue_remove (directory->details->high_priority_queue,
-				    file);
+	nemo_file_queue_enqueue (directory->details->low_priority_queue, file);
+	nemo_file_queue_enqueue (directory->details->thumbnail_queue, file);
+	nemo_file_queue_remove (directory->details->high_priority_queue, file);
 }
 
 static void
@@ -5063,8 +5039,7 @@ move_file_to_extension_queue (NemoDirectory *directory,
 			      NemoFile *file)
 {
 	/* Must add before removing to avoid ref underflow */
-	nemo_file_queue_enqueue (directory->details->extension_queue,
-				     file);
-	nemo_file_queue_remove (directory->details->low_priority_queue,
-				    file);
+	nemo_file_queue_enqueue (directory->details->extension_queue, file);
+	nemo_file_queue_remove (directory->details->thumbnail_queue, file);
+	nemo_file_queue_remove (directory->details->low_priority_queue, file);
 }

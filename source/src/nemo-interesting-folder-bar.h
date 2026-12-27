@@ -55,8 +55,8 @@ typedef enum {
 
 GType		 nemo_interesting_folder_bar_get_type	(void) G_GNUC_CONST;
 
-GtkWidget       *nemo_interesting_folder_bar_new         (NemoView *view, InterestingFolderType type);
-GtkWidget       *nemo_interesting_folder_bar_new_for_location (NemoView *view, GFile *location);
+GtkWidget       *nemo_interesting_folder_bar_new         (NemoWindowSlot *slot, InterestingFolderType type);
+GtkWidget       *nemo_interesting_folder_bar_new_for_location (NemoWindowSlot *slot, GFile *location);
 
 G_END_DECLS
 

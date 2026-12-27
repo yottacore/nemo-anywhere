@@ -4,8 +4,10 @@
  * and without it the queue never starts a second job. test-nemo-link-copy-job.c
  * says why.
  *
- * Argument: "delete" (default), "delete-asked", "move", "metadata-delete" or
- * "metadata-trash". The last 2 check that a file the job removes takes its
+ * Argument: "delete" (default), "delete-asked", "move", "read-only",
+ * "metadata-delete" or "metadata-trash". "read-only" is Windows only, where the
+ * system refuses to delete anything with that mark (2026122415400025). The last
+ * 2 check that a file the job removes takes its
  * metadata with it (2026112815520026). The move needs a
  * second file system so the job falls back to copy and delete, and asks for the
  * contents. A move takes the link anyway. On Windows it used to walk into a
@@ -27,6 +29,8 @@
 #include <libnemo-private/nemo-metadata-store.h>
 #ifdef G_OS_WIN32
 #include <windows.h>
+#include <libnemo-private/nemo-delete-guard.h>
+#include <libnemo-private/nemo-delete-testguard.h>
 #include <libnemo-private/nemo-shortcut-win32.h>
 #endif
 
@@ -38,6 +42,8 @@
 #include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-read-only.h"
+#include "test-wine.h"
 
 static void
 delete_done (G_GNUC_UNUSED GHashTable *debuting_uris, G_GNUC_UNUSED gboolean user_cancel, G_GNUC_UNUSED gpointer data)
@@ -296,6 +302,108 @@ test_delete (const char *root, const char *outside, const char *precious, const 
 	return 0;
 }
 
+#ifdef G_OS_WIN32
+/* A folder with a read-only file, folder and folder link in it, all of them deleted by the job. What the link points at stays, and so does the mark on a hard link's other name. */
+static int
+test_read_only (const char *root, const char *outside, const char *precious)
+{
+	g_autofree char *victim = g_build_filename (root, "victim", NULL);
+	g_autofree char *inner = g_build_filename (victim, "inner", NULL);
+	g_autofree char *plain = g_build_filename (inner, "object", NULL);
+	g_autofree char *twin = g_build_filename (inner, "twin", NULL);
+	g_autofree char *dir_link = g_build_filename (victim, "folder-link", NULL);
+	g_autofree char *kept = g_build_filename (root, "kept", NULL);
+	g_autofree char *lone = g_build_filename (root, "lone.txt", NULL);
+	g_autofree char *held = g_build_filename (root, "held.txt", NULL);
+	g_autofree char *tree = g_build_filename (root, "tree", NULL);
+	g_autofree char *leaf = g_build_filename (tree, "leaf", NULL);
+	g_autofree gunichar2 *held_wide = g_utf8_to_utf16 (held, -1, NULL, NULL, NULL);
+	g_autoptr (GFile) kept_file = g_file_new_for_path (kept);
+	g_autoptr (GFile) held_file = g_file_new_for_path (held);
+	g_autoptr (GFile) tree_file = g_file_new_for_path (tree);
+	g_autoptr (GFile) link_file = g_file_new_for_path (dir_link);
+	g_autoptr (GError) error = NULL;
+	GtkWidget *window;
+	GList *sources;
+	HANDLE handle;
+	gboolean linked;
+
+	g_mkdir_with_parents (inner, 0700);
+	g_mkdir_with_parents (tree, 0700);
+	check (g_file_set_contents (plain, "x", -1, NULL));
+	check (g_file_set_contents (lone, "x", -1, NULL));
+	check (g_file_set_contents (held, "x", -1, NULL));
+	check (g_file_set_contents (leaf, "x", -1, NULL));
+	check (g_file_set_contents (kept, "x", -1, NULL));
+	linked = nemo_link_create_hard (kept, twin, NULL);
+	if (linked) {
+		test_mark_read_only (twin);
+	} else {
+		g_printerr ("no hard links here, so that part is left out\n");
+	}
+
+	/* A link put back as another one goes this way. */
+	if (make_folder_link (outside, dir_link)) {
+		test_mark_read_only (dir_link);
+		check (nemo_delete_guard_remove_link (link_file, &error));
+		g_clear_error (&error);
+		check (!exists (dir_link));
+		check (make_folder_link (outside, dir_link));
+		test_mark_read_only (dir_link);
+	} else {
+		g_printerr ("no folder links here, so that part is left out\n");
+	}
+
+	/* Open somewhere that doesn't share deletes. It can't go, and keeps its mark. */
+	test_mark_read_only (held);
+	handle = CreateFileW ((LPCWSTR) held_wide, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+	check (handle != INVALID_HANDLE_VALUE);
+	check (!nemo_delete_guard_delete_local (held_file, FALSE, &error));
+	check (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED));
+	g_printerr ("held file: %s\n", error != NULL ? error->message : "(no error)");
+	g_clear_error (&error);
+	check (test_is_read_only (held));
+	CloseHandle (handle);
+	/* asked for a folder only, so the file stays too */
+	check (!nemo_delete_guard_delete_local (held_file, TRUE, NULL));
+	check (test_is_read_only (held));
+	check (nemo_delete_guard_delete_local (held_file, FALSE, NULL));
+	check (!exists (held));
+
+	test_mark_read_only (plain);
+	test_mark_read_only (inner);
+	test_mark_read_only (victim);
+	test_mark_read_only (lone);
+	test_mark_read_only (leaf);
+	test_mark_read_only (tree);
+
+	window = test_window_new ("read-only delete test", 5);
+	gtk_widget_show (window);
+
+	sources = g_list_prepend (NULL, g_file_new_for_path (lone));
+	sources = g_list_prepend (sources, g_file_new_for_path (victim));
+	run_job (window, sources, NULL);
+	g_list_free_full (sources, g_object_unref);
+
+	check (!exists (victim));
+	check (!exists (lone));
+	check (exists (precious));
+	if (linked) {
+		check (test_is_read_only (kept));
+		/* or the scratch folder couldn't go */
+		check (nemo_delete_guard_delete_local (kept_file, FALSE, NULL));
+	}
+
+	/* The archive job's way out of a folder it made. */
+	nemo_delete_testguard_begin ();
+	check (nemo_delete_guard_remove_tree (tree_file, NULL));
+	nemo_delete_testguard_end ();
+	check (!exists (tree));
+
+	return 0;
+}
+#endif
+
 static gboolean
 has_note (const char *path)
 {
@@ -440,11 +548,8 @@ main (int argc, char *argv[])
 
 	how = (argc > 1) ? argv[1] : "delete";
 
-	/* The guard's setting is read once, so this goes before anything asks.
-	   Its default is on. */
-	if (strcmp (how, "delete-asked") == 0) {
-		g_setenv ("NEMO_TESTGUARD_ALL_DELETES", "0", TRUE);
-	}
+	/* The guard's variable is read once, so this goes before anything asks. Only delete-asked wants the job's own question, and the rest are asked by the guard. */
+	g_setenv ("NEMO_TESTGUARD_ALL_DELETES", strcmp (how, "delete-asked") == 0 ? "0" : "1", TRUE);
 
 	config = test_scratch_config_home ("nemo-link-delete-home-XXXXXX");
 	test_init (&argc, &argv);
@@ -474,6 +579,13 @@ main (int argc, char *argv[])
 #endif
 	} else if (strcmp (how, "move") == 0) {
 		res = test_move (root, outside, precious, deep);
+	} else if (strcmp (how, "read-only") == 0) {
+#ifdef G_OS_WIN32
+		res = test_read_only (root, outside, precious);
+#else
+		g_printerr ("SKIP: only Windows refuses a read-only file\n");
+		res = 77;
+#endif
 	} else {
 		res = test_delete (root, outside, precious, deep);
 	}

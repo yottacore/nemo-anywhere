@@ -347,7 +347,7 @@ has_type (GList *types, const char *mime)
 }
 
 /* A folder's type list, as Properties shows, reads a link onto the share as
-   a link. One to a local file still counts as what it points at. */
+   a link. One to a local file still counts as what it points at. A hidden file isn't in it (2026120321281108). */
 static void
 check_type_list (void)
 {
@@ -356,6 +356,7 @@ check_type_list (void)
 	g_autofree char *note = g_build_filename (local, "note.txt", NULL);
 	g_autofree char *to_nas = g_build_filename (dir, "to-nas", NULL);
 	g_autofree char *to_note = g_build_filename (dir, "to-note.txt", NULL);
+	g_autofree char *hidden = g_build_filename (dir, ".hidden.png", NULL);
 	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
 	NemoFile *file;
 	GList *types = NULL;
@@ -367,6 +368,7 @@ check_type_list (void)
 	check (symlink (pics, to_nas) == 0);
 	check (symlink (note, to_note) == 0);
 	check_listing_names (dir);
+	check (g_file_set_contents (hidden, "\x89PNG\r\n\x1a\n", -1, NULL));
 
 	file = nemo_file_get_by_uri (uri);
 	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_MIME_TYPES);
@@ -376,6 +378,7 @@ check_type_list (void)
 	check (has_type (types, "inode/symlink"));
 	check (!has_type (types, "inode/directory"));
 	check (has_type (types, "text/plain"));
+	check (!has_type (types, "image/png"));
 	if (failures > before) {
 		GList *l;
 

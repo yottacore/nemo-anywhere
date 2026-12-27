@@ -1040,6 +1040,8 @@ nemo_drag_drop_action_ask (GtkWidget *widget,
 {
 	GtkWidget *menu;
 	GtkWidget *menu_item;
+	GtkWidget *alive;
+	gulong closed_id;
 	DropActionMenuData damd;
 	
 	/* Create the menu and set the sensitivity of the items based on the
@@ -1082,7 +1084,19 @@ nemo_drag_drop_action_ask (GtkWidget *widget,
 	gtk_menu_popup (GTK_MENU (menu), NULL, NULL,
 			NULL, NULL, 0, GDK_CURRENT_TIME);
 	
+	/* The window can close under the menu, which then closes with nothing picked. */
+	alive = widget;
+	g_object_add_weak_pointer (G_OBJECT (widget), (gpointer *) &alive);
+	closed_id = g_signal_connect_swapped (widget, "destroy", G_CALLBACK (gtk_menu_shell_deactivate), menu);
+
 	g_main_loop_run (damd.loop);
+
+	if (alive != NULL) {
+		g_signal_handler_disconnect (widget, closed_id);
+		g_object_remove_weak_pointer (G_OBJECT (widget), (gpointer *) &alive);
+	} else {
+		damd.chosen = 0;
+	}
 
 	gtk_grab_remove (menu);
 	

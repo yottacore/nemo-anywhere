@@ -54,9 +54,7 @@ main (int argc, char *argv[])
 
 	tmp = test_scratch_config_home ("nemo-drag-confirm-test-XXXXXX");
 
-	/* The guard is on by default and takes over the move question, so it is
-	   off for everything but its own check at the end. The variable would beat
-	   the setting, and it is read once, so it goes before anything asks. */
+	/* Armed, the guard takes over the move question, so it is off for everything but its own check at the end. The variable would beat the setting, and it is read once, so it goes before anything asks. */
 	g_unsetenv (NEMO_TESTGUARD_ENV_VAR);
 
 	if (!gtk_init_check (&argc, &argv)) {

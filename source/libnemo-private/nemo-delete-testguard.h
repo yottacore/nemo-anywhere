@@ -45,9 +45,7 @@
  * below only ever arms: at 1 every run of the build asks and neither of the
  * other 2 can take that back. At 0 the NEMO_TESTGUARD_ALL_DELETES
  * environment variable decides, either way, and with nothing there the
- * debug.testguard-all-deletes setting does. That setting is on by default
- * while the removal it was built for is still unexplained, so a build asks
- * unless it has been told not to.
+ * debug.testguard-all-deletes setting does. That setting is off by default, so nothing asks unless it has been told to.
  *
  * It compiles in whichever way the define is set, so a build already in use
  * can be armed without replacing it. Quiet, all it costs a delete is one

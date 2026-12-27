@@ -52,6 +52,9 @@
 #define CONTENT_SEARCH_BATCH_SIZE 1
 #define SNIPPET_EXTEND_SIZE 100
 
+/* How long a helper may go without giving any text before it counts as stuck, as long as a thumbnailer gets in all. */
+#define HELPER_QUIET_SECONDS 30
+
 typedef struct {
     gchar *filename;
     gchar *def_path;
@@ -100,6 +103,7 @@ G_DEFINE_TYPE (NemoSearchEngineAdvanced, nemo_search_engine_advanced,
 	       NEMO_TYPE_SEARCH_ENGINE);
 
 static GHashTable *search_helpers = NULL;
+static guint helper_quiet_seconds = HELPER_QUIET_SECONDS;
 
 static void
 search_helper_free (gpointer data)
@@ -914,6 +918,108 @@ get_stream_from_helper (SearchHelper *helper,
     return stream;
 }
 
+/* Ends a helper when the search is stopped, or when it's been quiet too long. Canceling the read alone isn't enough, since the wait after it can't be canceled. */
+typedef struct {
+    NemoToolRun *run;
+    GCancellable *search;
+    gulong search_id;
+    GCancellable *stop; /* for this helper's read, which something the helper started can keep open */
+    GThread *thread;
+
+    GMutex lock; /* for the rest */
+    GCond wake;
+    gint64 deadline;
+    gboolean done;
+    gboolean late;
+} HelperWatch;
+
+static void
+helper_watch_end_helper (HelperWatch *watch)
+{
+    nemo_tool_run_force_exit (watch->run);
+    g_cancellable_cancel (watch->stop);
+}
+
+/* Runs on the thread that canceled. */
+static void
+helper_watch_search_stopped (G_GNUC_UNUSED GCancellable *cancellable, gpointer data)
+{
+    helper_watch_end_helper (data);
+}
+
+static gpointer
+helper_watch_thread (gpointer data)
+{
+    HelperWatch *watch = data;
+    gboolean late;
+
+    g_mutex_lock (&watch->lock);
+    while (!watch->done && !watch->late) {
+        /* The deadline may have moved during the wait. */
+        if (!g_cond_wait_until (&watch->wake, &watch->lock, watch->deadline)) {
+            watch->late = !watch->done && g_get_monotonic_time () >= watch->deadline;
+        }
+    }
+    late = watch->late;
+    g_mutex_unlock (&watch->lock);
+
+    if (late) {
+        helper_watch_end_helper (watch);
+    }
+
+    return NULL;
+}
+
+static void
+helper_watch_heard (HelperWatch *watch)
+{
+    g_mutex_lock (&watch->lock);
+    watch->deadline = g_get_monotonic_time () + helper_quiet_seconds * G_TIME_SPAN_SECOND;
+    g_mutex_unlock (&watch->lock);
+}
+
+static void
+helper_watch_start (HelperWatch *watch, NemoToolRun *run, GCancellable *search)
+{
+    watch->run = run;
+    watch->search = search;
+    watch->stop = g_cancellable_new ();
+    g_mutex_init (&watch->lock);
+    g_cond_init (&watch->wake);
+    helper_watch_heard (watch);
+
+    watch->thread = g_thread_new ("search-helper", helper_watch_thread, watch);
+    watch->search_id = g_cancellable_connect (search, G_CALLBACK (helper_watch_search_stopped), watch, NULL);
+}
+
+/* Waits for the helper, under the same limit. TRUE when it had to be ended for being quiet. */
+static gboolean
+helper_watch_finish (HelperWatch *watch)
+{
+    nemo_tool_run_wait (watch->run);
+
+    g_mutex_lock (&watch->lock);
+    watch->done = TRUE;
+    g_cond_signal (&watch->wake);
+    g_mutex_unlock (&watch->lock);
+
+    /* After these 2 calls, neither the thread nor the cancel handler can touch the run. */
+    g_thread_join (watch->thread);
+    g_cancellable_disconnect (watch->search, watch->search_id);
+
+    g_object_unref (watch->stop);
+    g_mutex_clear (&watch->lock);
+    g_cond_clear (&watch->wake);
+
+    return watch->late;
+}
+
+void
+nemo_search_engine_advanced_set_helper_limit_for_test (guint seconds)
+{
+    helper_quiet_seconds = seconds;
+}
+
 static gchar *
 create_snippet (GMatchInfo  *match_info,
                 const gchar *contents,
@@ -977,6 +1083,8 @@ load_contents (SearchThreadData *data,
 {
     // TODO: Use flock/mmap for local files?
     NemoToolRun *helper_proc;
+    HelperWatch watch = { 0 };
+    GCancellable *cancellable = data->cancellable;
     GInputStream *stream = NULL;
     GString *str;
 
@@ -998,15 +1106,24 @@ load_contents (SearchThreadData *data,
         return NULL;
     }
 
+    if (helper_proc != NULL) {
+        helper_watch_start (&watch, helper_proc, data->cancellable);
+        cancellable = watch.stop;
+    }
+
     str = g_string_new (NULL);
     gssize len = 0;
 
     do {
         gchar chunk[4096];
-        len = g_input_stream_read (stream, chunk, 4096, data->cancellable, error);
+        len = g_input_stream_read (stream, chunk, 4096, cancellable, error);
 
         if (len <= 0) {
             break;
+        }
+
+        if (helper_proc != NULL) {
+            helper_watch_heard (&watch);
         }
 
         g_string_append_len (str, chunk, len);
@@ -1017,15 +1134,25 @@ load_contents (SearchThreadData *data,
         if (str->len >= MAX_CONTENT_SCAN_BYTES) {
             break;
         }
-    } while (!g_cancellable_is_cancelled (data->cancellable));
+    } while (!g_cancellable_is_cancelled (cancellable));
 
     g_input_stream_close (stream,
-                          data->cancellable,
+                          cancellable,
                           *error == NULL ? error : NULL);
 
     // The run owns the input stream for its STDOUT, but we own it for the text/plain stream.
     if (helper_proc != NULL) {
-        nemo_tool_run_wait (helper_proc);
+        if (helper_watch_finish (&watch)) {
+            /* What it gave before it got stuck is still searched. With nothing at all the next helper gets a turn. */
+            g_clear_error (error);
+            if (str->len == 0) {
+                g_set_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
+                             "'%s' gave nothing for %u seconds", helper->filename, helper_quiet_seconds);
+            } else {
+                g_warning ("Search helper '%s' got stuck on '%s', so only what it gave before that was searched",
+                           helper->filename, g_file_peek_path (file));
+            }
+        }
         nemo_tool_run_free (helper_proc);
     } else {
         g_object_unref (stream);

@@ -149,9 +149,9 @@ gboolean nemo_link_options_uses_path (const NemoLinkOptions *options,
                                       int                    n_folders,
                                       int                    n_files);
 
-/* The Make link dialog. FALSE if canceled. say_where adds a line naming the
+/* The Make link dialog. It closes with asker, a widget or NULL. FALSE if canceled or closed. say_where adds a line naming the
    destination, for a drop, where it might not be the folder in view. */
-gboolean nemo_link_options_ask (GtkWindow       *parent,
+gboolean nemo_link_options_ask (GtkWidget       *asker,
                                 GFile           *destination,
                                 int              n_folders,
                                 int              n_files,

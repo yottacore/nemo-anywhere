@@ -20,6 +20,10 @@
 
 #include "arc-host.h"
 
+#include <glib/gi18n.h>
+
+#define NAMES_SHOWN 10
+
 #define HAS(host, part, call) ((host) != NULL && (host)->part.call != NULL)
 
 static void
@@ -240,6 +244,19 @@ arc_remove_tree (const ArcHost *host,
 	return HAS (host, deletes, remove_tree) && host->deletes.remove_tree (host->data, dir, cancellable);
 }
 
+gboolean
+arc_move_over (const ArcHost *host,
+	       GFile         *from,
+	       GFile         *to,
+	       GCancellable  *cancellable,
+	       GError       **error)
+{
+	if (!HAS (host, deletes, move_over)) {
+		return g_file_move (from, to, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA, cancellable, NULL, NULL, error);
+	}
+	return host->deletes.move_over (host->data, from, to, cancellable, error);
+}
+
 void
 arc_trash_by_user (const ArcHost *host,
 		   GList         *files)
@@ -275,6 +292,26 @@ arc_show_warning (const ArcHost *host,
 		return;
 	}
 	host->ask.warning (host->data, primary, details);
+}
+
+void
+arc_append_names (GString *text,
+		  GList   *names)
+{
+	guint shown;
+
+	for (shown = 0; names != NULL && shown < NAMES_SHOWN; names = names->next, shown++) {
+		char *name = g_utf8_make_valid (names->data, -1);
+
+		g_string_append_printf (text, "\n%s", name);
+		g_free (name);
+	}
+	if (names != NULL) {
+		guint more = g_list_length (names);
+
+		g_string_append_c (text, '\n');
+		g_string_append_printf (text, ngettext ("and %u more", "and %u more", more), more);
+	}
 }
 
 void

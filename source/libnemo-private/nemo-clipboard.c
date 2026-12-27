@@ -679,24 +679,103 @@ nemo_clipboard_wait_for_contents (GtkClipboard *clipboard,
 	return data;
 }
 
-/* gtk_clipboard_request_contents, which also finds copied files on macOS. */
-void
-nemo_clipboard_request_contents (GtkClipboard            *clipboard,
-				 GdkAtom                  target,
-				 GtkClipboardReceivedFunc callback,
-				 gpointer                 user_data)
+typedef struct {
+	GtkWidget *owner;	/* NULL once it's destroyed */
+	NemoClipboardContentsFunc contents;
+	NemoClipboardTargetsFunc targets;
+	gpointer user_data;
+	GDestroyNotify free_data;
+} ClipboardRequest;
+
+static ClipboardRequest *
+clipboard_request_new (GtkWidget *owner)
 {
+	ClipboardRequest *request = g_new0 (ClipboardRequest, 1);
+
+	request->owner = owner;
+	g_object_add_weak_pointer (G_OBJECT (owner), (gpointer *) &request->owner);
+
+	return request;
+}
+
+/* Returns: (transfer full) (nullable): the owner, or NULL when it's gone */
+static GtkWidget *
+clipboard_request_take_owner (ClipboardRequest *request)
+{
+	GtkWidget *owner = request->owner;
+
+	if (owner != NULL) {
+		g_object_ref (owner);
+		g_object_remove_weak_pointer (G_OBJECT (owner), (gpointer *) &request->owner);
+	}
+
+	return owner;
+}
+
+static void
+contents_received (G_GNUC_UNUSED GtkClipboard *clipboard, GtkSelectionData *data, gpointer user_data)
+{
+	ClipboardRequest *request = user_data;
+	GtkWidget *owner = clipboard_request_take_owner (request);
+
+	if (owner != NULL) {
+		request->contents (owner, data, request->user_data);
+		g_object_unref (owner);
+	}
+	if (request->free_data != NULL) {
+		request->free_data (request->user_data);
+	}
+	g_free (request);
+}
+
+static void
+targets_received (G_GNUC_UNUSED GtkClipboard *clipboard, GdkAtom *targets, int n_targets, gpointer user_data)
+{
+	ClipboardRequest *request = user_data;
+	GtkWidget *owner = clipboard_request_take_owner (request);
+
+	if (owner != NULL) {
+		request->targets (owner, targets, n_targets);
+		g_object_unref (owner);
+	}
+	g_free (request);
+}
+
+void
+nemo_clipboard_request_contents (GtkWidget                *owner,
+				 GdkAtom                   target,
+				 NemoClipboardContentsFunc callback,
+				 gpointer                  user_data,
+				 GDestroyNotify            free_data)
+{
+	GtkClipboard *clipboard = nemo_clipboard_get (owner);
+	ClipboardRequest *request = clipboard_request_new (owner);
+
+	request->contents = callback;
+	request->user_data = user_data;
+	request->free_data = free_data;
+
 #ifdef GDK_WINDOWING_QUARTZ
 	/* GTK's own request waits there too. */
 	GtkSelectionData *data = nemo_clipboard_wait_for_contents (clipboard, target);
 
-	callback (clipboard, data, user_data);
+	contents_received (clipboard, data, request);
 	if (data != NULL) {
 		gtk_selection_data_free (data);
 	}
 #else
-	gtk_clipboard_request_contents (clipboard, target, callback, user_data);
+	gtk_clipboard_request_contents (clipboard, target, contents_received, request);
 #endif
+}
+
+void
+nemo_clipboard_request_targets (GtkWidget                *owner,
+				NemoClipboardTargetsFunc  callback)
+{
+	ClipboardRequest *request = clipboard_request_new (owner);
+
+	request->targets = callback;
+	gtk_clipboard_request_targets (nemo_clipboard_get (owner), targets_received, request);
 }
 
 /* Plain text on the clipboard, from a widget in the window doing the copying. */

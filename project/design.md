@@ -26,6 +26,7 @@ This doc is kept current as decisions change, rather than written once. Last rea
 	- [Data flow](#data-flow)
 	- [Execution flow](#execution-flow)
 	- [Handlers on settings groups](#handlers-on-settings-groups)
+	- [What can outlive a window](#what-can-outlive-a-window)
 	- [One process per window](#one-process-per-window)
 - [Features](#features)
 	- [Configuration and persistence](#configuration-and-persistence)
@@ -265,8 +266,30 @@ The table below is the rule for a handler connected to one of the settings group
 	- A disconnect in dispose works, but it names the group a second time, and the 2 names drifted apart in the sidebar and in a test. With `g_signal_connect_object` there is no second name to get wrong and no teardown line to forget.
 	- GLib removes such a handler from the group once the object's dispose finishes, rather than only no longer calling it. That's true from GLib 2.72, the oldest the release build is made against, through the one in the Windows build.
 
+- A stored pointer to a view has the same problem, and no handler to disconnect. A switch of view type frees the view and keeps the tab, its folder, and the bars above it. So a widget outside the view keeps the tab's `NemoWindowSlot` instead, and asks it for the current view each time it needs one. The slot's `view-changed` signal says when there's a new one to connect to. Where only a certain view will do, keep it with a weak pointer, as the tree does for its checkmarks.
+
 - `cicd/utility/lint-pref-handlers.py` checks every row for the declared groups except `nemo_config_bind`, which needs no check. The last row has no check, since nothing in the source says how long some other object lives.
 	- It also checks each key against the group the settings table puts it in. A handler on a group that doesn't have its key is never called, and nothing says so.
+
+### What can outlive a window
+
+A window, a tab, or a Settings page can close while something it started is still waiting. A person can close it, and so can an unmount or a session that's ending. The answer that came later used to be handled with memory that was already freed, and that mistake was fixed one place at a time. The table has the rule for each kind.
+
+| Case                                                              | What to use
+| :---                                                              | :---
+| A question or file chooser that waits for its answer              | `eel_dialog_run`, or `eel_dialog_ask` when only the answer matters. Both take the widget the answer is used on. When that widget is destroyed the dialog closes, the pointer to it is cleared, and the answer is `GTK_RESPONSE_NONE`.
+| A question from a file job, which goes on after its window closes | The same call with no widget, and a comment that says so. The dialog stays up and its answer counts.
+| A second question on top of the first, in a loop                  | The first dialog's pointer is a weak pointer as well, so the loop ends when the dialog goes away under the second one.
+| The menu a drop asks with                                         | `nemo_drag_drop_action_ask`, which closes the menu with the widget and then returns 0.
+| A reply from the clipboard                                        | `nemo_clipboard_request_contents` or `nemo_clipboard_request_targets`, which drop the reply when the widget that asked is gone.
+| An idle or a timer whose id is kept                               | The id is removed in dispose.
+| An idle or a timer whose id isn't kept                            | `g_idle_add_full` with a reference to its data, and `g_object_unref` to release it.
+
+- A reference isn't enough by itself. It keeps the memory, but a closed tab or pane has already let go of its menus, its window, and its models.
+
+- When a question returns `GTK_RESPONSE_NONE`, the caller frees what it made itself and returns. It doesn't use the window, the page, or anything in them.
+
+- `cicd/utility/lint-c.bash` fails on a plain `gtk_dialog_run`, a plain clipboard request, and an idle or timer whose id isn't kept and that doesn't have a reference to its data. The few that are fine are listed there with the reason. Nothing checks that a kept id is removed.
 
 ### One process per window
 
@@ -347,7 +370,7 @@ The file cache is the fourth store. It's a private SQLite database under the use
 
 #### Trash and delete
 
-Trashing and deleting are the 2 things a file manager can't take back, so they are held to a higher bar than the confirmation preferences alone. Home and mounted drives are never removed, a link is always removed as a link, nothing outside a window can remove anything, and every trash and delete is logged. A stricter test guard asks about every delete in pre-releases, and its question starts on Cancel.
+Trashing and deleting are the 2 things a file manager can't take back, so they are held to a higher bar than the confirmation preferences alone. Home and mounted drives are never removed, a link is always removed as a link, nothing outside a window can remove anything, and every trash and delete is logged. A stricter test guard, off by default, asks about every delete, and its question starts on Cancel.
 
 - The rules, the test guard, and their history are in [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md).
 
@@ -368,6 +391,7 @@ Archives are written by libarchive, with the `7z` and `rar` commands as optional
 - Content search converts documents itself, in C, with libraries the app already links. The old helpers were a Python script, a shell script, and a LibreOffice call. None of them exists on a stock Windows machine, and each was a dependency the install couldn't promise. Word, Excel, and PowerPoint in both their old binary and newer zip-of-xml forms, OpenDocument, and EPUB are covered. The definition-file mechanism stays, so a helper for anything else can still be dropped in.
 	- The zip based ones, which are OOXML, OpenDocument, and EPUB, are read inside the app through libarchive, ahead of any helper for those types, so no program is started for them. The text is the same as the old converter gave. A file that turns out not to be a zip goes to the helpers as before.
 	- The old binary `.doc`, `.xls`, and `.ppt` are OLE2 compound files. The app reads them too, ahead of any helper, with a small container reader of its own in place of libgsf. The record parsing is the old converters', moved over as it was, with the text capped. A bare Excel record stream with no container around it, which is what the oldest workbooks are, is read as well. A file the reader can't open goes to the helpers.
+	- A helper that gives no text for 30 seconds counts as stuck and is ended, so one bad file can't hold up a search. The limit starts over each time some text comes, since a long document can take a while. Whatever came before it got stuck is still searched, and if nothing did, the next helper for the type gets a turn. Stopping the search ends the helper right away.
 
 - Results can be grouped under the folder that contains them. That's a heading row per folder with a match, labeled with the path under the folder searched, rather than a full tree of every folder in between. A tree puts rows on screen for folders with nothing in them, and reading the path off one row is what a person wants. The heading rows are built by the view rather than the model, so a folder nobody asked to open is never read, monitored, or walked. Flat is still the default, and switching redraws from the results in hand rather than searching again.
 	- A heading row is never selected, so Select All, Invert and every command take the matches under it, as in flat results. The heading is the real folder, which holds files that didn't match too. Double-click, middle click and Enter on one still open its folder.
@@ -586,7 +610,7 @@ On Windows the gaps are filled natively rather than by porting gvfs:
 
 - "Local only" means local there too. The preferences that trade speed for detail, such as item counts and thumbnails, default to doing the work only for local files. A share is native as far as the toolkit is concerned, so those defaults used to go straight past one. A folder with a link to a host that wasn't responding paid 20 to 50 seconds per link with the whole folder waiting. A share, and a link pointing at one, now count as remote.
 
-- File associations are read from the registry and never written to it. Windows keeps the per-user default under a hash a program isn't meant to set, so "Set as default" used to fail outright. The choice is kept in the settings file instead, as one line per type with a command line that has `%1` for the file, in the form the registry itself uses. The map is consulted first and the registry is used for everything else, through the same query Explorer makes, so the open verb comes back rather than a print one.
+- File associations are read from the registry and never written to it. Windows keeps the per-user default under a hash a program isn't meant to set, so "Set as default" used to fail outright. The choice is kept in the settings file instead, as one line per type with a command line that has `%1` for the file, in the form the registry itself uses. The map is consulted first and the registry is used for everything else, through the same query Explorer makes, so the open verb comes back rather than a print one. A command typed in Open With can also use `%f`, `%F`, `%u`, or `%U` for the file, as on Linux. All 4 give a path, and `%F` and `%U` give every selected file to one copy of the program.
 
 - The app never starts another program itself. The single-exe build has its whole runtime inside it, and anything it starts would inherit that. So the desktop is asked to do the starting, for every launch. See [Programs the app starts](design_docs/20260930-145641_windows_exe_packing.md#programs-the-app-starts).
 

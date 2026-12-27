@@ -182,16 +182,16 @@ drag_data_received_callback (GtkWidget *widget,
 						   "This will open %d separate windows.",
 						   name_count),
 					  name_count);
-		/* eel_run_simple_dialog should really take in pairs
-		 * like gtk_dialog_new_with_buttons() does. */
+		/* Only the second button is a yes. A window closed under the
+		 * question answers GTK_RESPONSE_NONE. */
 		new_windows_for_extras = eel_run_simple_dialog
-			(GTK_WIDGET (window),
+			(widget,
 			 TRUE,
 			 GTK_MESSAGE_QUESTION,
 			 prompt,
 			 detail,
 			 GTK_STOCK_CANCEL, GTK_STOCK_OK,
-			 NULL) != 0 /* GNOME_OK */;
+			 NULL) == 1;
 
 		g_free (prompt);
 		g_free (detail);

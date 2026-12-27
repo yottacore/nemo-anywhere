@@ -121,6 +121,8 @@ typedef struct {
 	/* Names that couldn't be listed or looked at, and what can't go in an
 	   archive at all, such as a socket. */
 	GPtrArray *unreadable;
+	/* Folders whose listing broke off. What it gave first is in items. */
+	GPtrArray *cut_short;
 	/* Folders walked already by a path that needs no more, under the name
 	   they were reached by again. A link loop ends here. */
 	GPtrArray *again;

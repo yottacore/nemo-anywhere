@@ -95,6 +95,7 @@ typedef struct {
 	NemoWindowSlot *slot;
 	gpointer window;
 	GtkWindow *parent_window;
+	gboolean had_parent;
 	GCancellable *cancellable;
 	GList *locations;
 	GList *mountables;
@@ -767,8 +768,7 @@ report_broken_symbolic_link (GtkWindow *parent_window, NemoFile *file)
 	 * to change wildly, I don't want to mess with this now.
 	 */
 
-	response = gtk_dialog_run (dialog);
-	gtk_widget_destroy (GTK_WIDGET (dialog));
+	response = eel_dialog_ask (dialog, GTK_WIDGET (parent_window));
 
 	if (response == GTK_RESPONSE_YES) {
 		file_as_list.data = file;
@@ -832,8 +832,7 @@ get_executable_text_file_action (GtkWindow *parent_window, NemoFile *file)
 	g_free (prompt);
 	g_free (detail);
 
-	response = gtk_dialog_run (dialog);
-	gtk_widget_destroy (GTK_WIDGET (dialog));
+	response = eel_dialog_ask (dialog, GTK_WIDGET (parent_window));
 
 	switch (response) {
 	case RESPONSE_RUN:
@@ -1078,6 +1077,13 @@ activation_parameters_free (ActivateParameters *parameters)
 	g_free (parameters);
 }
 
+/* The window closed under a question, so the rest of the questions aren't asked. */
+static gboolean
+asker_gone (const ActivateParameters *parameters)
+{
+	return parameters->had_parent && parameters->parent_window == NULL;
+}
+
 static void
 cancel_activate_callback (gpointer callback_data)
 {
@@ -1142,6 +1148,7 @@ activate_mount_op_active (GtkMountOperation *operation,
 
 static gboolean
 confirm_multiple_windows (GtkWindow *parent_window,
+			  NemoWindowSlot *slot,
 			  int count,
 			  gboolean use_tabs)
 {
@@ -1167,8 +1174,7 @@ confirm_multiple_windows (GtkWindow *parent_window,
 					 parent_window);
 	g_free (detail);
 
-	response = gtk_dialog_run (dialog);
-	gtk_widget_destroy (GTK_WIDGET (dialog));
+	response = eel_dialog_ask (dialog, GTK_WIDGET (slot));
 
 	return response == GTK_RESPONSE_YES;
 }
@@ -1756,7 +1762,6 @@ launch_application (GAppInfo *application,
 static void
 activate_files (ActivateParameters *parameters)
 {
-	NemoWindow *window;
 	NemoWindowOpenFlags flags;
 	NemoFile *file;
 	GList *launch_desktop_files;
@@ -1792,11 +1797,6 @@ activate_files (ActivateParameters *parameters)
 	open_in_app_uris = NULL;
 	open_in_view_files = NULL;
 
-	window = NULL;
-	if (parameters->slot != NULL) {
-		window = nemo_window_slot_get_window (parameters->slot);
-	}
-
 	for (l = parameters->locations; l != NULL; l = l->next) {
 		location = l->data;
 		file = location->file;
@@ -1806,6 +1806,9 @@ activate_files (ActivateParameters *parameters)
 		}
 
 		action = get_activation_action (file, launch_location_is_desktop);
+		if (action == ACTIVATION_ACTION_ASK && asker_gone (parameters)) {
+			continue;
+		}
 		if (action == ACTIVATION_ACTION_ASK) {
 			/* Special case for executable text files, since it might be dangerous & unexpected to launch these. */
 			pause_activation_timed_cancel (parameters);
@@ -1911,7 +1914,7 @@ activate_files (ActivateParameters *parameters)
 
 	if (parameters->slot != NULL &&
 	    (!parameters->user_confirmation ||
-	     confirm_multiple_windows (parameters->parent_window, count,
+	     confirm_multiple_windows (parameters->parent_window, parameters->slot, count,
 				       (flags & NEMO_WINDOW_OPEN_FLAG_NEW_TAB) != 0))) {
 
 		if ((flags & NEMO_WINDOW_OPEN_FLAG_NEW_TAB) != 0 &&
@@ -1991,8 +1994,7 @@ activate_files (ActivateParameters *parameters)
 						 parameters->parent_window);
 		g_free (detail);
 
-		response = gtk_dialog_run (dialog);
-		gtk_widget_destroy (GTK_WIDGET (dialog));
+		response = eel_dialog_ask (dialog, GTK_WIDGET (parameters->parent_window));
 
 		unpause_activation_timed_cancel (parameters);
 
@@ -2040,9 +2042,10 @@ activate_files (ActivateParameters *parameters)
 
 	if (open_in_app_parameters != NULL ||
 	    unhandled_open_in_app_uris != NULL) {
+		/* Looked up now, since the window can close under a question above. */
 		if ((parameters->flags & NEMO_WINDOW_OPEN_FLAG_CLOSE_BEHIND) != 0 &&
-		    window != NULL) {
-			nemo_window_close (window);
+		    parameters->slot != NULL) {
+			nemo_window_close (nemo_window_slot_get_window (parameters->slot));
 		}
 	}
 
@@ -2213,11 +2216,15 @@ activate_activation_uris_ready_callback (G_GNUC_UNUSED GList *files_ignore,
 		}
 
 		if (nemo_file_is_broken_symbolic_link (file) && !nemo_file_is_in_favorites (file)) {
-			launch_location_free (location);
-			parameters->locations = g_list_delete_link (parameters->locations, l);
 			pause_activation_timed_cancel (parameters);
 			report_broken_symbolic_link (parameters->parent_window, file);
 			unpause_activation_timed_cancel (parameters);
+			launch_location_free (location);
+			parameters->locations = g_list_delete_link (parameters->locations, l);
+			if (asker_gone (parameters)) {
+				activation_parameters_free (parameters);
+				return;
+			}
 			continue;
 		}
 
@@ -2728,6 +2735,7 @@ activate_files_in (GtkWindow *parent_window,
 	g_object_add_weak_pointer (G_OBJECT (parameters->slot), (gpointer *)&parameters->slot);
 	if (parent_window) {
 		parameters->parent_window = parent_window;
+		parameters->had_parent = TRUE;
 		g_object_add_weak_pointer (G_OBJECT (parameters->parent_window), (gpointer *)&parameters->parent_window);
 	}
 	parameters->cancellable = g_cancellable_new ();

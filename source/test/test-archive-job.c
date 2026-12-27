@@ -29,6 +29,10 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#ifndef G_OS_WIN32
+#include "test-archive-tools.h"
+#include "test-root.h"
+#endif
 #include "test-gui.h"
 #include "test-main-loop.h"
 #include "nemo-progress-info-widget.h"
@@ -326,6 +330,9 @@ check_each_nothing_to_name (const char *out_dir,
 static guint core_trashed;
 static guint core_errors;
 static char *core_details;
+static guint core_warned;
+static char *core_headline;
+static char *core_warning;
 
 static void
 core_trash (G_GNUC_UNUSED gpointer data,
@@ -342,6 +349,18 @@ core_keep_error (G_GNUC_UNUSED gpointer data,
 	core_errors++;
 	g_free (core_details);
 	core_details = g_strdup (details);
+}
+
+static void
+core_keep_warning (G_GNUC_UNUSED gpointer data,
+		   const char *primary,
+		   const char *details)
+{
+	core_warned++;
+	g_free (core_headline);
+	core_headline = g_strdup (primary);
+	g_free (core_warning);
+	core_warning = g_strdup (details);
 }
 
 /* Item 4, Code review 20261128: 2 archives of one job under one name, case aside, as a caller that doesn't number them would ask for. Neither is written, and no original goes, where the second would have replaced the first after its check passed. */
@@ -439,17 +458,18 @@ check_predicate (void)
 	options.encrypt_names = FALSE;
 	check (nemo_archive_can_verify (&options));
 
-	/* A 7z with a password that keeps links: its writer keeps a link's
-	   target where the password locks it. Where 7-Zip keeps no links the
-	   choice is Ignore. */
+	/* The library lists a 7z or rar with a password, but can't unlock the data. */
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
-	check (nemo_archive_can_verify (&options) ==
-	       !(nemo_archive_options_link_stores (options.format, &options) & ARC_STORES_SYMLINKS));
+	check (!nemo_archive_can_verify (&options));
 	options.links.symlinks = ARC_LINK_FOLLOW;
-	check (nemo_archive_can_verify (&options));
+	check (!nemo_archive_can_verify (&options));
+	options.format = NEMO_ARCHIVE_FORMAT_RAR;
+	check (!nemo_archive_can_verify (&options));
 	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
 	g_clear_pointer (&options.password, g_free);
+	check (nemo_archive_can_verify (&options));
+	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	check (nemo_archive_can_verify (&options));
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 	options.password = g_strdup ("secret");
@@ -1852,6 +1872,9 @@ check_long_names (const char *tmp,
 #endif
 
 /* One archive through the core, with no window. TRUE when it worked. */
+/* Told each name right before it's read. */
+static void (*core_visits) (gpointer data, const char *name);
+
 static gboolean
 core_compress (GList            *sources,
 	       GFile            *destination,
@@ -1866,9 +1889,16 @@ core_compress (GList            *sources,
 	nemo_archive_host_init (&host);
 	host.deletes.trash_by_user = core_trash;
 	host.ask.error = core_keep_error;
+	host.ask.warning = core_keep_warning;
+	if (core_visits != NULL) {
+		host.progress.details = core_visits;
+	}
 	core_trashed = 0;
 	core_errors = 0;
+	core_warned = 0;
 	g_clear_pointer (&core_details, g_free);
+	g_clear_pointer (&core_headline, g_free);
+	g_clear_pointer (&core_warning, g_free);
 
 	job = arc_compress_new (&host, &settings, options, NULL, folder);
 	arc_compress_add (job, sources, destination);
@@ -1880,6 +1910,132 @@ core_compress (GList            *sources,
 	g_object_unref (folder);
 
 	return ok;
+}
+
+#define DATA_TEXT  "MARKER of a file that goes in whole"
+#define OTHER_TEXT "MARKED of a file that goes in whole"
+
+static char *swapped_path;
+
+/* The same length, once it's been read. */
+static void
+swap_once_read (G_GNUC_UNUSED gpointer data,
+		const char *name)
+{
+	if (g_strcmp0 (name, "b-after.txt") == 0) {
+		check (g_file_set_contents (swapped_path, OTHER_TEXT, -1, NULL));
+	}
+}
+
+/* Changes one byte of the data in place. */
+static void
+flip_byte (const char *path,
+	   const char *text)
+{
+	char *bytes = NULL;
+	gsize length = 0;
+	gsize want = strlen (text);
+	gsize i;
+
+	check (g_file_get_contents (path, &bytes, &length, NULL));
+	for (i = 0; i + want <= length && memcmp (bytes + i, text, want) != 0; i++) {
+	}
+	check (i + want <= length);
+	if (i + want <= length) {
+		bytes[i + 3] ^= 0x01;
+		check (g_file_set_contents (path, bytes, (gssize) length, NULL));
+	}
+	g_free (bytes);
+}
+
+/* The names and sizes all match in these, and only the data is wrong. It passed as whole, and the originals went (2026112815520122). A tar has no checksum on its data, and a 7z's bad one is only a warning. */
+static void
+check_data_read (const char *tmp)
+{
+	static const ArcFormat formats[] = { ARC_FORMAT_TAR, ARC_FORMAT_TAR_GZ, ARC_FORMAT_ZIP, ARC_FORMAT_7Z };
+	static const char * const names[] = { "a-data.txt", "b-after.txt", NULL };
+	static const char * const after[] = { "b-after.txt", NULL };
+	const char *differs = "\"a-data.txt\" in the archive isn't the same as the original.";
+	char *dir = g_build_filename (tmp, "data-read", NULL);
+	GList *sources, *rest;
+	GCancellable *stopped = g_cancellable_new ();
+	char *reason = NULL;
+	guint i;
+
+	g_mkdir_with_parents (dir, 0700);
+	write_file (dir, "b-after.txt", "after");
+	swapped_path = g_build_filename (dir, "a-data.txt", NULL);
+	sources = sources_in (dir, names);
+	rest = sources_in (dir, after);
+	g_cancellable_cancel (stopped);
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+
+	for (i = 0; i < G_N_ELEMENTS (formats); i++) {
+		char *name = g_strconcat ("data-read", arc_format_extension (formats[i]), NULL);
+		char *path = g_build_filename (tmp, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		ArcOptions options;
+
+		check (g_file_set_contents (swapped_path, DATA_TEXT, -1, NULL));
+		arc_options_init (&options);
+		options.format = formats[i];
+		options.level = formats[i] == ARC_FORMAT_TAR_GZ ? ARC_LEVEL_DEFAULT : ARC_LEVEL_STORE;
+		options.delete_sources = TRUE;
+
+		/* Another file by the time it's checked, so the archive hasn't got what would go. */
+		core_visits = swap_once_read;
+		check (core_compress (sources, destination, &options));
+		core_visits = NULL;
+		check (core_errors == 0);
+		check (core_trashed == 0);
+		check (core_warned == 1);
+		check (g_strcmp0 (core_warning, differs) == 0);
+
+		check (g_file_set_contents (swapped_path, DATA_TEXT, -1, NULL));
+		check (core_compress (sources, destination, &options));
+		check (core_warned == 0);
+		check (core_trashed == 2);
+
+		check (!nemo_archive_verify (destination, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, stopped, &reason));
+		check (g_strcmp0 (reason, "Checking the archive was stopped.") == 0);
+		g_clear_pointer (&reason, g_free);
+
+		if (formats[i] != ARC_FORMAT_TAR_GZ) {
+			flip_byte (path, DATA_TEXT);
+		}
+		if (formats[i] == ARC_FORMAT_TAR || formats[i] == ARC_FORMAT_ZIP) {
+			check_says (destination, sources, &options, differs);
+		} else if (formats[i] == ARC_FORMAT_7Z) {
+			/* Its bad checksum comes with the only block there is. */
+			check (!verifies (destination, sources, &options));
+		}
+		/* A file that wasn't selected has no original to compare with, only its checksum. */
+		if (formats[i] == ARC_FORMAT_ZIP || formats[i] == ARC_FORMAT_7Z) {
+			check (!nemo_archive_verify (destination, rest, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
+			check (reason != NULL && g_str_has_prefix (reason, "\"a-data.txt\" can't be read back from the archive: "));
+			g_clear_pointer (&reason, g_free);
+		}
+		if (formats[i] == ARC_FORMAT_ZIP) {
+			options.password = g_strdup ("secret");
+			check (core_compress (sources, destination, &options));
+			check (core_trashed == 2);
+			g_free (options.password);
+			options.password = g_strdup ("not that");
+			check (!verifies (destination, sources, &options));
+		}
+
+		arc_options_clear (&options);
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+	}
+
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	g_object_unref (stopped);
+	g_list_free_full (rest, g_object_unref);
+	g_list_free_full (sources, g_object_unref);
+	g_clear_pointer (&swapped_path, g_free);
+	g_free (dir);
 }
 
 #ifndef G_OS_WIN32
@@ -1902,7 +2058,98 @@ file_has_bytes (const char *path,
 	return found;
 }
 
-/* A name that isn't UTF-8 goes into a tar and a zip as the bytes it is. The 7z writer would change it, so there it fails, with a message a dialog can show. 2 of them, as that writer says nothing about the first. */
+static char *core_refuses;
+
+static GFileEnumerator *
+core_children (G_GNUC_UNUSED gpointer data,
+	       GFile               *dir,
+	       const char          *attributes,
+	       GFileQueryInfoFlags  flags,
+	       GCancellable        *cancellable,
+	       GError             **error)
+{
+	if (g_strcmp0 (g_file_peek_path (dir), core_refuses) == 0) {
+		g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "locked");
+		return NULL;
+	}
+	return g_file_enumerate_children (dir, attributes, flags, cancellable, error);
+}
+
+/* The app's plain host has none, and 7-Zip's lists of names stayed. */
+static gboolean
+core_remove (G_GNUC_UNUSED gpointer data,
+	     GFile *file)
+{
+	return g_file_delete (file, NULL, NULL);
+}
+
+/* 7-Zip is told to leave a locked folder out, so it says nothing either (2026122417192554). Beside a followed link, a split set can't take the one that leads nowhere, and that's in the same dialog. */
+static void
+check_locked_folder_7z (const char *tmp)
+{
+	char *dir = g_build_filename (tmp, "locked-7z", NULL);
+	char *locked = g_build_filename (dir, "sel", "locked", NULL);
+	char *link_path = g_build_filename (dir, "sel", "link", NULL);
+	char *good_path = g_build_filename (dir, "sel", "good", NULL);
+	char *archive_path = g_build_filename (dir, "out.7z", NULL);
+	GFile *top = g_file_new_for_path (dir);
+	GFile *archive = g_file_new_for_path (archive_path);
+	GList *sources = g_list_prepend (NULL, g_file_get_child (top, "sel"));
+	ArcSettings settings = { { NULL }, 0 };
+	ArcOptions options;
+	ArcCompress *job;
+	ArcHost host;
+
+	if (!nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z)) {
+		g_printerr ("note: no 7z here, a locked folder in one not checked\n");
+		goto out;
+	}
+	g_mkdir_with_parents (locked, 0700);
+	write_file (locked, "in.txt", "in");
+	check (symlink ("gone", link_path) == 0);
+	check (symlink ("locked/in.txt", good_path) == 0);
+	core_refuses = g_strdup (locked);
+
+	nemo_archive_host_init (&host);
+	nemo_archive_settings_load (&settings);
+	host.walk.children = core_children;
+	host.deletes.remove_own = core_remove;
+	host.ask.error = core_keep_error;
+	host.ask.warning = core_keep_warning;
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_7Z;
+	options.split_size = 1024 * 1024;
+	options.links.symlinks = ARC_LINK_FOLLOW;
+	core_errors = core_warned = 0;
+
+	job = arc_compress_new (&host, &settings, &options, NULL, top);
+	arc_compress_add (job, sources, archive);
+	check (arc_compress_can_start (job));
+	arc_compress_run (job);
+	check (arc_compress_succeeded (job));
+	arc_compress_finish (job);
+	arc_compress_free (job);
+
+	check (core_errors == 0);
+	check (core_warned == 1);
+	check (core_warning != NULL && strstr (core_warning, "\nsel/locked") != NULL);
+	check (core_warning != NULL && strstr (core_warning, "\nsel/link") != NULL);
+
+	arc_options_clear (&options);
+	arc_settings_clear (&settings);
+	g_clear_pointer (&core_refuses, g_free);
+ out:
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (archive);
+	g_object_unref (top);
+	g_free (archive_path);
+	g_free (good_path);
+	g_free (link_path);
+	g_free (locked);
+	g_free (dir);
+}
+
+/* A name that isn't UTF-8 goes into a tar and a zip as the bytes it is. A 7z can't have one, so there it's changed, with a warning that names it, and the originals stay. 2 of them, as the library says nothing about the first and fails the second (2026122418313128). */
 static void
 check_name_not_utf8 (const char *tmp)
 {
@@ -1934,10 +2181,22 @@ check_name_not_utf8 (const char *tmp)
 		options.delete_sources = TRUE;
 		if (formats[i] == ARC_FORMAT_7Z) {
 			arc_hide_backend (ARC_BACKEND_7Z, TRUE);
-			check (!core_compress (sources, destination, &options));
+			check (core_compress (sources, destination, &options));
+			check (core_errors == 0);
+			check (core_trashed == 0);
+			check (core_warned == 1);
+			check (core_warning != NULL && strstr (core_warning, "\nnot-utf8/bad%FF.txt") != NULL);
+			check (core_warning != NULL && strstr (core_warning, "\nnot-utf8/worse%FE.txt") != NULL);
+			entries = archive_entries (path);
+			check (holds_entry (entries, "not-utf8/bad%FF.txt"));
+			check (holds_entry (entries, "not-utf8/worse%FE.txt"));
+			g_strfreev (entries);
+
+			options.delete_sources = FALSE;
+			check (core_compress (sources, destination, &options));
+			check (core_warned == 1);
+			check (core_headline != NULL && strstr (core_headline, "names") != NULL);
 			arc_hide_backend (ARC_BACKEND_7Z, FALSE);
-			check (core_errors == 1);
-			check (core_details != NULL && g_utf8_validate (core_details, -1, NULL));
 		} else if (formats[i] == ARC_FORMAT_ZIP) {
 			/* The library won't list these from a zip, so it's down to the bytes. */
 			check (core_compress (sources, destination, &options));
@@ -1965,6 +2224,212 @@ check_name_not_utf8 (const char *tmp)
 	g_free (file);
 	g_free (out);
 	g_free (dir);
+}
+
+/* Only the folder is named, not what's in it, and one bad name is enough. */
+static void
+check_folder_not_utf8 (const char *tmp)
+{
+	char *folder = g_build_filename (tmp, "folder\xfd", NULL);
+	char *path = g_build_filename (tmp, "folder-not-utf8.7z", NULL);
+	GFile *destination = g_file_new_for_path (path);
+	GList *sources = g_list_prepend (NULL, g_file_new_for_path (folder));
+	ArcOptions options;
+	char **entries;
+
+	if (g_mkdir_with_parents (folder, 0700) != 0) {
+		g_printerr ("note: no names but UTF-8 here, a folder with one not checked\n");
+		goto out;
+	}
+	write_file (folder, "inner.txt", "inner");
+
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_7Z;
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+	check (core_compress (sources, destination, &options));
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	check (core_warned == 1);
+	check (core_warning != NULL && g_str_has_suffix (core_warning, "\nfolder%FD"));
+	entries = archive_entries (path);
+	check (holds_entry (entries, "folder%FD/inner.txt"));
+	g_strfreev (entries);
+	arc_options_clear (&options);
+ out:
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (destination);
+	g_free (path);
+	g_free (folder);
+}
+
+#define SHRINKS_FROM 100000
+
+static char *shrinks_path;
+
+/* Cut short once the pre-scan has its size, and its old size again by the time the archive is checked. */
+static void
+shrink_and_grow (G_GNUC_UNUSED gpointer data,
+		 const char *name)
+{
+	if (g_strcmp0 (name, "a-log.txt") == 0) {
+		check (truncate (shrinks_path, 10) == 0);
+	} else if (g_strcmp0 (name, "b-after.txt") == 0) {
+		check (truncate (shrinks_path, SHRINKS_FROM) == 0);
+	}
+}
+
+/* A tar and a 7z fill what a file lost with zeros. It's named, and the originals stay even when the sizes match (2026122417192949). A zip has the file as it was read. */
+static void
+check_shrinks (const char *tmp)
+{
+	static const ArcFormat formats[] = { ARC_FORMAT_TAR, ARC_FORMAT_TAR_GZ, ARC_FORMAT_TAR_XZ, ARC_FORMAT_7Z, ARC_FORMAT_ZIP };
+	static const char * const names[] = { "a-log.txt", "b-after.txt", NULL };
+	char *dir = g_build_filename (tmp, "shrinks", NULL);
+	char *noise = test_noise (SHRINKS_FROM, 7);
+	GList *sources;
+	guint i;
+
+	g_mkdir_with_parents (dir, 0700);
+	write_file (dir, "b-after.txt", "after");
+	shrinks_path = g_build_filename (dir, "a-log.txt", NULL);
+	sources = sources_in (dir, names);
+	core_visits = shrink_and_grow;
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+
+	for (i = 0; i < G_N_ELEMENTS (formats) * 2; i++) {
+		ArcFormat format = formats[i / 2];
+		char *name = g_strconcat ("shrinks", arc_format_extension (format), NULL);
+		char *path = g_build_filename (tmp, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		gboolean named;
+		ArcOptions options;
+
+		check (g_file_set_contents (shrinks_path, noise, SHRINKS_FROM, NULL));
+		arc_options_init (&options);
+		options.format = format;
+		options.delete_sources = i % 2 == 1;
+		check (core_compress (sources, destination, &options));
+		check (core_errors == 0);
+		check (core_trashed == 0);
+
+		named = core_warning != NULL && strstr (core_warning, "\na-log.txt") != NULL;
+		check (named == (format != ARC_FORMAT_ZIP));
+		check (core_warned == (format != ARC_FORMAT_ZIP || options.delete_sources ? 1u : 0u));
+
+		arc_options_clear (&options);
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+	}
+
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	core_visits = NULL;
+	g_list_free_full (sources, g_object_unref);
+	g_clear_pointer (&shrinks_path, g_free);
+	g_free (noise);
+	g_free (dir);
+}
+
+/* Both programs open a picked folder themselves, and end on a warning status when they can't. The archive stays, with the folder named. A file they can't read still fails it. The folder all this is in is a link, which rar gives resolved (2026122613301512). */
+static void
+check_locked_pick (const char *tmp,
+		   ArcFormat   format,
+		   ArcBackend  backend)
+{
+	static const char * const names[] = { "open", "locked", "@locked", NULL };
+	char *top = g_strconcat (tmp, "/pick", arc_format_extension (format), NULL);
+	char *real = g_build_filename (top, "real", NULL);
+	char *dir = g_build_filename (top, "link", NULL);
+	char *open_dir = g_build_filename (real, "open", NULL);
+	char *secret = g_build_filename (open_dir, "secret.txt", NULL);
+	char *name = g_strconcat ("out", arc_format_extension (format), NULL);
+	char *path = g_build_filename (top, name, NULL);
+	GFile *destination = g_file_new_for_path (path);
+	GFile *folder = g_file_new_for_path (top);
+	GList *sources;
+	ArcSettings settings = { { NULL }, 0 };
+	ArcOptions options;
+	ArcHost host;
+	guint pass, i;
+
+	if (!nemo_archive_backend_present (backend)) {
+		g_printerr ("note: no program here for %s, a locked folder picked for one not checked\n", name);
+		goto out;
+	}
+	g_mkdir_with_parents (open_dir, 0700);
+	check (symlink ("real", dir) == 0);
+	write_file (open_dir, "in.txt", "in");
+	for (i = 1; names[i] != NULL; i++) {
+		char *locked = g_build_filename (real, names[i], NULL);
+
+		g_mkdir_with_parents (locked, 0700);
+		write_file (locked, "in.txt", "in");
+		check (g_chmod (locked, 0) == 0);
+		g_free (locked);
+	}
+	sources = sources_in (dir, names);
+
+	nemo_archive_host_init (&host);
+	nemo_archive_settings_load (&settings);
+	host.deletes.remove_own = core_remove;
+	host.ask.error = core_keep_error;
+	host.ask.warning = core_keep_warning;
+	arc_options_init (&options);
+	options.format = format;
+
+	for (pass = 0; pass < 2; pass++) {
+		ArcCompress *job = arc_compress_new (&host, &settings, &options, NULL, folder);
+		gboolean ok;
+
+		core_errors = core_warned = 0;
+		g_clear_pointer (&core_warning, g_free);
+		arc_compress_add (job, sources, destination);
+		check (arc_compress_can_start (job));
+		arc_compress_run (job);
+		ok = arc_compress_succeeded (job);
+		arc_compress_finish (job);
+		arc_compress_free (job);
+
+		if (pass == 0) {
+			char **entries = archive_entries (path);
+
+			check (ok);
+			check (core_errors == 0);
+			check (core_warned == 1);
+			check (core_warning != NULL && strstr (core_warning, "\nlocked") != NULL);
+			check (core_warning != NULL && strstr (core_warning, "\n@locked") != NULL);
+			check (holds_entry (entries, "open/in.txt"));
+			g_strfreev (entries);
+
+			check (g_remove (path) == 0);
+			write_file (open_dir, "secret.txt", "secret");
+			check (g_chmod (secret, 0) == 0);
+		} else {
+			check (!ok);
+			check (core_errors == 1);
+			check (!g_file_test (path, G_FILE_TEST_EXISTS));
+		}
+	}
+
+	/* So the scratch folder can go. */
+	for (i = 1; names[i] != NULL; i++) {
+		char *locked = g_build_filename (real, names[i], NULL);
+
+		g_chmod (locked, 0700);
+		g_free (locked);
+	}
+	arc_options_clear (&options);
+	arc_settings_clear (&settings);
+	g_list_free_full (sources, g_object_unref);
+ out:
+	g_object_unref (folder);
+	g_object_unref (destination);
+	g_free (path);
+	g_free (name);
+	g_free (secret);
+	g_free (open_dir);
+	g_free (dir);
+	g_free (real);
+	g_free (top);
 }
 
 #endif
@@ -2068,6 +2533,7 @@ main (int argc, char *argv[])
 	check_verify (tmp, window);
 	check_verify_followed (tmp, window);
 	check_reasons (tmp, window);
+	check_data_read (tmp);
 	check_prescan_reports (tmp, NEMO_ARCHIVE_FORMAT_ZIP, "prescan.zip", window);
 	if (nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_RAR)) {
 		check_prescan_reports (tmp, NEMO_ARCHIVE_FORMAT_RAR, "prescan.rar", window);
@@ -2100,11 +2566,25 @@ main (int argc, char *argv[])
 	/* With the folder's path, it's past MAX_PATH there. */
 	check_long_names (tmp, window);
 	check_name_not_utf8 (tmp);
+	check_folder_not_utf8 (tmp);
+	check_shrinks (tmp);
+	check_locked_folder_7z (tmp);
 #endif
 	check_over_itself_other_case (tmp);
+#ifndef G_OS_WIN32
+	/* Last, since root can't take the overrides back. */
+	if (geteuid () != 0 || test_drop_root_overrides (TRUE)) {
+		check_locked_pick (tmp, ARC_FORMAT_7Z, ARC_BACKEND_7Z);
+		check_locked_pick (tmp, ARC_FORMAT_RAR, ARC_BACKEND_RAR);
+	} else {
+		g_printerr ("note: root here can't give up skipping permission checks, a locked folder picked not checked\n");
+	}
+#endif
 
 	nemo_config_shutdown ();
 	g_free (core_details);
+	g_free (core_headline);
+	g_free (core_warning);
 	g_free (each_dir);
 	g_free (one_dir);
 	g_free (sub_dir);

@@ -6,6 +6,7 @@
 #include <config.h>
 
 #include <stdlib.h>
+#include <string.h>
 #include <gio/gio.h>
 #include <gtk/gtk.h>
 
@@ -15,6 +16,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-file.h"
 
 static void
 test_hidden_by_default (void)
@@ -101,6 +103,50 @@ test_ctrl_h_brings_them_together (void)
 	set_apart (FALSE, FALSE);
 }
 
+static void
+count_critical (G_GNUC_UNUSED const char *domain, G_GNUC_UNUSED GLogLevelFlags level, const char *message, gpointer data)
+{
+	g_printerr ("critical: %s\n", message);
+	(*(int *) data)++;
+}
+
+/* A folder's type list leaves dot-files out, and frees what it read of each once (2026120321281108). */
+static void
+test_type_list (const char *root)
+{
+	g_autofree char *dir = g_build_filename (root, "types", NULL);
+	g_autofree char *seen = g_build_filename (dir, "seen.txt", NULL);
+	g_autofree char *uri = g_filename_to_uri (dir, NULL, NULL);
+	int criticals = 0;
+	guint handler;
+	NemoFile *file;
+	GList *types = NULL;
+
+	check (g_mkdir_with_parents (dir, 0700) == 0);
+	check (g_file_set_contents (seen, "words\n", -1, NULL));
+	for (int i = 0; i < 20; i++) {
+		g_autofree char *name = g_strdup_printf (".dot%d.nemo-dot", i);
+		g_autofree char *path = g_build_filename (dir, name, NULL);
+
+		check (g_file_set_contents (path, "x", -1, NULL));
+	}
+
+	handler = g_log_set_handler ("GLib-GObject", G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING, count_critical, &criticals);
+	file = nemo_file_get_by_uri (uri);
+	test_file_wait_ready (file, NEMO_FILE_ATTRIBUTE_INFO | NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_MIME_TYPES);
+	g_log_remove_handler ("GLib-GObject", handler);
+
+	check (criticals == 0);
+	check (nemo_file_get_directory_item_mime_types (file, &types));
+	check (g_list_length (types) == 1);
+	for (GList *l = types; l != NULL; l = l->next) {
+		g_print ("type list: %s\n", (const char *) l->data);
+		check (strstr (l->data, "nemo-dot") == NULL);
+	}
+	g_list_free_full (types, g_free);
+	nemo_file_unref (file);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -119,6 +165,7 @@ main (int argc, char *argv[])
 	test_switch_reveals_them ();
 	test_independent_of_show_hidden ();
 	test_ctrl_h_brings_them_together ();
+	test_type_list (tmp);
 
 	g_free (tmp);
 

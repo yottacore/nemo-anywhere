@@ -16,6 +16,8 @@
  * runs, as a move. The rename and the copy it falls back to each asked the
  * guard about the overwrite (2026101512522482), and once is right.
  *
+ * With "read-only", which is Windows only, the files have that mark. GLib won't replace one, or delete the original in a move to another drive (2026122611114357).
+ *
  * A typed "." or ".." named the folder or its parent, and Replace removed it whole (2026112815520005). A job whose one file was skipped left an undo that crashed (2026112815520019).
  */
 
@@ -36,6 +38,7 @@
 #include "test-main-loop.h"
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-read-only.h"
 
 typedef struct {
 	const char *asked;	/* the name the dialog is about */
@@ -690,6 +693,181 @@ run_all (Run *run)
 	}
 }
 
+#ifdef G_OS_WIN32
+
+static void
+mark (const char *dir, const char *name)
+{
+	g_autofree char *path = g_build_filename (dir, name, NULL);
+
+	test_mark_read_only (path);
+}
+
+static gboolean
+marked (const char *dir, const char *name)
+{
+	g_autofree char *path = g_build_filename (dir, name, NULL);
+
+	return test_is_read_only (path);
+}
+
+static void
+unmark (const char *dir, const char *name)
+{
+	g_autofree char *path = g_build_filename (dir, name, NULL);
+
+	test_unmark_read_only (path);
+}
+
+/* The new file has the source's mark, never the old one's. */
+static void
+case_read_only_replaced (const Run *run)
+{
+	static const char * const names[] = { "a.txt", "b.txt", "c.txt", NULL };
+	static const Answer answers[] = {
+		{ "a.txt", CONFLICT_RESPONSE_REPLACE, NULL, TRUE },
+		END
+	};
+	g_autofree char *from = NULL, *to = NULL, *old = NULL, *twin = NULL;
+	gboolean linked;
+
+	begin (run, "read-only replaced");
+	case_dirs (run, "rp", &from, &to);
+	put (from, "a.txt", "new a");
+	put (from, "b.txt", "new b");
+	put (from, "c.txt", "new c");
+	put (to, "a.txt", "old a");
+	put (to, "b.txt", "old b");
+	put (to, "c.txt", "old c");
+	mark (to, "a.txt");
+	mark (from, "b.txt");
+	mark (from, "c.txt");
+	mark (to, "c.txt");
+	/* Another name for the old file, which keeps its contents and its mark. */
+	old = g_build_filename (to, "a.txt", NULL);
+	twin = g_build_filename (to, "twin", NULL);
+	linked = nemo_link_create_hard (old, twin, NULL);
+	if (!linked) {
+		g_print ("note: no hard links here, that part is left out\n");
+	}
+
+	run_job (run->window, run->is_move, from, names, to, answers);
+
+	check (holds (to, "a.txt", "new a"));
+	check (holds (to, "b.txt", "new b"));
+	check (holds (to, "c.txt", "new c"));
+	check (!marked (to, "a.txt"));
+	check (marked (to, "b.txt"));
+	check (marked (to, "c.txt"));
+	check_source (run, from, "a.txt", "new a");
+	check_source (run, from, "b.txt", "new b");
+	check_source (run, from, "c.txt", "new c");
+	check (test_count_entries (to) == (linked ? 4 : 3));
+	if (linked) {
+		check (holds (to, "twin", "old a"));
+		/* wine can't open a file by its id */
+		check (marked (to, "twin") || test_under_wine ());
+	}
+
+	for (int i = 0; names[i] != NULL; i++) {
+		unmark (from, names[i]);
+		unmark (to, names[i]);
+	}
+	unmark (to, "twin");
+}
+
+/* Nothing in the way: a file, and a folder with one in it. */
+static void
+case_read_only_taken (const Run *run)
+{
+	static const char * const names[] = { "a.txt", "d", NULL };
+	static const Answer answers[] = { END };
+	g_autofree char *from = NULL, *to = NULL, *inner = NULL;
+
+	begin (run, "read-only taken");
+	case_dirs (run, "rt", &from, &to);
+	inner = g_build_filename ("d", "inner.txt", NULL);
+	put (from, "a.txt", "new");
+	put (from, inner, "new inner");
+	mark (from, "a.txt");
+	mark (from, inner);
+	mark (from, "d");
+
+	run_job (run->window, run->is_move, from, names, to, answers);
+
+	check (holds (to, "a.txt", "new"));
+	check (holds (to, inner, "new inner"));
+	check (marked (to, "a.txt"));
+	check (marked (to, inner));
+	check (test_count_entries (to) == 2);
+	check_source (run, from, "a.txt", "new");
+	check_source (run, from, inner, "new inner");
+	check (there (from, "d") == !run->is_move);
+
+	unmark (from, "a.txt");
+	unmark (from, inner);
+	unmark (from, "d");
+	unmark (to, "a.txt");
+	unmark (to, inner);
+	unmark (to, "d");
+}
+
+/* Open somewhere that shares nothing but reads, so it can't be replaced. It keeps what it had, mark included, and so does the source. */
+static void
+case_read_only_held (const Run *run)
+{
+	static const char * const names[] = { "a.txt", NULL };
+	static const Answer answers[] = {
+		{ "a.txt", CONFLICT_RESPONSE_REPLACE, NULL, FALSE },
+		END
+	};
+	g_autofree char *from = NULL, *to = NULL, *held = NULL;
+	g_autofree gunichar2 *wide = NULL;
+	HANDLE handle;
+
+	begin (run, "read-only held open");
+	case_dirs (run, "rh", &from, &to);
+	put (from, "a.txt", "new");
+	put (to, "a.txt", "old a");
+	mark (to, "a.txt");
+	held = g_build_filename (to, "a.txt", NULL);
+	wide = g_utf8_to_utf16 (held, -1, NULL, NULL, NULL);
+	handle = CreateFileW ((LPCWSTR) wide, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+	check (handle != INVALID_HANDLE_VALUE);
+
+	/* A move to another drive says copying, since that's the part that failed. Under wine it's a rename there too. */
+	warning_expected = run->is_move && (strcmp (run->where, "1 drive") == 0 || test_under_wine ()) ? "Error while moving \"a.txt\"." : "Error while copying \"a.txt\".";
+	warnings_seen = 0;
+	run_job (run->window, run->is_move, from, names, to, answers);
+	warning_expected = NULL;
+	CloseHandle (handle);
+
+	check (warnings_seen == 1);
+	check (holds (to, "a.txt", "old a"));
+	check (marked (to, "a.txt"));
+	check (holds (from, "a.txt", "new"));
+	check (test_count_entries (to) == 1);
+	unmark (to, "a.txt");
+}
+
+static void
+run_read_only (Run *run, const char *here, const char *other)
+{
+	run->from_base = here;
+	for (int i = other != NULL ? 0 : 1; i < 2; i++) {
+		run->to_base = i == 0 ? other : here;
+		run->where = i == 0 ? "2 drives" : "1 drive";
+		for (int move = 0; move <= 1; move++) {
+			run->is_move = move;
+			case_read_only_replaced (run);
+			case_read_only_taken (run);
+			case_read_only_held (run);
+		}
+	}
+}
+
+#endif /* G_OS_WIN32 */
+
 /* The guard asks about the overwrite once, on 2 drives, where there are 2, and on one. */
 static void
 run_guard (Run *run, const char *here, const char *other)
@@ -730,6 +908,9 @@ main (int argc, char *argv[])
 	NemoProgressInfoManager *manager;
 	g_autofree char *config = NULL, *tmp = NULL, *base = NULL, *other = NULL;
 	Run run = { 0 };
+#ifdef G_OS_WIN32
+	gboolean read_only_mode = argc > 1 && strcmp (argv[argc - 1], "read-only") == 0;
+#endif
 
 	guard_mode = argc > 1 && strcmp (argv[argc - 1], "guard") == 0;
 
@@ -762,6 +943,10 @@ main (int argc, char *argv[])
 
 	if (guard_mode) {
 		run_guard (&run, tmp, other);
+#ifdef G_OS_WIN32
+	} else if (read_only_mode) {
+		run_read_only (&run, tmp, other);
+#endif
 	} else {
 		run_cases (&run, tmp, other);
 	}

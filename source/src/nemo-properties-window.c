@@ -2006,34 +2006,6 @@ attach_owner_combo_box (GtkGrid *grid,
 	return combo_box;
 }
 
-static gboolean
-file_has_prefix (NemoFile *file,
-		 GList *prefix_candidates)
-{
-	GList *p;
-	GFile *location, *candidate_location;
-
-	location = nemo_file_get_location (file);
-
-	for (p = prefix_candidates; p != NULL; p = p->next) {
-		if (file == p->data) {
-			continue;
-		}
-
-		candidate_location = nemo_file_get_location (NEMO_FILE (p->data));
-		if (g_file_has_prefix (location, candidate_location)) {
-			g_object_unref (location);
-			g_object_unref (candidate_location);
-			return TRUE;
-		}
-		g_object_unref (candidate_location);
-	}
-
-	g_object_unref (location);
-
-	return FALSE;
-}
-
 static gchar *
 file_size_for_display (goffset size)
 {
@@ -2089,20 +2061,18 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 	goffset file_size;
 	gboolean multi;
 	NemoFile *file;
-	GList *l;
+	GList *counted, *l;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
 	status = NEMO_REQUEST_DONE;
 	multi = is_multi_file_window (window);
 
-	for (l = window->details->target_files; l; l = l->next) {
-		file = NEMO_FILE (l->data);
+	/* don't count nested files twice */
+	counted = nemo_file_list_without_nested (window->details->target_files);
 
-		if (file_has_prefix (file, window->details->target_files)) {
-			/* don't count nested files twice */
-			continue;
-		}
+	for (l = counted; l != NULL; l = l->next) {
+		file = NEMO_FILE (l->data);
 
 		if (nemo_file_is_directory (file)) {
 			file_status = nemo_file_get_deep_counts (file,
@@ -2132,6 +2102,7 @@ directory_contents_value_field_update (NemoPropertiesWindow *window)
 			total_size += nemo_file_get_size (file);
 		}
 	}
+	g_list_free (counted);
 
 	/* If we've already displayed the total once, don't do another visible
 	 * count-up if the deep_count happens to get invalidated.
@@ -2214,6 +2185,11 @@ attach_directory_contents_value_field (NemoPropertiesWindow *window,
 
 	for (l = window->details->target_files; l; l = l->next) {
 		file = NEMO_FILE (l->data);
+
+		/* Only a folder has deep counts, and asking for them makes its parent go over its whole queue. */
+		if (!nemo_file_is_directory (file)) {
+			continue;
+		}
 		nemo_file_recompute_deep_counts (file);
 
 		g_signal_connect_object (file,
@@ -5353,15 +5329,6 @@ real_destroy (GtkWidget *object)
 		window->details->owner_change_timeout = 0;
 	}
 
-	/* The chooser outlives its window otherwise, and its answer would go to the freed one. Destroying it ends its gtk_dialog_run. */
-	if (window->details->icon_chooser != NULL) {
-		GtkWidget *chooser = window->details->icon_chooser;
-
-		g_object_remove_weak_pointer (G_OBJECT (chooser), (gpointer *) &window->details->icon_chooser);
-		window->details->icon_chooser = NULL;
-		gtk_widget_destroy (chooser);
-	}
-
 	GTK_WIDGET_CLASS (nemo_properties_window_parent_class)->destroy (object);
 }
 
@@ -5531,7 +5498,6 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	gboolean revert_is_sensitive;
 	char *return_string;
 	gint response;
-	NemoPropertiesWindow *window_alive;
 
 	g_assert (NEMO_IS_PROPERTIES_WINDOW (window));
 
@@ -5604,21 +5570,7 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	g_object_add_weak_pointer (G_OBJECT (dialog),
 				   (gpointer *) &window->details->icon_chooser);
 
-	/* The window can close while the chooser runs, and real_destroy then destroys the chooser, so hold the dialog and watch the window. */
-	window_alive = window;
-	g_object_add_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
-	g_object_ref (dialog);
-
-	response = gtk_dialog_run (GTK_DIALOG (dialog));
-
-	if (window_alive == NULL) {
-		g_free (image_uri);
-		g_free (icon_name);
-		gtk_widget_destroy (dialog);
-		g_object_unref (dialog);
-		return;
-	}
-	g_object_remove_weak_pointer (G_OBJECT (window), (gpointer *) &window_alive);
+	response = eel_dialog_run (&dialog, GTK_WIDGET (window));
 
 	switch (response) {
 		case NEMO_RESPONSE_REVERT:
@@ -5638,8 +5590,7 @@ select_image_button_callback (G_GNUC_UNUSED GtkWidget *widget,
 	g_free (image_uri);
 	g_free (icon_name);
 
-	gtk_widget_destroy (GTK_WIDGET (dialog));
-	g_object_unref (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 }
 
 static void

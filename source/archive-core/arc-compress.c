@@ -21,6 +21,7 @@
 #include "arc-compress.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <glib/gi18n.h>
@@ -67,6 +68,10 @@ struct _ArcCompress {
 	ArcScanList        *list;		/* what goes in */
 	GList              *passed;		/* char *, links this unit couldn't keep */
 	GList              *passed_over;	/* char *, the same for every unit */
+	GList              *unread;		/* char *, what couldn't be read whole, over every unit, last first until the run is done */
+	GList              *shrunk;		/* char *, what ends in zeros, the same way */
+	GList              *renamed;		/* char *, names a 7z couldn't have, as they went in, the same way */
+	gboolean            unit_shrunk;
 	guint64             total_bytes;
 	guint64             done_bytes;
 	guint               file_count;
@@ -306,12 +311,14 @@ configure_writer (struct archive *a,
 static gboolean
 write_entry_data (ArcCompress    *job,
 		  struct archive *a,
+		  const ArcItem  *item,
 		  GFile          *file,
 		  GError        **error)
 {
 	GFileInputStream *in;
 	char buffer[READ_BUFFER_SIZE];
 	gssize count;
+	guint64 total = 0;
 	gboolean ok = TRUE;
 
 	in = g_file_read (file, job->cancellable, error);
@@ -333,6 +340,7 @@ write_entry_data (ArcCompress    *job,
 			break;
 		}
 
+		total += (guint64) count;
 		job->done_bytes += (guint64) count;
 		arc_fraction (&job->host, (double) job->done_bytes, (double) job->total_bytes);
 	}
@@ -340,10 +348,38 @@ write_entry_data (ArcCompress    *job,
 	g_input_stream_close (G_INPUT_STREAM (in), NULL, NULL);
 	g_object_unref (in);
 
+	/* The size went in ahead of the data, and tar and 7z fill what's missing with zeros. A zip has its sizes after the data, so there the file is only shorter. */
+	if (ok && total < item->bytes && job->options.format != ARC_FORMAT_ZIP) {
+		job->shrunk = g_list_prepend (job->shrunk, g_strdup (item->name));
+		job->unit_shrunk = TRUE;
+	}
+
 	return ok;
 }
 
-/* A tar takes a name that isn't UTF-8 as the bytes it is, and only warns. The 7z writer warns after changing the name, so there it's a failure. */
+/* The 7z writer keeps names as UTF-16, and puts the same mark for any byte that isn't UTF-8, so 2 names could turn into one. As %FF and the like they stay apart. Returns: (transfer full): NULL for a name that's fine */
+static char *
+name_for_7z (const char *name)
+{
+	const char *end;
+	GString *out;
+
+	if (g_utf8_validate (name, -1, &end)) {
+		return NULL;
+	}
+
+	out = g_string_new (NULL);
+	while (!g_utf8_validate (name, -1, &end)) {
+		g_string_append_len (out, name, end - name);
+		g_string_append_printf (out, "%%%02X", (guint) (guchar) *end);
+		name = end + 1;
+	}
+	g_string_append (out, name);
+
+	return g_string_free (out, FALSE);
+}
+
+/* A tar takes a name that isn't UTF-8 as the bytes it is, and only warns. A 7z never gets such a name, see name_for_7z, so there any warning is a failure. */
 static gboolean
 header_written (ArcCompress *job,
 		int          result)
@@ -359,9 +395,10 @@ write_item (ArcCompress    *job,
 {
 	struct archive_entry *ae = archive_entry_new ();
 	guint32 mode = item->mode & 0777;
+	char *changed = job->options.format == ARC_FORMAT_7Z ? name_for_7z (item->name) : NULL;
 	gboolean ok = TRUE;
 
-	entry_set_paths (ae, item->name, item->kind == ARC_ITEM_LINK ? item->target : NULL);
+	entry_set_paths (ae, changed != NULL ? changed : item->name, item->kind == ARC_ITEM_LINK ? item->target : NULL);
 
 	switch (item->kind) {
 	case ARC_ITEM_LINK:
@@ -401,10 +438,19 @@ write_item (ArcCompress    *job,
 	} else if (item->kind == ARC_ITEM_FILE) {
 		GFile *file = g_file_new_for_path (item->path);
 
-		ok = write_entry_data (job, a, file, error);
+		ok = write_entry_data (job, a, item, file, error);
 		g_object_unref (file);
 	}
 
+	/* A folder whose name was changed is listed once, not again for each name under it. */
+	if (changed != NULL) {
+		const char *last = strrchr (item->name, '/');
+
+		if (!g_utf8_validate (last != NULL ? last + 1 : item->name, -1, NULL)) {
+			job->renamed = g_list_prepend (job->renamed, g_strdup (changed));
+		}
+		g_free (changed);
+	}
 	archive_entry_free (ae);
 
 	return ok;
@@ -678,27 +724,49 @@ archive_written (ArcCompress *job)
 	       (job->options.split_size > 0 && arc_volume_digits (job->writing, job->backend) > 0);
 }
 
-/* What a run left out on purpose, or knew it couldn't read, is passed over
-   by both tools with a warning status when they meet it anyway, as with a
-   link that leads nowhere. A warning about anything else still fails it. */
+/* The path as a program run there sees it, with every link resolved. Returns: (transfer full) */
+static char *
+folder_as_run (const char *path)
+{
+#ifndef G_OS_WIN32
+	char *real = realpath (path, NULL);
+
+	if (real != NULL) {
+		char *copy = g_strdup (real);
+
+		free (real);
+		return copy;
+	}
+#endif
+	return g_strdup (path);
+}
+
+/* Both tools end on a warning status over a name they were told to leave out, or one the job already knew it couldn't read, such as a link that leads nowhere. A warning about anything else still fails the run. */
 static gboolean
 only_known_warned (ArcCompress         *job,
 		   ArcRun              *process,
+		   const char          *base_path,
 		   const ArcToolOutput *output,
 		   GList               *known)
 {
+	char *base;
+	gboolean only;
+
 	if (known == NULL || output->cut || output->text == NULL || !arc_run_if_exited (&job->host, process)) {
 		return FALSE;
 	}
 
-	return arc_only_skipped_links (job->backend,
+	base = folder_as_run (base_path);
+	only = arc_only_skipped_links (job->backend,
 				       arc_run_exit_status (&job->host, process),
-				       output->text->str, known) &&
+				       output->text->str, base, known) &&
 	       archive_written (job);
+	g_free (base);
+
+	return only;
 }
 
-/* A name a list file would read as another: 7-Zip trims each line at both
-   ends and rar at its end, and a line break ends one. Those go on the line. */
+/* FALSE for a name that would be read wrong from a list file, so it goes on the command line instead. 7-Zip trims each line at both ends and rar at its end, and a line break ends one. */
 static gboolean
 fits_a_list (const char *name)
 {
@@ -982,7 +1050,7 @@ run_tool (ArcCompress    *job,
 	}
 	if (process != NULL) {
 		ok = arc_run_wait_check (&job->host, process, error);
-		if (!ok && !job_aborted (job) && only_known_warned (job, process, output, known)) {
+		if (!ok && !job_aborted (job) && only_known_warned (job, process, base_path, output, known)) {
 			g_clear_error (error);
 			ok = TRUE;
 		}
@@ -1105,6 +1173,9 @@ run_command (ArcCompress *job)
 	}
 
 	known = names_to_list (known, plan.skips);
+	/* A picked folder that can't be opened is handed over all the same, and goes in empty. One whose listing breaks off isn't skipped either. */
+	known = names_to_list (known, job->list->unreadable);
+	known = names_to_list (known, job->list->cut_short);
 	/* cppcheck-suppress leakNoVarFunctionCall ; the copy is the head of the list concat returns */
 	known = g_list_concat (g_list_copy (job->passed), known);
 	ok = run_tool (job, program, base_path, archive_path, plan.roots, plan.skips,
@@ -1124,9 +1195,7 @@ run_command (ArcCompress *job)
 	return ok && !job_aborted (job);
 }
 
-/* Nothing is removed on the writer's word alone. Only the sources behind an
-   archive that read back whole go on the list, and the first check that would
-   not run is what gets said - a dialog per unit would be no help. */
+/* Nothing is removed on the writer's word alone. Only the sources behind an archive that read back whole go on the list, and only the first check that failed is reported, since a dialog per unit wouldn't help. */
 static void
 verify_unit (ArcCompress *job)
 {
@@ -1136,7 +1205,7 @@ verify_unit (ArcCompress *job)
 	arc_status (&job->host, _("Checking the archive"));
 
 	if (arc_verify (&job->host, job->destination, job->sources, &job->options,
-				 job->backend, job->cancellable, &trouble)) {
+				 job->backend, job->cancellable, &trouble) && !job->unit_shrunk) {
 		for (l = job->sources; l != NULL; l = l->next) {
 			job->verified = g_list_prepend (job->verified,
 							g_object_ref (G_FILE (l->data)));
@@ -1144,6 +1213,10 @@ verify_unit (ArcCompress *job)
 		return;
 	}
 
+	/* The check goes by size, and the file may have its old size back by now. */
+	if (trouble == NULL) {
+		trouble = g_strdup (_("A file got shorter while it was being compressed."));
+	}
 	if (job->verify_trouble == NULL) {
 		job->verify_trouble = trouble;
 	} else {
@@ -1151,32 +1224,63 @@ verify_unit (ArcCompress *job)
 	}
 }
 
-/* The links a job couldn't keep, named for the warning. NULL if none. Returns: (transfer full) */
-static char *
-passed_over_note (GList *names)
+static void
+add_to_note (GString    *note,
+	     const char *what,
+	     GList      *names)
 {
-	guint count = g_list_length (names);
-	guint shown = 0;
-	GString *note;
-	GList *l;
-
-	if (count == 0) {
-		return NULL;
+	if (names == NULL) {
+		return;
 	}
-
-	note = g_string_new (ngettext ("It can't go in as a link with these options:",
-				       "They can't go in as links with these options:",
-				       count));
-	for (l = names; l != NULL && shown < 10; l = l->next, shown++) {
-		g_string_append_printf (note, "\n%s", (const char *) l->data);
+	if (note->len > 0) {
+		g_string_append (note, "\n\n");
 	}
-	if (count > shown) {
-		g_string_append_c (note, '\n');
-		g_string_append_printf (note, ngettext ("and %u more", "and %u more", count - shown),
-					count - shown);
-	}
+	g_string_append (note, what);
+	arc_append_names (note, names);
+}
 
-	return g_string_free (note, FALSE);
+/* What isn't in the archive the way a person would expect, named for the warning. NULL if nothing. Returns: (transfer full) */
+static char *
+missing_note (const ArcCompress *job)
+{
+	GString *note = g_string_new (NULL);
+
+	add_to_note (note, ngettext ("This isn't in the archive, or only part of it is:",
+				     "These aren't in the archive, or only part of them is:",
+				     g_list_length (job->unread)), job->unread);
+	add_to_note (note, ngettext ("It got shorter while it was being read, so in the archive it ends in zeros:",
+				     "They got shorter while they were being read, so in the archive they end in zeros:",
+				     g_list_length (job->shrunk)), job->shrunk);
+	add_to_note (note, ngettext ("Its name isn't valid UTF-8, which a 7z needs, so in the archive it's:",
+				     "Their names aren't valid UTF-8, which a 7z needs, so in the archive they're:",
+				     g_list_length (job->renamed)), job->renamed);
+	add_to_note (note, ngettext ("It can't go in as a link with these options:",
+				     "They can't go in as links with these options:",
+				     g_list_length (job->passed_over)), job->passed_over);
+
+	return g_string_free (note, note->len == 0);
+}
+
+/* The worst of what missing_note names. */
+static const char *
+missing_headline (const ArcCompress *job)
+{
+	if (job->unread != NULL) {
+		return _("Some of the selection couldn't be read.");
+	}
+	if (job->shrunk != NULL) {
+		return ngettext ("A file got shorter while it was being compressed.",
+				 "Some files got shorter while they were being compressed.",
+				 g_list_length (job->shrunk));
+	}
+	if (job->renamed != NULL) {
+		return ngettext ("A name was changed in the archive.",
+				 "Some names were changed in the archive.",
+				 g_list_length (job->renamed));
+	}
+	return ngettext ("A link was left out of the archive.",
+			 "Some links were left out of the archive.",
+			 g_list_length (job->passed_over));
 }
 
 /* Main thread. */
@@ -1192,8 +1296,8 @@ arc_compress_finish (ArcCompress *job)
 	}
 
 	/* Only a delete sets verify_trouble. One dialog, not two, when the
-	   originals stayed because of the links. */
-	note = passed_over_note (job->passed_over);
+	   originals stayed because of what's missing. */
+	note = missing_note (job);
 	if (job->verify_trouble != NULL) {
 		char *details = note != NULL
 			? g_strconcat (job->verify_trouble, "\n\n", note, NULL)
@@ -1202,11 +1306,7 @@ arc_compress_finish (ArcCompress *job)
 		arc_show_warning (&job->host, _("The original files were kept."), details);
 		g_free (details);
 	} else if (job->success && note != NULL) {
-		arc_show_warning (&job->host,
-				  ngettext ("A link was left out of the archive.",
-					    "Some links were left out of the archive.",
-					    g_list_length (job->passed_over)),
-				  note);
+		arc_show_warning (&job->host, missing_headline (job), note);
 	}
 	g_free (note);
 
@@ -1236,6 +1336,9 @@ arc_compress_free (ArcCompress *job)
 	g_clear_pointer (&job->units, g_ptr_array_unref);
 	g_list_free_full (job->verified, g_object_unref);
 	g_list_free_full (job->passed_over, g_free);
+	g_list_free_full (job->unread, g_free);
+	g_list_free_full (job->shrunk, g_free);
+	g_list_free_full (job->renamed, g_free);
 	g_free (job->verify_trouble);
 	g_clear_object (&job->result_file);
 	g_clear_object (&job->base_dir);
@@ -1506,8 +1609,7 @@ put_in_place (ArcCompress *job)
 
 	if (g_file_equal (lone, job->writing)) {
 		g_object_unref (lone);
-		if (!g_file_move (job->writing, job->destination, G_FILE_COPY_OVERWRITE | G_FILE_COPY_NOFOLLOW_SYMLINKS,
-				  NULL, NULL, NULL, &error)) {
+		if (!arc_move_over (&job->host, job->writing, job->destination, NULL, &error)) {
 			job_fail_from_error (job, error);
 			g_clear_error (&error);
 			return NULL;
@@ -1569,6 +1671,7 @@ start_unit (ArcCompress *job,
 	job->total_bytes = 0;
 	job->done_bytes = 0;
 	job->file_count = 0;
+	job->unit_shrunk = FALSE;
 	/* Not the last archive's full bar while this one's pre-scan runs. */
 	arc_fraction (&job->host, 0, 1);
 
@@ -1578,8 +1681,23 @@ start_unit (ArcCompress *job,
 }
 
 static void
+note_unread (ArcCompress     *job,
+	     const GPtrArray *names)
+{
+	guint i;
+
+	for (i = 0; i < names->len; i++) {
+		job->unread = g_list_prepend (job->unread, g_strdup (g_ptr_array_index (names, i)));
+	}
+}
+
+static void
 finish_unit (ArcCompress *job)
 {
+	if (job->list != NULL) {
+		note_unread (job, job->list->unreadable);
+		note_unread (job, job->list->cut_short);
+	}
 	g_clear_pointer (&job->list, arc_scan_list_free);
 	job->passed_over = g_list_concat (job->passed_over, g_list_reverse (job->passed));
 	job->passed = NULL;
@@ -1666,6 +1784,9 @@ arc_compress_run (ArcCompress *job)
 		finish_unit (job);
 	}
 
+	job->unread = g_list_reverse (job->unread);
+	job->shrunk = g_list_reverse (job->shrunk);
+	job->renamed = g_list_reverse (job->renamed);
 	if (job_aborted (job)) {
 		job->success = FALSE;
 	}

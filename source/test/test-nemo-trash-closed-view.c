@@ -75,7 +75,7 @@ main (G_GNUC_UNUSED int argc, G_GNUC_UNUSED char *argv[])
 
 	envp = test_scratch_environ (root);
 	/* The probe answers the guard, which has to be up for the job to wait on. */
-	envp = g_environ_unsetenv (envp, "NEMO_TESTGUARD_ALL_DELETES");
+	envp = g_environ_setenv (envp, "NEMO_TESTGUARD_ALL_DELETES", "1", TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TRASHCLOSED_OUT", out, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TRASHCLOSED_FOLDER", folder, TRUE);
 	envp = g_environ_setenv (envp, "NEMO_TRASHCLOSED_TRASH", stand_in, TRUE);

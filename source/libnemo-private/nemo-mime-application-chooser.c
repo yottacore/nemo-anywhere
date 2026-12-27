@@ -573,13 +573,13 @@ on_file_chooser_button_clicked (G_GNUC_UNUSED GtkButton                  *button
     gtk_file_filter_set_name (filter, _("Executables"));
     gtk_file_chooser_add_filter (GTK_FILE_CHOOSER (dialog), filter);
 
-    res = gtk_dialog_run (GTK_DIALOG (dialog));
+    res = eel_dialog_run (&dialog, GTK_WIDGET (chooser));
 
     if (res == GTK_RESPONSE_ACCEPT) {
         custom_app_set (chooser, GTK_FILE_CHOOSER (dialog));
     }
 
-    gtk_widget_destroy (dialog);
+    g_clear_pointer (&dialog, gtk_widget_destroy);
 }
 
 static void

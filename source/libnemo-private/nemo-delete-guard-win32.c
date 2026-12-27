@@ -26,7 +26,9 @@
 
 #include "nemo-delete-guard-win32.h"
 
+#include <errno.h>
 #include <string.h>
+#include <glib/gstdio.h>
 
 #include <windows.h>
 
@@ -51,6 +53,12 @@ open_for_id (const char *path)
 	return handle;
 }
 
+static guint64
+index_of (const BY_HANDLE_FILE_INFORMATION *info)
+{
+	return ((guint64) info->nFileIndexHigh << 32) | info->nFileIndexLow;
+}
+
 /* ReFS can repeat a 64-bit index, which could only refuse a delete, never allow one. */
 gboolean
 nemo_delete_guard_win32_node (const char *path, guint64 *volume, guint64 *index)
@@ -67,7 +75,7 @@ nemo_delete_guard_win32_node (const char *path, guint64 *volume, guint64 *index)
 	found = GetFileInformationByHandle (handle, &info);
 	if (found) {
 		*volume = info.dwVolumeSerialNumber;
-		*index = ((guint64) info.nFileIndexHigh << 32) | info.nFileIndexLow;
+		*index = index_of (&info);
 	}
 
 	CloseHandle (handle);
@@ -110,6 +118,160 @@ nemo_delete_guard_win32_resolve (const char *path)
 	}
 
 	return real;
+}
+
+static gboolean
+set_attributes (HANDLE handle, DWORD attributes)
+{
+	/* A time of 0 is left as it is. */
+	FILE_BASIC_INFO basic = { 0 };
+
+	/* and so are attributes of 0 */
+	basic.FileAttributes = attributes != 0 ? attributes : FILE_ATTRIBUTE_NORMAL;
+
+	return SetFileInformationByHandle (handle, FileBasicInfo, &basic, sizeof basic);
+}
+
+/* The link itself, never what it points at. */
+static HANDLE
+open_for_attributes (const char *path)
+{
+	gunichar2 *wide = g_utf8_to_utf16 (path, -1, NULL, NULL, NULL);
+	HANDLE handle;
+
+	if (wide == NULL) {
+		return INVALID_HANDLE_VALUE;
+	}
+
+	handle = CreateFileW ((LPCWSTR) wide, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+			      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+	g_free (wide);
+
+	return handle;
+}
+
+/* g_remove, but a file that can't be deleted keeps its own error. g_remove gives the one from its rmdir, so a file in use was an "Invalid argument". */
+static int
+remove_once (const char *path, gboolean folder_only)
+{
+	int saved;
+
+	if (folder_only) {
+		return g_rmdir (path);
+	}
+	if (g_unlink (path) == 0) {
+		return 0;
+	}
+	saved = errno;
+	if (g_rmdir (path) == 0) {
+		return 0;
+	}
+	if (errno == EINVAL || errno == ENOTDIR) {
+		errno = saved;
+	}
+
+	return -1;
+}
+
+int
+nemo_delete_guard_win32_remove (const char *path, gboolean folder_only)
+{
+	BY_HANDLE_FILE_INFORMATION info;
+	HANDLE handle;
+	int saved, result = -1;
+
+	if (remove_once (path, folder_only) == 0) {
+		return 0;
+	}
+	saved = errno;
+
+	handle = open_for_attributes (path);
+	if (handle == INVALID_HANDLE_VALUE) {
+		errno = saved;
+		return -1;
+	}
+
+	if (GetFileInformationByHandle (handle, &info) &&
+	    (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0 &&
+	    set_attributes (handle, info.dwFileAttributes & ~(DWORD) FILE_ATTRIBUTE_READONLY)) {
+		result = remove_once (path, folder_only);
+		saved = errno;
+		/* The mark belongs to the file, so its other hard links just lost it too. The handle still works with this name gone. */
+		if (result != 0 || info.nNumberOfLinks > 1) {
+			set_attributes (handle, info.dwFileAttributes);
+		}
+	}
+
+	CloseHandle (handle);
+	errno = saved;
+
+	return result;
+}
+
+void
+nemo_delete_guard_win32_lift_read_only (const char *path, NemoReadOnlyMark *mark)
+{
+	BY_HANDLE_FILE_INFORMATION info;
+	HANDLE handle;
+
+	mark->attributes = 0;
+
+	handle = open_for_attributes (path);
+	if (handle == INVALID_HANDLE_VALUE) {
+		return;
+	}
+
+	if (GetFileInformationByHandle (handle, &info) &&
+	    (info.dwFileAttributes & FILE_ATTRIBUTE_READONLY) != 0 &&
+	    (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+	    set_attributes (handle, info.dwFileAttributes & ~(DWORD) FILE_ATTRIBUTE_READONLY)) {
+		mark->attributes = info.dwFileAttributes;
+		mark->volume = info.dwVolumeSerialNumber;
+		mark->index = index_of (&info);
+		mark->linked = info.nNumberOfLinks > 1;
+	}
+
+	/* Not kept open for the restore, since an open handle can stop the rename that replaces the file. */
+	CloseHandle (handle);
+}
+
+void
+nemo_delete_guard_win32_restore_read_only (const char *path, const NemoReadOnlyMark *mark, gboolean replaced)
+{
+	BY_HANDLE_FILE_INFORMATION info;
+	FILE_ID_DESCRIPTOR id = { 0 };
+	HANDLE handle, other;
+	gboolean same;
+
+	if (mark->attributes == 0) {
+		return;
+	}
+
+	handle = open_for_attributes (path);
+	if (handle == INVALID_HANDLE_VALUE) {
+		return;
+	}
+
+	/* Not enough by itself: FAT can give the new file the old one's index, and a share can give 0 for all of them. */
+	same = GetFileInformationByHandle (handle, &info) &&
+	       info.dwVolumeSerialNumber == mark->volume && index_of (&info) == mark->index;
+	if (same && !replaced) {
+		set_attributes (handle, mark->attributes);
+	} else if (!same && mark->linked) {
+		id.dwSize = sizeof id;
+		id.Type = FileIdType;
+		id.FileId.QuadPart = (LONGLONG) mark->index;
+		other = OpenFileById (handle, &id, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+				      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+				      NULL, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+		if (other != INVALID_HANDLE_VALUE) {
+			set_attributes (other, mark->attributes);
+			CloseHandle (other);
+		}
+	}
+
+	CloseHandle (handle);
 }
 
 gboolean

@@ -197,7 +197,7 @@ static const NemoConfigKey nemo_config_keys[] = {
 	{ NEMO_ARCHIVE_COMMANDS_GROUP, NEMO_ARCHIVE_STATE_KEY_SYMLINKS, NEMO_CONFIG_ENUM, "ignore", NULL, enum_ArchiveSymlinks, "What the Compress dialog starts from next time", NEMO_CONFIG_KEY_STATE },
 	{ "compact-view", "all-columns-have-same-width", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Every column in compact view is as wide as the widest one", NEMO_CONFIG_KEY_NONE },
 	{ "compact-view", "default-icon-size", NEMO_CONFIG_INT, "100", NULL, NULL, "Icon size as a percent of the standard 64 pixels", NEMO_CONFIG_KEY_NONE },
-	{ "debug", "testguard-all-deletes", NEMO_CONFIG_BOOL, "true", NULL, NULL, "Ask before every trash and delete, naming the code that asked. Scaffolding for finding a removal nothing accounts for", NEMO_CONFIG_KEY_NONE },
+	{ "debug", "testguard-all-deletes", NEMO_CONFIG_BOOL, "false", NULL, NULL, "Ask before every trash and delete, naming the code that asked. Scaffolding for finding a removal nothing accounts for", NEMO_CONFIG_KEY_NONE },
 	{ "file-cache", "max-size-gib", NEMO_CONFIG_FLOAT, "2", NULL, NULL, "Largest the file cache may get, in GiB. The least recently drawn thumbnails go first. 0 for no limit", NEMO_CONFIG_KEY_NONE },
 	{ "file-cache", "memory-gib", NEMO_CONFIG_FLOAT, "1", NULL, NULL, "Most memory the thumbnails held ready to draw may take, in GiB. Past it only those near the view are held. 0 holds only what is on screen", NEMO_CONFIG_KEY_NONE },
 	{ "file-cache", "max-age-days", NEMO_CONFIG_INT, "180", NULL, NULL, "Drop a thumbnail not drawn for this many days. 0 to keep them however old", NEMO_CONFIG_KEY_NONE },

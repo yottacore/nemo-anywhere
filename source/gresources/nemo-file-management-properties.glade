@@ -2488,7 +2488,7 @@ along with .  If not, see <http://www.gnu.org/licenses/>.
                                                 <property name="visible">True</property>
                                                 <property name="can-focus">True</property>
                                                 <property name="receives-default">False</property>
-                                                <property name="tooltip-text" translatable="yes">This enables an alternate code path that is hard to accidentally OK, on every such action even if the action isn't triggered by a user. Every pre-release has this enabled by default - by strict release rules, rather than actual need.</property>
+                                                <property name="tooltip-text" translatable="yes">This enables an alternate code path that is hard to accidentally OK, on every such action even if the action isn't triggered by a user.</property>
                                                 <property name="xalign">0</property>
                                                 <property name="draw-indicator">True</property>
                                               </object>

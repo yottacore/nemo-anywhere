@@ -18,9 +18,11 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <libnemo-private/nemo-delete-guard.h>
 #include <libnemo-private/nemo-link-win32.h>
 #include <libnemo-private/nemo-trash-win32.h>
 #include "test-main-loop.h"
+#include "test-read-only.h"
 #include "test-scratch.h"
 #include "test-check.h"
 
@@ -379,6 +381,81 @@ test_trashed_folder (void)
 		g_free (uri);
 
 		uri = find_item_uri (name);
+	}
+}
+
+/* git marks its object files read-only, so a trashed checkout used to lose some of its files and then stay in the bin (2026122415400025). */
+static void
+test_read_only_in_bin (void)
+{
+	g_autofree char *name = tagged ("nemo-trashreadonly-test");
+	g_autofree char *top_name = g_build_filename (name, "HEAD", NULL);
+	g_autofree char *object_name = g_build_filename (name, "objects", "object", NULL);
+	g_autofree char *top = home_file (top_name, "top");
+	g_autofree char *object = home_file (object_name, "object");
+	g_autofree char *objects = g_path_get_dirname (object);
+	g_autofree char *dir = g_path_get_dirname (top);
+	g_autofree char *uri = NULL;
+
+	test_mark_read_only (object);
+	test_mark_read_only (objects);
+
+	if (!recycled_or_skip (dir, "read-only-in-bin")) {
+		g_autoptr (GFile) left = g_file_new_for_path (dir);
+
+		nemo_delete_guard_remove_tree (left, NULL);
+		return;
+	}
+
+	uri = find_item_uri (name);
+	check (uri != NULL);
+	if (uri != NULL) {
+		g_autofree char *backing = real_path_for_uri (uri);
+
+		remove_items_named (name);
+		check (!g_file_test (backing, G_FILE_TEST_EXISTS));
+	}
+}
+
+/* To another drive, where there is one, that's a copy and a delete (2026122611114357). */
+static void
+test_read_only_restored (void)
+{
+	g_autofree char *name = tagged ("nemo-restorereadonly-test.txt");
+	g_autofree char *path = home_file (name, "kept");
+	g_autofree char *here = test_scratch_dir ("nemo-restore-XXXXXX", NULL);
+	g_autofree char *base = test_other_volume (path);
+	g_autofree char *other = base != NULL ? test_scratch_dir_in (base, "nemo-restore-XXXXXX", NULL) : NULL;
+	g_autofree char *dest_path = g_build_filename (other != NULL ? other : here, name, NULL);
+	g_autofree char *uri = NULL;
+
+	g_printerr ("read-only restore goes to %s\n", dest_path);
+	test_mark_read_only (path);
+	if (!recycled_or_skip (path, "read-only-restored")) {
+		test_unmark_read_only (path);
+		g_unlink (path);
+		return;
+	}
+
+	uri = find_item_uri (name);
+	check (uri != NULL);
+	if (uri != NULL) {
+		g_autoptr (GFile) item = g_file_new_for_uri (uri);
+		g_autoptr (GFile) dest = g_file_new_for_path (dest_path);
+		g_autoptr (GError) error = NULL;
+		g_autofree char *backing = real_path_for_uri (uri);
+		g_autofree char *contents = NULL;
+
+		check (g_file_move (item, dest, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, &error));
+		if (error != NULL) {
+			g_printerr ("  restore said: %s\n", error->message);
+		}
+		check (g_file_get_contents (dest_path, &contents, NULL, NULL));
+		check (g_strcmp0 (contents, "kept") == 0);
+		check (test_is_read_only (dest_path));
+		check (!g_file_test (backing, G_FILE_TEST_EXISTS));
+		test_unmark_read_only (dest_path);
+		remove_items_named (name);
 	}
 }
 
@@ -1298,6 +1375,8 @@ main (void)
 	earlier = plant_earlier_item ();
 
 	test_trashed_folder ();
+	test_read_only_in_bin ();
+	test_read_only_restored ();
 	test_junction_in_bin ();
 	test_real_bin_roundtrip ();
 	test_outside_bin_refused ();

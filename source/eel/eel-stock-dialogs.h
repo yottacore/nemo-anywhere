@@ -48,7 +48,16 @@ void       eel_timed_wait_stop                (EelCancelCallback  cancel_callbac
 void       eel_dialog_set_default             (GtkDialog         *dialog,
 					       int                response_id);
 
-/* Basic dialog with buttons. */
+/* gtk_dialog_run, for a question whose answer goes to owner. When owner is destroyed the dialog closes with it. Whenever the dialog has gone, *dialog is NULL and the answer is GTK_RESPONSE_NONE, whatever was clicked, so there's nothing stale to use. A dialog that's already NULL returns the same. Otherwise the caller destroys the dialog, with g_clear_pointer.
+ * owner is the widget the answer is used on, or NULL for a job's question, which outlives its window. */
+int        eel_dialog_run                     (GtkWidget        **dialog,
+					       GtkWidget         *owner);
+
+/* The same for a dialog with nothing to read but its answer. Destroys it. */
+int        eel_dialog_ask                     (GtkDialog         *dialog,
+					       GtkWidget         *owner);
+
+/* Basic dialog with buttons. It closes with parent, and returns GTK_RESPONSE_NONE then. */
 int        eel_run_simple_dialog              (GtkWidget         *parent,
 					       gboolean           ignore_close_box,
 					       GtkMessageType     message_type,

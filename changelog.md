@@ -17,6 +17,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 -->
 
+## vNEXT - unreleased
+
+### Notes
+
+- The delete test guard, "Paranoid mode for move, overwrite, trash, and delete", is off by default now. It was on in beta3. It can be turned on in Settings, Behavior, Trash. A settings file that has `testguard-all-deletes` set to true keeps it on.
+
+### Changed
+
+- Compress always keeps the originals of a 7z or rar with a password. The "Delete originals after verification" box is grayed for one, since the archive's data can't be read back to check it.
+
 ## v1.0.0-beta3 - 2026-12-05
 
 ### Notes

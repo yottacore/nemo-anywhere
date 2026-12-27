@@ -177,6 +177,8 @@ These are the features that make Nemo worth porting:
 
 - Only a window can trash, delete, or move files. Another program on the session bus can't, which the old Nemo desktop interface allowed.
 
+- "Paranoid mode for move, overwrite, trash, and delete" in Settings sends every such action through a confirmation that's hard to OK by accident, even when nobody started the action by hand. It's off by default.
+
 ### Archives
 
 Archive handling is built in, so there's no separate archive program to install or switch to.
@@ -185,7 +187,7 @@ Archive handling is built in, so there's no separate archive program to install 
 
 - Right-click Extract reads most archive types, with real progress and a question when a file already exists. Nothing in an archive can be written outside the folder it's extracted into.
 
-- Compress can delete the originals afterward, which is off by default. It reads the finished archive back first and checks every file and size, and only then sends the originals to the trash.
+- Compress can delete the originals afterward, which is off by default. It reads the finished archive back first and compares every file in it with the original, and only then sends the originals to the trash.
 
 ### Links and shortcuts
 
@@ -262,8 +264,6 @@ Before a release, the code goes through static analyzers, memory and leak checks
 Every release comes with a sha256 checksums file. Starting with the release after 1.0.0-beta2, Linux release builds are reproducible, so a rebuild of a release's tag gives the same bytes.
 
 Current limitations:
-
-- Prereleases turn on "Paranoid mode for move, overwrite, trash, and delete" by default. It sends every such action through a confirmation that's hard to OK by accident, even when nobody started the action by hand. That's a release rule for every prerelease, rather than a sign of a known problem. It can be turned off in Settings.
 
 - The Windows exe isn't code-signed yet, so Windows may warn the first time it runs.
 

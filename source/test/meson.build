@@ -365,6 +365,16 @@ test('dcrvs Empty trash asks test',
   args: []
 )
 
+empty_trash_job = executable('test-nemo-empty-trash-job',
+  [ 'test-nemo-empty-trash-job.c', 'test.c' ],
+  include_directories: [ rootInclude, ],
+  dependencies: [ gtk, nemo_private, test_scratch ],
+  c_args: nemo_definitions,
+)
+
+test('dh537 Empty trash says what stayed', empty_trash_job, args: [ 'stuck' ], timeout: 120)
+test('dh538 Empty trash takes read-only files', empty_trash_job, args: [ 'read-only' ], timeout: 120)
+
 test('dcvpy Delete from trash asks test',
   executable('test-nemo-delete-from-trash',
     [ 'test-nemo-delete-from-trash.c' ],
@@ -745,7 +755,8 @@ test('ddgdf Rename field accessible test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  env: [ 'MALLOC_PERTURB_=165' ]
 )
 
 test('ddgf5 Rename field sized before shown test',
@@ -814,6 +825,15 @@ test('ddxet Tabs take no focus helper test',
   ),
   args: [],
   is_parallel: not is_windows,
+)
+
+test('dh54a About button spacing test',
+  executable('test-eel-about-spacing',
+    [ 'test-eel-about-spacing.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: []
 )
 
 test('dd2sk Row hover tint test',
@@ -938,6 +958,36 @@ test('dd5c9 Message dialog text test',
     dependencies: [ gtk, nemo_private, test_fence ],
   ),
   args: []
+)
+
+# Both show their dialogs, so alone on Windows.
+test('dh5bn Dialog run owner test',
+  executable('test-eel-dialog-run',
+    [ 'test-eel-dialog-run.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_fence ],
+  ),
+  args: [],
+  is_parallel: not is_windows,
+)
+
+# Freed memory is filled, so a use of it shows. Whole stacks for the file choosers, as for dg5b4.
+questionClosedEnv = environment()
+questionClosedEnv.set('MALLOC_PERTURB_', '165')
+questionClosedEnv.append('ASAN_OPTIONS', 'fast_unwind_on_malloc=0', separator: ':')
+test('dh5bp Questions closed with their window test',
+  executable('test-nemo-question-closed',
+    [ 'test-nemo-question-closed.c', '../src/nemo-template-config-widget.c',
+      '../src/nemo-config-base-widget.c', '../src/nemo-error-reporting.c',
+      '../src/nemo-prefs-file-cache.c' ] + gresources,
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  env: questionClosedEnv,
+  is_parallel: not is_windows,
+  timeout: 90
 )
 
 # Shows its dialogs. Every test shares one desktop on Windows, so alone there.
@@ -1100,6 +1150,9 @@ link_delete_job = executable('test-nemo-link-delete-job',
 test('dcsz0 Link delete leaves the target', link_delete_job, args: [ 'delete' ], timeout: 60)
 test('dd5ex Link delete, asked by the job', link_delete_job, args: [ 'delete-asked' ], timeout: 60)
 test('dcsz1 Link move leaves the target', link_delete_job, args: [ 'move' ], timeout: 60)
+if is_windows
+  test('dh536 Read-only file is deleted for good', link_delete_job, args: [ 'read-only' ], timeout: 60)
+endif
 test('dg3mb Deleted file takes its metadata with it', link_delete_job, args: [ 'metadata-delete' ], timeout: 60)
 test('dg3mc Trashed file sets its metadata aside', link_delete_job, args: [ 'metadata-trash' ], timeout: 60)
 
@@ -1141,6 +1194,10 @@ test('de7as Move Replace asks the guard once test',
   args: [ 'guard' ],
   timeout: 120,
 )
+# Nothing else refuses a read-only file.
+if is_windows
+  test('dh559 Read-only files replaced and moved test', move_conflict, args: [ 'read-only' ], timeout: 120)
+endif
 
 # Builds in the resource for the emblem art, as the next test does.
 test('dd5de Link emblems test',
@@ -2148,6 +2205,21 @@ if not is_windows
     timeout: 180
   )
 
+  # Preloaded too; it closes the window under a question, and under a slow clipboard.
+  window_closed_asking_probe = shared_module('test-nemo-window-closed-asking-probe',
+    [ 'test-nemo-window-closed-asking-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dh5bq Window closed while asking test',
+    executable('test-nemo-window-closed-asking',
+      [ 'test-nemo-window-closed-asking.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, window_closed_asking_probe ],
+    timeout: 300
+  )
+
   # Preloaded too; it deletes, copies and pastes by key from inside.
   edit_keys_probe = shared_module('test-nemo-edit-keys-probe',
     [ 'test-nemo-edit-keys-probe.c' ],
@@ -2228,6 +2300,21 @@ if not is_windows
   test('dg20g Big folder reload test, list view',
     big_clear,
     args: [ nemo, big_clear_probe ],
+    timeout: 300
+  )
+
+  # Preloaded too; it opens Properties on a big folder's files and times it.
+  big_properties_probe = shared_module('test-nemo-big-properties-probe',
+    [ 'test-nemo-big-properties-probe.c' ],
+    dependencies: [ gtk ],
+  )
+  test('dh5ea Properties on many files test',
+    executable('test-nemo-big-properties',
+      [ 'test-nemo-big-properties.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, big_properties_probe ],
     timeout: 300
   )
 
@@ -2318,6 +2405,21 @@ if not is_windows
       dependencies: [ glib, gio, test_scratch ],
     ),
     args: [ nemo, shortcut_run_probe, shortcut_run_payload ],
+    timeout: 180
+  )
+
+  # Preloaded too; it switches the view type under a folder's bar, then uses the bar.
+  folder_bar_view_probe = shared_module('test-nemo-folder-bar-view-probe',
+    [ 'test-nemo-folder-bar-view-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dh59p Folder bars after a view switch test',
+    executable('test-nemo-folder-bar-view',
+      [ 'test-nemo-folder-bar-view.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, folder_bar_view_probe ],
     timeout: 180
   )
 
@@ -3109,6 +3211,16 @@ test('dcy7j Menu paths test',
   args: []
 )
 
+test('dh5eb Nested files in a list test',
+  executable('test-nemo-file-list-nested',
+    [ 'test-nemo-file-list-nested.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+  ),
+  args: [],
+  timeout: 60
+)
+
 test('dczq0 Deep counts test',
   executable('test-nemo-deep-counts',
     [ 'test-nemo-deep-counts.c' ],
@@ -3118,6 +3230,19 @@ test('dczq0 Deep counts test',
   args: [],
   timeout: 60
 )
+
+# It reads its own thread's CPU time, which only the unix side has.
+if not is_windows
+  test('dh5fc Folder of plain files time test',
+    executable('test-nemo-plain-folder-time',
+      [ 'test-nemo-plain-folder-time.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: [],
+    timeout: 240
+  )
+endif
 
 test('dbsx4 Directory load clean test',
   executable('test-nemo-directory-load-clean',
@@ -3265,6 +3390,18 @@ test('dbxj2 Office text and search helpers test',
   ),
   args: [],
   timeout: 120
+)
+
+# The stand-in search helper is this program run again.
+test('dh5ah Search helper that gets stuck test',
+  executable('test-nemo-search-stop',
+    [ 'test-nemo-search-stop.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  timeout: 180
 )
 
 test('ddkdv Bookmark name and icon test',

@@ -1174,7 +1174,7 @@ out:
 	g_clear_object (&info);
 	nemo_delete_testguard_end ();
 
-	return ok && g_file_delete (real, cancellable, error);
+	return ok && nemo_delete_guard_delete_local (real, FALSE, error);
 }
 
 static gboolean
@@ -1247,8 +1247,7 @@ trash_file_move (GFile *source, GFile *destination, GFileCopyFlags flags,
 	}
 
 	real = g_file_new_for_path (real_path);
-	result = g_file_move (real, destination, flags, cancellable,
-			      progress_callback, progress_callback_data, error);
+	result = nemo_delete_guard_move_file (real, destination, flags, cancellable, progress_callback, progress_callback_data, error);
 	g_object_unref (real);
 
 	if (result) {

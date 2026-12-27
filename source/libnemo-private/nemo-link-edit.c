@@ -557,14 +557,14 @@ show_save_error (GtkWidget *dialog, const GError *error)
 
 	gtk_message_dialog_format_secondary_text (GTK_MESSAGE_DIALOG (message), "%s", error->message);
 	eel_dialog_set_default (GTK_DIALOG (message), GTK_RESPONSE_OK);
-	gtk_dialog_run (GTK_DIALOG (message));
-	gtk_widget_destroy (message);
+	eel_dialog_ask (GTK_DIALOG (message), dialog);
 }
 
 void
-nemo_link_edit_ask (GtkWindow *parent,
+nemo_link_edit_ask (GtkWidget *asker,
                     GFile     *link)
 {
+	GtkWindow *parent = asker != NULL ? GTK_WINDOW (gtk_widget_get_ancestor (asker, GTK_TYPE_WINDOW)) : NULL;
 	LinkFields fields = { 0 };
 	char *problem;
 	GtkWidget *dialog;
@@ -586,8 +586,11 @@ nemo_link_edit_ask (GtkWindow *parent,
 
 	dialog = build_edit_dialog (parent, &fields);
 
+	/* The dialog can be destroyed while the error is up, and the loop has to end then. */
+	g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer *) &dialog);
+
 	/* It stays up after a save that failed, so a typo can be fixed rather than typed again. */
-	while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
+	while (eel_dialog_run (&dialog, asker) == GTK_RESPONSE_OK) {
 		GError *error = NULL;
 
 		if (save_edit (&fields, &error)) {
@@ -597,6 +600,6 @@ nemo_link_edit_ask (GtkWindow *parent,
 		g_error_free (error);
 	}
 
-	gtk_widget_destroy (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 	clear_link_fields (&fields);
 }

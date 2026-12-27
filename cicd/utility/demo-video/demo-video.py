@@ -989,7 +989,7 @@ START_SETTINGS = {
     # off until the stripes scene turns it on
     "list-view.row-shading": "false",
     "search.group-by-folder": "false",
-    # the delete test guard is on by default for now, and its dialog isn't a feature
+    # the delete test guard's dialog isn't a feature, so it stays off whatever the default is
     "debug.testguard-all-deletes": "false",
 }
 

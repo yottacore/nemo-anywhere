@@ -76,6 +76,7 @@ void                  eel_gtk_notebook_keep_focus_off_tabs            (GtkNotebo
 void                  eel_gtk_list_box_keep_focus_off_rows            (GtkListBox *box);
 void                  eel_gtk_tabs_keep_focus_off                     (GtkWidget *tabs);
 void                  eel_gtk_tabs_keep_focus_off_within              (GtkWidget *container);
+void                  eel_gtk_about_dialog_space_buttons              (GtkWidget *about);
 gboolean              eel_gtk_focus_is_within                         (GtkWidget *container);
 void                  eel_gtk_tooltips_need_focus                     (void);
 void                  eel_gtk_drag_windows_let_go                     (void);

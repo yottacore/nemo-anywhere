@@ -65,6 +65,7 @@ static gpointer held_user_data;
 
 static int thumbnails_in;
 static gboolean count_in;
+static gboolean favorite_in;
 
 /* Linked ahead of GIO, so the count's own calls come here. Only the listing
    of "slow" is held, and only while the test says so. */
@@ -134,6 +135,33 @@ make_pictures (const char *dir)
 	}
 }
 
+static void
+favorite_ready (G_GNUC_UNUSED NemoFile *file, G_GNUC_UNUSED gpointer data)
+{
+	favorite_in = TRUE;
+}
+
+static void
+again_ready (G_GNUC_UNUSED NemoFile *file, gpointer data)
+{
+	*(gboolean *) data = TRUE;
+}
+
+/* A picture that changed after its lookup gets another, with the count still held. */
+static void
+check_looked_up_again (NemoFile *picture)
+{
+	gboolean again = FALSE;
+
+	nemo_file_invalidate_attributes (picture, NEMO_FILE_ATTRIBUTE_THUMBNAIL);
+	check (!nemo_file_check_if_ready (picture, NEMO_FILE_ATTRIBUTE_THUMBNAIL));
+	nemo_file_call_when_ready (picture, NEMO_FILE_ATTRIBUTE_THUMBNAIL, again_ready, &again);
+	if (!test_main_wait (&again, 10, "the second lookup")) {
+		nemo_file_cancel_call_when_ready (picture, again_ready, &again);
+	}
+	check (!count_in);
+}
+
 /* The pictures are looked up while the sub-folder is still being counted. */
 static void
 check_count_held (NemoFile *slow, NemoFile **pictures)
@@ -147,6 +175,9 @@ check_count_held (NemoFile *slow, NemoFile **pictures)
 	holding = TRUE;
 	nemo_file_call_when_ready (slow, NEMO_FILE_ATTRIBUTE_DIRECTORY_ITEM_COUNT, count_ready, NULL);
 	test_main_wait (&held, 5, "the start of the sub-folder's listing");
+
+	/* The last one is on the queue already, passed over as not wanting a lookup, when it's asked for one. */
+	nemo_file_call_when_ready (pictures[PICTURES - 1], NEMO_FILE_ATTRIBUTE_FAVORITE_CHECK, favorite_ready, NULL);
 
 	for (i = 0; i < PICTURES; i++) {
 		nemo_file_call_when_ready (pictures[i], NEMO_FILE_ATTRIBUTE_THUMBNAIL, thumbnail_ready, NULL);
@@ -165,6 +196,8 @@ check_count_held (NemoFile *slow, NemoFile **pictures)
 	}
 	check (thumbnails_in == PICTURES);
 	check (!count_in);
+
+	check_looked_up_again (pictures[0]);
 
 	/* And the count still comes in once its listing does. */
 	release_held ();
@@ -216,6 +249,9 @@ main (int argc, char **argv)
 
 	check_count_held (slow, pictures);
 
+	if (!favorite_in) {
+		nemo_file_cancel_call_when_ready (pictures[PICTURES - 1], favorite_ready, NULL);
+	}
 	for (i = 0; i < PICTURES; i++) {
 		if (thumbnails_in < PICTURES) {
 			nemo_file_cancel_call_when_ready (pictures[i], thumbnail_ready, NULL);

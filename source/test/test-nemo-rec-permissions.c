@@ -6,10 +6,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <linux/capability.h>
-#include <sys/syscall.h>
-#endif
 #include <glib/gstdio.h>
 #include <gtk/gtk.h>
 
@@ -19,6 +15,7 @@
 
 #include "test-scratch.h"
 #include "test-check.h"
+#include "test-root.h"
 
 static gboolean finished;
 static gboolean last_success;
@@ -231,27 +228,6 @@ checks_in (const char *base, int *argc, char ***argv)
 	return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-/* Root keeps its uid, since a test jail maps no other, and gives up the capabilities that skip permission checks instead. It still owns the files, so the owner's bits are the ones that apply. */
-static gboolean
-drop_root_overrides (void)
-{
-#ifdef __linux__
-	struct __user_cap_header_struct header = { _LINUX_CAPABILITY_VERSION_3, 0 };
-	struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3];
-	guint32 drop = (1u << CAP_DAC_OVERRIDE) | (1u << CAP_DAC_READ_SEARCH) | (1u << CAP_FOWNER);
-
-	if (syscall (SYS_capget, &header, data) != 0) {
-		return FALSE;
-	}
-	data[0].effective &= ~drop;
-	data[0].permitted &= ~drop;
-	data[0].inheritable &= ~drop;
-	return syscall (SYS_capset, &header, data) == 0;
-#else
-	return FALSE;
-#endif
-}
-
 int
 main (int argc, char **argv)
 {
@@ -261,7 +237,7 @@ main (int argc, char **argv)
 		g_printerr ("FAIL: couldn't make a temp dir\n");
 		return EXIT_FAILURE;
 	}
-	if (geteuid () == 0 && !drop_root_overrides ()) {
+	if (geteuid () == 0 && !test_drop_root_overrides (FALSE)) {
 		g_print ("SKIP root here can't give up skipping permission checks\n");
 		return 77;
 	}

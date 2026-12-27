@@ -312,6 +312,132 @@ nemo_delete_guard_check (GFile *file, GError **error)
 	return FALSE;
 }
 
+/* 0, or -1 with errno set. */
+static int
+remove_path (const char *path, gboolean folder_only)
+{
+#ifdef G_OS_WIN32
+	return nemo_delete_guard_win32_remove (path, folder_only);
+#else
+	return folder_only ? g_rmdir (path) : g_remove (path);
+#endif
+}
+
+/* adapted from gio/glocalfile.c */
+gboolean
+nemo_delete_guard_delete_local (GFile *file, gboolean folder_only, GError **error)
+{
+	char *path = g_file_get_path (file);
+	int saved;
+
+	if (remove_path (path, folder_only) != 0) {
+		saved = errno;
+		/* Posix allows EEXIST too, but callers look for NOT_EMPTY. */
+		if (saved == EEXIST) {
+			saved = ENOTEMPTY;
+		}
+		g_set_error (error, G_IO_ERROR, g_io_error_from_errno (saved),
+			     _("Error removing file: %s"), g_strerror (saved));
+		g_free (path);
+		return FALSE;
+	}
+
+	g_free (path);
+	return TRUE;
+}
+
+#ifdef G_OS_WIN32
+
+/* By scheme, since a favorite calls itself native and its path is the real file's. */
+static gboolean
+is_plain_file (GFile *file)
+{
+	return g_file_has_uri_scheme (file, "file") && g_file_is_native (file);
+}
+
+/* Returns: (transfer full): dest's path when it's about to be replaced, for restore_read_only, or NULL */
+static char *
+lift_for_replace (GFile *dest, GFileCopyFlags flags, NemoReadOnlyMark *mark)
+{
+	char *path = NULL;
+
+	if ((flags & G_FILE_COPY_OVERWRITE) && is_plain_file (dest)) {
+		path = g_file_get_path (dest);
+	}
+	if (path != NULL) {
+		nemo_delete_guard_win32_lift_read_only (path, mark);
+	}
+
+	return path;
+}
+
+static void
+restore_after_replace (char *path, const NemoReadOnlyMark *mark, gboolean replaced)
+{
+	if (path != NULL) {
+		nemo_delete_guard_win32_restore_read_only (path, mark, replaced);
+		g_free (path);
+	}
+}
+
+gboolean
+nemo_delete_guard_copy_file (GFile *src, GFile *dest, GFileCopyFlags flags, GCancellable *cancellable, GFileProgressCallback progress, gpointer progress_data, GError **error)
+{
+	NemoReadOnlyMark mark = { 0 };
+	char *old = lift_for_replace (dest, flags, &mark);
+	gboolean ok = g_file_copy (src, dest, flags, cancellable, progress, progress_data, error);
+
+	restore_after_replace (old, &mark, ok);
+
+	return ok;
+}
+
+gboolean
+nemo_delete_guard_move_file (GFile *src, GFile *dest, GFileCopyFlags flags, GCancellable *cancellable, GFileProgressCallback progress, gpointer progress_data, GError **error)
+{
+	NemoReadOnlyMark mark = { 0 };
+	GError *local = NULL;
+	char *old;
+	gboolean by_hand, ok, replaced;
+
+	/* GLib's fallback is a copy and a delete, and its delete can't take a read-only file. */
+	by_hand = !(flags & G_FILE_COPY_NO_FALLBACK_FOR_MOVE) && is_plain_file (src) && is_plain_file (dest);
+
+	old = lift_for_replace (dest, flags, &mark);
+	ok = g_file_move (src, dest, by_hand ? flags | G_FILE_COPY_NO_FALLBACK_FOR_MOVE : flags,
+			  cancellable, progress, progress_data, &local);
+	replaced = ok;
+	if (!ok && by_hand && g_error_matches (local, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED)) {
+		g_clear_error (&local);
+		replaced = g_file_copy (src, dest, flags | G_FILE_COPY_ALL_METADATA | G_FILE_COPY_NOFOLLOW_SYMLINKS,
+					cancellable, progress, progress_data, &local);
+		ok = replaced && nemo_delete_guard_delete_local (src, FALSE, &local);
+	}
+	restore_after_replace (old, &mark, replaced);
+
+	if (local != NULL) {
+		g_propagate_error (error, local);
+	}
+
+	return ok;
+}
+
+#else
+
+gboolean
+nemo_delete_guard_copy_file (GFile *src, GFile *dest, GFileCopyFlags flags, GCancellable *cancellable, GFileProgressCallback progress, gpointer progress_data, GError **error)
+{
+	return g_file_copy (src, dest, flags, cancellable, progress, progress_data, error);
+}
+
+gboolean
+nemo_delete_guard_move_file (GFile *src, GFile *dest, GFileCopyFlags flags, GCancellable *cancellable, GFileProgressCallback progress, gpointer progress_data, GError **error)
+{
+	return g_file_move (src, dest, flags, cancellable, progress, progress_data, error);
+}
+
+#endif
+
 gboolean
 nemo_delete_guard_remove_link (GFile *file, GError **error)
 {
@@ -338,7 +464,7 @@ nemo_delete_guard_remove_link (GFile *file, GError **error)
 #ifdef G_OS_WIN32
 	/* A folder link is a folder to Windows. Removing it takes the link and
 	   nothing under it. */
-	result = kind == NEMO_LINK_FILE_SYMLINK ? g_unlink (path) : g_rmdir (path);
+	result = remove_path (path, kind != NEMO_LINK_FILE_SYMLINK);
 #else
 	result = g_unlink (path);
 #endif
@@ -395,7 +521,11 @@ nemo_delete_guard_remove_tree (GFile *file, GCancellable *cancellable)
 
 	nemo_delete_testguard_end ();
 
-	return g_file_delete (file, cancellable, NULL);
+	if (g_cancellable_is_cancelled (cancellable)) {
+		return FALSE;
+	}
+
+	return g_file_is_native (file) ? nemo_delete_guard_delete_local (file, FALSE, NULL) : g_file_delete (file, cancellable, NULL);
 }
 
 /* Most of home in one job is refused rather than asked about: nobody clears a

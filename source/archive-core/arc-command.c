@@ -655,6 +655,11 @@ names_skipped (const char *path,
 {
 	GList *l;
 
+	/* 7-Zip ends a folder's name with a slash. */
+	if (length > 1 && path[length - 1] == '/') {
+		length--;
+	}
+
 	for (l = skipped; l != NULL; l = l->next) {
 		const char *name = l->data;
 
@@ -666,8 +671,24 @@ names_skipped (const char *path,
 	return FALSE;
 }
 
-/* Both tools end on "WARNING: Cannot open 2 files" under Windows. The line
-   doesn't name any file, so all it gives is how many there are. */
+/* The part of a whole path below base, as it was handed over, or NULL. */
+static const char *
+name_below (const char *path,
+	    const char *base)
+{
+	gsize length = strlen (base);
+
+	while (length > 0 && G_IS_DIR_SEPARATOR (base[length - 1])) {
+		length--;
+	}
+	if (strncmp (path, base, length) != 0 || path[length] != '/') {
+		return NULL;
+	}
+	path += length + 1;
+	return g_str_has_prefix (path, "./") ? path + 2 : path;
+}
+
+/* Both tools end on "WARNING: Cannot open 2 files" under Windows. The line doesn't name any file, so all it gives is how many there are. */
 static gboolean
 open_count (const char *line,
 	    guint      *count)
@@ -698,9 +719,11 @@ gboolean
 arc_only_skipped_links (ArcBackend  backend,
 			int         exit_status,
 			const char *output,
+			const char *base,
 			GList      *skipped)
 {
 	char **lines;
+	char *above;
 	GHashTable *named;	/* the skipped links named, each once */
 	gboolean in_list = FALSE;
 	gboolean clean = TRUE;
@@ -726,6 +749,11 @@ arc_only_skipped_links (ArcBackend  backend,
 #endif
 	}
 
+	above = g_strdup (base != NULL ? base : "");
+#ifdef G_OS_WIN32
+	g_strdelimit (above, "\\", '/');
+#endif
+
 	named = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
 	for (i = 0; clean && lines[i] != NULL; i++) {
@@ -748,6 +776,14 @@ arc_only_skipped_links (ArcBackend  backend,
 				clean = names_skipped (name, strlen (name), skipped);
 				/* cppcheck-suppress leakNoVarFunctionCall ; named owns its keys and frees them */
 				g_hash_table_add (named, g_strdup (name));
+			} else if (g_str_has_prefix (line, "Cannot read contents of ")) {
+				const char *name = name_below (line + strlen ("Cannot read contents of "), above);
+
+				clean = name != NULL && names_skipped (name, strlen (name), skipped);
+				if (clean) {
+					/* cppcheck-suppress leakNoVarFunctionCall ; named owns its keys and frees them */
+					g_hash_table_add (named, g_strdup (name));
+				}
 			} else if (g_str_has_prefix (line, "Cannot ") ||
 				   g_str_has_prefix (line, "WARNING") ||
 				   g_str_has_prefix (line, "ERROR")) {
@@ -798,6 +834,7 @@ arc_only_skipped_links (ArcBackend  backend,
 
 	g_hash_table_destroy (named);
 	g_strfreev (lines);
+	g_free (above);
 
 	return only;
 }

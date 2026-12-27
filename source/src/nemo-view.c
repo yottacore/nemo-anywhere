@@ -1188,7 +1188,7 @@ nemo_view_get_containing_window (NemoView *view)
 }
 
 static gboolean
-nemo_view_confirm_multiple (GtkWindow *parent_window,
+nemo_view_confirm_multiple (NemoView *view,
 				int count,
 				gboolean tabs)
 {
@@ -1211,11 +1211,10 @@ nemo_view_confirm_multiple (GtkWindow *parent_window,
 	}
 	dialog = eel_show_yes_no_dialog (prompt, detail,
 					 GTK_STOCK_OK, GTK_STOCK_CANCEL,
-					 parent_window);
+					 nemo_view_get_containing_window (view));
 	g_free (detail);
 
-	response = gtk_dialog_run (dialog);
-	gtk_widget_destroy (GTK_WIDGET (dialog));
+	response = eel_dialog_ask (dialog, GTK_WIDGET (view));
 
 	return response == GTK_RESPONSE_YES;
 }
@@ -1396,14 +1395,11 @@ action_open_alternate_callback (G_GNUC_UNUSED GtkAction *action,
 {
 	NemoView *view;
 	GList *selection;
-	GtkWindow *window;
 
 	view = NEMO_VIEW (callback_data);
 	selection = view_acted_on (view);
 
-	window = nemo_view_get_containing_window (view);
-
-	if (nemo_view_confirm_multiple (window, g_list_length (selection), FALSE)) {
+	if (nemo_view_confirm_multiple (view, g_list_length (selection), FALSE)) {
 		g_list_foreach (selection, open_one_in_new_window, view);
 	}
 
@@ -1416,14 +1412,11 @@ action_open_new_tab_callback (G_GNUC_UNUSED GtkAction *action,
 {
 	NemoView *view;
 	GList *selection;
-	GtkWindow *window;
 
 	view = NEMO_VIEW (callback_data);
 	selection = view_acted_on (view);
 
-	window = nemo_view_get_containing_window (view);
-
-	if (nemo_view_confirm_multiple (window, g_list_length (selection), TRUE)) {
+	if (nemo_view_confirm_multiple (view, g_list_length (selection), TRUE)) {
 		nemo_view_activate_files (view,
 					      selection,
 					      NEMO_WINDOW_OPEN_FLAG_NEW_TAB,
@@ -1734,7 +1727,7 @@ action_edit_link_callback (G_GNUC_UNUSED GtkAction *action,
 	if (selection != NULL && selection->next == NULL) {
 		GFile *location = nemo_file_get_location (NEMO_FILE (selection->data));
 
-		nemo_link_edit_ask (nemo_view_get_containing_window (view), location);
+		nemo_link_edit_ask (GTK_WIDGET (view), location);
 		g_object_unref (location);
 	}
 	nemo_file_list_free (selection);
@@ -1771,7 +1764,7 @@ action_create_link_callback (G_GNUC_UNUSED GtkAction *action,
 	destination = g_file_new_for_uri (dir_uri);
 	g_free (dir_uri);
 
-	go = nemo_link_options_ask (nemo_view_get_containing_window (view), destination,
+	go = nemo_link_options_ask (GTK_WIDGET (view), destination,
 				    n_folders, n_files, FALSE, &options);
 	g_object_unref (destination);
 
@@ -3883,7 +3876,7 @@ done_loading (NemoView *view,
 
         g_printerr ("Folder load time: %f seconds\n", g_timer_elapsed (view->details->load_timer, NULL));
 
-        g_idle_add_full (1000, (GSourceFunc) idle_timer_report, view, NULL);
+        g_idle_add_full (1000, (GSourceFunc) idle_timer_report, g_object_ref (view), g_object_unref);
     }
 }
 
@@ -8239,91 +8232,46 @@ paste_clipboard_data (NemoView *view,
 }
 
 static void
-paste_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
+paste_clipboard_received_callback (GtkWidget        *owner,
 				   GtkSelectionData *selection_data,
-				   gpointer          data)
+				   G_GNUC_UNUSED gpointer data)
 {
-	NemoView *view;
-	char *view_uri;
+	NemoView *view = NEMO_VIEW (owner);
+	char *view_uri = nemo_view_get_backing_uri (view);
 
-	view = NEMO_VIEW (data);
-
-	view_uri = nemo_view_get_backing_uri (view);
-
-	if (view->details->window != NULL) {
-		paste_clipboard_data (view, selection_data, view_uri);
-	}
-
+	paste_clipboard_data (view, selection_data, view_uri);
 	g_free (view_uri);
-
-	g_object_unref (view);
 }
 
-typedef struct {
-	NemoView *view;
-	NemoFile *target;
-} PasteIntoData;
-
 static void
-paste_into_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
+paste_into_clipboard_received_callback (GtkWidget        *owner,
 					GtkSelectionData *selection_data,
-					gpointer          callback_data)
+					gpointer          target)
 {
-	PasteIntoData *data;
-	NemoView *view;
-	char *directory_uri;
+	char *directory_uri = nemo_file_get_activation_uri (NEMO_FILE (target));
 
-	data = (PasteIntoData *) callback_data;
-
-	view = NEMO_VIEW (data->view);
-
-	if (view->details->window != NULL) {
-		directory_uri = nemo_file_get_activation_uri (data->target);
-
-		paste_clipboard_data (view, selection_data, directory_uri);
-
-		g_free (directory_uri);
-	}
-
-	g_object_unref (view);
-	nemo_file_unref (data->target);
-	g_free (data);
+	paste_clipboard_data (NEMO_VIEW (owner), selection_data, directory_uri);
+	g_free (directory_uri);
 }
 
 static void
 action_paste_files_callback (G_GNUC_UNUSED GtkAction *action,
 			     gpointer callback_data)
 {
-	NemoView *view;
-
-	view = NEMO_VIEW (callback_data);
-
-	g_object_ref (view);
-	nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
-					copied_files_atom,
-					paste_clipboard_received_callback,
-					view);
+	nemo_clipboard_request_contents (GTK_WIDGET (callback_data), copied_files_atom,
+					 paste_clipboard_received_callback, NULL, NULL);
 }
 
 static void
 paste_into (NemoView *view,
 	    NemoFile *target)
 {
-	PasteIntoData *data;
-
 	g_assert (NEMO_IS_VIEW (view));
 	g_assert (NEMO_IS_FILE (target));
 
-	// codeql[cpp/memory-never-freed] freed in the clipboard callback
-	data = g_new (PasteIntoData, 1);
-
-	data->view = g_object_ref (view);
-	data->target = nemo_file_ref (target);
-
-	nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view)),
-					copied_files_atom,
-					paste_into_clipboard_received_callback,
-					data);
+	nemo_clipboard_request_contents (GTK_WIDGET (view), copied_files_atom,
+					 paste_into_clipboard_received_callback,
+					 nemo_file_ref (target), (GDestroyNotify) nemo_file_unref);
 }
 
 #ifndef G_OS_WIN32
@@ -10227,10 +10175,9 @@ can_paste_into_file (NemoFile *file)
 }
 
 static void
-clipboard_targets_received (G_GNUC_UNUSED GtkClipboard     *clipboard,
-                            GdkAtom          *targets,
-                            int               n_targets,
-			    gpointer          user_data)
+clipboard_targets_received (GtkWidget *owner,
+			    GdkAtom   *targets,
+			    int        n_targets)
 {
 	NemoView *view;
 	gboolean can_paste;
@@ -10239,13 +10186,12 @@ clipboard_targets_received (G_GNUC_UNUSED GtkClipboard     *clipboard,
 	int count;
 	GtkAction *action;
 
-	view = NEMO_VIEW (user_data);
+	view = NEMO_VIEW (owner);
 	can_paste = FALSE;
 
 	if (view->details->window == NULL ||
 	    !view->details->active) {
-		/* We've been destroyed or became inactive since call */
-		g_object_unref (view);
+		/* Became inactive since the call, or is being torn down. */
 		return;
 	}
 
@@ -10296,8 +10242,6 @@ clipboard_targets_received (G_GNUC_UNUSED GtkClipboard     *clipboard,
 								      "can-paste-according-to-destination")));
 
 	nemo_file_list_free (selection);
-
-	g_object_unref (view);
 }
 
 static gboolean
@@ -10999,10 +10943,7 @@ real_update_paste_menu (NemoView *view,
 	gtk_action_set_sensitive (action, !selection_is_read_only);
 
 	/* Ask the clipboard */
-	g_object_ref (view); /* Need to keep the object alive until we get the reply */
-	gtk_clipboard_request_targets (nemo_clipboard_get (GTK_WIDGET (view)),
-				       clipboard_targets_received,
-				       view);
+	nemo_clipboard_request_targets (GTK_WIDGET (view), clipboard_targets_received);
 }
 
 static void

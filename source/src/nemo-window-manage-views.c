@@ -1461,10 +1461,8 @@ static void
 nemo_window_slot_show_trash_bar (NemoWindowSlot *slot)
 {
 	GtkWidget *bar;
-	NemoView *view;
 
-	view = nemo_window_slot_get_current_view (slot);
-	bar = nemo_trash_bar_new (view);
+	bar = nemo_trash_bar_new (slot);
 	gtk_widget_show (bar);
 
 	nemo_window_slot_add_extra_location_widget (slot, bar);
@@ -1473,8 +1471,7 @@ nemo_window_slot_show_trash_bar (NemoWindowSlot *slot)
 static void
 maybe_show_interesting_folder_bar (NemoWindowSlot *slot)
 {
-    GtkWidget *bar = nemo_interesting_folder_bar_new_for_location (nemo_window_slot_get_current_view(slot),
-                                                                   slot->location);
+    GtkWidget *bar = nemo_interesting_folder_bar_new_for_location (slot, slot->location);
 
     if (bar) {
         gtk_widget_show (bar);
@@ -2248,7 +2245,7 @@ nemo_window_slot_check_bad_cache_bar (NemoWindowSlot *slot)
         if (slot->cache_bar != NULL) {
             gtk_widget_show (slot->cache_bar);
         } else {
-            GtkWidget *bad_bar = nemo_thumbnail_problem_bar_new (nemo_window_slot_get_current_view (slot));
+            GtkWidget *bad_bar = nemo_thumbnail_problem_bar_new (slot);
             if (bad_bar) {
                 gtk_widget_show (bad_bar);
                 nemo_window_slot_add_extra_location_widget (slot, bad_bar);

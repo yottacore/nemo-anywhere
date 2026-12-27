@@ -35,355 +35,6 @@ Round target: rc.1
 
 ## Issues
 
-- On Windows, a call from another copy at quit can run on the wrong thread
-	- ID: 2026122511290689
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261225-112906
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- nemo-instances-win32.c hands calls over with g_main_context_invoke_full, which runs them on the pipe's own thread once the main loop has ended. Queue them instead. Found by reading.
-
-- 2 checks never run in the Linux test suite
-	- ID: 2026122503514200
-	- Type: Task
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261225-035142
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- check_not_cloned in test-nemo-small-copy.c needs a file system that clones, and each test's folder is a tmpfs. It needs a btrfs or XFS folder handed to the test.
-		- check_gvfs_aliases in test-nemo-skip-scheme.c needs gvfs's mount files, which the build image doesn't have. A few .mount files in a scratch folder would do.
-
-- The check on decimals under a comma locale never runs on Linux
-	- ID: 2026122421155115
-	- Type: Task
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-211551
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- The build container has no such locale, so test_float_under_comma_locale skips itself. Make one with localedef in the scratch folder, or add one to the image.
-
-- 11 tests count failures on their own
-	- ID: 2026122420172480
-	- Type: Task
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261224-201724
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- They can use the shared count, as each file is next worked on.
-	- Test case: none, since it's test code
-	- Verified: 20261225, the whole test suite
-	- Acceptance signoff: Self-closed: no test keeps its own count.
-	- Closed: 20261225-075135
-
-- 42 tests have their own copy of what starts and stops the program with a probe
-	- ID: 2026122420172344
-	- Type: Task
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261224-201723
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- 37 probes have their own is_a too. They can move to test-preload.h and test-probe.h as each file is next worked on.
-	- Test case: none, since it's test code
-	- Verified: 20261225, the whole test suite
-	- Acceptance signoff: Self-closed: no copy is left outside the shared headers.
-	- Closed: 20261225-075134
-
-- An overlong ANSI path gets past the Windows test fence
-	- ID: 2026122420065823
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-200658
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- fence_a lets a path past FENCE_PATH through unchecked. The wide one refuses it since the 20261224 fixup.
-
-- About 40 tests build the environment for a program they start by hand
-	- ID: 2026122418400245
-	- Type: Task
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261224-184002
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- Most leave out the temp folder that test_scratch_tmp_environ is for. One test_scratch_environ in test-scratch.c would do it.
-	- Test case: none, since it's test code
-	- Verified: 20261225, the whole test suite
-	- Acceptance signoff: Self-closed: they use test_scratch_environ, all but the crash test.
-	- Closed: 20261225-075134
-
-- 24 tests have their own timer around the main loop
-	- ID: 2026122418400111
-	- Type: Task
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261224-184001
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- Many have a fixed 20 or 30 seconds, which a loaded or emulated box can pass. Move them to test_main_until as each file is next worked on.
-	- Test case: none, since it's test code
-	- Verified: 20261225, the whole test suite
-	- Acceptance signoff: Self-closed: the ones left scale with the box or are a probe's own.
-	- Closed: 20261225-075134
-
-- A rar with a read-only folder in it can't be extracted by rar
-	- ID: 2026122418395504
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-183955
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- It fails with Permission denied, since the files can't be moved out of the read-only copy in staging. A second try after a wrong password reuses that copy, and fails the same way with the right one.
-
-- A wrong password on a 7z with encrypted names ends in rar's message
-	- ID: 2026122418313397
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-183133
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- With both 7-Zip and rar installed, it says it isn't a RAR archive. It was so before the 20261224 fixup.
-
-- The delete check can't list a zip with a name that isn't UTF-8
-	- ID: 2026122418313263
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-183132
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- The originals are kept, but the reason it gives is wrong.
-
-- A 7z made by the library changes a name that isn't UTF-8 without saying so
-	- ID: 2026122418313128
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-183131
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- Only the first such name in the archive.
-
-- A rar that stores identical files as references extracts the second one empty
-	- ID: 2026122418312995
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: High
-	- Opened: 20261224-183129
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- rar a -oi makes such files, and so does the Compress dialog's duplicates option. The job reports success.
-
-- Extract gives a file the archive's exact mode, setuid included
-	- ID: 2026122418312860
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261224-183128
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- An entry with mode 6777 comes out 6777, where GNU tar gives a normal user 775.
-		- Drop setuid, setgid and sticky, and apply the umask, for files that 7-Zip or rar extracted too.
-
-- A split rar's own folder is named x.part1
-	- ID: 2026122417193218
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-171932
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- x.7z.001 already gives x.
-
-- About 7,000 links that lead nowhere fail a 7z under Ignore
-	- ID: 2026122417193083
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-171930
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- 7-Zip names each one twice, which goes past the 1 MiB of output that's kept. Seen with 8,000, and 4,500 worked. Reading the warnings as they come would remove the limit.
-
-- A file that shrinks while it goes into a tar is filled up with zeros, with no message
-	- ID: 2026122417192949
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-171929
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- The delete check catches it, but nothing is said. tar warns.
-
-- Extract doesn't say when a link couldn't be made
-	- ID: 2026122417192689
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-171926
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
-
-- Compress doesn't say when something in the selection couldn't be read
-	- ID: 2026122417192554
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261224-171925
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- A folder that can't be opened goes in empty and the job ends as a success, unless Delete originals was on. It needs a warning that names it, like the one for links that were left out.
-
-- The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
-	- ID: 2026122416273484
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-162734
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- The draw count is in the same row as the picture. Counts for 256 pictures of 40 KB put 10 MB in the journal on each of the first 2 rounds, then 1 MB. Moving the count to its own table changes the cache's format.
-
-- Undo of a trash gives criticals for an item with no known original place
-	- ID: 2026122415400147
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-154001
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- Such as one whose .trashinfo is gone. Nothing else goes wrong. Found by reading.
-
-- On Windows, a read-only file can't be deleted for good
-	- ID: 2026122415400025
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: High
-	- Opened: 20261224-154000
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- Windows refuses to delete a file with the read-only mark, and nothing clears it first. Explorer deletes such files. Seen under wine, so it needs a native check.
-		- Emptying the trash skips a trashed git checkout after deleting part of it, and says nothing, since git marks its object files read-only. delete_trash_file drops the error.
-
-- On Windows, an index search shows files inside hidden folders
-	- ID: 2026122414271374
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-142713
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- An index search skips a hidden file but not a file inside a hidden folder. Found by reading, and it needs a Windows box with an index to confirm.
-
-- Ctrl+C in the tree copies nothing
-	- ID: 2026122414151374
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261224-141513
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- 2 checks of df066 fail: Ctrl+C in the tree should copy the tree's folder, and after a Ctrl move the selected folder. Seen on dev 2148fd4a.
-	- Test case: df066
-	- Verified: 20261225, the whole test suite
-	- Acceptance signoff: Self-closed: a fault in the test, not the program. Its made-up key times read as being in the future on a box that's been up over 25 days. They come from the clock now.
-	- Closed: 20261225-075134
-
-- The Windows delete guard test skips over its own failures
-	- ID: 2026122412494774
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261224-124947
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- dcnwt exits as skipped when the drive has no junctions, even when an earlier check in the same run failed. It should fail then.
-	- Test case: dcnwt
-	- Verified: 20261225, natively on b29w
-	- Acceptance signoff: Self-closed: a failed check wins over the skip now, and dcnwt passes with its junctions made.
-	- Closed: 20261225-122603
-
-- Split nemo-config.c into a file per subject
-	- ID: 2026122411531540
-	- Type: Task
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-115315
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- It's about 3,600 lines on 5 subjects. The old formats, the defaults list, sharing between copies and property binding could each be a file, with a private header for the key table and the lock.
-		- It moves a lot of code for no change in what it does.
-
-- Saving settings waits for the disk on the main thread
-	- ID: 2026122411531399
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-115313
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- save_now runs from a timer on the main thread, and SHCL syncs the file and its folder before it returns. On a slow or busy disk the window can't draw until that's done.
-		- Not measured. Time it on a busy hard disk first. If it shows, write from a worker thread, with care for last_written and the save at exit.
-
-- The Move tab to menu waits for each copy that doesn't answer, one after another
-	- ID: 2026122410465212
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-104652
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- list_targets in nemo-tab-move.c gives each other copy 500 ms in turn, so 3 hung copies hold the menu for 1.5 seconds. Asking all at once would cap it at 500 ms. Not measured.
-
-- Edit link and Make link can use their dialog after its window closed
-	- ID: 2026122410464596
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261224-104645
-	- Opened by: code fixup 20261224
-	- Target version: rc.2
-	- Progress log:
-		- nemo-link-edit.c and nemo-link-copy.c run a dialog in a loop, with a second question inside it. If the window closes during either, the loop goes on with a freed dialog.
-		- A reference isn't enough, since the loop has to stop as well. Found by reading.
-
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
 	- Type: Task
@@ -463,22 +114,6 @@ Round target: rc.1
 	- Progress log:
 		- 20261216: SHCL has `meta` on its dev branch since 20261124 (7337a187), for v3.0.0. No release has it yet, and a reader older than that fails the schema.
 
-- Help|About: Remove the entire blurb "Nemo Anywhere lets you organize files and folders, both on your computer and online."
-	- ID: 2026120716043800
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Critical
-	- Opened: 20261207-160438
-	- Opened by: t00mietum
-	- Related IDs: 2026120716043801
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-		- Also make sure it doesn't say "and online" anywhere else, especially public-facing docs. It doesn't organize files "online".
-	- Progress log:
-		- 20261207: the blurb is only in the About dialog's comment text, in `nemo-window-menus.c`, plus an older "Nemo lets you..." copy in `nemo.pot`. No doc says "and online".
-	- Test case: none yet.
-
 - Code review 20261128.
 	- ID: 2026112815520000
 	- Type: Task
@@ -515,17 +150,24 @@ Round target: rc.1
 		- Decided against, from the code fixup logs of 20261117 and 20261122: Python paths as pathlib, since most go to subprocess, JSON or PIL, `-Wconversion`, whose hits are nearly all in inherited code, `+=` on PowerShell lists of a few items, and `const` on the metadata store's list setter.
 	- Test case: none, since it's a code review.
 
-- Remove the delete guard default.
-	- ID: 2026120719440337
-	- Type: Enhancement
+- Properties on thousands of selected files still takes seconds to open.
+	- ID: 2026122617021005
+	- Type: Bug
 	- Status: Queued
-	- Priority|Severity: High
-	- Opened: 20261207-194403
-	- Opened by: t00mietum
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-	- Test case: none yet.
+	- Priority|Severity: Avg
+	- Opened: 20261226-170210
+	- Opened by: 2026112815520069
+	- Related IDs: 2026112815520069, 2026112815520071
+	- Target version: rc.2
+	- Steps to reproduce: Ctrl+A in a folder of 8,000 files, then Properties.
+	- Incorrect behavior: the window's thread spends about 2.5 s at 4,000 files and 6 s at 8,000.
+	- Expected behavior: under a second, and about linear with the file count.
+	- Reproduced: yes, 20261226, Linux, debug build, with dh5ea's program run by hand at each size.
+	- Actual cause:
+		- The Volume row asks for the mount of every file, one at a time, at every update. That was about 40% of the time at 8,000 files.
+		- Each file watched walks the list of every watch in the folder, and its whole queue for a file that wants a thumbnail. That was about 14%. The queue part is also 2026112815520071.
+		- 20261226: 2026112815520071 fixed the queue part. The walk of every watch and the Volume row are left.
+	- Test case: none yet. dh5ea times the same thing, so its limit can come down.
 
 - .webp format doesn't seem to be working, at least for some files.
 	- ID: 2026120709310201
@@ -544,40 +186,6 @@ Round target: rc.1
 	- Expected behavior: it's decoded.
 	- Note: the example file is 0 bytes, so nothing can decode it. A real WebP file is still needed to show the bug, such as the one in 2026120709310200, renamed to `.webp`.
 	- Possible cause: on Windows the bundle has no WebP pixbuf loader, so a `.webp` is read only through ImageMagick, when it's installed. On Linux it needs the system's WebP pixbuf loader.
-	- Test case: none yet.
-
-- On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
-	- ID: 2026120321281108
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261203-212811
-	- Opened by: 2026120314354749
-	- Related IDs: 2026120314354749
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: on Windows, with dot-files hidden, open Properties on a folder that holds a file named with a leading dot.
-	- Incorrect behavior: the type list skips the dot-file and frees its info, then frees it again with the rest. The second free is a use after free.
-	- Expected behavior: each info is freed once.
-	- Reproduced: no, read only. Plausible. Off Windows nothing is skipped, since the dot-file test is Windows only and the type list never asks for the hidden flag.
-	- Possible cause: `mime_list_one` in nemo-directory-async.c unrefs a skipped info, and its caller `mime_list_callback` unrefs every info. Inherited from upstream.
-	- Note: the type list never asks for the hidden or backup flags its skip test reads, so hidden files are counted on every platform.
-	- Test case: none yet.
-
-- On Windows, an Open With custom command with a field code such as `%f` opens the file with its default program, not the command.
-	- ID: 2026120321044944
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261203-210449
-	- Opened by: 2026120315261902
-	- Related IDs: 2026120315261902
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Open With, type `"C:\Program Files\Viewer\viewer.exe" %f` in the custom command box, and press OK.
-	- Incorrect behavior: the file opens in its default program. `needs_the_shell` in `nemo-associations-win32.c` reads any `%` followed by a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
-	- Expected behavior: the command runs with the file in place of `%f`, as on Linux, or the box says the field code isn't taken there.
-	- Reproduced: no. Plausible. Found while fixing 2026120315261902.
 	- Test case: none yet.
 
 - Tests: `test_scratch_dir` returns NULL on failure, and about 24 callers don't check, so they would write into the current folder.
@@ -625,43 +233,6 @@ Round target: rc.1
 	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed in part.
 	- Test case: none yet.
 
-- Code review 20261128 item 63. After a switch of view type, the folder bars still use the old view, so "More info" in the scripts or actions folder crashes and Restore in the trash does nothing.
-	- ID: 2026112815520063
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: open the scripts folder in the icon view, press Ctrl+1, and click More info. Or open the trash, Ctrl+A, Ctrl+1, then Restore.
-	- Incorrect behavior: the first crashes. The second logs a critical and restores nothing.
-	- Expected behavior: no crash, and Restore restores the selection.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the bars are made again only when the location changes. A view type switch replaces the view and keeps the location, so the bars keep a pointer to the freed view.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Sweep: the thumbnail problem bar has the same pattern.
-	- Note: handlers and pointers that outlive their view have now come back 5 times: 20260919 items 3 and 10, 20260928 item 22, 2026112309242601, and this round's items 63, 64, 66, 81, 104, and 113.
-	- Test case: none yet.
-
-- Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
-	- ID: 2026112815520067
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026100617051745
-	- Target version: rc.1
-	- Steps to reproduce: content search a folder of PDFs where the converter stalls on one.
-	- Incorrect behavior: the search never finishes. After Stop the helper keeps running, and a worker thread stays blocked on it.
-	- Expected behavior: Stop ends the search's own work, as Escape does.
-	- Reproduced: yes, 20261128, Linux, with a stand-in helper.
-	- Actual cause: the read is canceled but the wait for the helper isn't, and nothing ends the helper.
-	- Origin: inherited from upstream 6.6.4. The current line is from 00770f3f 20261006. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
-
 - Code review 20261128 item 68. The list view rebuilds every visible icon on every redraw, since its row cache never serves.
 	- ID: 2026112815520068
 	- Type: Bug
@@ -677,58 +248,6 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: the cache serves only when no drag is set up, and the view sets one up when it's built and on every press.
 	- Origin: 71af3b1d 20260817. A fix for 20260815 item 53 that never worked. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 69. Properties on a few thousand selected files freezes the program for seconds to minutes.
-	- ID: 2026112815520069
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: Ctrl+A in a folder of 4,000 files, then Properties.
-	- Incorrect behavior: one update of the contents line takes 0.5 s at 1,000 files, 9 s at 4,000, and 39 s at 8,000, on the window's thread.
-	- Expected behavior: the time grows about linearly with the file count.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: every pair of files is compared to see if one is inside the other.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 70. Counting a big folder's size in Properties gets slower with the square of its file count.
-	- ID: 2026112815520070
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.2
-	- Steps to reproduce: open Properties on a folder tree with a few hundred thousand files.
-	- Incorrect behavior: the window's thread spent 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
-	- Expected behavior: the time grows about linearly with the file count.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: each file is looked up in a plain array of every file seen so far, to catch hard links.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 71. A folder of 40,000 files that aren't pictures keeps the window's thread busy for about 47 s after it lists.
-	- ID: 2026112815520071
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: open a folder of 40,000 empty text files in the icon view.
-	- Incorrect behavior: low-priority work waits under 0.25 s at 10,000 files, 2.6 s at 20,000, and about 47 s at 40,000. Places updates, the tree, and the cache prune wait that long, and one core stays busy.
-	- Expected behavior: per-file work stays linear.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: each file's finished check walks the whole low-priority queue looking for a file that wants a thumbnail.
-	- Origin: 35a49896 20261020 (queue order). Not seen by an earlier round. Confirmed.
 	- Test case: none yet.
 
 - Keep a trashed file's note, emblems and other metadata in the file cache, pruned there, rather than in `metadata.json`.
@@ -753,21 +272,6 @@ Round target: rc.1
 		- Entries a dev build already set aside in `metadata.json` move to the cache on first load, then leave the file.
 		- With no file cache, or after it's emptied or rebuilt, a restore comes back bare. The cache isn't needed to run, per its design doc, which gets the new table.
 	- Test case: dg3mc extended for the trip into the cache and back, plus new cases for the prune of a gone trash item, 2 trashed files of one name, and the move of old `metadata.json` entries.
-
-- Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
-	- ID: 2026112815520122
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Requirements:
-		- Read every entry's data and check it before any original goes.
-		- A failed check, a warning included, keeps the originals and names the file.
-	- Note: today a writer fault or a bad write passes the check. WinRAR and 7-Zip test with checksums before they delete. The compression design asks only for names and sizes, so this is an enhancement. Item 24 is the same read on the extract side.
-	- Test case: none yet.
 
 - Code review 20261128 item 123. Collapsing a subfolder in a big list view shouldn't measure every row again.
 	- ID: 2026112815520123
@@ -803,19 +307,6 @@ Round target: rc.1
 		- 20261205: wintest on b29w's console idle-locks after the display turns off, so every lane run skipped its 26 desktop tests. The same steps by hand unlocked it with no password, and the desktop tests then passed.
 	- Test case: a test-lane.bash case with `FAKE_LOCKED=1` where the fake unlock succeeds: the lane runs the unlock, then the desktop tests, then the lock. Another where it fails: a SKIP as now.
 
-- Help|About: More space between last line of text, and the buttons.
-	- ID: 2026120716043801
-	- Type: Enhancement
-	- Status: Queued
-	- Priority|Severity: Avg
-	- Opened: 20261207-160438
-	- Opened by: t00mietum
-	- Related IDs: 2026120716043800
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-	- Test case: none yet.
-
 - Decode .ico files, and other common formats.
 	- ID: 2026121615494400
 	- Type: Enhancement
@@ -847,6 +338,129 @@ Round target: rc.1
 			- Copy content.
 	- Note: the link copy dialog already asks how links are copied, per kind of link.
 	- Test case: none yet.
+
+- When a stuck search helper or thumbnailer is ended, a program it started keeps running.
+	- ID: 2026122614491397
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-144913
+	- Opened by: 2026112815520067
+	- Related IDs: 2026112815520067
+	- Target version: rc.2
+	- Steps to reproduce: use a search helper that is a script running a converter, on a file where the converter hangs. Stop the search, or wait out the 30 second limit.
+	- Incorrect behavior: the script ends, but the converter it started keeps running.
+	- Expected behavior: whatever the helper started ends with it.
+	- Reproduced: 20261226, Linux, a search helper with a stand-in child. Thumbnailers and ImageMagick were only read, and end their program the same way. So does Windows, where the rest ends when the app does.
+	- Possible cause: only the program itself is ended, not its process group on Linux, or a job of its own on Windows.
+	- Test case: none yet. The family case in dh5ah has the stand-in for it.
+
+- A picked item whose own name isn't UTF-8 can't go into a 7z or rar
+	- ID: 2026122614035471
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-140354
+	- Opened by: 2026122418313128
+	- Related IDs: 2026122418313128
+	- Target version: rc.2
+	- Incorrect behavior: 7-Zip and rar get the picked names in a list file read as UTF-8. 7-Zip then says the list has an incorrect item, and rar can't find the file, so the job fails. Such a name inside a picked folder goes in fine.
+	- Expected behavior: the item goes in under its own name.
+	- Reproduced: in part, 20261226, Linux, with 7-Zip 26.00 and rar 7.20 run on such a list by hand. That the job hands the name over that way is from reading the code.
+	- Possible cause: fits_a_list in arc-compress.c lets such a name into the list file. On the command line it may work.
+
+- On Windows, a hard link in an archive is extracted with the time of the extract as its date
+	- ID: 2026122613041758
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-130417
+	- Opened by: 2026122610413302
+	- Related IDs: 2026122610413302
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: extract a tar or rar that has a file and a hard link to it, on Windows.
+	- Incorrect behavior: the hard link's copy has the time of the extract as its date. The first file has its own date.
+	- Expected behavior: both have the date in the archive, as on Linux.
+	- Reproduced: 20261226, under wine only, with a rar. Not tried on real Windows.
+	- Possible cause: place_hard_link in arc-extract.c leaves the date to GLib's copy, which doesn't seem to set one on Windows. A rar's duplicate has its date set after the copy, and comes out right.
+
+- On Windows, a call from another copy at quit can run on the wrong thread
+	- ID: 2026122511290689
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-112906
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-instances-win32.c hands calls over with g_main_context_invoke_full, which runs them on the pipe's own thread once the main loop has ended. Queue them instead. Found by reading.
+
+- An overlong ANSI path gets past the Windows test fence
+	- ID: 2026122420065823
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-200658
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- fence_a lets a path past FENCE_PATH through unchecked. The wide one refuses it since the 20261224 fixup.
+
+- A wrong password on a 7z with encrypted names ends in rar's message
+	- ID: 2026122418313397
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183133
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- With both 7-Zip and rar installed, it says it isn't a RAR archive. It was so before the 20261224 fixup.
+
+- The delete check can't list a zip with a name that isn't UTF-8
+	- ID: 2026122418313263
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-183132
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The originals are kept, but the reason it gives is wrong.
+
+- About 7,000 links that lead nowhere fail a 7z under Ignore
+	- ID: 2026122417193083
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171930
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 7-Zip names each one twice, which goes past the 1 MiB of output that's kept. Seen with 8,000, and 4,500 worked. Reading the warnings as they come would remove the limit.
+
+- Undo of a trash gives criticals for an item with no known original place
+	- ID: 2026122415400147
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-154001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Such as one whose .trashinfo is gone. Nothing else goes wrong. Found by reading.
+
+- On Windows, an index search shows files inside hidden folders
+	- ID: 2026122414271374
+	- Type: Bug
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-142713
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An index search skips a hidden file but not a file inside a hidden folder. Found by reading, and it needs a Windows box with an index to confirm.
 
 - Tests: ddqm2, the Windows launch environment test, can time out waiting for the file type's program on b29w.
 	- ID: 2026120518390501
@@ -901,23 +515,6 @@ Round target: rc.1
 	- Target version: rc.1
 	- Steps to reproduce: break a file the release build compiles, and run cicd/linux/release.bash.
 	- Expected behavior: the failing compile command and its error show in the step's log.
-
-- A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
-	- ID: 2026120117075209
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261201-170752
-	- Opened by: work on 2026112815520121
-	- Related IDs: 2026112815520121, 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
-	- Expected behavior: the question closes with its window, or its answer is dropped.
-	- Reproduced: no. Read only.
-	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
-	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same fault in Properties' icon chooser. Plausible.
-	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
-	- Test case: none yet.
 
 - Tests: de5hg, the multi-row drag leak test, sits at its 1024-byte limit and fails now and then under load.
 	- ID: 2026120113061146
@@ -1016,24 +613,6 @@ Round target: rc.1
 	- Incorrect behavior: the log is started with `>`, which is UTF-16 under 5.1, then appended with `Add-Content`, which may write ANSI.
 	- Reproduced: no. Read only. Needs a Windows box.
 	- Test case: none yet.
-
-- On Windows, `nemo_splash_note` can enter the lock right after `nemo_splash_hide` deleted it.
-	- ID: 2026113013150011
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261130-131500
-	- Opened by: code fixup 20261130
-	- Parent ID: 2026113013150000
-	- Target OS: Windows
-	- Target version: rc.2
-	- Possible cause: the check that the splash is up and the enter aren't one step.
-	- Reproduced: no. Read only.
-	- Test case: dh29v
-	- Verified: 20261225, natively on b29w
-	- Acceptance signoff: Self-closed: dh29v shows and hides the splash while a second thread sends notes, and the lock is never deleted.
-	- Closed: 20261225-122603
-	- The lock is made once and never deleted, and the window handle goes through one place. dh29v shows and hides the splash while a second thread sends notes. Needs a native Windows run.
 
 - On Windows, a favorite of a drive root is named from its path, such as "C:", not with the shell's name for the drive.
 	- ID: 2026113013150012
@@ -1545,23 +1124,6 @@ Round target: rc.1
 	- Origin: inherited from upstream 6.6.4. The Windows drive label tooltip is from 20c90891 20260818. Confirmed.
 	- Test case: none yet.
 
-- Code review 20261128 item 104. Closing the tree pane, or its window, while the clipboard is slow to answer can crash.
-	- ID: 2026112815520104
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: right-click a writable folder in the tree, then close the window before the clipboard owner replies.
-	- Incorrect behavior: the reply uses the tree's freed menu actions.
-	- Expected behavior: a reply after the pane is gone does nothing.
-	- Reproduced: no. Read only.
-	- Possible cause: the actions pointer isn't cleared when the pane is torn down, and the reply doesn't check it.
-	- Origin: inherited from upstream 6.6.4. Plausible.
-	- Test case: none yet.
-
 - Code review 20261128 item 105. Each time Places is hidden and shown again, its whole list of rows leaks.
 	- ID: 2026112815520105
 	- Type: Bug
@@ -1667,24 +1229,6 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: only the context is cut to size, not the match.
 	- Origin: inherited from upstream 6.6.4. Confirmed.
-	- Test case: none yet.
-
-- Code review 20261128 item 113. Typing in the rename field and closing the window before the next idle can crash.
-	- ID: 2026112815520113
-	- Type: Bug
-	- Status: Queued
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026100412230310
-	- Target version: rc.1
-	- Steps to reproduce: start a rename, type, and close the window in the same moment.
-	- Incorrect behavior: an idle runs on the field's freed accessibility object.
-	- Expected behavior: the program doesn't crash.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: each insert adds an idle that holds no reference and is never removed.
-	- Origin: the idle is inherited. 58e96c5a 20261004 made the object real, which made the idle live. Confirmed.
 	- Test case: none yet.
 
 - Code review 20261128 item 114. On Windows, typing a path on a mapped drive whose server doesn't answer freezes the window for 2 share timeouts.
@@ -1819,6 +1363,99 @@ Round target: rc.1
 	- Incorrect behavior: The caption reads "Make a Windows shortcut, on Linux or macOS", but there's no macOS build. macOS stays out of what the project shows until there's an app store to sell it through.
 	- Expected behavior: The caption names Linux only, and `assets/demo.gif` is made again.
 	- Note: The caption is in both `cicd/utility/demo-video/script.txt` and `demo-video.py`. yottacore.com serves a copy of the recording, and its weekly drift check reports the new one once it's pushed.
+
+- Compressing a picked folder that can't be opened isn't tested with 7z and rar on Windows
+	- ID: 2026122614040452
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261226-140404
+	- Opened by: 2026122613301512
+	- Related IDs: 2026122613301512
+	- Target OS: Windows
+	- Target version: rc.2
+	- Requirements: check_locked_pick in dbj83 locks its folders by mode, so it's left out on Windows. Lock them there with an access rule, and run it natively with both programs. What rar prints for such a folder there isn't known, only assumed to be as on Linux.
+	- Estimated effort: Low
+
+- 2 checks never run in the Linux test suite
+	- ID: 2026122503514200
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261225-035142
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- check_not_cloned in test-nemo-small-copy.c needs a file system that clones, and each test's folder is a tmpfs. It needs a btrfs or XFS folder handed to the test.
+		- check_gvfs_aliases in test-nemo-skip-scheme.c needs gvfs's mount files, which the build image doesn't have. A few .mount files in a scratch folder would do.
+
+- The check on decimals under a comma locale never runs on Linux
+	- ID: 2026122421155115
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-211551
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The build container has no such locale, so test_float_under_comma_locale skips itself. Make one with localedef in the scratch folder, or add one to the image.
+
+- A split rar's own folder is named x.part1
+	- ID: 2026122417193218
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-171932
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- x.7z.001 already gives x.
+
+- The first 2 draws of a stored thumbnail rewrite its whole picture in the file cache
+	- ID: 2026122416273484
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-162734
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The draw count is in the same row as the picture. Counts for 256 pictures of 40 KB put 10 MB in the journal on each of the first 2 rounds, then 1 MB. Moving the count to its own table changes the cache's format.
+
+- Split nemo-config.c into a file per subject
+	- ID: 2026122411531540
+	- Type: Task
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115315
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It's about 3,600 lines on 5 subjects. The old formats, the defaults list, sharing between copies and property binding could each be a file, with a private header for the key table and the lock.
+		- It moves a lot of code for no change in what it does.
+
+- Saving settings waits for the disk on the main thread
+	- ID: 2026122411531399
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-115313
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- save_now runs from a timer on the main thread, and SHCL syncs the file and its folder before it returns. On a slow or busy disk the window can't draw until that's done.
+		- Not measured. Time it on a busy hard disk first. If it shows, write from a worker thread, with care for last_written and the save at exit.
+
+- The Move tab to menu waits for each copy that doesn't answer, one after another
+	- ID: 2026122410465212
+	- Type: Enhancement
+	- Status: Queued
+	- Priority|Severity: Low
+	- Opened: 20261224-104652
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- list_targets in nemo-tab-move.c gives each other copy 500 ms in turn, so 3 hung copies hold the menu for 1.5 seconds. Asking all at once would cap it at 500 ms. Not measured.
 
 - Archive password: asking again doesn't say the last password was wrong.
 	- ID: 2026113013150001
@@ -2156,517 +1793,44 @@ Round target: rc.1
 		- Lint fails on a positional one. PSScriptAnalyzer's own positional rule only flags 3 or more.
 	- Test case: the lint step, with a positional `Join-Path` added to a script.
 
-- Release notes: Downloads table first.
-	- ID: 2026121610412332
+- Add keyboard shortcut names and key names to Find.
+	- ID: 2026112610132104
 	- Type: Enhancement
-	- Status: Done
-	- Priority: Avg
-	- Opened: 20261216-104123
+	- Status: Queued
+	- Opened: 20261126-101321
 	- Opened by: t00mietum
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- The Downloads table goes at the top of the release notes, under `## Downloads`.
-		- The notes have no macOS download links, and no changelog bullet about a macOS build.
-	- Progress log:
-		- 20261216: `release-notes.bash` writes the table first. `release-table.py` takes more than one assets file, and leaves macOS files out unless `--private` is given. A changelog bullet about a macOS build or download is left out of the notes, with its sub-bullets, and each one left out is named.
-	- Decisions:
-		- arm64 is already built only with `--long`, `--slow` or `--include-arm`. A plain run, `--merge-gate` and the pre-push hook leave it out, so nothing changed there.
-	- Branch: relnotes
-	- Test case: ddgjr, `test-release-notes.bash`.
-	- Acceptance signoff: Self-closed: ddgjr checks the order, the heading, both filters and `--private`.
-	- Closed: 20261216
-
-- Some jpeg files aren't being decoded. But seem fine in image viewer programs.
-	- ID: 2026120709310200
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261207-093102
-	- Opened by: t00mietum
-	- Related IDs: 2026120709310201
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-		- If the file is >0 and can't be decoded, then look inside the file for true filetype.
-	- Steps to reproduce: open a folder with the example file.
-		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/jeep/i.shgcdn.jpg'
-	- Incorrect behavior: the file isn't decoded.
-	- Expected behavior: it's decoded, as image viewer programs do.
-	- Reproduced: 20261207 on b23. The example is WebP data (VP8, 2046x1364) with a `.jpg` name. The JPEG reader fails on it with "Not a JPEG file: starts with 0x52 0x49".
-	- Actual cause: the type comes from the name, and with no installed gdk-pixbuf thumbnailer the thumbnail is read by a pixbuf loader fixed to that type. GLib's guess takes a lone name match over the bytes. The Image tab in Properties made its loader the same way.
-	- Actual fix: a file that no reader could read under its named type is looked at again. Its first 4 KB give the real type, through gdk-pixbuf's own check and then GLib's guess from the bytes alone off Windows and macOS. If that differs from the named type, every reader for the real type is tried, with the pixbuf loader going by the bytes. An empty file, or one whose bytes say nothing, stays failed. The Image tab swaps to a loader that goes by the bytes when its first chunk fails, and feeds that chunk again.
-	- Decisions:
-		- The second look comes only after every reader failed, so a file with the right name costs nothing more.
-		- ImageMagick isn't asked again in the second pass, since it goes by the name and was already asked.
-		- A failed thumbnail stored in the file cache gets a reader generation, `NEMO_THUMBNAIL_FAIL_GEN`. A failure from an older generation counts as nothing stored, so files that failed before this fix get one more try. Raise it when the readers learn to read more.
-	- Branch: realtype, then dec16
-	- Commit: b63970ed, then b6305dc8 for db9ys
-	- Test case: dgaa2 (a PNG named .jpg gets its thumbnail; an empty and a text .jpg stay failed), dg29m (the Image tab reads a PNG whose type says JPEG), dcxzr (an older failure misses and a new one sticks).
-	- Progress log:
-		- 20261209: the full run stopped at db9ys. Its hang case made a real PNG and named it a made-up type, so after the hung helper gave up, the second look read the PNG, as it should. The case's source file is plain text now, so it still checks only the give-up.
-	- Verified: 20261216, db9ys fails on dev before the test change and passes after. db9ys, dgaa2, dg29m and dcxzr pass in the plain and sanitizer lanes. db9ys, dgaa2 and dg29m pass natively on b29w at b6305dc8.
-	- Acceptance signoff: Self-closed: each check the item waited on passes.
-	- Closed: 20261216-100912
-
-- Option to write xattrs for files on external devices with filesystems that support it.
-	- ID: 2026112709525243
-	- Type: Enhancement
-	- Status: Done
-	- Needs external testing: No
-	- Needs hand testing: the look of the external drives row and its warning icon, and the tooltip's wording.
-	- Stand-in: none (20261127). Turns on how the row and icon look and how the tooltip reads. dd5df and dbnfq already check the row, its graying, the icon and the tooltip text.
-	- Priority|Severity: High
-	- Opened: 20261127-095252
-	- Opened by: t00mietum
-	- Related IDs: 2026102018234907
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-		- Off by default.
-		- With a warning icon that this is not a good idea, and that they'll still go in the local file cache if/when read normally.
-	- Progress log:
-		- 20261127: built. The Advanced tab's Blake3 checksum section has `[ ] Also on external drives.` under the xattrs box, with a warning icon after it.
-		- 20261127: fixed. The thumbnail queue asked the new check before taking a checksum at all, rather than before writing it onto the file. With `save-checksum` off, the default, the cache lost the checksum that tells same-size-and-time twins apart, and a twin got the other's thumbnail. The check is now only on the write onto the file.
-	- Decisions:
-		- A new key, `file-cache.save-checksum-external`, off by default. With it off, `save-checksum` no longer writes onto a file on an external drive, which it did before. The checksum still goes in the file cache.
-		- The row is indented under the xattrs box, and grayed unless both boxes above it are on. The icon is `dialog-warning-symbolic`. It and the checkbox share one tooltip, which says it's not recommended, and that checksums of those files still go in the local file cache when they're read normally.
-		- External is read from the block device on Linux, through sysfs, the way udisks does it: USB, FireWire, a memory stick, the removable flag, or an SD card. An encrypted or RAID volume goes by the disks under it. The volume monitor wasn't used, since checksums are written on worker threads. Windows asks the drive type, then the bus of a fixed drive. macOS and the BSDs go by the automount folders `/Volumes/`, `/media/` and `/run/media/`.
-		- Not caught: a file system with no block device of its own, such as btrfs or ZFS, even on a USB disk, and a Thunderbolt disk. Both read as internal and keep today's behavior.
-	- Swept: both places that write a checksum onto a file, the thumbnail queue's write onto the file and the small copy, go through the new `nemo_thumbnail_saves_checksum_on`. Both still keep the checksum in the cache on any drive. `nemo_file_digest_write_attr` has no other caller. The schema, the keys table and both design docs are updated.
-	- Branch: nov27-2026112709525243, then nov27-2026112709525243-fix
-	- Commit: a9ad74f3, then 68db4d01
-	- Test case: dfw8x, External drive test, checks sysfs layouts for SATA, USB, a card reader, an SD card against an eMMC, FireWire, and an encrypted volume over SATA and over USB, plus the setting. dd24j, Small file copy test, new case: on a USB disk the checksums are cached, and go onto the files only with the new setting on. dd5df, Settings dialog test, checks the row's default, graying and tooltip. dbnfq, Settings widgets test, checks the label and icon. dcz6w, Thumbnail order test, checks that same-size-and-time twins get their own thumbnails.
-	- Verified: 20261127, dfw8x, dd24j and dd5df fail 6 checks with the external check and the graying taken out, and pass with them. dcy08, dfh5x, dbsx7 and dbnfq pass. Under wine dfw8x and dd24j pass, on the fixed disk branch only. The Windows cross build, gcc's and clang's analyzers on the changed files, and `--backlog-run-quick format lint` pass.
-	- Verified: 20261127, after the fix. dcz6w failed 3 of 3 in the gate's quick run before it, and passes 3 of 3 after. dd24j, dfw8x, dd5df and ddah8 pass. gcc's and clang's analyzers are clean on `nemo-thumbnails.c`, and `--backlog-run-quick format lint` passes.
-	- Verified: 20261127, dfw8x natively on b29w at dev `4e2c8fb6`. With `NEMO_TEST_EXTERNAL_DIR` on a folder on a SanDisk USB drive, D:, BusType USB and DriveType Removable (2), it passes, so that drive reads as external. With it on a folder on C:, BusType NVMe and DriveType Fixed (3), the one check that it reads as external fails and every other check passes, so the internal drive reads as not external. The bus check for a fixed USB disk didn't run, since this drive reports as removable.
-	- Acceptance signoff: Self-closed: the row sits under the box it depends on and grays with it, and its tooltip says plainly why it's off by default. dfw8x, dd24j, dd5df, dbnfq and dcz6w pin what it does, and dfw8x passed natively on b29w.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
-	- ID: 2026112815520012
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: High
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: a folder, such as one from a zip or a USB stick, has `.payload`, a program with its exec bit, and `Invoice.pdf.lnk` pointing at it. Double-click "Invoice.pdf". A `Type=Link` .desktop file named `Invoice.pdf` with a PDF icon does the same.
-	- Incorrect behavior: the program runs at once.
-	- Expected behavior: the item for .lnk support on macOS and Linux says a .lnk is treated the way a symlink is. A symlink named `Invoice.pdf` to the same program opens as a PDF and runs nothing.
-	- Reproduced: yes, 20261128, Linux, for both.
-	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
-	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
-	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
-	- Needs hand testing: the question's wording and buttons.
-	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. Kept 20261203 over the other options: start on Cancel, trust a shortcut's own exec bit, or open by the shown type.
-	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
-	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
-	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
-	- Branch: rc1a-2026112815520011
-	- Commit: aa4a5938
-	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
-	- Progress log:
-		- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box.
-		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows.
-		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
-		- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check needs a run of its own on b29w or vm925w.
-	- Acceptance signoff: Self-closed: dfybn passed in the Linux, sanitizer and FreeBSD suites. On Windows ddmdx pins that an .exe reads as launchable, which is the branch that asks, and the swap to the target and the question are shared code. The question reads "Run the program "<name>"?", names the shortcut, and takes Run on Enter, per 2026101816495207.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
-	- ID: 2026112815520058
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target version: rc.1
-	- Steps to reproduce: as a normal user, open Properties on a read-only .desktop file, change Comment, press Enter.
-	- Incorrect behavior: the field keeps the new text, and only a log line says the save failed. Leaving the field again doesn't retry.
-	- Expected behavior: say the change wasn't saved, or show the fields read-only.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Decisions:
-		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
-		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
-		- A failed save of the same text is reported once when the field loses the focus, since the dialog taking the focus counts as leaving it. Enter reports it again.
-	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
-	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
-	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
-	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
-	- Branch: rc1a-2026112815520009
-	- Commit: ea328d37
-	- Needs hand testing: the wording of the error dialog and of the read-only line.
-	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
-	- Acceptance signoff: Self-closed: the dialog says "The change to "<field>" wasn't saved." with the system's reason under it, and the grayed fields say "This file is read-only." dfyb0 pins both cases.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
-	- ID: 2026112815520037
-	- Type: Bug
-	- Status: Done
-	- Needs hand testing: on Windows, trash a file on a drive with no Recycle Bin and answer No to the shell's warning. Nothing more is asked, and the file stays.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
-	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
-	- Expected behavior: a declined delete counts as a skip, so the shell's own warning is the only question.
-	- Reproduced: 20261203, on Linux with the trash call giving the same canceled answer. The job offered the delete. After Delete all on an earlier file it deleted the declined one without asking.
-	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
-	- Actual cause: the trash job read any failure as the trash refusing the file, a canceled one too. So it offered Delete, or took the file under an earlier Delete all.
-	- Actual fix: the trash job counts a canceled trash as a skip, ahead of Skip all and Delete all. When every file is skipped, the job reads as called off, as a Skip does.
-	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
-	- Swept: the job's trash call is the only one, and the only place that offers a delete for a failed trash. The delete job's own loop and the copy and move jobs already go on quietly after a canceled call. A canceled trash on Linux, from the job's cancel, takes the same branch now.
-	- Decisions:
-		- The test stands in for the trash call rather than the Windows shell, so it runs off Windows. The shell's No coming back canceled is fa574390's.
-	- Branch: dec3-2026112815520037
-	- Commit: 12375ed1
-	- Test case: dg4xz and dg4y0, `test-nemo-trash-declined`, POSIX only. Both fail without the fix and pass with it.
-	- Progress log:
-		- 20261130: Recycle reports a declined warning as canceled (fa574390). The trash job in nemo-file-operations.c still offered Delete on it, rather than counting a skip.
-	- Acceptance signoff: Self-closed: dg4xz and dg4y0 pin the job's side, and the shell's No comes back canceled since fa574390. The question left is the shell's own.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
-	- ID: 2026112815520061
-	- Type: Bug
-	- Status: Done
-	- Needs hand testing: on X11, install the .deb or the tarball, choose Open as Root on a folder, and authenticate. A root window opens on that folder.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: install the .deb, .rpm, or tarball, choose Open as Root, and authenticate.
-	- Incorrect behavior: the root copy starts with no display and no window appears.
-	- Expected behavior: a root window opens. Per design.md, what a platform can't do is hidden or grayed out rather than left to fail.
-	- Reproduced: in part, 20261204. The command Open as Root ran, given pkexec's cleared environment, reached the program with no display and no X authority. pkexec itself wasn't run.
-	- Possible cause: pkexec keeps the display only for an action whose policy allows a GUI, and that policy is installed only by a build into `/usr`.
-	- Actual cause: pkexec matches a policy by the exact program path. The packages leave the policy out, and polkit reads it only from the system's own folder, so a tarball, an install under `/opt`, or a `/usr/local` build never has one. Without it pkexec drops DISPLAY and XAUTHORITY.
-	- Origin: db7a551b 20260908 (trim the drop). Open as Root is inherited. Not seen by an earlier round. Plausible.
-	- Decisions:
-		- Open as Root works from every install, rather than being hidden. When our own policy names this exact program, pkexec runs it as before. Otherwise it runs it through `env` with DISPLAY and XAUTHORITY set, the 2 that the policy would keep.
-		- So the prompt there names `env` and the command line, not "Run Nemo Anywhere with elevated privileges".
-		- With no XAUTHORITY set, the home's `.Xauthority` is passed when it exists, since root's own would be wrong.
-		- Our own path with `=` in it isn't started, since `env` would read it as a variable and run the folder.
-	- Actual fix: the command is built in one place, `nemo_open_as_root_argv`, and always names our own program by its full path. A failed start no longer watches a stray process id.
-		- 20261204: a refused command no longer leaks its first word. The test doesn't remove its scratch folder early anymore. That call removes only what's inside a folder, so it refused, and the exit cleanup removes the folder.
-	- Swept: the other pkexec start, the thumbnail problem bar's Fix, is item 83 (2026112815520083), which removes it. Wayland goes through `admin://`, which starts no copy.
-	- Branch: dec4-2026112815520061
-	- Commit: 4643257c
-		- 20261204: 2ad347b4 for the refused command's leak.
-	- Test case: dg5f3 Open as Root display test. It fails on the old command and passes after.
-		- 20261204: in the sanitizer lane it also checks that a refused command frees what it made.
-	- Verified: 20261204, in the sanitizer lane dg5f3 failed in the full run on 21 bytes in 3 blocks, one per refused command, and passes with the fix, without the scratch refusal. It passes in the plain lane, and the analyzers report nothing on the changed files.
-	- Acceptance signoff: Self-closed: dg5f3 pins the command with and without our policy. Without it, pkexec runs `env` with DISPLAY and XAUTHORITY, the usual way to start an X program as root through pkexec. A real prompt needs a password and a system install, which no test here does.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
-	- ID: 2026112815520036
-	- Type: Bug
-	- Status: Done
-	- Needs hand testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost.
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
-	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
-	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
-	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
-	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
-	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
-	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
-	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
-	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
-	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
-	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
-	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
-	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
-	- Branch: dec3-2026112815520036
-	- Commit: 371bbe24
-	- Acceptance signoff: Self-closed: dc2dz passes natively on b29w, with the whole table of effect and Performed DropEffect pairs from Microsoft's "Handling Optimized Move Operations". Those pairs are what Explorer's zip folders and other drives report back.
-	- Closed: 20261216-100451
-
-- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
-	- ID: 2026120313444271
-	- Type: Bug
-	- Status: Done
-	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
-	- Priority|Severity: Avg
-	- Opened: 20261203-134442
-	- Opened by: backlog round dec3
-	- Related IDs: 2026112815520036
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
-	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
-	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
-	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
-	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
-	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
-	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed taht on, though the folder views do the whole move with a job of their own.
-	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
-	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag wiht files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
-	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
-	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
-		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
-	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
-	- Verified: 20261205, ddyn6 passes natively in wintest's desktop session on b29w at 785e37fb.
-	- Branch: dec4-2026120313444271
-	- Commit: 9b6e555b
-	- Acceptance signoff: Self-closed: ddyn6 passes natively on b29w. The drop answers None with Performed DropEffect None, as Explorer does for its own moves, so a source following either rule leaves the files alone.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
-	- ID: 2026112815520030
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Linux, macOS, FreeBSD
-	- Target version: rc.1
-	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
-	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
-	- Expected behavior: the contents change, or the dialog says what wasn't changed.
-	- Reproduced: yes, 20261128, Linux.
-	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
-	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
-	- Note: the direct permission boxes followed links, so before the fix the 2 paths disagreed.
-	- Actual fix: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
-	- Decisions:
-		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
-		- Links inside the tree are left alone, since their targets can be anywhere.
-		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
-	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
-	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
-	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
-	- Needs external testing: none. dg3n7 passed in the macOS suite on 20261205, at `3d738671`, and in the FreeBSD lane on 20261202.
-	- Branch: rc1d-2026112815520030
-	- Commit: 9871f01f
-	- Acceptance signoff: Self-closed: the warning reads "Error while setting permissions." over "The permissions of <file> couldn't be changed.", with Skip, Skip all and Cancel, the same as delete's. dg3n7 pins all 3 cases on Linux, macOS and FreeBSD.
-	- Closed: 20261216-100451
-
-- Remember sorting rules per-folder.
-	- ID: 2026112811341220
-	- Type: Enhancement
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-113412
-	- Opened by: t00mietum
-	- Related IDs: 2026101613053691
-	- Target version: rc.1
-	- Requirements:
-		- Before the next cut.
-		- A new option.
-		- Inherit from parent.
-	- Decisions:
-		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
-		- One box, "Remember sorting per folder", under the 2 per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
-		- The new box is grayed while "Remember per-folder settings" is on, since that set keeps the sort already.
-		- The sort is saved in the same keys as the set's sort, so turning the whole set on later keeps each folder's sort. A folder with a saved sort then counts as having a set of its own.
-		- A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there.
-		- The Current tab stays grayed with only the sort kept. The sort is changed from the view.
-	- Progress log:
-		- 20261128: built as `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
-	- Swept: every place a view reads, saves or resets the window's sort. The list view's header click, direction, load and Reset view, and the icon and compact views' load, pick and reset. Find results keep their own sort, as before. The Current tab and the other per-folder settings are left alone.
-	- Verified: dcraj passes with a new section for the sort alone: inheriting through 2 levels with the inherit setting off, the default picked in a child stopping the parent's, Reset, an old icon view sort, and the set counting the saved sort. de55s passes a third run with only the sort kept. Both fail with the sort-per-folder check forced off. dbnfq, dd5df, dd5dh, dbsx7, ddmb5, ddka3 and dfh5x still pass. The format and lint gate passes.
-	- Branch: nov28-2026112811341220
-	- Commit: 20d22177
-	- Test case: dcraj, Folder settings test, the sort-only section. de55s, List and icon views share a sort test, its sort per folder run, Linux and FreeBSD only.
-	- Needs hand testing: the new box's wording and its place on the Views tab.
-	- Stand-in: none (20261128). Turns on how the box reads and where it sits. dcraj and de55s already check what it does.
-	- Acceptance signoff: Self-closed: "Remember sorting per folder" sits under the 2 per-folder boxes it goes with and is named like them. dcraj and de55s pin what it does.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
-	- ID: 2026112815520041
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026093010493389
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a .lnk whose icon path is `\\.\UNC\srv\share\x.ico` or `\??\UNC\...`, or one whose icon comes from its environment block. Open its folder.
-	- Incorrect behavior: the share test says no, so the shell is asked for the icon and goes to the share. A dead host stalls, and a crafted file makes an outbound SMB connection.
-	- Expected behavior: 2026093010493389, "the share is never visited for an icon".
-	- Reproduced: yes for the share test's answer, 20261128, Linux. The fetch was only read.
-	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
-	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
-	- Sweep: the list of share spellings is kept in 3 places.
-	- Test case: dd29h, Windows shortcut reader test, its share cases since 1e386ab6: `\\.\UNC\`, `\??\UNC\`, and an icon environment block that expands to a share.
-	- Actual fix: COM init and uninit are balanced, and the shell's icon lookup skips a shortcut whose icon is on a share.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: 93cfc33f
-	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access. Use .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, and watch for TCP 445 or a 20 s stall.
-	- Progress log:
-		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
-		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
-		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
-	- Acceptance signoff: Self-closed: the shell's icon lookup is skipped whenever dd29h's check says share. dd29h runs in the Linux suite, and the check is plain string code with no Windows calls.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
-	- ID: 2026112815520062
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: FreeBSD, macOS
-	- Target version: rc.1
-	- Steps to reproduce: on FreeBSD install the pkg and PyGObject as its message says, then press Layout editor in Settings.
-	- Incorrect behavior: nothing opens. FreeBSD has no `/usr/bin/python3`, and on macOS that one has no PyGObject.
-	- Expected behavior: it runs, as the FreeBSD pkg message promises.
-	- Reproduced: 20261204, Linux, with stand-in pythons on PATH. The launcher ran the script by its first line, so it got `/usr/bin/python3` whatever PATH held. Not seen on a FreeBSD or macOS box.
-	- Possible cause: the script's first line names `/usr/bin/python3`.
-	- Origin: inherited from upstream 6.6.4. The pkg message is from 6f96777c 20261007. Not seen by an earlier round. Plausible.
-	- Test case: dd5f0, Prefix check. The moved launcher, with only a `python3.12` that has PyGObject on PATH, and with a `python3` without it ahead of one with it, has to run the editor beside it.
-	- Needs external testing: on vmFreeBSD, the `-bsd-` tarball's launcher, with the default PyGObject package and no `python3` package, gets past Python to the editor. On b26, the launcher with Homebrew's `pygobject3` takes Homebrew's python over `/usr/bin/python3`.
-	- Actual cause: the launcher ran the script by its first line, `/usr/bin/python3`. FreeBSD has none, since its packages give `python3.N` and the plain `python3` link is a package of its own. macOS has one without PyGObject.
-	- Decisions: the python is found at run time, not at build time, since the Linux tarball is built in a container and runs on other distros. PATH order wins. Only `import gi` is tried, the editor's first import. A `python3.N-config` is skipped, and so is an empty PATH entry, so nothing runs from the current folder. With none found, the launcher says so on stderr and exits 1.
-	- Actual fix: the launcher runs the editor with the first `python3` or `python3.N` on PATH that imports `gi`, then tries Homebrew's and MacPorts' bin folders. The script's first line is `#!/usr/bin/env python3`.
-	- Swept: every installed Python script naming `/usr/bin/python3`. `myaction.py`, the sample action's script, is off by default and inherited, and left as is. The install scripts, `generate_additional_file` and the action string tools run at build time. `lesettings.py` already used `env python3`, and is imported, not run. Settings starts the editor only through the launcher; its unquoted command line is item 117.
-	- Verified: dd5f0 fails on the beta2 tarball's launcher, all 4 runs, and passes with the new launcher and script in that tarball. The launcher meson generates runs a `python3.12` found on PATH. dg52y passes. `--backlog-run-quick format lint` passes.
-	- Branch: dec4-2026112815520062
-	- Note: 20261204, dd5f0's stub editor keeps the real script's first line, and its moved and linked runs put a stand-in python with PyGObject first on PATH, since the launcher no longer runs the script by that line. What those 2 runs check is unchanged.
-	- Commit: 81babb71
-	- Acceptance signoff: Self-closed: dd5f0 runs the launcher with stand-in pythons for both boxes, one with PyGObject only as `python3.12` as on FreeBSD, and a plain `python3` without it ahead of one with it as on macOS. The search goes by PATH order, the same everywhere.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
-	- ID: 2026112815520073
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Related IDs: 2026100512334934
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
-	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
-	- Expected behavior: as with the trash fix, an empty card reader doesn't bring up the shell's insert-disk prompt.
-	- Reproduced: no. Read only.
-	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
-	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
-	- Test case: none. Needs an empty card reader.
-	- Actual fix: the missing-path sweep runs with the insert-disk prompt off.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: ec679f6f
-	- Needs external testing: on a box with an empty card reader, the cache sweep doesn't bring up any prompt.
-	- Progress log:
-		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
-		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
-		- 20261203: the b29w gate at 7a49c39c has no test of this either.
-	- Acceptance signoff: Self-closed: the sweep runs under `SetThreadErrorMode` with `SEM_FAILCRITICALERRORS`, Microsoft's documented way to keep that prompt away, and the old mode is put back after. Neither box has a reader that keeps its letter with no card in.
-	- Closed: 20261216-100451
-
-- Settings: the Keyboard tab lists the menu's key-only actions by their code names, such as PropertiesAccel, NewTabAccel, and ZoomInAccel.
-	- ID: 2026112415464216
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261124-154642
-	- Opened by: work on 2026112312455787
-	- Target version: rc.1
-	- Origin: 2026112312181296 (b9a18c18). Plausible: read only. Each of these actions has its code name as its label, and the tab lists every action with a label.
-	- Sweep: every action named `*Accel` in the shell and folder view actions, and `RenameSelectAll`.
-	- Reproduced: 20261124, the accelerator check lists all 8 entries whose label is a code name: PropertiesAccel, OpenAccel and RenameSelectAll in the view's actions, and UpAccel, ZoomInAccel, ZoomInAccel2, NewTabAccel and ZoomOutAccel in the window's.
-	- Actual cause: these actions only give a menu key a second spelling, or a key with no menu entry, so nobody gave them a name. The Keyboard tab lists every action that has a label, and their label was the code name.
-	- Actual fix: each has a name now, marked for translation: "Zoom in, second key", "Zoom in, keypad", "Zoom out, keypad", "Open folders in new tabs, or a new tab", "Open, second key", "Invert selection or properties, by model" and "Rename with the whole name selected". UpAccel is gone. It had no key and no place in the menus, so a key given to it on the tab would have done nothing. The accelerator check now fails on any action table entry whose label isn't marked for translation.
-		- 20261125: the window pane still set UpAccel's sensitivity, which gave a Gtk-CRITICAL at every start and failed dd5ez and dd26k. That lookup and the macro's 2 defines are gone too. The accelerator check now also fails on an action name looked up, by a `NEMO_ACTION_` macro or a quoted name, that nothing makes, and on a macro defined twice.
-	- Decisions:
-		- Name the rows rather than hide them. A hidden row can't be changed, and a key taken by another row wouldn't clear it, so 2 actions would share one key.
-		- Ctrl+I's row has one name for both models, since the tab's list is built once and the model can change while it's open.
-		- UpAccel is removed rather than named, since nothing ever connected a key to it.
-	- Test case: the accelerator check (`cicd/utility/lint-accels.py`, run by the lint step) fails on an action whose label is a plain string. It fails on the 8 entries before the fix and passes after. dd5df, dbnfq and dfrca still pass.
-		- 20261125: the same check fails on the pane's UpAccel lookup and the second define before this fix, and passes after. dd5ez and dd26k pass again.
-	- Swept: every action table under `src/`, `libnemo-private/` and `eel/`, both sides of each `#if`, which is what the check reads. The test file's own `PropertiesAccel` entry in test-nemo-shortcuts-window.c is a stand-in and stays.
-		- 20261125: every `NEMO_ACTION_` macro used in a .c file, and every quoted name passed to `gtk_action_group_get_action`, against the tables, `gtk_*action_new` and `g_object_new` with a "name". UpAccel was the only one. No literal names go to the sidebars' and toolbar's wrappers.
-	- Verified: 20261124, the accelerator check passes, and dd5df, dbnfq and dfrca pass. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
-	- Stand-in: none (20261124). The wording of the names.
-	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix, dec16
-	- Commit: 7b27a3d3, then fe1f8415
-	- Note: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording picked here has to fit both.
-	- Progress log:
-		- 20261216: Shift+F2's row is "Rename, other selection" now, since with `rename-swap-keys` on that key leaves the extension out. The accelerator check passes.
-	- Acceptance signoff: Self-closed: each name is the menu's own label plus what tells the key apart, and none is wrong under either rename setting. The accelerator check fails on any label not marked for translation.
-	- Closed: 20261216-100451
-
-- Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
-	- ID: 2026112815520118
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261128-155200
-	- Opened by: code review 20261128
-	- Parent ID: 2026112815520000
-	- Target OS: Windows
 	- Target version: rc.2
-	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
-	- Incorrect behavior: the link reads as dangling.
-	- Expected behavior: a link that leads somewhere is treated as one.
-	- Reproduced: no. Read only.
-	- Possible cause: the target is opened by its plain path, not the long form.
-	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
-	- Test case: none.
-	- Actual fix: the link check opens the long `\\?\` form.
-	- Verified: 20261130, the Windows cross build compiles it.
-	- Branch: fixup3
-	- Commit: 2e0816bd
-	- Needs external testing: on b29w with long paths off, a link whose target is over 260 characters isn't read as dangling.
-	- Progress log:
-		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
-		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
-		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
-	- Acceptance signoff: Self-closed: the check opens the `\\?\` form through the file's own `long_form` helper, which its other Windows calls already use. That form is Microsoft's way past MAX_PATH.
-	- Closed: 20261216-100451
+	- Test case: none yet.
 
-- macOS: the build and 4 tests broke after Dec 1, and Open With warned on a typed command.
-	- ID: 2026120518390500
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261205-183905
-	- Opened by: beta3 cut
-	- Target OS: macOS
-	- Target version: rc.1
-	- Incorrect behavior: dg28b's probe included `malloc.h`, which macOS doesn't have, so the mac build stopped there. Behind it, 4 tests failed on macOS: dg5b4, ddhtb, dd3y3 and dg2aq.
-	- Actual cause:
-		- dg5b4: GIO on macOS makes no app info from a command line, so the Open With box compared a NULL app info with every recommended program. Harmless apart from the warnings.
-		- ddhtb: macOS has its own type names, such as `public.symlink`, and takes a file with no extension as `public.data`.
-		- dd3y3: APFS takes "STRASSE" and "Straße" as one name, so the sharp s case can't be set up there.
-		- dg2aq: macOS's temp folder ends in a slash, which the test kept and a bookmark drops.
-	- Actual fix: the probe uses `malloc_size` on macOS. The Open With box leaves Set as default and Add off when there's no app info. ddhtb maps MIME types first and names the linked file `.txt`. dd3y3 skips the sharp s case when both names are one file. dg2aq makes the folder's URI the way the bookmark list does.
-	- Branch: macmalloc
-	- Test case: dg28b, dg5b4, ddhtb, dd3y3 and dg2aq.
-	- Verified: 20261205, the mac suite passed 217 with none failed, and the 5 tests pass on Linux.
-	- Commit: 721dac7d
-	- Acceptance signoff: Self-closed: the 5 tests that failed on macOS pass there, and the build no longer needs `malloc.h`.
-	- Closed: 20261205-183948
+- Different and more subtle color for mouse highlight row.
+	- ID: 2026112610132118
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Target version: rc.2
+	- Test case: none yet.
+
+- Settings: "Advanced" tab should always be the last.
+	- ID: 2026112610132131
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Related IDs: 2026102018234906, 2026102018234905
+	- Target version: rc.2
+	- Test case: none yet.
+
+- Compression: Option to reveal the password.
+	- ID: 2026112610132144
+	- Type: Enhancement
+	- Status: Queued
+	- Opened: 20261126-101321
+	- Opened by: t00mietum
+	- Target version: rc.2
+	- Requirements:
+		- Always off on new dialog.
+	- Test case: none yet.
 
 - SMB and SFTP networking is broken.
 	- ID: 2026101417352260
@@ -2718,6 +1882,154 @@ Round target: rc.1
 	- Test case: ddytk, Share folder with a local path lists test. A folder that isn't on this machine but has a path, whose listing refuses that call the way gvfs's does, lists all 3 entries with its link followed, and one file there is looked at once, following links. dbee2, Network win32 test, test_smb_addresses: smb addresses taken as typed, parsed, as a uri and as an argument go to the UNC path, the server's share list or the network, with spaces, escapes, a user, domain and port, an IPv6 address, and upper case where typed. ddzxz, Connect to Server address scheme test: ssh and sftp addresses in any case lose the scheme with SSH chosen, other schemes and plain names are kept, and every alias gvfs's mount files declare is checked where gvfs is installed.
 	- Acceptance signoff: Self-closed: ssh is now a full alias for sftp everywhere, Connect to Server included, and the error seen was there (ddzxz). ddytk pins the smb and sftp listings, and dbee2 the Windows smb addresses, checked natively on vm925w with Connect to Server too. On Windows, Connect to Server asks only for the server and share, since Windows connects as the session's user.
 	- Closed: 20261025-155000
+
+- Help|About: Remove the entire blurb "Nemo Anywhere lets you organize files and folders, both on your computer and online."
+	- ID: 2026120716043800
+	- Type: Enhancement
+	- Status: Done
+	- Priority|Severity: Critical
+	- Opened: 20261207-160438
+	- Opened by: t00mietum
+	- Related IDs: 2026120716043801
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- Also make sure it doesn't say "and online" anywhere else, especially public-facing docs. It doesn't organize files "online".
+	- Progress log:
+		- 20261207: the blurb is only in the About dialog's comment text, in `nemo-window-menus.c`, plus an older "Nemo lets you..." copy in `nemo.pot`. No doc says "and online".
+	- Actual fix: the sentence is out of the About dialog, which keeps the running time. The old copy of it is out of `nemo.pot`.
+	- Swept: the source, docs, desktop files, installers, package description, and the Windows version info, for "and online" and "lets you organize". There is no appdata file. The desktop files say "Access and organize files", which makes no claim about online.
+	- Branch: dec26-2026120716043800
+	- Commit: 072a984f
+	- Test case: none, a removed sentence.
+	- Acceptance signoff: Self-closed: a removal of the sentence named.
+	- Closed reason: Done
+	- Closed: 20261226-113152
+
+- A rar that stores identical files as references extracts the second one empty
+	- ID: 2026122418312995
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261224-183129
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- rar a -oi makes such files, and so does the Compress dialog's duplicates option. The job reports success.
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Related IDs: 2026122418395504, 2026122610413302
+	- Reproduced: 20261226, Linux, with rar 7.20 and libarchive 3.7.4. Each duplicate came out with 0 bytes.
+	- Actual cause:
+		- libarchive gives a duplicate no size, no data, and not the name of the file it's a copy of, and the extract took that for an empty file. With access times in the rar too, it gives a size and no data, and then the extract failed, or went to a program.
+	- Decisions:
+		- When the first file was skipped, its data is read from the archive again, so a duplicate never gets what an old file of that name has in it.
+		- A duplicate whose first file can't be found goes to rar or 7-Zip. With neither, the extract fails and says which file, rather than leaving an empty one.
+	- Actual fix: the name is read from the rar's own header, and the duplicate is made from the file already extracted, with its own date and mode. It needs no rar or 7-Zip.
+	- Swept: entries with no size, and ones with a size and no data. Encrypted rars and volumes already go to a program at the first file. The check before Delete originals already takes a duplicate's missing size as unknown. rar's hard links have a name from the library and already worked. Links in a rar that keeps access times are 2026122610413302.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. dbj6x, ddx67, ddn29, ddx6z, ddn4x, dbhae, dbj83, and dd42v pass. The names read match rar's own listing on 8 rars, solid, self-extracting, with a recovery record, and with access times among them. A run over 6,000 damaged headers didn't give a memory error. The analyzers find nothing in the changed files, lint passes, and the Windows build of the core and dfy75 compiles.
+	- Branch: dec26-2026122418312995
+	- Commit: 3d41d3b9
+	- Test case: dfy75, Extract safety test, check_rar_copies: duplicates with no program installed, with the first file skipped or renamed, over an old file, with access times, and one whose first file isn't in the archive.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-104151
+
+- On Windows, a read-only file can't be deleted for good
+	- ID: 2026122415400025
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261224-154000
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Windows refuses to delete a file with the read-only mark, and nothing clears it first. Explorer deletes such files. Seen under wine, so it needs a native check.
+		- Emptying the trash skips a trashed git checkout after deleting part of it, and says nothing, since git marks its object files read-only. delete_trash_file drops the error.
+	- Related IDs: 2026122611114357
+	- Target OS: Windows
+	- Reproduced: 20261226, natively on vm925w. The delete job said "Error while deleting." for a read-only file and for a folder with one in it. Emptying the trash left the files and said nothing.
+	- Actual cause:
+		- Windows won't delete a file, folder, or link that has the read-only mark, and nothing here cleared it.
+		- The empty trash job threw away every delete error, on every system.
+	- Actual fix: a delete that fails on something read-only clears the mark and tries again. The mark goes back on if that fails too, or if the file has other hard links, which share it. Emptying the trash goes on past what it can't delete, then names the first one that stayed and why.
+	- Decisions:
+		- A read-only file gets no question of its own. The delete was already confirmed, and Explorer and Linux don't ask again either.
+		- One message at the end of emptying the trash, rather than one for each item, since a stuck file deep in a folder makes every folder above it fail too.
+		- When something stays in the trash, the notes and emblems set aside for trashed files are kept until an empty that takes everything. No test covers this part.
+		- A file in use now says "Permission denied" rather than "Invalid argument", which was the error of a second try at it as a folder.
+	- Swept: the delete job, the empty trash job, the Recycle Bin's own delete, the tree delete the archive jobs use, and the link removal behind Edit link all go through one call now. The lint list of files allowed a raw delete covers that call too. The deletes left on their own only take files the app made. GLib's own copy and move calls have the same trouble, which is 2026122611114357.
+	- Test case: dh536 `test-nemo-link-delete-job read-only`, Windows only, and dh537 `stuck` and dh538 `read-only` of `test-nemo-empty-trash-job`. da8rb has a new case, a trashed folder with read-only files in it.
+	- Verified: 20261226, dh536, dh537, dh538, and da8rb pass natively on vm925w, in the desktop session. Without the fix dh536, dh537, and dh538 fail there, and the new da8rb case fails under wine. dh537 and dh538 pass on Linux, where dh537 fails without the message. The nearest delete, link, and guard tests pass on Linux.
+	- Branch: dec26-2026122415400025
+	- Acceptance signoff: Self-closed: dh536 to dh538 and da8rb pin it on real Windows.
+	- Closed: 20261226-111143
+	- Commit: 3b690d81
+
+- Some jpeg files aren't being decoded. But seem fine in image viewer programs.
+	- ID: 2026120709310200
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261207-093102
+	- Opened by: t00mietum
+	- Related IDs: 2026120709310201
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- If the file is >0 and can't be decoded, then look inside the file for true filetype.
+	- Steps to reproduce: open a folder with the example file.
+		- E.g. '/var/tmp/dev/slodworld2/slodworld2-dev-game/private/blender/razorback/inspiration/jeep/i.shgcdn.jpg'
+	- Incorrect behavior: the file isn't decoded.
+	- Expected behavior: it's decoded, as image viewer programs do.
+	- Reproduced: 20261207 on b23. The example is WebP data (VP8, 2046x1364) with a `.jpg` name. The JPEG reader fails on it with "Not a JPEG file: starts with 0x52 0x49".
+	- Actual cause: the type comes from the name, and with no installed gdk-pixbuf thumbnailer the thumbnail is read by a pixbuf loader fixed to that type. GLib's guess takes a lone name match over the bytes. The Image tab in Properties made its loader the same way.
+	- Actual fix: a file that no reader could read under its named type is looked at again. Its first 4 KB give the real type, through gdk-pixbuf's own check and then GLib's guess from the bytes alone off Windows and macOS. If that differs from the named type, every reader for the real type is tried, with the pixbuf loader going by the bytes. An empty file, or one whose bytes say nothing, stays failed. The Image tab swaps to a loader that goes by the bytes when its first chunk fails, and feeds that chunk again.
+	- Decisions:
+		- The second look comes only after every reader failed, so a file with the right name costs nothing more.
+		- ImageMagick isn't asked again in the second pass, since it goes by the name and was already asked.
+		- A failed thumbnail stored in the file cache gets a reader generation, `NEMO_THUMBNAIL_FAIL_GEN`. A failure from an older generation counts as nothing stored, so files that failed before this fix get one more try. Raise it when the readers learn to read more.
+	- Branch: realtype, then dec16
+	- Commit: b63970ed, then b6305dc8 for db9ys
+	- Test case: dgaa2 (a PNG named .jpg gets its thumbnail; an empty and a text .jpg stay failed), dg29m (the Image tab reads a PNG whose type says JPEG), dcxzr (an older failure misses and a new one sticks).
+	- Progress log:
+		- 20261209: the full run stopped at db9ys. Its hang case made a real PNG and named it a made-up type, so after the hung helper gave up, the second look read the PNG, as it should. The case's source file is plain text now, so it still checks only the give-up.
+	- Verified: 20261216, db9ys fails on dev before the test change and passes after. db9ys, dgaa2, dg29m and dcxzr pass in the plain and sanitizer lanes. db9ys, dgaa2 and dg29m pass natively on b29w at b6305dc8.
+	- Acceptance signoff: Self-closed: each check the item waited on passes.
+	- Closed: 20261216-100912
+
+- Code review 20261128 item 12. A shortcut that looks like a document runs a hidden program on double-click, with no question.
+	- ID: 2026112815520012
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: a folder, such as one from a zip or a USB stick, has `.payload`, a program with its exec bit, and `Invoice.pdf.lnk` pointing at it. Double-click "Invoice.pdf". A `Type=Link` .desktop file named `Invoice.pdf` with a PDF icon does the same.
+	- Incorrect behavior: the program runs at once.
+	- Expected behavior: the item for .lnk support on macOS and Linux says a .lnk is treated the way a symlink is. A symlink named `Invoice.pdf` to the same program opens as a PDF and runs nothing.
+	- Reproduced: yes, 20261128, Linux, for both.
+	- Actual cause: a .lnk or a `Type=Link` file is replaced by its target first, so only the target's type and exec bit count. Neither path has the question a launcher gets.
+	- Origin: .lnk, 673bcbb4 20260924 (lnk on linux). `Type=Link`, inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dfybn, Shortcut to a program asks first test. It runs the program on a folder with a hidden program and one shortcut to it, opens the shortcut with select all and Return, and answers the question. A .lnk with Cancel, a .lnk with Run, a `Type=Link` file with Cancel, and a `Type=Link` file that leads to a trusted launcher with Cancel. Each must ask, and only Run may run the program.
+	- Needs external testing: on b29w or vm925w, a `Type=Link` file named `Invoice.pdf` whose URL is an .exe asks before the program runs, and Cancel leaves it unrun. The shared code changed there too, and dfybn can't run on Windows.
+	- Needs hand testing: the question's wording and buttons.
+	- Decisions: a program reached through a .lnk or a `Type=Link` file always asks first, whatever the program's or the shortcut's exec bit says. So does a trusted launcher reached that way. The question names the program and the shortcut, and Enter takes Run, per 2026101816495207. An untrusted launcher and an executable text file keep their own questions, so nothing asks twice. On Windows a .lnk is still left to the shell, as Explorer does. This departs from the .lnk item's "exactly as symlinks to programs", since a .lnk to a program asks now too. Kept 20261203 over the other options: start on Cancel, trust a shortcut's own exec bit, or open by the shown type.
+	- Actual fix: activation keeps the name of the .lnk or `Type=Link` file that led to each target. A target that would run as a program, or a trusted launcher, gets the question "Run the program ...?" with Run and Cancel, in place of running at once.
+	- Swept: the 2 places activation swaps a shortcut for its target, the .lnk reader off Windows and the `Type=Link` URL on every platform. On Windows the shell opens a .lnk itself. A drop onto a launcher is item 40. Examined and left: `is_link_trusted` still shows a `Type=Link` file's own name and icon, since the question now names the program.
+	- Verified: dfybn fails on the old activation code, with no question and the program run in all 4 cases, and passes with the fix, on Linux. The Windows cross build compiles it.
+	- Branch: rc1a-2026112815520011
+	- Commit: aa4a5938
+	- Stand-in: none (20261128). The hand test turns on how the question reads. dfybn already checks that it asks and what each button does.
+	- Progress log:
+		- 20261129: dfybn passed in the Linux, sanitizer and FreeBSD suites of full run 20261129-182353, and skipped on the macOS box.
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of a `Type=Link` file on Windows.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c has no test of a `Type=Link` file on Windows either, so the Windows check needs a run of its own on b29w or vm925w.
+	- Acceptance signoff: Self-closed: dfybn passed in the Linux, sanitizer and FreeBSD suites. On Windows ddmdx pins that an .exe reads as launchable, which is the branch that asks, and the swap to the target and the question are shared code. The question reads "Run the program "<name>"?", names the shortcut, and takes Run on Enter, per 2026101816495207.
+	- Closed: 20261216-100451
 
 - The Windows cross build fails on test-nemo-bookmark-metadata.c with -Werror=shadow.
 	- ID: 2026120117473781
@@ -4015,6 +3327,66 @@ Round target: rc.1
 	- Verified: the new test, and the order, hold, jobs and memory thumbnail tests, pass 3 runs in a row on Linux. Lint is clean.
 	- Acceptance signoff: Self-closed: a race between zoom and rendering, which can't be checked reliably by hand. dd8d9 covers it.
 	- Closed: 20261003-112426
+
+- Remove the delete guard default.
+	- ID: 2026120719440337
+	- Type: Enhancement
+	- Status: Done
+	- Priority|Severity: High
+	- Opened: 20261207-194403
+	- Opened by: t00mietum
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Decisions:
+		- The setting's default goes off for rc.1, rather than rc.2 as planned before. The code, the checkbox, and `NEMO_TESTGUARD_ALL_DELETES` stay. A settings file that has the key on keeps it on.
+		- The checkbox's tip loses its last sentence, "Every pre-release has this enabled by default - by strict release rules, rather than actual need.", since it isn't true now. The rest is as it was. This changes the text from 2026101405543002. If a tip about pre-releases is wanted again, it's one string.
+		- The note in the guard's own dialog says paranoid mode is on and where to turn it off, for the same reason.
+		- In README the bullet moved from the current limitations to "Safer moves and deletes".
+	- Actual fix: `debug.testguard-all-deletes` is false by default in the settings table and the schema. README, the changelog, design.md, the delete guard design doc, and the rc.1 cut item say so.
+	- Swept: every use of the setting, the variable, and the guard's armed check in source/ and cicd/. Two tests counted on the default being on, dg28b and the link delete job's (dcsz0, dcsz1, dg3mb, and dg3mc). They turn the guard on themselves now.
+	- Progress log:
+		- 20261226: dcrhe's checks with nothing set, before and after the settings file is read, went from on to off. dbnfq's tip text lost the same sentence as the tip.
+	- Verified: dcrhe and dbnfq fail before the change and pass after. The Linux suite passes, 311 OK and 1 skipped, which is de5hh as usual.
+	- Branch: dec26-2026120719440337
+	- Commit: ecc654cc
+	- Test case: dcrhe, Delete test guard arming test: off with nothing set, on from the setting or the variable, and the variable wins both ways. dbnfq, Settings widgets test, for the tip.
+	- Acceptance signoff: Self-closed: the default is off as asked, and dcrhe pins it.
+	- Closed: 20261226-114517
+
+- Option to write xattrs for files on external devices with filesystems that support it.
+	- ID: 2026112709525243
+	- Type: Enhancement
+	- Status: Done
+	- Needs external testing: No
+	- Needs hand testing: the look of the external drives row and its warning icon, and the tooltip's wording.
+	- Stand-in: none (20261127). Turns on how the row and icon look and how the tooltip reads. dd5df and dbnfq already check the row, its graying, the icon and the tooltip text.
+	- Priority|Severity: High
+	- Opened: 20261127-095252
+	- Opened by: t00mietum
+	- Related IDs: 2026102018234907
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- Off by default.
+		- With a warning icon that this is not a good idea, and that they'll still go in the local file cache if/when read normally.
+	- Progress log:
+		- 20261127: built. The Advanced tab's Blake3 checksum section has `[ ] Also on external drives.` under the xattrs box, with a warning icon after it.
+		- 20261127: fixed. The thumbnail queue asked the new check before taking a checksum at all, rather than before writing it onto the file. With `save-checksum` off, the default, the cache lost the checksum that tells same-size-and-time twins apart, and a twin got the other's thumbnail. The check is now only on the write onto the file.
+	- Decisions:
+		- A new key, `file-cache.save-checksum-external`, off by default. With it off, `save-checksum` no longer writes onto a file on an external drive, which it did before. The checksum still goes in the file cache.
+		- The row is indented under the xattrs box, and grayed unless both boxes above it are on. The icon is `dialog-warning-symbolic`. It and the checkbox share one tooltip, which says it's not recommended, and that checksums of those files still go in the local file cache when they're read normally.
+		- External is read from the block device on Linux, through sysfs, the way udisks does it: USB, FireWire, a memory stick, the removable flag, or an SD card. An encrypted or RAID volume goes by the disks under it. The volume monitor wasn't used, since checksums are written on worker threads. Windows asks the drive type, then the bus of a fixed drive. macOS and the BSDs go by the automount folders `/Volumes/`, `/media/` and `/run/media/`.
+		- Not caught: a file system with no block device of its own, such as btrfs or ZFS, even on a USB disk, and a Thunderbolt disk. Both read as internal and keep today's behavior.
+	- Swept: both places that write a checksum onto a file, the thumbnail queue's write onto the file and the small copy, go through the new `nemo_thumbnail_saves_checksum_on`. Both still keep the checksum in the cache on any drive. `nemo_file_digest_write_attr` has no other caller. The schema, the keys table and both design docs are updated.
+	- Branch: nov27-2026112709525243, then nov27-2026112709525243-fix
+	- Commit: a9ad74f3, then 68db4d01
+	- Test case: dfw8x, External drive test, checks sysfs layouts for SATA, USB, a card reader, an SD card against an eMMC, FireWire, and an encrypted volume over SATA and over USB, plus the setting. dd24j, Small file copy test, new case: on a USB disk the checksums are cached, and go onto the files only with the new setting on. dd5df, Settings dialog test, checks the row's default, graying and tooltip. dbnfq, Settings widgets test, checks the label and icon. dcz6w, Thumbnail order test, checks that same-size-and-time twins get their own thumbnails.
+	- Verified: 20261127, dfw8x, dd24j and dd5df fail 6 checks with the external check and the graying taken out, and pass with them. dcy08, dfh5x, dbsx7 and dbnfq pass. Under wine dfw8x and dd24j pass, on the fixed disk branch only. The Windows cross build, gcc's and clang's analyzers on the changed files, and `--backlog-run-quick format lint` pass.
+	- Verified: 20261127, after the fix. dcz6w failed 3 of 3 in the gate's quick run before it, and passes 3 of 3 after. dd24j, dfw8x, dd5df and ddah8 pass. gcc's and clang's analyzers are clean on `nemo-thumbnails.c`, and `--backlog-run-quick format lint` passes.
+	- Verified: 20261127, dfw8x natively on b29w at dev `4e2c8fb6`. With `NEMO_TEST_EXTERNAL_DIR` on a folder on a SanDisk USB drive, D:, BusType USB and DriveType Removable (2), it passes, so that drive reads as external. With it on a folder on C:, BusType NVMe and DriveType Fixed (3), the one check that it reads as external fails and every other check passes, so the internal drive reads as not external. The bus check for a fixed USB disk didn't run, since this drive reports as removable.
+	- Acceptance signoff: Self-closed: the row sits under the box it depends on and grays with it, and its tooltip says plainly why it's off by default. dfw8x, dd24j, dd5df, dbnfq and dcz6w pin what it does, and dfw8x passed natively on b29w.
+	- Closed: 20261216-100451
 
 - Settings: search.
 	- ID: 2026101417352263
@@ -6118,6 +5490,603 @@ Round target: rc.1
 	- Verified: 20261022, round1022, the full Linux suite had 231 OK. The FreeBSD lane as `bsdtest` had 212 OK and 20 skipped, de8dm, de8ec, de8bd, ddy5f and dd5df among them.
 	- Closed: 20261022-214700
 	- Verified: 20261021, de8dm, de8ec, de8bd and ddy5f pass in all 3 views. dd5df, dbnfq, dbsx7 and dc8tz pass. The build has no warnings, the Windows cross build with warnings as errors is clean, and the UI case and test ID checks pass.
+
+- A rar that keeps access times often can't be read by the built-in reader
+	- ID: 2026122613101982
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261226-131019
+	- Opened by: 2026122610413302
+	- Related IDs: 2026122610413302, 2026122418312995
+	- Target version: rc.2
+	- Steps to reproduce: rar a -tsa of any file whose times aren't whole seconds, then extract it with no rar or 7-Zip installed.
+	- Incorrect behavior: about 1 file in 7 can't be read, going by its time, and the extract stops there with an error. When it's not the first one, the extract fails even with rar installed.
+	- Expected behavior: all of it comes out, or a program takes over partway as it does at a link that's too long.
+	- Reproduced: 20261226, Linux, libarchive 3.7.4. Of 300 rars with one file each and a random time, 43 couldn't be listed. That a program doesn't take over partway is from reading header_failed, not run.
+	- Possible cause: libarchive reads one nanosecond field where there are 2 or 3, and takes the bytes of the next one for a record. Some values send it past the end of the header. Creation times do the same. Newer libarchive source reads them all.
+	- Actual cause:
+		- as in Possible cause, and worse than an error. In 1 to 2 of 100 random times the library ends the archive there with no error, or gives a wrong name or the wrong data, so files were lost without a warning.
+	- Actual fix: before the library reads a rar, the headers of such files are corrected in what it's given. The date modified is kept, and the access and creation times, which extracting never used, are dropped. The file itself isn't touched. No rar or 7-Zip is needed.
+	- Swept: every place that reads an archive's headers. The check before Delete originals has the same trouble, but only ever keeps the originals over it. That's a new item. Symlinks, hard links, and duplicates in such a rar are still read from the rar's own header.
+	- Decisions:
+		- the headers are corrected, rather than having a program take over at the error. Some times don't give an error, so a program wouldn't know to take over.
+		- a self-extracting rar isn't corrected, since the app doesn't offer to extract one.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux with libarchive 3.7.4. It passes natively on Windows (b29w) too. A rar of 400 files, 260 with random access times, reads whole, where the library alone stops after the first. A run over 300,000 damaged rars didn't give a memory error. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122613041722
+	- Test case: dfy75, Extract safety test, check_rar_unreadable_times.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-134807
+	- Commit: 95c0746b
+
+- Extracting over an old file with Replace loses the old file when a link can't be made in its place
+	- ID: 2026122613041722
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261226-130417
+	- Opened by: 2026122417192689
+	- Related IDs: 2026122417192689
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.2
+	- Steps to reproduce: extract an archive that has a symlink onto a drive that can't take symlinks, where a file by that name is there already. Answer Replace.
+	- Incorrect behavior: the old file is deleted, and nothing takes its place. The warning at the end only names the link.
+	- Expected behavior: the old file stays until the link is made, as it does when a file replaces a file.
+	- Reproduced: 20261226, Linux, with a symlink whose target is too long for any drive. The folder was empty afterward.
+	- Possible cause: resolve_target in arc-extract.c clears the place before a link is made. A link could be made under a name of its own and moved over the old file, as open_output does for a file's data.
+	- Actual cause:
+		- as in Possible cause. A file that failed in place of a folder or a link lost the old one the same way.
+	- Actual fix: a link is made under a hidden name beside the old file and moved over it. A folder or a link in the way goes only once the new file or link is complete.
+	- Swept: every use of resolve_target. Files, symlinks, hard links, and a rar's duplicates now wait. What a program extracted is whole before it's moved, so that still clears the place first, and so does a folder arriving over a file.
+	- Decisions:
+		- a folder replaced by a file waits too, though 2026112815520023 left that to clear first. Losing a whole folder to a damaged file is worse than losing a file. It costs the room for both for a moment.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. It passes natively on Windows (b29w) too, where only the folder case applies. dbhae, dbj83, dd42v, dbj6w, dbj6x, ddx67, ddn29, ddx6z, ddn4x, and ddeqn pass on Linux. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122613041722
+	- Test case: dfy75, Extract safety test, check_old_stays_until_linked and check_folder_stays_until_whole.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-134807
+	- Commit: 95c0746b
+
+- On Windows, a read-only file can't be replaced, or moved to another drive
+	- ID: 2026122611114357
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261226-111143
+	- Opened by: backlog round dec26
+	- Related IDs: 2026122415400025
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: mark a file read-only. Move it to another drive, or copy or move another file over it with Replace.
+	- Incorrect behavior: the move copies the file, then says it can't remove the original, so it's in both places. The replace fails with Permission denied.
+	- Expected behavior: both go through, as they do in Explorer.
+	- Reproduced: 20261226, Windows 11 on vm925w, with GLib's own copy and move calls rather than the app. A writable file moves across fine there. Under wine the move across works, and the replace fails the same way.
+	- Possible cause: GLib deletes the original, or writes over the old file, inside its own call, which doesn't clear the mark. Restoring from the Recycle Bin to another drive uses the same call.
+	- Actual cause: as in Possible cause. GLib moves to another drive as a copy and its own delete, and that delete can't take a read-only file. It opens the old file for writing before it replaces it, which Windows refuses too. A rename over a read-only file on one drive is refused the same way.
+	- Actual fix: the mark comes off the old file before GLib replaces it. It goes back on if the replace fails, or if the old file has other hard links, which share it. A move to another drive is now a copy and then the app's own delete, which already takes a read-only file.
+	- Decisions:
+		- A read-only file gets no question of its own. Replace was already the answer, and the delete doesn't ask again either.
+		- The new file has the source's mark, not the old file's.
+		- An extract and a compress that replace a read-only file had the same trouble, so they go through the same call.
+		- Replacing a symlink whose target is read-only, with a file copied in, isn't covered. GLib opens the target there, and the target's mark is left alone. From reading only.
+	- Swept: every copy and move call in the app and the archive core. The copy and move job, its rename try, the Recycle Bin's restore, extract's Replace and its move out of staging, and compress onto an old archive all use the new calls. The rest never replace anything: a new file from a template, a new folder's typed path, undo's restore, archive volumes, and the old bookmarks. A favorite's copy goes through the job, which covers it.
+	- Test case: dh559 `test-nemo-move-conflict read-only`, Windows only. da8rb has a new case, a read-only file restored to another drive, and dfy75 a new one, Replace over a read-only file.
+	- Verified: 20261226, natively on vm925w in the desktop session, on 2 drives and on 1. dh559, da8rb, dfy75, ddzwv, dh536, dh537, and dh538 pass. Without the fix dh559 fails there on the replace and on the move to another drive, and da8rb on the restore. dfy75's new case fails without the fix under wine and passes with it. On Linux ddzwv, de7as, dfy75, dbj83, ddn29, and dcsz0 pass. The compress case is from reading only.
+	- Branch: dec26-2026122611114357
+	- Commit: aa88fb46
+	- Acceptance signoff: Self-closed: dh559, da8rb, and dfy75 pin it, the first 2 failing before the fix on real Windows.
+	- Closed reason: Done
+	- Closed: 20261226-120710
+
+- A rar that keeps access times loses its symlinks when it's extracted, without a warning
+	- ID: 2026122610413302
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261226-104133
+	- Opened by: 2026122418312995
+	- Related IDs: 2026122418312995, 2026122613101982
+	- Target version: rc.2
+	- Steps to reproduce: rar a -ol -tsa of a file and a symlink whose times aren't whole seconds, then extract it with the built-in reader.
+	- Incorrect behavior: the symlink is left out, and the job reports success. With no rar or 7-Zip installed, a hard link in such a rar fails the whole extract.
+	- Expected behavior: both come out as they do from a rar without access times.
+	- Reproduced: 20261226, in part. libarchive 3.7.4 gives such a symlink no target, and such a hard link a size and no data. That the job then skips the link was read in place_link, not run.
+	- Possible cause: libarchive 3.7.4 reads one nanosecond field where such a rar has one for each time, so it loses its place and never gets to the link's record. Newer libarchive source reads them all. arc-rar-copy.c already finds a duplicate's record there, and could find a link's too.
+	- Estimated effort: Low
+	- Actual cause:
+		- as in Possible cause. Creation times do the same.
+	- Actual fix: when the library gives a symlink no target, or a hard link a size and no data, the target is read from the rar's own header. It needs no rar or 7-Zip.
+	- Swept: symlinks, hard links, and duplicates in such a rar, with access times, creation times, or both, solid ones, ones with a recovery record, and a link target over 128 bytes. The library reads on past a long one there. A link whose kind it doesn't know, such as a junction, is left out with a warning.
+	- Decisions:
+		- With some times the library can't read an entry's header at all, link or not, and the extract fails with an error. That's 2026122613101982, since it hits plain files too.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new. A locked rar with access times, extracted by rar, gives both links too. dbhae, dbj83, dd42v, dbj6w, dbj6x, ddx67, ddn29, ddx6z, ddn4x, and ddeqn pass. The analyzers find nothing in the changed files, and lint passes. The Windows build passes the new case under wine, where the symlink is left out with a warning.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_rar_links_with_times.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-130848
+	- Commit: c56703c0
+
+- Extract gives a file the archive's exact mode, setuid included
+	- ID: 2026122418312860
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261224-183128
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- An entry with mode 6777 comes out 6777, where GNU tar gives a normal user 775.
+		- Drop setuid, setgid and sticky, and apply the umask, for files that 7-Zip or rar extracted too.
+	- Actual cause:
+		- the archive's mode was set as it is, and rar does the same with the files it extracts.
+	- Actual fix: files and folders get the archive's permissions less the umask, and never setuid, setgid, or sticky. A file from 7-Zip or rar is changed before it's moved into place.
+	- Swept: files, folders, a rar's duplicates, hard links, and what 7-Zip and rar leave in staging. All but a program's files get their mode from one call.
+	- Decisions:
+		- The umask is read once, when the first extract starts, since the only way to read it is to set it for an instant.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, for a tar and for a script standing in for 7-Zip. The real rar with a 6777 file and a 3777 folder gives 755 for both.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_modes_are_trimmed.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-130834
+	- Commit: c56703c0
+
+- Compress doesn't say when something in the selection couldn't be read
+	- ID: 2026122417192554
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261224-171925
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A folder that can't be opened goes in empty and the job ends as a success, unless Delete originals was on. It needs a warning that names it, like the one for links that were left out.
+	- Related IDs: 2026122613301512
+	- Actual cause:
+		- the job's walk kept a list of what it couldn't read, and used it only to tell 7-Zip and rar what to leave out. A folder whose listing broke off partway wasn't on it at all.
+	- Actual fix: one warning at the end names each one, the first 10 by name, over every archive in the job. The archive is still made. Where the originals were to be deleted, or a link couldn't go in, it's all in the one dialog.
+	- Swept: every place the walk notes a name it can't read, and a listing that breaks off. The library's writer, 7z and rar share that walk. The names in the extract warning go through the same code. A file that can't be opened already fails the archive with a message.
+	- Verified: 20261226, ddn4x and dbj83 fail on the old code and pass on the new, on Linux. dbhae, dcwjb, ddav1, dd42v, ddn29, ddx6z, dbj6x, and dfy75 pass.
+	- Branch: dec26-2026122417192554
+	- Test case: ddn4x, Archive scan test, check_unreadable_named: a folder that can't be opened and one that lists only partway, in one archive and in one per item, with and without deleting the originals. dbj83, Archive job test, check_locked_folder_7z, for a split 7z.
+	- Acceptance signoff: Self-closed: the warning is there as the item asks, and ddn4x pins it.
+	- Closed: 20261226-133026
+	- Decisions:
+		- a socket, pipe, or device is named too, since it isn't in the archive either. Extract still says nothing about those. If a folder with sockets in it makes the warning a nuisance, they can be taken out of it.
+		- when the job also fails, only the error shows, as for links left out. So with one archive per item, a folder missing from an archive that did get made isn't named then.
+	- Commit: b1f73ae1
+
+- Ctrl+C in the tree copies nothing
+	- ID: 2026122414151374
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261224-141513
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 2 checks of df066 fail: Ctrl+C in the tree should copy the tree's folder, and after a Ctrl move the selected folder. Seen on dev 2148fd4a.
+	- Test case: df066
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: a fault in the test, not the program. Its made-up key times read as being in the future on a box that's been up over 25 days. They come from the clock now.
+	- Closed: 20261225-075134
+
+- Code review 20261128 item 67. A search helper that hangs keeps the search from finishing, and Stop doesn't end it.
+	- ID: 2026112815520067
+	- Type: Bug
+	- Status: Done
+	- Needs external testing: No
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100617051745, 2026122614491397, 2026112815520109
+	- Target version: rc.1
+	- Steps to reproduce: content search a folder of PDFs where the converter stalls on one.
+	- Incorrect behavior: the search never finishes. After Stop the helper keeps running, and a worker thread stays blocked on it.
+	- Expected behavior: Stop ends the search's own work, as Escape does.
+	- Reproduced: yes, 20261128, Linux, with a stand-in helper.
+	- Actual cause: the read is canceled but the wait for the helper isn't, and nothing ends the helper.
+	- Origin: inherited from upstream 6.6.4. The current line is from 00770f3f 20261006. Not seen by an earlier round. Confirmed.
+	- Actual fix: while a helper runs, the search keeps watch on it. Stop ends the helper right away, and so do 30 seconds with no text from it. Then the search goes on to the next file.
+	- Decisions:
+		- The limit is on silence rather than on the whole run, unlike a thumbnailer's. A long document can take over 30 seconds, and cutting it off would lose matches without a word. If that's wrong, a helper that dribbles text holds a search up until the 16 MB cap.
+		- Text that came before a helper got stuck is still searched. With none at all, the next helper for the type gets a turn. Either way a warning goes to the log.
+	- Note: a helper never waited on the program's own input, as the review had it. It gets an empty one.
+	- Swept: every place that starts a program and waits for it. Thumbnailers and ImageMagick already have a stop and a limit. The archive tools end on Stop for as long as their output is open, which for 7z and rar is the whole run. An action's condition has no limit on Linux, which is 2026112815520109. The user folder update, the extension list in Settings, and the thumbnail bar's cache fix wait on the window's thread with no limit. They're left alone, since each starts a short program of the system's or our own.
+	- Verified: dh5ah fails on the old code in the stop, silent, partial, and closed cases, and passes after. dbwjj, dbxj2, ddq92, ddqhc, ddgsk, and ddy3x pass on Linux, and neither analyzer reports anything on the changed files. Under wine every check in dh5ah on a helper passes. The ones that look for a plain text file fail there, and so do dbwjj's.
+	- Verified: 20261226, native Windows on b29w, at f58245b0: dh5ah and ddgsk pass, 2 runs each.
+	- Test case: dh5ah, Search helper that gets stuck test. A stand-in helper says nothing, stops partway, closes its output and stays, or is only slow, and the search has to finish, or stop, and leave nothing running.
+	- Branch: dec26-2026112815520067
+	- Commit: 85c5964d
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: dh5ah fails before the fix and passes after, on Linux and Windows.
+	- Closed: 20261226-180739
+
+- Code review 20261128 item 69. Properties on a few thousand selected files freezes the program for seconds to minutes.
+	- ID: 2026112815520069
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: Ctrl+A in a folder of 4,000 files, then Properties.
+	- Incorrect behavior: one update of the contents line takes 0.5 s at 1,000 files, 9 s at 4,000, and 39 s at 8,000, on the window's thread.
+	- Expected behavior: the time grows about linearly with the file count.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: every pair of files is compared to see if one is inside the other.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dh5ea, Properties on many files test, opens it on 4,000 files in the real program. dh5eb, Nested files in a list test. Both fail on the old code.
+	- Actual fix: the files inside another selected one are found in one pass, which looks at each folder once. Only folders are asked to count what's in them.
+	- Decisions:
+		- The pass is done again at each update rather than kept for the window's life, since it takes about 20 ms at 8,000 files, and a rename or a delete can't leave it out of date.
+		- The searches of the list for each changed file stay as they are. They didn't show in the timing.
+	- Swept: every other g_file_has_prefix call in src, libnemo-private, eel and archive-core. None compares a list against itself.
+	- Verified: 20261226, Linux, debug build, in CPU seconds of the window's thread for the whole opening. At 1,000 files it went from 2.0 to 0.45, at 2,000 from 7.3 to 0.9, and at 4,000 from 22 to 2.6. One update of the contents rows at 8,000 files went from 39 s to about 0.02. What's left is 2026122617021005.
+	- Branch: dec26-2026112815520069
+	- Commit: 9a3b31e7
+	- Acceptance signoff: Self-closed: dh5ea and dh5eb fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-170209
+
+- Code review 20261128 item 70. Counting a big folder's size in Properties gets slower with the square of its file count.
+	- ID: 2026112815520070
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.2
+	- Steps to reproduce: open Properties on a folder tree with a few hundred thousand files.
+	- Incorrect behavior: the window's thread spent 0.12 s at 10,000 files, 1.7 s at 40,000, and 6.7 s at 80,000, in steps that make the window stutter.
+	- Expected behavior: the time grows about linearly with the file count.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each file is looked up in a plain array of every file seen so far, to catch hard links.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Test case: dczq0, Deep counts test, now compares the cost per file at 4,000 and 40,000 files, which fails on the old code, and checks that a file with 2 names has its size counted once.
+	- Actual fix: the files seen so far are kept in a hash table.
+	- Decisions:
+		- Every file is remembered, not only the ones with more than one link. A folder mounted in 2 places in the tree has its sizes counted once, as before, and the table is only a little larger than the array was.
+	- Swept: nothing else in src, libnemo-private, eel or archive-core keeps a list of inodes.
+	- Verified: 20261226, Linux, debug build, in CPU time of the window's thread. At 40,000 files it went from 49 us a file to 1.4, or from 2.0 s to 0.06 s in all. At 4,000 it went from 6.2 us to 1.7.
+	- Branch: dec26-2026112815520069
+	- Commit: 9a3b31e7
+	- Acceptance signoff: Self-closed: dczq0 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-170209
+
+- Code review 20261128 item 71. A folder of 40,000 files that aren't pictures keeps the window's thread busy for about 47 s after it lists.
+	- ID: 2026112815520071
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open a folder of 40,000 empty text files in the icon view.
+	- Incorrect behavior: low-priority work waits under 0.25 s at 10,000 files, 2.6 s at 20,000, and about 47 s at 40,000. Places updates, the tree, and the cache prune wait that long, and one core stays busy.
+	- Expected behavior: per-file work stays linear.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each file's finished check walks the whole low-priority queue looking for a file that wants a thumbnail.
+	- Origin: 35a49896 20261020 (queue order). Not seen by an earlier round. Confirmed.
+	- Test case: dh5fc, Folder of plain files time test. The window's thread may spend at most 3 times as long on each file at 30,000 files as at 4,000. de7cs, Thumbnail lookup behind a slow count test, now also has a picture that was passed over before it was asked for, and one that changed after its lookup.
+	- Actual fix: files that may want a thumbnail have a queue of their own beside the low-priority one. A file that doesn't want one comes off it the first time it's looked at, and goes back on when something about it changes.
+	- Decisions:
+		- A queue rather than a cap on how far each check looks. A cap would leave a picture far behind a slow folder count waiting for it, which is what 2026101516055252 fixed.
+		- A picture asked for again goes to the back of the lookups, rather than to its old place in the folder's order. If that's wrong, a changed picture fills in a moment later than its neighbors, and only while a slow count is holding up the rest.
+	- Swept: the other loops over a folder's work queues only look at the first file and take it off. The walk of every watch in the folder is left to 2026122617021005.
+	- Verified: 20261226, Linux, debug build. dh5fc fails on the old code, with 112 us a file at 4,000 files and 1,824 at 30,000, and passes after with about 20 at both. The new part of de7cs fails when a file already on the low-priority queue isn't put back on the new one. In the program, on a busy machine, low-priority work got its turn within 1.7 s of 40,000 files listing in all 9 icon view runs. With the old code it took over 50 s in 1 run of 4, since it depends on how fast the folder lists. The thumbnail order, thumbnail hold, folder open, expander, and row work tests pass.
+	- Branch: dec26-2026112815520071
+	- Commit: e5312ffe
+	- Acceptance signoff: Self-closed: dh5fc fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-174043
+
+- Code review 20261128 item 58. A launcher edit in Properties that can't be saved looks saved.
+	- ID: 2026112815520058
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: as a normal user, open Properties on a read-only .desktop file, change Comment, press Enter.
+	- Incorrect behavior: the field keeps the new text, and only a log line says the save failed. Leaving the field again doesn't retry.
+	- Expected behavior: say the change wasn't saved, or show the fields read-only.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the error is only logged, and the shown value is taken as saved before the write.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Decisions:
+		- Both halves of the expected behavior, since a file can go read-only or away after the page opens.
+		- Grayed fields rather than read-only text, per the UI style guide's rule for what can't be done.
+		- A failed save of the same text is reported once when the field loses the focus, since the dialog taking the focus counts as leaving it. Enter reports it again.
+	- Actual fix: a failed save opens an error dialog naming the field, and the text isn't taken as saved, so leaving the field again tries again. When the file can't be written, the fields are grayed with a line saying it's read-only.
+	- Swept: the other launcher write, a link rename, already hands its failure to the rename's caller, which shows it.
+	- Test case: dfyb0 `test-nemo-ditem-edit`, the failed save and read-only cases. The failed save case failed 5 checks on the old code, and passes after. The read-only case checks only where the file reads as read-only, so the Linux suite, run as root, skips it, and the Windows and macOS lanes run it.
+	- Verified: 20261128, dfyb0 passes as an unprivileged user in the Linux build container, the read-only case included.
+	- Branch: rc1a-2026112815520009
+	- Commit: ea328d37
+	- Needs hand testing: the wording of the error dialog and of the read-only line.
+	- Stand-in: none (20261128). Turns on how the dialog and the line read. dfyb0 already checks both cases.
+	- Acceptance signoff: Self-closed: the dialog says "The change to "<field>" wasn't saved." with the system's reason under it, and the grayed fields say "This file is read-only." dfyb0 pins both cases.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 37. On Windows, saying No to the shell's "delete permanently?" warning brings up a second question with Delete as the default.
+	- ID: 2026112815520037
+	- Type: Bug
+	- Status: Done
+	- Needs hand testing: on Windows, trash a file on a drive with no Recycle Bin and answer No to the shell's warning. Nothing more is asked, and the file stays.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: trash a file on a drive with no recycle bin, and answer No to the shell's warning.
+	- Incorrect behavior: the program asks "Can't move file to trash, do you want to delete immediately?" with Delete as the default, about the delete that was declined.
+	- Expected behavior: a declined delete counts as a skip, so the shell's own warning is the only question.
+	- Reproduced: 20261203, on Linux with the trash call giving the same canceled answer. The job offered the delete. After Delete all on an earlier file it deleted the declined one without asking.
+	- Possible cause: the decline comes back as a failure, and the trash job treats a failure as a reason to offer a delete.
+	- Actual cause: the trash job read any failure as the trash refusing the file, a canceled one too. So it offered Delete, or took the file under an earlier Delete all.
+	- Actual fix: the trash job counts a canceled trash as a skip, ahead of Skip all and Delete all. When every file is skipped, the job reads as called off, as a Skip does.
+	- Origin: predates 0eee709. The Delete default is from a374b0ed 20261107, by decision. Not seen by an earlier round. Plausible.
+	- Swept: the job's trash call is the only one, and the only place that offers a delete for a failed trash. The delete job's own loop and the copy and move jobs already go on quietly after a canceled call. A canceled trash on Linux, from the job's cancel, takes the same branch now.
+	- Decisions:
+		- The test stands in for the trash call rather than the Windows shell, so it runs off Windows. The shell's No coming back canceled is fa574390's.
+	- Branch: dec3-2026112815520037
+	- Commit: 12375ed1
+	- Test case: dg4xz and dg4y0, `test-nemo-trash-declined`, POSIX only. Both fail without the fix and pass with it.
+	- Progress log:
+		- 20261130: Recycle reports a declined warning as canceled (fa574390). The trash job in nemo-file-operations.c still offered Delete on it, rather than counting a skip.
+	- Acceptance signoff: Self-closed: dg4xz and dg4y0 pin the job's side, and the shell's No comes back canceled since fa574390. The question left is the shell's own.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 61. Open as Root shows no window on X11 from any released package.
+	- ID: 2026112815520061
+	- Type: Bug
+	- Status: Done
+	- Needs hand testing: on X11, install the .deb or the tarball, choose Open as Root on a folder, and authenticate. A root window opens on that folder.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: install the .deb, .rpm, or tarball, choose Open as Root, and authenticate.
+	- Incorrect behavior: the root copy starts with no display and no window appears.
+	- Expected behavior: a root window opens. Per design.md, what a platform can't do is hidden or grayed out rather than left to fail.
+	- Reproduced: in part, 20261204. The command Open as Root ran, given pkexec's cleared environment, reached the program with no display and no X authority. pkexec itself wasn't run.
+	- Possible cause: pkexec keeps the display only for an action whose policy allows a GUI, and that policy is installed only by a build into `/usr`.
+	- Actual cause: pkexec matches a policy by the exact program path. The packages leave the policy out, and polkit reads it only from the system's own folder, so a tarball, an install under `/opt`, or a `/usr/local` build never has one. Without it pkexec drops DISPLAY and XAUTHORITY.
+	- Origin: db7a551b 20260908 (trim the drop). Open as Root is inherited. Not seen by an earlier round. Plausible.
+	- Decisions:
+		- Open as Root works from every install, rather than being hidden. When our own policy names this exact program, pkexec runs it as before. Otherwise it runs it through `env` with DISPLAY and XAUTHORITY set, the 2 that the policy would keep.
+		- So the prompt there names `env` and the command line, not "Run Nemo Anywhere with elevated privileges".
+		- With no XAUTHORITY set, the home's `.Xauthority` is passed when it exists, since root's own would be wrong.
+		- Our own path with `=` in it isn't started, since `env` would read it as a variable and run the folder.
+	- Actual fix: the command is built in one place, `nemo_open_as_root_argv`, and always names our own program by its full path. A failed start no longer watches a stray process id.
+		- 20261204: a refused command no longer leaks its first word. The test doesn't remove its scratch folder early anymore. That call removes only what's inside a folder, so it refused, and the exit cleanup removes the folder.
+	- Swept: the other pkexec start, the thumbnail problem bar's Fix, is item 83 (2026112815520083), which removes it. Wayland goes through `admin://`, which starts no copy.
+	- Branch: dec4-2026112815520061
+	- Commit: 4643257c
+		- 20261204: 2ad347b4 for the refused command's leak.
+	- Test case: dg5f3 Open as Root display test. It fails on the old command and passes after.
+		- 20261204: in the sanitizer lane it also checks that a refused command frees what it made.
+	- Verified: 20261204, in the sanitizer lane dg5f3 failed in the full run on 21 bytes in 3 blocks, one per refused command, and passes with the fix, without the scratch refusal. It passes in the plain lane, and the analyzers report nothing on the changed files.
+	- Acceptance signoff: Self-closed: dg5f3 pins the command with and without our policy. Without it, pkexec runs `env` with DISPLAY and XAUTHORITY, the usual way to start an X program as root through pkexec. A real prompt needs a password and a system install, which no test here does.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 36. On Windows, a drag-move out to another program can leave the originals behind, or delete files the other program said it was handling.
+	- ID: 2026112815520036
+	- Type: Bug
+	- Status: Done
+	- Needs hand testing: on vm925w, a Shift-drag onto an Explorer zip folder removes the original, and a Shift-drag onto a folder on the same drive and on another drive moves it once, with nothing left and nothing lost.
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file onto a target that copies and reports a move, such as a zip folder in Explorer or a phone.
+	- Incorrect behavior: the move ends as a copy, with the original still there. A target that moved the files itself but still returns Move gets the originals deleted.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations": a Performed DropEffect of Move means the source deletes, and None means the target moved them.
+	- Reproduced: yes, 20261203, under wine, by the rule on the data object: a Performed DropEffect of Move with a Move effect kept the originals, and one of None or Copy with a Move effect removed them.
+	- Possible cause: the meaning of Performed DropEffect is reversed, and "not set" can't be told from None.
+	- Origin: 536af020 20260902 (drag move both ways). Not seen by an earlier round. Plausible.
+	- Test case: dc2dz, Drag source win32 test: check_source_removes, a table of effect and Performed DropEffect pairs set through the data object's SetData, plus the last value winning and another Nemo Anywhere reading the drag.
+	- Actual cause: the drag source read Performed DropEffect backwards, as the target's own move, and its 0 start value read the same as a target that said None.
+	- Actual fix: nemo-dnd-win32.c records whether the target set Performed DropEffect, and nemo_dnd_win32_source_removes holds the rule: remove only when the effect is Move and Performed DropEffect is Move or was never set, and no other Nemo Anywhere read the drag. The checks that the pointer passed over our own windows and that each file still exists are unchanged.
+	- Decisions: Never set, with a Move effect, removes the originals. That's the plain OLE rule, for a target that doesn't know the shell's format, and a file the target moved away anyway is skipped by the existence check. Performed Move with a Copy or None effect keeps them, since the doc asks for both. The last value a target sets counts.
+	- Swept: nemo-dnd-win32.c has the only DoDragDrop call and the only reader of Performed DropEffect. The drop target side, nemo-drop-win32.c, never sets it on a move into the app, filed as 2026120313444271. The clipboard cut, nemo-clipboard-win32.c, goes through SetClipboardData with no data object, so a paste target has no way to report back. Left as is.
+	- Verified: 20261203, dc2dz fails under wine with the old rule (the zip folder case, the optimized move left at Move, Performed Copy with Move, and Move then None) and passes with the fix. The format and lint gate passes, and gcc's and clang's analyzers find nothing in the 2 changed .c files.
+	- Verified: 20261203, natively on b29w at 7a49c39c, in the native Windows gate: dc2dz passes.
+	- Branch: dec3-2026112815520036
+	- Commit: 371bbe24
+	- Acceptance signoff: Self-closed: dc2dz passes natively on b29w, with the whole table of effect and Performed DropEffect pairs from Microsoft's "Handling Optimized Move Operations". Those pairs are what Explorer's zip folders and other drives report back.
+	- Closed: 20261216-100451
+
+- On Windows, a drag-move from another program into Nemo Anywhere tells that program to delete the originals, while the move job may still be reading them.
+	- ID: 2026120313444271
+	- Type: Bug
+	- Status: Done
+	- Needs hand testing: on vm925w, Shift-drag a file from a Qt or WinForms program, and one from Explorer, onto a folder on another drive. Each is moved once, with nothing left behind and nothing lost.
+	- Priority|Severity: Avg
+	- Opened: 20261203-134442
+	- Opened by: backlog round dec3
+	- Related IDs: 2026112815520036
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Shift-drag a file from a program that follows the plain OLE rule, such as a Qt or WinForms one, onto a folder on another drive in Nemo Anywhere.
+	- Incorrect behavior: the drop returns Move and never sets Performed DropEffect, which tells the source the move wasn't optimized and it should delete. The move job runs after the drop returns, so the source can delete a file the job hasn't copied yet.
+	- Expected behavior: Microsoft's "Handling Optimized Move Operations". A target that does the whole move itself returns an effect other than Move and sets Performed DropEffect to None.
+	- Reproduced: yes, 20261203, under wine, through ddyn6: a move of a plain file drag into the window returned Move and set no Performed DropEffect.
+	- Possible cause: the drop target wrapper in nemo-drop-win32.c passes the toolkit's effect through, and the toolkit's target never sets Performed DropEffect.
+	- Origin: 536af020 20260902 (drag move both ways). The target-side twin of item 36, found while fixing it. Confirmed.
+	- Actual cause: the toolkit's drop target returns Move for any drop that ends as a move, and never sets Performed DropEffect. The wrapper passed taht on, though the folder views do the whole move with a job of their own.
+	- Actual fix: after the toolkit's drop returns Move for a drag that has files, the wrapper sets Performed DropEffect to None on the program's data object and returns None, so the program leaves the files to the move job.
+	- Decisions: None as the effect rather than Copy, as Explorer returns for its own moves. Our own drag source keeps the files for either. Only a drag wiht files counts: the plain file list, the shell's id list, a uri list or the icon list. Text or a picture dropped with Move still returns Move, since the views only read it into a new file, and the program removing its own copy is the plain move. A Move drop of files that doesn't end in a move job, such as onto a launcher, now keeps the originals too. None goes back even when the program won't take Performed DropEffect.
+	- Swept: the wrapper's Drop is the only place a drop from another program gives back its effect. DragEnter and DragOver keep Move, since there it only picks the pointer. The paste side reads another program's cut from the clipboard with no data object, so it can't report back, and a delete-on-paste source deletes only when told to. The drag source side is item 36.
+	- Test case: ddyn6, Drop from another program win32 test. A move of a plain file drag returns None and sets Performed DropEffect to None, a copy sets nothing, and a program that won't take the format still gets None.
+		- 20261203: ddyn6's move case expected Move back from the drop, and now expects None.
+	- Verified: 20261203, under wine, ddyn6 fails on the old drop target (3 checks) and passes with the fix, 3 runs of 3. gcc's and clang's analyzers find nothing in the 2 changed .c files. The format and lint gate passes.
+	- Verified: 20261205, ddyn6 passes natively in wintest's desktop session on b29w at 785e37fb.
+	- Branch: dec4-2026120313444271
+	- Commit: 9b6e555b
+	- Acceptance signoff: Self-closed: ddyn6 passes natively on b29w. The drop answers None with Performed DropEffect None, as Explorer does for its own moves, so a source following either rule leaves the files alone.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 30. "Apply permissions to enclosed files" does nothing on a link, skips folders it can't open, can lock itself out, and always reports success.
+	- ID: 2026112815520030
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Linux, macOS, FreeBSD
+	- Target version: rc.1
+	- Steps to reproduce: Properties on a symlink to a folder, set Others to None, Apply. Or apply to a tree with an unreadable subfolder. Or set the owner's folder access to "List files only" and apply.
+	- Incorrect behavior: the link's folder doesn't change. The unreadable subfolder is skipped. In the last case the top folder changes and nothing below it does. Each time the dialog says nothing.
+	- Expected behavior: the contents change, or the dialog says what wasn't changed.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: a selected link is treated as a file, errors are dropped, and a folder's access is taken away before the walk goes into it.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Note: the direct permission boxes followed links, so before the fix the 2 paths disagreed.
+	- Actual fix: a selected link is followed to its folder. Links inside are skipped, and so are their targets. Each item that can't be read, set or listed puts up a warning with Skip, Skip all and Cancel, as delete does, and the job then reports failure. A folder keeps the owner's read and search until what's inside it is done, then gets its new mode, after a cancel too. An item already at its new mode is left alone, so someone else's file in the tree is no error unless it needed a change.
+	- Decisions:
+		- A selected link resolves to its real path before the walk, so undo, which never follows a link, finds the same folders.
+		- Links inside the tree are left alone, since their targets can be anywhere.
+		- The walk still crosses into mounts under the folder, since the user picked that folder. Left alone.
+	- Swept: the recursive undo had the same lock-out, restoring a parent before its children in no set order. It now goes parent first with the owner's read and search kept, then sets each folder's own mode after what's inside it. The single-file permission undo and the direct permission boxes don't walk, so they have neither problem.
+	- Test case: dg3n7. A link to a folder, a subfolder that can't be read, the owner's folder search taken off, and undo of that. As root it gives up the capabilities that skip permission checks.
+	- Verified: 20261202, dg3n7 fails on the code before the fix in all 3 cases, and in the undo case with only the old undo. It passes after. de1ba and da8t3 pass. Quick run format and lint passed. Both analyzers report nothing on the 3 changed files.
+	- Needs external testing: none. dg3n7 passed in the macOS suite on 20261205, at `3d738671`, and in the FreeBSD lane on 20261202.
+	- Branch: rc1d-2026112815520030
+	- Commit: 9871f01f
+	- Acceptance signoff: Self-closed: the warning reads "Error while setting permissions." over "The permissions of <file> couldn't be changed.", with Skip, Skip all and Cancel, the same as delete's. dg3n7 pins all 3 cases on Linux, macOS and FreeBSD.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 41. On Windows, listing a local folder can make the shell fetch a shortcut's icon from a network share.
+	- ID: 2026112815520041
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026093010493389
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a .lnk whose icon path is `\\.\UNC\srv\share\x.ico` or `\??\UNC\...`, or one whose icon comes from its environment block. Open its folder.
+	- Incorrect behavior: the share test says no, so the shell is asked for the icon and goes to the share. A dead host stalls, and a crafted file makes an outbound SMB connection.
+	- Expected behavior: 2026093010493389, "the share is never visited for an icon".
+	- Reproduced: yes for the share test's answer, 20261128, Linux. The fetch was only read.
+	- Actual cause: the .lnk share test knows fewer spellings than the other 2 share tests, and the icon environment block isn't read.
+	- Origin: 61dcecc5 20261002 and a9aa321e 20261003. A missed twin of 2026093010493389. Confirmed in part.
+	- Sweep: the list of share spellings is kept in 3 places.
+	- Test case: dd29h, Windows shortcut reader test, its share cases since 1e386ab6: `\\.\UNC\`, `\??\UNC\`, and an icon environment block that expands to a share.
+	- Actual fix: COM init and uninit are balanced, and the shell's icon lookup skips a shortcut whose icon is on a share.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 93cfc33f
+	- Needs external testing: on b29w, a folder with a shortcut whose icon is on a share lists with no network access. Use .lnk files with `\\.\UNC\192.0.2.1\x\i.ico`, `\??\UNC\...` and an icon environment block, and watch for TCP 445 or a 20 s stall.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
+	- Acceptance signoff: Self-closed: the shell's icon lookup is skipped whenever dd29h's check says share. dd29h runs in the Linux suite, and the check is plain string code with no Windows calls.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 62. The action layout editor can't start on FreeBSD, or on macOS with Homebrew's Python.
+	- ID: 2026112815520062
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: FreeBSD, macOS
+	- Target version: rc.1
+	- Steps to reproduce: on FreeBSD install the pkg and PyGObject as its message says, then press Layout editor in Settings.
+	- Incorrect behavior: nothing opens. FreeBSD has no `/usr/bin/python3`, and on macOS that one has no PyGObject.
+	- Expected behavior: it runs, as the FreeBSD pkg message promises.
+	- Reproduced: 20261204, Linux, with stand-in pythons on PATH. The launcher ran the script by its first line, so it got `/usr/bin/python3` whatever PATH held. Not seen on a FreeBSD or macOS box.
+	- Possible cause: the script's first line names `/usr/bin/python3`.
+	- Origin: inherited from upstream 6.6.4. The pkg message is from 6f96777c 20261007. Not seen by an earlier round. Plausible.
+	- Test case: dd5f0, Prefix check. The moved launcher, with only a `python3.12` that has PyGObject on PATH, and with a `python3` without it ahead of one with it, has to run the editor beside it.
+	- Needs external testing: on vmFreeBSD, the `-bsd-` tarball's launcher, with the default PyGObject package and no `python3` package, gets past Python to the editor. On b26, the launcher with Homebrew's `pygobject3` takes Homebrew's python over `/usr/bin/python3`.
+	- Actual cause: the launcher ran the script by its first line, `/usr/bin/python3`. FreeBSD has none, since its packages give `python3.N` and the plain `python3` link is a package of its own. macOS has one without PyGObject.
+	- Decisions: the python is found at run time, not at build time, since the Linux tarball is built in a container and runs on other distros. PATH order wins. Only `import gi` is tried, the editor's first import. A `python3.N-config` is skipped, and so is an empty PATH entry, so nothing runs from the current folder. With none found, the launcher says so on stderr and exits 1.
+	- Actual fix: the launcher runs the editor with the first `python3` or `python3.N` on PATH that imports `gi`, then tries Homebrew's and MacPorts' bin folders. The script's first line is `#!/usr/bin/env python3`.
+	- Swept: every installed Python script naming `/usr/bin/python3`. `myaction.py`, the sample action's script, is off by default and inherited, and left as is. The install scripts, `generate_additional_file` and the action string tools run at build time. `lesettings.py` already used `env python3`, and is imported, not run. Settings starts the editor only through the launcher; its unquoted command line is item 117.
+	- Verified: dd5f0 fails on the beta2 tarball's launcher, all 4 runs, and passes with the new launcher and script in that tarball. The launcher meson generates runs a `python3.12` found on PATH. dg52y passes. `--backlog-run-quick format lint` passes.
+	- Branch: dec4-2026112815520062
+	- Note: 20261204, dd5f0's stub editor keeps the real script's first line, and its moved and linked runs put a stand-in python with PyGObject first on PATH, since the launcher no longer runs the script by that line. What those 2 runs check is unchanged.
+	- Commit: 81babb71
+	- Acceptance signoff: Self-closed: dd5f0 runs the launcher with stand-in pythons for both boxes, one with PyGObject only as `python3.12` as on FreeBSD, and a plain `python3` without it ahead of one with it as on macOS. The search goes by PATH order, the same everywhere.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 73. On Windows, the background cache cleanup can bring up "There is no disk in the drive" for an empty card reader.
+	- ID: 2026112815520073
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100512334934
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: view photos on an SD card, take the card out, leave the reader in, and wait for a cleanup pass.
+	- Incorrect behavior: the system's insert-disk box can come up with nobody doing anything.
+	- Expected behavior: as with the trash fix, an empty card reader doesn't bring up the shell's insert-disk prompt.
+	- Reproduced: no. Read only.
+	- Possible cause: the cleanup checks files on that drive without turning off the system's error boxes.
+	- Origin: the missing-file rule from 20260921. A missed twin of the trash fix. Plausible.
+	- Test case: none. Needs an empty card reader.
+	- Actual fix: the missing-path sweep runs with the insert-disk prompt off.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: ec679f6f
+	- Needs external testing: on a box with an empty card reader, the cache sweep doesn't bring up any prompt.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c has no test of this either.
+	- Acceptance signoff: Self-closed: the sweep runs under `SetThreadErrorMode` with `SEM_FAILCRITICALERRORS`, Microsoft's documented way to keep that prompt away, and the old mode is put back after. Neither box has a reader that keeps its letter with no card in.
+	- Closed: 20261216-100451
+
+- macOS: the build and 4 tests broke after Dec 1, and Open With warned on a typed command.
+	- ID: 2026120518390500
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261205-183905
+	- Opened by: beta3 cut
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: dg28b's probe included `malloc.h`, which macOS doesn't have, so the mac build stopped there. Behind it, 4 tests failed on macOS: dg5b4, ddhtb, dd3y3 and dg2aq.
+	- Actual cause:
+		- dg5b4: GIO on macOS makes no app info from a command line, so the Open With box compared a NULL app info with every recommended program. Harmless apart from the warnings.
+		- ddhtb: macOS has its own type names, such as `public.symlink`, and takes a file with no extension as `public.data`.
+		- dd3y3: APFS takes "STRASSE" and "Straße" as one name, so the sharp s case can't be set up there.
+		- dg2aq: macOS's temp folder ends in a slash, which the test kept and a bookmark drops.
+	- Actual fix: the probe uses `malloc_size` on macOS. The Open With box leaves Set as default and Add off when there's no app info. ddhtb maps MIME types first and names the linked file `.txt`. dd3y3 skips the sharp s case when both names are one file. dg2aq makes the folder's URI the way the bookmark list does.
+	- Branch: macmalloc
+	- Test case: dg28b, dg5b4, ddhtb, dd3y3 and dg2aq.
+	- Verified: 20261205, the mac suite passed 217 with none failed, and the 5 tests pass on Linux.
+	- Commit: 721dac7d
+	- Acceptance signoff: Self-closed: the 5 tests that failed on macOS pass there, and the build no longer needs `malloc.h`.
+	- Closed: 20261205-183948
 
 - On Windows, a command line started through the shell or with no program path can still take a bare program name from the current folder.
 	- ID: 2026120315261902
@@ -8949,6 +8918,131 @@ Round target: rc.1
 	- Test case: de025, Folder open time test. It goes into 9 folders of 120 from the list view, and back up after each. Of those, 4 are varied files with pictures and a sub-folder, 3 are text only, and 2 more are listed a second per batch, one with pictures and one without. The quickest of each fast kind must show all rows in under 180 ms, and each slow one its first row. Each folder's item count, and each sub-folder's, must show right. The old wait can't come in under 200.
 	- Acceptance signoff: Self-closed: de025 tests it. The rows show 200 ms sooner, and item counts filling in a moment after them is what other file managers do too.
 	- Closed: 20261016-130621
+
+- The column chooser leaks the names of the hidden columns each time it is read.
+	- ID: 2026110718100651
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261107-181006
+	- Opened by: t00mietum
+	- Related IDs: 2026110520234231
+	- Target version: rc.1
+	- Steps to reproduce: a full run at cb54b955. The sanitizer suite runs dd5df.
+	- Incorrect behavior: dd5df passes its own checks, then the leak check reports 197 bytes in 16 blocks, and the Sanitizer suite step stops the run.
+	- Expected behavior: Nothing leaks.
+	- Actual cause: `get_column_names` in nemo-column-chooser.c copies every row's name out of the model. When asked for the shown ones only, it keeps those and drops the rest without freeing them. The bug was inherited from upstream. The list view's column menu reads the chooser the same way on every change, so the program leaked a few bytes per edit too. The settings dialog test is the first to read a chooser under the sanitizer.
+	- Actual fix: the dropped names are freed.
+	- Verified: 20261107, dd5df passes under the sanitizer with whole stacks, where it reported 16 blocks from this function before. The plain suite passes, 241 OK.
+	- Branch: chooserleak
+	- Test case: dd5df under ddgt8.
+	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and dd5df tests it.
+	- Closed: 20261107-182700
+
+- Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
+	- ID: 2026112815520122
+	- Type: Enhancement
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Requirements:
+		- Read every entry's data and check it before any original goes.
+		- A failed check, a warning included, keeps the originals and names the file.
+	- Note: today a writer fault or a bad write passes the check. WinRAR and 7-Zip test with checksums before they delete. The compression design asks only for names and sizes, so this is an enhancement. Item 24 is the same read on the extract side.
+	- Test case: dbj83, Archive job test, check_data_read: a file changed after it was read, a damaged byte, a bad checksum in a file that wasn't selected, a wrong password, and a stopped check, in tar, tar.gz, zip, and 7z. dfy75, Extract safety test: a rar's duplicates and hard links, whole and not. dd42v and dd5dm: a 7z or rar with a password.
+	- Related IDs: 2026122613480763, 2026101310525352, 2026112815520024
+	- Decisions:
+		- The data is compared with the original, rather than only tested by its checksum. A plain tar has no checksum, and a file that changed right after it was read has a good one. It costs a second read of the originals.
+		- A 7z or a rar with a password can't be checked now, so the box is grayed for both and the originals stay. Options: go by the list alone as before, have 7-Zip or rar test its own archive, or refuse. The first leaves the data unread, and the design rejects the second. If it's wrong, those originals are deleted by hand until one condition is changed.
+		- A link kept as a link is still only checked for being there.
+		- It takes longer. A folder of 256 MB took 0.3 to 0.7 seconds as zip, tar, tar.gz, and 7z, where the list took 0.1 or less. A rar took 1.7 seconds, and a solid one with access times went from 1.5 to 3.4. An archive of 44,000 small entries went from 0.4 to 0.7. The job's bar shows it.
+	- Actual fix: once the names and sizes match, all of the archive's data is read, and each selected file's is compared with the original. The first one that differs or can't be read keeps the originals, and the message names it.
+	- Against: 2026101310525352, which let the originals of a 7z with a password go when it kept no links. The library can't unlock that data, so the check can't read it.
+	- Swept: a rar's duplicates and hard links, which have no data of their own, are compared through the file they name. The check and the extract job now read an archive through the same code. The check of the dialog's box and the job's go by one rule.
+	- Branch: dec26-2026112815520122
+	- Acceptance signoff: Self-closed: dbj83 and dfy75 fail before the change and pass after. The box going gray for every 7z and rar with a password is a change people will notice, and follows from the requirement.
+	- Closed reason: Done
+	- Closed: 20261226-163020
+	- Commit: 85bee37b
+	- Verified: 20261226, Linux, with 7-Zip and rar. dbj83 and dfy75 fail on the old check, where a changed file's original went to the trash, and pass on the new. dd42v, dd5dm, dbj6x, dbj6w, ddx67, ddn4x, ddn29, ddx6z, ddav1, ddeqt, and dbhae pass. dbj83 passes in the Windows build under wine too. The analyzers find nothing in the changed files.
+
+- Help|About: More space between last line of text, and the buttons.
+	- ID: 2026120716043801
+	- Type: Enhancement
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261207-160438
+	- Opened by: t00mietum
+	- Related IDs: 2026120716043800
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+	- Decisions:
+		- The added margin is 18 px, under the pages of the dialog, so the gap is 25 px rather than 7. The Credits and License pages get the same. A different amount is a one-number change.
+	- Actual fix: `eel_gtk_about_dialog_space_buttons` adds the margin, and About calls it.
+	- Branch: dec26-2026120716043800
+	- Commit: 072a984f
+	- Test case: dh54a, About button spacing test.
+	- Verified: 20261226, Linux. dh54a fails with no added margin, at a 7 px gap, and passes with it.
+	- Acceptance signoff: Self-closed: compared before and after on a stand-in dialog, and dh54a pins the gap.
+	- Closed reason: Done
+	- Closed: 20261226-113152
+
+- Release notes: Downloads table first.
+	- ID: 2026121610412332
+	- Type: Enhancement
+	- Status: Done
+	- Priority: Avg
+	- Opened: 20261216-104123
+	- Opened by: t00mietum
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- The Downloads table goes at the top of the release notes, under `## Downloads`.
+		- The notes have no macOS download links, and no changelog bullet about a macOS build.
+	- Progress log:
+		- 20261216: `release-notes.bash` writes the table first. `release-table.py` takes more than one assets file, and leaves macOS files out unless `--private` is given. A changelog bullet about a macOS build or download is left out of the notes, with its sub-bullets, and each one left out is named.
+	- Decisions:
+		- arm64 is already built only with `--long`, `--slow` or `--include-arm`. A plain run, `--merge-gate` and the pre-push hook leave it out, so nothing changed there.
+	- Branch: relnotes
+	- Test case: ddgjr, `test-release-notes.bash`.
+	- Acceptance signoff: Self-closed: ddgjr checks the order, the heading, both filters and `--private`.
+	- Closed: 20261216
+
+- Remember sorting rules per-folder.
+	- ID: 2026112811341220
+	- Type: Enhancement
+	- Status: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-113412
+	- Opened by: t00mietum
+	- Related IDs: 2026101613053691
+	- Target version: rc.1
+	- Requirements:
+		- Before the next cut.
+		- A new option.
+		- Inherit from parent.
+	- Decisions:
+		- Decided: separate from "Remember per-folder settings" and "Inherit view settings from parent", which cover a folder's whole set of view settings, sort included. This one keeps only the sort.
+		- One box, "Remember sorting per folder", under the 2 per-folder boxes, off by default. A folder with no sort of its own always takes the nearest parent's, since the inherit box is grayed while its own setting is off.
+		- The new box is grayed while "Remember per-folder settings" is on, since that set keeps the sort already.
+		- The sort is saved in the same keys as the set's sort, so turning the whole set on later keeps each folder's sort. A folder with a saved sort then counts as having a set of its own.
+		- A folder's first sort change copies the direction it was using, and both are saved even when they match the defaults, so a parent's sort stops there.
+		- The Current tab stays grayed with only the sort kept. The sort is changed from the view.
+	- Progress log:
+		- 20261128: built as `remember-folder-sort` in the settings file. With it on, the list, icon and compact views read and save the folder's sort, and Reset view drops it, while the view type, zoom and columns stay the window's. design.md "Per-folder view state", the settings design doc and the changelog say so.
+	- Swept: every place a view reads, saves or resets the window's sort. The list view's header click, direction, load and Reset view, and the icon and compact views' load, pick and reset. Find results keep their own sort, as before. The Current tab and the other per-folder settings are left alone.
+	- Verified: dcraj passes with a new section for the sort alone: inheriting through 2 levels with the inherit setting off, the default picked in a child stopping the parent's, Reset, an old icon view sort, and the set counting the saved sort. de55s passes a third run with only the sort kept. Both fail with the sort-per-folder check forced off. dbnfq, dd5df, dd5dh, dbsx7, ddmb5, ddka3 and dfh5x still pass. The format and lint gate passes.
+	- Branch: nov28-2026112811341220
+	- Commit: 20d22177
+	- Test case: dcraj, Folder settings test, the sort-only section. de55s, List and icon views share a sort test, its sort per folder run, Linux and FreeBSD only.
+	- Needs hand testing: the new box's wording and its place on the Views tab.
+	- Stand-in: none (20261128). Turns on how the box reads and where it sits. dcraj and de55s already check what it does.
+	- Acceptance signoff: Self-closed: "Remember sorting per folder" sits under the 2 per-folder boxes it goes with and is named like them. dcraj and de55s pin what it does.
+	- Closed: 20261216-100451
 
 - Code fixup 20261130.
 	- ID: 2026113013150000
@@ -11950,6 +12044,376 @@ Round target: rc.1
 	- Test case: ddf4w Config old formats test.
 	- Acceptance signoff: Self-closed: ddf4w is in the suite and passes on Linux and natively on Windows.
 	- Closed: 20261003-174609
+
+- The check before Delete originals can't read some rars that keep access times
+	- ID: 2026122613480763
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261226-134807
+	- Opened by: 2026122613101982
+	- Related IDs: 2026122613101982
+	- Target version: rc.2
+	- Steps to reproduce: add -tsa to the rar line in the settings, compress files whose times aren't whole seconds, and tick Delete originals.
+	- Incorrect behavior: for some times the check doesn't find files that are in the rar, so the originals are kept though the rar is whole.
+	- Expected behavior: the check reads the whole rar, as extracting does now.
+	- Reproduced: 20261226, Linux, libarchive 3.7.4. With a rar of 6 files, the check said 5 of them aren't in the archive.
+	- Possible cause: arc_rar_header_fixes is only used by arc-extract.c.
+	- Actual cause:
+		- as in Possible cause. The check let the library open the file itself, so it didn't get the corrected headers.
+	- Actual fix: the check reads the rar the way extracting does, with the corrected headers, so it finds every file.
+	- Swept: the check and the extract job were the only 2 that read a rar's headers, and both go through one place now.
+	- Branch: dec26-2026112815520122
+	- Test case: dfy75, Extract safety test, check_rar_unreadable_times: the check passes on a rar with such times.
+	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-163020
+	- Commit: 85bee37b
+	- Verified: 20261226, Linux, libarchive 3.7.4. dfy75 fails on the old check and passes on the new.
+
+- 7z and rar make no archive at all when a picked folder can't be opened
+	- ID: 2026122613301512
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261226-133015
+	- Opened by: 2026122417192554
+	- Related IDs: 2026122417192554, 2026122614040452
+	- Target version: rc.2
+	- Incorrect behavior: 7-Zip and rar open each picked folder themselves, and end on a warning status when one is locked. The job takes that as a failure and removes the archive, though everything else went in. A locked folder further down is left out and named, and a zip or tar with the same selection goes through with a warning.
+	- Expected behavior: the archive is kept, and the folder is named in the warning at the end, as for the other formats.
+	- Reproduced: in part, 20261226, Linux. 7-Zip ended with status 1 and rar 7.20 with 6 on a picked folder with no permissions. That the job then fails is from reading the code.
+	- Possible cause: only names below a picked one are on the list of what the programs may warn about, and rar's "Cannot read contents of" isn't a line it knows.
+	- Reproduced: 20261226, Linux, through the job, with 7-Zip 25.01 and rar 7.20.
+	- Actual cause:
+		- as the possible cause says. 7-Zip also ends the folder's name on a slash, and rar gives its whole path with any link resolved.
+	- Actual fix: a picked folder the job couldn't open is on the list of what the programs may warn about, and both forms of its name are known. It goes in empty, as in a zip or tar.
+	- Decisions:
+		- a folder whose listing breaks off partway is on that list too. That part was only read, not tried with the programs.
+		- a warning about any other name still fails the job, a file that can't be read included.
+	- Swept: 7-Zip and rar are the only programs that write archives, and both go through one reader of their warnings. The run for kept links is only handed links.
+	- Verified: 20261226, dbj83 and dbhae fail with the fix taken out and pass with it, with the real 7-Zip and rar on Linux. dbhae passes under wine with lines as Windows prints them. Windows with the real programs isn't checked, which is 2026122614040452.
+	- Branch: dec26-2026122417192949
+	- Commit: 68049e56
+	- Test case: dbj83, Archive job test, check_locked_pick. dbhae, Archive options test, check_skipped_links.
+	- Acceptance signoff: Self-closed: the archive is kept and the folder named, as the item asks, and dbj83 pins it.
+	- Closed reason: Done
+	- Closed: 20261226-140426
+
+- A rar with a read-only folder in it can't be extracted by rar
+	- ID: 2026122418395504
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-183955
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- It fails with Permission denied, since the files can't be moved out of the read-only copy in staging. A second try after a wrong password reuses that copy, and fails the same way with the right one.
+	- Needs local test suite run?: no. The archive and extract tests nearest the change passed on Linux.
+	- Related IDs: 2026122418312995
+	- Reproduced: 20261226, Linux, with rar 7.20 and a locked rar. The staging folder was left behind too.
+	- Actual cause:
+		- rar gives a folder in staging the mode it has in the archive. A read-only one doesn't let its files be moved out or removed, or a second try write in it.
+	- Decisions:
+		- Staging is removed and made again for each try, rather than emptied. While the delete test guard is on, that's one more question for each wrong password.
+	- Actual fix: a folder in staging is made writable before its files are moved out and before staging is removed, and each try gets a new staging folder. The extracted folder still gets the archive's mode.
+	- Swept: the move out of staging, its removal after a success, a failure, or a cancel, and the retry after a wrong password. 7-Zip goes through the same code. The built-in reader already sets folder modes last.
+	- Verified: 20261226, dfy75 fails on the old extract code, and again with only the unlock before the move taken out, and passes with both. The other archive and extract tests pass.
+	- Branch: dec26-2026122418312995
+	- Commit: 3d41d3b9
+	- Test case: dfy75, Extract safety test, check_staged_read_only_folder: a locked rar with a read-only folder in another, with the right password, after a wrong one, and with only wrong ones. Skipped where there's no rar.
+	- Acceptance signoff: Self-closed: dfy75 failed before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-104151
+
+- A 7z made by the library changes a name that isn't UTF-8 without saying so
+	- ID: 2026122418313128
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-183131
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Only the first such name in the archive.
+	- Related IDs: 2026122417192949, 2026122614035471
+	- Reproduced: 20261226, Linux, with libarchive 3.7.4.
+	- Actual cause:
+		- a 7z keeps names as UTF-16. The library puts a mark in place of a bad byte, and says so for every such name but the first. A second one failed the job.
+	- Actual fix: a bad byte goes in as % and its 2 hex digits, so `bad\xff.txt` is `bad%FF.txt`. The warning at the end names each one as it is in the archive.
+	- Decisions:
+		- the job goes on with a warning for any number of such names, where 2 or more used to fail it. One bad name shouldn't cost the whole archive, and the originals stay, since the delete check doesn't find the old names.
+		- the name gets the digits rather than the library's mark, which is the same for every byte, so 2 names could end up as one. A file already named `bad%FF.txt` beside it would still clash.
+		- a folder with such a name is named once, not again for everything in it.
+	- Note: 20261226, dbj83 check_name_not_utf8 expected a 7z with 2 such names to fail with 1 error. It now expects the archive, no error, and 1 warning that names both.
+	- Swept: the other formats the library writes keep the bytes. A link's target goes into a 7z unchanged. 7-Zip itself keeps such a name inside a picked folder, and a picked one is 2026122614035471.
+	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. The other archive tests pass.
+	- Branch: dec26-2026122417192949
+	- Commit: 68049e56
+	- Test case: dbj83, Archive job test, check_name_not_utf8 and check_folder_not_utf8.
+	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-140426
+
+- A file that shrinks while it goes into a tar is filled up with zeros, with no message
+	- ID: 2026122417192949
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-171929
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- The delete check catches it, but nothing is said. tar warns.
+	- Related IDs: 2026122417192554, 2026122418313128
+	- Reproduced: 20261226, Linux, in tar, tar.gz, tar.xz, and the library's 7z.
+	- Actual cause:
+		- the size goes in ahead of the data, and the library fills up what's missing. Nothing compared what was read with that size.
+		- the delete check goes by size too. A file cut short and then written again at its old size passed it, and the original went to the trash while the archive had zeros.
+	- Actual fix: the warning at the end names each file that came up short. The originals stay, whatever size the file has by then.
+	- Decisions:
+		- a zip isn't in the warning. It takes the size after the data, so the file is only shorter there, with no zeros in it.
+		- a file that grows gets no message. The archive has it up to the size it had at the start, as before, and a log being written to would set off the warning each time.
+		- 7-Zip and rar read the files themselves, so nothing is said for them.
+	- Swept: the 5 formats the library writes. A 7z filled up the same way. They all go through one place.
+	- Verified: 20261226, dbj83 fails with the fix taken out and passes with it. dbhae, ddn4x, dd42v, dfy75, dbj6x, ddn29, ddx6z, dcwjb, and ddav1 pass. The analyzers find nothing in the changed files.
+	- Branch: dec26-2026122417192949
+	- Commit: 68049e56
+	- Test case: dbj83, Archive job test, check_shrinks: a file cut short after the pre-scan, in each format, with and without deleting the originals.
+	- Acceptance signoff: Self-closed: dbj83 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-140426
+
+- Extract doesn't say when a link couldn't be made
+	- ID: 2026122417192689
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-171926
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- A symlink the drive won't take, or a hard link whose source isn't in the archive, is left out with no message. It needs a warning at the end, since failing the whole archive would be worse.
+	- Related IDs: 2026122613041722
+	- Actual cause:
+		- a link that couldn't be made was passed over, and nothing kept its name.
+	- Actual fix: each one's name is kept, and one warning at the end lists them, the first 10 by name. When the extract also failed, they're in the error's own dialog. The rest of the archive comes out as before.
+	- Swept: symlinks and hard links read by the library, and a link a program left that can't be read. A skipped link or a canceled extract says nothing. Devices, sockets, and pipes are still left out without a warning.
+	- Decisions:
+		- on Windows any archive with a symlink now gives the warning, since none are made there. It can be taken out for Windows alone if it's too much.
+	- Verified: 20261226, dfy75 fails on the old extract code and passes on the new, on Linux. The symlink there has a target too long for any drive, standing in for a drive that takes none.
+	- Verified: 20261226, dfy75 passes natively on Windows (b29w), with the changes for 2026122613041722 and 2026122613101982 in. Its xar case is skipped there, since that libarchive can't write one.
+	- Branch: dec26-2026122610413302
+	- Test case: dfy75, Extract safety test, check_links_left_out.
+	- Commit: 95c0746b
+	- Acceptance signoff: Self-closed: dfy75 passes on Linux and natively on Windows.
+	- Closed reason: Done
+	- Closed: 20261226-134807
+
+- The Windows delete guard test skips over its own failures
+	- ID: 2026122412494774
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-124947
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- dcnwt exits as skipped when the drive has no junctions, even when an earlier check in the same run failed. It should fail then.
+	- Test case: dcnwt
+	- Verified: 20261225, natively on b29w
+	- Acceptance signoff: Self-closed: a failed check wins over the skip now, and dcnwt passes with its junctions made.
+	- Closed: 20261225-122603
+
+- Edit link and Make link can use their dialog after its window closed
+	- ID: 2026122410464596
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-104645
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- nemo-link-edit.c and nemo-link-copy.c run a dialog in a loop, with a second question inside it. If the window closes during either, the loop goes on with a freed dialog.
+		- A reference isn't enough, since the loop has to stop as well. Found by reading.
+	- Reproduced: yes, 20261226, Linux. With the error or the hardlink warning up, it stayed up after the window closed. With only the dialog up, closing the window crashed.
+	- Actual cause:
+		- as in the progress log. The loop went back to a dialog that was destroyed with its window.
+	- Actual fix: both dialogs, and the question on top of each, go through the shared call from 2026120117075209, so the top one closes with the one below it. The loop's pointer to its dialog is cleared when the dialog goes, and the loop ends there.
+	- Related IDs: 2026120117075209
+	- Decisions:
+		- both dialogs close with their tab as well as their window, since Make link uses the tab's folder afterwards.
+	- Swept: the other 2 loops with a question inside, both in the archive dialog. Compress already stopped on a flag, but its replace question outlived it, which is fixed. Its password question closes with it.
+	- Verified: 20261226, Linux. dh5bp's 4 link cases fail before the fix and pass after. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. Under wine only the 2 Make link cases ran, since the Edit link ones need a symlink.
+	- Test case: dh5bp, Questions closed with their window test: each dialog closed on its own, and under its second question.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-160220
+	- Branch: dec26-2026120117075209
+	- Commit: dd868cce
+
+- A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
+	- ID: 2026120117075209
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261201-170752
+	- Opened by: work on 2026112815520121
+	- Related IDs: 2026112815520121, 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
+	- Expected behavior: the question closes with its window, or its answer is dropped.
+	- Reproduced: yes, 20261226, Linux. The template import, broken link, and many files questions stayed up after their window closed, and a yes to the last 2 crashed the program. The rename and Empty cache questions closed, but one answered in the same moment used the freed page and crashed.
+	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
+	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same fault in Properties' icon chooser. Plausible.
+	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
+	- Actual cause:
+		- `gtk_dialog_run` doesn't end when the window behind it goes, and nothing told its caller. Each caller had to think of it, and most didn't.
+	- Actual fix: every question goes through one call, `eel_dialog_run`, or `eel_dialog_ask` when only the answer matters. It's given the widget the answer is for. When that goes, the question closes, and the caller gets no answer and no dialog. A question from a file job has no such widget, and stays up as before. Lint fails on a plain `gtk_dialog_run` anywhere else.
+	- Swept: all 26 calls, the 18 in the archive dialog, libnemo-private, and eel included. These could use something freed as well, and are fixed the same way: the Open With browse button, the Make link and Edit link dialogs, the replace question in Compress, the question on opening many tabs from the view, the drop questions in all views, several addresses dropped on the location bar, and emptying the trash before an unmount. The menu a drop asks with now closes with its window too. Properties' icon chooser moved over to the same call.
+	- Verified: 20261226, Linux. dh5bp's 8 cases and dh5bq's broken, many, and tabs cases fail before the fix and pass after. dd5dc fails without the drop menu's fix. dg29n still passes on the shared call. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean, and dh5bn, dh5bp, and dd5dc pass under wine.
+	- Test case: dh5bp, Questions closed with their window test. dh5bq, Window closed while asking test. dh5bn, Dialog run owner test. dd5dc, check_drop_menu_closes. dh5br, the lint check.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-160220
+	- Decisions:
+		- with the window gone, the rest of a selection doesn't ask either. Closing the window under the question about emptying the trash cancels the unmount. A question also closes with its tab, not only its window. The questions about several programs at once, dropped files, dropped addresses, the unmount, and Compress were only read, but go through the tested call.
+	- Branch: dec26-2026120117075209
+	- Commit: dd868cce
+
+- On Windows, `nemo_splash_note` can enter the lock right after `nemo_splash_hide` deleted it.
+	- ID: 2026113013150011
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261130-131500
+	- Opened by: code fixup 20261130
+	- Parent ID: 2026113013150000
+	- Target OS: Windows
+	- Target version: rc.2
+	- Possible cause: the check that the splash is up and the enter aren't one step.
+	- Reproduced: no. Read only.
+	- Test case: dh29v
+	- Verified: 20261225, natively on b29w
+	- Acceptance signoff: Self-closed: dh29v shows and hides the splash while a second thread sends notes, and the lock is never deleted.
+	- Closed: 20261225-122603
+	- The lock is made once and never deleted, and the window handle goes through one place. dh29v shows and hides the splash while a second thread sends notes. Needs a native Windows run.
+
+- Code review 20261128 item 104. Closing the tree pane, or its window, while the clipboard is slow to answer can crash.
+	- ID: 2026112815520104
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: right-click a writable folder in the tree, then close the window before the clipboard owner replies.
+	- Incorrect behavior: the reply uses the tree's freed menu actions.
+	- Expected behavior: a reply after the pane is gone does nothing.
+	- Reproduced: yes, 20261226, Linux. With the clipboard's reply kept back until the window had closed, the program crashed when it came.
+	- Possible cause: the actions pointer isn't cleared when the pane is torn down, and the reply doesn't check it.
+	- Origin: inherited from upstream 6.6.4. Plausible.
+	- Test case: dh5bq, Window closed while asking test, the tree case. dh5bs, the lint check.
+	- Actual cause:
+		- the reply had a reference to the pane, which kept the pane's memory but not its menu actions. Those go when the pane is torn down.
+	- Actual fix: a clipboard request takes the widget that asks, and drops the reply once that widget is destroyed. Both of the tree's requests and the view's 3 go through it. Lint fails on a plain request elsewhere.
+	- Related IDs: 2026120117075209
+	- Swept: every clipboard request. The tree's paste went on in a pane that was torn down as well, and is fixed. That was only read. The view's 3 already checked for it. The rename field's 3 and the text menu's one were read and left alone, since each has a reference to all that its reply uses.
+	- Verified: 20261226, Linux. dh5bq's tree case crashes before the fix and passes after. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean.
+	- Acceptance signoff: Self-closed: dh5bq fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-160234
+	- Branch: dec26-2026120117075209
+	- Commit: dd868cce
+
+- Code review 20261128 item 113. Typing in the rename field and closing the window before the next idle can crash.
+	- ID: 2026112815520113
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Related IDs: 2026100412230310, 2026120117075209
+	- Target version: rc.1
+	- Steps to reproduce: start a rename, type, and close the window in the same moment.
+	- Incorrect behavior: an idle runs on the field's freed accessibility object.
+	- Expected behavior: the program doesn't crash.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: each insert adds an idle that holds no reference and is never removed.
+	- Origin: the idle is inherited. 58e96c5a 20261004 made the object real, which made the idle live. Confirmed.
+	- Test case: ddgdf, Rename field accessible test, which now closes the window right after an edit. dh5bt, the lint check.
+	- Actual fix: the idle has a reference to the object until it has run.
+	- Swept: every idle and timer in the program, the private library, and eel. Of the 31 whose id isn't kept, 2 more could outlive their data and are fixed: the bookmarks window's, set as it hides, and the view's load time report. Lint fails on a new one. Those with a kept id are all removed at teardown, going by the name each id is kept in, or work on something that lasts as long as the program.
+	- Verified: 20261226, Linux. ddgdf crashes before the fix and passes after, and passes under wine. All 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Acceptance signoff: Self-closed: ddgdf fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-160234
+	- Branch: dec26-2026120117075209
+	- Commit: dd868cce
+
+- Settings: the Keyboard tab lists the menu's key-only actions by their code names, such as PropertiesAccel, NewTabAccel, and ZoomInAccel.
+	- ID: 2026112415464216
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261124-154642
+	- Opened by: work on 2026112312455787
+	- Target version: rc.1
+	- Origin: 2026112312181296 (b9a18c18). Plausible: read only. Each of these actions has its code name as its label, and the tab lists every action with a label.
+	- Sweep: every action named `*Accel` in the shell and folder view actions, and `RenameSelectAll`.
+	- Reproduced: 20261124, the accelerator check lists all 8 entries whose label is a code name: PropertiesAccel, OpenAccel and RenameSelectAll in the view's actions, and UpAccel, ZoomInAccel, ZoomInAccel2, NewTabAccel and ZoomOutAccel in the window's.
+	- Actual cause: these actions only give a menu key a second spelling, or a key with no menu entry, so nobody gave them a name. The Keyboard tab lists every action that has a label, and their label was the code name.
+	- Actual fix: each has a name now, marked for translation: "Zoom in, second key", "Zoom in, keypad", "Zoom out, keypad", "Open folders in new tabs, or a new tab", "Open, second key", "Invert selection or properties, by model" and "Rename with the whole name selected". UpAccel is gone. It had no key and no place in the menus, so a key given to it on the tab would have done nothing. The accelerator check now fails on any action table entry whose label isn't marked for translation.
+		- 20261125: the window pane still set UpAccel's sensitivity, which gave a Gtk-CRITICAL at every start and failed dd5ez and dd26k. That lookup and the macro's 2 defines are gone too. The accelerator check now also fails on an action name looked up, by a `NEMO_ACTION_` macro or a quoted name, that nothing makes, and on a macro defined twice.
+	- Decisions:
+		- Name the rows rather than hide them. A hidden row can't be changed, and a key taken by another row wouldn't clear it, so 2 actions would share one key.
+		- Ctrl+I's row has one name for both models, since the tab's list is built once and the model can change while it's open.
+		- UpAccel is removed rather than named, since nothing ever connected a key to it.
+	- Test case: the accelerator check (`cicd/utility/lint-accels.py`, run by the lint step) fails on an action whose label is a plain string. It fails on the 8 entries before the fix and passes after. dd5df, dbnfq and dfrca still pass.
+		- 20261125: the same check fails on the pane's UpAccel lookup and the second define before this fix, and passes after. dd5ez and dd26k pass again.
+	- Swept: every action table under `src/`, `libnemo-private/` and `eel/`, both sides of each `#if`, which is what the check reads. The test file's own `PropertiesAccel` entry in test-nemo-shortcuts-window.c is a stand-in and stays.
+		- 20261125: every `NEMO_ACTION_` macro used in a .c file, and every quoted name passed to `gtk_action_group_get_action`, against the tables, `gtk_*action_new` and `g_object_new` with a "name". UpAccel was the only one. No literal names go to the sidebars' and toolbar's wrappers.
+	- Verified: 20261124, the accelerator check passes, and dd5df, dbnfq and dfrca pass. The format and lint gate passes, and neither analyzer reports anything on the changed .c files.
+	- Stand-in: none (20261124). The wording of the names.
+	- Branch: nov24-2026112415464216, nov24-2026112415464216-fix, dec16
+	- Commit: 7b27a3d3, then fe1f8415
+	- Note: with `rename-swap-keys` on (2026111707593766), Shift+F2 leaves the extension out, so the name "Rename with the whole name selected" is wrong then. The wording picked here has to fit both.
+	- Progress log:
+		- 20261216: Shift+F2's row is "Rename, other selection" now, since with `rename-swap-keys` on that key leaves the extension out. The accelerator check passes.
+	- Acceptance signoff: Self-closed: each name is the menu's own label plus what tells the key apart, and none is wrong under either rename setting. The accelerator check fails on any label not marked for translation.
+	- Closed: 20261216-100451
+
+- Code review 20261128 item 118. On Windows, the archive scan reads a link target over 260 characters as leading nowhere.
+	- ID: 2026112815520118
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target OS: Windows
+	- Target version: rc.2
+	- Steps to reproduce: compress a folder with a link whose target path is over 260 characters, with long paths off.
+	- Incorrect behavior: the link reads as dangling.
+	- Expected behavior: a link that leads somewhere is treated as one.
+	- Reproduced: no. Read only.
+	- Possible cause: the target is opened by its plain path, not the long form.
+	- Origin: noted by the 20261122 code fixup for a later run, never filed. Plausible.
+	- Test case: none.
+	- Actual fix: the link check opens the long `\\?\` form.
+	- Verified: 20261130, the Windows cross build compiles it.
+	- Branch: fixup3
+	- Commit: 2e0816bd
+	- Needs external testing: on b29w with long paths off, a link whose target is over 260 characters isn't read as dangling.
+	- Progress log:
+		- 20261201: cicd/win/lane.bash b29w at e6884a43 has no test of this.
+		- 20261201: the b29w gate stopped at its lint step on de54r, 2026120113540613, before its tests.
+		- 20261203: the b29w gate at 7a49c39c passed its tests, but none of them covers this.
+	- Acceptance signoff: Self-closed: the check opens the `\\?\` form through the file's own `long_form` helper, which its other Windows calls already use. That form is Microsoft's way past MAX_PATH.
+	- Closed: 20261216-100451
 
 - Code review 20261128 item 110. Open With's custom command box leaks memory on every keystroke and logs criticals.
 	- ID: 2026112815520110
@@ -16101,6 +16565,127 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: ddymm tests the list, the message, and the line under the box, and dbj6x the extract. `_` in extracted names is what 7-Zip does. `/` keeping its old text is fine for now.
 	- Closed: 20261016-130621
 
+- On Windows, each start of the instance service adds its interfaces again.
+	- ID: 2026112309242605
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261123-092426
+	- Opened by: t00mietum
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: a start of the instance service that fails, then a retry, or a start after `nemo_instances_stop`.
+	- Incorrect behavior: `nemo_instances_start` in nemo-instances.c calls `nemo_instances_serve` for both interfaces before it knows the start worked, so they're registered twice.
+	- Expected behavior: each interface is registered once.
+	- Reproduced: 20261127 under wine, by dfw9n: a second serve of one interface, and a start, stop and start of the service, each left a second copy of the interface in the list.
+	- Test case: dfw9n, Instance interfaces served once test, every platform.
+	- Actual cause: `nemo_instances_serve` always added a new entry, and the Windows start serves the settings and actions interfaces on every call. The pipe took the first entry's handler, so a restart kept the old handler and its data in front.
+	- Actual fix: serving an interface that's already served replaces its handler and data, so each one is listed once and the newest handler is used.
+	- Decisions: A repeat replaces the entry rather than being skipped, so a later start's application is the one the actions reach. It targets rc.1, since the fix is in before the cut.
+	- Swept: every `nemo_instances_serve` caller, which are the Windows start's 2 and the tab move interface in nemo-tab-move.c, served once before start. Linux registers from the same list at start, so the change applies there too.
+	- Verified: dfw9n fails under wine with the old serve and passes with the fix, and passes on Linux. ddmt8, ddqa7, dc7gr and dd26k pass on Linux. gcc's and clang's analyzers find nothing in the 2 changed files. The format and lint gate passes. ddqdq, which starts and stops the service in its own process, wasn't run, since it needs a window on Windows.
+	- Branch: nov27-2026112309242605
+	- Acceptance signoff: Self-closed: dfw9n reproduced it, and fails before the fix and passes after.
+	- Closed: 20261127-104439
+
+- The day-to-day build image has no SVG pixbuf loader.
+	- ID: 2026110718100652
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261107-181006
+	- Opened by: t00mietum
+	- Target version: rc.1
+	- Steps to reproduce: run dd5df in the image and read its stderr.
+	- Incorrect behavior: GTK warns "Could not load a pixbuf from /org/gtk/libgtk/theme/Adwaita/assets/bullet-symbolic.svg" when the dialog draws a checked radio button, and any icon a theme has only as SVG is skipped.
+	- Expected behavior: SVG assets and icons draw as they do on a desktop.
+	- Actual cause: Dockerfile.dev gets librsvg2-2 through GTK but not librsvg2-common, which has the gdk-pixbuf loader.
+	- Actual fix: librsvg2-common is installed. The image's hash tag changes with it.
+	- Verified: 20261107, the rebuilt image has the loader, dd5df's stderr is clean in the sanitizer suite, and the plain suite passes, 241 OK. The whole sanitizer suite passes in it too, so the loader reports no leak of its own.
+	- Branch: chooserleak
+	- Test case: dd5df's stderr in the plain and sanitizer suites. There's no new test.
+	- Acceptance signoff: Self-closed: a container recipe gap with nothing on screen.
+	- Closed: 20261107-182700
+
+- The tests that skip off Linux and FreeBSD warn on the mac build about unused helpers and arguments.
+	- ID: 2026110808460051
+	- Type: Bug
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261108-084600
+	- Opened by: t00mietum
+	- Target OS: macOS
+	- Target version: rc.1
+	- Steps to reproduce: a full run's private runner step, or a clang syntax check of the tests with `__linux__` undefined.
+	- Incorrect behavior: 75 warning lines over 22 tests, for unused parameter `argc` and `argv`, and unused helper functions and tables, in every test whose main skips with 77 off Linux and FreeBSD.
+	- Expected behavior: No stage warns.
+	- Actual cause: the skip is inside main, so the helpers above it and main's own arguments are compiled and never used there.
+	- Actual fix: the helpers are under the same guard, and the skip branch marks `argc` and `argv` used. test-nemo-connecting, test-nemo-list-expand-time, test-nemo-open-time and test-nemo-rename-photo already did this and were left alone.
+	- Verified: 20261108, the clang check with `__linux__` undefined gives 0 warning lines over the 201 test sources, from 75 before. The plain suite passes, 241 OK.
+	- Test case: none new. The private runner's mac build and lint-report pick up a new one.
+	- Acceptance signoff: Self-closed: compiler warnings with nothing on screen.
+	- Closed: 20261108-085000
+
+- 11 tests count failures on their own
+	- ID: 2026122420172480
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-201724
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- They can use the shared count, as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no test keeps its own count.
+	- Closed: 20261225-075135
+
+- 42 tests have their own copy of what starts and stops the program with a probe
+	- ID: 2026122420172344
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-201723
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- 37 probes have their own is_a too. They can move to test-preload.h and test-probe.h as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: no copy is left outside the shared headers.
+	- Closed: 20261225-075134
+
+- About 40 tests build the environment for a program they start by hand
+	- ID: 2026122418400245
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-184002
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Most leave out the temp folder that test_scratch_tmp_environ is for. One test_scratch_environ in test-scratch.c would do it.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: they use test_scratch_environ, all but the crash test.
+	- Closed: 20261225-075134
+
+- 24 tests have their own timer around the main loop
+	- ID: 2026122418400111
+	- Type: Task
+	- Status: Done
+	- Priority|Severity: Low
+	- Opened: 20261224-184001
+	- Opened by: code fixup 20261224
+	- Target version: rc.2
+	- Progress log:
+		- Many have a fixed 20 or 30 seconds, which a loaded or emulated box can pass. Move them to test_main_until as each file is next worked on.
+	- Test case: none, since it's test code
+	- Verified: 20261225, the whole test suite
+	- Acceptance signoff: Self-closed: the ones left scale with the box or are a probe's own.
+	- Closed: 20261225-075134
+
 - Code review 20261128 item 131. Settings search lowers the case of the search text once per entry on every keystroke.
 	- ID: 2026112815520131
 	- Type: Enhancement
@@ -17488,118 +18073,6 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: all 45 items under it are Done.
 	- Closed: 20261006-165500
 
-- The column chooser leaks the names of the hidden columns each time it is read.
-	- ID: 2026110718100651
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Avg
-	- Opened: 20261107-181006
-	- Opened by: t00mietum
-	- Related IDs: 2026110520234231
-	- Target version: rc.1
-	- Steps to reproduce: a full run at cb54b955. The sanitizer suite runs dd5df.
-	- Incorrect behavior: dd5df passes its own checks, then the leak check reports 197 bytes in 16 blocks, and the Sanitizer suite step stops the run.
-	- Expected behavior: Nothing leaks.
-	- Actual cause: `get_column_names` in nemo-column-chooser.c copies every row's name out of the model. When asked for the shown ones only, it keeps those and drops the rest without freeing them. The bug was inherited from upstream. The list view's column menu reads the chooser the same way on every change, so the program leaked a few bytes per edit too. The settings dialog test is the first to read a chooser under the sanitizer.
-	- Actual fix: the dropped names are freed.
-	- Verified: 20261107, dd5df passes under the sanitizer with whole stacks, where it reported 16 blocks from this function before. The plain suite passes, 241 OK.
-	- Branch: chooserleak
-	- Test case: dd5df under ddgt8.
-	- Acceptance signoff: Self-closed: a pipeline failure with nothing on screen, and dd5df tests it.
-	- Closed: 20261107-182700
-
-- On Windows, each start of the instance service adds its interfaces again.
-	- ID: 2026112309242605
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261123-092426
-	- Opened by: t00mietum
-	- Target OS: Windows
-	- Target version: rc.1
-	- Steps to reproduce: a start of the instance service that fails, then a retry, or a start after `nemo_instances_stop`.
-	- Incorrect behavior: `nemo_instances_start` in nemo-instances.c calls `nemo_instances_serve` for both interfaces before it knows the start worked, so they're registered twice.
-	- Expected behavior: each interface is registered once.
-	- Reproduced: 20261127 under wine, by dfw9n: a second serve of one interface, and a start, stop and start of the service, each left a second copy of the interface in the list.
-	- Test case: dfw9n, Instance interfaces served once test, every platform.
-	- Actual cause: `nemo_instances_serve` always added a new entry, and the Windows start serves the settings and actions interfaces on every call. The pipe took the first entry's handler, so a restart kept the old handler and its data in front.
-	- Actual fix: serving an interface that's already served replaces its handler and data, so each one is listed once and the newest handler is used.
-	- Decisions: A repeat replaces the entry rather than being skipped, so a later start's application is the one the actions reach. It targets rc.1, since the fix is in before the cut.
-	- Swept: every `nemo_instances_serve` caller, which are the Windows start's 2 and the tab move interface in nemo-tab-move.c, served once before start. Linux registers from the same list at start, so the change applies there too.
-	- Verified: dfw9n fails under wine with the old serve and passes with the fix, and passes on Linux. ddmt8, ddqa7, dc7gr and dd26k pass on Linux. gcc's and clang's analyzers find nothing in the 2 changed files. The format and lint gate passes. ddqdq, which starts and stops the service in its own process, wasn't run, since it needs a window on Windows.
-	- Branch: nov27-2026112309242605
-	- Acceptance signoff: Self-closed: dfw9n reproduced it, and fails before the fix and passes after.
-	- Closed: 20261127-104439
-
-- The day-to-day build image has no SVG pixbuf loader.
-	- ID: 2026110718100652
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261107-181006
-	- Opened by: t00mietum
-	- Target version: rc.1
-	- Steps to reproduce: run dd5df in the image and read its stderr.
-	- Incorrect behavior: GTK warns "Could not load a pixbuf from /org/gtk/libgtk/theme/Adwaita/assets/bullet-symbolic.svg" when the dialog draws a checked radio button, and any icon a theme has only as SVG is skipped.
-	- Expected behavior: SVG assets and icons draw as they do on a desktop.
-	- Actual cause: Dockerfile.dev gets librsvg2-2 through GTK but not librsvg2-common, which has the gdk-pixbuf loader.
-	- Actual fix: librsvg2-common is installed. The image's hash tag changes with it.
-	- Verified: 20261107, the rebuilt image has the loader, dd5df's stderr is clean in the sanitizer suite, and the plain suite passes, 241 OK. The whole sanitizer suite passes in it too, so the loader reports no leak of its own.
-	- Branch: chooserleak
-	- Test case: dd5df's stderr in the plain and sanitizer suites. There's no new test.
-	- Acceptance signoff: Self-closed: a container recipe gap with nothing on screen.
-	- Closed: 20261107-182700
-
-- The tests that skip off Linux and FreeBSD warn on the mac build about unused helpers and arguments.
-	- ID: 2026110808460051
-	- Type: Bug
-	- Status: Done
-	- Priority|Severity: Low
-	- Opened: 20261108-084600
-	- Opened by: t00mietum
-	- Target OS: macOS
-	- Target version: rc.1
-	- Steps to reproduce: a full run's private runner step, or a clang syntax check of the tests with `__linux__` undefined.
-	- Incorrect behavior: 75 warning lines over 22 tests, for unused parameter `argc` and `argv`, and unused helper functions and tables, in every test whose main skips with 77 off Linux and FreeBSD.
-	- Expected behavior: No stage warns.
-	- Actual cause: the skip is inside main, so the helpers above it and main's own arguments are compiled and never used there.
-	- Actual fix: the helpers are under the same guard, and the skip branch marks `argc` and `argv` used. test-nemo-connecting, test-nemo-list-expand-time, test-nemo-open-time and test-nemo-rename-photo already did this and were left alone.
-	- Verified: 20261108, the clang check with `__linux__` undefined gives 0 warning lines over the 201 test sources, from 75 before. The plain suite passes, 241 OK.
-	- Test case: none new. The private runner's mac build and lint-report pick up a new one.
-	- Acceptance signoff: Self-closed: compiler warnings with nothing on screen.
-	- Closed: 20261108-085000
-
-- dd42v can lose both links from a rar archive on Linux.
-	- ID: 2026101913111713
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Can't reproduce
-	- Needs local test suite run?: no. Passed 20261022 and 20261025.
-	- Priority|Severity: Low
-	- Opened: 20261019-131117
-	- Opened by: t00mietum
-	- Related IDs: 2026101916300276, 2026101310525452
-	- Target OS: Linux
-	- Target version: rc.2
-	- Incorrect behavior: in one full suite run on 20261019, dd42v failed one rar row with a password and links kept: `all.rar` listed `twin1.bin twin2.bin a.txt big.bin`, without `dir-link` and `file-link`. It passed alone right after. The box was loaded.
-	- Reproduced: No. dd42v ran 16 times at once at load 35, and listing each archive `rar` wrote again with `rar` didn't find any short one. All 780 passworded archives of the same files listed whole, so the random salt isn't it.
-	- Possible cause: the same libarchive limit as 2026101310525452, on a link target of 128 bytes or more, if a target there is still a whole path. It wasn't looked into.
-	- Progress log:
-		- 20261020: not the long target, since the test's links have short relative targets now. The listing is what the job writes when its first `rar` run, for the links alone, fails: it leaves the links out on purpose and logs "Links couldn't be kept", with what `rar` said. That line wasn't kept from the failed run, so the next one will say why. It was the same day and load as 2026101916300276, where `rar` also seems to have written an archive short.
-		- 20261021: the 20261020 reading was wrong. A crossed row that keeps links doesn't have a links-first run. Nothing is followed, so one `rar` run keeps them all. Only the dangling and link-choice rows take 2 runs. So "Links couldn't be kept" can't explain the listing.
-		- `rar` puts the 2 links last, after the files. Missing both is what a short write looks like, the same tail loss as 2026101916300276. It wasn't the long target or a crash, since there was no `rar` core dump or kernel line on 20261019. It wasn't the jail either, which came in after this run.
-		- Found on the way: a links-first run that failed for any reason dropped the links and said "It can't go in as a link with these options". That isn't true when the program itself failed.
-		- 20261025: dd42v passes in full run 1 of round1025, in the plain suite and the sanitizer stage.
-	- Actual cause: not found.
-	- Decisions:
-		- A failed links-first run fails the job with what `rar` or 7-Zip said, the same as the real run, and the originals stay. The plan already leaves out, with a warning, every link the options can't keep, so anything else is the program failing. Design doc updated.
-	- Actual fix: the job change above, in `arc-compress.c`. There's none yet for the flake itself. When a rar row's listing comes up short, the test now also prints what `rar` lists, so the next one says whether `rar` wrote it short or the library read it short.
-	- Test case: dd42v, its links-run-fails case, where `rar` fails only the links run. It fails on the old code, which finishes with the options warning, and passes with the fix.
-	- Verified: the 15 archive tests pass in the jailed runner, dd42v with 316 runs.
-	- Verified: 20261022, dd42v passes in the full Linux suite, the sanitizer suite, and the FreeBSD lane.
-	- Acceptance signoff: Self-closed: no rar row has come up short since 20261019, in the 17 kept run logs that ran dd42v. If one does, its listing says whether `rar` or the library came up short.
-	- Closed: 20261216-100451
-
 - Code review 20261128 item 8. Two windows lose each other's notes, emblems, custom icons, pins, and per-folder view settings.
 	- ID: 2026112815520008
 	- Type: Bug
@@ -17806,6 +18279,96 @@ Round target: rc.1
 	- Verified: 20261127, `cicd/win/lane.bash` on b29w at the round's head, with `NEMO_WIN_DESKTOP_LIST` naming one test and the item's gate args. wintest's session was disconnected, which reads as locked. The gate passed, the log shows the locked warning and `SKIP Desktop tests`, with no `PASS Desktop tests`, and the lane exited 0.
 	- Acceptance signoff: Self-closed: the item's own lane run on b29w showed SKIP for the step.
 	- Closed: 20261127-111938
+
+- On Windows, a folder's type list frees the info of each hidden dot-file twice, which can crash Properties.
+	- ID: 2026120321281108
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261203-212811
+	- Opened by: 2026120314354749
+	- Related IDs: 2026120314354749
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: on Windows, with dot-files hidden, open Properties on a folder that holds a file named with a leading dot.
+	- Incorrect behavior: the type list skips the dot-file and frees its info, then frees it again with the rest. The second free is a use after free.
+	- Expected behavior: each info is freed once.
+	- Reproduced: yes, 20261226, but not as filed. Under wine the list on Windows had the dot-file's type in it, and GLib logged an error for each file. With the names and flags asked for and nothing else changed, the second free showed for each dot-file there, and ddhtb crashed on Linux.
+	- Possible cause: `mime_list_one` in nemo-directory-async.c unrefs a skipped info, and its caller `mime_list_callback` unrefs every info. Inherited from upstream.
+	- Test case: dbnf4 Dot-file switch test, a folder with 20 dot-files and a text file: only the text file's type is listed, and GLib's object code logs nothing. ddhtb Share visits test, a hidden picture isn't in the type list, for POSIX.
+	- Closed reason: Done
+	- Actual cause:
+		- There were 2 faults, and one hid the other. `mime_list_one` freed a skipped file's info that its caller frees too. But on Windows the list never asked for names, so no dot-file was ever recognized, and the double free never ran. Every file in the folder logged a GLib error instead.
+	- Actual fix: only the caller frees the info. The type list asks for the name and the hidden and backup flags, as the item count does.
+	- Decisions:
+		- A hidden file is left out of the type list on every platform now, which goes past the double free. The skip test was always there for that, and the list a folder builds as it loads already leaves them out. Nothing on screen reads the list today, so nobody sees the difference.
+	- Swept: every caller of the skip test in nemo-directory-async.c. The item count and the deep count ask for the name and both flags, and neither frees an info it skips. The folder load asks for everything.
+	- Verified: 20261226, dbnf4 fails on the old code under wine, and again with only the names and flags added. ddhtb crashes with only those added. Both pass after. dbnf4 passes natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
+	- Branch: dec26-2026120321281108
+	- Commit: c7368e7b
+	- Acceptance signoff: Self-closed: dbnf4 fails before the fix and passes after, natively on b29w too.
+	- Closed: 20261226-124652
+
+- On Windows, an Open With custom command with a field code such as `%f` opens the file with its default program, not the command.
+	- ID: 2026120321044944
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261203-210449
+	- Opened by: 2026120315261902
+	- Related IDs: 2026120315261902
+	- Target OS: Windows
+	- Target version: rc.1
+	- Steps to reproduce: Open With, type `"C:\Program Files\Viewer\viewer.exe" %f` in the custom command box, and press OK.
+	- Incorrect behavior: the file opens in its default program. `needs_the_shell` in `nemo-associations-win32.c` reads any `%` followed by a letter other than `l` as a verb only the shell can run, so the file goes to `nemo_launch_win32_open_path`.
+	- Expected behavior: the command runs with the file in place of `%f`, as on Linux, or the box says the field code isn't taken there.
+	- Reproduced: yes, 20261226, under wine. A command with `%f`, `%F`, or `%u` never started, and the file went to the shell to open by its type.
+	- Test case: ddqm2 Launch environment win32 test: each of the 4 codes, a quoted one, and one beside `%c` or `%i` start the program with the file, and with 2 files `%F` starts it once and `%f` twice. dbxjs File associations test: what each code becomes, `%%f`, a longer name such as `%full%`, and the default set from such a command.
+	- Closed reason: Done
+	- Actual cause:
+		- Any `%` and a letter other than `l` was taken for something only the shell can fill in. "Set as default" didn't know the field codes either, and added a `"%1"` after them, so the file would have been given twice.
+	- Actual fix: `%f`, `%F`, `%u`, and `%U` stand for the file, as `%1` does. `%F` and `%U` give every selected file to one start. The other field codes are dropped, as `%2` is. "Set as default" keeps the command as typed.
+	- Decisions:
+		- All 4 codes give a path, `%u` and `%U` too, since a Windows program opens paths. The bulk rename tool gets paths there for the same reason.
+		- `%d`, `%D`, `%i`, and `%v` mean something to the shell as well, so a command with one of those and none of the 4 file codes still goes to the shell. `%c` is dropped, where Linux gives the program's name.
+		- A code counts only on its own, so a `%NAME%` is left as it was.
+		- A very long `%F` list is split over more than one start, since Windows caps a command line at 32767 characters.
+	- Swept: every place that reads a `%` in an Open With command: the launch, the line it builds, "Set as default", and the print verb filter, which only looks for `%2`. The sorted image list in nemo-mime-actions.c already looks for `%F` and `%U`, and now gets its one start on Windows.
+	- Verified: 20261226, ddqm2's and dbxjs's new checks fail on the old code under wine and pass after. Both tests pass natively on b29w. The format and lint quick run passes, and gcc's and clang's analyzers report nothing on the changed files.
+	- Branch: dec26-2026120321281108
+	- Commit: c7368e7b
+	- Acceptance signoff: Self-closed: ddqm2 and dbxjs fail before the fix and pass after, natively on b29w.
+	- Closed: 20261226-124652
+
+- Code review 20261128 item 63. After a switch of view type, the folder bars still use the old view, so "More info" in the scripts or actions folder crashes and Restore in the trash does nothing.
+	- ID: 2026112815520063
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261128-155200
+	- Opened by: code review 20261128
+	- Parent ID: 2026112815520000
+	- Target version: rc.1
+	- Steps to reproduce: open the scripts folder in the icon view, press Ctrl+1, and click More info. Or open the trash, Ctrl+A, Ctrl+1, then Restore.
+	- Incorrect behavior: the first crashes. The second logs a critical and restores nothing.
+	- Expected behavior: no crash, and Restore restores the selection.
+	- Reproduced: yes, 20261128, Linux.
+	- Actual cause: the bars are made again only when the location changes. A view type switch replaces the view and keeps the location, so the bars keep a pointer to the freed view.
+	- Origin: inherited from upstream 6.6.4. Not seen by an earlier round. Confirmed.
+	- Sweep: the thumbnail problem bar has the same pattern.
+	- Note: handlers and pointers that outlive their view have now come back 5 times: 20260919 items 3 and 10, 20260928 item 22, 2026112309242601, and this round's items 63, 64, 66, 81, 104, and 113.
+	- Actual fix: the 3 bars keep the tab they're in, and ask it for its current view each time. The tab says when a new view is in, so the trash bar's Restore button follows the new view's selection.
+	- Decisions:
+		- The bars aren't made again on a switch. That would also ask the extensions and the mount for theirs again, and the bars would blink.
+		- design.md "Handlers on settings groups" now has the rule for a stored pointer to a view, since the table there covers only handlers.
+	- Swept: the trash bar, the scripts, actions, and templates bar, and the thumbnail problem bar. The media bar doesn't use a view. A search of `src/` and `libnemo-private/` for stored view pointers finds no other widget outside the view with one, except the tree, whose pointer is weak. The structs in nemo-view.c, nemo-view-dnd.c and nemo-list-view.c belong to a view's own jobs and menus, and weren't part of this.
+	- Test case: dh59p, Folder bars after a view switch test. It switches the view in a stand-in trash and in the scripts folder, then uses the bar's button. The thumbnail problem bar has no test, since it never shows for root, which the tests run as.
+	- Verified: dh59p fails before the fix, with Restore's button not following the selection and a crash on More info, and passes after. dg28b, dftx0, de55s, dd26k, ddmb5, and dcrvs pass. The format and lint gate passes, and neither analyzer reports anything on the changed files.
+	- Branch: dec26-2026112815520063
+	- Commit: 32aecef0
+	- Acceptance signoff: Self-closed: dh59p.
+	- Closed: 20261226-143051
 
 - The tree's sub-folder check and a folder's type list follow every link in a folder, so a link onto a network share goes to the share.
 	- ID: 2026120314354749
@@ -18384,6 +18947,84 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: nothing left behind in 876 runs, or in any native gate since the retry went in.
 	- Closed: 20261117-095337
 
+- The Move to and Copy to choosers can act on a view that is already gone.
+	- ID: 2026112309242601
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261123-092426
+	- Opened by: t00mietum
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce: open Move to or Copy to from a file's menu, close the tab or window behind the chooser, then pick a folder.
+	- Incorrect behavior: `browse_move_to_response_cb` and `browse_copy_to_response_cb` in nemo-view.c get the view as a plain pointer and use it after it may have been freed.
+	- Expected behavior: the chooser closes with its view, or the answer is dropped when the view is gone.
+	- Reproduced: 20261126, on Linux. With a tab closed under it, each chooser stayed up, still holding the view.
+	- Possible cause: the extract-to chooser had the same fault and no longer needs the view. These 2 do, so they need a weak ref, or the chooser destroyed with the view.
+	- Actual cause: the choosers aren't modal, and nothing tied them to the view they answer to. Select items matching had the same fault. It closed with the window rather than with its tab.
+	- Actual fix: each of the 3 dialogs closes when its view is destroyed, through one helper in nemo-view.c.
+	- Decisions:
+		- The dialog closes with the view, rather than staying up and dropping the answer, since a pick that does nothing would surprise more than a dialog that goes with its tab.
+		- The answer still needs the view, unlike extract to, since the move or copy selects what it made there and records the undo.
+		- A view is also replaced when the view type changes, Ctrl+1 to Ctrl+4, so an open dialog closes then too.
+	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Of those given a view or slot, only these 3 were left. Extract to, Open with, and Connect to server don't hold the view.
+	- Verified: 20261126, dftx0 fails on the code before the fix, 3 of its 4 checks, and passes after. dfsky still passes. gcc's and clang's analyzers are clean on the 3 changed .c files.
+	- Branch: nov26
+	- Commit: dbed3cb2
+	- Test case: dftx0, Dialogs close with their tab test: Move to, Copy to and Select items matching each close with their tab, and Move to stays up when another tab closes. It runs on Linux and FreeBSD only.
+	- Acceptance signoff: Self-closed: dftx0 failed before the fix and passes after.
+	- Closed: 20261126-104415
+
+- The metadata store can lose a damaged `metadata.json` when setting it aside fails.
+	- ID: 2026112309242602
+	- Type: Bug
+	- Status: Closed
+	- Priority|Severity: Avg
+	- Opened: 20261123-092426
+	- Opened by: t00mietum
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce: a `metadata.json` that doesn't parse, in a folder where the rename to `metadata.json.bad` fails.
+	- Incorrect behavior: the `g_rename` in nemo-metadata-store.c isn't checked, so the next save writes an empty store over the only copy of every folder's view, zoom, sort and layout.
+	- Expected behavior: The damaged file is never written over.
+	- Reproduced: 20261126, by the new test with a folder already named `metadata.json.bad` in the way. The next save wrote over the damaged file.
+	- Possible cause: nothing handles a failed rename. A fix needs a choice of what to do then, such as copying the file aside, or refusing to save until restart.
+	- Test case: dftxa `test-nemo-metadata-store aside-fails`. It failed before the fix and passes after. da8qa still passes.
+	- Closed reason: Done
+	- Actual cause: the rename's result was dropped, so a failed move left the damaged file in place and the empty store was saved over it.
+	- Decisions: when the move fails, the store stops saving until restart and says so in the warning. Changes stay in memory for the run. A copy aside was left out, since whatever stops the move, such as a locked file or the folder in the way, usually stops the copy too, and that would leave the same hole.
+	- Actual fix: the rename is checked. On failure the store won't save for the rest of the run, so the damaged file stays as it was. The warning now says which of the 2 happened.
+	- Swept: every other `g_rename` in source/ checks its result. The same class of bug in `bookmark-metadata`, which has no set-aside at all, is 2026112610550134.
+	- Branch: nov26
+	- Commit: 6bc083d3
+	- Acceptance signoff: Self-closed: the fix does what the item asked, and dftxa pins it.
+	- Closed: 20261126-105600
+
+- The favorites metadata calls hold a lock across a settings signal.
+	- ID: 2026112309242603
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Avg
+	- Opened: 20261123-092426
+	- Opened by: t00mietum
+	- Target OS: All
+	- Steps to reproduce: set or remove a `favorites:///` attribute while a handler on the favorites metadata key reads the metadata back.
+	- Incorrect behavior: `remove_root_metadata` and its siblings in nemo-favorite-vfs-file.c call `nemo_config_set_strv` inside `G_LOCK (settings)`. The change signal goes out right away, so a handler that takes the same lock hangs the app.
+	- Expected behavior: the lock is let go before the settings change.
+	- Reproduced: 20261126, by the new test, with a handler on the main thread that reads the root's metadata back. Setting a value hung.
+	- Target version: rc.1
+	- Actual cause: both writers held the lock from the read through the set, and the change goes out to handlers on the main thread before the set returns. The read path takes the same lock, which isn't recursive.
+	- Actual fix: the settings lock now covers only the read. A second lock, recursive and not taken by readers, keeps 2 writers from losing one's change.
+	- Decisions: the writers stay serialized, rather than only dropping the lock before the set, since a set from a worker thread and one from the main thread could otherwise each write back a list without the other's row.
+	- Swept: the 3 places in nemo-favorite-vfs-file.c that take the lock: the read in query_info, which never sets, and the 2 writers, both fixed. nemo-favorites.c already lets go of its list lock before its set.
+	- Test case: db9wp `test-nemo-favorites metadata-reentry`. It hung before the fix, and passes after.
+	- Branch: nov26
+	- Commit: 318d889e
+	- Acceptance signoff: Self-closed: db9wp failed before the fix and passes after.
+	- Closed: 20261126-110534
+
 - When moving a bookmark with the mouse, it should give some kind of indication of where it's going to go *between*.
 	- ID: 2026101613053686
 	- Type: Enhancement
@@ -18690,6 +19331,37 @@ Round target: rc.1
 	- Commit: 521e7124
 	- Acceptance signoff: Self-closed: dd5df's new check fails without the change and passes with it.
 	- Closed: 20261123-130250
+
+- dd42v can lose both links from a rar archive on Linux.
+	- ID: 2026101913111713
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Can't reproduce
+	- Needs local test suite run?: no. Passed 20261022 and 20261025.
+	- Priority|Severity: Low
+	- Opened: 20261019-131117
+	- Opened by: t00mietum
+	- Related IDs: 2026101916300276, 2026101310525452
+	- Target OS: Linux
+	- Target version: rc.2
+	- Incorrect behavior: in one full suite run on 20261019, dd42v failed one rar row with a password and links kept: `all.rar` listed `twin1.bin twin2.bin a.txt big.bin`, without `dir-link` and `file-link`. It passed alone right after. The box was loaded.
+	- Reproduced: No. dd42v ran 16 times at once at load 35, and listing each archive `rar` wrote again with `rar` didn't find any short one. All 780 passworded archives of the same files listed whole, so the random salt isn't it.
+	- Possible cause: the same libarchive limit as 2026101310525452, on a link target of 128 bytes or more, if a target there is still a whole path. It wasn't looked into.
+	- Progress log:
+		- 20261020: not the long target, since the test's links have short relative targets now. The listing is what the job writes when its first `rar` run, for the links alone, fails: it leaves the links out on purpose and logs "Links couldn't be kept", with what `rar` said. That line wasn't kept from the failed run, so the next one will say why. It was the same day and load as 2026101916300276, where `rar` also seems to have written an archive short.
+		- 20261021: the 20261020 reading was wrong. A crossed row that keeps links doesn't have a links-first run. Nothing is followed, so one `rar` run keeps them all. Only the dangling and link-choice rows take 2 runs. So "Links couldn't be kept" can't explain the listing.
+		- `rar` puts the 2 links last, after the files. Missing both is what a short write looks like, the same tail loss as 2026101916300276. It wasn't the long target or a crash, since there was no `rar` core dump or kernel line on 20261019. It wasn't the jail either, which came in after this run.
+		- Found on the way: a links-first run that failed for any reason dropped the links and said "It can't go in as a link with these options". That isn't true when the program itself failed.
+		- 20261025: dd42v passes in full run 1 of round1025, in the plain suite and the sanitizer stage.
+	- Actual cause: not found.
+	- Decisions:
+		- A failed links-first run fails the job with what `rar` or 7-Zip said, the same as the real run, and the originals stay. The plan already leaves out, with a warning, every link the options can't keep, so anything else is the program failing. Design doc updated.
+	- Actual fix: the job change above, in `arc-compress.c`. There's none yet for the flake itself. When a rar row's listing comes up short, the test now also prints what `rar` lists, so the next one says whether `rar` wrote it short or the library read it short.
+	- Test case: dd42v, its links-run-fails case, where `rar` fails only the links run. It fails on the old code, which finishes with the options warning, and passes with the fix.
+	- Verified: the 15 archive tests pass in the jailed runner, dd42v with 316 runs.
+	- Verified: 20261022, dd42v passes in the full Linux suite, the sanitizer suite, and the FreeBSD lane.
+	- Acceptance signoff: Self-closed: no rar row has come up short since 20261019, in the 17 kept run logs that ran dd42v. If one does, its listing says whether `rar` or the library came up short.
+	- Closed: 20261216-100451
 
 - Code review 20261128 item 121. Closing Properties while its image chooser is open can use the freed window.
 	- ID: 2026112815520121
@@ -19011,116 +19683,6 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: it passed alone right after, and in every sanitizer run log since.
 	- Closed: 20261117-095337
 
-- Write a long list in the settings file one `- ` item per line, not in brackets.
-	- ID: 2026110911301888
-	- Type: Enhancement
-	- Status: Closed
-	- Closed reason: Done
-	- Priority|Severity: Low
-	- Opened: 20261109-113018
-	- Opened by: t00mietum
-	- Related IDs: 2026110911251998
-	- Target version: rc.1
-	- Requirements:
-		- A list that won't fit on one short line, such as `favorites`, is written stacked, one `- ` item per line. Brackets are for short lists.
-		- A list already stacked in the file stays stacked, as it does now.
-	- Possible cause: SHCL 3.0.0-beta1 has no way for a setter to ask for the stacked form. `shcl_set_string_array` keeps a list stacked when the file already had it that way, and writes a new one in brackets. It's a missing capability rather than a wrong answer.
-		- Smallest case: parse `state:\n\tfirst-run-done: true\n`, set `favorites` to 3 strings, and the canonical text has `favorites: ["...", "...", "..."]`. The same set on a file that has `favorites:` with `- ` items under it writes them stacked.
-	- Progress log:
-		- 20261109: the Windows dogfood settings file's favorites were stacked by hand, and the app's saves keep them that way.
-	- Decisions:
-		- The app works around it until SHCL has a setter for it. At each save, a list line over 80 bytes past its indent gets a stacked stand-in, the real items are set over it, and SHCL writes them. The result is kept only when every key reads as before and no other line changed. Otherwise the list stays in brackets.
-		- It applies to any long list in the file at a save, not only one changed in the app, since the app writes the whole file.
-		- A long list with a comment after it on the same line stays in brackets, so the comment stays where it was.
-		- A stacked list stays stacked however short it gets, as SHCL already does.
-	- Note: an SHCL patch that adds a call to ask for the stacked form is drafted. Once SHCL takes it, the stand-in goes.
-	- Verified: 20261125, Linux: dav3s fails with the stand-in turned off and passes with it. dc8tz, ddez6, ddf4w, ddqa7, dbfh8, db9wp, dfpt0 and dbsx7 pass. The lint gate passed. clang's analyzer finds nothing in the 2 changed C files, and gcc's nothing in the test file.
-	- Swept: the one save path, `save_now`, writes the file. `known_keys_only` and the dev-format conversion build text that the next save writes, so they get the same layout.
-	- Branch: nov25-2026110911301888
-	- Commit: f728bca6
-	- Test case: dav3s, Config store test: `test_long_list_stacked`, a long favorites list with quotes, a comma, brackets and a leading `-` in items, written stacked and read back, a short list kept in brackets, and a stacked list read from the file staying stacked when set long and then short.
-	- Upstream: SHCL 2026112517314397 (20261125), a setter for the stacked form. Once it's in, `stack_long_lists` can go.
-	- Acceptance signoff: Self-closed: dav3s fails without the change and passes with it.
-	- Closed: 20261125-135028
-
-- The Move to and Copy to choosers can act on a view that is already gone.
-	- ID: 2026112309242601
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Priority|Severity: Avg
-	- Opened: 20261123-092426
-	- Opened by: t00mietum
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce: open Move to or Copy to from a file's menu, close the tab or window behind the chooser, then pick a folder.
-	- Incorrect behavior: `browse_move_to_response_cb` and `browse_copy_to_response_cb` in nemo-view.c get the view as a plain pointer and use it after it may have been freed.
-	- Expected behavior: the chooser closes with its view, or the answer is dropped when the view is gone.
-	- Reproduced: 20261126, on Linux. With a tab closed under it, each chooser stayed up, still holding the view.
-	- Possible cause: the extract-to chooser had the same fault and no longer needs the view. These 2 do, so they need a weak ref, or the chooser destroyed with the view.
-	- Actual cause: the choosers aren't modal, and nothing tied them to the view they answer to. Select items matching had the same fault. It closed with the window rather than with its tab.
-	- Actual fix: each of the 3 dialogs closes when its view is destroyed, through one helper in nemo-view.c.
-	- Decisions:
-		- The dialog closes with the view, rather than staying up and dropping the answer, since a pick that does nothing would surprise more than a dialog that goes with its tab.
-		- The answer still needs the view, unlike extract to, since the move or copy selects what it made there and records the undo.
-		- A view is also replaced when the view type changes, Ctrl+1 to Ctrl+4, so an open dialog closes then too.
-	- Swept: every "response" handler under `source/src` and `source/libnemo-private`. Of those given a view or slot, only these 3 were left. Extract to, Open with, and Connect to server don't hold the view.
-	- Verified: 20261126, dftx0 fails on the code before the fix, 3 of its 4 checks, and passes after. dfsky still passes. gcc's and clang's analyzers are clean on the 3 changed .c files.
-	- Branch: nov26
-	- Commit: dbed3cb2
-	- Test case: dftx0, Dialogs close with their tab test: Move to, Copy to and Select items matching each close with their tab, and Move to stays up when another tab closes. It runs on Linux and FreeBSD only.
-	- Acceptance signoff: Self-closed: dftx0 failed before the fix and passes after.
-	- Closed: 20261126-104415
-
-- The metadata store can lose a damaged `metadata.json` when setting it aside fails.
-	- ID: 2026112309242602
-	- Type: Bug
-	- Status: Closed
-	- Priority|Severity: Avg
-	- Opened: 20261123-092426
-	- Opened by: t00mietum
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce: a `metadata.json` that doesn't parse, in a folder where the rename to `metadata.json.bad` fails.
-	- Incorrect behavior: the `g_rename` in nemo-metadata-store.c isn't checked, so the next save writes an empty store over the only copy of every folder's view, zoom, sort and layout.
-	- Expected behavior: The damaged file is never written over.
-	- Reproduced: 20261126, by the new test with a folder already named `metadata.json.bad` in the way. The next save wrote over the damaged file.
-	- Possible cause: nothing handles a failed rename. A fix needs a choice of what to do then, such as copying the file aside, or refusing to save until restart.
-	- Test case: dftxa `test-nemo-metadata-store aside-fails`. It failed before the fix and passes after. da8qa still passes.
-	- Closed reason: Done
-	- Actual cause: the rename's result was dropped, so a failed move left the damaged file in place and the empty store was saved over it.
-	- Decisions: when the move fails, the store stops saving until restart and says so in the warning. Changes stay in memory for the run. A copy aside was left out, since whatever stops the move, such as a locked file or the folder in the way, usually stops the copy too, and that would leave the same hole.
-	- Actual fix: the rename is checked. On failure the store won't save for the rest of the run, so the damaged file stays as it was. The warning now says which of the 2 happened.
-	- Swept: every other `g_rename` in source/ checks its result. The same class of bug in `bookmark-metadata`, which has no set-aside at all, is 2026112610550134.
-	- Branch: nov26
-	- Commit: 6bc083d3
-	- Acceptance signoff: Self-closed: the fix does what the item asked, and dftxa pins it.
-	- Closed: 20261126-105600
-
-- The favorites metadata calls hold a lock across a settings signal.
-	- ID: 2026112309242603
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Priority|Severity: Avg
-	- Opened: 20261123-092426
-	- Opened by: t00mietum
-	- Target OS: All
-	- Steps to reproduce: set or remove a `favorites:///` attribute while a handler on the favorites metadata key reads the metadata back.
-	- Incorrect behavior: `remove_root_metadata` and its siblings in nemo-favorite-vfs-file.c call `nemo_config_set_strv` inside `G_LOCK (settings)`. The change signal goes out right away, so a handler that takes the same lock hangs the app.
-	- Expected behavior: the lock is let go before the settings change.
-	- Reproduced: 20261126, by the new test, with a handler on the main thread that reads the root's metadata back. Setting a value hung.
-	- Target version: rc.1
-	- Actual cause: both writers held the lock from the read through the set, and the change goes out to handlers on the main thread before the set returns. The read path takes the same lock, which isn't recursive.
-	- Actual fix: the settings lock now covers only the read. A second lock, recursive and not taken by readers, keeps 2 writers from losing one's change.
-	- Decisions: the writers stay serialized, rather than only dropping the lock before the set, since a set from a worker thread and one from the main thread could otherwise each write back a list without the other's row.
-	- Swept: the 3 places in nemo-favorite-vfs-file.c that take the lock: the read in query_info, which never sets, and the 2 writers, both fixed. nemo-favorites.c already lets go of its list lock before its set.
-	- Test case: db9wp `test-nemo-favorites metadata-reentry`. It hung before the fix, and passes after.
-	- Branch: nov26
-	- Commit: 318d889e
-	- Acceptance signoff: Self-closed: db9wp failed before the fix and passes after.
-	- Closed: 20261126-110534
-
 - A huge file cache size in settings is undefined behavior.
 	- ID: 2026112309242604
 	- Type: Bug
@@ -19201,6 +19763,61 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dbj6x and dbj6w cover it.
 	- Closed: 20261126-115732
 
+- Write a long list in the settings file one `- ` item per line, not in brackets.
+	- ID: 2026110911301888
+	- Type: Enhancement
+	- Status: Closed
+	- Closed reason: Done
+	- Priority|Severity: Low
+	- Opened: 20261109-113018
+	- Opened by: t00mietum
+	- Related IDs: 2026110911251998
+	- Target version: rc.1
+	- Requirements:
+		- A list that won't fit on one short line, such as `favorites`, is written stacked, one `- ` item per line. Brackets are for short lists.
+		- A list already stacked in the file stays stacked, as it does now.
+	- Possible cause: SHCL 3.0.0-beta1 has no way for a setter to ask for the stacked form. `shcl_set_string_array` keeps a list stacked when the file already had it that way, and writes a new one in brackets. It's a missing capability rather than a wrong answer.
+		- Smallest case: parse `state:\n\tfirst-run-done: true\n`, set `favorites` to 3 strings, and the canonical text has `favorites: ["...", "...", "..."]`. The same set on a file that has `favorites:` with `- ` items under it writes them stacked.
+	- Progress log:
+		- 20261109: the Windows dogfood settings file's favorites were stacked by hand, and the app's saves keep them that way.
+	- Decisions:
+		- The app works around it until SHCL has a setter for it. At each save, a list line over 80 bytes past its indent gets a stacked stand-in, the real items are set over it, and SHCL writes them. The result is kept only when every key reads as before and no other line changed. Otherwise the list stays in brackets.
+		- It applies to any long list in the file at a save, not only one changed in the app, since the app writes the whole file.
+		- A long list with a comment after it on the same line stays in brackets, so the comment stays where it was.
+		- A stacked list stays stacked however short it gets, as SHCL already does.
+	- Note: an SHCL patch that adds a call to ask for the stacked form is drafted. Once SHCL takes it, the stand-in goes.
+	- Verified: 20261125, Linux: dav3s fails with the stand-in turned off and passes with it. dc8tz, ddez6, ddf4w, ddqa7, dbfh8, db9wp, dfpt0 and dbsx7 pass. The lint gate passed. clang's analyzer finds nothing in the 2 changed C files, and gcc's nothing in the test file.
+	- Swept: the one save path, `save_now`, writes the file. `known_keys_only` and the dev-format conversion build text that the next save writes, so they get the same layout.
+	- Branch: nov25-2026110911301888
+	- Commit: f728bca6
+	- Test case: dav3s, Config store test: `test_long_list_stacked`, a long favorites list with quotes, a comma, brackets and a leading `-` in items, written stacked and read back, a short list kept in brackets, and a stacked list read from the file staying stacked when set long and then short.
+	- Upstream: SHCL 2026112517314397 (20261125), a setter for the stacked form. Once it's in, `stack_long_lists` can go.
+	- Acceptance signoff: Self-closed: dav3s fails without the change and passes with it.
+	- Closed: 20261125-135028
+
+- The affirmative half of the "Nemo Anywhere" selection model.
+	- ID: 2026102019174514
+	- Type: Enhancement
+	- Status: Deferred
+	- Priority|Severity: Avg
+	- Target version: TBD
+	- Opened: 20261020-191745
+	- Opened by: t00mietum
+	- Parent ID: 2026101816495208
+	- Prereq IDs: 2026102019174477
+	- Related IDs: 2026102019174440
+	- Target OS: All
+	- Requirements:
+		- Everything under "Off removes" in the design doc, behind the switch, with its own tests.
+		- The checkbox under the dropdown, shown only while Nemo Anywhere is picked. Off by default.
+		- The "Switch on" column of the wording table.
+	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
+	- Decisions:
+		- Punted: only its switch and the places it plugs into go in for now, under 2026102019174477.
+	- Progress log:
+		- 20261020: opened.
+	- Test case: none yet.
+
 - Settings: sub-tabs don't list on the left until the parent tab is activated.
 	- ID: 2026101417352262
 	- Type: Enhancement
@@ -19277,68 +19894,6 @@ Round target: rc.1
 	- Test case: rjprdfjb, Session bus cleanup win32 test, Windows only. It starts the given bus exe the way GLib does, with TEMP pointed at a scratch folder. Then 2 clients queue on the app's name, the first leaves and the second gets the name. Once the bus ends nothing may be left in TEMP. Then a bus is killed, and the next one has to clear what it left. It's commented out since 20261009, with the stand-in gone. ddqdq checks no bus starts at all.
 	- Closed: 20261009-122647
 
-- Add keyboard shortcut names and key names to Find.
-	- ID: 2026112610132104
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Target version: rc.2
-	- Test case: none yet.
-
-- Different and more subtle color for mouse highlight row.
-	- ID: 2026112610132118
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Target version: rc.2
-	- Test case: none yet.
-
-- Settings: "Advanced" tab should always be the last.
-	- ID: 2026112610132131
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Related IDs: 2026102018234906, 2026102018234905
-	- Target version: rc.2
-	- Test case: none yet.
-
-- Compression: Option to reveal the password.
-	- ID: 2026112610132144
-	- Type: Enhancement
-	- Status: Queued
-	- Opened: 20261126-101321
-	- Opened by: t00mietum
-	- Target version: rc.2
-	- Requirements:
-		- Always off on new dialog.
-	- Test case: none yet.
-
-- The affirmative half of the "Nemo Anywhere" selection model.
-	- ID: 2026102019174514
-	- Type: Enhancement
-	- Status: Deferred
-	- Priority|Severity: Avg
-	- Target version: TBD
-	- Opened: 20261020-191745
-	- Opened by: t00mietum
-	- Parent ID: 2026101816495208
-	- Prereq IDs: 2026102019174477
-	- Related IDs: 2026102019174440
-	- Target OS: All
-	- Requirements:
-		- Everything under "Off removes" in the design doc, behind the switch, with its own tests.
-		- The checkbox under the dropdown, shown only while Nemo Anywhere is picked. Off by default.
-		- The "Switch on" column of the wording table.
-	- Design: [20261020-103804_behavior-models.md](design_docs/20261020-103804_behavior-models.md), "The affirmative switch".
-	- Decisions:
-		- Punted: only its switch and the places it plugs into go in for now, under 2026102019174477.
-	- Progress log:
-		- 20261020: opened.
-	- Test case: none yet.
-
 ## Old format
 
 ### Bugs
@@ -19385,8 +19940,8 @@ Round target: rc.1
 	- Opened: 20260925-122815
 	- Target version: rc.1
 	- Design: [20260930-150859_delete_guard.md](design_docs/20260930-150859_delete_guard.md), for the test guard.
-	- The delete test guard stays in as a preference setting. (But off in code.) The changelog and the release notes point it out, and say where to turn it off.
-	- Note: at rc.2 the setting's default goes to off. The test guard stays in the code.
+	- The delete test guard stays in as a preference setting. (But off in code.) The changelog and the release notes point it out, and say where to turn it on.
+	- Note: the setting's default is off since 20261226, under 2026120719440337, rather than at rc.2. The test guard stays in the code.
 	- Note: the changelog's vNEXT section is missing most of the work since beta2, such as Compress and Extract, the crash reporter, the delete protections, and tab move.
 	- Note: `main` still has the installers from 20260804. Their stable channel asks for the latest stable release, which doesn't exist yet, so the README one-liners fail until this cut.
 	- Test case: none, release step.
