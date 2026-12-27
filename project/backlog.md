@@ -8959,6 +8959,7 @@ Round target: rc.1
 		- A 7z or a rar with a password can't be checked now, so the box is grayed for both and the originals stay. Options: go by the list alone as before, have 7-Zip or rar test its own archive, or refuse. The first leaves the data unread, and the design rejects the second. If it's wrong, those originals are deleted by hand until one condition is changed.
 		- A link kept as a link is still only checked for being there.
 		- It takes longer. A folder of 256 MB took 0.3 to 0.7 seconds as zip, tar, tar.gz, and 7z, where the list took 0.1 or less. A rar took 1.7 seconds, and a solid one with access times went from 1.5 to 3.4. An archive of 44,000 small entries went from 0.4 to 0.7. The job's bar shows it.
+		- 20261226: a 7z or rar with a password stays refused, with the box grayed. Its originals may be the only good copy.
 	- Actual fix: once the names and sizes match, all of the archive's data is read, and each selected file's is compared with the original. The first one that differs or can't be read keeps the originals, and the message names it.
 	- Against: 2026101310525352, which let the originals of a 7z with a password go when it kept no links. The library can't unlock that data, so the check can't read it.
 	- Swept: a rar's duplicates and hard links, which have no data of their own, are compared through the file they name. The check and the extract job now read an archive through the same code. The check of the dialog's box and the job's go by one rule.
@@ -16459,6 +16460,7 @@ Round target: rc.1
 	- Test case: in dd42v, Archive option combinations, the rows with a 7z, a password, and links kept say why the originals stay, and check_locked_plain archives plain files and a folder without any link under the same options and deletes them. In dbj83, Archive job test, check_predicate checks the rule for 7z, zip, Store, and Follow. In dd5dm, Compress dialog height test, probe_locked_links checks that the box grays with a link or folder selected and stays with plain files.
 	- Acceptance signoff: Self-closed: the design rejects checking with the program that wrote the archive, so saying so up front is the only way left. dd42v, dbj83 and dd5dm test it.
 	- Closed: 20261016-130621
+	- Note: 20261226: superseded in part by 2026112815520122. A 7z with a password always keeps its originals now, since its data can't be read back to check it.
 
 - Extracting a rar whose link has a target of 128 bytes or more stops at that link.
 	- ID: 2026101312094706
