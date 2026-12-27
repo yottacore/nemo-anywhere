@@ -46,14 +46,25 @@ void nemo_clipboard_clear_if_colliding_uris    (GtkWidget          *widget,
 						    const GList        *item_uris,
 						    GdkAtom             copied_files_atom);
 GtkClipboard* nemo_clipboard_get                (GtkWidget          *widget);
-/* Use these to read copied files, which GTK on macOS can't read back. */
+/* Reads copied files too, which GTK on macOS can't read back. */
 GtkSelectionData* nemo_clipboard_wait_for_contents
 						   (GtkClipboard       *clipboard,
 						    GdkAtom             target);
-void nemo_clipboard_request_contents            (GtkClipboard       *clipboard,
-						    GdkAtom             target,
-						    GtkClipboardReceivedFunc callback,
+
+/* A reply can come long after the widget that asked has closed. These two drop it then, so a callback always has a live owner. user_data is freed with free_data either way. contents reads copied files too. */
+typedef void (* NemoClipboardContentsFunc)      (GtkWidget          *owner,
+						    GtkSelectionData   *data,
 						    gpointer            user_data);
+typedef void (* NemoClipboardTargetsFunc)       (GtkWidget          *owner,
+						    GdkAtom            *targets,
+						    int                 n_targets);
+void nemo_clipboard_request_contents            (GtkWidget          *owner,
+						    GdkAtom             target,
+						    NemoClipboardContentsFunc callback,
+						    gpointer            user_data,
+						    GDestroyNotify      free_data);
+void nemo_clipboard_request_targets             (GtkWidget          *owner,
+						    NemoClipboardTargetsFunc callback);
 void nemo_clipboard_set_text                    (GtkWidget          *widget,
 						    const char         *text);
 /* Put a cut or copy of @files (a NemoFile list) on the clipboard, and remember

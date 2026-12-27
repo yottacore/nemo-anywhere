@@ -389,8 +389,7 @@ show_dialog (gpointer _data)
 	   would otherwise take the focus and select all of itself. */
 	eel_dialog_set_default (GTK_DIALOG (dialog), GTK_RESPONSE_CANCEL);
 
-	response = gtk_dialog_run (GTK_DIALOG (dialog));
-	gtk_widget_destroy (dialog);
+	response = eel_dialog_ask (GTK_DIALOG (dialog), NULL);
 
 	g_mutex_lock (&data->lock);
 	data->go_ahead = (response == GTK_RESPONSE_OK);

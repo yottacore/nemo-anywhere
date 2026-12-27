@@ -506,7 +506,8 @@ nemo_link_choice_ask (GtkWindow            *parent,
 	gtk_box_pack_start (GTK_BOX (area), box, FALSE, FALSE, 6);
 	gtk_widget_show_all (box);
 
-	response = gtk_dialog_run (GTK_DIALOG (dialog));
+	/* No owner: the job goes on after its window closes. */
+	response = eel_dialog_run (&dialog, NULL);
 
 	if (response == GTK_RESPONSE_OK) {
 		for (i = 0; i < used; i++) {
@@ -514,7 +515,7 @@ nemo_link_choice_ask (GtkWindow            *parent,
 		}
 	}
 
-	gtk_widget_destroy (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return response == GTK_RESPONSE_OK;
 }
@@ -932,7 +933,7 @@ confirm_hardlinks (GtkWindow *parent, int n_files)
 	GtkWidget *box, *grid, *label, *area;
 	GList *children;
 	PangoFontMetrics *metrics;
-	int line, response;
+	int line;
 	guint i;
 
 	dialog = eel_create_question_dialog (
@@ -991,10 +992,7 @@ confirm_hardlinks (GtkWindow *parent, int n_files)
 	gtk_box_pack_start (GTK_BOX (area), box, FALSE, FALSE, line / 2);
 	gtk_widget_show_all (box);
 
-	response = gtk_dialog_run (dialog);
-	gtk_widget_destroy (GTK_WIDGET (dialog));
-
-	return response == GTK_RESPONSE_OK;
+	return eel_dialog_ask (dialog, GTK_WIDGET (parent)) == GTK_RESPONSE_OK;
 }
 
 static void
@@ -1130,13 +1128,14 @@ add_note (GtkBox *box, const char *text)
 }
 
 gboolean
-nemo_link_options_ask (GtkWindow       *parent,
+nemo_link_options_ask (GtkWidget       *asker,
                        GFile           *destination,
                        int              n_folders,
                        int              n_files,
                        gboolean         say_where,
                        NemoLinkOptions *options)
 {
+	GtkWindow *parent = asker != NULL ? GTK_WINDOW (gtk_widget_get_ancestor (asker, GTK_TYPE_WINDOW)) : NULL;
 	MakeLinkDialog d = { 0 };
 	GtkWidget *area, *box, *grid;
 	GList *children, *l;
@@ -1231,17 +1230,20 @@ nemo_link_options_ask (GtkWindow       *parent,
 	g_list_free (children);
 	update_make_link_dialog (NULL, &d);
 
+	/* The hardlink warning can be up when it goes, and the loop has to end then. */
+	g_object_add_weak_pointer (G_OBJECT (d.dialog), (gpointer *) &d.dialog);
+
 	/* Backing out of the hardlink warning comes back here with the
 	   choices as they were, rather than dropping the whole thing. */
 	do {
-		response = gtk_dialog_run (GTK_DIALOG (d.dialog));
+		response = eel_dialog_run (&d.dialog, asker);
 		if (response == GTK_RESPONSE_OK) {
 			read_options (&d, options);
 		}
 	} while (response == GTK_RESPONSE_OK && n_files > 0 && options->file_kind == NEMO_MAKE_HARDLINK &&
 		 !confirm_hardlinks (GTK_WINDOW (d.dialog), n_files));
 
-	gtk_widget_destroy (d.dialog);
+	g_clear_pointer (&d.dialog, gtk_widget_destroy);
 
 	return response == GTK_RESPONSE_OK;
 }

@@ -1328,13 +1328,19 @@ do_run_simple_dialog (gpointer _data)
 	}
 
 	/* Run it. */
-        result = gtk_dialog_run (GTK_DIALOG (dialog));
+	/* No owner, here and in the conflict question: the job goes on after its window closes. */
+	result = eel_dialog_run (&dialog, NULL);
 
-	while ((result == GTK_RESPONSE_NONE || result == GTK_RESPONSE_DELETE_EVENT) && data->ignore_close_box) {
-		result = gtk_dialog_run (GTK_DIALOG (dialog));
+	while (dialog != NULL && data->ignore_close_box &&
+	       (result == GTK_RESPONSE_NONE || result == GTK_RESPONSE_DELETE_EVENT)) {
+		result = eel_dialog_run (&dialog, NULL);
 	}
 
-	gtk_widget_destroy (dialog);
+	/* Every caller knows what a closed box means, and none knows about a dialog that's gone. */
+	if (dialog == NULL) {
+		result = GTK_RESPONSE_DELETE_EVENT;
+	}
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	data->result = result;
 
@@ -3001,7 +3007,6 @@ has_trash_files (GMount *mount)
 static gint
 prompt_empty_trash (GtkWindow *parent_window)
 {
-	gint                    result;
 	GtkWidget               *dialog;
 	GdkScreen               *screen;
 
@@ -3041,9 +3046,7 @@ prompt_empty_trash (GtkWindow *parent_window)
 				      		gdk_screen_get_root_window (screen));
 	}
 
-	result = gtk_dialog_run (GTK_DIALOG (dialog));
-	gtk_widget_destroy (dialog);
-	return result;
+	return eel_dialog_ask (GTK_DIALOG (dialog), GTK_WIDGET (parent_window));
 }
 
 static void
@@ -3099,7 +3102,7 @@ nemo_file_operations_unmount_mount_full (GtkWindow                      *parent_
             add_job_to_job_queue (empty_trash_job, job, job->common.cancellable, job->common.progress,
                                         OP_KIND_EMPTY_TRASH);
 			return;
-		} else if (response == GTK_RESPONSE_CANCEL) {
+		} else if (response == GTK_RESPONSE_CANCEL || response == GTK_RESPONSE_NONE) {
 			if (callback) {
 				callback (callback_data);
 			}
@@ -4818,7 +4821,7 @@ do_run_conflict_dialog (gpointer _data)
 						    data->src,
 						    data->dest,
 						    data->dest_dir);
-	response = gtk_dialog_run (GTK_DIALOG (dialog));
+	response = eel_dialog_run (&dialog, NULL);
 
 	if (response == CONFLICT_RESPONSE_RENAME) {
 		data->resp_data->new_name =
@@ -4832,7 +4835,7 @@ do_run_conflict_dialog (gpointer _data)
 
 	data->resp_data->id = response;
 
-	gtk_widget_destroy (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return FALSE;
 }
@@ -7419,7 +7422,7 @@ link_by_dialog (GList            *locations,
 		}
 	}
 
-	if (nemo_link_options_ask (parent_window, dest, n_folders, n_files, TRUE, &options)) {
+	if (nemo_link_options_ask (GTK_WIDGET (parent_window), dest, n_folders, n_files, TRUE, &options)) {
 		start_link_job (locations, relative_item_points, dest, parent_window, TRUE, &options,
 				done_callback, done_callback_data);
 	} else {

@@ -726,7 +726,7 @@ Round target: rc.1
 - Edit link and Make link can use their dialog after its window closed
 	- ID: 2026122410464596
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261224-104645
 	- Opened by: code fixup 20261224
@@ -734,6 +734,21 @@ Round target: rc.1
 	- Progress log:
 		- nemo-link-edit.c and nemo-link-copy.c run a dialog in a loop, with a second question inside it. If the window closes during either, the loop goes on with a freed dialog.
 		- A reference isn't enough, since the loop has to stop as well. Found by reading.
+	- Reproduced: yes, 20261226, Linux. With the error or the hardlink warning up, it stayed up after the window closed. With only the dialog up, closing the window crashed.
+	- Actual cause:
+		- as in the progress log. The loop went back to a dialog that was destroyed with its window.
+	- Actual fix: both dialogs, and the question on top of each, go through the shared call from 2026120117075209, so the top one closes with the one below it. The loop's pointer to its dialog is cleared when the dialog goes, and the loop ends there.
+	- Related IDs: 2026120117075209
+	- Decisions:
+		- both dialogs close with their tab as well as their window, since Make link uses the tab's folder afterwards.
+	- Swept: the other 2 loops with a question inside, both in the archive dialog. Compress already stopped on a flag, but its replace question outlived it, which is fixed. Its password question closes with it.
+	- Verified: 20261226, Linux. dh5bp's 4 link cases fail before the fix and pass after. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. Under wine only the 2 Make link cases ran, since the Edit link ones need a symlink.
+	- Test case: dh5bp, Questions closed with their window test: each dialog closed on its own, and under its second question.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-160220
+	- Branch: dec26-2026120117075209
+	- Commit: bf2f1b46
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -1333,7 +1348,7 @@ Round target: rc.1
 - A window or Settings page that closes while one of its questions or file choosers is up can be used after it's freed, in 5 places.
 	- ID: 2026120117075209
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261201-170752
 	- Opened by: work on 2026112815520121
@@ -1341,11 +1356,23 @@ Round target: rc.1
 	- Target version: rc.1
 	- Steps to reproduce: start one of these and close its window or page before answering: Settings' template rename and template import, Settings' Empty cache question, the question before deleting a broken link, and the question before opening many files.
 	- Expected behavior: the question closes with its window, or its answer is dropped.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261226, Linux. The template import, broken link, and many files questions stayed up after their window closed, and a yes to the last 2 crashed the program. The rename and Empty cache questions closed, but one answered in the same moment used the freed page and crashed.
 	- Possible cause: each runs its own loop with gtk_dialog_run, then uses the window, page or widget it was given, with no reference or check that it's still there. The places are in nemo-template-config-widget.c (2), nemo-prefs-file-cache.c, and nemo-mime-actions.c (2).
 	- Origin: inherited from upstream, plus the cache page. Found sweeping 2026112815520121, which fixed the same fault in Properties' icon chooser. Plausible.
 	- Sweep: the other 18 gtk_dialog_run callers, in nemo-archive-dialog.c, libnemo-private/ and eel/, weren't read for this.
-	- Test case: none yet.
+	- Actual cause:
+		- `gtk_dialog_run` doesn't end when the window behind it goes, and nothing told its caller. Each caller had to think of it, and most didn't.
+	- Actual fix: every question goes through one call, `eel_dialog_run`, or `eel_dialog_ask` when only the answer matters. It's given the widget the answer is for. When that goes, the question closes, and the caller gets no answer and no dialog. A question from a file job has no such widget, and stays up as before. Lint fails on a plain `gtk_dialog_run` anywhere else.
+	- Swept: all 26 calls, the 18 in the archive dialog, libnemo-private, and eel included. These could use something freed as well, and are fixed the same way: the Open With browse button, the Make link and Edit link dialogs, the replace question in Compress, the question on opening many tabs from the view, the drop questions in all views, several addresses dropped on the location bar, and emptying the trash before an unmount. The menu a drop asks with now closes with its window too. Properties' icon chooser moved over to the same call.
+	- Verified: 20261226, Linux. dh5bp's 8 cases and dh5bq's broken, many, and tabs cases fail before the fix and pass after. dd5dc fails without the drop menu's fix. dg29n still passes on the shared call. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean, and dh5bn, dh5bp, and dd5dc pass under wine.
+	- Test case: dh5bp, Questions closed with their window test. dh5bq, Window closed while asking test. dh5bn, Dialog run owner test. dd5dc, check_drop_menu_closes. dh5br, the lint check.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after.
+	- Closed reason: Done
+	- Closed: 20261226-160220
+	- Decisions:
+		- with the window gone, the rest of a selection doesn't ask either. Closing the window under the question about emptying the trash cancels the unmount. A question also closes with its tab, not only its window. The questions about several programs at once, dropped files, dropped addresses, the unmount, and Compress were only read, but go through the tested call.
+	- Branch: dec26-2026120117075209
+	- Commit: bf2f1b46
 
 - Tests: de5hg, the multi-row drag leak test, sits at its 1024-byte limit and fails now and then under load.
 	- ID: 2026120113061146
@@ -1976,7 +2003,7 @@ Round target: rc.1
 - Code review 20261128 item 104. Closing the tree pane, or its window, while the clipboard is slow to answer can crash.
 	- ID: 2026112815520104
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1985,10 +2012,21 @@ Round target: rc.1
 	- Steps to reproduce: right-click a writable folder in the tree, then close the window before the clipboard owner replies.
 	- Incorrect behavior: the reply uses the tree's freed menu actions.
 	- Expected behavior: a reply after the pane is gone does nothing.
-	- Reproduced: no. Read only.
+	- Reproduced: yes, 20261226, Linux. With the clipboard's reply kept back until the window had closed, the program crashed when it came.
 	- Possible cause: the actions pointer isn't cleared when the pane is torn down, and the reply doesn't check it.
 	- Origin: inherited from upstream 6.6.4. Plausible.
-	- Test case: none yet.
+	- Test case: dh5bq, Window closed while asking test, the tree case. dh5bs, the lint check.
+	- Actual cause:
+		- the reply had a reference to the pane, which kept the pane's memory but not its menu actions. Those go when the pane is torn down.
+	- Actual fix: a clipboard request takes the widget that asks, and drops the reply once that widget is destroyed. Both of the tree's requests and the view's 3 go through it. Lint fails on a plain request elsewhere.
+	- Related IDs: 2026120117075209
+	- Swept: every clipboard request. The tree's paste went on in a pane that was torn down as well, and is fixed. That was only read. The view's 3 already checked for it. The rename field's 3 and the text menu's one were read and left alone, since each has a reference to all that its reply uses.
+	- Verified: 20261226, Linux. dh5bq's tree case crashes before the fix and passes after. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes. The Windows cross build is clean.
+	- Acceptance signoff: Self-closed: dh5bq fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-160234
+	- Branch: dec26-2026120117075209
+	- Commit: bf2f1b46
 
 - Code review 20261128 item 105. Each time Places is hidden and shown again, its whole list of rows leaks.
 	- ID: 2026112815520105
@@ -2100,12 +2138,12 @@ Round target: rc.1
 - Code review 20261128 item 113. Typing in the rename field and closing the window before the next idle can crash.
 	- ID: 2026112815520113
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
 	- Parent ID: 2026112815520000
-	- Related IDs: 2026100412230310
+	- Related IDs: 2026100412230310, 2026120117075209
 	- Target version: rc.1
 	- Steps to reproduce: start a rename, type, and close the window in the same moment.
 	- Incorrect behavior: an idle runs on the field's freed accessibility object.
@@ -2113,7 +2151,15 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: each insert adds an idle that holds no reference and is never removed.
 	- Origin: the idle is inherited. 58e96c5a 20261004 made the object real, which made the idle live. Confirmed.
-	- Test case: none yet.
+	- Test case: ddgdf, Rename field accessible test, which now closes the window right after an edit. dh5bt, the lint check.
+	- Actual fix: the idle has a reference to the object until it has run.
+	- Swept: every idle and timer in the program, the private library, and eel. Of the 31 whose id isn't kept, 2 more could outlive their data and are fixed: the bookmarks window's, set as it hides, and the view's load time report. Lint fails on a new one. Those with a kept id are all removed at teardown, going by the name each id is kept in, or work on something that lasts as long as the program.
+	- Verified: 20261226, Linux. ddgdf crashes before the fix and passes after, and passes under wine. 75 tests near the change pass, gcc's and clang's analyzers find nothing in the changed files, and lint passes.
+	- Acceptance signoff: Self-closed: ddgdf fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-160234
+	- Branch: dec26-2026120117075209
+	- Commit: bf2f1b46
 
 - Code review 20261128 item 114. On Windows, typing a path on a mapped drive whose server doesn't answer freezes the window for 2 share timeouts.
 	- ID: 2026112815520114

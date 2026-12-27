@@ -782,20 +782,16 @@ set_action_visible (GtkActionGroup *action_group,
 }
 
 static void
-clipboard_contents_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
-                      GtkSelectionData *selection_data,
-                      gpointer          data)
+clipboard_contents_received_callback (GtkWidget        *owner,
+                                      GtkSelectionData *selection_data,
+                                      G_GNUC_UNUSED gpointer data)
 {
-    FMTreeView *view;
-
-    view = FM_TREE_VIEW (data);
+    FMTreeView *view = FM_TREE_VIEW (owner);
 
     if (gtk_selection_data_get_data_type (selection_data) == copied_files_atom
         && gtk_selection_data_get_length (selection_data) > 0) {
         set_action_sensitive (view->details->tv_action_group, NEMO_ACTION_PASTE, TRUE);
     }
-
-    g_object_unref (view);
 }
 
 /* The row under the click, or the cursor row when the keyboard asked. */
@@ -876,9 +872,8 @@ update_menu_states (FMTreeView *view,
     set_action_sensitive (view->details->tv_action_group, NEMO_ACTION_PASTE, FALSE);
 
     if (is_dir && can_write) {
-        nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view->details->tree_widget)),
-                                         copied_files_atom,
-                                         clipboard_contents_received_callback, g_object_ref (view));
+        nemo_clipboard_request_contents (GTK_WIDGET (view), copied_files_atom,
+                                         clipboard_contents_received_callback, NULL, NULL);
     }
 
     can_move_file_to_trash = nemo_file_can_trash (file);
@@ -1183,22 +1178,12 @@ paste_clipboard_data (FMTreeView *view,
 	}
 }
 
-typedef struct {
-	FMTreeView *view;
-	char *directory_uri;
-} PasteRequest;
-
 static void
-paste_into_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboard,
+paste_into_clipboard_received_callback (GtkWidget        *owner,
 					GtkSelectionData *selection_data,
-					gpointer          data)
+					gpointer          directory_uri)
 {
-	PasteRequest *request = data;
-
-	paste_clipboard_data (request->view, selection_data, request->directory_uri);
-	g_object_unref (request->view);
-	g_free (request->directory_uri);
-	g_free (request);
+	paste_clipboard_data (FM_TREE_VIEW (owner), selection_data, directory_uri);
 }
 
 /* Takes the folder's uri now, since popup_file can be cleared in idle before
@@ -1206,14 +1191,9 @@ paste_into_clipboard_received_callback (G_GNUC_UNUSED GtkClipboard     *clipboar
 static void
 paste_into (FMTreeView *view, NemoFile *folder)
 {
-	// codeql[cpp/memory-never-freed] freed in the clipboard callback
-	PasteRequest *request = g_new (PasteRequest, 1);
-
-	request->view = g_object_ref (view);
-	request->directory_uri = nemo_file_get_uri (folder);
-	nemo_clipboard_request_contents (nemo_clipboard_get (GTK_WIDGET (view->details->tree_widget)),
-					copied_files_atom,
-					paste_into_clipboard_received_callback, request);
+	nemo_clipboard_request_contents (GTK_WIDGET (view), copied_files_atom,
+					 paste_into_clipboard_received_callback,
+					 nemo_file_get_uri (folder), g_free);
 }
 
 static void

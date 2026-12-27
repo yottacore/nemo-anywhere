@@ -899,7 +899,7 @@ on_window_hide_event (GtkWidget *widget,
 	nemo_undo_unregister (G_OBJECT (uri_field));
 
 	/* restore_geometry only works after window is hidden */
-	g_idle_add (restore_geometry, widget);
+	g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, restore_geometry, g_object_ref (widget), g_object_unref);
 }
 
 static void

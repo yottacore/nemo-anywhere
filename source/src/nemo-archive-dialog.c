@@ -1178,9 +1178,7 @@ confirm_password (ArchiveDialog *self,
 	gtk_widget_hide (mismatch);
 	gtk_widget_grab_focus (entry);
 
-	/* The parent going drops the last reference, mid-run. */
-	g_object_ref (dialog);
-	while (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
+	while (eel_dialog_run (&dialog, self->dialog) == GTK_RESPONSE_OK) {
 		if (g_strcmp0 (gtk_entry_get_text (GTK_ENTRY (entry)), password) == 0) {
 			matched = TRUE;
 			break;
@@ -1191,8 +1189,7 @@ confirm_password (ArchiveDialog *self,
 		gtk_widget_grab_focus (entry);
 	}
 
-	gtk_widget_destroy (dialog);
-	g_object_unref (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return matched;
 }
@@ -1670,7 +1667,7 @@ nemo_archive_dialog_show (GtkWindow *parent_window,
 	gtk_widget_grab_focus (self->name_entry);
 
 	/* Looping rather than a one-shot run: an empty name or a refused overwrite should put the dialog back, not throw the settings away. It can be gone with its parent by then. */
-	while (!self->destroyed && gtk_dialog_run (GTK_DIALOG (self->dialog)) == GTK_RESPONSE_OK && !try_compress (self, parent_window)) {
+	while (!self->destroyed && eel_dialog_run (&self->dialog, GTK_WIDGET (parent_window)) == GTK_RESPONSE_OK && !try_compress (self, parent_window)) {
 	}
 
 	stop_scan (self);

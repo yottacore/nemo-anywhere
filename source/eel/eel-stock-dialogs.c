@@ -208,6 +208,72 @@ eel_dialog_set_default (GtkDialog *dialog, int response_id)
 	}
 }
 
+typedef struct {
+	GtkWidget *dialog;
+	gboolean owner_gone;
+	gboolean dialog_gone;
+} DialogRun;
+
+static void
+run_owner_destroyed (G_GNUC_UNUSED GtkWidget *owner, DialogRun *run)
+{
+	run->owner_gone = TRUE;
+	gtk_widget_destroy (run->dialog);
+}
+
+static void
+run_dialog_destroyed (G_GNUC_UNUSED GtkWidget *dialog, DialogRun *run)
+{
+	run->dialog_gone = TRUE;
+}
+
+int
+eel_dialog_run (GtkWidget **dialog, GtkWidget *owner)
+{
+	DialogRun run = { *dialog, FALSE, FALSE };
+	gulong owner_id = 0, dialog_id;
+	int response;
+
+	if (run.dialog == NULL) {
+		return GTK_RESPONSE_NONE;
+	}
+
+	/* A parent can destroy it too, so hold it until the loop is done with it. */
+	g_object_ref (run.dialog);
+	dialog_id = g_signal_connect (run.dialog, "destroy", G_CALLBACK (run_dialog_destroyed), &run);
+	if (owner != NULL) {
+		owner_id = g_signal_connect (owner, "destroy", G_CALLBACK (run_owner_destroyed), &run);
+	}
+
+	response = gtk_dialog_run (GTK_DIALOG (run.dialog));
+
+	/* Destroying takes the handlers off by itself. */
+	if (owner != NULL && !run.owner_gone) {
+		g_signal_handler_disconnect (owner, owner_id);
+	}
+	if (run.dialog_gone) {
+		/* Answered first and gone before the loop got back, as under another question's loop, is gone all the same. */
+		*dialog = NULL;
+		response = GTK_RESPONSE_NONE;
+	} else {
+		g_signal_handler_disconnect (run.dialog, dialog_id);
+	}
+	g_object_unref (run.dialog);
+
+	return response;
+}
+
+int
+eel_dialog_ask (GtkDialog *dialog, GtkWidget *owner)
+{
+	GtkWidget *asking = GTK_WIDGET (dialog);
+	int response = eel_dialog_run (&asking, owner);
+
+	g_clear_pointer (&asking, gtk_widget_destroy);
+
+	return response;
+}
+
 static gboolean
 timed_wait_callback (gpointer callback_data)
 {
@@ -408,12 +474,13 @@ eel_run_simple_dialog (GtkWidget *parent, gboolean ignore_close_box,
 
 	/* Run it. */
         gtk_widget_show (dialog);
-        result = gtk_dialog_run (GTK_DIALOG (dialog));
-	while ((result == GTK_RESPONSE_NONE || result == GTK_RESPONSE_DELETE_EVENT) && ignore_close_box) {
+	result = eel_dialog_run (&dialog, parent);
+	while (dialog != NULL && ignore_close_box &&
+	       (result == GTK_RESPONSE_NONE || result == GTK_RESPONSE_DELETE_EVENT)) {
 		gtk_widget_show (GTK_WIDGET (dialog));
-		result = gtk_dialog_run (GTK_DIALOG (dialog));
+		result = eel_dialog_run (&dialog, parent);
 	}
-	gtk_widget_destroy (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return result;
 }

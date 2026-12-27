@@ -163,9 +163,9 @@ check_destroy_on_close (GtkWidget *view, gboolean pick)
 static gpointer drop_menu;
 static gboolean drop_menu_seen;
 
-/* Closes the drop menu as Escape would, once it is open. */
+/* Notes it in drop_menu once it is open. */
 static gboolean
-close_drop_menu (G_GNUC_UNUSED gpointer data)
+find_drop_menu (void)
 {
 	GList *toplevels = gtk_window_list_toplevels ();
 	GList *l;
@@ -177,13 +177,24 @@ close_drop_menu (G_GNUC_UNUSED gpointer data)
 			drop_menu = child;
 			drop_menu_seen = TRUE;
 			g_object_add_weak_pointer (G_OBJECT (child), &drop_menu);
-			gtk_menu_shell_cancel (GTK_MENU_SHELL (child));
 			break;
 		}
 	}
 	g_list_free (toplevels);
 
-	return drop_menu_seen ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+	return drop_menu_seen;
+}
+
+/* Closes the drop menu as Escape would, once it is open. */
+static gboolean
+close_drop_menu (G_GNUC_UNUSED gpointer data)
+{
+	if (!find_drop_menu ()) {
+		return G_SOURCE_CONTINUE;
+	}
+	gtk_menu_shell_cancel (GTK_MENU_SHELL (drop_menu));
+
+	return G_SOURCE_REMOVE;
 }
 
 /* The menu a drop asks with is made for that drop, and goes with it. */
@@ -200,6 +211,51 @@ check_drop_menu_freed (GtkWidget *view)
 	if (!drop_menu_seen) {
 		g_source_remove (timeout_id);
 	}
+}
+
+static int closed_ticks;
+
+/* Closes the window under the drop menu, then the menu by hand if it's still up a second later. */
+static gboolean
+close_asker (gpointer data)
+{
+	GtkWidget **window = data;
+
+	if (*window == NULL) {
+		closed_ticks++;
+		if (closed_ticks == 10 && drop_menu != NULL) {
+			gtk_menu_shell_cancel (GTK_MENU_SHELL (drop_menu));
+		}
+		return G_SOURCE_CONTINUE;
+	}
+
+	if (find_drop_menu ()) {
+		gtk_widget_destroy (*window);
+		*window = NULL;
+	}
+
+	return G_SOURCE_CONTINUE;
+}
+
+/* The window can go while a drop is still asking. */
+static void
+check_drop_menu_closes (void)
+{
+	GtkWidget *window = gtk_window_new (GTK_WINDOW_TOPLEVEL);
+	GtkWidget *asker = gtk_label_new ("dropped on");
+	guint timeout_id;
+
+	gtk_container_add (GTK_CONTAINER (window), asker);
+	gtk_widget_show_all (window);
+	test_settle ();
+	drop_menu_seen = FALSE;
+	timeout_id = g_timeout_add (100, close_asker, &window);
+	check (nemo_drag_drop_action_ask (asker, GDK_ACTION_COPY | GDK_ACTION_MOVE) == 0);
+	g_source_remove (timeout_id);
+	test_settle ();
+	check (drop_menu_seen);
+	check (closed_ticks < 10);
+	check (drop_menu == NULL);
 }
 
 static gboolean
@@ -289,6 +345,7 @@ main (int argc, char *argv[])
 	check_destroy_on_close (view, TRUE);
 	check_destroy_on_close (view, FALSE);
 	check_drop_menu_freed (view);
+	check_drop_menu_closes ();
 
 	gtk_widget_destroy (window);
 

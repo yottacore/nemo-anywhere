@@ -2319,6 +2319,9 @@ drag_data_received_callback (GtkWidget *widget,
 		return;
 	}
 
+	/* The drop can ask, and the window can close while it does. */
+	g_object_ref (sidebar);
+
 	/* Compute position */
 	success = compute_drop_position (tree_view, x, y, &tree_path, &tree_pos, sidebar);
 	if (!success) {
@@ -2428,11 +2431,18 @@ out:
 	gtk_drag_finish (context, success, FALSE, time);
 	gtk_tree_path_free (tree_path);
 
+	/* Torn down under the drop's own question, so nothing is left to hide. */
+	if (sidebar->window == NULL) {
+		g_object_unref (sidebar);
+		return;
+	}
+
     /* Kept so dispose can cancel it: unstored, it fired 250ms later on a sidebar
        that a closed window had already destroyed. */
     g_clear_handle_id (&sidebar->hide_bookmarks_timeout_id, g_source_remove);
     sidebar->hide_bookmarks_timeout_id =
         g_timeout_add (250, (GSourceFunc) idle_hide_bookmarks, sidebar);
+	g_object_unref (sidebar);
 }
 
 static gboolean

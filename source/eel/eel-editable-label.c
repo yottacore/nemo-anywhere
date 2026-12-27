@@ -4109,7 +4109,8 @@ eel_editable_label_accessible_insert_text_cb (EelEditableLabel *label,
    * The signal will be emitted when the cursor position is updated.
    * or in an idle handler if it not updated.
    */
-   g_idle_add (eel_editable_label_accessible_idle_notify_insert, accessible);
+   g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, eel_editable_label_accessible_idle_notify_insert,
+                    g_object_ref (accessible), g_object_unref);
 }
 
 /* Note arg1 returns the start of the delete range, arg2 returns the

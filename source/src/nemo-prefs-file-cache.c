@@ -261,11 +261,8 @@ empty_clicked (GtkButton *button, Page *page)
 				NULL);
 	eel_dialog_set_default (GTK_DIALOG (ask), GTK_RESPONSE_ACCEPT);
 
-	/* Settings closing drops the last reference, mid-run. */
-	g_object_ref (ask);
-	answer = gtk_dialog_run (GTK_DIALOG (ask));
-	gtk_widget_destroy (ask);
-	g_object_unref (ask);
+	/* The page is freed with its usage label. */
+	answer = eel_dialog_ask (GTK_DIALOG (ask), GTK_WIDGET (page->usage));
 
 	if (answer != GTK_RESPONSE_ACCEPT) {
 		return;

@@ -24,7 +24,8 @@
  * object was built on the do-nothing object, so every text call failed a
  * type check and gave nothing back, and it had no place on screen. It has to
  * give its name and text, take an edit, and say where the field and each
- * character are, with no warning or critical along the way. */
+ * character are, with no warning or critical along the way, and closing it
+ * right after typing can't leave anything running on it. */
 
 #include <config.h>
 
@@ -133,6 +134,7 @@ main (int argc, char *argv[])
 	GtkWidget *window, *fixed, *field;
 	AtkObject *accessible;
 	AtkStateSet *states;
+	int at = 0;
 
 	test_own_display (argc, argv, NULL);
 
@@ -192,13 +194,17 @@ main (int argc, char *argv[])
 	check (strcmp (eel_editable_label_get_text (EEL_EDITABLE_LABEL (field)), "other.png") == 0);
 	check (text_is (accessible, "other.png"));
 
+	/* Typing leaves an idle to tell a screen reader, and the window can close
+	   before it runs. */
+	atk_editable_text_insert_text (ATK_EDITABLE_TEXT (accessible), "x", 1, &at);
+	gtk_widget_destroy (window);
+	test_settle ();
+
 	g_log_set_default_handler (old_handler, NULL);
 	if (complaints > 0) {
 		g_printerr ("FAIL %d warning(s) or critical(s) while asking\n", complaints);
 		failures++;
 	}
-
-	gtk_widget_destroy (window);
 
 	if (failures > 0) {
 		g_printerr ("%d failure(s)\n", failures);

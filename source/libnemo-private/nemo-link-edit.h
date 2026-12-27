@@ -42,8 +42,8 @@ gboolean nemo_link_edit_shortcut (const char  *lnk_path,
                                   GError     **error);
 
 /* The Edit link dialog, which makes the change itself and says so when it
-   can't. */
-void     nemo_link_edit_ask      (GtkWindow   *parent,
+   can't. It closes with asker, a widget or NULL. */
+void     nemo_link_edit_ask      (GtkWidget   *asker,
                                   GFile       *link);
 
 G_END_DECLS

@@ -755,7 +755,8 @@ test('ddgdf Rename field accessible test',
     include_directories: [ rootInclude, ],
     dependencies: [ gtk, nemo_private, test_scratch ],
   ),
-  args: []
+  args: [],
+  env: [ 'MALLOC_PERTURB_=165' ]
 )
 
 test('ddgf5 Rename field sized before shown test',
@@ -957,6 +958,36 @@ test('dd5c9 Message dialog text test',
     dependencies: [ gtk, nemo_private, test_fence ],
   ),
   args: []
+)
+
+# Both show their dialogs, so alone on Windows.
+test('dh5bn Dialog run owner test',
+  executable('test-eel-dialog-run',
+    [ 'test-eel-dialog-run.c' ],
+    include_directories: [ rootInclude, ],
+    dependencies: [ gtk, nemo_private, test_fence ],
+  ),
+  args: [],
+  is_parallel: not is_windows,
+)
+
+# Freed memory is filled, so a use of it shows. Whole stacks for the file choosers, as for dg5b4.
+questionClosedEnv = environment()
+questionClosedEnv.set('MALLOC_PERTURB_', '165')
+questionClosedEnv.append('ASAN_OPTIONS', 'fast_unwind_on_malloc=0', separator: ':')
+test('dh5bp Questions closed with their window test',
+  executable('test-nemo-question-closed',
+    [ 'test-nemo-question-closed.c', '../src/nemo-template-config-widget.c',
+      '../src/nemo-config-base-widget.c', '../src/nemo-error-reporting.c',
+      '../src/nemo-prefs-file-cache.c' ] + gresources,
+    include_directories: [ rootInclude, include_directories('../src') ],
+    dependencies: [ gtk, nemo_private, test_scratch ],
+    c_args: nemo_definitions,
+  ),
+  args: [],
+  env: questionClosedEnv,
+  is_parallel: not is_windows,
+  timeout: 90
 )
 
 # Shows its dialogs. Every test shares one desktop on Windows, so alone there.
@@ -2172,6 +2203,21 @@ if not is_windows
     ),
     args: [ nemo, icon_chooser_closed_probe ],
     timeout: 180
+  )
+
+  # Preloaded too; it closes the window under a question, and under a slow clipboard.
+  window_closed_asking_probe = shared_module('test-nemo-window-closed-asking-probe',
+    [ 'test-nemo-window-closed-asking-probe.c' ],
+    dependencies: [ gtk, cc.find_library('dl', required: false) ],
+  )
+  test('dh5bq Window closed while asking test',
+    executable('test-nemo-window-closed-asking',
+      [ 'test-nemo-window-closed-asking.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ glib, gio, test_scratch ],
+    ),
+    args: [ nemo, window_closed_asking_probe ],
+    timeout: 300
   )
 
   # Preloaded too; it deletes, copies and pastes by key from inside.

@@ -9,6 +9,7 @@
 #include "nemo-view.h"
 #include "nemo-file.h"
 #include "nemo-global-preferences.h"
+#include <eel/eel-stock-dialogs.h>
 #include <libnemo-private/nemo-file-utilities.h>
 #include <libnemo-private/nemo-file-operations.h>
 #include <libnemo-private/nemo-program-choosing.h>
@@ -385,6 +386,8 @@ static void
 start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
 {
     TemplateInfo *info = g_object_get_data (G_OBJECT (row), "template-info");
+    /* The rows are remade when the folder changes, which can be while this asks. */
+    g_autofree gchar *path = g_strdup (info->path);
 
     gint response = 0;
     GtkWidget *rename_dialog;
@@ -409,11 +412,9 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
     g_signal_connect (GTK_EDITABLE (entry), "changed", G_CALLBACK (on_rename_entry_changed), rename_dialog);
 
     gtk_widget_show_all (rename_dialog);
-    /* The parent going drops the last reference, mid-run. */
-    g_object_ref (rename_dialog);
-    response = gtk_dialog_run (GTK_DIALOG (rename_dialog));
+    response = eel_dialog_run (&rename_dialog, GTK_WIDGET (widget));
     if (response == GTK_RESPONSE_ACCEPT) {
-        gchar **basename_tuple = get_filename_tuple (info->path);
+        gchar **basename_tuple = get_filename_tuple (path);
         gchar *new_name = NULL;
 
         if (g_strv_length (basename_tuple) > 1) {
@@ -424,12 +425,11 @@ start_renaming_selected_row (NemoTemplateConfigWidget *widget, GtkWidget *row)
 
         g_strfreev (basename_tuple);
 
-        nemo_template_config_widget_rename (widget, info->path, new_name);
+        nemo_template_config_widget_rename (widget, path, new_name);
         g_free (new_name);
     }
 
-    gtk_widget_destroy (rename_dialog);
-    g_object_unref (rename_dialog);
+    g_clear_pointer (&rename_dialog, gtk_widget_destroy);
 }
 
 static void
@@ -539,7 +539,7 @@ on_new_template_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
                                 file_has_valid_app_association, NULL, NULL);
 
     gtk_file_chooser_add_filter (GTK_FILE_CHOOSER (dialog), filter);
-    response = gtk_dialog_run (GTK_DIALOG (dialog));
+    response = eel_dialog_run (&dialog, GTK_WIDGET (widget));
 
     if (response == GTK_RESPONSE_ACCEPT) {
         GtkFileChooser *file_chooser = GTK_FILE_CHOOSER (dialog);
@@ -552,7 +552,7 @@ on_new_template_clicked (G_GNUC_UNUSED GtkWidget *button, gpointer user_data)
         g_free (selected_filename);
     }
 
-    gtk_widget_destroy (dialog);
+    g_clear_pointer (&dialog, gtk_widget_destroy);
 }
 
 #ifndef G_OS_WIN32

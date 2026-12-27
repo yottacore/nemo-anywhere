@@ -609,7 +609,8 @@ run_conflict_dialog (gpointer user_data)
 						   question->destination,
 						   question->destination_dir);
 
-	response = gtk_dialog_run (GTK_DIALOG (dialog));
+	/* No owner: the job goes on after its window closes. */
+	response = eel_dialog_run (&dialog, NULL);
 
 	switch (response) {
 	case CONFLICT_RESPONSE_SKIP:
@@ -636,7 +637,7 @@ run_conflict_dialog (gpointer user_data)
 		ask->answer->apply_to_all = nemo_extract_conflict_dialog_get_apply_to_all (dialog);
 	}
 
-	gtk_widget_destroy (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return FALSE;
 }
@@ -718,14 +719,11 @@ run_password_dialog (gpointer user_data)
 
 	gtk_widget_show_all (content);
 
-	/* The parent going drops the last reference, mid-run. */
-	g_object_ref (dialog);
-	if (gtk_dialog_run (GTK_DIALOG (dialog)) == GTK_RESPONSE_OK) {
+	if (eel_dialog_run (&dialog, NULL) == GTK_RESPONSE_OK) {
 		ask->password = g_strdup (gtk_entry_get_text (GTK_ENTRY (entry)));
 	}
 
-	gtk_widget_destroy (dialog);
-	g_object_unref (dialog);
+	g_clear_pointer (&dialog, gtk_widget_destroy);
 
 	return FALSE;
 }

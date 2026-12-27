@@ -26,6 +26,7 @@ This doc is kept current as decisions change, rather than written once. Last rea
 	- [Data flow](#data-flow)
 	- [Execution flow](#execution-flow)
 	- [Handlers on settings groups](#handlers-on-settings-groups)
+	- [What can outlive a window](#what-can-outlive-a-window)
 	- [One process per window](#one-process-per-window)
 - [Features](#features)
 	- [Configuration and persistence](#configuration-and-persistence)
@@ -269,6 +270,26 @@ The table below is the rule for a handler connected to one of the settings group
 
 - `cicd/utility/lint-pref-handlers.py` checks every row for the declared groups except `nemo_config_bind`, which needs no check. The last row has no check, since nothing in the source says how long some other object lives.
 	- It also checks each key against the group the settings table puts it in. A handler on a group that doesn't have its key is never called, and nothing says so.
+
+### What can outlive a window
+
+A window, a tab or a Settings page can close while something it started is still waiting. A person can close it, and so can an unmount or a session that's ending. What comes back later used to go to whatever was freed, and the same mistake was fixed one place at a time. The table is the rule for each kind.
+
+| Case                                                              | Answer
+| :---                                                              | :---
+| A question or file chooser that waits for its answer              | `eel_dialog_run`, or `eel_dialog_ask` when only the answer matters. Both take the widget the answer is used on. When that widget is destroyed the dialog closes, the pointer to it is cleared, and the answer is `GTK_RESPONSE_NONE`.
+| A question from a file job, which goes on after its window closes | The same call with no widget, and a comment that says so. The dialog stays up and its answer counts.
+| A second question on top of the first, in a loop                  | The first dialog's pointer is a weak pointer as well, so the loop ends when the dialog goes away under the second one.
+| The menu a drop asks with                                         | `nemo_drag_drop_action_ask`, which closes the menu with the widget and answers 0.
+| A reply from the clipboard                                        | `nemo_clipboard_request_contents` or `nemo_clipboard_request_targets`, which drop the reply when the widget that asked is gone.
+| An idle or a timer whose id is kept                               | The id is removed in dispose.
+| An idle or a timer whose id isn't kept                            | `g_idle_add_full` with a reference to its data, and `g_object_unref` to let go of it.
+
+- A reference isn't enough by itself. It keeps the memory, but a closed tab or pane has already let go of its menus, its window, and its models.
+
+- After a question answers `GTK_RESPONSE_NONE`, the caller frees what it made itself and returns. It doesn't use the window, the page, or anything in them.
+
+- `cicd/utility/lint-c.bash` fails on a plain `gtk_dialog_run`, a plain clipboard request, and an idle or timer that has neither its id kept nor a reference to its data. The few that are fine are listed there with the reason. Nothing checks that a kept id is removed.
 
 ### One process per window
 
