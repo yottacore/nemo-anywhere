@@ -388,10 +388,7 @@ probe_groups (GtkWidget *dialog, Case *c)
 	check (is_on (dialog, "symlinks-ignore"));
 }
 
-/* A 7z with a password keeps a link's target where the password locks it,
-   and the check can't list past it, so with links kept the delete box is
-   grayed. Plain files have no link to keep. Store is remembered. The box's
-   own name is checked here too. */
+/* The library can't unlock a 7z's data, so with a password the check can't read it and the delete box is grayed, plain files and every link choice alike (2026112815520122). Store is remembered. The box's own name is checked here too. */
 static void
 probe_locked_links (GtkWidget *dialog, Case *c)
 {
@@ -399,9 +396,7 @@ probe_locked_links (GtkWidget *dialog, Case *c)
 	gboolean locks;
 
 	password = named (dialog, "password");
-	locks = c->links_or_folders && nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z) &&
-		(nemo_archive_backend_caps (NEMO_ARCHIVE_FORMAT_7Z, NEMO_ARCHIVE_BACKEND_7Z) &
-		 NEMO_ARCHIVE_CAP_STORE_LINKS);
+	locks = nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_7Z);
 
 	set_format (dialog, "7z");
 	check (g_strcmp0 (gtk_button_get_label (GTK_BUTTON (named (dialog, "delete-originals"))),
@@ -409,9 +404,9 @@ probe_locked_links (GtkWidget *dialog, Case *c)
 	check (can_click (dialog, "delete-originals"));
 	gtk_entry_set_text (GTK_ENTRY (password), "secret");
 	check (can_click (dialog, "delete-originals") == !locks);
-	if (locks) {
+	if (locks && c->links_or_folders && (nemo_archive_backend_caps (NEMO_ARCHIVE_FORMAT_7Z, NEMO_ARCHIVE_BACKEND_7Z) & NEMO_ARCHIVE_CAP_STORE_LINKS)) {
 		click (dialog, "symlinks-follow");
-		check (can_click (dialog, "delete-originals"));
+		check (!can_click (dialog, "delete-originals"));
 		click (dialog, "symlinks-store");
 		check (!can_click (dialog, "delete-originals"));
 	}

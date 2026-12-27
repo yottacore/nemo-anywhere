@@ -28,28 +28,12 @@
 
 G_BEGIN_DECLS
 
-/* Whether an archive written with these options can be read back at all, and
-   so whether deleting the originals may be offered for it. A split set, an
-   archive with its names encrypted, and a 7z with a password that keeps links
-   answer FALSE. */
+/* Whether an archive written with these options can be read back at all, and so whether deleting the originals may be offered for it. A split set, an archive with its names encrypted, and a 7z or rar with a password answer FALSE. */
 gboolean arc_can_verify              (const ArcOptions *options);
 gboolean arc_should_confirm_password (const ArcOptions *options);
 
-/* Walks the sources again, through the host's walk, and reads the archive
-   back, so that nothing may be deleted on the strength of the writer saying
-   it went well. Answers TRUE only when every file that should have gone in is
-   in there under the same relative path and the same size, and nothing was
-   left out along the way. On FALSE, reason is set to a sentence naming what
-   didn't line up; the caller frees it. The walk is deliberately its own,
-   rather than the one the job wrote from - checking with the same code that
-   did the work proves very little. */
-gboolean arc_verify (const ArcHost    *host,
-		     GFile            *archive_file,
-		     GList            *sources,
-		     const ArcOptions *options,
-		     ArcBackend        backend,
-		     GCancellable     *cancellable,
-		     char            **reason);
+/* Walks the sources again, through the host's walk, and reads the archive back, so that nothing may be deleted on the strength of the writer saying it went well. Answers TRUE only when every file that should have gone in is in there under the same relative path with the same bytes, all of the archive could be read, and nothing was left out along the way. On FALSE, reason is set to a sentence naming what didn't line up; the caller frees it. The walk is deliberately its own, rather than the one the job wrote from - checking with the same code that did the work proves very little. */
+gboolean arc_verify (const ArcHost *host, GFile *archive_file, GList *sources, const ArcOptions *options, ArcBackend backend, GCancellable *cancellable, char **reason);
 
 /* libarchive 3.8.9 and older reads a rar link's target length as one byte,
    so it can't read a link whose target, as rar keeps it, is 128 bytes or

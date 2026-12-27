@@ -187,7 +187,7 @@ Archive handling is built in, so there's no separate archive program to install 
 
 - Right-click Extract reads most archive types, with real progress and a question when a file already exists. Nothing in an archive can be written outside the folder it's extracted into.
 
-- Compress can delete the originals afterward, which is off by default. It reads the finished archive back first and checks every file and size, and only then sends the originals to the trash.
+- Compress can delete the originals afterward, which is off by default. It reads the finished archive back first and compares every file in it with the original, and only then sends the originals to the trash.
 
 ### Links and shortcuts
 

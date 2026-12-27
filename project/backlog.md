@@ -81,7 +81,7 @@ Round target: rc.1
 - The check before Delete originals can't read some rars that keep access times
 	- ID: 2026122613480763
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Low
 	- Opened: 20261226-134807
 	- Opened by: 2026122613101982
@@ -90,8 +90,19 @@ Round target: rc.1
 	- Steps to reproduce: add -tsa to the rar line in the settings, compress files whose times aren't whole seconds, and tick Delete originals.
 	- Incorrect behavior: for some times the check doesn't find files that are in the rar, so the originals are kept though the rar is whole.
 	- Expected behavior: the check reads the whole rar, as extracting does now.
-	- Reproduced: no, from reading archive_listing in arc-verify.c. It lets the library open the file itself, so it doesn't get the corrected headers.
+	- Reproduced: 20261226, Linux, libarchive 3.7.4. With a rar of 6 files, the check said 5 of them aren't in the archive.
 	- Possible cause: arc_rar_header_fixes is only used by arc-extract.c.
+	- Actual cause:
+		- as in Possible cause. The check let the library open the file itself, so it didn't get the corrected headers.
+	- Actual fix: the check reads the rar the way extracting does, with the corrected headers, so it finds every file.
+	- Swept: the check and the extract job were the only 2 that read a rar's headers, and both go through one place now.
+	- Branch: dec26-2026112815520122
+	- Test case: dfy75, Extract safety test, check_rar_unreadable_times: the check passes on a rar with such times.
+	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-163020
+	- Commit: 09ae6680
+	- Verified: 20261226, Linux, libarchive 3.7.4. dfy75 fails on the old check and passes on the new.
 
 - 7z and rar make no archive at all when a picked folder can't be opened
 	- ID: 2026122613301512
@@ -1191,7 +1202,7 @@ Round target: rc.1
 - Code review 20261128 item 122. Delete originals after verification should read the archive's data, not only its list of names and sizes.
 	- ID: 2026112815520122
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1201,7 +1212,22 @@ Round target: rc.1
 		- Read every entry's data and check it before any original goes.
 		- A failed check, a warning included, keeps the originals and names the file.
 	- Note: today a writer fault or a bad write passes the check. WinRAR and 7-Zip test with checksums before they delete. The compression design asks only for names and sizes, so this is an enhancement. Item 24 is the same read on the extract side.
-	- Test case: none yet.
+	- Test case: dbj83, Archive job test, check_data_read: a file changed after it was read, a damaged byte, a bad checksum in a file that wasn't selected, a wrong password, and a stopped check, in tar, tar.gz, zip, and 7z. dfy75, Extract safety test: a rar's duplicates and hard links, whole and not. dd42v and dd5dm: a 7z or rar with a password.
+	- Related IDs: 2026122613480763, 2026101310525352, 2026112815520024
+	- Decisions:
+		- The data is compared with the original, rather than only tested by its checksum. A plain tar has no checksum, and a file that changed right after it was read has a good one. It costs a second read of the originals.
+		- A 7z or a rar with a password can't be checked now, so the box is grayed for both and the originals stay. Options: go by the list alone as before, have 7-Zip or rar test its own archive, or refuse. The first leaves the data unread, and the design rejects the second. If it's wrong, those originals are deleted by hand until one condition is changed.
+		- A link kept as a link is still only checked for being there.
+		- It takes longer. A folder of 256 MB took 0.3 to 0.7 seconds as zip, tar, tar.gz, and 7z, where the list took 0.1 or less. A rar took 1.7 seconds, and a solid one with access times went from 1.5 to 3.4. 44,000 small entries went from 0.4 to 0.7. The job's bar shows it.
+	- Actual fix: once the names and sizes match, all of the archive's data is read, and each selected file's is compared with the original. The first one that differs or can't be read keeps the originals, and the message names it.
+	- Against: 2026101310525352, which let the originals of a 7z with a password go when it kept no links. The library can't unlock that data, so there's no reading it.
+	- Swept: a rar's duplicates and hard links, which have no data of their own, are compared through the file they name. The check and the extract job now read an archive through the same code. The check of the dialog's box and the job's go by one rule.
+	- Branch: dec26-2026112815520122
+	- Acceptance signoff: Self-closed: dbj83 and dfy75 fail before the change and pass after. The box going gray for every 7z and rar with a password is a change people will notice, and follows from the requirement.
+	- Closed reason: Done
+	- Closed: 20261226-163020
+	- Commit: 09ae6680
+	- Verified: 20261226, Linux, with 7-Zip and rar. dbj83 and dfy75 fail on the old check, where a changed file's original went to the trash, and pass on the new. dd42v, dd5dm, dbj6x, dbj6w, ddx67, ddn4x, ddn29, ddx6z, ddav1, ddeqt, and dbhae pass. dbj83 passes in the Windows build under wine too. The analyzers find nothing in the changed files.
 
 - Code review 20261128 item 123. Collapsing a subfolder in a big list view shouldn't measure every row again.
 	- ID: 2026112815520123

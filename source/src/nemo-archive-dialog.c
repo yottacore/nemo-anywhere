@@ -320,7 +320,7 @@ show_options (ArchiveDialog     *self,
 	show_check (self->recovery_check, shown.recovery, (caps & NEMO_ARCHIVE_CAP_RECOVERY) != 0);
 	show_check (self->lock_check, shown.lock, (caps & NEMO_ARCHIVE_CAP_LOCK) != 0);
 
-	/* The box is only offered for an archive that can be checked afterwards, and nemo_archive_can_verify is the one place that decides. Plain files have no links to keep, whatever the choice. */
+	/* The box is only offered for an archive that can be checked afterwards, and nemo_archive_can_verify is the one place that decides. */
 	NemoArchiveOptions checkable;
 
 	nemo_archive_options_init (&checkable);

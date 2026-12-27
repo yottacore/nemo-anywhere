@@ -458,17 +458,18 @@ check_predicate (void)
 	options.encrypt_names = FALSE;
 	check (nemo_archive_can_verify (&options));
 
-	/* A 7z with a password that keeps links: its writer keeps a link's
-	   target where the password locks it. Where 7-Zip keeps no links the
-	   choice is Ignore. */
+	/* The library lists a 7z or rar with a password, but can't unlock the data. */
 	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
-	check (nemo_archive_can_verify (&options) ==
-	       !(nemo_archive_options_link_stores (options.format, &options) & ARC_STORES_SYMLINKS));
+	check (!nemo_archive_can_verify (&options));
 	options.links.symlinks = ARC_LINK_FOLLOW;
-	check (nemo_archive_can_verify (&options));
+	check (!nemo_archive_can_verify (&options));
+	options.format = NEMO_ARCHIVE_FORMAT_RAR;
+	check (!nemo_archive_can_verify (&options));
 	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
 	g_clear_pointer (&options.password, g_free);
+	check (nemo_archive_can_verify (&options));
+	options.format = NEMO_ARCHIVE_FORMAT_7Z;
 	check (nemo_archive_can_verify (&options));
 	options.format = NEMO_ARCHIVE_FORMAT_ZIP;
 	options.password = g_strdup ("secret");
@@ -1911,6 +1912,132 @@ core_compress (GList            *sources,
 	return ok;
 }
 
+#define DATA_TEXT  "MARKER of a file that goes in whole"
+#define OTHER_TEXT "MARKED of a file that goes in whole"
+
+static char *swapped_path;
+
+/* The same length, once it's been read. */
+static void
+swap_once_read (G_GNUC_UNUSED gpointer data,
+		const char *name)
+{
+	if (g_strcmp0 (name, "b-after.txt") == 0) {
+		check (g_file_set_contents (swapped_path, OTHER_TEXT, -1, NULL));
+	}
+}
+
+/* Changes one byte of the data in place. */
+static void
+flip_byte (const char *path,
+	   const char *text)
+{
+	char *bytes = NULL;
+	gsize length = 0;
+	gsize want = strlen (text);
+	gsize i;
+
+	check (g_file_get_contents (path, &bytes, &length, NULL));
+	for (i = 0; i + want <= length && memcmp (bytes + i, text, want) != 0; i++) {
+	}
+	check (i + want <= length);
+	if (i + want <= length) {
+		bytes[i + 3] ^= 0x01;
+		check (g_file_set_contents (path, bytes, (gssize) length, NULL));
+	}
+	g_free (bytes);
+}
+
+/* The names and sizes all match in these, and only the data is wrong. It passed as whole, and the originals went (2026112815520122). A tar has no checksum on its data, and a 7z's bad one is only a warning. */
+static void
+check_data_read (const char *tmp)
+{
+	static const ArcFormat formats[] = { ARC_FORMAT_TAR, ARC_FORMAT_TAR_GZ, ARC_FORMAT_ZIP, ARC_FORMAT_7Z };
+	static const char * const names[] = { "a-data.txt", "b-after.txt", NULL };
+	static const char * const after[] = { "b-after.txt", NULL };
+	const char *differs = "\"a-data.txt\" in the archive isn't the same as the original.";
+	char *dir = g_build_filename (tmp, "data-read", NULL);
+	GList *sources, *rest;
+	GCancellable *stopped = g_cancellable_new ();
+	char *reason = NULL;
+	guint i;
+
+	g_mkdir_with_parents (dir, 0700);
+	write_file (dir, "b-after.txt", "after");
+	swapped_path = g_build_filename (dir, "a-data.txt", NULL);
+	sources = sources_in (dir, names);
+	rest = sources_in (dir, after);
+	g_cancellable_cancel (stopped);
+	arc_hide_backend (ARC_BACKEND_7Z, TRUE);
+
+	for (i = 0; i < G_N_ELEMENTS (formats); i++) {
+		char *name = g_strconcat ("data-read", arc_format_extension (formats[i]), NULL);
+		char *path = g_build_filename (tmp, name, NULL);
+		GFile *destination = g_file_new_for_path (path);
+		ArcOptions options;
+
+		check (g_file_set_contents (swapped_path, DATA_TEXT, -1, NULL));
+		arc_options_init (&options);
+		options.format = formats[i];
+		options.level = formats[i] == ARC_FORMAT_TAR_GZ ? ARC_LEVEL_DEFAULT : ARC_LEVEL_STORE;
+		options.delete_sources = TRUE;
+
+		/* Another file by the time it's checked, so the archive hasn't got what would go. */
+		core_visits = swap_once_read;
+		check (core_compress (sources, destination, &options));
+		core_visits = NULL;
+		check (core_errors == 0);
+		check (core_trashed == 0);
+		check (core_warned == 1);
+		check (g_strcmp0 (core_warning, differs) == 0);
+
+		check (g_file_set_contents (swapped_path, DATA_TEXT, -1, NULL));
+		check (core_compress (sources, destination, &options));
+		check (core_warned == 0);
+		check (core_trashed == 2);
+
+		check (!nemo_archive_verify (destination, sources, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, stopped, &reason));
+		check (g_strcmp0 (reason, "Checking the archive was stopped.") == 0);
+		g_clear_pointer (&reason, g_free);
+
+		if (formats[i] != ARC_FORMAT_TAR_GZ) {
+			flip_byte (path, DATA_TEXT);
+		}
+		if (formats[i] == ARC_FORMAT_TAR || formats[i] == ARC_FORMAT_ZIP) {
+			check_says (destination, sources, &options, differs);
+		} else if (formats[i] == ARC_FORMAT_7Z) {
+			/* Its bad checksum comes with the only block there is. */
+			check (!verifies (destination, sources, &options));
+		}
+		/* A file that wasn't selected has nothing to be held against, only its checksum. */
+		if (formats[i] == ARC_FORMAT_ZIP || formats[i] == ARC_FORMAT_7Z) {
+			check (!nemo_archive_verify (destination, rest, &options, NEMO_ARCHIVE_BACKEND_LIBARCHIVE, NULL, &reason));
+			check (reason != NULL && g_str_has_prefix (reason, "\"a-data.txt\" can't be read back from the archive: "));
+			g_clear_pointer (&reason, g_free);
+		}
+		if (formats[i] == ARC_FORMAT_ZIP) {
+			options.password = g_strdup ("secret");
+			check (core_compress (sources, destination, &options));
+			check (core_trashed == 2);
+			g_free (options.password);
+			options.password = g_strdup ("not that");
+			check (!verifies (destination, sources, &options));
+		}
+
+		arc_options_clear (&options);
+		g_object_unref (destination);
+		g_free (path);
+		g_free (name);
+	}
+
+	arc_hide_backend (ARC_BACKEND_7Z, FALSE);
+	g_object_unref (stopped);
+	g_list_free_full (rest, g_object_unref);
+	g_list_free_full (sources, g_object_unref);
+	g_clear_pointer (&swapped_path, g_free);
+	g_free (dir);
+}
+
 #ifndef G_OS_WIN32
 
 static gboolean
@@ -2406,6 +2533,7 @@ main (int argc, char *argv[])
 	check_verify (tmp, window);
 	check_verify_followed (tmp, window);
 	check_reasons (tmp, window);
+	check_data_read (tmp);
 	check_prescan_reports (tmp, NEMO_ARCHIVE_FORMAT_ZIP, "prescan.zip", window);
 	if (nemo_archive_backend_present (NEMO_ARCHIVE_BACKEND_RAR)) {
 		check_prescan_reports (tmp, NEMO_ARCHIVE_FORMAT_RAR, "prescan.rar", window);

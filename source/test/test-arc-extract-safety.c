@@ -29,6 +29,7 @@
 #include "arc-extract.h"
 #include "arc-tool.h"
 #include "arc-writer.h"
+#include <libnemo-private/nemo-archive.h>
 #include <libnemo-private/nemo-link-copy.h>
 #include <libnemo-private/nemo-archive-commands.h>
 #include <libnemo-private/nemo-archive-host.h>
@@ -319,6 +320,18 @@ put (const char *rel,
 
 	check (g_file_set_contents (path, contents, -1, NULL));
 	g_free (path);
+}
+
+/* The same length, and not the same. A file of its own, so a hard link's other name keeps what it had. */
+static void
+put_changed (const char *rel,
+	     const char *contents)
+{
+	char *changed = g_strdup (contents);
+
+	changed[0] ^= 0x01;
+	put (rel, changed);
+	g_free (changed);
 }
 
 static gboolean
@@ -1986,6 +1999,43 @@ static const guint8 copies_rar[] = {
 	0x00,
 };
 
+/* The check before a delete, of what came out of archive into dir. names are the ones selected. says is what it has against it, or NULL. */
+static void
+check_reads_back (const char *archive,
+		  const char *dir,
+		  const char *names,
+		  const char *says)
+{
+	char **picked = g_strsplit (names, " ", -1);
+	GFile *file = g_file_new_for_path (archive);
+	GList *sources = NULL;
+	ArcOptions options;
+	char *reason = NULL;
+	guint i;
+
+	for (i = 0; picked[i] != NULL; i++) {
+		char *path = g_build_filename (root, dir, picked[i], NULL);
+
+		sources = g_list_prepend (sources, g_file_new_for_path (path));
+		g_free (path);
+	}
+	arc_options_init (&options);
+	options.format = ARC_FORMAT_RAR;
+	options.links.symlinks = ARC_LINK_STORE_SYMLINK;
+
+	check (nemo_archive_verify (file, sources, &options, ARC_BACKEND_RAR, NULL, &reason) == (says == NULL));
+	if (g_strcmp0 (reason, says) != 0) {
+		g_printerr ("FAIL: the check of %s said \"%s\"\n", dir, reason != NULL ? reason : "(nothing)");
+		failures++;
+	}
+
+	g_free (reason);
+	arc_options_clear (&options);
+	g_list_free_full (sources, g_object_unref);
+	g_object_unref (file);
+	g_strfreev (picked);
+}
+
 /* a.txt and b.txt again, with rar's -tsa and times that aren't whole seconds. libarchive 3.7.4 reads that wrong, and gives b.txt a size and no data. */
 static const guint8 copy_with_times_rar[] = {
 	0x52, 0x61, 0x72, 0x21, 0x1a, 0x07, 0x01, 0x00, 0xc1, 0xdf, 0x5f, 0x56, 0x03, 0x01, 0x04, 0x00,
@@ -2054,6 +2104,12 @@ check_rar_copies (void)
 #endif
 	check (lists ("copies", "a.txt b.txt d empty.txt z.txt"));
 
+	/* A copy has no data to hold against the original, so it goes by the file it's a copy of. */
+	check_reads_back (archive, "copies", "a.txt b.txt d empty.txt z.txt", NULL);
+	put_changed ("copies/b.txt", COPIED_TEXT);
+	check_reads_back (archive, "copies", "a.txt b.txt d empty.txt z.txt", "\"b.txt\" in the archive isn't the same as the original.");
+	put ("copies/b.txt", COPIED_TEXT);
+
 	/* With a.txt skipped, the copies are still the archive's, not the old file's. */
 	make_dir ("copies-skip");
 	put ("copies-skip/a.txt", "my own words");
@@ -2073,6 +2129,9 @@ check_rar_copies (void)
 	check (errors_shown == 0);
 	check (holds ("copies-times/b.txt", COPIED_TEXT));
 	check (dated ("copies-times/b.txt", b_date));
+	check_reads_back (times_archive, "copies-times", "a.txt b.txt", NULL);
+	put_changed ("copies-times/b.txt", COPIED_TEXT);
+	check_reads_back (times_archive, "copies-times", "a.txt b.txt", "\"b.txt\" in the archive isn't the same as the original.");
 	make_dir ("copies-times-skip");
 	put ("copies-times-skip/a.txt", "my own words");
 	check (run_extract (times_archive, "copies-times-skip", skip_a));
@@ -2104,6 +2163,7 @@ check_rar_copies (void)
 	check (errors_shown == 1);
 	check (last_details != NULL && strstr (last_details, "\"b.txt\" is stored as a copy") != NULL);
 	check (lists ("copies-lost", "a.txt q.txt"));
+	check_reads_back (lost_archive, "copies", "a.txt b.txt d empty.txt z.txt", "\"b.txt\" is stored as a copy of another file in the archive, and that one couldn't be found.");
 	check (programs_started == programs);
 
 	arc_hide_backend (ARC_BACKEND_RAR, FALSE);
@@ -2186,6 +2246,9 @@ check_rar_links_with_times (void)
 	check (warnings_shown == 1 - LINKS_MADE);
 	check (leads_to ("links/sym", "f.txt") == LINKS_MADE);
 	check (lists ("links", LINKS_MADE ? "f.txt hard sym" : "f.txt hard"));
+	check_reads_back (archive, "links", LINKS_MADE ? "f.txt hard sym" : "f.txt hard", NULL);
+	put_changed ("links/hard", "linked to");
+	check_reads_back (archive, "links", LINKS_MADE ? "f.txt hard sym" : "f.txt hard", "\"hard\" in the archive isn't the same as the original.");
 
 	/* A kind of link the library doesn't read either, so there's no telling where it goes. */
 	memcpy (junction, links_with_times_rar, sizeof junction);
@@ -2270,6 +2333,8 @@ check_rar_unreadable_times (void)
 	check (dated ("bad-times/ends.txt", date));
 	check (dated ("bad-times/named.txt", date));
 	check (dated ("bad-times/three.txt", date));
+	/* The check before a delete missed files here, so the originals of a whole rar stayed (2026122613480763). */
+	check_reads_back (archive, "bad-times", "ends.txt first.txt last.txt named.txt stops.txt three.txt", NULL);
 	check (leads_to ("bad-times/long", target) == LINKS_MADE);
 	check (lists ("bad-times", LINKS_MADE ? "ends.txt first.txt last.txt long named.txt stops.txt three.txt" : "ends.txt first.txt last.txt named.txt stops.txt three.txt"));
 	check (programs_started == programs);

@@ -27,8 +27,8 @@
 #include <archive_entry.h>
 
 #include "arc-entry.h"
-
-#define READ_BUFFER_SIZE (64 * 1024)
+#include "arc-rar-copy.h"
+#include "arc-source.h"
 
 /* Attributes one scan pass needs. id::file is what tells us we have already
    been through a directory, which is the loop guard when links are followed. */
@@ -67,10 +67,11 @@ leads_nowhere (GFile     *file,
 #endif
 }
 
-/* One thing that should have gone into the archive. size is -1 where only
-   being there can be checked: a directory, or something stored as a link. */
+/* One thing that should have gone into the archive. size is -1 where only being there can be checked: a directory, or something stored as a link. */
 typedef struct {
 	gint64   size;
+	GFile   *file;		/* what a file's data is held against, NULL for the rest */
+	gboolean same;		/* and it's all there */
 	gboolean is_dir;
 	gboolean long_target;	/* a link libarchive can't list, see expect_link */
 } Expected;
@@ -83,8 +84,6 @@ typedef struct {
 	/* Left out by the options, so not in the archive, and not read past. */
 	guint         left_folders;
 	guint         left_files;
-	gboolean      links_locked;	/* a link kept as a link can't be listed */
-	gboolean      locked_link;	/* and one is expected */
 	gboolean      reads_rar;
 	ArcLinkChoice             symlinks;
 	ArcLinkChoice             junctions;
@@ -93,11 +92,17 @@ typedef struct {
 	const ArcHost            *host;		/* lists the folders */
 } VerifyWalk;
 
+static void
+expected_free (gpointer data)
+{
+	Expected *item = data;
+
+	g_clear_object (&item->file);
+	g_free (item);
+}
+
 static Expected *
-expect (VerifyWalk *walk,
-	const char *rel_path,
-	gint64      size,
-	gboolean    is_dir)
+expect (VerifyWalk *walk, const char *rel_path, gint64 size, gboolean is_dir)
 {
 	Expected *item = g_new0 (Expected, 1);
 
@@ -213,7 +218,6 @@ expect_link (VerifyWalk *walk,
 {
 	Expected *item;
 
-	walk->locked_link = walk->locked_link || walk->links_locked;
 	item = expect (walk, rel_path, -1, FALSE);
 	item->long_target = walk->reads_rar && target != NULL &&
 			    arc_rar_target_unreadable (stored_target_length (target));
@@ -322,7 +326,7 @@ verify_walk_found (VerifyWalk *walk,
 				       g_file_info_get_attribute_uint32 (effective, G_FILE_ATTRIBUTE_UNIX_DEVICE),
 				       via_link);
 	} else if (type == G_FILE_TYPE_REGULAR) {
-		expect (walk, rel_path, g_file_info_get_size (effective), FALSE);
+		expect (walk, rel_path, g_file_info_get_size (effective), FALSE)->file = g_object_ref (file);
 	} else {
 		walk->whole = FALSE;	/* a socket or a device node, and no way to store it */
 	}
@@ -458,26 +462,50 @@ typedef struct {
 	gboolean is_dir;
 } Listed;
 
-/* Every entry in the archive, by path. NULL when the file won't open
-   as an archive. @folders_out gets the ancestor set, owned by the caller. */
-static GHashTable *
-archive_listing (const char *path,
-		 const char *password,
-		 GHashTable **folders_out)
+/* The reader, from the start of the archive. NULL when it won't open. The caller frees it and then src either way. */
+static struct archive *
+open_reader (ArcSource *src, GFile *archive_file, const char *password, GArray **fixes, GCancellable *cancellable)
 {
-	struct archive *a = archive_read_new ();
-	struct archive_entry *entry;
-	GHashTable *listing;
+	struct archive *a;
 
+	if (!arc_source_open (src, archive_file, fixes, cancellable, NULL)) {
+		return NULL;
+	}
+
+	a = archive_read_new ();
 	archive_read_support_format_all (a);
 	archive_read_support_filter_all (a);
-
 	if (password != NULL && password[0] != '\0') {
 		archive_read_add_passphrase (a, password);
 	}
 
-	if (archive_read_open_filename (a, path, READ_BUFFER_SIZE) != ARCHIVE_OK) {
+	if (arc_source_start (src, a) != ARCHIVE_OK) {
 		archive_read_free (a);
+		return NULL;
+	}
+	return a;
+}
+
+/* The plain name is in the locale's code page, which on Windows isn't UTF-8, so a name past ASCII would match nothing. Returns: (transfer full) */
+static char *
+entry_name (struct archive_entry *entry)
+{
+	const char *raw = archive_entry_pathname_utf8 (entry);
+
+	return normal_archive_path (raw != NULL ? raw : archive_entry_pathname (entry));
+}
+
+/* Every entry in the archive, by path. NULL when the file won't open as an archive. folders_out gets the ancestor set, owned by the caller. */
+static GHashTable *
+archive_listing (GFile *archive_file, const char *password, GArray **fixes, GCancellable *cancellable, GHashTable **folders_out)
+{
+	ArcSource src;
+	struct archive *a = open_reader (&src, archive_file, password, fixes, cancellable);
+	struct archive_entry *entry;
+	GHashTable *listing;
+
+	if (a == NULL) {
+		arc_source_clear (&src);
 		return NULL;
 	}
 
@@ -485,10 +513,7 @@ archive_listing (const char *path,
 	*folders_out = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
 	while (archive_read_next_header (a, &entry) == ARCHIVE_OK) {
-		/* The plain name is in the locale's code page, which on Windows
-		   isn't UTF-8, so a name past ASCII would match nothing. */
-		const char *raw = archive_entry_pathname_utf8 (entry);
-		char *name = normal_archive_path (raw != NULL ? raw : archive_entry_pathname (entry));
+		char *name = entry_name (entry);
 		Listed *listed = g_new (Listed, 1);
 
 		/* No size isn't a wrong size: rar keeps a second copy of a file
@@ -502,6 +527,7 @@ archive_listing (const char *path,
 	}
 
 	archive_read_free (a);
+	arc_source_clear (&src);
 
 	return listing;
 }
@@ -517,48 +543,34 @@ listing_holds_folder (GHashTable *listing,
 	       g_hash_table_contains (folders, rel_path);
 }
 
-/* Why an archive written this way can't be read back at all, or NULL. One
-   volume of a split set isn't an archive on its own, and libarchive won't
-   open a -hp rar or a -mhe 7z whatever password it is handed. */
+/* Why an archive written this way can't be read back at all, or NULL. One volume of a split set isn't an archive on its own, and libarchive won't open a -hp rar or a -mhe 7z whatever password it is handed. Without those 2 it lists the names, but it can't unlock the data of either format. */
 static const char *
 cannot_read_back (const ArcOptions *options)
 {
+	gboolean locked = options->password != NULL && options->password[0] != '\0';
+
 	if (options->split_size > 0) {
 		return _("An archive split into volumes can't be checked.");
 	}
-	if (options->encrypt_names && options->password != NULL && options->password[0] != '\0') {
+	if (options->encrypt_names && locked) {
 		return _("An archive with its file names encrypted can't be checked.");
+	}
+	if (locked && options->format == ARC_FORMAT_7Z) {
+		return _("A 7z with a password can't be checked.");
+	}
+	if (locked && options->format == ARC_FORMAT_RAR) {
+		return _("A rar with a password can't be checked.");
 	}
 	return NULL;
 }
 
-/* 7-Zip keeps a link's target in the file's data, which the password locks,
-   and libarchive can't unlock a 7z: it ends the listing at the first link. */
-static gboolean
-links_locked (const ArcOptions *options)
-{
-	return options->format == ARC_FORMAT_7Z &&
-	       options->password != NULL && options->password[0] != '\0';
-}
-
-/* Whether an archive written this way could be read back. Nothing is removed
-   on the writer's word alone, so this is also the answer to whether the
-   Compress dialog may offer to delete the originals. A 7z with a password
-   that keeps links can't be: the dialog hands over the Store choice only for
-   a selection that can have a link. */
+/* Whether an archive written this way could be read back. Nothing is removed on the writer's word alone, so this is also the answer to whether the Compress dialog may offer to delete the originals. */
 gboolean
 arc_can_verify (const ArcOptions *options)
 {
 	g_return_val_if_fail (options != NULL, FALSE);
 
-	if (cannot_read_back (options) != NULL) {
-		return FALSE;
-	}
-
-	return !(links_locked (options) &&
-		 arc_link_options_symlinks (&options->links,
-					    arc_options_link_stores (options->format, options)) ==
-		 ARC_LINK_STORE_SYMLINK);
+	return cannot_read_back (options) == NULL;
 }
 
 /* Whether the password has to be typed a second time before the job starts.
@@ -785,29 +797,299 @@ compare_listing (VerifyWalk *walk,
 				selected_bytes, archived_bytes, resized);
 }
 
+/* The pass over the data. The listing's is over by then, and needs a reader of its own. */
+typedef struct {
+	struct archive *a;
+	ArcSource       src;
+	const ArcHost  *host;
+	GFile          *archive_file;
+	guint64         archive_size;	/* for the bar, 0 when unknown */
+	char           *mine;		/* a buffer for the original's side */
+} DataCheck;
+
+static char *
+differs_text (const char *name)
+{
+	return g_strdup_printf (_("\"%s\" in the archive isn't the same as the original."), name);
+}
+
+static char *
+lost_copy_text (const char *name)
+{
+	return g_strdup_printf (_("\"%s\" is stored as a copy of another file in the archive, and that one couldn't be found."), name);
+}
+
+static char *
+unreadable_text (DataCheck *check, const char *name)
+{
+	const char *said = check->src.error != NULL ? check->src.error->message : archive_error_string (check->a);
+
+	return g_strdup_printf (_("\"%s\" can't be read back from the archive: %s"), name, said != NULL ? said : _("unknown error"));
+}
+
+static char *
+original_text (const char *name, const GError *error)
+{
+	return g_strdup_printf (_("\"%s\" couldn't be read to check the archive against it: %s"), name, error != NULL ? error->message : _("unknown error"));
+}
+
+/* Whether the original goes on with these bytes, or with that many zeros when bytes is NULL. FALSE with no error is a plain no. */
+static gboolean
+goes_on_with (GInputStream *original, char *mine, const char *bytes, guint64 length, GCancellable *cancellable, GError **error)
+{
+	while (length > 0) {
+		gsize want = (gsize) MIN (length, ARC_SOURCE_BUFFER);
+		gsize got = 0;
+		gsize i;
+
+		if (!g_input_stream_read_all (original, mine, want, &got, cancellable, error) || got < want) {
+			return FALSE;
+		}
+		if (bytes != NULL) {
+			if (memcmp (mine, bytes, want) != 0) {
+				return FALSE;
+			}
+			bytes += want;
+		} else {
+			for (i = 0; i < want; i++) {
+				if (mine[i] != '\0') {
+					return FALSE;
+				}
+			}
+		}
+		length -= want;
+	}
+	return TRUE;
+}
+
+/* Reads an entry's data to its end, against original when there is one. block has the first of it already. Returns why it won't do, or NULL. */
+static char *
+check_blocks (DataCheck *check, ArcBlock *block, guint64 size, const char *name, GInputStream *original, GCancellable *cancellable)
+{
+	guint64 at = 0;
+	gboolean same = TRUE;
+	GError *error = NULL;
+	char *trouble = NULL;
+
+	for (; same && block->result == ARCHIVE_OK; arc_block_read (check->a, block)) {
+		guint64 start = (guint64) block->offset;
+
+		if (original != NULL) {
+			/* A gap in a sparse file is zeros. */
+			same = start >= at && goes_on_with (original, check->mine, NULL, start - at, cancellable, &error) &&
+			       goes_on_with (original, check->mine, block->bytes, block->size, cancellable, &error);
+		}
+		at = start + block->size;
+		if (check->archive_size > 0) {
+			arc_fraction (check->host, (double) MIN (check->src.at, check->archive_size), (double) check->archive_size);
+		}
+	}
+
+	if (same && arc_block_unreadable (block)) {
+		return unreadable_text (check, name);
+	}
+	if (same && original != NULL) {
+		char more;
+		gsize got = 0;
+
+		/* A gap at the very end only shows in the offset, and past the entry's size it isn't one. See write_entry_data in arc-extract.c. */
+		if ((guint64) block->offset > at && (guint64) block->offset <= size) {
+			same = goes_on_with (original, check->mine, NULL, (guint64) block->offset - at, cancellable, &error);
+		}
+		same = same && g_input_stream_read_all (original, &more, 1, &got, cancellable, &error) && got == 0;
+	}
+
+	if (error != NULL) {
+		trouble = original_text (name, error);
+		g_error_free (error);
+	} else if (!same) {
+		trouble = differs_text (name);
+	}
+	return trouble;
+}
+
+/* A rar's duplicate and a hard link have no data of their own, only the name of the entry that does. That one matched its original, so the 2 originals have to match. */
+static char *
+check_stored_once (VerifyWalk *walk, DataCheck *check, const char *name, const Expected *item, const char *stored_as)
+{
+	char *other_name = normal_archive_path (stored_as);
+	const Expected *other = g_hash_table_lookup (walk->expected, other_name);
+	GFileInputStream *one = NULL, *two = NULL;
+	GError *error = NULL;
+	char *trouble = NULL;
+	gboolean same = other != NULL && other != item && other->same;
+
+	if (!same) {
+		trouble = lost_copy_text (name);
+	} else {
+		one = g_file_read (item->file, walk->cancellable, &error);
+		two = one != NULL ? g_file_read (other->file, walk->cancellable, &error) : NULL;
+	}
+	if (two != NULL) {
+		char *theirs = g_malloc (ARC_SOURCE_BUFFER);
+		gsize got = 1;
+
+		while (same && got > 0) {
+			same = g_input_stream_read_all (G_INPUT_STREAM (two), theirs, ARC_SOURCE_BUFFER, &got, walk->cancellable, &error) &&
+			       goes_on_with (G_INPUT_STREAM (one), check->mine, theirs, got, walk->cancellable, &error);
+		}
+		same = same && g_input_stream_read_all (G_INPUT_STREAM (one), check->mine, 1, &got, walk->cancellable, &error) && got == 0;
+		g_free (theirs);
+	}
+
+	if (error != NULL) {
+		trouble = original_text (name, error);
+		g_error_free (error);
+	} else if (!same && trouble == NULL) {
+		trouble = differs_text (name);
+	}
+	g_clear_object (&two);
+	g_clear_object (&one);
+	g_free (other_name);
+	return trouble;
+}
+
+/* What entry has its data under, when it has none itself. block is what reading it gave, or NULL ahead of that. Returns: (transfer full) */
+static char *
+stored_as (DataCheck *check, struct archive_entry *entry, const ArcBlock *block, GCancellable *cancellable)
+{
+	const char *linked;
+	guint64 size = 0;
+
+	if (block == NULL) {
+		return arc_rar_is_copy (check->a, entry) ? arc_rar_copied_from (check->a, entry, check->archive_file, &size, cancellable) : NULL;
+	}
+
+	/* With access times in the rar, the library may give either one a size and no name. */
+	if (arc_block_unreadable (block)) {
+		if (!arc_source_is_rar (check->a)) {
+			return NULL;
+		}
+		if (!arc_rar_restore_link (check->a, entry, check->archive_file, cancellable)) {
+			return arc_rar_copied_from (check->a, entry, check->archive_file, &size, cancellable);
+		}
+	} else if (block->result != ARCHIVE_EOF) {
+		return NULL;
+	}
+
+	linked = archive_entry_hardlink_utf8 (entry);
+	return g_strdup (linked != NULL ? linked : archive_entry_hardlink (entry));
+}
+
+/* One entry, whether it was selected or not. Returns why it won't do, or NULL. */
+static char *
+check_entry (VerifyWalk *walk, DataCheck *check, struct archive_entry *entry, const char *name)
+{
+	Expected *item = g_hash_table_lookup (walk->expected, name);
+	gboolean hard_link = archive_entry_hardlink_utf8 (entry) != NULL || archive_entry_hardlink (entry) != NULL;
+	gboolean compares = item != NULL && item->file != NULL;
+	guint64 size = archive_entry_size_is_set (entry) ? (guint64) archive_entry_size (entry) : 0;
+	GFileInputStream *original = NULL;
+	ArcBlock block = { 0 };
+	GError *error = NULL;
+	char *trouble = NULL;
+	char *once;
+
+	/* A folder has no data, and a link's target is read with its header. A file that turned into either one never gets its same. */
+	if (archive_entry_filetype (entry) == AE_IFDIR || archive_entry_filetype (entry) == AE_IFLNK) {
+		return NULL;
+	}
+
+	once = stored_as (check, entry, NULL, walk->cancellable);
+	if (once == NULL && !arc_rar_is_copy (check->a, entry)) {
+		block.still = !hard_link && arc_source_is_rar (check->a) ? size : 0;
+		arc_block_read (check->a, &block);
+		once = stored_as (check, entry, &block, walk->cancellable);
+	}
+
+	if (once != NULL) {
+		trouble = compares ? check_stored_once (walk, check, name, item, once) : NULL;
+		g_free (once);
+	} else if (arc_rar_is_copy (check->a, entry)) {
+		trouble = lost_copy_text (name);
+	} else {
+		original = compares ? g_file_read (item->file, walk->cancellable, &error) : NULL;
+		if (error != NULL) {
+			trouble = original_text (name, error);
+			g_error_free (error);
+		} else {
+			trouble = check_blocks (check, &block, size, name, original != NULL ? G_INPUT_STREAM (original) : NULL, walk->cancellable);
+		}
+		g_clear_object (&original);
+	}
+
+	if (compares && trouble == NULL) {
+		item->same = TRUE;
+	}
+	return trouble;
+}
+
+/* Reads all of the archive's data, each selected file's against the original, since a plain tar has no checksum and one only says the data is as it was written. Stops at the first that won't do and returns why, or NULL. */
+static char *
+check_data (VerifyWalk *walk, GFile *archive_file, const char *password, GArray **fixes)
+{
+	DataCheck check = { .host = walk->host, .archive_file = archive_file };
+	GFileInfo *info = g_file_query_info (archive_file, G_FILE_ATTRIBUTE_STANDARD_SIZE, G_FILE_QUERY_INFO_NONE, walk->cancellable, NULL);
+	struct archive_entry *entry;
+	GHashTableIter iter;
+	gpointer key, value;
+	char *trouble = NULL;
+	char *last = NULL;
+	int next = ARCHIVE_EOF;
+
+	check.archive_size = info != NULL ? (guint64) g_file_info_get_size (info) : 0;
+	g_clear_object (&info);
+	check.mine = g_malloc (ARC_SOURCE_BUFFER);
+	check.a = open_reader (&check.src, archive_file, password, fixes, walk->cancellable);
+	if (check.a == NULL) {
+		trouble = g_strdup (_("The archive couldn't be read back."));
+	}
+
+	while (trouble == NULL && !g_cancellable_is_cancelled (walk->cancellable) && (next = archive_read_next_header (check.a, &entry)) == ARCHIVE_OK) {
+		g_free (last);
+		last = entry_name (entry);
+		trouble = check_entry (walk, &check, entry, last);
+	}
+	/* The listing stops the same way at one it can't read. */
+	if (trouble == NULL && next != ARCHIVE_EOF && next != ARCHIVE_OK) {
+		trouble = unreadable_text (&check, last != NULL ? last : "");
+	}
+
+	g_hash_table_iter_init (&iter, walk->expected);
+	while (trouble == NULL && !g_cancellable_is_cancelled (walk->cancellable) && g_hash_table_iter_next (&iter, &key, &value)) {
+		const Expected *item = value;
+
+		if (item->file != NULL && !item->same) {
+			trouble = differs_text (key);
+		}
+	}
+
+	if (check.a != NULL) {
+		archive_read_free (check.a);
+	}
+	arc_source_clear (&check.src);
+	g_free (check.mine);
+	g_free (last);
+	return trouble;
+}
+
 /* The listing, or NULL with why in trouble. */
 static GHashTable *
-read_back (GFile            *archive_file,
-	   const ArcOptions *options,
-	   GHashTable      **folders,
-	   char            **trouble)
+read_back (GFile *archive_file, const ArcOptions *options, GArray **fixes, GCancellable *cancellable, GHashTable **folders, char **trouble)
 {
 	GHashTable *listing;
-	char *path;
 
 	if (cannot_read_back (options) != NULL) {
 		*trouble = g_strdup (cannot_read_back (options));
 		return NULL;
 	}
 
-	path = g_file_get_path (archive_file);
-	if (path == NULL) {
+	if (g_file_peek_path (archive_file) == NULL) {
 		*trouble = g_strdup (_("The archive isn't on this computer, so it can't be read back."));
 		return NULL;
 	}
 
-	listing = archive_listing (path, options->password, folders);
-	g_free (path);
+	listing = archive_listing (archive_file, options->password, fixes, cancellable, folders);
 	if (listing == NULL) {
 		*trouble = g_strdup (_("The archive couldn't be read back."));
 	}
@@ -827,6 +1109,7 @@ arc_verify (const ArcHost    *host,
 	GHashTable *listing;
 	GHashTable *folders = NULL;
 	GHashTable *roots;	/* the selection's own names */
+	GArray *fixes = NULL;
 	char *trouble = NULL;
 	gboolean good;
 
@@ -837,17 +1120,15 @@ arc_verify (const ArcHost    *host,
 		*reason = NULL;
 	}
 
-	listing = read_back (archive_file, options, &folders, &trouble);
+	listing = read_back (archive_file, options, &fixes, cancellable, &folders, &trouble);
 	if (listing != NULL) {
 		guint stores = arc_backend_link_stores (options->format, backend);
 
-		walk.expected = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+		walk.expected = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, expected_free);
 		walk.seen_dirs = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 		walk.host = host;
 		walk.cancellable = cancellable;
 		walk.whole = TRUE;
-		walk.links_locked = links_locked (options) &&
-			(arc_backend_caps (options->format, backend) & ARC_CAP_STORE_LINKS);
 		walk.reads_rar = options->format == ARC_FORMAT_RAR;
 		walk.symlinks = arc_link_options_symlinks (&options->links, stores);
 		walk.junctions = arc_link_options_junctions (&options->links, stores);
@@ -857,17 +1138,16 @@ arc_verify (const ArcHost    *host,
 
 		walk_selection (&walk, sources, roots);
 
-		if (g_cancellable_is_cancelled (cancellable)) {
-			trouble = g_strdup (_("Checking the archive was stopped."));
-		} else if (walk.locked_link) {
-			trouble = g_strdup (_("A 7z with a password can't be checked when it keeps links as links."));
-		} else if (!walk.whole) {
+		if (!walk.whole) {
 			trouble = g_strdup (_("Something in the selection couldn't go into an archive, so not all of it is in there."));
 		} else {
 			trouble = compare_listing (&walk, listing, folders, roots);
 		}
 		if (trouble == NULL && g_hash_table_size (walk.expected) == 0) {
 			trouble = g_strdup (_("There was nothing to check."));
+		}
+		if (trouble == NULL) {
+			trouble = check_data (&walk, archive_file, options->password, &fixes);
 		}
 
 		g_hash_table_destroy (roots);
@@ -877,6 +1157,13 @@ arc_verify (const ArcHost    *host,
 		g_hash_table_destroy (listing);
 	}
 
+	/* A read that was cut off says something of its own. */
+	if (g_cancellable_is_cancelled (cancellable)) {
+		g_free (trouble);
+		trouble = g_strdup (_("Checking the archive was stopped."));
+	}
+
+	g_clear_pointer (&fixes, g_array_unref);
 	good = trouble == NULL;
 	if (reason != NULL) {
 		*reason = trouble;

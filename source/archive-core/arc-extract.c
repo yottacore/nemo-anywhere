@@ -36,11 +36,10 @@
 #include "arc-entry.h"
 #include "arc-extract-names.h"
 #include "arc-rar-copy.h"
+#include "arc-source.h"
 #include "arc-tool.h"
 #include "arc-verify.h"
 #include "arc-writer.h"
-
-#define READ_BUFFER_SIZE (64 * 1024)
 
 /* One of dir_map's folders. dir is NULL for a skipped one. checked is the job's removals count when dir was last seen to be a real folder in its place. made is set when this job made it, so its entry's mode and date are its to set. */
 typedef struct {
@@ -145,18 +144,6 @@ struct _ArcExtract {
 };
 
 typedef ArcExtract ExtractJob;
-
-/* The GInputStream libarchive reads through. Going in via GIO rather than a
-   filename keeps one code path for local and remote sources, and sidesteps the
-   byte-versus-wide filename split on Windows. */
-typedef struct {
-	GInputStream *stream;
-	guint64       at;		/* where the next read starts */
-	GArray       *fixes;		/* the job's header_fixes */
-	GCancellable *cancellable;
-	GError       *error;
-	char          buffer[READ_BUFFER_SIZE];
-} StreamSource;
 
 /* Which commands are worth trying, best first: a rar file goes to a rar tool
    ahead of 7-Zip, anything else the other way round. Both are listed rather
@@ -769,68 +756,6 @@ apply_dir_stamps (ExtractJob *job)
  * Reading with libarchive
  */
 
-static la_ssize_t
-source_read (struct archive *a,
-	     void           *client_data,
-	     const void    **buff)
-{
-	StreamSource *src = client_data;
-	gssize count;
-
-	count = g_input_stream_read (src->stream, src->buffer, sizeof (src->buffer),
-				     src->cancellable, &src->error);
-	if (count < 0) {
-		archive_set_error (a, EIO, "%s",
-				   src->error != NULL ? src->error->message : "read failed");
-		return -1;
-	}
-
-	arc_rar_apply_fixes (src->fixes, src->at, (guint8 *) src->buffer, (gsize) count);
-	src->at += (guint64) count;
-	*buff = src->buffer;
-
-	return count;
-}
-
-static la_int64_t
-source_seek (struct archive *a,
-	     void           *client_data,
-	     la_int64_t      offset,
-	     int             whence)
-{
-	StreamSource *src = client_data;
-	GSeekType type;
-
-	(void) a;
-
-	switch (whence) {
-	case SEEK_SET:	type = G_SEEK_SET; break;
-	case SEEK_CUR:	type = G_SEEK_CUR; break;
-	case SEEK_END:	type = G_SEEK_END; break;
-	default:	return ARCHIVE_FATAL;
-	}
-
-	if (!g_seekable_seek (G_SEEKABLE (src->stream), offset, type, src->cancellable, NULL)) {
-		return ARCHIVE_FATAL;
-	}
-
-	src->at = (guint64) g_seekable_tell (G_SEEKABLE (src->stream));
-	return (la_int64_t) src->at;
-}
-
-static int
-source_close (struct archive *a,
-	      void           *client_data)
-{
-	StreamSource *src = client_data;
-
-	(void) a;
-
-	g_input_stream_close (src->stream, NULL, NULL);
-
-	return ARCHIVE_OK;
-}
-
 static const char *
 passphrase_cb (struct archive *a,
 	       void           *client_data)
@@ -1030,39 +955,6 @@ fill_hollow (ExtractJob *job,
 	return TRUE;
 }
 
-/* A block of an entry's data, as the library gave it. */
-typedef struct {
-	int         result;
-	const void *bytes;
-	size_t      size;
-	la_int64_t  offset;
-	guint64     still;	/* bytes a rar says are to come, 0 for anything else */
-} DataBlock;
-
-static void
-read_block (struct archive *a,
-	    DataBlock      *block)
-{
-	block->bytes = NULL;
-	block->size = 0;
-	block->offset = 0;
-	block->result = archive_read_data_block (a, &block->bytes, &block->size, &block->offset);
-
-	/* The library ends a file that goes on in the next rar volume with no word of it. */
-	if (block->result == ARCHIVE_EOF && block->still > 0) {
-		archive_set_error (a, EIO, "%s", _("The file's data ends too early. Part of the archive may be in another volume."));
-		block->result = ARCHIVE_FAILED;
-	}
-	block->still -= MIN (block->still, block->size);
-}
-
-/* A warning too: 7z and lha report a bad CRC as one, with the damaged last block (2026112815520024). */
-static gboolean
-block_unreadable (const DataBlock *block)
-{
-	return block->result != ARCHIVE_OK && block->result != ARCHIVE_EOF;
-}
-
 /* A hole, for a stream that can't skip one. */
 static gboolean
 fill_gap (GOutputStream *out,
@@ -1086,12 +978,7 @@ fill_gap (GOutputStream *out,
 
 /* block has the entry's first one, already read, and size is what the entry says, 0 when it doesn't. On a failure block is left as it was, so the caller can tell a bad read from a bad write. */
 static gboolean
-write_entry_data (ExtractJob     *job,
-		  struct archive *a,
-		  DataBlock      *block,
-		  guint64         size,
-		  GFile          *target,
-		  GError        **error)
+write_entry_data (ExtractJob *job, struct archive *a, ArcBlock *block, guint64 size, GFile *target, GError **error)
 {
 	GFileOutputStream *out;
 	GFile *output_file = NULL;
@@ -1103,8 +990,8 @@ write_entry_data (ExtractJob     *job,
 		return FALSE;
 	}
 
-	for (; block->result != ARCHIVE_EOF; read_block (a, block)) {
-		if (block_unreadable (block)) {
+	for (; block->result != ARCHIVE_EOF; arc_block_read (a, block)) {
+		if (arc_block_unreadable (block)) {
 			g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
 					     archive_error_string (a));
 			ok = FALSE;
@@ -1182,20 +1069,9 @@ stopped_at_long_link (ExtractJob           *job,
 	return EXTRACT_UNSUPPORTED;
 }
 
-static gboolean
-is_rar_format (struct archive *a)
-{
-	int format = archive_format (a) & ARCHIVE_FORMAT_BASE_MASK;
-
-	return format == ARCHIVE_FORMAT_RAR || format == ARCHIVE_FORMAT_RAR_V5;
-}
-
 /* Whether a program may get data the library couldn't. One does no better with a tar or a bare compressor, nor when it's the archive's own file that can't be read. */
 static gboolean
-program_may_read (ExtractJob           *job,
-		  struct archive       *a,
-		  struct archive_entry *entry,
-		  const StreamSource   *src)
+program_may_read (ExtractJob *job, struct archive *a, struct archive_entry *entry, const ArcSource *src)
 {
 	int format = archive_format (a) & ARCHIVE_FORMAT_BASE_MASK;
 
@@ -1204,7 +1080,7 @@ program_may_read (ExtractJob           *job,
 		return FALSE;
 	}
 
-	return format == ARCHIVE_FORMAT_7ZIP || format == ARCHIVE_FORMAT_ZIP || is_rar_format (a);
+	return format == ARCHIVE_FORMAT_7ZIP || format == ARCHIVE_FORMAT_ZIP || arc_source_is_rar (a);
 }
 
 /* The same as at a long link, for data that's locked, goes on in another volume, or is packed in a way the library doesn't know. The entry wasn't placed, so the program's copy is. */
@@ -1216,7 +1092,7 @@ stopped_at_data (ExtractJob           *job,
 {
 	job->stopped_at = g_strdup (rel);
 	job->library_error = g_strdup (archive_error_string (a));
-	job->not_rar = !is_rar_format (a);
+	job->not_rar = !arc_source_is_rar (a);
 	job->maybe_encrypted = archive_entry_is_data_encrypted (entry) != 0;
 	g_hash_table_remove (job->handled, rel);
 
@@ -1249,35 +1125,17 @@ long_link_text (ExtractJob *job,
 
 /* The reader, set up and opened. NULL when it won't open, and then result says whether a command may still have a go. The caller frees it, and src's stream and error either way. */
 static struct archive *
-open_archive (ExtractJob    *job,
-	      GFile         *archive,
-	      StreamSource  *src,
-	      ExtractResult *result)
+open_archive (ExtractJob *job, GFile *archive, ArcSource *src, ExtractResult *result)
 {
 	struct archive *a;
 	GError *error = NULL;
-	GFileInputStream *in = g_file_read (archive, job->cancellable, &error);
 
-	src->stream = in != NULL ? G_INPUT_STREAM (in) : NULL;
-	src->cancellable = job->cancellable;
-	src->error = NULL;
-	if (in == NULL) {
-		job_fail (job, _("The archive couldn't be opened."),
-			  error != NULL ? error->message : NULL);
+	if (!arc_source_open (src, archive, &job->header_fixes, job->cancellable, &error)) {
+		job_fail (job, _("The archive couldn't be opened."), error != NULL ? error->message : NULL);
 		g_clear_error (&error);
 		*result = EXTRACT_FAILED;
 		return NULL;
 	}
-
-	/* From the stream itself, since a pipe can't be opened twice. */
-	if (job->header_fixes == NULL && g_seekable_can_seek (G_SEEKABLE (in))) {
-		job->header_fixes = arc_rar_header_fixes (src->stream, job->cancellable);
-		g_seekable_seek (G_SEEKABLE (in), 0, G_SEEK_SET, NULL, NULL);
-	} else if (job->header_fixes == NULL) {
-		job->header_fixes = g_array_new (FALSE, FALSE, 1);
-	}
-	src->at = 0;
-	src->fixes = job->header_fixes;
 
 	job->password_handed = FALSE;
 	job->password_misses = 0;
@@ -1287,13 +1145,7 @@ open_archive (ExtractJob    *job,
 	archive_read_support_format_all (a);
 	archive_read_set_passphrase_callback (a, job, passphrase_cb);
 
-	/* zip and 7z are laid out to be read backwards from a trailing index,
-	   and are far happier when they can seek than when they can't. */
-	if (g_seekable_can_seek (G_SEEKABLE (in))) {
-		archive_read_set_seek_callback (a, source_seek);
-	}
-
-	if (archive_read_open2 (a, src, NULL, source_read, NULL, source_close) != ARCHIVE_OK) {
+	if (arc_source_start (src, a) != ARCHIVE_OK) {
 		job->maybe_encrypted = looks_like_password_trouble (archive_error_string (a));
 		archive_read_free (a);
 		*result = EXTRACT_UNSUPPORTED;
@@ -1509,23 +1361,19 @@ rar_copied_rel (ExtractJob           *job,
 static ExtractResult place_rar_copy (ExtractJob *job, struct archive_entry *entry, const char *rel, const char *copied_rel, guint64 size);
 
 static ExtractResult
-place_data (ExtractJob           *job,
-	    struct archive       *a,
-	    const StreamSource   *src,
-	    struct archive_entry *entry,
-	    const char           *rel)
+place_data (ExtractJob *job, struct archive *a, const ArcSource *src, struct archive_entry *entry, const char *rel)
 {
 	gboolean hard_link = hard_link_path (entry) != NULL;
 	ExtractResult result = EXTRACT_OK;
-	DataBlock block = { 0 };
+	ArcBlock block = { 0 };
 	GFile *target;
 	GError *error = NULL;
 
 	/* Before anything is asked about the name, since a program that takes over would ask again. */
-	block.still = !hard_link && is_rar_format (a) ? entry_size (entry) : 0;
-	read_block (a, &block);
+	block.still = !hard_link && arc_source_is_rar (a) ? entry_size (entry) : 0;
+	arc_block_read (a, &block);
 	/* With access times in the rar too, the library doesn't know it's a hard link or a copy, and gives it a size. */
-	if (block_unreadable (&block) && is_rar_format (a) && !job->reading_again) {
+	if (arc_block_unreadable (&block) && arc_source_is_rar (a) && !job->reading_again) {
 		guint64 size = 0;
 		char *copied_rel;
 
@@ -1539,7 +1387,7 @@ place_data (ExtractJob           *job,
 			return result;
 		}
 	}
-	if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
+	if (arc_block_unreadable (&block) && program_may_read (job, a, entry, src)) {
 		return stopped_at_data (job, a, entry, rel);
 	}
 	/* A size alone isn't data that came with it. */
@@ -1556,7 +1404,7 @@ place_data (ExtractJob           *job,
 
 	if (write_entry_data (job, a, &block, entry_size (entry), target, &error)) {
 		finish_data (job, entry, rel, target);
-	} else if (block_unreadable (&block) && program_may_read (job, a, entry, src)) {
+	} else if (arc_block_unreadable (&block) && program_may_read (job, a, entry, src)) {
 		result = stopped_at_data (job, a, entry, rel);
 	} else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
 		job_fail_unpacking (job, g_steal_pointer (&error));
@@ -1587,7 +1435,7 @@ read_copied_again (ExtractJob           *job,
 		   struct archive_entry *entry,
 		   const char           *rel)
 {
-	StreamSource src;
+	ArcSource src;
 	ExtractResult result = EXTRACT_OK;
 	struct archive *a = open_archive (job, job->current_file, &src, &result);
 	struct archive_entry *copied = NULL;
@@ -1618,8 +1466,7 @@ read_copied_again (ExtractJob           *job,
 	if (a != NULL) {
 		archive_read_free (a);
 	}
-	g_clear_error (&src.error);
-	g_clear_object (&src.stream);
+	arc_source_clear (&src);
 	return result;
 }
 
@@ -1661,10 +1508,7 @@ place_rar_copy (ExtractJob           *job,
 }
 
 static ExtractResult
-place_entry (ExtractJob           *job,
-	     struct archive       *a,
-	     const StreamSource   *src,
-	     struct archive_entry *entry)
+place_entry (ExtractJob *job, struct archive *a, const ArcSource *src, struct archive_entry *entry)
 {
 	unsigned int filetype = archive_entry_filetype (entry);
 	ExtractResult result = EXTRACT_OK;
@@ -1716,7 +1560,7 @@ extract_with_libarchive (ExtractJob *job,
 {
 	struct archive *a;
 	struct archive_entry *entry;
-	StreamSource src;
+	ArcSource src;
 	ExtractResult result = EXTRACT_OK;
 
 	a = open_archive (job, archive, &src, &result);
@@ -1749,11 +1593,10 @@ extract_with_libarchive (ExtractJob *job,
 		apply_dir_stamps (job);
 	}
 
-	g_clear_error (&src.error);
 	if (a != NULL) {
 		archive_read_free (a);
 	}
-	g_clear_object (&src.stream);
+	arc_source_clear (&src);
 
 	return result;
 }
