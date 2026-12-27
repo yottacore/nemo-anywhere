@@ -101,7 +101,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dfy75 fails before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-163020
-	- Commit: 09ae6680
+	- Commit: 85bee37b
 	- Verified: 20261226, Linux, libarchive 3.7.4. dfy75 fails on the old check and passes on the new.
 
 - 7z and rar make no archive at all when a picked folder can't be opened
@@ -1226,7 +1226,7 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: dbj83 and dfy75 fail before the change and pass after. The box going gray for every 7z and rar with a password is a change people will notice, and follows from the requirement.
 	- Closed reason: Done
 	- Closed: 20261226-163020
-	- Commit: 09ae6680
+	- Commit: 85bee37b
 	- Verified: 20261226, Linux, with 7-Zip and rar. dbj83 and dfy75 fail on the old check, where a changed file's original went to the trash, and pass on the new. dd42v, dd5dm, dbj6x, dbj6w, ddx67, ddn4x, ddn29, ddx6z, ddav1, ddeqt, and dbhae pass. dbj83 passes in the Windows build under wine too. The analyzers find nothing in the changed files.
 
 - Code review 20261128 item 123. Collapsing a subfolder in a big list view shouldn't measure every row again.
