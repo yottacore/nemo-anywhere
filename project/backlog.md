@@ -1165,7 +1165,7 @@ Round target: rc.1
 	- Swept: every other g_file_has_prefix call in src, libnemo-private, eel and archive-core. None compares a list against itself.
 	- Verified: 20261226, Linux, debug build, in CPU seconds of the window's thread for the whole opening. 2.0 before and 0.45 after at 1,000 files, 7.3 and 0.9 at 2,000, 22 and 2.6 at 4,000. One update of the contents rows at 8,000 files went from 39 s to about 0.02. What's left is 2026122617021005.
 	- Branch: dec26-2026112815520069
-	- Commit: 0dd255c7
+	- Commit: 9a3b31e7
 	- Acceptance signoff: Self-closed: dh5ea and dh5eb fail before the fix and pass after.
 	- Closed reason: Done
 	- Closed: 20261226-170209
@@ -1193,7 +1193,7 @@ Round target: rc.1
 	- Swept: nothing else in src, libnemo-private, eel or archive-core keeps a list of inodes.
 	- Verified: 20261226, Linux, debug build, in CPU time of the window's thread. 49 us a file before and 1.4 after at 40,000 files, or 2.0 s and 0.06 s. 6.2 us and 1.7 at 4,000.
 	- Branch: dec26-2026112815520069
-	- Commit: 447f1da5
+	- Commit: 9a3b31e7
 	- Acceptance signoff: Self-closed: dczq0 fails before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-170209
