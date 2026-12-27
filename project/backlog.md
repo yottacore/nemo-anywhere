@@ -51,6 +51,7 @@ Round target: rc.1
 	- Actual cause:
 		- The Volume row asks for the mount of every file, one at a time, at every update. That was about 40% of the time at 8,000 files.
 		- Each file watched walks the list of every watch in the folder, and its whole queue for a file that wants a thumbnail. That was about 14%. The queue part is also 2026112815520071.
+		- 20261226: 2026112815520071 fixed the queue part. The walk of every watch and the Volume row are left.
 	- Test case: none yet. dh5ea times the same thing, so its limit can come down.
 
 - When a stuck search helper or thumbnailer is ended, a program it started keeps running.
@@ -1201,7 +1202,7 @@ Round target: rc.1
 - Code review 20261128 item 71. A folder of 40,000 files that aren't pictures keeps the window's thread busy for about 47 s after it lists.
 	- ID: 2026112815520071
 	- Type: Bug
-	- Status: Queued
+	- Status: Done
 	- Priority|Severity: Avg
 	- Opened: 20261128-155200
 	- Opened by: code review 20261128
@@ -1213,7 +1214,18 @@ Round target: rc.1
 	- Reproduced: yes, 20261128, Linux.
 	- Actual cause: each file's finished check walks the whole low-priority queue looking for a file that wants a thumbnail.
 	- Origin: 35a49896 20261020 (queue order). Not seen by an earlier round. Confirmed.
-	- Test case: none yet.
+	- Test case: dh5fc, Folder of plain files time test. The window's thread may spend at most 3 times as long on each file at 30,000 files as at 4,000. de7cs, Thumbnail lookup behind a slow count test, now also has a picture that was passed over before it was asked for, and one that changed after its lookup.
+	- Actual fix: files that may want a thumbnail have a queue of their own beside the low-priority one. A file that doesn't want one comes off it the first time it's looked at, and goes back on when something about it changes.
+	- Decisions:
+		- A queue rather than a cap on how far each check looks. A cap would leave a picture far behind a slow folder count waiting for it, which is what 2026101516055252 fixed.
+		- A picture asked for again goes to the back of the lookups, rather than to its old place in the folder's order. If that's wrong, a changed picture fills in a moment later than its neighbors, and only while a slow count is holding up the rest.
+	- Swept: the other loops over a folder's work queues only look at the first file and take it off. The walk of every watch in the folder is left to 2026122617021005.
+	- Verified: 20261226, Linux, debug build. dh5fc fails on the old code, with 112 us a file at 4,000 files and 1,824 at 30,000, and passes after with about 20 at both. The new part of de7cs fails when a file already on the low-priority queue isn't put back on the new one. In the program, on a busy machine, low-priority work got its turn within 1.7 s of 40,000 files listing in all 9 icon view runs. With the old code it took over 50 s in 1 run of 4, since it depends on how fast the folder lists. The thumbnail order, thumbnail hold, folder open, expander, and row work tests pass.
+	- Branch: dec26-2026112815520071
+	- Commit: 5a08bf15
+	- Acceptance signoff: Self-closed: dh5fc fails before the fix and passes after.
+	- Closed reason: Done
+	- Closed: 20261226-174043
 
 - Keep a trashed file's note, emblems and other metadata in the file cache, pruned there, rather than in `metadata.json`.
 	- ID: 2026120307491800

@@ -115,6 +115,7 @@ nemo_directory_init (NemoDirectory *directory)
 	directory->details->file_hash = g_hash_table_new (g_str_hash, g_str_equal);
 	directory->details->high_priority_queue = nemo_file_queue_new ();
 	directory->details->low_priority_queue = nemo_file_queue_new ();
+	directory->details->thumbnail_queue = nemo_file_queue_new ();
 	directory->details->extension_queue = nemo_file_queue_new ();
     directory->details->max_deferred_file_count = nemo_config_get_int (nemo_preferences,
                                                                       NEMO_PREFERENCES_DEFERRED_ATTR_PRELOAD_LIMIT);
@@ -184,6 +185,7 @@ nemo_directory_finalize (GObject *object)
 
 	nemo_file_queue_destroy (directory->details->high_priority_queue);
 	nemo_file_queue_destroy (directory->details->low_priority_queue);
+	nemo_file_queue_destroy (directory->details->thumbnail_queue);
 	nemo_file_queue_destroy (directory->details->extension_queue);
 	g_assert (directory->details->directory_load_in_progress == NULL);
 	g_assert (directory->details->count_in_progress == NULL);

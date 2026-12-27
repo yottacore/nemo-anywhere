@@ -3231,6 +3231,19 @@ test('dczq0 Deep counts test',
   timeout: 60
 )
 
+# It reads its own thread's CPU time, which only the unix side has.
+if not is_windows
+  test('dh5fc Folder of plain files time test',
+    executable('test-nemo-plain-folder-time',
+      [ 'test-nemo-plain-folder-time.c' ],
+      include_directories: [ rootInclude, ],
+      dependencies: [ gtk, nemo_private, test_scratch ],
+    ),
+    args: [],
+    timeout: 240
+  )
+endif
+
 test('dbsx4 Directory load clean test',
   executable('test-nemo-directory-load-clean',
     [ 'test-nemo-directory-load-clean.c' ],
