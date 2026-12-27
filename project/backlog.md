@@ -1222,7 +1222,7 @@ Round target: rc.1
 	- Swept: the other loops over a folder's work queues only look at the first file and take it off. The walk of every watch in the folder is left to 2026122617021005.
 	- Verified: 20261226, Linux, debug build. dh5fc fails on the old code, with 112 us a file at 4,000 files and 1,824 at 30,000, and passes after with about 20 at both. The new part of de7cs fails when a file already on the low-priority queue isn't put back on the new one. In the program, on a busy machine, low-priority work got its turn within 1.7 s of 40,000 files listing in all 9 icon view runs. With the old code it took over 50 s in 1 run of 4, since it depends on how fast the folder lists. The thumbnail order, thumbnail hold, folder open, expander, and row work tests pass.
 	- Branch: dec26-2026112815520071
-	- Commit: 5a08bf15
+	- Commit: e5312ffe
 	- Acceptance signoff: Self-closed: dh5fc fails before the fix and passes after.
 	- Closed reason: Done
 	- Closed: 20261226-174043
