@@ -748,7 +748,7 @@ Round target: rc.1
 	- Closed reason: Done
 	- Closed: 20261226-160220
 	- Branch: dec26-2026120117075209
-	- Commit: bf2f1b46
+	- Commit: dd868cce
 
 - Move every Windows lane from MSYS2's MINGW64 to UCRT64.
 	- ID: 2026110920004210
@@ -1372,7 +1372,7 @@ Round target: rc.1
 	- Decisions:
 		- with the window gone, the rest of a selection doesn't ask either. Closing the window under the question about emptying the trash cancels the unmount. A question also closes with its tab, not only its window. The questions about several programs at once, dropped files, dropped addresses, the unmount, and Compress were only read, but go through the tested call.
 	- Branch: dec26-2026120117075209
-	- Commit: bf2f1b46
+	- Commit: dd868cce
 
 - Tests: de5hg, the multi-row drag leak test, sits at its 1024-byte limit and fails now and then under load.
 	- ID: 2026120113061146
@@ -2026,7 +2026,7 @@ Round target: rc.1
 	- Closed reason: Done
 	- Closed: 20261226-160234
 	- Branch: dec26-2026120117075209
-	- Commit: bf2f1b46
+	- Commit: dd868cce
 
 - Code review 20261128 item 105. Each time Places is hidden and shown again, its whole list of rows leaks.
 	- ID: 2026112815520105
@@ -2159,7 +2159,7 @@ Round target: rc.1
 	- Closed reason: Done
 	- Closed: 20261226-160234
 	- Branch: dec26-2026120117075209
-	- Commit: bf2f1b46
+	- Commit: dd868cce
 
 - Code review 20261128 item 114. On Windows, typing a path on a mapped drive whose server doesn't answer freezes the window for 2 share timeouts.
 	- ID: 2026112815520114
